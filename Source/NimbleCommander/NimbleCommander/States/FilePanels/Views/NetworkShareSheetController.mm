@@ -171,9 +171,21 @@
 
 - (bool)isValid
 {
-    if( self.server == nil || self.server.length == 0 || [self.server containsString:@"/"] ||
-        [self.server containsString:@":"] )
+    if( self.server == nil || self.server.length == 0 || [self.server containsString:@"/"] )
         return false;
+
+    // The server can optionally have a port specified as "host:port"
+    const NSRange colon = [self.server rangeOfString:@":"];
+    if( colon.location != NSNotFound ) {
+        NSString *const host = [self.server substringToIndex:colon.location];
+        NSString *const port = [self.server substringFromIndex:colon.location + 1];
+        if( host.length == 0 || port.length == 0 || port.length > 5 )
+            return false;
+        if( [port rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound )
+            return false;
+        if( port.intValue < 1 || port.intValue > 65535 )
+            return false;
+    }
 
     if( self.share == nil || self.share.length == 0 )
         return false;

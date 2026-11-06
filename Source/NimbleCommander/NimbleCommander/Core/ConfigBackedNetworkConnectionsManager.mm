@@ -528,9 +528,20 @@ void ConfigBackedNetworkConnectionsManager::NetFSCallback(int _status, void *_re
     }
 }
 
+// Removes leading and trailing slashes from a share name, i.e. "/video/" -> "video".
+static std::string_view TrimShareSlashes(std::string_view _share) noexcept
+{
+    while( !_share.empty() && _share.front() == '/' )
+        _share.remove_prefix(1);
+    while( !_share.empty() && _share.back() == '/' )
+        _share.remove_suffix(1);
+    return _share;
+}
+
 static NSURL *CookURLForLANShare(const NetworkConnectionsManager::LANShare &_share)
 {
-    const auto url_string = PrefixForShareProtocol(_share.proto) + "://" + _share.host + "/" + _share.share;
+    const auto url_string =
+        PrefixForShareProtocol(_share.proto) + "://" + _share.host + "/" + std::string(TrimShareSlashes(_share.share));
     const auto cocoa_url_string = [NSString stringWithUTF8StdString:url_string];
     if( !cocoa_url_string )
         return nil;
@@ -628,9 +639,18 @@ GetMountedRemoteFilesystems(const nc::utility::NativeFSManager &_native_fs_man)
     return remotes;
 }
 
+// Strips an optional ":port" suffix from a "host[:port]" string.
+static std::string_view HostWithoutPort(std::string_view _host) noexcept
+{
+    const auto pos = _host.find(':');
+    return pos == std::string_view::npos ? _host : _host.substr(0, pos);
+}
+
 static bool MatchVolumeWithShare(const nc::utility::NativeFileSystemInfo &_volume,
                                  const NetworkConnectionsManager::LANShare &_share)
 {
+    const std::string share_host{HostWithoutPort(_share.host)};
+    const std::string share_name{TrimShareSlashes(_share.share)};
     [[clang::no_destroy]] static const auto smb = "smbfs"s;
     [[clang::no_destroy]] static const auto afp = "afpfs"s;
     [[clang::no_destroy]] static const auto nfs = "nfs"s;
@@ -641,8 +661,8 @@ static bool MatchVolumeWithShare(const nc::utility::NativeFileSystemInfo &_volum
         std::string host;
         std::string share;
         if( TearDownSMBOrAFPMountName(_volume.mounted_from_name, user, host, share) ) {
-            const auto same_host = strcasecmp(host.c_str(), _share.host.c_str()) == 0;
-            const auto same_share = strcasecmp(share.c_str(), _share.share.c_str()) == 0;
+            const auto same_host = strcasecmp(host.c_str(), share_host.c_str()) == 0;
+            const auto same_share = strcasecmp(share.c_str(), share_name.c_str()) == 0;
             const auto same_user = (strcasecmp(user.c_str(), _share.user.c_str()) == 0) ||
                                    (_share.user.empty() && user == "GUEST") || (_share.user.empty() && user == "guest");
             return same_host && same_share && same_user;
@@ -652,8 +672,8 @@ static bool MatchVolumeWithShare(const nc::utility::NativeFileSystemInfo &_volum
         std::string host;
         std::string share;
         if( TearDownNFSMountName(_volume.mounted_from_name, host, share) ) {
-            const auto same_host = strcasecmp(host.c_str(), _share.host.c_str()) == 0;
-            const auto same_share = strcasecmp(share.c_str(), _share.share.c_str()) == 0;
+            const auto same_host = strcasecmp(host.c_str(), share_host.c_str()) == 0;
+            const auto same_share = strcasecmp(share.c_str(), share_name.c_str()) == 0;
             return same_host && same_share;
         }
     }
