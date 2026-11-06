@@ -40,6 +40,17 @@ private:
     FileOpener &m_FileOpener;
 };
 
+// Shows a popover with recently used applications and an incremental search over the installed ones, then opens the
+// selected/focused items with the chosen application.
+struct OpenFilesWithAppPicker final : PanelAction {
+    OpenFilesWithAppPicker(FileOpener &_file_opener);
+    [[nodiscard]] bool Predicate(PanelController *_target) const override;
+    void Perform(PanelController *_target, id _sender) const override;
+
+private:
+    FileOpener &m_FileOpener;
+};
+
 namespace context {
 
 struct OpenFileWithDefaultHandler final : PanelAction {
