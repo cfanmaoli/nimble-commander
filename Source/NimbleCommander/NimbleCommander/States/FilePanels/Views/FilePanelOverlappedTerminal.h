@@ -33,6 +33,13 @@
 @property(nonatomic) std::function<void()> onShellCWDChanged;
 @property(nonatomic) std::function<void()> onLongTaskStarted;
 @property(nonatomic) std::function<void()> onLongTaskFinished;
+// Called on the main thread once the shell has exited, e.g. after the "exit" command.
+@property(nonatomic) std::function<void()> onShellDied;
 @property(nonatomic, readonly) std::string cwd;
+
+/**
+ * A short text shown in a slim bar below the terminal, e.g. the keyboard shortcuts. Nil hides the bar.
+ */
+@property(nonatomic, copy) NSString *hint;
 
 @end

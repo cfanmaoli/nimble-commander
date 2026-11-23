@@ -211,6 +211,12 @@ static const auto g_ConfigGapPath = "filePanel.general.bottomGapForOverlappedTer
 
 - (void)handleCtrlAltTab
 {
+    // Switch between a terminal shown in place of the inactive panel and the panel next to it.
+    if( self.terminalInOppositePanel ) {
+        [self switchFocusBetweenTerminalInOppositePanelAndPanel];
+        return;
+    }
+
     if( !self.overlappedTerminalVisible )
         return;
 

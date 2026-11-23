@@ -24,6 +24,7 @@
 #include "Views/FilePanelMainSplitView.h"
 #include "Views/BriefSystemOverview.h"
 #include "Views/FilePanelOverlappedTerminal.h"
+#include <NimbleCommander/States/Terminal/ShellState.h>
 #include <Panel/PanelData.h>
 #include "PanelView.h"
 #include <Operations/Pool.h>
@@ -52,6 +53,7 @@ static const auto g_ConfigInitialLeftPath = "filePanel.general.initialLeftPanelP
 static const auto g_ConfigInitialRightPath = "filePanel.general.initialRightPanelPath";
 static const auto g_ConfigGeneralShowTabs = "general.showTabs";
 static const auto g_ConfigRouteKeyboardInputIntoTerminal = "filePanel.general.routeKeyboardInputIntoTerminal";
+static const auto g_ConfigOppositePanelTerminalFollowsFolder = "terminal.oppositePanelFollowsFolder";
 static const auto g_ResorationPanelsKey = "panels_v1";
 static const auto g_ResorationUIKey = "uiState";
 static const auto g_ResorationUISelectedLeftTab = "selectedLeftTab";
@@ -480,8 +482,13 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
 
 - (void)changeFocusedSide
 {
-    if( m_SplitView.anyCollapsedOrOverlayed )
+    if( m_SplitView.anyCollapsedOrOverlayed ) {
+        // Tab moves the focus from the panel into the terminal shown next to it.
+        if( const auto terminal = self.terminalInOppositePanel;
+            terminal && self.activePanelController == self.panelOwningTerminalInOppositePanel )
+            [terminal focusTerminal];
         return;
+    }
     if( auto cur = self.activePanelController ) {
         if( [self isLeftController:cur] )
             [self.window makeFirstResponder:m_SplitView.rightTabbedHolder.current];
@@ -523,6 +530,7 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
     [self updateTitle];
     m_LastFocusedPanelController = controller;
     [self synchronizeOverlappedTerminalWithPanel:controller];
+    [self synchronizeTerminalInOppositePanelWithPanel:controller];
     [self markRestorableStateAsInvalid];
 }
 
@@ -730,6 +738,7 @@ static const std::string &SessionTag()
     if( _panel == self.activePanelController ) {
         [self updateTitle];
         [self synchronizeOverlappedTerminalWithPanel:_panel];
+        [self synchronizeTerminalInOppositePanelWithPanel:_panel];
     }
 
     [self updateTabNameForController:_panel];
@@ -747,15 +756,27 @@ static const std::string &SessionTag()
                                                selector:@selector(windowDidResize)
                                                    name:NSWindowDidResizeNotification
                                                  object:self.window];
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(windowDidBecomeKey)
+                                                   name:NSWindowDidBecomeKeyNotification
+                                                 object:self.window];
     }
     else {
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResizeNotification object:nil];
+        [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
     }
 }
 
 - (void)windowDidResize
 {
     [self updateTitle];
+}
+
+- (void)windowDidBecomeKey
+{
+    // The shortcuts might have been changed in the preferences meanwhile.
+    if( FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel )
+        terminal.hint = [self hintForTerminalInOppositePanel];
 }
 
 - (void)windowStateWillClose
@@ -842,7 +863,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
                 return ql;
 
         if( _make_if_absent ) {
-            if( m_SplitView.anyCollapsed )
+            if( m_SplitView.anyCollapsed || self.terminalInOppositePanel )
                 return nil;
 
             const auto rc = NSMakeRect(0, 0, 100, 100);
@@ -875,7 +896,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
             return bso;
 
     if( _make_if_absent ) {
-        if( m_SplitView.anyCollapsed )
+        if( m_SplitView.anyCollapsed || self.terminalInOppositePanel )
             return nil;
 
         const auto rc = NSMakeRect(0, 0, 100, 100);
@@ -892,6 +913,161 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     }
 
     return nil;
+}
+
+- (FilePanelOverlappedTerminal *)terminalInOppositePanel
+{
+    if( const auto terminal = nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.leftOverlay) )
+        return terminal;
+    return nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.rightOverlay);
+}
+
+// The panel on the other side of the terminal shown in place of the inactive panel - the terminal follows it.
+- (PanelController *)panelOwningTerminalInOppositePanel
+{
+    if( nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.rightOverlay) )
+        return self.leftPanelController;
+    if( nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.leftOverlay) )
+        return self.rightPanelController;
+    return nil;
+}
+
+- (void)toggleTerminalInOppositePanel
+{
+    if( self.terminalInOppositePanel ) {
+        [self closeTerminalInOppositePanel];
+        return;
+    }
+
+    PanelController *const panel =
+        self.activePanelController ? self.activePanelController : m_LastFocusedPanelController;
+    if( panel == nil || m_SplitView.anyCollapsed ) {
+        NSBeep();
+        return;
+    }
+
+    // Reuse the session that was hidden before, so that whatever runs in it keeps running.
+    const bool reuse = m_OppositePanelTerminal && m_OppositePanelTerminal.state != nc::term::ShellTask::TaskState::Dead;
+    FilePanelOverlappedTerminal *const terminal =
+        reuse ? m_OppositePanelTerminal
+              : [[FilePanelOverlappedTerminal alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+
+    if( [self isLeftController:panel] )
+        m_SplitView.rightOverlay = terminal;
+    else if( [self isRightController:panel] )
+        m_SplitView.leftOverlay = terminal;
+    else
+        return;
+
+    terminal.hint = [self hintForTerminalInOppositePanel];
+
+    if( reuse ) {
+        [self synchronizeTerminalInOppositePanelWithPanel:panel];
+    }
+    else {
+        m_OppositePanelTerminal = terminal;
+        __weak MainWindowFilePanelState *weak_self = self;
+        __weak FilePanelOverlappedTerminal *weak_terminal = terminal;
+        terminal.onShellDied = [weak_self, weak_terminal] {
+            // The user has ended the shell, e.g. with "exit" - forget the session and bring the panel back.
+            MainWindowFilePanelState *const me = weak_self;
+            FilePanelOverlappedTerminal *const dead_terminal = weak_terminal;
+            if( me == nil || dead_terminal == nil || me->m_OppositePanelTerminal != dead_terminal )
+                return;
+            if( me.terminalInOppositePanel == dead_terminal )
+                [me closeTerminalInOppositePanel];
+            me->m_OppositePanelTerminal = nil;
+        };
+
+        // An empty path makes the shell start in the home directory, e.g. when the panel shows an archive.
+        std::string working_directory;
+        if( panel.isUniform && panel.vfs->IsNativeFS() )
+            working_directory = panel.currentDirectoryPath;
+        if( ![terminal runShell:working_directory] ) {
+            [self closeTerminalInOppositePanel];
+            m_OppositePanelTerminal = nil;
+            nc::term::ReportTerminalLaunchFailure(self.window, terminal.hasSupportedShell);
+            return;
+        }
+    }
+    [terminal focusTerminal];
+}
+
+// Tells the user how to move between the terminal and the panel, built from the currently assigned shortcuts.
+- (NSString *)hintForTerminalInOppositePanel
+{
+    const auto &shortcuts_manager = NCAppDelegate.me.actionsShortcutsManager;
+    const auto shortcut = [&](std::string_view _action) -> NSString * {
+        if( const auto shortcuts = shortcuts_manager.ShortcutsFromAction(_action) )
+            for( const auto &sc : *shortcuts )
+                if( static_cast<bool>(sc) )
+                    return sc.PrettyString();
+        return nil;
+    };
+
+    NSString *const switch_focus =
+        NSLocalizedString(@"Switch between terminal and panel", "Hint below the terminal in the opposite panel");
+    NSString *const hide = NSLocalizedString(@"Hide terminal", "Hint below the terminal in the opposite panel");
+    NSString *const sync = NSLocalizedString(@"Sync folder", "Hint below the terminal in the opposite panel");
+    NSString *const end_session =
+        NSLocalizedString(@"exit - end session", "Hint below the terminal in the opposite panel");
+
+    NSMutableArray<NSString *> *const parts = [NSMutableArray array];
+    if( NSString *const sc = shortcut("menu.window.show_next_tab") )
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", sc, switch_focus]];
+    if( NSString *const sc = shortcut("menu.view.sync_terminal_with_panel") )
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", sc, sync]];
+    if( NSString *const sc = shortcut("menu.view.show_terminal_in_opposite_panel") )
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", sc, hide]];
+    [parts addObject:end_session];
+    return [parts componentsJoinedByString:@"   ·   "];
+}
+
+- (bool)syncTerminalInOppositePanelWithPanel
+{
+    FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
+    PanelController *const panel = self.panelOwningTerminalInOppositePanel;
+    if( terminal == nil || panel == nil || terminal.state != nc::term::ShellTask::TaskState::Shell )
+        return false;
+    if( !panel.isUniform || !panel.vfs->IsNativeFS() )
+        return false;
+    [terminal changeWorkingDirectory:panel.currentDirectoryPath];
+    return true;
+}
+
+- (void)switchFocusBetweenTerminalInOppositePanelAndPanel
+{
+    FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
+    if( terminal == nil )
+        return;
+    if( self.isPanelActive )
+        [terminal focusTerminal];
+    else if( PanelController *const panel = self.panelOwningTerminalInOppositePanel )
+        [self ActivatePanelByController:panel];
+}
+
+// Hides the terminal, its session keeps running in the background until it's shown again.
+- (void)closeTerminalInOppositePanel
+{
+    PanelController *const owner = self.panelOwningTerminalInOppositePanel;
+    if( nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.rightOverlay) )
+        m_SplitView.rightOverlay = nil;
+    if( nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.leftOverlay) )
+        m_SplitView.leftOverlay = nil;
+    if( owner )
+        [self ActivatePanelByController:owner];
+}
+
+// Makes the terminal follow its panel to another directory, unless something is running or typed in the terminal.
+- (void)synchronizeTerminalInOppositePanelWithPanel:(PanelController *)_pc
+{
+    FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
+    if( terminal == nil || _pc != self.panelOwningTerminalInOppositePanel )
+        return;
+    if( !GlobalConfig().GetBool(g_ConfigOppositePanelTerminalFollowsFolder) )
+        return;
+    if( _pc.isUniform && _pc.vfs->IsNativeFS() && terminal.isShellVirgin )
+        [terminal changeWorkingDirectory:_pc.currentDirectoryPath];
 }
 
 - (void)closeAttachedUI:(PanelController *)_panel

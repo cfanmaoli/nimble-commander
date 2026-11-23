@@ -10,6 +10,7 @@
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/States/Terminal/SettingsAdaptor.h>
 #include <NimbleCommander/States/Terminal/ShellState.h>
+#include <NimbleCommander/Core/Theming/Theme.h>
 #include "FilePanelOverlappedTerminal.h"
 #include <Base/dispatch_cpp.h>
 #include <Utility/StringExtras.h>
@@ -25,9 +26,13 @@ using namespace std::literals;
 static const auto g_BashPromptInputDelay = 10ms;
 static const auto g_TaskStartInputDelay = 50ms;
 static const auto g_LongProcessDelay = 100ms;
+static const auto g_HintBarHeight = 20.;
 
 @implementation FilePanelOverlappedTerminal {
     NCTermScrollView *m_TermScrollView;
+    NSLayoutConstraint *m_TermScrollViewBottom;
+    NSTextField *m_HintLabel;
+    NSBox *m_HintBar;
     std::unique_ptr<ShellTask> m_Task;
     std::unique_ptr<Parser> m_Parser;
     std::unique_ptr<InputTranslator> m_InputTranslator;
@@ -36,6 +41,7 @@ static const auto g_LongProcessDelay = 100ms;
     std::function<void()> m_OnShellCWDChanged;
     std::function<void()> m_OnLongTaskStarted;
     std::function<void()> m_OnLongTaskFinished;
+    std::function<void()> m_OnShellDied;
     int m_BashCommandStartX;
     int m_BashCommandStartY;
     std::vector<char32_t> m_PromptLineTail;
@@ -49,6 +55,7 @@ static const auto g_LongProcessDelay = 100ms;
 @synthesize onShellCWDChanged = m_OnShellCWDChanged;
 @synthesize onLongTaskStarted = m_OnLongTaskStarted;
 @synthesize onLongTaskFinished = m_OnLongTaskFinished;
+@synthesize onShellDied = m_OnShellDied;
 
 - (id)initWithFrame:(NSRect)frameRect
 {
@@ -74,11 +81,9 @@ static const auto g_LongProcessDelay = 100ms;
                                                      options:0
                                                      metrics:nil
                                                        views:NSDictionaryOfVariableBindings(m_TermScrollView)]];
-        [self addConstraints:[NSLayoutConstraint
-                                 constraintsWithVisualFormat:@"V:|-(==0)-[m_TermScrollView]-(==0)-|"
-                                                     options:0
-                                                     metrics:nil
-                                                       views:NSDictionaryOfVariableBindings(m_TermScrollView)]];
+        [m_TermScrollView.topAnchor constraintEqualToAnchor:self.topAnchor].active = true;
+        m_TermScrollViewBottom = [m_TermScrollView.bottomAnchor constraintEqualToAnchor:self.bottomAnchor];
+        m_TermScrollViewBottom.active = true;
 
         m_Task = std::make_unique<ShellTask>();
 
@@ -144,6 +149,55 @@ static const auto g_LongProcessDelay = 100ms;
     return self;
 }
 
+- (NSString *)hint
+{
+    return m_HintLabel ? m_HintLabel.stringValue : nil;
+}
+
+- (void)setHint:(NSString *)_hint
+{
+    if( _hint == nil ) {
+        [m_HintBar removeFromSuperview];
+        m_HintBar = nil;
+        m_HintLabel = nil;
+        m_TermScrollViewBottom.constant = 0.;
+        return;
+    }
+
+    if( m_HintBar == nil ) {
+        const auto &theme = nc::CurrentTheme();
+        m_HintBar = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 100, g_HintBarHeight)];
+        m_HintBar.translatesAutoresizingMaskIntoConstraints = false;
+        m_HintBar.boxType = NSBoxCustom;
+        m_HintBar.borderWidth = 0.;
+        m_HintBar.contentViewMargins = NSMakeSize(0, 0);
+        m_HintBar.fillColor = theme.FilePanelsFooterInactiveBackgroundColor();
+
+        m_HintLabel = [NSTextField labelWithString:@""];
+        m_HintLabel.translatesAutoresizingMaskIntoConstraints = false;
+        m_HintLabel.font = theme.FilePanelsFooterFont();
+        m_HintLabel.textColor = theme.FilePanelsFooterTextColor();
+        m_HintLabel.alignment = NSTextAlignmentCenter;
+        m_HintLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [m_HintLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [m_HintBar addSubview:m_HintLabel];
+        [self addSubview:m_HintBar];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [m_HintBar.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [m_HintBar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [m_HintBar.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [m_HintBar.heightAnchor constraintEqualToConstant:g_HintBarHeight],
+            [m_HintLabel.leadingAnchor constraintEqualToAnchor:m_HintBar.leadingAnchor constant:6.],
+            [m_HintLabel.trailingAnchor constraintEqualToAnchor:m_HintBar.trailingAnchor constant:-6.],
+            [m_HintLabel.centerYAnchor constraintEqualToAnchor:m_HintBar.centerYAnchor]
+        ]];
+        m_TermScrollViewBottom.constant = -g_HintBarHeight;
+    }
+    m_HintLabel.stringValue = _hint;
+}
+
 - (void)onChildOutput:(std::span<const std::byte>)_data
 {
     dispatch_assert_background_queue();
@@ -201,6 +255,14 @@ static const auto g_LongProcessDelay = 100ms;
 
 - (void)onTaskStateChanged:(ShellTask::TaskState)_state
 {
+    if( _state == ShellTask::TaskState::Dead ) {
+        __weak FilePanelOverlappedTerminal *weak_self = self;
+        dispatch_to_main_queue([weak_self] {
+            FilePanelOverlappedTerminal *const me = weak_self;
+            if( me && me->m_OnShellDied )
+                me->m_OnShellDied();
+        });
+    }
     if( _state == ShellTask::TaskState::ProgramInternal || _state == ShellTask::TaskState::ProgramExternal ) {
         dispatch_to_main_queue_after(g_TaskStartInputDelay, [=] {
             const int task_pid = m_Task->ShellChildPID();
