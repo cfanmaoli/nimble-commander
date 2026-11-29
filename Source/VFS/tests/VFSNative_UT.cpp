@@ -486,12 +486,12 @@ TEST_CASE(PREFIX "ReadSingleEntryAttributesByPath reports accurate symlink times
     class FailingLStatIO final : public nc::routedio::PosixIOInterfaceNative
     {
     public:
-        int open(const char *, int, int) noexcept override
+        int open(const char * /*_path*/, int /*_flags*/, int /*_mode*/) noexcept override
         {
             errno = ELOOP;
             return -1;
         }
-        int lstat(const char *, struct ::stat *) noexcept override
+        int lstat(const char * /*_path*/, struct ::stat * /*_st*/) noexcept override
         {
             errno = EACCES;
             return -1;
@@ -499,7 +499,7 @@ TEST_CASE(PREFIX "ReadSingleEntryAttributesByPath reports accurate symlink times
     };
     FailingLStatIO failing_io;
     CHECK(Fetching::ReadSingleEntryAttributesByPath(
-              failing_io, link.c_str(), [](const Fetching::CallbackParams &) {}) == EACCES);
+              failing_io, link.c_str(), [](const Fetching::CallbackParams & /*_p*/) {}) == EACCES);
 }
 } // namespace VFSNativeTests
 
