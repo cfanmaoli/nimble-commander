@@ -50,7 +50,8 @@ bool CopyFileDirectory::Predicate(PanelController *_source) const
 void CopyFileName::Perform(PanelController *_source, id /*_sender*/) const
 {
     const auto entries = _source.selectedEntriesOrFocusedEntry;
-    WriteSingleStringToClipboard(JoinItemStrings(entries, [](const auto &item) { return item.Filename(); }));
+    WriteSingleStringToClipboard(
+        JoinItemStrings(entries, [](const auto &item) { return std::string{item.Filename()}; }));
 }
 
 void CopyFilePath::Perform(PanelController *_source, id /*_sender*/) const

@@ -54,7 +54,7 @@ static NSRange NextFilenameSelectionRange(NSString *_Nonnull _string, NSRange _c
     tv.delegate = self;
     tv.fieldEditor = false;
     tv.allowsUndo = true;
-    tv.string = [NSString stringWithUTF8StdString:m_OriginalItem.Filename()];
+    tv.string = m_OriginalItem.FilenameNS();
     tv.selectedRange = NextFilenameSelectionRange(tv.string, tv.selectedRange);
     tv.maxSize = NSMakeSize(FLT_MAX, FLT_MAX);
     tv.verticallyResizable = tv.horizontallyResizable = true;

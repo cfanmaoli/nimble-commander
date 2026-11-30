@@ -704,7 +704,7 @@ static void PadWithSpaceForTags(std::span<unsigned short> _widths, const data::M
     const auto index = static_cast<int>(index_path.item);
     if( index < 0 || index >= m_Data->SortedEntriesCount() )
         return std::nullopt;
-    return m_Data->EntryAtSortPosition(index).Filename();
+    return std::string{m_Data->EntryAtSortPosition(index).Filename()};
 }
 
 - (void)scrollToTopItemNamed:(std::string_view)_filename

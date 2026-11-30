@@ -8,6 +8,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <fmt/core.h>
 
 namespace nc::vfs {
@@ -172,7 +173,28 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
     l->m_Title = std::move(_input.title);
     l->m_Hosts = std::move(_input.hosts);
     l->m_Directories = std::move(_input.directories);
-    l->m_Filenames = std::move(_input.filenames);
+    {
+        size_t total_bytes = 0;
+        for( const auto &s : _input.filenames )
+            total_bytes += s.size() + 1;
+        if( total_bytes > std::numeric_limits<uint32_t>::max() )
+            throw std::length_error("VFSListing::Build: filename arena exceeds 4 GiB");
+        l->m_FilenameArena.resize(total_bytes);
+        l->m_FilenameOffsets.resize(static_cast<size_t>(l->m_ItemsCount) + 1);
+        char *const arena = l->m_FilenameArena.data();
+        uint32_t offset = 0;
+        for( unsigned i = 0; i != l->m_ItemsCount; ++i ) {
+            const auto &s = _input.filenames[i];
+            l->m_FilenameOffsets[i] = offset;
+            if( !s.empty() )
+                std::memcpy(arena + offset, s.data(), s.size());
+            arena[offset + s.size()] = '\0';
+            offset += static_cast<uint32_t>(s.size() + 1);
+        }
+        l->m_FilenameOffsets[l->m_ItemsCount] = offset;
+        _input.filenames.clear();
+        _input.filenames.shrink_to_fit();
+    }
     // The enumerator grows its vectors geometrically, so a million-entry listing can carry tens of
     // percent of dead capacity. Trim it now that the final size is known - one copy of the data in
     // exchange for the resident memory.
@@ -180,7 +202,6 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
         if( _v.capacity() > _v.size() + (_v.size() / 16) )
             _v.shrink_to_fit();
     };
-    trim(l->m_Filenames);
     l->m_DisplayFilenames = std::move(_input.display_filenames);
     l->m_Sizes = std::move(_input.sizes);
     l->m_Inodes = std::move(_input.inodes);
@@ -230,7 +251,7 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
     return l;
 }
 
-static base::CFString UTF8WithFallback(const std::string &_s)
+static base::CFString UTF8WithFallback(const std::string_view _s)
 {
     base::CFString s(_s);
     if( !s )
@@ -269,13 +290,26 @@ Listing::ProducePatchedListing(const Listing &_base,
         return bail("sparse attributes");
 
     unsigned appended_count = 0;
-    for( const auto &l : _appended )
+    size_t appended_arena_bytes = 0;
+    for( const auto &l : _appended ) {
         appended_count += l->m_ItemsCount;
+        appended_arena_bytes += l->m_FilenameArena.size();
+    }
     const unsigned old_count = _base.m_ItemsCount;
     if( _removed.size() > old_count )
         return bail("removed more than there are");
     const unsigned new_count = old_count - static_cast<unsigned>(_removed.size()) + appended_count;
     const unsigned retained_count = new_count - appended_count;
+
+    size_t retained_arena_bytes = _base.m_FilenameArena.size();
+    for( const unsigned r : _removed ) {
+        if( r >= old_count )
+            return bail("removed index out of range");
+        retained_arena_bytes -= static_cast<size_t>(_base.m_FilenameOffsets[r + 1] - _base.m_FilenameOffsets[r]);
+    }
+    const size_t total_arena_bytes = retained_arena_bytes + appended_arena_bytes;
+    if( total_arena_bytes > std::numeric_limits<uint32_t>::max() )
+        return bail("filename arena exceeds 4 GiB");
 
     auto l = base::intrusive_ptr<Listing>{new Listing};
     l->m_ItemsCount = new_count;
@@ -291,7 +325,8 @@ Listing::ProducePatchedListing(const Listing &_base,
     l->m_Symlinks = variable_container<std::string>(variable_container<>::type::sparse);
     l->m_AddTimes = variable_container<int32_t>(variable_container<>::type::sparse);
 
-    l->m_Filenames = std::vector<std::string>(new_count);
+    l->m_FilenameArena.resize(total_arena_bytes);
+    l->m_FilenameOffsets.resize(static_cast<size_t>(new_count) + 1);
     l->m_FilenamesCF = std::make_unique<std::atomic<CFStringRef>[]>(new_count);
     for( unsigned i = 0; i != new_count; ++i )
         l->m_FilenamesCF[i].store(nullptr, std::memory_order_relaxed);
@@ -299,27 +334,83 @@ Listing::ProducePatchedListing(const Listing &_base,
     l->m_UnixModes = std::vector<mode_t>(new_count);
     l->m_UnixTypes = std::vector<uint8_t>(new_count);
 
-    // the entry arrays that are stored as plain arrays
-    unsigned dst = 0;
-    size_t removed_pos = 0;
-    const bool base_has_cf = _base.m_FilenamesCF != nullptr;
-    for( unsigned src = 0; src != old_count; ++src ) {
-        if( removed_pos < _removed.size() && _removed[removed_pos] == src ) {
-            ++removed_pos;
-            continue;
+    // Helper to copy contiguous surviving spans [run_begin, run_end) between removed indices.
+    const auto for_each_surviving_run = [&](auto &&_fn) {
+        unsigned run_begin = 0;
+        unsigned dst_offset = 0;
+        for( const unsigned rem : _removed ) {
+            if( rem > run_begin ) {
+                const unsigned run_len = rem - run_begin;
+                _fn(run_begin, dst_offset, run_len);
+                dst_offset += run_len;
+            }
+            run_begin = rem + 1;
         }
-        l->m_Filenames[dst] = _base.m_Filenames[src];
-        if( base_has_cf ) {
-            if( const CFStringRef cached = _base.m_FilenamesCF[src].load(std::memory_order_acquire);
-                cached != nullptr ) {
-                CFRetain(cached);
-                l->m_FilenamesCF[dst].store(cached, std::memory_order_relaxed);
+        if( run_begin < old_count )
+            _fn(run_begin, dst_offset, old_count - run_begin);
+    };
+
+    // Copy filenames arena + offsets + plain per-entry arrays using bulk memcpy per surviving run.
+    uint32_t arena_pos = 0;
+    const bool base_has_cf = _base.m_FilenamesCF != nullptr;
+    if( _removed.empty() ) {
+        if( !_base.m_FilenameArena.empty() )
+            std::memcpy(l->m_FilenameArena.data(), _base.m_FilenameArena.data(), _base.m_FilenameArena.size());
+        arena_pos = static_cast<uint32_t>(_base.m_FilenameArena.size());
+        if( old_count != 0 ) {
+            std::memcpy(l->m_FilenameOffsets.data(),
+                        _base.m_FilenameOffsets.data(),
+                        static_cast<size_t>(old_count) * sizeof(uint32_t));
+            std::memcpy(l->m_ExtensionOffsets.get(),
+                        _base.m_ExtensionOffsets.get(),
+                        static_cast<size_t>(old_count) * sizeof(uint16_t));
+            std::memcpy(
+                l->m_UnixModes.data(), _base.m_UnixModes.data(), static_cast<size_t>(old_count) * sizeof(mode_t));
+            std::memcpy(
+                l->m_UnixTypes.data(), _base.m_UnixTypes.data(), static_cast<size_t>(old_count) * sizeof(uint8_t));
+            if( base_has_cf ) {
+                for( unsigned src = 0; src != old_count; ++src ) {
+                    if( const CFStringRef cached = _base.m_FilenamesCF[src].load(std::memory_order_acquire);
+                        cached != nullptr ) {
+                        CFRetain(cached);
+                        l->m_FilenamesCF[src].store(cached, std::memory_order_relaxed);
+                    }
+                }
             }
         }
-        l->m_ExtensionOffsets[dst] = _base.m_ExtensionOffsets[src];
-        l->m_UnixModes[dst] = _base.m_UnixModes[src];
-        l->m_UnixTypes[dst] = _base.m_UnixTypes[src];
-        ++dst;
+    }
+    else {
+        for_each_surviving_run([&](const unsigned _src_begin, const unsigned _dst_begin, const unsigned _len) {
+            const uint32_t src_arena_begin = _base.m_FilenameOffsets[_src_begin];
+            const uint32_t src_arena_end = _base.m_FilenameOffsets[_src_begin + _len];
+            const uint32_t bytes = src_arena_end - src_arena_begin;
+            if( bytes != 0 )
+                std::memcpy(
+                    l->m_FilenameArena.data() + arena_pos, _base.m_FilenameArena.data() + src_arena_begin, bytes);
+            for( unsigned k = 0; k != _len; ++k )
+                l->m_FilenameOffsets[_dst_begin + k] =
+                    arena_pos + (_base.m_FilenameOffsets[_src_begin + k] - src_arena_begin);
+            arena_pos += bytes;
+
+            std::memcpy(l->m_ExtensionOffsets.get() + _dst_begin,
+                        _base.m_ExtensionOffsets.get() + _src_begin,
+                        static_cast<size_t>(_len) * sizeof(uint16_t));
+            std::memcpy(l->m_UnixModes.data() + _dst_begin,
+                        _base.m_UnixModes.data() + _src_begin,
+                        static_cast<size_t>(_len) * sizeof(mode_t));
+            std::memcpy(l->m_UnixTypes.data() + _dst_begin,
+                        _base.m_UnixTypes.data() + _src_begin,
+                        static_cast<size_t>(_len) * sizeof(uint8_t));
+            if( base_has_cf ) {
+                for( unsigned k = 0; k != _len; ++k ) {
+                    if( const CFStringRef cached = _base.m_FilenamesCF[_src_begin + k].load(std::memory_order_acquire);
+                        cached != nullptr ) {
+                        CFRetain(cached);
+                        l->m_FilenamesCF[_dst_begin + k].store(cached, std::memory_order_relaxed);
+                    }
+                }
+            }
+        });
     }
 
     if( !_base.m_Symlinks.empty() ) {
@@ -385,15 +476,14 @@ Listing::ProducePatchedListing(const Listing &_base,
         _dst.reset(variable_container<>::type::dense);
         _dst.resize(new_count);
         auto dst_values = _dst.dense_values();
-        unsigned d = 0;
-        size_t rp = 0;
-        for( unsigned s = 0; s != old_count; ++s ) {
-            if( rp < _removed.size() && _removed[rp] == s ) {
-                ++rp;
-                continue;
-            }
-            dst_values[d++] = src_values[s];
+        if( _removed.empty() ) {
+            if( old_count != 0 )
+                std::copy_n(src_values.begin(), old_count, dst_values.begin());
+            return;
         }
+        for_each_surviving_run([&](const unsigned _src_begin, const unsigned _dst_begin, const unsigned _len) {
+            std::copy_n(src_values.begin() + _src_begin, _len, dst_values.begin() + _dst_begin);
+        });
     };
     patch_dense(l->m_Sizes, _base.m_Sizes);
     patch_dense(l->m_Inodes, _base.m_Inodes);
@@ -443,11 +533,30 @@ Listing::ProducePatchedListing(const Listing &_base,
     for( const auto &app_listing : _appended ) {
         const Listing &al = *app_listing;
         const unsigned chunk_base = appended_dst;
+        const unsigned count = al.m_ItemsCount;
+        if( count == 0 )
+            continue;
+        if( !al.m_FilenameArena.empty() )
+            std::memcpy(l->m_FilenameArena.data() + arena_pos, al.m_FilenameArena.data(), al.m_FilenameArena.size());
+        for( unsigned i = 0; i != count; ++i )
+            l->m_FilenameOffsets[chunk_base + i] = arena_pos + al.m_FilenameOffsets[i];
+        arena_pos += static_cast<uint32_t>(al.m_FilenameArena.size());
+
+        if( al.m_ExtensionOffsets )
+            std::memcpy(l->m_ExtensionOffsets.get() + chunk_base,
+                        al.m_ExtensionOffsets.get(),
+                        static_cast<size_t>(count) * sizeof(uint16_t));
+        else
+            std::fill_n(l->m_ExtensionOffsets.get() + chunk_base, count, uint16_t{0});
+        std::memcpy(
+            l->m_UnixModes.data() + chunk_base, al.m_UnixModes.data(), static_cast<size_t>(count) * sizeof(mode_t));
+        std::memcpy(
+            l->m_UnixTypes.data() + chunk_base, al.m_UnixTypes.data(), static_cast<size_t>(count) * sizeof(uint8_t));
+
         const bool al_has_cf = al.m_FilenamesCF != nullptr;
         const bool al_has_symlinks = !al.m_Symlinks.empty();
         const bool al_has_display = !al.m_DisplayFilenames.empty();
-        for( unsigned i = 0; i != al.m_ItemsCount; ++i ) {
-            l->m_Filenames[appended_dst] = al.m_Filenames[i];
+        for( unsigned i = 0; i != count; ++i ) {
             if( al_has_cf ) {
                 if( const CFStringRef cached = al.m_FilenamesCF[i].load(std::memory_order_acquire);
                     cached != nullptr ) {
@@ -455,9 +564,6 @@ Listing::ProducePatchedListing(const Listing &_base,
                     l->m_FilenamesCF[appended_dst].store(cached, std::memory_order_relaxed);
                 }
             }
-            l->m_ExtensionOffsets[appended_dst] = al.m_ExtensionOffsets ? al.m_ExtensionOffsets[i] : 0;
-            l->m_UnixModes[appended_dst] = al.m_UnixModes[i];
-            l->m_UnixTypes[appended_dst] = al.m_UnixTypes[i];
             // only the attributes that the listing actually carries get written, the absent ones
             // stay absent
             if( l->m_Sizes.mode() == variable_container<>::type::dense )
@@ -491,20 +597,21 @@ Listing::ProducePatchedListing(const Listing &_base,
             if( al_has_symlinks && al.HasSymlink(i) )
                 l->m_Symlinks.insert(appended_dst, al.Symlink(i));
             if( al_has_display && al.HasDisplayFilename(i) ) {
-                l->m_DisplayFilenames.insert(appended_dst, al.DisplayFilename(i));
+                l->m_DisplayFilenames.insert(appended_dst, al.m_DisplayFilenames[i]);
                 l->m_DisplayFilenamesCF.insert(appended_dst,
                                                al.m_DisplayFilenamesCF.has(i)
                                                    ? al.m_DisplayFilenamesCF[i]
-                                                   : UTF8WithFallback(al.DisplayFilename(i)));
+                                                   : UTF8WithFallback(al.m_DisplayFilenames[i]));
             }
             ++appended_dst;
         }
         if( !al.m_Tags.empty() ) {
             for( const auto &[idx, tags] : al.m_Tags )
-                if( idx < al.m_ItemsCount )
+                if( idx < count )
                     l->m_Tags.emplace(chunk_base + idx, tags);
         }
     }
+    l->m_FilenameOffsets[new_count] = arena_pos;
     return l;
 }
 
@@ -536,7 +643,7 @@ ListingInput Listing::Compose(const std::vector<base::intrusive_ptr<const Listin
             result.hosts.insert(count, listing.Host(i));
             result.directories.insert(count, listing.Directory(i));
             if( listing.HasDisplayFilename(i) )
-                result.display_filenames.insert(count, listing.DisplayFilename(i));
+                result.display_filenames.insert(count, listing.m_DisplayFilenames[i]);
             if( listing.HasSize(i) )
                 result.sizes.insert(count, listing.Size(i));
             if( listing.HasInode(i) )
@@ -606,7 +713,7 @@ ListingInput Listing::Compose(const std::vector<base::intrusive_ptr<const Listin
             result.hosts.insert(count, listing.Host(i));
             result.directories.insert(count, listing.Directory(i));
             if( listing.HasDisplayFilename(i) )
-                result.display_filenames.insert(count, listing.DisplayFilename(i));
+                result.display_filenames.insert(count, listing.m_DisplayFilenames[i]);
             if( listing.HasSize(i) )
                 result.sizes.insert(count, listing.Size(i));
             if( listing.HasInode(i) )
@@ -695,7 +802,7 @@ VFSListingPtr Listing::ProduceUpdatedTemporaryPanelListing(const Listing &_origi
             if( _original.HasSymlink(i) )
                 result.symlinks.insert(count, _original.Symlink(i));
             if( _original.HasDisplayFilename(i) )
-                result.display_filenames.insert(count, _original.DisplayFilename(i));
+                result.display_filenames.insert(count, _original.m_DisplayFilenames[i]);
 
             count++;
         }
@@ -731,7 +838,7 @@ void Listing::BuildFilenames()
     m_DisplayFilenamesCF = variable_container<base::CFString>(variable_container<>::type::sparse);
 
     for( ; i != e; ++i ) {
-        const auto &current = m_Filenames[i];
+        const std::string_view current = Filename(static_cast<unsigned>(i));
 
         // NB: the filenames are not bridged into CFStrings here - that happens lazily in
         // FilenameCF(), see the comment in the header. Display names are few, so they are built
@@ -746,7 +853,7 @@ void Listing::BuildFilenames()
         // in such cases we think there's no extension at all
         uint16_t offset = 0;
         const auto dot_it = current.find_last_of('.');
-        if( dot_it != std::string::npos && dot_it != 0 && dot_it != current.size() - 1 )
+        if( dot_it != std::string_view::npos && dot_it != 0 && dot_it != current.size() - 1 )
             offset = uint16_t(dot_it + 1);
         m_ExtensionOffsets[i] = offset;
     }
@@ -776,13 +883,22 @@ uint16_t Listing::ExtensionOffset(unsigned _ind) const
 const char *Listing::Extension(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
-    return m_Filenames[_ind].c_str() + m_ExtensionOffsets[_ind];
+    return m_FilenameArena.data() + m_FilenameOffsets[_ind] + m_ExtensionOffsets[_ind];
 }
 
-const std::string &Listing::Filename(unsigned _ind) const
+std::string_view Listing::Filename(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
-    return m_Filenames[_ind];
+    const uint32_t begin = m_FilenameOffsets[_ind];
+    const uint32_t end = m_FilenameOffsets[_ind + 1];
+    assert(end > begin);
+    return {m_FilenameArena.data() + begin, static_cast<size_t>(end - begin - 1)};
+}
+
+const char *Listing::FilenameC(unsigned _ind) const
+{
+    VFS_LISTING_CHECK_BOUNDS(_ind);
+    return m_FilenameArena.data() + m_FilenameOffsets[_ind];
 }
 
 CFStringRef Listing::FilenameCF(unsigned _ind) const
@@ -796,7 +912,7 @@ CFStringRef Listing::FilenameCF(unsigned _ind) const
 CFStringRef Listing::MaterializeFilenameCF(unsigned _ind) const
 {
     // if the filename is badly broken and UTF8 is invalid - treat it like MacRoman encoding
-    const base::CFString created = UTF8WithFallback(m_Filenames[_ind]);
+    const base::CFString created = UTF8WithFallback(Filename(_ind));
     if( !created )
         return nullptr;
     const CFStringRef raw = *created;
@@ -813,8 +929,15 @@ CFStringRef Listing::MaterializeFilenameCF(unsigned _ind) const
 std::string Listing::Path(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
-    if( !IsDotDot(_ind) )
-        return m_Directories[_ind] + m_Filenames[_ind];
+    if( !IsDotDot(_ind) ) {
+        const std::string &dir = m_Directories[_ind];
+        const std::string_view name = Filename(_ind);
+        std::string p;
+        p.reserve(dir.size() + name.size());
+        p.append(dir);
+        p.append(name);
+        return p;
+    }
     else {
         std::string p = m_Directories[_ind];
         if( p.length() > 1 )
@@ -826,9 +949,10 @@ std::string Listing::Path(unsigned _ind) const
 std::string Listing::FilenameWithoutExt(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
+    const std::string_view name = Filename(_ind);
     if( m_ExtensionOffsets[_ind] == 0 )
-        return m_Filenames[_ind];
-    return m_Filenames[_ind].substr(0, m_ExtensionOffsets[_ind] - 1);
+        return std::string(name);
+    return std::string(name.substr(0, m_ExtensionOffsets[_ind] - 1));
 }
 
 const VFSHostPtr &Listing::Host() const
@@ -1079,7 +1203,8 @@ size_t Listing::ApproximateMemoryFootprint() const noexcept
 
     size_t total = sizeof(Listing);
     total += m_Title.capacity();
-    total += m_Filenames.capacity() * sizeof(std::string);
+    total += m_FilenameArena.capacity();
+    total += m_FilenameOffsets.capacity() * sizeof(uint32_t);
     total += m_FilenamesCF ? static_cast<size_t>(m_ItemsCount) * sizeof(std::atomic<CFStringRef>) : 0;
     total += m_ExtensionOffsets ? static_cast<size_t>(m_ItemsCount) * sizeof(uint16_t) : 0;
     total += m_UnixModes.capacity() * sizeof(mode_t);
@@ -1127,10 +1252,10 @@ bool Listing::HasAnyTags() const noexcept
     return !m_Tags.empty();
 }
 
-const std::string &Listing::DisplayFilename(unsigned _ind) const
+std::string_view Listing::DisplayFilename(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
-    return m_DisplayFilenames.has(_ind) ? m_DisplayFilenames[_ind] : Filename(_ind);
+    return m_DisplayFilenames.has(_ind) ? std::string_view{m_DisplayFilenames[_ind]} : Filename(_ind);
 }
 
 CFStringRef Listing::DisplayFilenameCF(unsigned _ind) const
@@ -1142,8 +1267,8 @@ CFStringRef Listing::DisplayFilenameCF(unsigned _ind) const
 bool Listing::IsDotDot(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
-    auto &s = m_Filenames[_ind];
-    return s[0] == '.' && s[1] == '.' && s[2] == 0;
+    const std::string_view s = Filename(_ind);
+    return s.size() == 2 && s[0] == '.' && s[1] == '.';
 }
 
 bool Listing::IsDir(unsigned _ind) const
@@ -1231,14 +1356,14 @@ const std::string &ListingItem::Directory() const
     return L->Directory(I);
 }
 
-const std::string &ListingItem::Filename() const
+std::string_view ListingItem::Filename() const
 {
     return L->Filename(I);
 }
 
 const char *ListingItem::FilenameC() const
 {
-    return L->Filename(I).c_str();
+    return L->FilenameC(I);
 }
 
 size_t ListingItem::FilenameLen() const
@@ -1256,7 +1381,7 @@ bool ListingItem::HasDisplayName() const
     return L->HasDisplayFilename(I);
 }
 
-const std::string &ListingItem::DisplayName() const
+std::string_view ListingItem::DisplayName() const
 {
     return L->DisplayFilename(I);
 }

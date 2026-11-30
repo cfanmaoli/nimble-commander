@@ -62,7 +62,7 @@ std::vector<Entry> Snapshot(const VFSListingPtr &_listing)
     result.reserve(_listing->Count());
     for( unsigned i = 0; i != _listing->Count(); ++i ) {
         const VFSListingItem item{_listing, i};
-        result.emplace_back(item.Directory() + item.Filename(),
+        result.emplace_back(item.Directory() + std::string{item.Filename()},
                             item.UnixType(),
                             item.IsDir(),
                             item.HasSize() ? item.Size() : 0,

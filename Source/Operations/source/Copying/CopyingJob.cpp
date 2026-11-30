@@ -662,7 +662,8 @@ std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceI
             return StepResult::Ok;
         };
 
-        const auto result = scan_item(-1, i.Filename(), i.Filename());
+        const std::string item_filename{i.Filename()};
+        const auto result = scan_item(-1, item_filename, item_filename);
         if( result != StepResult::Ok )
             return {result, {}};
     }

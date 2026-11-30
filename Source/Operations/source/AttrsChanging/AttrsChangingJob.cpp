@@ -72,7 +72,8 @@ void AttrsChangingJob::ScanItem(unsigned _origin_item)
     m.stat = st;
     m.origin_item = _origin_item;
     m_Metas.emplace_back(m);
-    m_Filenames.push_back(item.IsDir() ? EnsureTrailingSlash(item.Filename()) : item.Filename(), nullptr);
+    m_Filenames.push_back(
+        item.IsDir() ? EnsureTrailingSlash(std::string{item.Filename()}) : std::string{item.Filename()}, nullptr);
     Statistics().CommitEstimated(Statistics::SourceType::Items, 1);
 
     if( m_Command.apply_to_subdirs && item.IsDir() ) {

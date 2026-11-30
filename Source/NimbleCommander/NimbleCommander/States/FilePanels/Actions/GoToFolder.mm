@@ -275,7 +275,7 @@ void GoIntoFolder::Perform(PanelController *_target, id /*_sender*/) const
         auto task = [item, _target](const std::function<bool()> &_cancelled) {
             const auto pwd_ask = [=] {
                 std::string p;
-                return RunAskForPasswordModalWindow(item.Filename(), p) ? p : "";
+                return RunAskForPasswordModalWindow(std::string{item.Filename()}, p) ? p : "";
             };
 
             const auto arhost = vfs::VFSArchiveProxy::OpenFileAsArchive(item.Path(), item.Host(), pwd_ask, _cancelled);

@@ -272,7 +272,7 @@ static void TestAlpineLayoutWithHost(SFTPHost &_host)
     std::transform(root_listing->begin(),
                    root_listing->end(),
                    std::inserter(fact_root_listing, fact_root_listing.begin()),
-                   [](auto &e) { return e.Filename(); });
+                   [](auto &e) { return std::string{e.Filename()}; });
     REQUIRE(fact_root_listing == expected_root_listing);
 
     // Check entry types and permissions at the root level

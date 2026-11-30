@@ -48,7 +48,7 @@ static std::string TitleForItem(const VFSListingItem &_i)
 {
     if( _i.IsDir() )
         if( !_i.IsDotDot() )
-            return _i.Filename();
+            return std::string{_i.Filename()};
     return std::filesystem::path(_i.Directory()).parent_path().filename();
 }
 

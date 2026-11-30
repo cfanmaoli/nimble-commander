@@ -220,9 +220,9 @@ static const auto g_ConfigGapPath = "filePanel.general.bottomGapForOverlappedTer
     if( pc && pc.vfs->IsNativeFS() )
         if( auto entry = pc.view.item ) {
             if( IsEligbleToTryToExecuteInConsole(entry) && m_OverlappedTerminal->terminal.isShellVirgin )
-                [m_OverlappedTerminal->terminal feedShellWithInput:"./"s + entry.Filename()];
+                [m_OverlappedTerminal->terminal feedShellWithInput:"./"s + std::string{entry.Filename()}];
             else
-                [m_OverlappedTerminal->terminal feedShellWithInput:entry.Filename()];
+                [m_OverlappedTerminal->terminal feedShellWithInput:std::string{entry.Filename()}];
         }
 }
 

@@ -8,6 +8,7 @@
 #include <Utility/Tags.h>
 #include <chrono>
 #include <span>
+#include <string_view>
 #include <atomic>
 #include <ankerl/unordered_dense.h>
 
@@ -93,7 +94,8 @@ public:
      */
     std::string Path(unsigned _ind) const;
 
-    const std::string &Filename(unsigned _ind) const;
+    std::string_view Filename(unsigned _ind) const;
+    const char *FilenameC(unsigned _ind) const;
     CFStringRef FilenameCF(unsigned _ind) const;
 #ifdef __OBJC__
     NSString *FilenameNS(unsigned _ind) const;
@@ -168,7 +170,7 @@ public:
     [[nodiscard]] bool HasAnyAddTimes() const noexcept;
     [[nodiscard]] bool HasAnySymlinks() const noexcept;
     [[nodiscard]] bool HasAnyTags() const noexcept;
-    const std::string &DisplayFilename(unsigned _ind) const;
+    std::string_view DisplayFilename(unsigned _ind) const;
     CFStringRef DisplayFilenameCF(unsigned _ind) const;
 #ifdef __OBJC__
     inline NSString *DisplayFilenameNS(unsigned _ind) const;
@@ -205,9 +207,12 @@ private:
     time_t m_CreationTime;
     std::chrono::nanoseconds m_CreationTicks; // the kernel ticks stamp at which the Listing was created
     std::string m_Title;
-    // these come straight from the ListingInput without a copy - the enumerator fills a vector and
-    // the listing takes it over
-    std::vector<std::string> m_Filenames;
+    // All filenames packed back-to-back as NUL-terminated UTF-8 strings in one contiguous arena.
+    // Entry i occupies [m_FilenameOffsets[i], m_FilenameOffsets[i + 1] - 1) with a trailing '\0' at
+    // m_FilenameOffsets[i + 1] - 1, keeping FilenameC() and Extension() O(1) without per-entry
+    // std::string headers or heap allocations.
+    std::vector<char> m_FilenameArena;
+    std::vector<uint32_t> m_FilenameOffsets;
     // Filenames are bridged into CFStrings lazily: most of the items of a huge listing are never
     // displayed, and sorting can compare plain strings (see IndirectListingComparator).
     mutable std::unique_ptr<std::atomic<CFStringRef>[]> m_FilenamesCF;
@@ -287,7 +292,7 @@ public:
     [[nodiscard]] const std::string &Directory() const;
 
     // currently mimicking old VFSListingItem interface, may change methods names later
-    [[nodiscard]] const std::string &Filename() const;
+    [[nodiscard]] std::string_view Filename() const;
     [[nodiscard]] const char *FilenameC() const;
     [[nodiscard]] size_t FilenameLen() const;
     [[nodiscard]] CFStringRef FilenameCF() const;
@@ -296,7 +301,7 @@ public:
 #endif
 
     [[nodiscard]] bool HasDisplayName() const;
-    [[nodiscard]] const std::string &DisplayName() const;
+    [[nodiscard]] std::string_view DisplayName() const;
     [[nodiscard]] CFStringRef DisplayNameCF() const;
 #ifdef __OBJC__
     [[nodiscard]] NSString *DisplayNameNS() const;

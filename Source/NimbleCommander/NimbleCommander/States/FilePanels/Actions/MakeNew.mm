@@ -239,7 +239,7 @@ void MakeNewNamedFolder::Perform(PanelController *_target, id /*_sender*/) const
     const auto cd = [[NCOpsDirectoryCreationDialog alloc] init];
     if( const auto item = _target.view.item )
         if( !item.IsDotDot() )
-            cd.suggestion = item.Filename();
+            cd.suggestion = std::string{item.Filename()};
 
     cd.validationCallback = ValidateDirectoryInput;
 
@@ -298,7 +298,7 @@ void MakeNewNamedFolderInOppositePanel::Perform(PanelController *_target, id /*_
     const auto cd = [[NCOpsDirectoryCreationDialog alloc] init];
     if( const auto item = _target.view.item )
         if( !item.IsDotDot() )
-            cd.suggestion = item.Filename();
+            cd.suggestion = std::string{item.Filename()};
 
     cd.validationCallback = ValidateDirectoryInput;
 

@@ -40,8 +40,8 @@ static std::string LongEntryKey(const VFSListing &_l, unsigned _i)
     } host_addr;
     host_addr.v = _l.Host(_i).get();
 
-    auto &directory = _l.Directory(_i);
-    auto &filename = _l.Filename(_i);
+    const auto &directory = _l.Directory(_i);
+    const std::string_view filename = _l.Filename(_i);
 
     std::string key;
     key.reserve(sizeof(host_addr) + directory.size() + filename.size() + 1);

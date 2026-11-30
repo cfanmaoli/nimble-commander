@@ -15,7 +15,7 @@
         return "";
 
     if( auto item = self.view.item )
-        return item.Filename();
+        return std::string{item.Filename()};
 
     return "";
 }
@@ -38,7 +38,7 @@
 
     auto item = self.view.item;
     if( item && !item.IsDotDot() )
-        return std::vector<std::string>{item.Filename()};
+        return std::vector<std::string>{std::string{item.Filename()}};
 
     return {};
 }
@@ -107,7 +107,7 @@
         return self.data.SelectedEntriesFilenames();
 
     if( auto item = self.view.item )
-        return std::vector<std::string>{item.Filename()};
+        return std::vector<std::string>{std::string{item.Filename()}};
 
     return {};
 }

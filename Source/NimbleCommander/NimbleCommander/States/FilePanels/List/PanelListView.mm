@@ -724,7 +724,7 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
     const NSInteger row = [m_TableView rowAtPoint:NSMakePoint(0, top + 1)];
     if( row < 0 || row >= static_cast<NSInteger>(m_Data->SortedEntriesCount()) )
         return std::nullopt;
-    return m_Data->EntryAtSortPosition(static_cast<int>(row)).Filename();
+    return std::string{m_Data->EntryAtSortPosition(static_cast<int>(row)).Filename()};
 }
 
 - (NSPoint)viewportScrollPosition

@@ -142,7 +142,7 @@ void CopyAs::Perform(MainWindowFilePanelState *_target, id /*_sender*/) const
     const auto cd = [[NCOpsCopyingDialog alloc] initWithItems:entries
                                                     sourceVFS:item.Host()
                                               sourceDirectory:item.Directory()
-                                           initialDestination:item.Filename()
+                                           initialDestination:std::string{item.Filename()}
                                                destinationVFS:item.Host()
                                              operationOptions:MakeDefaultFileCopyOptions()];
 
@@ -280,7 +280,7 @@ void MoveAs::Perform(MainWindowFilePanelState *_target, id /*_sender*/) const
     const auto cd = [[NCOpsCopyingDialog alloc] initWithItems:entries
                                                     sourceVFS:item.Host()
                                               sourceDirectory:item.Directory()
-                                           initialDestination:item.Filename()
+                                           initialDestination:std::string{item.Filename()}
                                                destinationVFS:item.Host()
                                              operationOptions:MakeDefaultFileMoveOptions()];
 

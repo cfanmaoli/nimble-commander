@@ -207,6 +207,69 @@ TEST_CASE(PREFIX "Concurrent FilenameCF materialization is thread-safe")
         CHECK(listing->FilenameCF(i) == first_seen[i]);
 }
 
+TEST_CASE(PREFIX "Filename arena handles edge cases, multi-run removals and empty base patches")
+{
+    ListingInput in;
+    in.hosts.insert(0, TestEnv().vfs_native);
+    in.directories.insert(0, "/dir/");
+    const std::string long_name = "a_very_long_filename_exceeding_sso_threshold_1234567890_suffix.tar.gz";
+    const std::vector<std::string> names = {
+        "..", "a", "drop_first_mid", long_name, "drop_second_mid", "z.txt", "drop_last"};
+    for( const auto &name : names ) {
+        in.filenames.emplace_back(name);
+        in.unix_modes.emplace_back(S_IFREG | 0644);
+        in.unix_types.emplace_back(DT_REG);
+    }
+    const auto base = Listing::Build(std::move(in));
+    REQUIRE(base);
+
+    CHECK(base->IsDotDot(0));
+    CHECK_FALSE(base->IsDotDot(1));
+    CHECK(std::string_view{base->FilenameC(3)} == long_name);
+    CHECK(std::string_view{base->Extension(3)} == "gz");
+    CHECK(base->FilenameWithoutExt(3) == "a_very_long_filename_exceeding_sso_threshold_1234567890_suffix.tar");
+    CHECK(base->Path(1) == "/dir/a");
+    CHECK(base->Path(0) == "/dir");
+
+    ListingInput app_in;
+    app_in.hosts.insert(0, TestEnv().vfs_native);
+    app_in.directories.insert(0, "/dir/");
+    app_in.filenames.emplace_back("appended_entry.bin");
+    app_in.unix_modes.emplace_back(S_IFREG | 0644);
+    app_in.unix_types.emplace_back(DT_REG);
+    const auto appended = Listing::Build(std::move(app_in));
+    REQUIRE(appended);
+
+    // Drop indices 2, 4, and 6 (multiple non-adjacent runs + trailing removal).
+    const std::vector<unsigned> removed = {2, 4, 6};
+    const auto patched = Listing::ProducePatchedListing(*base, removed, {appended});
+    REQUIRE(patched);
+    REQUIRE(patched->Count() == 5);
+    CHECK(patched->Filename(0) == "..");
+    CHECK(patched->Filename(1) == "a");
+    CHECK(patched->Filename(2) == long_name);
+    CHECK(std::string_view{patched->FilenameC(2)} == long_name);
+    CHECK(std::string_view{patched->Extension(2)} == "gz");
+    CHECK(patched->Filename(3) == "z.txt");
+    CHECK(std::string_view{patched->Extension(3)} == "txt");
+    CHECK(patched->Filename(4) == "appended_entry.bin");
+    CHECK(std::string_view{patched->FilenameC(4)} == "appended_entry.bin");
+    CHECK(std::string_view{patched->Extension(4)} == "bin");
+
+    // Patching an empty uniform listing with an appended chunk.
+    ListingInput empty_in;
+    empty_in.hosts.insert(0, TestEnv().vfs_native);
+    empty_in.directories.insert(0, "/dir/");
+    const auto empty_base = Listing::Build(std::move(empty_in));
+    REQUIRE(empty_base);
+    REQUIRE(empty_base->Empty());
+    const auto from_empty = Listing::ProducePatchedListing(*empty_base, {}, {appended});
+    REQUIRE(from_empty);
+    REQUIRE(from_empty->Count() == 1);
+    CHECK(from_empty->Filename(0) == "appended_entry.bin");
+    CHECK(std::string_view{from_empty->FilenameC(0)} == "appended_entry.bin");
+}
+
 } // namespace
 
 #undef PREFIX

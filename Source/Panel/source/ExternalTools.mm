@@ -671,7 +671,7 @@ std::vector<std::string> ExternalToolExecution::BuildArguments() const
         using FI = ExternalToolsParameters::FileInfo;
         switch( _info ) {
             case FI::Filename:
-                return _item.Filename();
+                return std::string{_item.Filename()};
             case FI::Path:
                 return _item.Path();
             case FI::FileExtension:

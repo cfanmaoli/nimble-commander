@@ -304,8 +304,8 @@ int IndirectListingComparator::CompareNames(unsigned _1, unsigned _2) const
 {
     // Fast path: comparing plain ASCII strings avoids materialising 1M CFStrings on a big listing.
     // Non-ASCII names (and exotic locale/long-number edge cases in Natural mode) fall back to CFString.
-    const std::string &name1 = l.HasDisplayFilename(_1) ? l.DisplayFilename(_1) : l.Filename(_1);
-    const std::string &name2 = l.HasDisplayFilename(_2) ? l.DisplayFilename(_2) : l.Filename(_2);
+    const std::string_view name1 = l.HasDisplayFilename(_1) ? l.DisplayFilename(_1) : l.Filename(_1);
+    const std::string_view name2 = l.HasDisplayFilename(_2) ? l.DisplayFilename(_2) : l.Filename(_2);
     if( sort_mode.collation != SortMode::Collation::Natural ) {
         if( IsAsciiOnly(name1) && IsAsciiOnly(name2) )
             return CompareAscii(name1, name2, sort_mode.collation == SortMode::Collation::CaseSensitive);

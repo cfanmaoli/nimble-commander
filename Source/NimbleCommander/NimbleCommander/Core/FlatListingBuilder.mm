@@ -158,14 +158,18 @@ FlatListingResult BuildFlatListingComposed(const VFSHostPtr &_host,
                 std::vector<unsigned> wanted;
                 for( unsigned item_index = 0, items = listing->Count(); item_index != items; ++item_index ) {
                     const VFSListingItem item{listing, item_index};
-                    const std::string &filename = item.Filename();
+                    const std::string_view filename = item.Filename();
                     // '.' and '..' have no place in a flat view - the latter would also make the
                     // traversal walk towards the filesystem root endlessly.
                     if( filename == "." || filename == ".." )
                         continue;
                     wanted.emplace_back(item_index);
                     if( item.IsDir() && !item.IsSymlink() ) {
-                        std::string subdir = item.Directory() + filename + "/";
+                        std::string subdir;
+                        subdir.reserve(item.Directory().size() + filename.size() + 1);
+                        subdir.append(item.Directory());
+                        subdir.append(filename);
+                        subdir.push_back('/');
                         bool skipped = false;
                         for( const std::string &prefix : _skip_prefixes )
                             if( subdir.starts_with(prefix) ) {

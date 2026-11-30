@@ -250,7 +250,7 @@ TEST_CASE(PREFIX "FetchDirectoryListing reads symlink value and resolves target 
     for( unsigned i = 0; i != listing.Count(); ++i ) {
         if( static_cast<int>(i) == idx_file )
             continue;
-        CHECK(link_names.contains(listing.Filename(i)));
+        CHECK(link_names.contains(std::string{listing.Filename(i)}));
         CHECK(listing.IsSymlink(i));
         CHECK(listing.HasSymlink(i));
         CHECK(listing.Symlink(i) == "file.txt");

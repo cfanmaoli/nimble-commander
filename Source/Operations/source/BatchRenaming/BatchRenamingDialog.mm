@@ -212,7 +212,7 @@ using SourceReverseMappingStorage =
 
         for( auto &entry : _items ) {
             m_FileInfos.emplace_back(entry);
-            m_ResultSource.emplace_back(entry.Directory() + entry.Filename());
+            m_ResultSource.emplace_back(entry.Directory() + std::string{entry.Filename()});
         }
 
         for( size_t i = 0; i != m_FileInfos.size(); ++i )

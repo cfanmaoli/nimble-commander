@@ -366,7 +366,7 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
         in.gids[n] = _l.HasGID(_i) ? _l.GID(_i) : 0;
         in.unix_flags[n] = _l.HasUnixFlags(_i) ? _l.UnixFlags(_i) : 0;
         if( _attrs.display_filenames && _l.HasDisplayFilename(_i) )
-            in.display_filenames.insert(n, _l.DisplayFilename(_i));
+            in.display_filenames.insert(n, std::string{_l.DisplayFilename(_i)});
         if( _attrs.add_times && _l.HasAddTime(_i) )
             in.add_times.insert(n, _l.AddTime(_i));
         if( _attrs.symlinks && _l.HasSymlink(_i) )

@@ -42,7 +42,7 @@ void DeletionJob::DoScan()
         Statistics().CommitEstimated(Statistics::SourceType::Items, 1);
 
         if( item.UnixType() == DT_DIR ) {
-            m_Paths.push_back(EnsureTrailingSlash(item.Filename()), nullptr);
+            m_Paths.push_back(EnsureTrailingSlash(std::string{item.Filename()}), nullptr);
             SourceItem si;
             si.listing_item_index = i;
             si.filename = &m_Paths.back();
@@ -56,7 +56,7 @@ void DeletionJob::DoScan()
         else {
             const auto is_ea_storage = IsEAStorage(*item.Host(), item.Directory(), item.FilenameC(), item.UnixType());
             if( !is_ea_storage ) {
-                m_Paths.push_back(item.Filename(), nullptr);
+                m_Paths.push_back(std::string{item.Filename()}, nullptr);
                 SourceItem si;
                 si.listing_item_index = i;
                 si.filename = &m_Paths.back();

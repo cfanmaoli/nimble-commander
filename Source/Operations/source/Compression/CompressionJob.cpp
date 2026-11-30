@@ -157,8 +157,9 @@ CompressionJob::~CompressionJob()
 void CompressionJob::Perform()
 {
     using namespace std::literals;
-    const std::string proposed_arcname =
-        m_InitialListingItems.size() == 1 ? m_InitialListingItems.front().Filename() : "Archive"s; // Localize!
+    const std::string proposed_arcname = m_InitialListingItems.size() == 1
+                                             ? std::string{m_InitialListingItems.front().Filename()}
+                                             : "Archive"s; // Localize!
 
     m_TargetArchivePath = FindSuitableFilename(proposed_arcname);
     if( m_TargetArchivePath.empty() ) {
@@ -630,14 +631,14 @@ bool CompressionJob::ScanItem(const VFSListingItem &_item, Source &_ctx)
         meta.base_vfs_indx = _ctx.FindOrInsertHost(_item.Host());
         meta.flags = Source::ItemFlags::symlink;
         _ctx.metas.emplace_back(meta);
-        _ctx.filenames.push_back(_item.Filename(), nullptr);
+        _ctx.filenames.push_back(std::string{_item.Filename()}, nullptr);
     }
     else if( _item.IsReg() ) {
         Source::ItemMeta meta;
         meta.base_path_indx = _ctx.FindOrInsertBasePath(_item.Directory());
         meta.base_vfs_indx = _ctx.FindOrInsertHost(_item.Host());
         _ctx.metas.emplace_back(meta);
-        _ctx.filenames.push_back(_item.Filename(), nullptr);
+        _ctx.filenames.push_back(std::string{_item.Filename()}, nullptr);
         Statistics().CommitEstimated(Statistics::SourceType::Bytes, _item.Size());
     }
     else if( _item.IsDir() ) {
@@ -646,7 +647,7 @@ bool CompressionJob::ScanItem(const VFSListingItem &_item, Source &_ctx)
         meta.base_vfs_indx = _ctx.FindOrInsertHost(_item.Host());
         meta.flags = Source::ItemFlags::is_dir;
         _ctx.metas.emplace_back(meta);
-        _ctx.filenames.push_back(_item.Filename() + "/", nullptr);
+        _ctx.filenames.push_back(std::string{_item.Filename()} + "/", nullptr);
         auto &host = *_item.Host();
 
         std::vector<std::string> directory_entries;

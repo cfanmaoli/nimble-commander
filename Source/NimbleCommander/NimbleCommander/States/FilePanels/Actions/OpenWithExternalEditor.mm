@@ -33,7 +33,7 @@ void OpenWithExternalEditor::Perform(PanelController *_target, id /*_sender*/) c
     if( !ed->OpenInTerminal() )
         m_FileOpener.Open(item.Path(), item.Host(), _target, ed->Path());
     else
-        m_FileOpener.OpenInExternalEditorTerminal(item.Path(), item.Host(), ed, item.Filename(), _target);
+        m_FileOpener.OpenInExternalEditorTerminal(item.Path(), item.Host(), ed, std::string{item.Filename()}, _target);
 }
 
 }; // namespace nc::panel::actions

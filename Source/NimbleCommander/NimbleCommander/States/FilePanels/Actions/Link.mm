@@ -52,8 +52,8 @@ void CreateSymlink::Perform(PanelController *_target, id /*_sender*/) const
     const auto vfs = opposite.vfs;
 
     const auto source_path = item.Path();
-    const auto link_path =
-        opposite.currentDirectoryPath + (item.IsDotDot() ? _target.data.DirectoryPathShort() : item.Filename());
+    const auto link_path = opposite.currentDirectoryPath +
+                           (item.IsDotDot() ? _target.data.DirectoryPathShort() : std::string{item.Filename()});
 
     const auto sheet = [[NCOpsCreateSymlinkDialog alloc] initWithSourcePath:source_path andDestPath:link_path];
 
@@ -87,7 +87,8 @@ void AlterSymlink::Perform(PanelController *_target, id /*_sender*/) const
     if( !item || !item.IsSymlink() )
         return;
 
-    const auto sheet = [[NCOpsAlterSymlinkDialog alloc] initWithSourcePath:item.Symlink() andLinkName:item.Filename()];
+    const auto sheet = [[NCOpsAlterSymlinkDialog alloc] initWithSourcePath:item.Symlink()
+                                                               andLinkName:std::string{item.Filename()}];
     const auto handler = ^(NSModalResponse returnCode) {
       if( returnCode != NSModalResponseOK )
           return;
@@ -119,7 +120,7 @@ void CreateHardlink::Perform(PanelController *_target, id /*_sender*/) const
         return;
 
     const auto item = _target.view.item;
-    const auto sheet = [[NCOpsCreateHardlinkDialog alloc] initWithSourceName:item.Filename()];
+    const auto sheet = [[NCOpsCreateHardlinkDialog alloc] initWithSourceName:std::string{item.Filename()}];
     const auto handler = ^(NSModalResponse returnCode) {
       if( returnCode != NSModalResponseOK )
           return;

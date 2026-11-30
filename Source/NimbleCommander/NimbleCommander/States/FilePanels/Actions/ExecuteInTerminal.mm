@@ -36,7 +36,7 @@ void ExecuteInTerminal::Perform(PanelController *_target, id /*_sender*/) const
         return;
 
     const auto item = _target.view.item;
-    [_target.state requestTerminalExecution:item.Filename() at:item.Directory()];
+    [_target.state requestTerminalExecution:std::string{item.Filename()} at:item.Directory()];
 }
 
 } // namespace nc::panel::actions

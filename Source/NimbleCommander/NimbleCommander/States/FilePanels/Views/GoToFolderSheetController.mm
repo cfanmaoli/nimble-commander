@@ -198,7 +198,7 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
             [self updateUserInputWithAutocompetion:dir.fileSystemRepresentationSafe];
 }
 
-- (void)updateUserInputWithAutocompetion:(const std::string &)_dir_name
+- (void)updateUserInputWithAutocompetion:(std::string_view)_dir_name
 {
     std::filesystem::path curr = self.Text.stringValue.fileSystemRepresentationSafe;
 
