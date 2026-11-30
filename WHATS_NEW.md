@@ -1,5 +1,30 @@
 # What's New in Nimble Commander-Fork
 
+## Version 2.0.2 (30 Nov 2026)
+
+### Large-Directory Performance & Memory
+- Stored `VFSListing` filenames in a single contiguous NUL-terminated arena with zero-copy
+  `string_view` access and bulk `memcpy` patching, substantially lowering memory footprint and
+  incremental patch time in million-entry directories.
+- Pipelined directory enumeration and off-main-thread index merging (`StreamingMergePipeline`), added
+  an ASCII fast path for natural sorting, and preserved sparse attributes (symlinks, display names,
+  Finder tags, add times) on the fast patch path.
+- Added an FSEvents-backed LRU listing cache for large directories (50,000+ entries) that catches up
+  incrementally on revisit, including immediate tracking of VFS file writes and case-insensitive
+  APFS rename deduplication.
+- Added batched `getattrlistbulk` RPC to `PrivilegedIOHelperV3` (protocol v4) for Admin Mode
+  directories and bounded-parallel `fstatat` streaming on non-bulk filesystems.
+
+### Stability & Correctness
+- Fixed a `SIGABRT` crash when `stderr` writes failed inside `noexcept` main-queue wrappers and
+  scope guards, and closed streaming/incremental refresh races in `PanelController`.
+- Replaced lossy 32-bit timestamp clamping in `VFSListing` with adaptive 32/64-bit time columns so
+  timestamps before 1901 and after 2038 are preserved and sorted accurately without bloating normal
+  directories.
+- Fixed direct-first RoutedIO helper bypass on directories missing `X_OK` (e.g. `0444`), corrected
+  symlink `ctime`/`atime` and `errno` reporting in `LStatByPath`, and ensured synchronous streaming
+  loads install immediately on the main queue.
+
 ## Version 2.0.1 (27 Nov 2026)
 
 ### Admin Mode & Privileged Helper
