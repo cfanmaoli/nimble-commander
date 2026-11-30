@@ -27,9 +27,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <algorithm>
 #include <list>
 #include <mutex>
+#include <optional>
 
 namespace nc::vfs {
 
@@ -48,6 +50,7 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         std::chrono::steady_clock::time_point last_used;
         std::vector<std::string> dirty_names;
         bool invalidated = false;
+        bool patching = false;
     };
 
     std::atomic<size_t> min_entries{kDefaultMinEntries};
@@ -140,7 +143,7 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         {
             const std::lock_guard<std::mutex> lock(mutex);
             for( auto it = entries.begin(); it != entries.end(); ++it ) {
-                if( it->directory == _directory && it->flags == norm_flags && !it->invalidated &&
+                if( it->directory == _directory && it->flags == norm_flags && !it->invalidated && !it->patching &&
                     it->listing == _listing ) {
                     it->last_used = std::chrono::steady_clock::now();
                     entries.splice(entries.begin(), entries, it);
@@ -198,6 +201,7 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
                 .last_used = std::chrono::steady_clock::now(),
                 .dirty_names = {},
                 .invalidated = false,
+                .patching = false,
             });
 
             auto total_bytes = [&] {
@@ -216,6 +220,47 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         UnregisterTickets(old_tickets);
     }
 
+    static bool TryFoldAsciiLower(const std::string_view _s, std::string &_out)
+    {
+        _out.clear();
+        _out.reserve(_s.size());
+        for( const char ch : _s ) {
+            const auto c = static_cast<unsigned char>(ch);
+            if( c >= 0x80 )
+                return false;
+            _out.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? (c - 'A' + 'a') : c));
+        }
+        return true;
+    }
+
+    static std::optional<std::string> ReadCanonicalEntryName(const std::string &_full_path)
+    {
+        struct attrlist al{};
+        al.bitmapcount = ATTR_BIT_MAP_COUNT;
+        al.commonattr = ATTR_CMN_NAME;
+        alignas(4) char buf[sizeof(uint32_t) + sizeof(attrreference_t) + NAME_MAX + 1];
+        if( ::getattrlist(_full_path.c_str(), &al, buf, sizeof(buf), FSOPT_NOFOLLOW) != 0 )
+            return std::nullopt;
+        uint32_t total_len = 0;
+        std::memcpy(&total_len, buf, sizeof(total_len));
+        if( total_len < sizeof(uint32_t) + sizeof(attrreference_t) || total_len > sizeof(buf) )
+            return std::nullopt;
+        attrreference_t ref{};
+        std::memcpy(&ref, buf + sizeof(uint32_t), sizeof(ref));
+        if( ref.attr_dataoffset < 0 || ref.attr_length == 0 )
+            return std::nullopt;
+        const size_t name_offset = sizeof(uint32_t) + static_cast<size_t>(ref.attr_dataoffset);
+        if( name_offset >= total_len || name_offset + ref.attr_length > total_len )
+            return std::nullopt;
+        const char *const name_ptr = buf + name_offset;
+        size_t len = ref.attr_length;
+        if( name_ptr[len - 1] == '\0' )
+            --len;
+        if( len == 0 )
+            return std::nullopt;
+        return std::string(name_ptr, len);
+    }
+
     VFSListingPtr TryGet(NativeHost &_host,
                          const std::string &_directory,
                          const unsigned long _flags,
@@ -226,10 +271,11 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         std::vector<uint64_t> expired_tickets;
         VFSListingPtr base;
         std::vector<std::string> dirty;
+        bool started_patching = false;
         {
             const std::lock_guard<std::mutex> lock(mutex);
             for( auto it = entries.begin(); it != entries.end(); ) {
-                if( it->invalidated || !it->listing || (now - it->last_used) > kTTL ) {
+                if( it->invalidated || !it->listing || (!it->patching && (now - it->last_used) > kTTL) ) {
                     if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
                         expired_tickets.push_back(it->watch_ticket);
                     it = entries.erase(it);
@@ -240,8 +286,16 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
             }
             for( auto it = entries.begin(); it != entries.end(); ++it ) {
                 if( it->directory == _directory && it->flags == norm_flags ) {
+                    // Another thread is currently patching dirty names onto this entry: bypass the
+                    // cache rather than returning the unpatched base listing.
+                    if( it->patching )
+                        break;
                     base = it->listing;
-                    dirty.swap(it->dirty_names);
+                    if( !it->dirty_names.empty() ) {
+                        dirty.swap(it->dirty_names);
+                        it->patching = true;
+                        started_patching = true;
+                    }
                     it->last_used = now;
                     entries.splice(entries.begin(), entries, it);
                     break;
@@ -249,6 +303,25 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
             }
         }
         UnregisterTickets(expired_tickets);
+
+        bool patch_resolved = false;
+        const auto finish_patching = at_scope_end([&] {
+            if( !started_patching )
+                return;
+            const std::lock_guard<std::mutex> lock(mutex);
+            for( auto &e : entries ) {
+                if( e.directory == _directory && e.flags == norm_flags && e.listing == base ) {
+                    e.patching = false;
+                    if( !patch_resolved ) {
+                        // Do not expose an unpatched base after dirty_names were already drained.
+                        e.invalidated = true;
+                        e.listing.reset();
+                        e.dirty_names.clear();
+                    }
+                    break;
+                }
+            }
+        });
 
         if( !base )
             return {};
@@ -261,45 +334,58 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
 
         std::ranges::sort(dirty);
         dirty.erase(std::ranges::unique(dirty).begin(), dirty.end());
-        ankerl::unordered_dense::map<std::string_view, unsigned> old_indices;
-        old_indices.reserve(dirty.size());
         ankerl::unordered_dense::set<std::string_view> dirty_set;
         dirty_set.reserve(dirty.size());
         for( const auto &name : dirty )
             if( !name.empty() && name != "." && name != ".." )
                 dirty_set.insert(name);
-        if( dirty_set.empty() )
+        if( dirty_set.empty() ) {
+            patch_resolved = true;
             return base;
-
-        for( unsigned i = 0, e = base->Count(); i != e; ++i ) {
-            const std::string_view fn = base->Filename(i);
-            if( dirty_set.contains(fn) )
-                old_indices.emplace(fn, i);
         }
 
-        std::vector<unsigned> removed;
-        std::vector<VFSListingPtr> appended;
-        removed.reserve(dirty_set.size());
-        appended.reserve(dirty_set.size());
+        const bool case_sensitive = ::pathconf(_directory.c_str(), _PC_CASE_SENSITIVE) != 0;
+        ankerl::unordered_dense::set<std::string> targets_to_fetch;
+        targets_to_fetch.reserve(dirty_set.size());
+        ankerl::unordered_dense::set<std::string> folded_ascii_targets;
+        if( !case_sensitive )
+            folded_ascii_targets.reserve(dirty_set.size());
+        std::string tmp_lower;
+        std::string full_path;
         for( const std::string_view name : dirty_set ) {
+            if( !case_sensitive ) {
+                if( TryFoldAsciiLower(name, tmp_lower) )
+                    folded_ascii_targets.insert(tmp_lower);
+                full_path.assign(_directory);
+                full_path.append(name);
+                if( auto canonical = ReadCanonicalEntryName(full_path) ) {
+                    if( TryFoldAsciiLower(*canonical, tmp_lower) )
+                        folded_ascii_targets.insert(tmp_lower);
+                    targets_to_fetch.insert(std::move(*canonical));
+                    continue;
+                }
+            }
+            targets_to_fetch.emplace(name);
+        }
+
+        std::vector<VFSListingPtr> appended;
+        appended.reserve(targets_to_fetch.size());
+        ankerl::unordered_dense::map<uint64_t, std::vector<std::string>> fetched_by_inode;
+        for( const std::string &target : targets_to_fetch ) {
             if( _cancel_checker && _cancel_checker() ) {
                 InvalidateDirectory(_directory);
                 return {};
             }
-            std::string full_path;
-            full_path.reserve(_directory.size() + name.size());
-            full_path.append(_directory);
-            full_path.append(name);
+            full_path.assign(_directory);
+            full_path.append(target);
             const auto fetched = _host.FetchSingleItemListing(full_path, norm_flags, _cancel_checker);
-            const auto old_it = old_indices.find(name);
             if( fetched ) {
+                if( !case_sensitive && (*fetched)->HasInode(0) )
+                    fetched_by_inode[(*fetched)->Inode(0)].emplace_back((*fetched)->Filename(0));
                 appended.emplace_back(*fetched);
-                if( old_it != old_indices.end() )
-                    removed.push_back(old_it->second);
             }
             else if( fetched.error().Domain() == Error::POSIX && fetched.error().Code() == ENOENT ) {
-                if( old_it != old_indices.end() )
-                    removed.push_back(old_it->second);
+                // Entry no longer exists on disk; any matching entry in 'base' will be dropped below.
             }
             else {
                 InvalidateDirectory(_directory);
@@ -307,11 +393,39 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
             }
         }
 
-        if( removed.empty() && appended.empty() )
-            return base;
+        std::vector<unsigned> removed;
+        removed.reserve(dirty_set.size());
+        for( unsigned i = 0, e = base->Count(); i != e; ++i ) {
+            const std::string_view fn = base->Filename(i);
+            bool match = dirty_set.contains(fn);
+            if( !match && !case_sensitive ) {
+                if( TryFoldAsciiLower(fn, tmp_lower) ) {
+                    match = folded_ascii_targets.contains(tmp_lower);
+                }
+                else if( base->HasInode(i) ) {
+                    if( const auto it = fetched_by_inode.find(base->Inode(i)); it != fetched_by_inode.end() ) {
+                        const CFStringRef base_cf = base->FilenameCF(i);
+                        for( const std::string &cand : it->second ) {
+                            if( const base::CFString cand_cf(cand);
+                                base_cf != nullptr && cand_cf &&
+                                CFStringCompare(base_cf, *cand_cf, kCFCompareCaseInsensitive | kCFCompareNonliteral) ==
+                                    kCFCompareEqualTo ) {
+                                match = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if( match )
+                removed.push_back(i);
+        }
 
-        std::ranges::sort(removed);
-        removed.erase(std::ranges::unique(removed).begin(), removed.end());
+        if( removed.empty() && appended.empty() ) {
+            patch_resolved = true;
+            return base;
+        }
+
         VFSListingPtr patched = VFSListing::ProducePatchedListing(*base, removed, appended);
         if( !patched ) {
             InvalidateDirectory(_directory);
@@ -324,10 +438,12 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
                 if( e.directory == _directory && e.flags == norm_flags && !e.invalidated && e.listing == base ) {
                     e.listing = patched;
                     e.last_used = std::chrono::steady_clock::now();
+                    e.patching = false;
                     break;
                 }
             }
         }
+        patch_resolved = true;
         return patched;
     }
 };
@@ -392,6 +508,12 @@ void NativeHost::ClearDirectoryCache()
 {
     if( m_DirectoryCache )
         m_DirectoryCache->Clear();
+}
+
+void NativeHost::NotifyPathMutated(const std::string_view _path)
+{
+    if( m_DirectoryCache )
+        m_DirectoryCache->NotifyPathMutated(_path);
 }
 
 bool NativeHost::ShouldProduceThumbnails() const

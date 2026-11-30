@@ -209,7 +209,8 @@ int Fetching::ReadDirAttributesStat(const int _dir_fd,
                                     const char *_dir_path,
                                     const std::function<bool(size_t _fetched_now)> &_cb_fetch,
                                     const Callback &_cb_param,
-                                    const std::function<bool()> &_cancelled)
+                                    const std::function<bool()> &_cancelled,
+                                    const size_t _max_entries)
 {
     const int dup_fd = dup(_dir_fd);
     if( dup_fd < 0 )
@@ -235,6 +236,7 @@ int Fetching::ReadDirAttributesStat(const int _dir_fd,
     std::vector<struct ::stat> batch_stats;
     std::vector<uint8_t> batch_ok;
     size_t batch_limit = kFirstBatchSize;
+    size_t total_delivered = 0;
 
     auto process_batch = [&]() -> bool {
         const size_t n = batch_names.size();
@@ -290,10 +292,17 @@ int Fetching::ReadDirAttributesStat(const int _dir_fd,
             valid_count += ok;
         if( valid_count == 0 )
             return true;
-        if( !_cb_fetch(valid_count) )
+        size_t to_deliver = valid_count;
+        if( _max_entries != 0 ) {
+            if( total_delivered >= _max_entries )
+                return false;
+            to_deliver = std::min(valid_count, _max_entries - total_delivered);
+        }
+        if( !_cb_fetch(to_deliver) )
             return false;
 
-        for( size_t i = 0; i != n; ++i ) {
+        size_t delivered_now = 0;
+        for( size_t i = 0; i != n && delivered_now != to_deliver; ++i ) {
             if( batch_ok[i] == 0 )
                 continue;
             const struct ::stat &stat_buffer = batch_stats[i];
@@ -313,11 +322,19 @@ int Fetching::ReadDirAttributesStat(const int _dir_fd,
             params.ext_flags = 0;
             params.size = S_ISDIR(stat_buffer.st_mode) ? -1 : stat_buffer.st_size;
             _cb_param(params);
+            ++delivered_now;
         }
-        return true;
+        total_delivered += delivered_now;
+        return _max_entries == 0 || total_delivered < _max_entries;
     };
 
-    batch_names.reserve(batch_limit);
+    const auto effective_limit = [&]() -> size_t {
+        if( _max_entries == 0 )
+            return batch_limit;
+        return total_delivered < _max_entries ? std::min(batch_limit, _max_entries - total_delivered) : 0;
+    };
+
+    batch_names.reserve(effective_limit());
     while( auto *const entp = ::readdir(dirp) ) {
         if( _cancelled && _cancelled() )
             return 0;
@@ -327,12 +344,12 @@ int Fetching::ReadDirAttributesStat(const int _dir_fd,
             continue;
 
         batch_names.emplace_back(entp->d_name, entp->d_namlen);
-        if( batch_names.size() >= batch_limit ) {
+        if( batch_names.size() >= effective_limit() ) {
             if( !process_batch() )
                 return 0;
             batch_names.clear();
             batch_limit = kNextBatchSize;
-            batch_names.reserve(batch_limit);
+            batch_names.reserve(effective_limit());
         }
     }
 

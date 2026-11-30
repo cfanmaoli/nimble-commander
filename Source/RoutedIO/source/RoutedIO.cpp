@@ -22,7 +22,7 @@ PosixIOInterface &RoutedIO::Default = IOWrappedCreateProxy();
 
 static const char *g_HelperLabel = "info.filesmanager.Files.PrivilegedIOHelperV3";
 static const char *g_HelperPlistName = "info.filesmanager.Files.PrivilegedIOHelperV3.plist";
-static constexpr int64_t g_ExpectedHelperProtocolVersion = 3;
+static constexpr int64_t g_ExpectedHelperProtocolVersion = 4;
 static constexpr std::string_view g_ExpectedHelperPathSuffix =
     "/Contents/Library/LaunchServices/info.filesmanager.Files.PrivilegedIOHelperV3";
 static const char *g_LegacyHelperLabel = "info.filesmanager.Files.PrivilegedIOHelperV2";

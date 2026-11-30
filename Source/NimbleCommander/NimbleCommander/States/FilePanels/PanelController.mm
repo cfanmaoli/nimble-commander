@@ -1721,6 +1721,7 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
             size_t pending_count = 0;
             bool producer_done = false;
             bool cancelled = false;
+            bool merger_failed = false;
             bool merger_started = false;
         };
         auto pipe = std::make_shared<StreamingMergePipeline>();
@@ -1736,33 +1737,34 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
             merge_group.Wait();
         });
         const auto apply_merge_batch =
-            [self, stream_id, stream_state](const std::shared_ptr<std::vector<VFSListingPtr>> &_batch) {
-                if( _batch->empty() || m_StreamingLoadId.load() != stream_id || m_DirectoryLoadingQ.IsStopped() ||
-                    !stream_state->listing )
+            [self, stream_id, stream_state](const std::shared_ptr<std::vector<VFSListingPtr>> &_batch) -> bool {
+            if( _batch->empty() || m_StreamingLoadId.load() != stream_id || m_DirectoryLoadingQ.IsStopped() ||
+                !stream_state->listing )
+                return true;
+            unsigned appended = 0;
+            for( const VFSListingPtr &chunk : *_batch )
+                appended += chunk->Count();
+            VFSListingPtr patched = VFSListing::ProducePatchedListing(*stream_state->listing, {}, *_batch);
+            if( patched == nullptr )
+                patched = ProducePatchedListingGeneric(*stream_state->listing, {}, *_batch);
+            if( patched == nullptr )
+                return false;
+            auto prepared_append = std::make_shared<data::Model::PreparedAppend>(
+                data::Model::PrepareAppend(patched, appended, *stream_state));
+            m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
+            dispatch_or_run_in_main_queue([self, stream_id, batch = _batch, prepared_append] {
+                const auto finish_pending =
+                    at_scope_end([self] { m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel); });
+                if( m_StreamingLoadId.load() != stream_id )
                     return;
-                unsigned appended = 0;
-                for( const VFSListingPtr &chunk : *_batch )
-                    appended += chunk->Count();
-                VFSListingPtr patched = VFSListing::ProducePatchedListing(*stream_state->listing, {}, *_batch);
-                if( patched == nullptr )
-                    patched = ProducePatchedListingGeneric(*stream_state->listing, {}, *_batch);
-                if( patched == nullptr )
-                    return;
-                auto prepared_append = std::make_shared<data::Model::PreparedAppend>(
-                    data::Model::PrepareAppend(patched, appended, *stream_state));
-                m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
-                dispatch_or_run_in_main_queue([self, stream_id, batch = _batch, prepared_append] {
-                    const auto finish_pending =
-                        at_scope_end([self] { m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel); });
-                    if( m_StreamingLoadId.load() != stream_id )
-                        return;
-                    const unsigned total_count = prepared_append->listing->Count();
-                    const unsigned chunk_count = prepared_append->appended_count;
-                    [self applyPreparedAppend:std::move(*prepared_append) fallbackBatch:*batch];
-                    if( std::getenv("NC_PERF_LOG") != nullptr )
-                        PerfLog("[perf] stream n={} chunk={}", total_count, chunk_count);
-                });
-            };
+                const unsigned total_count = prepared_append->listing->Count();
+                const unsigned chunk_count = prepared_append->appended_count;
+                [self applyPreparedAppend:std::move(*prepared_append) fallbackBatch:*batch];
+                if( std::getenv("NC_PERF_LOG") != nullptr )
+                    PerfLog("[perf] stream n={} chunk={}", total_count, chunk_count);
+            });
+            return true;
+        };
         const auto flush_sync_pending = [pipe, apply_merge_batch] {
             auto batch = std::make_shared<std::vector<VFSListingPtr>>();
             {
@@ -1770,7 +1772,10 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                 batch->swap(pipe->pending_chunks);
                 pipe->pending_count = 0;
             }
-            apply_merge_batch(batch);
+            if( !apply_merge_batch(batch) ) {
+                const std::lock_guard<std::mutex> lock(pipe->mutex);
+                pipe->merger_failed = true;
+            }
         };
         auto sync_flush_index = std::make_shared<size_t>(0);
         auto sync_last_flush =
@@ -1811,16 +1816,25 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                     }
                     pipe->cv.notify_all();
                     try {
-                        apply_merge_batch(batch);
+                        if( !apply_merge_batch(batch) ) {
+                            Log::Error("[PanelController] streaming merge failed to patch listing");
+                            const std::lock_guard<std::mutex> lock(pipe->mutex);
+                            pipe->merger_failed = true;
+                            pipe->cancelled = true;
+                            pipe->cv.notify_all();
+                            return;
+                        }
                     } catch( const std::exception &e ) {
                         Log::Error("[PanelController] streaming merge failed: {}", e.what());
                         const std::lock_guard<std::mutex> lock(pipe->mutex);
+                        pipe->merger_failed = true;
                         pipe->cancelled = true;
                         pipe->cv.notify_all();
                         return;
                     } catch( ... ) {
                         Log::Error("[PanelController] streaming merge failed with unknown exception");
                         const std::lock_guard<std::mutex> lock(pipe->mutex);
+                        pipe->merger_failed = true;
                         pipe->cancelled = true;
                         pipe->cv.notify_all();
                         return;
@@ -1956,12 +1970,22 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         else if( !was_cancelled ) {
             flush_sync_pending();
         }
-        if( stream_result && stream_state->listing && m_StreamingLoadId.load() == stream_id &&
+        bool merger_failed = false;
+        {
+            const std::lock_guard<std::mutex> lock(pipe->mutex);
+            merger_failed = pipe->merger_failed;
+        }
+        std::expected<void, Error> final_result = stream_result;
+        if( merger_failed && (final_result || IsCancellation(final_result.error())) &&
+            m_StreamingLoadId.load() == stream_id && !m_DirectoryLoadingQ.IsStopped() ) {
+            final_result = std::unexpected(Error{Error::POSIX, EIO});
+        }
+        if( final_result && !merger_failed && stream_state->listing && m_StreamingLoadId.load() == stream_id &&
             !m_DirectoryLoadingQ.IsStopped() ) {
             if( auto *const native_host = dynamic_cast<VFSNativeHost *>(&vfs) )
                 native_host->CacheDirectoryListing(directory, fetch_flags, stream_state->listing);
         }
-        if( !stream_result && !IsCancellation(stream_result.error()) && *saw_first_chunk ) {
+        if( !final_result && !IsCancellation(final_result.error()) && *saw_first_chunk ) {
             // The first screenful is already visible, so do not throw it away on a late error;
             // mark the header instead and let the user retry/refresh.
             dispatch_or_run_in_main_queue([self, stream_id] {
@@ -1971,9 +1995,9 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         }
         if( _request->LoadingResultCallback )
             dispatch_or_run_in_main_queue(
-                [callback = _request->LoadingResultCallback, stream_result] { callback(stream_result); });
-        if( !stream_result )
-            return std::unexpected(stream_result.error());
+                [callback = _request->LoadingResultCallback, final_result] { callback(final_result); });
+        if( !final_result )
+            return std::unexpected(final_result.error());
     } catch( std::exception &e ) {
         ShowExceptionAlert(e);
     } catch( ... ) {

@@ -9,9 +9,11 @@
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <thread>
 #include <unordered_set>
 
 #define PREFIX "VFSNative "
@@ -636,6 +638,144 @@ TEST_CASE(PREFIX "Large-directory LRU cache hits, catches up on mutations, respe
     CHECK(d1_reloaded->get() != forced->get());
 }
 
+TEST_CASE(PREFIX "DirectoryCache concurrent readers never observe stale unpatched snapshot")
+{
+    const TestDir tmp;
+    const auto dir = tmp.directory / "concurrent_cache";
+    REQUIRE(std::filesystem::create_directory(dir));
+    constexpr int kInitialFiles = 40;
+    for( int i = 0; i < kInitialFiles; ++i ) {
+        const auto p = dir / fmt::format("f_{:03d}.txt", i);
+        const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        REQUIRE(fd >= 0);
+        ::close(fd);
+    }
+
+    auto &host = *TestEnv().vfs_native;
+    host.ClearDirectoryCache();
+    host.SetDirectoryCacheMinEntries(10);
+    const auto restore_cache = at_scope_end([&] {
+        host.SetDirectoryCacheMinEntries(50'000);
+        host.ClearDirectoryCache();
+    });
+
+    REQUIRE(host.FetchDirectoryListing(dir.native(), 0));
+
+    constexpr int kRounds = 12;
+    constexpr int kReaders = 4;
+    for( int round = 0; round < kRounds; ++round ) {
+        const std::string removed_name = fmt::format("f_{:03d}.txt", round);
+        const std::string added_name = fmt::format("added_{:03d}", round);
+        REQUIRE(host.Unlink((dir / removed_name).native()));
+        REQUIRE(host.CreateDirectory((dir / added_name).native(), 0755));
+
+        std::atomic<int> ready{0};
+        std::atomic<bool> go{false};
+        std::array<bool, kReaders> ok{};
+        std::vector<std::thread> threads;
+        threads.reserve(kReaders);
+        for( int t = 0; t < kReaders; ++t ) {
+            threads.emplace_back([&, t] {
+                ready.fetch_add(1, std::memory_order_release);
+                while( !go.load(std::memory_order_acquire) )
+                    std::this_thread::yield();
+                const auto listing = host.FetchDirectoryListing(dir.native(), 0);
+                if( !listing )
+                    return;
+                bool has_added = false;
+                bool has_removed = false;
+                for( unsigned i = 0; i != (*listing)->Count(); ++i ) {
+                    const std::string_view fn = (*listing)->Filename(i);
+                    if( fn == added_name )
+                        has_added = true;
+                    if( fn == removed_name )
+                        has_removed = true;
+                }
+                ok[t] = has_added && !has_removed;
+            });
+        }
+        while( ready.load(std::memory_order_acquire) != kReaders )
+            std::this_thread::yield();
+        go.store(true, std::memory_order_release);
+        for( auto &th : threads )
+            th.join();
+        for( int t = 0; t < kReaders; ++t )
+            CHECK(ok[t]);
+    }
+}
+
+TEST_CASE(PREFIX "DirectoryCache tracks CreateFile writes and deduplicates case-only renames")
+{
+    const TestDir tmp;
+    const auto dir = tmp.directory / "cache_case_and_create";
+    REQUIRE(std::filesystem::create_directory(dir));
+    constexpr int kFiles = 12;
+    for( int i = 0; i < kFiles; ++i ) {
+        const auto p = dir / fmt::format("item_{:02d}.txt", i);
+        const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        REQUIRE(fd >= 0);
+        ::close(fd);
+    }
+
+    auto &host = *TestEnv().vfs_native;
+    host.ClearDirectoryCache();
+    host.SetDirectoryCacheMinEntries(10);
+    const auto restore_cache = at_scope_end([&] {
+        host.SetDirectoryCacheMinEntries(50'000);
+        host.ClearDirectoryCache();
+    });
+
+    const auto initial = host.FetchDirectoryListing(dir.native(), 0);
+    REQUIRE(initial);
+    REQUIRE((*initial)->Count() == static_cast<unsigned>(kFiles + 1));
+
+    // Creating and writing a file via NativeHost::CreateFile must immediately mark the directory dirty.
+    const auto created_path = (dir / "created_via_vfs.bin").native();
+    const auto file = host.CreateFile(created_path);
+    REQUIRE(file);
+    REQUIRE((*file)->Open(VFSFlags::OF_Write | VFSFlags::OF_Create | 0644));
+    const std::string payload = "hello_cache";
+    REQUIRE((*file)->Write(payload.data(), payload.size()));
+    REQUIRE((*file)->Close());
+
+    const auto after_create = host.FetchDirectoryListing(dir.native(), 0);
+    REQUIRE(after_create);
+    bool found_created = false;
+    uint64_t created_size = 0;
+    for( unsigned i = 0; i != (*after_create)->Count(); ++i ) {
+        if( (*after_create)->Filename(i) == "created_via_vfs.bin" ) {
+            found_created = true;
+            created_size = (*after_create)->Size(i);
+        }
+    }
+    CHECK(found_created);
+    CHECK(created_size == payload.size());
+
+    // On case-insensitive volumes, renaming only the case of an existing file and notifying only
+    // the new name (as FSEvents may do) must replace the old entry instead of duplicating it.
+    if( ::pathconf(dir.c_str(), _PC_CASE_SENSITIVE) == 0 ) {
+        const auto old_p = dir / "item_00.txt";
+        const auto new_p = dir / "ITEM_00.TXT";
+        REQUIRE(::rename(old_p.c_str(), new_p.c_str()) == 0);
+        host.NotifyPathMutated(new_p.native());
+
+        const auto after_case_rename = host.FetchDirectoryListing(dir.native(), 0);
+        REQUIRE(after_case_rename);
+        int old_case_count = 0;
+        int new_case_count = 0;
+        for( unsigned i = 0; i != (*after_case_rename)->Count(); ++i ) {
+            const std::string_view fn = (*after_case_rename)->Filename(i);
+            if( fn == "item_00.txt" )
+                ++old_case_count;
+            if( fn == "ITEM_00.TXT" )
+                ++new_case_count;
+        }
+        CHECK(old_case_count == 0);
+        CHECK(new_case_count == 1);
+        CHECK((*after_case_rename)->Count() == (*after_create)->Count());
+    }
+}
+
 TEST_CASE(PREFIX "ReadDirAttributesStat streams batches with bounded-parallel fstatat and supports cancellation")
 {
     const TestDir tmp;
@@ -692,6 +832,21 @@ TEST_CASE(PREFIX "ReadDirAttributesStat streams batches with bounded-parallel fs
     CHECK(names.size() == static_cast<size_t>(kFiles + 2));
     CHECK(saw_subdir);
     CHECK(saw_symlink);
+
+    // Verify _max_entries caps the number of delivered entries cleanly without overshooting.
+    const int capped_fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    REQUIRE(capped_fd >= 0);
+    const auto close_capped = at_scope_end([capped_fd] { ::close(capped_fd); });
+    size_t capped_count = 0;
+    const int capped_rc = nc::vfs::native::Fetching::ReadDirAttributesStat(
+        capped_fd,
+        dir_prefix.c_str(),
+        [](const size_t /*_fetched*/) { return true; },
+        [&](const nc::vfs::native::Fetching::CallbackParams & /*_p*/) { ++capped_count; },
+        {},
+        25);
+    CHECK(capped_rc == 0);
+    CHECK(capped_count == 25);
 
     // Verify ReadDirAttributesBulk propagates ENOTSUP and _prefer_helper through PosixIOInterface.
     class SpyBulkIO final : public nc::routedio::PosixIOInterfaceNative

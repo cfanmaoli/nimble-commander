@@ -153,10 +153,12 @@ void AppendDirectory(SharedState &_state,
     const auto begin = std::chrono::steady_clock::now();
     const bool use_bulk = !opened_via_helper && (!io.isrouted() || access(dir.c_str(), R_OK | X_OK) == 0);
     int ret = use_bulk ? native::Fetching::ReadDirAttributesBulk(fd, on_batch, on_entry, remaining_items)
-                       : native::Fetching::ReadDirAttributesStat(fd, dir.c_str(), on_batch, on_entry, _stop_requested);
+                       : native::Fetching::ReadDirAttributesStat(
+                             fd, dir.c_str(), on_batch, on_entry, _stop_requested, remaining_items);
     if( use_bulk && (ret == EACCES || ret == EPERM) && io.isrouted() && processed_entries == 0 ) {
         lseek(fd, 0, SEEK_SET);
-        std::ignore = native::Fetching::ReadDirAttributesStat(fd, dir.c_str(), on_batch, on_entry, _stop_requested);
+        std::ignore = native::Fetching::ReadDirAttributesStat(
+            fd, dir.c_str(), on_batch, on_entry, _stop_requested, remaining_items);
     }
     ::close(fd);
     // The bulk call also stops when it runs into the entry cap - the listing is incomplete then,

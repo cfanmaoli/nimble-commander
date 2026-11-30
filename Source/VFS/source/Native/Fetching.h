@@ -49,7 +49,8 @@ public:
                                      const char *_dir_path,
                                      const std::function<bool(size_t _fetched_now)> &_cb_fetch,
                                      const Callback &_cb_param,
-                                     const std::function<bool()> &_cancelled = {});
+                                     const std::function<bool()> &_cancelled = {},
+                                     size_t _max_entries = 0);
 
     /**
      * the most performant way to fetch data

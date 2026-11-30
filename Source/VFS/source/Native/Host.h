@@ -125,6 +125,7 @@ public:
     void CacheDirectoryListing(std::string_view _path, unsigned long _flags, VFSListingPtr _listing);
     void SetDirectoryCacheMinEntries(size_t _min_entries) noexcept;
     void ClearDirectoryCache();
+    void NotifyPathMutated(std::string_view _path);
 
 private:
     struct DirectoryCache;
