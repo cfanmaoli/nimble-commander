@@ -270,6 +270,137 @@ TEST_CASE(PREFIX "Filename arena handles edge cases, multi-run removals and empt
     CHECK(std::string_view{from_empty->FilenameC(0)} == "appended_entry.bin");
 }
 
+TEST_CASE(PREFIX "Preserves 64-bit timestamps before 1901 and after 2038 across Build and ProducePatchedListing")
+{
+    constexpr time_t t_1890 = -2'524'521'600LL; // 1890-01-01T00:00:00Z (< INT32_MIN)
+    constexpr time_t t_2025 = 1'735'689'600LL;  // 2025-01-01T00:00:00Z (in int32 range)
+    constexpr time_t t_2038 = static_cast<time_t>(std::numeric_limits<int32_t>::max());
+    constexpr time_t t_2040 = 2'208'988'800LL; // 2040-01-01T00:00:00Z (> INT32_MAX)
+    constexpr time_t t_2050 = 2'524'608'000LL; // 2050-01-01T00:00:00Z (> INT32_MAX)
+
+    // 1. Compact base listing (all timestamps in 1901..2038).
+    ListingInput base_in;
+    base_in.hosts.insert(0, TestEnv().vfs_native);
+    base_in.directories.insert(0, "/dir/");
+    base_in.filenames = {"a_2025", "b_2038"};
+    base_in.unix_modes = {S_IFREG | 0644, S_IFREG | 0644};
+    base_in.unix_types = {DT_REG, DT_REG};
+    base_in.atimes.reset(variable_container<>::type::dense);
+    base_in.mtimes.reset(variable_container<>::type::dense);
+    base_in.ctimes.reset(variable_container<>::type::dense);
+    base_in.btimes.reset(variable_container<>::type::dense);
+    base_in.atimes.resize(2);
+    base_in.mtimes.resize(2);
+    base_in.ctimes.resize(2);
+    base_in.btimes.resize(2);
+    base_in.atimes[0] = t_2025;
+    base_in.atimes[1] = t_2038;
+    base_in.mtimes[0] = t_2025;
+    base_in.mtimes[1] = t_2038;
+    base_in.ctimes[0] = t_2025;
+    base_in.ctimes[1] = t_2038;
+    base_in.btimes[0] = t_2025;
+    base_in.btimes[1] = t_2038;
+    base_in.add_times.insert(1, t_2038);
+    const auto compact_base = Listing::Build(std::move(base_in));
+    REQUIRE(compact_base);
+    CHECK(compact_base->MTime(0) == t_2025);
+    CHECK(compact_base->MTime(1) == t_2038);
+    CHECK(compact_base->AddTime(1) == t_2038);
+
+    // 2. Appended listing with pre-1901 and post-2038 timestamps across all five columns.
+    ListingInput wide_in;
+    wide_in.hosts.insert(0, TestEnv().vfs_native);
+    wide_in.directories.insert(0, "/dir/");
+    wide_in.filenames = {"c_1890", "d_2040"};
+    wide_in.unix_modes = {S_IFREG | 0644, S_IFREG | 0644};
+    wide_in.unix_types = {DT_REG, DT_REG};
+    wide_in.atimes.reset(variable_container<>::type::dense);
+    wide_in.mtimes.reset(variable_container<>::type::dense);
+    wide_in.ctimes.reset(variable_container<>::type::dense);
+    wide_in.btimes.reset(variable_container<>::type::dense);
+    wide_in.atimes.resize(2);
+    wide_in.mtimes.resize(2);
+    wide_in.ctimes.resize(2);
+    wide_in.btimes.resize(2);
+    wide_in.atimes[0] = t_1890;
+    wide_in.atimes[1] = t_2040;
+    wide_in.mtimes[0] = t_1890;
+    wide_in.mtimes[1] = t_2040;
+    wide_in.ctimes[0] = t_1890;
+    wide_in.ctimes[1] = t_2040;
+    wide_in.btimes[0] = t_1890;
+    wide_in.btimes[1] = t_2040;
+    wide_in.add_times.insert(0, t_1890);
+    wide_in.add_times.insert(1, t_2050);
+    const auto wide_chunk = Listing::Build(std::move(wide_in));
+    REQUIRE(wide_chunk);
+    CHECK(wide_chunk->ATime(0) == t_1890);
+    CHECK(wide_chunk->MTime(0) == t_1890);
+    CHECK(wide_chunk->CTime(0) == t_1890);
+    CHECK(wide_chunk->BTime(0) == t_1890);
+    CHECK(wide_chunk->AddTime(0) == t_1890);
+    CHECK(wide_chunk->ATime(1) == t_2040);
+    CHECK(wide_chunk->MTime(1) == t_2040);
+    CHECK(wide_chunk->CTime(1) == t_2040);
+    CHECK(wide_chunk->BTime(1) == t_2040);
+    CHECK(wide_chunk->AddTime(1) == t_2050);
+    // Wide 64-bit time columns use strictly more memory than compact 32-bit time columns.
+    CHECK(wide_chunk->ApproximateMemoryFootprint() > compact_base->ApproximateMemoryFootprint());
+
+    // 3. Patching a compact base with a wide chunk promotes columns without clamping.
+    const auto promoted = Listing::ProducePatchedListing(*compact_base, {}, {wide_chunk});
+    REQUIRE(promoted);
+    REQUIRE(promoted->Count() == 4);
+    CHECK(promoted->MTime(0) == t_2025);
+    CHECK(promoted->MTime(1) == t_2038);
+    CHECK(promoted->MTime(2) == t_1890);
+    CHECK(promoted->MTime(3) == t_2040);
+    CHECK(promoted->ATime(2) == t_1890);
+    CHECK(promoted->CTime(3) == t_2040);
+    CHECK(promoted->BTime(3) == t_2040);
+    CHECK_FALSE(promoted->HasAddTime(0));
+    CHECK(promoted->AddTime(1) == t_2038);
+    CHECK(promoted->AddTime(2) == t_1890);
+    CHECK(promoted->AddTime(3) == t_2050);
+
+    // 4. Removing from a wide listing and appending a compact chunk preserves wide timestamps.
+    ListingInput tail_in;
+    tail_in.hosts.insert(0, TestEnv().vfs_native);
+    tail_in.directories.insert(0, "/dir/");
+    tail_in.filenames = {"e_2025"};
+    tail_in.unix_modes = {S_IFREG | 0644};
+    tail_in.unix_types = {DT_REG};
+    tail_in.mtimes.insert(0, t_2025);
+    const auto compact_tail = Listing::Build(std::move(tail_in));
+    REQUIRE(compact_tail);
+    const std::vector<unsigned> removed = {0};
+    const auto patched_wide = Listing::ProducePatchedListing(*promoted, removed, {compact_tail});
+    REQUIRE(patched_wide);
+    REQUIRE(patched_wide->Count() == 4);
+    CHECK(patched_wide->MTime(0) == t_2038);
+    CHECK(patched_wide->MTime(1) == t_1890);
+    CHECK(patched_wide->MTime(2) == t_2040);
+    CHECK(patched_wide->MTime(3) == t_2025);
+    CHECK(patched_wide->AddTime(0) == t_2038);
+    CHECK(patched_wide->AddTime(1) == t_1890);
+    CHECK(patched_wide->AddTime(2) == t_2050);
+    CHECK_FALSE(patched_wide->HasAddTime(3));
+
+    // 5. Common-mode out-of-range timestamp is preserved verbatim.
+    ListingInput common_in;
+    common_in.hosts.insert(0, TestEnv().vfs_native);
+    common_in.directories.insert(0, "/dir/");
+    common_in.filenames = {"f1", "f2"};
+    common_in.unix_modes = {S_IFREG | 0644, S_IFREG | 0644};
+    common_in.unix_types = {DT_REG, DT_REG};
+    common_in.mtimes = variable_container<time_t>{t_2050};
+    const auto common_wide = Listing::Build(std::move(common_in));
+    REQUIRE(common_wide);
+    CHECK(common_wide->MTime(0) == t_2050);
+    CHECK(common_wide->MTime(1) == t_2050);
+}
+
 } // namespace
 
 #undef PREFIX

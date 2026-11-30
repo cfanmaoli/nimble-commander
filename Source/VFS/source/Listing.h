@@ -9,6 +9,7 @@
 #include <chrono>
 #include <span>
 #include <string_view>
+#include <variant>
 #include <atomic>
 #include <ankerl/unordered_dense.h>
 
@@ -223,14 +224,48 @@ private:
     base::variable_container<std::string> m_Directories;
     base::variable_container<uint64_t> m_Sizes;
     base::variable_container<uint64_t> m_Inodes;
-    // Times are stored as 32-bit epoch seconds: this halves the footprint of the five time columns
-    // (20MB for a million entries) and 1901..2038 covers everything a file manager realistically
-    // deals with. Out-of-range values are clamped when they are stored in Build().
-    base::variable_container<int32_t> m_ATimes;
-    base::variable_container<int32_t> m_MTimes;
-    base::variable_container<int32_t> m_CTimes;
-    base::variable_container<int32_t> m_BTimes;
-    base::variable_container<int32_t> m_AddTimes;
+    // Times are stored as 32-bit epoch seconds when every entry in a column fits in int32_t
+    // (1901..2038, halving the footprint of large listings), and automatically use full 64-bit
+    // time_t whenever any timestamp falls outside that range so values are never clamped or lost.
+    struct TimeColumn {
+        using Compact = base::variable_container<int32_t>;
+        using Wide = base::variable_container<time_t>;
+
+        std::variant<Compact, Wide> storage{Compact{base::variable_container<>::type::sparse}};
+
+        [[nodiscard]] bool is_compact() const noexcept { return std::holds_alternative<Compact>(storage); }
+        [[nodiscard]] bool empty() const noexcept
+        {
+            return std::visit([](const auto &_c) { return _c.empty(); }, storage);
+        }
+        [[nodiscard]] base::variable_container<>::type mode() const noexcept
+        {
+            return std::visit([](const auto &_c) { return _c.mode(); }, storage);
+        }
+        [[nodiscard]] bool has(unsigned _ind) const noexcept
+        {
+            if( const auto *compact = std::get_if<Compact>(&storage) )
+                return compact->has(_ind);
+            return std::get<Wide>(storage).has(_ind);
+        }
+        [[nodiscard]] time_t at(unsigned _ind) const
+        {
+            if( const auto *compact = std::get_if<Compact>(&storage) )
+                return static_cast<time_t>((*compact)[_ind]);
+            return std::get<Wide>(storage)[_ind];
+        }
+        [[nodiscard]] size_t dense_size() const noexcept
+        {
+            return std::visit([](const auto &_c) { return _c.dense_values().size(); }, storage);
+        }
+    };
+    static TimeColumn BuildTimeColumn(base::variable_container<time_t> &&_src, unsigned _count);
+
+    TimeColumn m_ATimes;
+    TimeColumn m_MTimes;
+    TimeColumn m_CTimes;
+    TimeColumn m_BTimes;
+    TimeColumn m_AddTimes;
     base::variable_container<uid_t> m_UIDS;
     base::variable_container<gid_t> m_GIDS;
     base::variable_container<uint32_t> m_UnixFlags;

@@ -136,40 +136,69 @@ Listing::~Listing()
             CFRelease(s);
 }
 
-// Times are stored as 32-bit epoch seconds inside the listing - clamp whatever doesn't fit.
-static int32_t ToCompactTime(const time_t _t) noexcept
+static bool FitsInInt32(const time_t _t) noexcept
 {
-    return static_cast<int32_t>(
-        std::clamp<time_t>(_t, std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()));
+    return _t >= std::numeric_limits<int32_t>::min() && _t <= std::numeric_limits<int32_t>::max();
 }
 
-static variable_container<int32_t> CompactTimes(const variable_container<time_t> &_src, const unsigned _count)
+Listing::TimeColumn Listing::BuildTimeColumn(variable_container<time_t> &&_src, const unsigned _count)
 {
-    const auto clamp = [](time_t _t) { return ToCompactTime(_t); };
+    TimeColumn col;
     switch( _src.mode() ) {
         case variable_container<>::type::common:
-            return {clamp(_src[0])};
+            if( FitsInInt32(_src[0]) )
+                col.storage = TimeColumn::Compact{static_cast<int32_t>(_src[0])};
+            else
+                col.storage = TimeColumn::Wide{_src[0]};
+            return col;
         case variable_container<>::type::dense: {
             const auto src = _src.dense_values();
             // an empty dense container means "no such attribute" (e.g. a names-only listing)
             if( src.size() != _count )
-                return {variable_container<>::type::sparse};
-            variable_container<int32_t> dst(variable_container<>::type::dense);
-            dst.resize(_count);
-            auto values = dst.dense_values();
-            for( size_t i = 0; i != values.size(); ++i )
-                values[i] = clamp(src[i]);
-            return dst;
+                return col;
+            bool all_fit = true;
+            for( const time_t t : src ) {
+                if( !FitsInInt32(t) ) {
+                    all_fit = false;
+                    break;
+                }
+            }
+            if( all_fit ) {
+                TimeColumn::Compact dst(variable_container<>::type::dense);
+                dst.resize(_count);
+                auto values = dst.dense_values();
+                for( size_t i = 0; i != values.size(); ++i )
+                    values[i] = static_cast<int32_t>(src[i]);
+                col.storage = std::move(dst);
+            }
+            else {
+                _src.shrink_to_fit();
+                col.storage = std::move(_src);
+            }
+            return col;
         }
         case variable_container<>::type::sparse: {
-            variable_container<int32_t> dst(variable_container<>::type::sparse);
-            for( size_t i = 0; i != _count; ++i )
-                if( _src.has(i) )
-                    dst.insert(i, clamp(_src[i]));
-            return dst;
+            bool all_fit = true;
+            for( size_t i = 0; i != _count; ++i ) {
+                if( _src.has(i) && !FitsInInt32(_src[i]) ) {
+                    all_fit = false;
+                    break;
+                }
+            }
+            if( all_fit ) {
+                TimeColumn::Compact dst(variable_container<>::type::sparse);
+                for( size_t i = 0; i != _count; ++i )
+                    if( _src.has(i) )
+                        dst.insert(i, static_cast<int32_t>(_src[i]));
+                col.storage = std::move(dst);
+            }
+            else {
+                col.storage = std::move(_src);
+            }
+            return col;
         }
     }
-    return {variable_container<>::type::sparse};
+    return col;
 }
 
 base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
@@ -218,11 +247,11 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
     l->m_DisplayFilenames = std::move(_input.display_filenames);
     l->m_Sizes = std::move(_input.sizes);
     l->m_Inodes = std::move(_input.inodes);
-    l->m_ATimes = CompactTimes(_input.atimes, l->m_ItemsCount);
-    l->m_BTimes = CompactTimes(_input.btimes, l->m_ItemsCount);
-    l->m_CTimes = CompactTimes(_input.ctimes, l->m_ItemsCount);
-    l->m_MTimes = CompactTimes(_input.mtimes, l->m_ItemsCount);
-    l->m_AddTimes = CompactTimes(_input.add_times, l->m_ItemsCount);
+    l->m_ATimes = BuildTimeColumn(std::move(_input.atimes), l->m_ItemsCount);
+    l->m_BTimes = BuildTimeColumn(std::move(_input.btimes), l->m_ItemsCount);
+    l->m_CTimes = BuildTimeColumn(std::move(_input.ctimes), l->m_ItemsCount);
+    l->m_MTimes = BuildTimeColumn(std::move(_input.mtimes), l->m_ItemsCount);
+    l->m_AddTimes = BuildTimeColumn(std::move(_input.add_times), l->m_ItemsCount);
     l->m_UnixModes = std::move(_input.unix_modes);
     l->m_UnixTypes = std::move(_input.unix_types);
     trim(l->m_UnixModes);
@@ -335,7 +364,7 @@ Listing::ProducePatchedListing(const Listing &_base,
     // ones we fill sparsely as sparse instead, so absent entries report as absent
     l->m_DisplayFilenames = variable_container<std::string>(variable_container<>::type::sparse);
     l->m_Symlinks = variable_container<std::string>(variable_container<>::type::sparse);
-    l->m_AddTimes = variable_container<int32_t>(variable_container<>::type::sparse);
+    l->m_AddTimes = TimeColumn{};
 
     l->m_FilenameArena.resize(total_arena_bytes);
     l->m_FilenameOffsets.resize(static_cast<size_t>(new_count) + 1);
@@ -497,25 +526,97 @@ Listing::ProducePatchedListing(const Listing &_base,
             std::copy_n(src_values.begin() + _src_begin, _len, dst_values.begin() + _dst_begin);
         });
     };
+    const auto column_needs_wide = [&](const TimeColumn Listing::*_col) {
+        if( !(_base.*_col).is_compact() )
+            return true;
+        for( const auto &al : _appended )
+            if( !(al.get()->*_col).is_compact() )
+                return true;
+        return false;
+    };
+    const auto patch_time_dense = [&](TimeColumn &_dst, const TimeColumn &_src, const bool _wide) {
+        auto make_empty = [&] {
+            if( _wide )
+                _dst.storage = TimeColumn::Wide(variable_container<>::type::sparse);
+            else
+                _dst.storage = TimeColumn::Compact(variable_container<>::type::sparse);
+        };
+        if( _src.empty() ) {
+            make_empty();
+            return;
+        }
+        if( _src.mode() == variable_container<>::type::common ) {
+            const time_t value = _src.at(0);
+            if( _wide ) {
+                TimeColumn::Wide dst(variable_container<>::type::dense);
+                dst.resize(new_count);
+                std::fill_n(dst.dense_values().begin(), retained_count, value);
+                _dst.storage = std::move(dst);
+            }
+            else {
+                TimeColumn::Compact dst(variable_container<>::type::dense);
+                dst.resize(new_count);
+                std::fill_n(dst.dense_values().begin(), retained_count, static_cast<int32_t>(value));
+                _dst.storage = std::move(dst);
+            }
+            return;
+        }
+        if( _src.dense_size() != old_count ) {
+            make_empty();
+            return;
+        }
+        auto copy_runs = [&](const auto &_src_values, auto &_dst_values) {
+            if( _removed.empty() ) {
+                if( old_count != 0 )
+                    std::copy_n(_src_values.begin(), old_count, _dst_values.begin());
+                return;
+            }
+            for_each_surviving_run([&](const unsigned _src_begin, const unsigned _dst_begin, const unsigned _len) {
+                std::copy_n(_src_values.begin() + _src_begin, _len, _dst_values.begin() + _dst_begin);
+            });
+        };
+        if( _wide ) {
+            TimeColumn::Wide dst(variable_container<>::type::dense);
+            dst.resize(new_count);
+            auto dst_values = dst.dense_values();
+            if( const auto *compact = std::get_if<TimeColumn::Compact>(&_src.storage) )
+                copy_runs(compact->dense_values(), dst_values);
+            else
+                copy_runs(std::get<TimeColumn::Wide>(_src.storage).dense_values(), dst_values);
+            _dst.storage = std::move(dst);
+        }
+        else {
+            TimeColumn::Compact dst(variable_container<>::type::dense);
+            dst.resize(new_count);
+            auto dst_values = dst.dense_values();
+            copy_runs(std::get<TimeColumn::Compact>(_src.storage).dense_values(), dst_values);
+            _dst.storage = std::move(dst);
+        }
+    };
     patch_dense(l->m_Sizes, _base.m_Sizes);
     patch_dense(l->m_Inodes, _base.m_Inodes);
-    patch_dense(l->m_ATimes, _base.m_ATimes);
-    patch_dense(l->m_MTimes, _base.m_MTimes);
-    patch_dense(l->m_CTimes, _base.m_CTimes);
-    patch_dense(l->m_BTimes, _base.m_BTimes);
+    patch_time_dense(l->m_ATimes, _base.m_ATimes, column_needs_wide(&Listing::m_ATimes));
+    patch_time_dense(l->m_MTimes, _base.m_MTimes, column_needs_wide(&Listing::m_MTimes));
+    patch_time_dense(l->m_CTimes, _base.m_CTimes, column_needs_wide(&Listing::m_CTimes));
+    patch_time_dense(l->m_BTimes, _base.m_BTimes, column_needs_wide(&Listing::m_BTimes));
     patch_dense(l->m_UIDS, _base.m_UIDS);
     patch_dense(l->m_GIDS, _base.m_GIDS);
     patch_dense(l->m_UnixFlags, _base.m_UnixFlags);
+    const bool add_times_wide = column_needs_wide(&Listing::m_AddTimes);
+    if( add_times_wide )
+        l->m_AddTimes.storage = TimeColumn::Wide(variable_container<>::type::sparse);
+    else
+        l->m_AddTimes.storage = TimeColumn::Compact(variable_container<>::type::sparse);
     if( !_base.m_AddTimes.empty() ) {
         bool dense_add_times =
             is_dense_or_common(_base.m_AddTimes) && (_base.m_AddTimes.mode() == variable_container<>::type::common ||
-                                                     _base.m_AddTimes.dense_values().size() == old_count);
+                                                     _base.m_AddTimes.dense_size() == old_count);
         if( dense_add_times ) {
             for( const auto &al : _appended ) {
                 const bool chunk_dense = al->m_ItemsCount == 0 ||
                                          al->m_AddTimes.mode() == variable_container<>::type::common ||
                                          (al->m_AddTimes.mode() == variable_container<>::type::dense &&
-                                          al->m_AddTimes.dense_values().size() == al->m_ItemsCount);
+                                          al->m_AddTimes.dense_size() == al->m_ItemsCount);
                 if( !chunk_dense ) {
                     dense_add_times = false;
                     break;
@@ -523,7 +624,7 @@ Listing::ProducePatchedListing(const Listing &_base,
             }
         }
         if( dense_add_times ) {
-            patch_dense(l->m_AddTimes, _base.m_AddTimes);
+            patch_time_dense(l->m_AddTimes, _base.m_AddTimes, add_times_wide);
         }
         else {
             unsigned d = 0;
@@ -533,8 +634,13 @@ Listing::ProducePatchedListing(const Listing &_base,
                     ++rp;
                     continue;
                 }
-                if( _base.m_AddTimes.has(s) )
-                    l->m_AddTimes.insert(d, _base.m_AddTimes[s]);
+                if( _base.m_AddTimes.has(s) ) {
+                    if( add_times_wide )
+                        std::get<TimeColumn::Wide>(l->m_AddTimes.storage).insert(d, _base.m_AddTimes.at(s));
+                    else
+                        std::get<TimeColumn::Compact>(l->m_AddTimes.storage)
+                            .insert(d, static_cast<int32_t>(_base.m_AddTimes.at(s)));
+                }
                 ++d;
             }
         }
@@ -584,28 +690,33 @@ Listing::ProducePatchedListing(const Listing &_base,
                 l->m_Inodes[appended_dst] = al.HasInode(i) ? al.Inode(i) : 0;
             // the times may be absent from the base listing - then only the ones the
             // appended entry actually carries are stored, sparsely
-            const auto put_time = [&](auto &_dst, const bool _has, const auto _value) {
-                if( _dst.mode() == variable_container<>::type::dense )
-                    _dst[appended_dst] = ToCompactTime(_has ? _value : 0);
-                else if( _has && _dst.mode() == variable_container<>::type::sparse )
-                    _dst.insert(appended_dst, ToCompactTime(_value));
+            const auto put_time = [&](TimeColumn &_dst, const bool _has, const time_t _value) {
+                if( auto *compact = std::get_if<TimeColumn::Compact>(&_dst.storage) ) {
+                    if( compact->mode() == variable_container<>::type::dense )
+                        (*compact)[appended_dst] = static_cast<int32_t>(_has ? _value : 0);
+                    else if( _has && compact->mode() == variable_container<>::type::sparse )
+                        compact->insert(appended_dst, static_cast<int32_t>(_value));
+                }
+                else {
+                    auto &wide = std::get<TimeColumn::Wide>(_dst.storage);
+                    if( wide.mode() == variable_container<>::type::dense )
+                        wide[appended_dst] = _has ? _value : 0;
+                    else if( _has && wide.mode() == variable_container<>::type::sparse )
+                        wide.insert(appended_dst, _value);
+                }
             };
-            put_time(l->m_ATimes, al.HasATime(i), al.ATime(i));
-            put_time(l->m_MTimes, al.HasMTime(i), al.MTime(i));
-            put_time(l->m_CTimes, al.HasCTime(i), al.CTime(i));
-            put_time(l->m_BTimes, al.HasBTime(i), al.BTime(i));
+            put_time(l->m_ATimes, al.HasATime(i), al.HasATime(i) ? al.ATime(i) : 0);
+            put_time(l->m_MTimes, al.HasMTime(i), al.HasMTime(i) ? al.MTime(i) : 0);
+            put_time(l->m_CTimes, al.HasCTime(i), al.HasCTime(i) ? al.CTime(i) : 0);
+            put_time(l->m_BTimes, al.HasBTime(i), al.HasBTime(i) ? al.BTime(i) : 0);
             if( l->m_UIDS.mode() == variable_container<>::type::dense )
                 l->m_UIDS[appended_dst] = al.HasUID(i) ? al.UID(i) : 0;
             if( l->m_GIDS.mode() == variable_container<>::type::dense )
                 l->m_GIDS[appended_dst] = al.HasGID(i) ? al.GID(i) : 0;
             if( l->m_UnixFlags.mode() == variable_container<>::type::dense )
                 l->m_UnixFlags[appended_dst] = al.HasUnixFlags(i) ? al.UnixFlags(i) : 0;
-            if( al.HasAddTime(i) ) {
-                if( l->m_AddTimes.mode() == variable_container<>::type::dense )
-                    l->m_AddTimes[appended_dst] = ToCompactTime(al.AddTime(i));
-                else if( l->m_AddTimes.mode() == variable_container<>::type::sparse )
-                    l->m_AddTimes.insert(appended_dst, ToCompactTime(al.AddTime(i)));
-            }
+            if( al.HasAddTime(i) )
+                put_time(l->m_AddTimes, true, al.AddTime(i));
             if( al_has_symlinks && al.HasSymlink(i) )
                 l->m_Symlinks.insert(appended_dst, al.Symlink(i));
             if( al_has_display && al.HasDisplayFilename(i) ) {
@@ -1065,7 +1176,7 @@ bool Listing::HasATime(unsigned _ind) const
 time_t Listing::ATime(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
-    return m_ATimes.has(_ind) ? static_cast<time_t>(m_ATimes[_ind]) : m_CreationTime;
+    return m_ATimes.has(_ind) ? m_ATimes.at(_ind) : m_CreationTime;
 }
 
 bool Listing::HasMTime(unsigned _ind) const
@@ -1077,7 +1188,7 @@ bool Listing::HasMTime(unsigned _ind) const
 time_t Listing::MTime(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
-    return m_MTimes.has(_ind) ? static_cast<time_t>(m_MTimes[_ind]) : m_CreationTime;
+    return m_MTimes.has(_ind) ? m_MTimes.at(_ind) : m_CreationTime;
 }
 
 bool Listing::HasCTime(unsigned _ind) const
@@ -1089,7 +1200,7 @@ bool Listing::HasCTime(unsigned _ind) const
 time_t Listing::CTime(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
-    return m_CTimes.has(_ind) ? static_cast<time_t>(m_CTimes[_ind]) : m_CreationTime;
+    return m_CTimes.has(_ind) ? m_CTimes.at(_ind) : m_CreationTime;
 }
 
 bool Listing::HasBTime(unsigned _ind) const
@@ -1101,7 +1212,7 @@ bool Listing::HasBTime(unsigned _ind) const
 time_t Listing::BTime(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
-    return m_BTimes.has(_ind) ? static_cast<time_t>(m_BTimes[_ind]) : m_CreationTime;
+    return m_BTimes.has(_ind) ? m_BTimes.at(_ind) : m_CreationTime;
 }
 
 bool Listing::HasAddTime(unsigned _ind) const
@@ -1113,7 +1224,7 @@ bool Listing::HasAddTime(unsigned _ind) const
 time_t Listing::AddTime(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
-    return m_AddTimes.has(_ind) ? static_cast<time_t>(m_AddTimes[_ind]) : BTime(_ind);
+    return m_AddTimes.has(_ind) ? m_AddTimes.at(_ind) : BTime(_ind);
 }
 
 mode_t Listing::UnixMode(unsigned _ind) const
@@ -1225,11 +1336,16 @@ size_t Listing::ApproximateMemoryFootprint() const noexcept
     total += container_bytes(m_Directories, sizeof(std::string));
     total += container_bytes(m_Sizes, sizeof(uint64_t));
     total += container_bytes(m_Inodes, sizeof(uint64_t));
-    total += container_bytes(m_ATimes, sizeof(int32_t));
-    total += container_bytes(m_MTimes, sizeof(int32_t));
-    total += container_bytes(m_CTimes, sizeof(int32_t));
-    total += container_bytes(m_BTimes, sizeof(int32_t));
-    total += container_bytes(m_AddTimes, sizeof(int32_t));
+    const auto time_bytes = [&](const TimeColumn &_col) {
+        if( const auto *compact = std::get_if<TimeColumn::Compact>(&_col.storage) )
+            return container_bytes(*compact, sizeof(int32_t));
+        return container_bytes(std::get<TimeColumn::Wide>(_col.storage), sizeof(time_t));
+    };
+    total += time_bytes(m_ATimes);
+    total += time_bytes(m_MTimes);
+    total += time_bytes(m_CTimes);
+    total += time_bytes(m_BTimes);
+    total += time_bytes(m_AddTimes);
     total += container_bytes(m_UIDS, sizeof(uid_t));
     total += container_bytes(m_GIDS, sizeof(gid_t));
     total += container_bytes(m_UnixFlags, sizeof(uint32_t));

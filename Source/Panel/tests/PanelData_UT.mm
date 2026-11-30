@@ -1076,6 +1076,39 @@ TEST_CASE("PrepareAppend and TryInstallPreparedAppend match ApplyAppendedListing
     CHECK_FALSE(stale_installed);
 }
 
+TEST_CASE("SortByModTime preserves ordering across pre-1901 and post-2038 timestamps")
+{
+    nc::vfs::ListingInput input;
+    input.hosts.insert(0, TestEnv().vfs_native);
+    input.directories.insert(0, "/dir/");
+    input.filenames = {"f_2038", "f_2050", "f_1890", "f_2040"};
+    input.unix_modes = {S_IFREG | 0644, S_IFREG | 0644, S_IFREG | 0644, S_IFREG | 0644};
+    input.unix_types = {DT_REG, DT_REG, DT_REG, DT_REG};
+    input.mtimes.reset(nc::base::variable_container<>::type::dense);
+    input.mtimes.resize(4);
+    input.mtimes[0] = static_cast<time_t>(std::numeric_limits<int32_t>::max());
+    input.mtimes[1] = 2'524'608'000LL;  // 2050
+    input.mtimes[2] = -2'524'521'600LL; // 1890
+    input.mtimes[3] = 2'208'988'800LL;  // 2040
+    const VFSListingPtr listing = VFSListing::Build(std::move(input));
+    REQUIRE(listing != nullptr);
+
+    Model data;
+    data.SetSortMode(SortMode{.sort = SortMode::SortByModTime});
+    data.Load(listing, Model::PanelType::Directory);
+
+    std::vector<std::string> desc;
+    for( int i = 0; i != data.SortedEntriesCount(); ++i )
+        desc.emplace_back(data.EntryAtSortPosition(i).Filename());
+    CHECK(desc == std::vector<std::string>{"f_2050", "f_2040", "f_2038", "f_1890"});
+
+    data.SetSortMode(SortMode{.sort = SortMode::SortByModTimeRev});
+    std::vector<std::string> asc;
+    for( int i = 0; i != data.SortedEntriesCount(); ++i )
+        asc.emplace_back(data.EntryAtSortPosition(i).Filename());
+    CHECK(asc == std::vector<std::string>{"f_1890", "f_2038", "f_2040", "f_2050"});
+}
+
 } // namespace
 
 #undef PREFIX
