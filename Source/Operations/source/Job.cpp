@@ -73,21 +73,24 @@ std::function<void()> Job::Execute()
     if( !IsStopped() )
         SetCompleted();
 
-    m_IsRunning = false;
-
     m_Stats.StopTiming();
 
-    m_CallbackLock.lock();
-    const auto callback = m_OnFinish;
-    m_CallbackLock.unlock();
+    // Extract both callbacks before marking the job not-running and firing m_OnFinish: once
+    // m_OnFinish notifies waiters, the owner may destroy this Job immediately, so Execute()
+    // must not touch any member of 'this' afterwards.
+    std::function<void()> callback;
+    std::function<void()> after_execute;
+    {
+        const auto guard = std::lock_guard{m_CallbackLock};
+        callback = m_OnFinish;
+        after_execute = std::exchange(m_AfterExecute, {});
+    }
+
+    m_IsRunning = false;
+
     if( callback )
         callback();
 
-    // Move and clear the callback before returning so it cannot form a reference cycle with the
-    // owning Operation, and invoke it in Run() after Execute() has completely unwound.
-    m_CallbackLock.lock();
-    auto after_execute = std::exchange(m_AfterExecute, {});
-    m_CallbackLock.unlock();
     return after_execute;
 }
 

@@ -61,14 +61,27 @@ OperationState Operation::State() const
 void Operation::Start()
 {
     if( auto j = GetJob() ) {
-        if( j->IsRunning() )
+        if( j->IsRunning() || j->IsStopped() || j->IsCompleted() )
             return;
+
+        {
+            const std::lock_guard<std::mutex> lock{m_FinishLock};
+            m_Started = true;
+            m_JobFinished = false;
+        }
 
         j->SetFinishCallback([this] { JobFinished(); });
         j->SetPauseCallback([this] { JobPaused(); });
         j->SetResumeCallback([this] { JobPaused(); });
 
-        j->Run();
+        try {
+            j->Run();
+        } catch( ... ) {
+            const std::lock_guard<std::mutex> lock{m_FinishLock};
+            m_JobFinished = true;
+            m_FinishCV.notify_all();
+            throw;
+        }
 
         FireObservers(NotifyAboutStart);
     }
@@ -103,15 +116,11 @@ void Operation::Wait() const
 
 bool Operation::Wait(std::chrono::nanoseconds _wait_for_time) const
 {
-    const auto pred = [this] {
-        const auto s = State();
-        return s != OperationState::Running && s != OperationState::Paused;
-    };
-    if( pred() )
+    std::unique_lock<std::mutex> lock{m_FinishLock};
+    if( !m_Started || m_JobFinished )
         return true;
 
-    [[clang::no_destroy]] static std::mutex m; // wtf is this???
-    std::unique_lock<std::mutex> lock{m};
+    const auto pred = [this] { return m_JobFinished; };
     if( _wait_for_time == std::chrono::nanoseconds::max() ) {
         m_FinishCV.wait(lock, pred);
         return true;
@@ -131,7 +140,11 @@ void Operation::JobFinished()
     if( state == OperationState::Stopped )
         FireObservers(NotifyAboutStop);
 
-    m_FinishCV.notify_all();
+    {
+        const std::lock_guard<std::mutex> lock{m_FinishLock};
+        m_JobFinished = true;
+        m_FinishCV.notify_all();
+    }
 }
 
 void Operation::JobPaused()

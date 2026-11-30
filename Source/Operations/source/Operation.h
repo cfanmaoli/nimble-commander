@@ -113,7 +113,10 @@ private:
     void JobPaused();
     void JobResumed();
 
+    mutable std::mutex m_FinishLock;
     mutable std::condition_variable m_FinishCV;
+    bool m_Started = false;
+    bool m_JobFinished = false;
 
     std::function<bool(NSWindow *dialog, std::function<void(long response)>)> m_DialogCallback;
     mutable spinlock m_DialogCallbackLock;

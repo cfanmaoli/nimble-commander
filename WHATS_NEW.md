@@ -18,6 +18,9 @@
 ### Stability & Correctness
 - Fixed a `SIGABRT` crash when `stderr` writes failed inside `noexcept` main-queue wrappers and
   scope guards, and closed streaming/incremental refresh races in `PanelController`.
+- Fixed a teardown use-after-free race between `Job::Execute()` and `Operation::Wait()` where a
+  waiter could destroy the operation while the job thread was still reading its post-execution
+  callback.
 - Replaced lossy 32-bit timestamp clamping in `VFSListing` with adaptive 32/64-bit time columns so
   timestamps before 1901 and after 2038 are preserved and sorted accurately without bloating normal
   directories.

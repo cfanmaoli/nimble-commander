@@ -1,5 +1,6 @@
 // Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
+#include <atomic>
 #include <thread>
 #include "../include/Operations/Operation.h"
 #include "../include/Operations/Job.h"
@@ -74,6 +75,32 @@ TEST_CASE(PREFIX "non-started operation behaviour")
 {
     const MyOperation myop;
     REQUIRE(myop.State() == OperationState::Cold);
+}
+
+TEST_CASE(PREFIX "rapid stack destruction after Wait does not race Job teardown")
+{
+    struct FastJob : public Job {
+        void Perform() override { SetCompleted(); }
+    };
+    struct FastOperation : public Operation {
+        ~FastOperation() override { Wait(); }
+        Job *GetJob() noexcept override { return &job; }
+        FastJob job;
+    };
+
+    std::atomic<int> after_calls{0};
+    constexpr int kIterations = 200;
+    for( int i = 0; i < kIterations; ++i ) {
+        FastOperation op;
+        op.SetAfterJobFinishedCallback([&after_calls] { after_calls.fetch_add(1, std::memory_order_relaxed); });
+        op.Start();
+        op.Wait();
+        REQUIRE(op.State() == OperationState::Completed);
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while( after_calls.load(std::memory_order_relaxed) < kIterations && std::chrono::steady_clock::now() < deadline )
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    CHECK(after_calls.load(std::memory_order_relaxed) == kIterations);
 }
 
 #undef PREFIX
