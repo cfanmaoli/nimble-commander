@@ -302,14 +302,16 @@ bool IndirectListingComparator::IsLessByNameReversed(unsigned _1, unsigned _2) c
 
 int IndirectListingComparator::CompareNames(unsigned _1, unsigned _2) const
 {
-    // Fast path: comparing plain strings avoids materialising 1M CFStrings on a big listing.
-    // The natural collation is a black box (localizedStandardCompare), so it always goes through
-    // CFString, and any non-ASCII name falls back as well.
+    // Fast path: comparing plain ASCII strings avoids materialising 1M CFStrings on a big listing.
+    // Non-ASCII names (and exotic locale/long-number edge cases in Natural mode) fall back to CFString.
+    const std::string &name1 = l.HasDisplayFilename(_1) ? l.DisplayFilename(_1) : l.Filename(_1);
+    const std::string &name2 = l.HasDisplayFilename(_2) ? l.DisplayFilename(_2) : l.Filename(_2);
     if( sort_mode.collation != SortMode::Collation::Natural ) {
-        const std::string &name1 = l.HasDisplayFilename(_1) ? l.DisplayFilename(_1) : l.Filename(_1);
-        const std::string &name2 = l.HasDisplayFilename(_2) ? l.DisplayFilename(_2) : l.Filename(_2);
         if( IsAsciiOnly(name1) && IsAsciiOnly(name2) )
             return CompareAscii(name1, name2, sort_mode.collation == SortMode::Collation::CaseSensitive);
+    }
+    else if( const auto ascii_cmp = TryNaturalCompareAscii(name1, name2) ) {
+        return *ascii_cmp;
     }
     return Compare(l.DisplayFilenameCF(_1), l.DisplayFilenameCF(_2));
 }

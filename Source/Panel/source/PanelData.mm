@@ -170,6 +170,7 @@ Model::PreparedLoad Model::PrepareLoad(const VFSListingPtr &_listing,
     prepared.entries_by_custom_sort = std::move(scratch.m_EntriesByCustomSort);
     prepared.reverse_to_custom_sort = std::move(scratch.m_ReverseToCustomSort);
     prepared.entries_by_soft_filtering = std::move(scratch.m_EntriesBySoftFiltering);
+    prepared.highlights = std::move(scratch.m_Highlights);
     prepared.statistics = scratch.m_Stats;
     return prepared;
 }
@@ -178,6 +179,7 @@ void Model::InstallLoad(PreparedLoad &&_prepared)
 {
     assert(dispatch_is_main_queue()); // STA api design
     m_Incomplete = false;
+    m_CalculatedSizesGeneration = 0;
     m_Listing = std::move(_prepared.listing);
     m_Type = _prepared.type;
     m_HardFiltering = std::move(_prepared.hard_filtering);
@@ -187,6 +189,7 @@ void Model::InstallLoad(PreparedLoad &&_prepared)
     m_EntriesByCustomSort = std::move(_prepared.entries_by_custom_sort);
     m_ReverseToCustomSort = std::move(_prepared.reverse_to_custom_sort);
     m_EntriesBySoftFiltering = std::move(_prepared.entries_by_soft_filtering);
+    m_Highlights = std::move(_prepared.highlights);
     m_Stats = _prepared.statistics;
 }
 
@@ -538,6 +541,7 @@ Model::PreparedLoad Model::PrepareReload(const VFSListingPtr &_listing, ReloadSn
     prepared.entries_by_custom_sort = std::move(scratch.m_EntriesByCustomSort);
     prepared.reverse_to_custom_sort = std::move(scratch.m_ReverseToCustomSort);
     prepared.entries_by_soft_filtering = std::move(scratch.m_EntriesBySoftFiltering);
+    prepared.highlights = std::move(scratch.m_Highlights);
     prepared.statistics = scratch.m_Stats;
     return prepared;
 }
@@ -1039,6 +1043,7 @@ size_t Model::SetCalculatedSizesForDirectories(std::span<const unsigned> _raw_it
 
 void Model::FinalizeSettingCalculatedSizes()
 {
+    ++m_CalculatedSizesGeneration;
     // double-check me
     DoSortWithHardFiltering();
     ClearSelectedFlagsFromHiddenElements();
@@ -1221,6 +1226,125 @@ QuickSearchHighlight Model::HighlightForSortPosition(int _sort_pos) const noexce
     return HighlightForRawIndex(m_EntriesByCustomSort[_sort_pos]);
 }
 
+static void InitAppendedVolatileData(ItemVolatileData &_vd, const VFSListing &_listing, unsigned _index)
+{
+    _vd = ItemVolatileData{};
+    if( _listing.IsDir(_index) ) {
+        if( _listing.HasSize(_index) ) {
+            const auto sz = _listing.Size(_index);
+            if( sz != std::numeric_limits<uint64_t>::max() )
+                _vd.size = sz;
+        }
+    }
+    else if( _listing.HasSize(_index) ) {
+        _vd.size = _listing.Size(_index);
+    }
+}
+
+static void MergeAppendedIndices(const VFSListing &_listing,
+                                 const unsigned _old_count,
+                                 const unsigned _appended_count,
+                                 std::span<const ItemVolatileData> _vd,
+                                 const SortMode _sort_mode,
+                                 const HardFilter &_hard_filtering,
+                                 std::vector<unsigned> &_entries_by_raw_name,
+                                 std::vector<unsigned> &_entries_by_custom_sort,
+                                 std::vector<unsigned> &_reverse_to_custom_sort)
+{
+    const unsigned new_count = _old_count + _appended_count;
+    constexpr unsigned invalid = std::numeric_limits<unsigned>::max();
+
+    const auto merge_raw_name = [&] {
+        const auto name_less = [&](unsigned _lhs, unsigned _rhs) {
+            return _listing.Filename(_lhs) < _listing.Filename(_rhs);
+        };
+        std::vector<unsigned> appended_by_name;
+        appended_by_name.reserve(_appended_count);
+        for( unsigned i = _old_count; i != new_count; ++i )
+            appended_by_name.emplace_back(i);
+        if( appended_by_name.size() >= g_ParallelSortThresh )
+            pstld::sort(appended_by_name.begin(), appended_by_name.end(), name_less);
+        else
+            std::ranges::sort(appended_by_name, name_less);
+        if( _entries_by_raw_name.size() == _old_count ) {
+            _entries_by_raw_name.insert(_entries_by_raw_name.end(), appended_by_name.begin(), appended_by_name.end());
+            std::ranges::inplace_merge(_entries_by_raw_name.begin(),
+                                       _entries_by_raw_name.begin() + _old_count,
+                                       _entries_by_raw_name.end(),
+                                       name_less);
+        }
+        else {
+            // The model is unexpectedly out of sync - rebuild the order instead of merging into a
+            // range whose bounds do not make sense.
+            _entries_by_raw_name.resize(new_count);
+            std::ranges::iota(_entries_by_raw_name, 0u);
+            if( _entries_by_raw_name.size() >= g_ParallelSortThresh )
+                pstld::sort(_entries_by_raw_name.begin(), _entries_by_raw_name.end(), name_less);
+            else
+                std::ranges::sort(_entries_by_raw_name, name_less);
+        }
+    };
+
+    const auto merge_custom_and_reverse = [&] {
+        const auto visible = [&](unsigned _i) {
+            if( !_hard_filtering.IsFiltering() )
+                return true;
+            QuickSearchHighlight unused_highlight;
+            return _hard_filtering.IsValidItem(_listing.Item(_i), unused_highlight);
+        };
+        // dot-dot is pinned to the top and is not part of the merge; it may also be filtered out,
+        // so the actual array decides rather than the listing.
+        const size_t dotdot_prefix =
+            (!_entries_by_custom_sort.empty() && _listing.IsDotDot(_entries_by_custom_sort.front())) ? 1 : 0;
+        const size_t old_visible = _entries_by_custom_sort.size();
+        if( _sort_mode.sort != SortMode::SortNoSort ) {
+            const IndirectListingComparator cmp{_listing, _vd, _sort_mode};
+            const auto appended_less = [&](unsigned _lhs, unsigned _rhs) { return cmp(_lhs, _rhs); };
+            std::vector<unsigned> appended_sorted;
+            appended_sorted.reserve(_appended_count);
+            for( unsigned i = _old_count; i != new_count; ++i )
+                if( visible(i) )
+                    appended_sorted.emplace_back(i);
+            if( appended_sorted.size() >= g_ParallelSortThresh )
+                pstld::sort(appended_sorted.begin(), appended_sorted.end(), appended_less);
+            else
+                std::ranges::sort(appended_sorted, appended_less);
+            if( !appended_sorted.empty() ) {
+                _entries_by_custom_sort.insert(
+                    _entries_by_custom_sort.end(), appended_sorted.begin(), appended_sorted.end());
+                std::ranges::inplace_merge(_entries_by_custom_sort.begin() + dotdot_prefix,
+                                           _entries_by_custom_sort.begin() + old_visible,
+                                           _entries_by_custom_sort.end(),
+                                           appended_less);
+            }
+        }
+        else {
+            for( unsigned i = _old_count; i != new_count; ++i )
+                if( visible(i) )
+                    _entries_by_custom_sort.emplace_back(i);
+        }
+
+        _reverse_to_custom_sort.resize(new_count);
+        std::ranges::fill(_reverse_to_custom_sort, invalid);
+        for( unsigned i = 0, e = static_cast<unsigned>(_entries_by_custom_sort.size()); i != e; ++i ) {
+            const unsigned raw_index = _entries_by_custom_sort[i];
+            assert(raw_index < new_count);
+            _reverse_to_custom_sort[raw_index] = i;
+        }
+    };
+
+    if( new_count >= g_ParallelSortThresh ) {
+        const base::DispatchGroup exec_group{base::DispatchGroup::High};
+        exec_group.Run(merge_raw_name);
+        exec_group.Run(merge_custom_and_reverse);
+        exec_group.Wait();
+    }
+    else {
+        merge_raw_name();
+        merge_custom_and_reverse();
+    }
+}
+
 void Model::ApplyAppendedListing(const VFSListingPtr &_listing, const unsigned _appended_count)
 {
     assert(dispatch_is_main_queue());
@@ -1233,106 +1357,22 @@ void Model::ApplyAppendedListing(const VFSListingPtr &_listing, const unsigned _
     if( new_count != old_count + _appended_count )
         throw std::logic_error("Model::ApplyAppendedListing: listing doesn't match the patch");
 
-    constexpr unsigned invalid = std::numeric_limits<unsigned>::max();
-    const auto init_volatile_data = [&](ItemVolatileData &_vd, unsigned _index) {
-        _vd = ItemVolatileData{};
-        if( _listing->IsDir(_index) ) {
-            if( _listing->HasSize(_index) ) {
-                const auto sz = _listing->Size(_index);
-                if( sz != std::numeric_limits<uint64_t>::max() )
-                    _vd.size = sz;
-            }
-        }
-        else {
-            _vd.size = _listing->Size(_index);
-        }
-    };
-
     // The retained entries keep their raw indices, so the volatile data only grows.
     m_VolatileData.resize(new_count);
     for( unsigned i = old_count; i != new_count; ++i )
-        init_volatile_data(m_VolatileData[i], i);
+        InitAppendedVolatileData(m_VolatileData[i], *_listing, i);
 
-    // By-name order: the retained prefix keeps its order and the appended ones are merged in.
-    const auto name_less = [&](unsigned _lhs, unsigned _rhs) {
-        return _listing->Filename(_lhs) < _listing->Filename(_rhs);
-    };
-    std::vector<unsigned> appended_by_name;
-    appended_by_name.reserve(_appended_count);
-    for( unsigned i = old_count; i != new_count; ++i )
-        appended_by_name.emplace_back(i);
-    if( appended_by_name.size() >= g_ParallelSortThresh )
-        pstld::sort(appended_by_name.begin(), appended_by_name.end(), name_less);
-    else
-        std::ranges::sort(appended_by_name, name_less);
-    if( m_EntriesByRawName.size() == old_count ) {
-        m_EntriesByRawName.insert(m_EntriesByRawName.end(), appended_by_name.begin(), appended_by_name.end());
-        std::ranges::inplace_merge(
-            m_EntriesByRawName.begin(), m_EntriesByRawName.begin() + old_count, m_EntriesByRawName.end(), name_less);
-    }
-    else {
-        // The model is unexpectedly out of sync - rebuild the order instead of merging into a
-        // range whose bounds do not make sense.
-        m_EntriesByRawName.resize(new_count);
-        std::ranges::iota(m_EntriesByRawName, 0u);
-        std::ranges::sort(m_EntriesByRawName, name_less);
-    }
-
-    // Custom sort order: same idea, except that only the entries passing the hard filter go in.
-    const auto visible = [&](unsigned _i) {
-        if( !m_HardFiltering.IsFiltering() )
-            return true;
-        QuickSearchHighlight unused_highlight;
-        return m_HardFiltering.IsValidItem(_listing->Item(_i), unused_highlight);
-    };
-    // dot-dot is pinned to the top and is not part of the merge; it may also be filtered out, so
-    // the actual array decides rather than the listing.
-    const size_t dotdot_prefix =
-        (!m_EntriesByCustomSort.empty() && _listing->IsDotDot(m_EntriesByCustomSort.front())) ? 1 : 0;
-    const size_t old_visible = m_EntriesByCustomSort.size();
-    if( m_CustomSortMode.sort != SortMode::SortNoSort ) {
-        const IndirectListingComparator cmp{*_listing, m_VolatileData, m_CustomSortMode};
-        const auto appended_less = [&](unsigned _lhs, unsigned _rhs) { return cmp(_lhs, _rhs); };
-        std::vector<unsigned> appended_sorted;
-        appended_sorted.reserve(_appended_count);
-        // The appended run is always sorted with the comparator itself. The name order built for the
-        // lookups is byte-wise over the raw filenames, while the display order folds case, separates
-        // folders, uses localized display names and falls back to CFStringCompare for anything
-        // non-ASCII - the two only coincide by accident, and merging them mixed the orders.
-        for( unsigned i = old_count; i != new_count; ++i )
-            if( visible(i) )
-                appended_sorted.emplace_back(i);
-        if( appended_sorted.size() >= g_ParallelSortThresh )
-            pstld::sort(appended_sorted.begin(), appended_sorted.end(), appended_less);
-        else
-            std::ranges::sort(appended_sorted, appended_less);
-        if( !appended_sorted.empty() ) {
-            m_EntriesByCustomSort.insert(m_EntriesByCustomSort.end(), appended_sorted.begin(), appended_sorted.end());
-            // The retained prefix keeps its order and the appended run is merged into it. The
-            // middle is the start of the appended run, i.e. the size before the insertion - the
-            // dot-dot offset belongs to the first iterator only.
-            std::ranges::inplace_merge(m_EntriesByCustomSort.begin() + dotdot_prefix,
-                                       m_EntriesByCustomSort.begin() + old_visible,
-                                       m_EntriesByCustomSort.end(),
-                                       appended_less);
-        }
-    }
-    else {
-        for( unsigned i = old_count; i != new_count; ++i )
-            if( visible(i) )
-                m_EntriesByCustomSort.emplace_back(i);
-    }
+    MergeAppendedIndices(*_listing,
+                         old_count,
+                         _appended_count,
+                         m_VolatileData,
+                         m_CustomSortMode,
+                         m_HardFiltering,
+                         m_EntriesByRawName,
+                         m_EntriesByCustomSort,
+                         m_ReverseToCustomSort);
 
     m_Listing = _listing;
-
-    // The positions inside the custom sort order do change, so this map has to be rebuilt.
-    m_ReverseToCustomSort.resize(new_count);
-    std::ranges::fill(m_ReverseToCustomSort, invalid);
-    for( unsigned i = 0, e = static_cast<unsigned>(m_EntriesByCustomSort.size()); i != e; ++i ) {
-        const unsigned raw_index = m_EntriesByCustomSort[i];
-        assert(raw_index < new_count);
-        m_ReverseToCustomSort[raw_index] = i;
-    }
 
     BuildSoftFilteringIndeces();
 
@@ -1345,6 +1385,124 @@ void Model::ApplyAppendedListing(const VFSListingPtr &_listing, const unsigned _
             m_Stats.bytes_in_raw_reg_files += m_Listing->Size(i);
             m_Stats.raw_reg_files_amount++;
         }
+}
+
+Model::AppendState Model::MakeAppendState(const PreparedLoad &_prepared, struct SortMode _sort_mode)
+{
+    AppendState state;
+    state.listing = _prepared.listing;
+    state.type = _prepared.type;
+    state.sort_mode = _sort_mode;
+    state.hard_filtering = _prepared.hard_filtering;
+    state.soft_filtering = _prepared.soft_filtering;
+    state.volatile_data = _prepared.volatile_data;
+    state.entries_by_raw_name = _prepared.entries_by_raw_name;
+    state.entries_by_custom_sort = _prepared.entries_by_custom_sort;
+    return state;
+}
+
+Model::PreparedAppend
+Model::PrepareAppend(const VFSListingPtr &_listing, const unsigned _appended_count, AppendState &_state)
+{
+    if( !_listing || !_state.listing )
+        throw std::logic_error("Model::PrepareAppend: listing can't be nullptr");
+    const unsigned old_count = _state.listing->Count();
+    const unsigned new_count = _listing->Count();
+    if( new_count != old_count + _appended_count )
+        throw std::logic_error("Model::PrepareAppend: listing doesn't match the patch");
+
+    PreparedAppend prepared;
+    prepared.base_listing = _state.listing;
+    prepared.listing = _listing;
+    prepared.appended_count = _appended_count;
+    prepared.type = _state.type;
+    prepared.sort_mode = _state.sort_mode;
+    prepared.hard_filtering = _state.hard_filtering;
+    prepared.soft_filtering = _state.soft_filtering;
+
+    _state.volatile_data.resize(new_count);
+    prepared.appended_volatile_data.resize(_appended_count);
+    for( unsigned i = old_count; i != new_count; ++i ) {
+        InitAppendedVolatileData(_state.volatile_data[i], *_listing, i);
+        prepared.appended_volatile_data[i - old_count] = _state.volatile_data[i];
+    }
+
+    MergeAppendedIndices(*_listing,
+                         old_count,
+                         _appended_count,
+                         _state.volatile_data,
+                         _state.sort_mode,
+                         _state.hard_filtering,
+                         _state.entries_by_raw_name,
+                         _state.entries_by_custom_sort,
+                         prepared.reverse_to_custom_sort);
+
+    _state.listing = _listing;
+    prepared.entries_by_raw_name = _state.entries_by_raw_name;
+    prepared.entries_by_custom_sort = _state.entries_by_custom_sort;
+
+    if( _state.soft_filtering.IsFiltering() ) {
+        prepared.entries_by_soft_filtering.reserve(_state.entries_by_custom_sort.size());
+        if( _state.soft_filtering.hightlight_results )
+            prepared.highlights.resize(new_count);
+        int i = 0;
+        if( _state.soft_filtering.ignore_dot_dot && !_state.entries_by_custom_sort.empty() &&
+            _listing->IsDotDot(_state.entries_by_custom_sort.front()) ) {
+            prepared.entries_by_soft_filtering.push_back(0);
+            i = 1;
+        }
+        const int e = static_cast<int>(_state.entries_by_custom_sort.size());
+        for( ; i != e; ++i ) {
+            QuickSearchHighlight found_range;
+            const unsigned raw_index = _state.entries_by_custom_sort[i];
+            if( _state.soft_filtering.IsValidItem(_listing->Item(raw_index), found_range) )
+                prepared.entries_by_soft_filtering.push_back(i);
+            if( _state.soft_filtering.hightlight_results )
+                prepared.highlights[raw_index] = found_range;
+        }
+    }
+
+    for( unsigned i = old_count; i != new_count; ++i ) {
+        if( _listing->IsReg(i) ) {
+            prepared.added_reg_bytes += _listing->Size(i);
+            ++prepared.added_reg_files;
+        }
+    }
+    return prepared;
+}
+
+bool Model::TryInstallPreparedAppend(PreparedAppend &&_prepared)
+{
+    assert(dispatch_is_main_queue());
+    if( !_prepared.listing || m_Listing != _prepared.base_listing || m_Type != _prepared.type ||
+        m_CustomSortMode != _prepared.sort_mode || m_HardFiltering != _prepared.hard_filtering ||
+        m_SoftFiltering != _prepared.soft_filtering )
+        return false;
+    if( (m_CustomSortMode.sort == SortMode::SortBySize || m_CustomSortMode.sort == SortMode::SortBySizeRev) &&
+        m_CalculatedSizesGeneration != 0 )
+        return false;
+
+    const unsigned old_count = m_Listing->Count();
+    const unsigned new_count = _prepared.listing->Count();
+    if( new_count != old_count + _prepared.appended_count || m_VolatileData.size() != old_count ||
+        _prepared.appended_volatile_data.size() != _prepared.appended_count )
+        return false;
+
+    m_VolatileData.insert(
+        m_VolatileData.end(), _prepared.appended_volatile_data.begin(), _prepared.appended_volatile_data.end());
+    m_EntriesByRawName = std::move(_prepared.entries_by_raw_name);
+    m_EntriesByCustomSort = std::move(_prepared.entries_by_custom_sort);
+    m_ReverseToCustomSort = std::move(_prepared.reverse_to_custom_sort);
+    m_EntriesBySoftFiltering = std::move(_prepared.entries_by_soft_filtering);
+    m_Highlights = std::move(_prepared.highlights);
+    m_Listing = std::move(_prepared.listing);
+
+    m_Stats.total_entries_amount = static_cast<int>(m_Listing->Count());
+    if( !m_Listing->Empty() && m_Listing->IsDotDot(0) )
+        m_Stats.total_entries_amount--;
+    m_Stats.bytes_in_raw_reg_files += _prepared.added_reg_bytes;
+    m_Stats.raw_reg_files_amount += _prepared.added_reg_files;
+    return true;
 }
 
 void Model::SetHighlightForRawIndex(unsigned _raw_index, const QuickSearchHighlight &_highlight)

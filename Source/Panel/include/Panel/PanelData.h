@@ -70,6 +70,7 @@ public:
         std::vector<unsigned> entries_by_custom_sort;
         std::vector<unsigned> reverse_to_custom_sort;
         std::vector<unsigned> entries_by_soft_filtering;
+        std::vector<QuickSearchHighlight> highlights;
         Statistics statistics;
     };
 
@@ -130,6 +131,44 @@ public:
     // A specialised path for the patches that only append entries - linear in the patch size instead
     // of in the whole listing. Used by the incremental directory load.
     void ApplyAppendedListing(const VFSListingPtr &_listing, unsigned _appended_count);
+
+    /**
+     * Background-thread state and output for incremental streaming appends, allowing both sort-index
+     * merges and reverse-index construction to run off the main thread without blocking UI input.
+     */
+    struct AppendState {
+        VFSListingPtr listing;
+        PanelType type = PanelType::Directory;
+        SortMode sort_mode;
+        HardFilter hard_filtering;
+        TextualFilter soft_filtering;
+        std::vector<ItemVolatileData> volatile_data;
+        std::vector<unsigned> entries_by_raw_name;
+        std::vector<unsigned> entries_by_custom_sort;
+    };
+
+    struct PreparedAppend {
+        VFSListingPtr base_listing;
+        VFSListingPtr listing;
+        unsigned appended_count = 0;
+        PanelType type = PanelType::Directory;
+        SortMode sort_mode;
+        HardFilter hard_filtering;
+        TextualFilter soft_filtering;
+        std::vector<ItemVolatileData> appended_volatile_data;
+        std::vector<unsigned> entries_by_raw_name;
+        std::vector<unsigned> entries_by_custom_sort;
+        std::vector<unsigned> reverse_to_custom_sort;
+        std::vector<unsigned> entries_by_soft_filtering;
+        std::vector<QuickSearchHighlight> highlights;
+        uint64_t added_reg_bytes = 0;
+        int added_reg_files = 0;
+    };
+
+    [[nodiscard]] static AppendState MakeAppendState(const PreparedLoad &_prepared, SortMode _sort_mode);
+    [[nodiscard]] static PreparedAppend
+    PrepareAppend(const VFSListingPtr &_listing, unsigned _appended_count, AppendState &_state);
+    [[nodiscard]] bool TryInstallPreparedAppend(PreparedAppend &&_prepared);
 
     /**
      * Tells whether Model was provided with a valid listing object.
@@ -403,6 +442,7 @@ private:
 
     // Allocated only while a quick search is highlighting something.
     std::vector<QuickSearchHighlight> m_Highlights;
+    uint64_t m_CalculatedSizesGeneration = 0;
     struct SortMode m_CustomSortMode;
     HardFilter m_HardFiltering;
     TextualFilter m_SoftFiltering;

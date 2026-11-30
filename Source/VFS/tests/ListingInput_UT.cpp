@@ -101,20 +101,110 @@ TEST_CASE(PREFIX "ProducePatchedListing preserves the surviving entries")
     CHECK(patched->IsReg(0));
 }
 
-TEST_CASE(PREFIX "ProducePatchedListing bails out on the listings with extras")
+TEST_CASE(PREFIX "ProducePatchedListing preserves symlinks, display names, tags and sparse add times")
+{
+    ListingInput base_in;
+    base_in.hosts.insert(0, TestEnv().vfs_native);
+    base_in.directories.insert(0, "/dir/");
+    for( const char *name : {"a", "drop_me", "link_item"} ) {
+        base_in.filenames.emplace_back(name);
+        base_in.unix_modes.emplace_back(S_IFREG | 0644);
+        base_in.unix_types.emplace_back(DT_REG);
+    }
+    base_in.unix_types[2] = DT_LNK;
+    base_in.symlinks.insert(2, "target_a");
+    base_in.display_filenames.insert(0, "Localized A");
+    base_in.add_times.insert(2, 1'700'000'100);
+    base_in.tags.emplace(2,
+                         std::vector<utility::Tags::Tag>{
+                             utility::Tags::Tag{utility::Tags::Tag::Internalize("Red"), utility::Tags::Color::Red}});
+    const auto base = Listing::Build(std::move(base_in));
+    REQUIRE(base);
+
+    ListingInput app_in;
+    app_in.hosts.insert(0, TestEnv().vfs_native);
+    app_in.directories.insert(0, "/dir/");
+    app_in.filenames.emplace_back("new_app.app");
+    app_in.unix_modes.emplace_back(S_IFDIR | 0755);
+    app_in.unix_types.emplace_back(DT_LNK);
+    app_in.symlinks.insert(0, "/Applications/NewApp.app");
+    app_in.display_filenames.insert(0, "New App");
+    app_in.add_times.insert(0, 1'700'000'200);
+    app_in.tags.emplace(0,
+                        std::vector<utility::Tags::Tag>{
+                            utility::Tags::Tag{utility::Tags::Tag::Internalize("Blue"), utility::Tags::Color::Blue}});
+    const auto appended = Listing::Build(std::move(app_in));
+    REQUIRE(appended);
+
+    // Pre-materialize one CFString on base to verify cached CFStrings survive patching.
+    const CFStringRef cached_a = base->FilenameCF(0);
+    REQUIRE(cached_a != nullptr);
+
+    const std::vector<unsigned> removed = {1}; // drop "drop_me", shifting "link_item" from 2 -> 1
+    const auto patched = Listing::ProducePatchedListing(*base, removed, {appended});
+    REQUIRE(patched);
+    REQUIRE(patched->Count() == 3);
+
+    CHECK(patched->Filename(0) == "a");
+    CHECK(patched->FilenameCF(0) == cached_a);
+    CHECK(patched->HasDisplayFilename(0));
+    CHECK(patched->DisplayFilename(0) == "Localized A");
+    CHECK_FALSE(patched->HasSymlink(0));
+    CHECK_FALSE(patched->HasTags(0));
+    CHECK_FALSE(patched->HasAddTime(0));
+
+    CHECK(patched->Filename(1) == "link_item");
+    CHECK(patched->HasSymlink(1));
+    CHECK(patched->Symlink(1) == "target_a");
+    CHECK(patched->HasAddTime(1));
+    CHECK(patched->AddTime(1) == 1'700'000'100);
+    REQUIRE(patched->HasTags(1));
+    REQUIRE(patched->Tags(1).size() == 1);
+    CHECK(patched->Tags(1)[0].Label() == "Red");
+
+    CHECK(patched->Filename(2) == "new_app.app");
+    CHECK(patched->HasSymlink(2));
+    CHECK(patched->Symlink(2) == "/Applications/NewApp.app");
+    CHECK(patched->HasDisplayFilename(2));
+    CHECK(patched->DisplayFilename(2) == "New App");
+    CHECK(patched->HasAddTime(2));
+    CHECK(patched->AddTime(2) == 1'700'000'200);
+    REQUIRE(patched->HasTags(2));
+    REQUIRE(patched->Tags(2).size() == 1);
+    CHECK(patched->Tags(2)[0].Label() == "Blue");
+}
+
+TEST_CASE(PREFIX "Concurrent FilenameCF materialization is thread-safe")
 {
     ListingInput input;
     input.hosts.insert(0, TestEnv().vfs_native);
     input.directories.insert(0, "/dir/");
-    input.filenames.emplace_back("a");
-    input.unix_modes.emplace_back(S_IFREG | 0644);
-    input.unix_types.emplace_back(DT_REG);
-    input.display_filenames.insert(0, "display");
-    const auto base = Listing::Build(std::move(input));
-    REQUIRE(base);
+    constexpr unsigned count = 256;
+    for( unsigned i = 0; i != count; ++i ) {
+        input.filenames.emplace_back("文件_" + std::to_string(i) + ".txt");
+        input.unix_modes.emplace_back(S_IFREG | 0644);
+        input.unix_types.emplace_back(DT_REG);
+    }
+    const auto listing = Listing::Build(std::move(input));
+    REQUIRE(listing);
 
-    const auto patched = Listing::ProducePatchedListing(*base, {}, {});
-    CHECK(!patched);
+    std::vector<CFStringRef> first_seen(count, nullptr);
+    std::vector<std::thread> threads;
+    threads.reserve(8);
+    for( int t = 0; t < 8; ++t ) {
+        threads.emplace_back([&, t] {
+            for( unsigned i = 0; i != count; ++i ) {
+                const CFStringRef ref = listing->FilenameCF(i);
+                REQUIRE(ref != nullptr);
+                if( t == 0 )
+                    first_seen[i] = ref;
+            }
+        });
+    }
+    for( auto &th : threads )
+        th.join();
+    for( unsigned i = 0; i != count; ++i )
+        CHECK(listing->FilenameCF(i) == first_seen[i]);
 }
 
 } // namespace

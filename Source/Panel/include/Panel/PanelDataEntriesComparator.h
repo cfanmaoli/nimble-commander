@@ -4,7 +4,9 @@
 #include <VFS/VFS.h>
 #include "PanelDataSortMode.h"
 #include "PanelDataItemVolatileData.h"
+#include <optional>
 #include <span>
+#include <string_view>
 
 namespace nc::panel::data {
 
@@ -16,6 +18,7 @@ struct ListingComparatorBase {
     int Compare(CFStringRef _1st, CFStringRef _2nd) const noexcept;
     int Compare(const char *_1st, const char *_2nd) const noexcept;
     static int NaturalCompare(CFStringRef _1st, CFStringRef _2nd) noexcept;
+    static std::optional<int> TryNaturalCompareAscii(std::string_view _1st, std::string_view _2nd) noexcept;
 
     const VFSListing &l;
     const std::span<const ItemVolatileData> vd;

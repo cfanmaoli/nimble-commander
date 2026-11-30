@@ -9,7 +9,6 @@
 #include <chrono>
 #include <span>
 #include <atomic>
-#include <mutex>
 #include <ankerl/unordered_dense.h>
 
 /**
@@ -212,7 +211,6 @@ private:
     // Filenames are bridged into CFStrings lazily: most of the items of a huge listing are never
     // displayed, and sorting can compare plain strings (see IndirectListingComparator).
     mutable std::unique_ptr<std::atomic<CFStringRef>[]> m_FilenamesCF;
-    mutable std::mutex m_FilenamesCFLock;
     std::unique_ptr<uint16_t[]> m_ExtensionOffsets;
     std::vector<mode_t> m_UnixModes;
     std::vector<uint8_t> m_UnixTypes;

@@ -284,6 +284,43 @@ TEST_CASE(PREFIX "SortByNameRev")
     }
 }
 
+TEST_CASE(PREFIX "Natural ASCII fast path matches NaturalCompare")
+{
+    const std::vector<std::pair<std::string, std::string>> tricky = {
+        {"0", "00"},
+        {"00", "000"},
+        {"01", "001"},
+        {"a1b", "a01b"},
+        {"a01b", "a1c"},
+        {"0A", "00a"},
+        {"A0", "a00"},
+        {"a01B", "A1b"},
+        {"a-b", "a_b"},
+        {"a-b", "ab"},
+        {"a b", "ab"},
+        {"__42", "42__"},
+        {".DS_Store", "0"},
+        {"f_2.txt", "f_10.txt"},
+        {"3704000039007800090", "370004000039000780090"},
+    };
+    for( const auto &[lhs, rhs] : tricky ) {
+        std::array<DummyListingEntry, 2> entries;
+        entries[0].name = lhs;
+        entries[1].name = rhs;
+        const auto listing = ProduceDummyListing(entries);
+        const std::array<ItemVolatileData, 2> vd;
+        const IndirectListingComparator cmp(
+            *listing, vd, SortMode{.sort = SortMode::SortByName, .collation = SortMode::Collation::Natural});
+
+        const base::CFString cf_lhs(lhs);
+        const base::CFString cf_rhs(rhs);
+        const int ref = ListingComparatorBase::NaturalCompare(*cf_lhs, *cf_rhs);
+        INFO(fmt::format("'{}' vs '{}' (ref={})", lhs, rhs, ref));
+        CHECK(cmp(0, 1) == (ref < 0));
+        CHECK(cmp(1, 0) == (ref > 0));
+    }
+}
+
 } // namespace
 
 #undef PREFIX

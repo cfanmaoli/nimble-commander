@@ -117,21 +117,27 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     const auto close_fd = at_scope_end([fd] { close(fd); });
 
     using nc::base::variable_container;
+    const std::string directory_path = EnsureTrailingSlash(std::string(_path));
+    const VFSHostPtr host_ptr = shared_from_this();
+    const auto init_listing_source = [&](ListingInput &_src) {
+        _src = ListingInput{};
+        _src.hosts[0] = host_ptr;
+        _src.directories[0] = directory_path;
+        _src.inodes.reset(variable_container<>::type::dense);
+        _src.atimes.reset(variable_container<>::type::dense);
+        _src.mtimes.reset(variable_container<>::type::dense);
+        _src.ctimes.reset(variable_container<>::type::dense);
+        _src.btimes.reset(variable_container<>::type::dense);
+        _src.add_times.reset(variable_container<>::type::sparse);
+        _src.unix_flags.reset(variable_container<>::type::dense);
+        _src.uids.reset(variable_container<>::type::dense);
+        _src.gids.reset(variable_container<>::type::dense);
+        _src.sizes.reset(variable_container<>::type::dense);
+        _src.symlinks.reset(variable_container<>::type::sparse);
+        _src.display_filenames.reset(variable_container<>::type::sparse);
+    };
     ListingInput listing_source;
-    listing_source.hosts[0] = shared_from_this();
-    listing_source.directories[0] = EnsureTrailingSlash(std::string(_path));
-    listing_source.inodes.reset(variable_container<>::type::dense);
-    listing_source.atimes.reset(variable_container<>::type::dense);
-    listing_source.mtimes.reset(variable_container<>::type::dense);
-    listing_source.ctimes.reset(variable_container<>::type::dense);
-    listing_source.btimes.reset(variable_container<>::type::dense);
-    listing_source.add_times.reset(variable_container<>::type::sparse);
-    listing_source.unix_flags.reset(variable_container<>::type::dense);
-    listing_source.uids.reset(variable_container<>::type::dense);
-    listing_source.gids.reset(variable_container<>::type::dense);
-    listing_source.sizes.reset(variable_container<>::type::dense);
-    listing_source.symlinks.reset(variable_container<>::type::sparse);
-    listing_source.display_filenames.reset(variable_container<>::type::sparse);
+    init_listing_source(listing_source);
 
     // Both of these are only needed by the optional passes below - a million entries would
     // otherwise cost 8MB each just to be thrown away.
@@ -141,6 +147,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     std::vector<dev_t> devs;         // store st_dev here, used by the display names pass
     constexpr size_t initial_prealloc_size = 64;
     size_t allocated_size = 0;
+    size_t total_emitted_entries = 0;
     auto resize_dense = [&](size_t _sz) {
         listing_source.filenames.resize(_sz);
         listing_source.inodes.resize(_sz);
@@ -169,21 +176,20 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
         if( (_flags & VFSFlags::F_LoadDisplayNames) == 0 || _begin == _end )
             return;
         static constexpr size_t max_items_for_display_names = 20'000;
-        if( _end > max_items_for_display_names ) {
+        if( total_emitted_entries + _end > max_items_for_display_names ) {
             Log::Debug("Skipping the localized display names for '{}' - too many entries ({})",
-                       listing_source.directories[0],
-                       _end);
+                       directory_path,
+                       total_emitted_entries + _end);
             return;
         }
         auto &dnc = DisplayNamesCache::Instance();
-        const std::string &directory = listing_source.directories[0];
         for( size_t n = _begin; n != _end; ++n ) {
             if( !S_ISDIR(listing_source.unix_modes[n]) )
                 continue;
             const auto &filename = listing_source.filenames[n];
             if( filename.empty() || filename == ".." )
                 continue;
-            if( auto display_name = dnc.DisplayName(listing_source.inodes[n], devs[n], directory + filename) )
+            if( auto display_name = dnc.DisplayName(listing_source.inodes[n], devs[n], directory_path + filename) )
                 listing_source.display_filenames.insert(n, std::string(*display_name));
         }
     };
@@ -191,84 +197,87 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     // A second pass over the enumerated entries: it resolves symlinks (readlink + stat of the
     // target) and reads the Finder tags. With the incremental delivery it runs per chunk, so that
     // every delivered listing carries complete per-item data.
+    // Finder tags require openat() + fgetxattr() + close() for every entry carrying any extended
+    // attribute (e.g. com.apple.quarantine / provenance, or every entry on volumes without
+    // EF_NO_XATTRS), so cap bulk tag prefetching at 20,000 entries just like display names.
     const bool tags_reading_enabled = TagsFetchingAllowed(_flags, _path);
+    static constexpr size_t max_items_for_tags = 20'000;
     std::mutex listing_source_tags_mut;     // guard access to 'listing_source.tags'
     std::mutex listing_source_symlinks_mut; // guard access to 'listing_source.symlinks'
-    const auto epilogue_pass = [fd,
-                                tags_reading_enabled,
-                                opened_via_helper,
-                                &io,
-                                &listing_source,
-                                &listing_source_tags_mut,
-                                &listing_source_symlinks_mut,
-                                &ext_flags](const std::string &filename) {
-        // index of the item in the listing
-        const size_t n = &filename - listing_source.filenames.data();
-
-        // If this entry is symbolic link - read the target path, stat it and the target into in the listing.
-        if( listing_source.unix_types[n] == DT_LNK ) {
-            // read an actual link path
-            char linkpath[MAXPATHLEN];
-            ssize_t sz = opened_via_helper
-                             ? io.readlink((listing_source.directories[0] + listing_source.filenames[n]).c_str(),
-                                           linkpath,
-                                           MAXPATHLEN)
-                             : readlinkat(fd, listing_source.filenames[n].c_str(), linkpath, MAXPATHLEN);
-            if( !opened_via_helper && sz < 0 && (errno == EACCES || errno == EPERM) && io.isrouted() ) {
-                sz = io.readlink(
-                    (listing_source.directories[0] + listing_source.filenames[n]).c_str(), linkpath, MAXPATHLEN);
-            }
-            if( sz >= 0 ) {
-                linkpath[sz] = 0;
-                {
-                    const std::lock_guard<std::mutex> lock(listing_source_symlinks_mut);
-                    listing_source.symlinks.insert(n, linkpath);
-                }
-
-                // stat the target file
-                struct ::stat stat_buffer;
-                int stat_ret =
-                    opened_via_helper
-                        ? io.stat((listing_source.directories[0] + listing_source.filenames[n]).c_str(), &stat_buffer)
-                        : fstatat(fd, listing_source.filenames[n].c_str(), &stat_buffer, 0);
-                if( !opened_via_helper && stat_ret != 0 && (errno == EACCES || errno == EPERM) && io.isrouted() ) {
-                    stat_ret =
-                        io.stat((listing_source.directories[0] + listing_source.filenames[n]).c_str(), &stat_buffer);
-                }
-                if( stat_ret == 0 ) {
-                    listing_source.unix_modes[n] = stat_buffer.st_mode;
-                    listing_source.unix_flags[n] = MergeUnixFlags(listing_source.unix_flags[n], stat_buffer.st_flags);
-                    listing_source.uids[n] = stat_buffer.st_uid;
-                    listing_source.gids[n] = stat_buffer.st_gid;
-                    listing_source.sizes[n] = S_ISDIR(stat_buffer.st_mode) ? -1 : stat_buffer.st_size;
-                }
-            }
-        }
-
-        // Fetch FinderTags if they were requested AND
-        // if an entry doesn't have an EF_NO_XATTRS flag (to do less unnecessary syscalls).
-        // Tags are stored in xattrs and if we know in advance that there are no xattrs in this entry - there's no
-        // point trying. Unfortunately, some filesystems (like SMB) don't report EF_NO_XATTRS, so this algorithm
-        // has to check every single item...
-        if( tags_reading_enabled && (ext_flags.empty() || !(ext_flags[n] & EF_NO_XATTRS)) ) {
-            // TODO: is it worth routing the I/O here? guess not atm
-            const int entry_fd = openat(fd, filename.c_str(), O_RDONLY | O_NONBLOCK);
-            if( entry_fd >= 0 ) {
-                const auto close_entry_fd = at_scope_end([entry_fd] { close(entry_fd); });
-
-                if( auto tags = utility::Tags::ReadTags(entry_fd); !tags.empty() ) {
-                    Log::Debug("Extracted the tags of the file '{}': {}", filename, fmt::join(tags, ", "));
-
-                    const std::lock_guard<std::mutex> lock(listing_source_tags_mut);
-                    listing_source.tags.emplace(n, std::move(tags));
-                }
-            }
-        }
-    };
-
     const auto run_epilogue = [&](const size_t _begin, const size_t _end) {
         if( _begin == _end )
             return;
+        const bool chunk_tags_enabled = tags_reading_enabled && (total_emitted_entries + _end <= max_items_for_tags);
+        if( tags_reading_enabled && !chunk_tags_enabled ) {
+            Log::Debug(
+                "Skipping Finder tags for '{}' - too many entries ({})", directory_path, total_emitted_entries + _end);
+        }
+        if( !chunk_tags_enabled ) {
+            const auto types_begin = listing_source.unix_types.begin() + static_cast<ptrdiff_t>(_begin);
+            const auto types_end = listing_source.unix_types.begin() + static_cast<ptrdiff_t>(_end);
+            if( std::find(types_begin, types_end, static_cast<uint8_t>(DT_LNK)) == types_end )
+                return;
+        }
+
+        const auto epilogue_pass = [&](const std::string &filename) {
+            // index of the item in the listing
+            const size_t n = &filename - listing_source.filenames.data();
+
+            // If this entry is symbolic link - read the target path, stat it and put the target info into the listing.
+            if( listing_source.unix_types[n] == DT_LNK ) {
+                // read an actual link path
+                char linkpath[MAXPATHLEN];
+                ssize_t sz =
+                    opened_via_helper
+                        ? io.readlink((directory_path + listing_source.filenames[n]).c_str(), linkpath, MAXPATHLEN)
+                        : readlinkat(fd, listing_source.filenames[n].c_str(), linkpath, MAXPATHLEN);
+                if( !opened_via_helper && sz < 0 && (errno == EACCES || errno == EPERM) && io.isrouted() ) {
+                    sz = io.readlink((directory_path + listing_source.filenames[n]).c_str(), linkpath, MAXPATHLEN);
+                }
+                if( sz >= 0 ) {
+                    linkpath[sz] = 0;
+                    {
+                        const std::lock_guard<std::mutex> lock(listing_source_symlinks_mut);
+                        listing_source.symlinks.insert(n, linkpath);
+                    }
+
+                    // stat the target file
+                    struct ::stat stat_buffer;
+                    int stat_ret = opened_via_helper
+                                       ? io.stat((directory_path + listing_source.filenames[n]).c_str(), &stat_buffer)
+                                       : fstatat(fd, listing_source.filenames[n].c_str(), &stat_buffer, 0);
+                    if( !opened_via_helper && stat_ret != 0 && (errno == EACCES || errno == EPERM) && io.isrouted() ) {
+                        stat_ret = io.stat((directory_path + listing_source.filenames[n]).c_str(), &stat_buffer);
+                    }
+                    if( stat_ret == 0 ) {
+                        listing_source.unix_modes[n] = stat_buffer.st_mode;
+                        listing_source.unix_flags[n] =
+                            MergeUnixFlags(listing_source.unix_flags[n], stat_buffer.st_flags);
+                        listing_source.uids[n] = stat_buffer.st_uid;
+                        listing_source.gids[n] = stat_buffer.st_gid;
+                        listing_source.sizes[n] = S_ISDIR(stat_buffer.st_mode) ? -1 : stat_buffer.st_size;
+                    }
+                }
+            }
+
+            // Fetch FinderTags if they were requested AND
+            // if an entry doesn't have an EF_NO_XATTRS flag (to do less unnecessary syscalls).
+            if( chunk_tags_enabled && (ext_flags.empty() || !(ext_flags[n] & EF_NO_XATTRS)) ) {
+                // TODO: is it worth routing the I/O here? guess not atm
+                const int entry_fd = openat(fd, filename.c_str(), O_RDONLY | O_NONBLOCK);
+                if( entry_fd >= 0 ) {
+                    const auto close_entry_fd = at_scope_end([entry_fd] { close(entry_fd); });
+
+                    if( auto tags = utility::Tags::ReadTags(entry_fd); !tags.empty() ) {
+                        Log::Debug("Extracted the tags of the file '{}': {}", filename, fmt::join(tags, ", "));
+
+                        const std::lock_guard<std::mutex> lock(listing_source_tags_mut);
+                        listing_source.tags.emplace(n, std::move(tags));
+                    }
+                }
+            }
+        };
+
         pstld::for_each_n(
             listing_source.filenames.begin() + _begin, _end - _begin, [&epilogue_pass](const std::string &_filename) {
                 try {
@@ -282,28 +291,36 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
 
     // The incremental delivery: the first chunk is small enough to fill a screen, the following
     // ones are big - each one costs a listing build plus a patch on the panel side.
+    // Each chunk moves out and resets 'listing_source' in place instead of accumulating the entire
+    // directory in 'listing_source' alongside the panel's own listing.
     const bool streaming = _on_chunk != nullptr;
     constexpr size_t streaming_first_chunk = 4096;
-    // Each chunk costs a listing build plus a model patch on the panel side; the patch is linear in
-    // the size of the whole listing but with cheap bulk copies, so a chunk of this size keeps a
-    // single main-thread stall in the tens of milliseconds.
     constexpr size_t streaming_chunk = size_t{64} * 1024;
-    size_t chunk_begin = 0;
     size_t chunk_size = streaming_first_chunk;
+    size_t next_entry_index = 0;
     bool stream_cancelled = false;
-    const auto flush_chunk = [&](const size_t _end) {
+    const auto flush_chunk = [&] {
         // An empty directory has no entries to trigger a regular chunk. Deliver an explicit empty
         // listing so the panel can leave the previous directory; for non-empty directories the
         // final empty tail is still skipped.
-        if( !streaming || (_end == chunk_begin && _end != 0) )
+        if( !streaming || (next_entry_index == 0 && total_emitted_entries != 0) )
             return;
-        apply_display_names(chunk_begin, _end);
-        run_epilogue(chunk_begin, _end);
-        VFSListingPtr chunk = VFSListing::Build(MakeListingInputRange(listing_source, chunk_begin, _end));
-        chunk_begin = _end;
+        const size_t chunk_count = next_entry_index;
+        const size_t remaining_prealloc = allocated_size > chunk_count ? (allocated_size - chunk_count) : 0;
+        if( chunk_count < allocated_size )
+            resize_dense(chunk_count);
+        apply_display_names(0, chunk_count);
+        run_epilogue(0, chunk_count);
+        total_emitted_entries += chunk_count;
+        VFSListingPtr chunk = VFSListing::Build(std::move(listing_source));
+        init_listing_source(listing_source);
+        allocated_size = 0;
+        next_entry_index = 0;
         chunk_size = streaming_chunk;
         if( !(*_on_chunk)(std::move(chunk)) )
             stream_cancelled = true;
+        else if( remaining_prealloc > 0 )
+            resize_dense(remaining_prealloc);
     };
 
     // allocate space for up to 64 items upfront
@@ -332,13 +349,14 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
             devs[_n] = _params.dev;
     };
 
-    size_t next_entry_index = 0;
     const auto cb_param = [&](const Fetching::CallbackParams &_params) {
+        if( stream_cancelled )
+            return;
         fill(next_entry_index++, _params);
         // Deliver what has been read so far once the chunk is big enough - this is what puts the
         // first screenful on the screen while the rest of the directory is still being enumerated.
-        if( streaming && !stream_cancelled && next_entry_index - chunk_begin >= chunk_size )
-            flush_chunk(next_entry_index);
+        if( streaming && next_entry_index >= chunk_size )
+            flush_chunk();
     };
 
     if( need_to_add_dot_dot ) {
@@ -350,7 +368,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
         // Stop as soon as the navigation is superseded. Cancellation is checked between
         // getattrlistbulk batches (and between stat() calls in Admin Mode), so a million-entry
         // directory stops within one batch instead of enumerating to the end.
-        if( _cancel_checker && _cancel_checker() )
+        if( stream_cancelled || (_cancel_checker && _cancel_checker()) )
             return false;
         // check if final entries count is more than previous approximate
         if( next_entry_index + _fetched_now > allocated_size )
@@ -363,13 +381,13 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     // or lacks direct search access (e.g. mode 0444 or ACL restrictions).
     const size_t entries_before_enum = next_entry_index;
     const bool use_bulk = !opened_via_helper && (!io.isrouted() || access(path.c_str(), R_OK | X_OK) == 0);
-    int ret = use_bulk ? Fetching::ReadDirAttributesBulk(fd, cb_fetch, cb_param)
-                       : Fetching::ReadDirAttributesStat(
-                             fd, listing_source.directories[0].c_str(), cb_fetch, cb_param, _cancel_checker);
-    if( use_bulk && (ret == EACCES || ret == EPERM) && io.isrouted() && next_entry_index == entries_before_enum ) {
+    int ret = use_bulk
+                  ? Fetching::ReadDirAttributesBulk(fd, cb_fetch, cb_param)
+                  : Fetching::ReadDirAttributesStat(fd, directory_path.c_str(), cb_fetch, cb_param, _cancel_checker);
+    if( use_bulk && (ret == EACCES || ret == EPERM) && io.isrouted() && total_emitted_entries == 0 &&
+        next_entry_index == entries_before_enum ) {
         lseek(fd, 0, SEEK_SET);
-        ret = Fetching::ReadDirAttributesStat(
-            fd, listing_source.directories[0].c_str(), cb_fetch, cb_param, _cancel_checker);
+        ret = Fetching::ReadDirAttributesStat(fd, directory_path.c_str(), cb_fetch, cb_param, _cancel_checker);
     }
     if( ret != 0 )
         return std::unexpected(Error{Error::POSIX, ret});
@@ -387,7 +405,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
         return std::unexpected(Error{Error::POSIX, ECANCELED});
     if( streaming ) {
         // Every chunk has already been completed and delivered - only the tail is left.
-        flush_chunk(next_entry_index);
+        flush_chunk();
         if( stream_cancelled )
             return std::unexpected(Error{Error::POSIX, ECANCELED});
         // Everything has been delivered chunk by chunk - there is nothing left to build.

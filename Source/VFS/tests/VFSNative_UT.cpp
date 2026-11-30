@@ -501,6 +501,62 @@ TEST_CASE(PREFIX "ReadSingleEntryAttributesByPath reports accurate symlink times
     CHECK(Fetching::ReadSingleEntryAttributesByPath(
               failing_io, link.c_str(), [](const Fetching::CallbackParams & /*_p*/) {}) == EACCES);
 }
+
+TEST_CASE(PREFIX "FetchDirectoryListingIncremental multi-chunk reuse and early cancellation")
+{
+    const TestDir test_dir_holder;
+    const std::filesystem::path dir = test_dir_holder.directory;
+    constexpr int file_count = 4500; // exceeds the 4096 first-chunk threshold
+    for( int i = 0; i < file_count; ++i ) {
+        const auto p = dir / fmt::format("f_{:05d}.txt", i);
+        const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        REQUIRE(fd >= 0);
+        ::close(fd);
+    }
+
+    auto &host = *TestEnv().vfs_native;
+    const auto full = host.FetchDirectoryListing(dir.native(), 0);
+    REQUIRE(full);
+    REQUIRE((*full)->Count() == static_cast<unsigned>(file_count + 1)); // + ".."
+
+    std::vector<VFSListingPtr> chunks;
+    const auto stream_rc = host.FetchDirectoryListingIncremental(dir.native(), 0, {}, [&](VFSListingPtr _chunk) {
+        REQUIRE(_chunk != nullptr);
+        chunks.emplace_back(std::move(_chunk));
+        return true;
+    });
+    REQUIRE(stream_rc);
+    REQUIRE(chunks.size() >= 2);
+    CHECK(chunks[0]->Count() == 4096);
+
+    VFSListingPtr combined = chunks[0];
+    std::vector<VFSListingPtr> tail(chunks.begin() + 1, chunks.end());
+    combined = Listing::ProducePatchedListing(*combined, {}, tail);
+    REQUIRE(combined != nullptr);
+    CHECK(combined->Count() == (*full)->Count());
+
+    std::vector<std::string> streamed_names;
+    std::vector<std::string> full_names;
+    streamed_names.reserve(combined->Count());
+    full_names.reserve((*full)->Count());
+    for( unsigned i = 0; i != combined->Count(); ++i ) {
+        streamed_names.emplace_back(combined->Filename(i));
+        full_names.emplace_back((*full)->Filename(i));
+    }
+    std::ranges::sort(streamed_names);
+    std::ranges::sort(full_names);
+    CHECK(streamed_names == full_names);
+
+    // Returning false from the chunk callback must cancel immediately with ECANCELED.
+    size_t callbacks = 0;
+    const auto cancel_rc = host.FetchDirectoryListingIncremental(dir.native(), 0, {}, [&](VFSListingPtr /*_chunk*/) {
+        ++callbacks;
+        return false;
+    });
+    REQUIRE(!cancel_rc);
+    CHECK(cancel_rc.error() == Error{Error::POSIX, ECANCELED});
+    CHECK(callbacks == 1);
+}
 } // namespace VFSNativeTests
 
 #undef PREFIX

@@ -955,6 +955,72 @@ namespace {
     }
 }
 
+- (void)applyPreparedAppend:(data::Model::PreparedAppend &&)_prepared
+              fallbackBatch:(const std::vector<VFSListingPtr> &)_batch
+{
+    const VFSListingPtr current_base = m_Data.ListingPtr();
+    if( !current_base )
+        return;
+    if( current_base != _prepared.base_listing ) {
+        VFSListingPtr patched = VFSListing::ProducePatchedListing(*current_base, {}, _batch);
+        if( patched == nullptr )
+            patched = ProducePatchedListingGeneric(*current_base, {}, _batch);
+        if( patched != nullptr )
+            [self applyPatchedListing:patched
+                                   removed:{}
+                                  appended:_prepared.appended_count
+                cancelBackgroundOperations:false];
+        return;
+    }
+
+    const VFSListingPtr patched_listing = _prepared.listing;
+    const unsigned appended = _prepared.appended_count;
+    Log::Info("Applying a prepared streaming append, {} entries ({} added)", patched_listing->Count(), appended);
+
+    const std::optional<std::string> top_item = [m_View topVisibleItemName];
+    const NSPoint viewport_position = [m_View viewportScrollPosition];
+    if( std::getenv("NC_PERF_LOG") != nullptr )
+        fmt::println(stderr, "[perf] anchor {}", top_item ? *top_item : std::string{"<none>"});
+    const auto perf_begin = std::chrono::steady_clock::now();
+    const auto pers = CursorBackup{m_View.curpos, m_Data};
+    if( !m_Data.TryInstallPreparedAppend(std::move(_prepared)) )
+        m_Data.ApplyPatchedListing(patched_listing, {}, appended);
+    const auto perf_patched = std::chrono::steady_clock::now();
+    m_DataGeneration++;
+    const auto perf_view_begin = std::chrono::steady_clock::now();
+    [m_View dataUpdated];
+    const auto perf_view_done = std::chrono::steady_clock::now();
+    [m_QuickSearch dataUpdated];
+    const auto perf_qs_done = std::chrono::steady_clock::now();
+    if( [self checkAgainstRequestedFocusing] ) {
+        Log::Trace("Cursor position was changed by requested focusing, skipping RestoredCursorPosition()");
+    }
+    else {
+        m_View.curpos = pers.RestoredCursorPosition();
+    }
+    [self onCursorChanged];
+    if( appended != 0 && !std::isnan(viewport_position.x) && !std::isnan(viewport_position.y) )
+        [m_View restoreViewportScrollPosition:viewport_position];
+    else if( top_item )
+        [m_View scrollToTopItemNamed:*top_item];
+    [m_View setNeedsDisplay];
+    if( std::getenv("NC_PERF_LOG") != nullptr ) {
+        using namespace std::chrono;
+        const auto perf_end = steady_clock::now();
+        const auto ms = [](auto _from, auto _to) {
+            return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
+        };
+        fmt::println(stderr,
+                     "[perf] incr.ui n={} model={:.1f}ms view={:.1f}ms qs={:.1f}ms rest={:.1f}ms total={:.1f}ms",
+                     patched_listing->Count(),
+                     ms(perf_begin, perf_patched),
+                     ms(perf_view_begin, perf_view_done),
+                     ms(perf_view_done, perf_qs_done),
+                     ms(perf_qs_done, perf_end),
+                     ms(perf_begin, perf_end));
+    }
+}
+
 - (void)setListingIncomplete:(bool)_incomplete
 {
     m_Data.SetIncomplete(_incomplete);
@@ -1603,45 +1669,49 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         const unsigned long stream_id = m_StreamingLoadId.fetch_add(1) + 1;
         auto is_first_chunk = std::make_shared<bool>(true);
         auto saw_first_chunk = std::make_shared<bool>(false);
-        // The chunks are applied to the panel in batches: a patch costs a bulk copy of the whole
-        // listing plus a linear pass over it, so applying one per 64 KiB chunk would keep the main
-        // thread busy half of the time. Batching bounds that to a handful of short stalls.
+        auto stream_state = std::make_shared<data::Model::AppendState>();
+        // The chunks are applied to the panel in batches: building the patched listing and merging
+        // both sort indices happens here on the background loading queue, so the main thread only
+        // swaps the prepared arrays in place.
         auto pending_chunks = std::make_shared<std::vector<VFSListingPtr>>();
         auto pending_mutex = std::make_shared<std::mutex>();
         auto pending_count = std::make_shared<size_t>(0);
         auto last_flush = std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
-        const auto flush_pending = [self, stream_id, pending_chunks, pending_mutex, pending_count] {
+        const auto flush_pending = [self, stream_id, stream_state, pending_chunks, pending_mutex, pending_count] {
             auto batch = std::make_shared<std::vector<VFSListingPtr>>();
             {
                 const std::lock_guard<std::mutex> lock(*pending_mutex);
                 batch->swap(*pending_chunks);
                 *pending_count = 0;
             }
-            if( batch->empty() )
+            if( batch->empty() || m_StreamingLoadId.load() != stream_id || m_DirectoryLoadingQ.IsStopped() ||
+                !stream_state->listing )
                 return;
-            dispatch_or_run_in_main_queue([self, stream_id, batch] {
+            unsigned appended = 0;
+            for( const VFSListingPtr &chunk : *batch )
+                appended += chunk->Count();
+            VFSListingPtr patched = VFSListing::ProducePatchedListing(*stream_state->listing, {}, *batch);
+            if( patched == nullptr )
+                patched = ProducePatchedListingGeneric(*stream_state->listing, {}, *batch);
+            if( patched == nullptr )
+                return;
+            auto prepared_append = std::make_shared<data::Model::PreparedAppend>(
+                data::Model::PrepareAppend(patched, appended, *stream_state));
+            dispatch_or_run_in_main_queue([self, stream_id, batch, prepared_append] {
                 if( m_StreamingLoadId.load() != stream_id )
                     return;
-                const VFSListingPtr base = m_Data.ListingPtr();
-                if( !base )
-                    return;
-                unsigned appended = 0;
-                for( const VFSListingPtr &chunk : *batch )
-                    appended += chunk->Count();
-                VFSListingPtr patched = VFSListing::ProducePatchedListing(*base, {}, *batch);
-                if( patched == nullptr )
-                    patched = ProducePatchedListingGeneric(*base, {}, *batch);
-                if( patched == nullptr )
-                    return;
-                [self applyPatchedListing:patched removed:{} appended:appended cancelBackgroundOperations:false];
+                const unsigned total_count = prepared_append->listing->Count();
+                const unsigned chunk_count = prepared_append->appended_count;
+                [self applyPreparedAppend:std::move(*prepared_append) fallbackBatch:*batch];
                 if( std::getenv("NC_PERF_LOG") != nullptr )
-                    fmt::println(stderr, "[perf] stream n={} chunk={}", patched->Count(), appended);
+                    fmt::println(stderr, "[perf] stream n={} chunk={}", total_count, chunk_count);
             });
         };
         const auto on_chunk = [self,
                                stream_id,
                                is_first_chunk,
                                saw_first_chunk,
+                               stream_state,
                                pending_chunks,
                                pending_mutex,
                                pending_count,
@@ -1659,6 +1729,7 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                 // the expensive part of the model setup happens here, on the fetching queue
                 auto prepared = std::make_shared<data::Model::PreparedLoad>(data::Model::PrepareLoad(
                     _chunk, data::Model::PanelType::Directory, _sort_mode, _hard_filter, _soft_filter));
+                *stream_state = data::Model::MakeAppendState(*prepared, _sort_mode);
                 dispatch_or_run_in_main_queue([self, stream_id, prepared, _request] {
                     if( m_StreamingLoadId.load() != stream_id )
                         return;
@@ -1717,7 +1788,8 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
 
         const std::expected<void, Error> stream_result =
             vfs.FetchDirectoryListingIncremental(directory, fetch_flags, canceller, on_chunk);
-        flush_pending();
+        if( stream_result || !IsCancellation(stream_result.error()) )
+            flush_pending();
         if( !stream_result && !IsCancellation(stream_result.error()) && *saw_first_chunk ) {
             // The first screenful is already visible, so do not throw it away on a late error;
             // mark the header instead and let the user retry/refresh.

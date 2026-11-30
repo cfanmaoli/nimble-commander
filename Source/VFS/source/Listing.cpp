@@ -194,14 +194,14 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
     trim(l->m_UnixModes);
     trim(l->m_UnixTypes);
     // the attribute containers are grown by the same geometric vector growth
+    l->m_UIDS = std::move(_input.uids);
+    l->m_GIDS = std::move(_input.gids);
+    l->m_UnixFlags = std::move(_input.unix_flags);
     l->m_Sizes.shrink_to_fit();
     l->m_Inodes.shrink_to_fit();
     l->m_UIDS.shrink_to_fit();
     l->m_GIDS.shrink_to_fit();
     l->m_UnixFlags.shrink_to_fit();
-    l->m_UIDS = std::move(_input.uids);
-    l->m_GIDS = std::move(_input.gids);
-    l->m_UnixFlags = std::move(_input.unix_flags);
     l->m_Symlinks = std::move(_input.symlinks);
     l->m_Tags = std::move(_input.tags);
     l->m_CreationTime = time(nullptr);
@@ -230,15 +230,20 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
     return l;
 }
 
+static base::CFString UTF8WithFallback(const std::string &_s)
+{
+    base::CFString s(_s);
+    if( !s )
+        s = base::CFString(_s, kCFStringEncodingMacRoman);
+    return s;
+}
+
 base::intrusive_ptr<const Listing>
 Listing::ProducePatchedListing(const Listing &_base,
                                std::span<const unsigned> _removed,
                                const std::vector<base::intrusive_ptr<const Listing>> &_appended)
 {
     using nc::base::variable_container;
-    const auto is_plain = [](const Listing &_l) {
-        return _l.m_Symlinks.empty() && _l.m_DisplayFilenames.empty() && _l.m_Tags.empty();
-    };
     const auto is_dense_or_common = [](const auto &_c) {
         return _c.mode() == variable_container<>::type::dense || _c.mode() == variable_container<>::type::common;
     };
@@ -251,11 +256,9 @@ Listing::ProducePatchedListing(const Listing &_base,
             fmt::println(stderr, "[perf] patch.fallback {}", _why);
         return nullptr;
     };
-    if( !is_plain(_base) )
-        return bail("base has extras");
     for( const auto &l : _appended )
-        if( !l || !is_plain(*l) )
-            return bail("appended has extras");
+        if( !l )
+            return bail("null appended");
     // the uniform shape is the one that is worth patching in bulk
     if( _base.m_Hosts.mode() != variable_container<>::type::common ||
         _base.m_Directories.mode() != variable_container<>::type::common )
@@ -283,11 +286,10 @@ Listing::ProducePatchedListing(const Listing &_base,
     l->m_Directories = _base.m_Directories;
     l->m_DisplayFilenamesCF = variable_container<base::CFString>(variable_container<>::type::sparse);
     // the default-constructed containers are in the "common" mode with a single value - mark the
-    // ones we don't fill as empty instead, so that the listing reports them as absent
+    // ones we fill sparsely as sparse instead, so absent entries report as absent
     l->m_DisplayFilenames = variable_container<std::string>(variable_container<>::type::sparse);
     l->m_Symlinks = variable_container<std::string>(variable_container<>::type::sparse);
-    if( _base.m_AddTimes.empty() )
-        l->m_AddTimes = variable_container<int32_t>(variable_container<>::type::sparse);
+    l->m_AddTimes = variable_container<int32_t>(variable_container<>::type::sparse);
 
     l->m_Filenames = std::vector<std::string>(new_count);
     l->m_FilenamesCF = std::make_unique<std::atomic<CFStringRef>[]>(new_count);
@@ -300,16 +302,69 @@ Listing::ProducePatchedListing(const Listing &_base,
     // the entry arrays that are stored as plain arrays
     unsigned dst = 0;
     size_t removed_pos = 0;
+    const bool base_has_cf = _base.m_FilenamesCF != nullptr;
     for( unsigned src = 0; src != old_count; ++src ) {
         if( removed_pos < _removed.size() && _removed[removed_pos] == src ) {
             ++removed_pos;
             continue;
         }
         l->m_Filenames[dst] = _base.m_Filenames[src];
+        if( base_has_cf ) {
+            if( const CFStringRef cached = _base.m_FilenamesCF[src].load(std::memory_order_acquire);
+                cached != nullptr ) {
+                CFRetain(cached);
+                l->m_FilenamesCF[dst].store(cached, std::memory_order_relaxed);
+            }
+        }
         l->m_ExtensionOffsets[dst] = _base.m_ExtensionOffsets[src];
         l->m_UnixModes[dst] = _base.m_UnixModes[src];
         l->m_UnixTypes[dst] = _base.m_UnixTypes[src];
         ++dst;
+    }
+
+    if( !_base.m_Symlinks.empty() ) {
+        unsigned d = 0;
+        size_t rp = 0;
+        for( unsigned s = 0; s != old_count; ++s ) {
+            if( rp < _removed.size() && _removed[rp] == s ) {
+                ++rp;
+                continue;
+            }
+            if( _base.m_Symlinks.has(s) )
+                l->m_Symlinks.insert(d, _base.m_Symlinks[s]);
+            ++d;
+        }
+    }
+
+    if( !_base.m_DisplayFilenames.empty() ) {
+        unsigned d = 0;
+        size_t rp = 0;
+        for( unsigned s = 0; s != old_count; ++s ) {
+            if( rp < _removed.size() && _removed[rp] == s ) {
+                ++rp;
+                continue;
+            }
+            if( _base.m_DisplayFilenames.has(s) ) {
+                l->m_DisplayFilenames.insert(d, _base.m_DisplayFilenames[s]);
+                l->m_DisplayFilenamesCF.insert(d,
+                                               _base.m_DisplayFilenamesCF.has(s)
+                                                   ? _base.m_DisplayFilenamesCF[s]
+                                                   : UTF8WithFallback(_base.m_DisplayFilenames[s]));
+            }
+            ++d;
+        }
+    }
+
+    if( !_base.m_Tags.empty() ) {
+        for( const auto &[old_idx, tags] : _base.m_Tags ) {
+            if( old_idx >= old_count )
+                continue;
+            const auto lb = std::ranges::lower_bound(_removed, static_cast<unsigned>(old_idx));
+            if( lb != _removed.end() && *lb == old_idx )
+                continue;
+            const auto dropped_before = static_cast<size_t>(lb - _removed.begin());
+            l->m_Tags.emplace(old_idx - dropped_before, tags);
+        }
     }
 
     // the attribute containers are dense (or common) - copy them in bulk
@@ -350,17 +405,56 @@ Listing::ProducePatchedListing(const Listing &_base,
     patch_dense(l->m_GIDS, _base.m_GIDS);
     patch_dense(l->m_UnixFlags, _base.m_UnixFlags);
     if( !_base.m_AddTimes.empty() ) {
-        if( !is_dense_or_common(_base.m_AddTimes) )
-            return bail("sparse add times");
-        patch_dense(l->m_AddTimes, _base.m_AddTimes);
+        bool dense_add_times =
+            is_dense_or_common(_base.m_AddTimes) && (_base.m_AddTimes.mode() == variable_container<>::type::common ||
+                                                     _base.m_AddTimes.dense_values().size() == old_count);
+        if( dense_add_times ) {
+            for( const auto &al : _appended ) {
+                const bool chunk_dense = al->m_ItemsCount == 0 ||
+                                         al->m_AddTimes.mode() == variable_container<>::type::common ||
+                                         (al->m_AddTimes.mode() == variable_container<>::type::dense &&
+                                          al->m_AddTimes.dense_values().size() == al->m_ItemsCount);
+                if( !chunk_dense ) {
+                    dense_add_times = false;
+                    break;
+                }
+            }
+        }
+        if( dense_add_times ) {
+            patch_dense(l->m_AddTimes, _base.m_AddTimes);
+        }
+        else {
+            unsigned d = 0;
+            size_t rp = 0;
+            for( unsigned s = 0; s != old_count; ++s ) {
+                if( rp < _removed.size() && _removed[rp] == s ) {
+                    ++rp;
+                    continue;
+                }
+                if( _base.m_AddTimes.has(s) )
+                    l->m_AddTimes.insert(d, _base.m_AddTimes[s]);
+                ++d;
+            }
+        }
     }
 
-    // and now the appended entries - there are only a handful of them
+    // and now the appended entries
     unsigned appended_dst = retained_count;
     for( const auto &app_listing : _appended ) {
         const Listing &al = *app_listing;
+        const unsigned chunk_base = appended_dst;
+        const bool al_has_cf = al.m_FilenamesCF != nullptr;
+        const bool al_has_symlinks = !al.m_Symlinks.empty();
+        const bool al_has_display = !al.m_DisplayFilenames.empty();
         for( unsigned i = 0; i != al.m_ItemsCount; ++i ) {
             l->m_Filenames[appended_dst] = al.m_Filenames[i];
+            if( al_has_cf ) {
+                if( const CFStringRef cached = al.m_FilenamesCF[i].load(std::memory_order_acquire);
+                    cached != nullptr ) {
+                    CFRetain(cached);
+                    l->m_FilenamesCF[appended_dst].store(cached, std::memory_order_relaxed);
+                }
+            }
             l->m_ExtensionOffsets[appended_dst] = al.m_ExtensionOffsets ? al.m_ExtensionOffsets[i] : 0;
             l->m_UnixModes[appended_dst] = al.m_UnixModes[i];
             l->m_UnixTypes[appended_dst] = al.m_UnixTypes[i];
@@ -394,7 +488,21 @@ Listing::ProducePatchedListing(const Listing &_base,
                 else if( l->m_AddTimes.mode() == variable_container<>::type::sparse )
                     l->m_AddTimes.insert(appended_dst, ToCompactTime(al.AddTime(i)));
             }
+            if( al_has_symlinks && al.HasSymlink(i) )
+                l->m_Symlinks.insert(appended_dst, al.Symlink(i));
+            if( al_has_display && al.HasDisplayFilename(i) ) {
+                l->m_DisplayFilenames.insert(appended_dst, al.DisplayFilename(i));
+                l->m_DisplayFilenamesCF.insert(appended_dst,
+                                               al.m_DisplayFilenamesCF.has(i)
+                                                   ? al.m_DisplayFilenamesCF[i]
+                                                   : UTF8WithFallback(al.DisplayFilename(i)));
+            }
             ++appended_dst;
+        }
+        if( !al.m_Tags.empty() ) {
+            for( const auto &[idx, tags] : al.m_Tags )
+                if( idx < al.m_ItemsCount )
+                    l->m_Tags.emplace(chunk_base + idx, tags);
         }
     }
     return l;
@@ -611,14 +719,6 @@ const base::intrusive_ptr<const Listing> &Listing::EmptyListing() noexcept
     return empty;
 }
 
-static base::CFString UTF8WithFallback(const std::string &_s)
-{
-    base::CFString s(_s);
-    if( !s )
-        s = base::CFString(_s, kCFStringEncodingMacRoman);
-    return s;
-}
-
 void Listing::BuildFilenames()
 {
     size_t i = 0;
@@ -695,17 +795,19 @@ CFStringRef Listing::FilenameCF(unsigned _ind) const
 
 CFStringRef Listing::MaterializeFilenameCF(unsigned _ind) const
 {
-    const std::lock_guard<std::mutex> lock(m_FilenamesCFLock);
-    if( const CFStringRef cached = m_FilenamesCF[_ind].load(std::memory_order_relaxed); cached != nullptr )
-        return cached;
     // if the filename is badly broken and UTF8 is invalid - treat it like MacRoman encoding
     const base::CFString created = UTF8WithFallback(m_Filenames[_ind]);
     if( !created )
         return nullptr;
     const CFStringRef raw = *created;
-    CFRetain(raw); // the array takes its own reference
-    m_FilenamesCF[_ind].store(raw, std::memory_order_release);
-    return raw;
+    CFRetain(raw); // candidate reference owned by m_FilenamesCF[_ind]
+    CFStringRef expected = nullptr;
+    if( m_FilenamesCF[_ind].compare_exchange_strong(
+            expected, raw, std::memory_order_release, std::memory_order_acquire) ) {
+        return raw;
+    }
+    CFRelease(raw);
+    return expected;
 }
 
 std::string Listing::Path(unsigned _ind) const
