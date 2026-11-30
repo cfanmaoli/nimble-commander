@@ -7,16 +7,16 @@
       of the tagged GitHub releases of the fork.</description>
     <language>en</language>
     <item>
-      <title>Nimble Commander-Fork 2.0.1</title>
-      <link>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.0.1</link>
-      <pubDate>Fri, 27 Nov 2026 07:40:54 +0000</pubDate>
-      <sparkle:version>4603</sparkle:version>
-      <sparkle:shortVersionString>2.0.1</sparkle:shortVersionString>
+      <title>Nimble Commander-Fork 2.0.2</title>
+      <link>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.0.2</link>
+      <pubDate>Mon, 30 Nov 2026 15:48:07 +0000</pubDate>
+      <sparkle:version>4615</sparkle:version>
+      <sparkle:shortVersionString>2.0.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <sparkle:releaseNotesLink>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.0.1</sparkle:releaseNotesLink>
-      <enclosure url="https://github.com/cfanmaoli/nimble-commander/releases/download/v2.0.1/nimble-commander-fork-2.0.1.dmg"
-                 sparkle:edSignature="rO+e7ECtf/Tg/tD9aN5GY2ZwwBKMwkhKHHtBa/pz8T8mDrQCt9ftYBALsvT2WKAs7tcJ7a8TkHMJIR4EK10aCQ=="
-                 length="9001478"
+      <sparkle:releaseNotesLink>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.0.2</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/cfanmaoli/nimble-commander/releases/download/v2.0.2/nimble-commander-fork-2.0.2.dmg"
+                 sparkle:edSignature="SzoZRl7/SG9DsEBLmpOOzghDp1GNrlDcFdK65/VxpSwLMAmpjx+5Q5pPGf78OijZly7Ev25epn6u5O2iW2+oDA=="
+                 length="9030653"
                  type="application/octet-stream" />
     </item>
   </channel>
