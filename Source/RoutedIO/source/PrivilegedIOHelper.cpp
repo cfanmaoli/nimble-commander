@@ -3,16 +3,19 @@
 #include <Security/Security.h>
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <fcntl.h>
 #include <frozen/string.h>
 #include <frozen/unordered_map.h>
 #include <libproc.h>
 #include <mach-o/dyld.h>
 #include <spawn.h>
+#include <sys/attr.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <syslog.h>
 #include <unistd.h>
+#include <vector>
 #include <xpc/xpc.h>
 #include <Base/CFPtr.h>
 
@@ -27,7 +30,7 @@ static const char *g_SignatureRequirement = "identifier info.filesmanager.Files 
                                             "certificate leaf[subject.OU] = \"359W39ZS37\"";
 
 static const char *g_ServiceName = "info.filesmanager.Files.PrivilegedIOHelperV3";
-static constexpr int64_t g_HelperProtocolVersion = 3;
+static constexpr int64_t g_HelperProtocolVersion = 4;
 static const char *g_LegacyPlistPath = "/Library/LaunchDaemons/info.filesmanager.Files.PrivilegedIOHelperV2.plist";
 static const char *g_LegacyBinaryPath = "/Library/PrivilegedHelperTools/info.filesmanager.Files.PrivilegedIOHelperV2";
 
@@ -541,7 +544,77 @@ static bool HandleTrash(xpc_object_t _event) noexcept
     return true;
 }
 
-static constexpr frozen::unordered_map<frozen::string, bool (*)(xpc_object_t), 24> g_Handlers{
+static bool HandleGetAttrListBulk(xpc_object_t _event) noexcept
+{
+    const int dir_fd = xpc_dictionary_dup_fd(_event, "fd");
+    if( dir_fd < 0 )
+        return false;
+
+    size_t attr_list_size = 0;
+    const void *attr_list_ptr = xpc_dictionary_get_data(_event, "attr_list", &attr_list_size);
+    if( attr_list_ptr == nullptr || attr_list_size != sizeof(struct attrlist) ) {
+        close(dir_fd);
+        return false;
+    }
+
+    struct attrlist attr_list;
+    std::memcpy(&attr_list, attr_list_ptr, sizeof(attr_list));
+    if( attr_list.bitmapcount != ATTR_BIT_MAP_COUNT ) {
+        close(dir_fd);
+        return false;
+    }
+
+    constexpr size_t kMaxBulkBufferBytes = size_t{512} * 1024;
+    const uint64_t requested_size = xpc_dictionary_get_uint64(_event, "buf_size");
+    const size_t buf_size = requested_size == 0 || requested_size > kMaxBulkBufferBytes
+                                ? kMaxBulkBufferBytes
+                                : static_cast<size_t>(requested_size);
+    const uint64_t options = xpc_dictionary_get_uint64(_event, "options");
+
+    std::vector<char> buf;
+    try {
+        buf.resize(buf_size);
+    } catch( ... ) {
+        close(dir_fd);
+        send_reply_error(_event, ENOMEM);
+        return true;
+    }
+
+    const int retcount = ::getattrlistbulk(dir_fd, &attr_list, buf.data(), buf_size, options);
+    const int saved_errno = errno;
+    close(dir_fd);
+
+    if( retcount < 0 ) {
+        send_reply_error(_event, saved_errno);
+        return true;
+    }
+
+    size_t used_bytes = 0;
+    for( int i = 0; i < retcount; ++i ) {
+        if( used_bytes + sizeof(uint32_t) > buf_size ) {
+            send_reply_error(_event, EIO);
+            return true;
+        }
+        uint32_t entry_len = 0;
+        std::memcpy(&entry_len, buf.data() + used_bytes, sizeof(uint32_t));
+        if( entry_len < sizeof(uint32_t) || used_bytes + entry_len > buf_size ) {
+            send_reply_error(_event, EIO);
+            return true;
+        }
+        used_bytes += entry_len;
+    }
+
+    xpc_connection_t remote = xpc_dictionary_get_remote_connection(_event);
+    xpc_object_t reply = xpc_dictionary_create_reply(_event);
+    xpc_dictionary_set_int64(reply, "count", retcount);
+    if( used_bytes != 0 )
+        xpc_dictionary_set_data(reply, "data", buf.data(), used_bytes);
+    xpc_connection_send_message(remote, reply);
+    xpc_release(reply);
+    return true;
+}
+
+static constexpr frozen::unordered_map<frozen::string, bool (*)(xpc_object_t), 25> g_Handlers{
     {"heartbeat", HandleHeartbeat},               //
     {"cleanup_legacy_v2", HandleCleanupLegacyV2}, //
     {"uninstall", HandleUninstall},               //
@@ -565,7 +638,8 @@ static constexpr frozen::unordered_map<frozen::string, bool (*)(xpc_object_t), 2
     {"symlink", HandleSymlink},                   //
     {"link", HandleLink},                         //
     {"killpg", HandleKillPG},                     //
-    {"trash", HandleTrash}                        //
+    {"trash", HandleTrash},                       //
+    {"getattrlistbulk", HandleGetAttrListBulk}    //
 };
 
 static bool ProcessOperation(const char *_operation, xpc_object_t _event)

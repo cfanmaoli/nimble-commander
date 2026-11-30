@@ -43,7 +43,11 @@ static bool BasicDirectoryCheck(std::string_view _str) noexcept
 
 static void Validate(const ListingInput &_source)
 {
-    const size_t items_no = _source.filenames.size();
+    const bool use_arena = _source.HasFilenameArena();
+    if( use_arena && !_source.filenames.empty() )
+        throw std::logic_error("VFSListingInput validation failed: both filenames and filename_arena are populated");
+
+    const size_t items_no = _source.ItemCount();
 
     if( _source.hosts.mode() == variable_container<>::type::sparse )
         throw std::logic_error("VFSListingInput validation failed: hosts can't be sparse");
@@ -59,9 +63,21 @@ static void Validate(const ListingInput &_source)
         if( !BasicDirectoryCheck(_source.directories[i]) )
             throw std::logic_error("VFSListingInput validation failed: invalid directory");
 
-    for( auto &s : _source.filenames )
-        if( s.empty() )
-            throw std::logic_error("VFSListingInput validation failed: filename can't be empty");
+    if( use_arena ) {
+        if( _source.filename_offsets.front() != 0 || _source.filename_offsets.back() != _source.filename_arena.size() )
+            throw std::logic_error("VFSListingInput validation failed: malformed filename_arena offsets");
+        for( size_t i = 0; i != items_no; ++i ) {
+            const uint32_t begin = _source.filename_offsets[i];
+            const uint32_t end = _source.filename_offsets[i + 1];
+            if( end <= begin + 1 || _source.filename_arena[end - 1] != '\0' )
+                throw std::logic_error("VFSListingInput validation failed: filename can't be empty");
+        }
+    }
+    else {
+        for( auto &s : _source.filenames )
+            if( s.empty() )
+                throw std::logic_error("VFSListingInput validation failed: filename can't be empty");
+    }
 
     if( _source.display_filenames.mode() == variable_container<>::type::common && items_no > 1 )
         throw std::logic_error("VFSListingInput validation failed: dispay_filenames can't be common");
@@ -211,11 +227,21 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
     const auto perf_compressed = clock::now();
 
     auto l = base::intrusive_ptr<Listing>{new Listing};
-    l->m_ItemsCount = static_cast<unsigned>(_input.filenames.size());
+    l->m_ItemsCount = static_cast<unsigned>(_input.ItemCount());
     l->m_Title = std::move(_input.title);
     l->m_Hosts = std::move(_input.hosts);
     l->m_Directories = std::move(_input.directories);
-    {
+    const auto trim = [](auto &_v) {
+        if( _v.capacity() > _v.size() + (_v.size() / 16) )
+            _v.shrink_to_fit();
+    };
+    if( _input.HasFilenameArena() ) {
+        l->m_FilenameArena = std::move(_input.filename_arena);
+        l->m_FilenameOffsets = std::move(_input.filename_offsets);
+        trim(l->m_FilenameArena);
+        trim(l->m_FilenameOffsets);
+    }
+    else {
         size_t total_bytes = 0;
         for( const auto &s : _input.filenames )
             total_bytes += s.size() + 1;
@@ -237,13 +263,6 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
         _input.filenames.clear();
         _input.filenames.shrink_to_fit();
     }
-    // The enumerator grows its vectors geometrically, so a million-entry listing can carry tens of
-    // percent of dead capacity. Trim it now that the final size is known - one copy of the data in
-    // exchange for the resident memory.
-    const auto trim = [](auto &_v) {
-        if( _v.capacity() > _v.size() + (_v.size() / 16) )
-            _v.shrink_to_fit();
-    };
     l->m_DisplayFilenames = std::move(_input.display_filenames);
     l->m_Sizes = std::move(_input.sizes);
     l->m_Inodes = std::move(_input.inodes);
@@ -1804,7 +1823,7 @@ const ListingItem &Listing::iterator::operator*() const noexcept
 ListingInput MakeListingInputRange(const ListingInput &_src, const size_t _begin, const size_t _end)
 {
     assert(_begin <= _end);
-    assert(_end <= _src.filenames.size());
+    assert(_end <= _src.ItemCount());
     const size_t count = _end - _begin;
 
     ListingInput out;
@@ -1848,7 +1867,17 @@ ListingInput MakeListingInputRange(const ListingInput &_src, const size_t _begin
     clone(out.unix_flags, _src.unix_flags);
     clone(out.symlinks, _src.symlinks);
 
-    out.filenames.assign(_src.filenames.begin() + _begin, _src.filenames.begin() + _end);
+    if( _src.HasFilenameArena() ) {
+        const uint32_t arena_begin = _src.filename_offsets[_begin];
+        const uint32_t arena_end = _src.filename_offsets[_end];
+        out.filename_arena.assign(_src.filename_arena.begin() + arena_begin, _src.filename_arena.begin() + arena_end);
+        out.filename_offsets.resize(count + 1);
+        for( size_t i = 0; i <= count; ++i )
+            out.filename_offsets[i] = _src.filename_offsets[_begin + i] - arena_begin;
+    }
+    else {
+        out.filenames.assign(_src.filenames.begin() + _begin, _src.filenames.begin() + _end);
+    }
     out.unix_modes.assign(_src.unix_modes.begin() + _begin, _src.unix_modes.begin() + _end);
     out.unix_types.assign(_src.unix_types.begin() + _begin, _src.unix_types.begin() + _end);
 

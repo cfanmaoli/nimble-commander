@@ -22,12 +22,315 @@
 #include <Utility/Tags.h>
 #include <sys/mount.h>
 #include <pstld/pstld.h>
+#include <ankerl/unordered_dense.h>
 #include <fmt/ranges.h>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <algorithm>
+#include <list>
+#include <mutex>
 
 namespace nc::vfs {
+
+struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::DirectoryCache> {
+    static constexpr size_t kDefaultMinEntries = 50'000;
+    static constexpr size_t kMaxEntries = 2;
+    static constexpr size_t kMaxTotalBytes = size_t{256} * 1024 * 1024;
+    static constexpr size_t kMaxDirtyNames = 256;
+    static constexpr auto kTTL = std::chrono::minutes{5};
+
+    struct Entry {
+        std::string directory;
+        unsigned long flags = 0;
+        VFSListingPtr listing;
+        uint64_t watch_ticket = nc::utility::FSEventsDirUpdate::no_ticket;
+        std::chrono::steady_clock::time_point last_used;
+        std::vector<std::string> dirty_names;
+        bool invalidated = false;
+    };
+
+    std::atomic<size_t> min_entries{kDefaultMinEntries};
+    std::mutex mutex;
+    std::list<Entry> entries; // MRU at front
+
+    static unsigned long NormalizeFlags(const unsigned long _flags) noexcept
+    {
+        return _flags & ~static_cast<unsigned long>(VFSFlags::F_ForceRefresh);
+    }
+
+    static void UnregisterTickets(const std::vector<uint64_t> &_tickets) noexcept
+    {
+        auto &fs_events = nc::utility::FSEventsDirUpdate::Instance();
+        for( const uint64_t ticket : _tickets )
+            if( ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                fs_events.RemoveWatchPathWithTicket(ticket);
+    }
+
+    void Clear()
+    {
+        std::vector<uint64_t> tickets;
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            tickets.reserve(entries.size());
+            for( const auto &e : entries )
+                if( e.watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                    tickets.push_back(e.watch_ticket);
+            entries.clear();
+        }
+        UnregisterTickets(tickets);
+    }
+
+    void InvalidateDirectory(const std::string_view _directory)
+    {
+        const std::string dir = EnsureTrailingSlash(std::string(_directory));
+        std::vector<uint64_t> tickets;
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            for( auto it = entries.begin(); it != entries.end(); ) {
+                if( it->directory == dir ) {
+                    if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                        tickets.push_back(it->watch_ticket);
+                    it = entries.erase(it);
+                }
+                else {
+                    ++it;
+                }
+            }
+        }
+        UnregisterTickets(tickets);
+    }
+
+    void NotifyPathMutated(const std::string_view _path)
+    {
+        std::string_view trimmed = _path;
+        while( trimmed.size() > 1 && trimmed.back() == '/' )
+            trimmed.remove_suffix(1);
+        const size_t slash = trimmed.rfind('/');
+        if( slash == std::string_view::npos )
+            return;
+        const std::string_view parent = trimmed.substr(0, slash + 1);
+        const std::string_view name = trimmed.substr(slash + 1);
+        if( name.empty() )
+            return;
+        const std::lock_guard<std::mutex> lock(mutex);
+        for( auto &e : entries ) {
+            if( e.directory == parent && !e.invalidated ) {
+                e.dirty_names.emplace_back(name);
+                if( e.dirty_names.size() > kMaxDirtyNames ) {
+                    e.invalidated = true;
+                    e.listing.reset();
+                    e.dirty_names.clear();
+                }
+            }
+        }
+    }
+
+    void Store(const std::string &_directory, const unsigned long _flags, VFSListingPtr _listing)
+    {
+        if( !_listing || !_listing->IsUniform() || !_listing->HasCommonHost() || !_listing->HasCommonDirectory() )
+            return;
+        if( _listing->Count() < min_entries.load(std::memory_order_relaxed) )
+            return;
+        const size_t bytes = _listing->ApproximateMemoryFootprint();
+        if( bytes > kMaxTotalBytes )
+            return;
+
+        const unsigned long norm_flags = NormalizeFlags(_flags);
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            for( auto it = entries.begin(); it != entries.end(); ++it ) {
+                if( it->directory == _directory && it->flags == norm_flags && !it->invalidated &&
+                    it->listing == _listing ) {
+                    it->last_used = std::chrono::steady_clock::now();
+                    entries.splice(entries.begin(), entries, it);
+                    return;
+                }
+            }
+        }
+        std::weak_ptr<DirectoryCache> weak_self = shared_from_this();
+        const uint64_t ticket = nc::utility::FSEventsDirUpdate::Instance().AddWatchPath(
+            _directory, [weak_self, dir = _directory, norm_flags](std::span<const std::string> _changed_names) {
+                const auto self = weak_self.lock();
+                if( !self )
+                    return;
+                const std::lock_guard<std::mutex> lock(self->mutex);
+                for( auto &e : self->entries ) {
+                    if( e.directory != dir || e.flags != norm_flags || e.invalidated )
+                        continue;
+                    if( _changed_names.empty() ) {
+                        e.invalidated = true;
+                        e.listing.reset();
+                        e.dirty_names.clear();
+                    }
+                    else {
+                        for( const auto &name : _changed_names )
+                            e.dirty_names.push_back(name);
+                        if( e.dirty_names.size() > kMaxDirtyNames ) {
+                            e.invalidated = true;
+                            e.listing.reset();
+                            e.dirty_names.clear();
+                        }
+                    }
+                }
+            });
+        if( ticket == nc::utility::FSEventsDirUpdate::no_ticket )
+            return;
+
+        std::vector<uint64_t> old_tickets;
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            for( auto it = entries.begin(); it != entries.end(); ) {
+                if( (it->directory == _directory && it->flags == norm_flags) || it->invalidated ) {
+                    if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                        old_tickets.push_back(it->watch_ticket);
+                    it = entries.erase(it);
+                }
+                else {
+                    ++it;
+                }
+            }
+            entries.push_front(Entry{
+                .directory = _directory,
+                .flags = norm_flags,
+                .listing = std::move(_listing),
+                .watch_ticket = ticket,
+                .last_used = std::chrono::steady_clock::now(),
+                .dirty_names = {},
+                .invalidated = false,
+            });
+
+            auto total_bytes = [&] {
+                size_t sum = 0;
+                for( const auto &e : entries )
+                    if( e.listing )
+                        sum += e.listing->ApproximateMemoryFootprint();
+                return sum;
+            };
+            while( entries.size() > 1 && (entries.size() > kMaxEntries || total_bytes() > kMaxTotalBytes) ) {
+                if( entries.back().watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                    old_tickets.push_back(entries.back().watch_ticket);
+                entries.pop_back();
+            }
+        }
+        UnregisterTickets(old_tickets);
+    }
+
+    VFSListingPtr TryGet(NativeHost &_host,
+                         const std::string &_directory,
+                         const unsigned long _flags,
+                         const VFSCancelChecker &_cancel_checker)
+    {
+        const unsigned long norm_flags = NormalizeFlags(_flags);
+        const auto now = std::chrono::steady_clock::now();
+        std::vector<uint64_t> expired_tickets;
+        VFSListingPtr base;
+        std::vector<std::string> dirty;
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            for( auto it = entries.begin(); it != entries.end(); ) {
+                if( it->invalidated || !it->listing || (now - it->last_used) > kTTL ) {
+                    if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                        expired_tickets.push_back(it->watch_ticket);
+                    it = entries.erase(it);
+                }
+                else {
+                    ++it;
+                }
+            }
+            for( auto it = entries.begin(); it != entries.end(); ++it ) {
+                if( it->directory == _directory && it->flags == norm_flags ) {
+                    base = it->listing;
+                    dirty.swap(it->dirty_names);
+                    it->last_used = now;
+                    entries.splice(entries.begin(), entries, it);
+                    break;
+                }
+            }
+        }
+        UnregisterTickets(expired_tickets);
+
+        if( !base )
+            return {};
+        if( access(_directory.c_str(), R_OK | X_OK) != 0 ) {
+            InvalidateDirectory(_directory);
+            return {};
+        }
+        if( dirty.empty() )
+            return base;
+
+        std::ranges::sort(dirty);
+        dirty.erase(std::ranges::unique(dirty).begin(), dirty.end());
+        ankerl::unordered_dense::map<std::string_view, unsigned> old_indices;
+        old_indices.reserve(dirty.size());
+        ankerl::unordered_dense::set<std::string_view> dirty_set;
+        dirty_set.reserve(dirty.size());
+        for( const auto &name : dirty )
+            if( !name.empty() && name != "." && name != ".." )
+                dirty_set.insert(name);
+        if( dirty_set.empty() )
+            return base;
+
+        for( unsigned i = 0, e = base->Count(); i != e; ++i ) {
+            const std::string_view fn = base->Filename(i);
+            if( dirty_set.contains(fn) )
+                old_indices.emplace(fn, i);
+        }
+
+        std::vector<unsigned> removed;
+        std::vector<VFSListingPtr> appended;
+        removed.reserve(dirty_set.size());
+        appended.reserve(dirty_set.size());
+        for( const std::string_view name : dirty_set ) {
+            if( _cancel_checker && _cancel_checker() ) {
+                InvalidateDirectory(_directory);
+                return {};
+            }
+            std::string full_path;
+            full_path.reserve(_directory.size() + name.size());
+            full_path.append(_directory);
+            full_path.append(name);
+            const auto fetched = _host.FetchSingleItemListing(full_path, norm_flags, _cancel_checker);
+            const auto old_it = old_indices.find(name);
+            if( fetched ) {
+                appended.emplace_back(*fetched);
+                if( old_it != old_indices.end() )
+                    removed.push_back(old_it->second);
+            }
+            else if( fetched.error().Domain() == Error::POSIX && fetched.error().Code() == ENOENT ) {
+                if( old_it != old_indices.end() )
+                    removed.push_back(old_it->second);
+            }
+            else {
+                InvalidateDirectory(_directory);
+                return {};
+            }
+        }
+
+        if( removed.empty() && appended.empty() )
+            return base;
+
+        std::ranges::sort(removed);
+        removed.erase(std::ranges::unique(removed).begin(), removed.end());
+        VFSListingPtr patched = VFSListing::ProducePatchedListing(*base, removed, appended);
+        if( !patched ) {
+            InvalidateDirectory(_directory);
+            return {};
+        }
+
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            for( auto &e : entries ) {
+                if( e.directory == _directory && e.flags == norm_flags && !e.invalidated && e.listing == base ) {
+                    e.listing = patched;
+                    e.last_used = std::chrono::steady_clock::now();
+                    break;
+                }
+            }
+        }
+        return patched;
+    }
+};
 
 const char *NativeHost::UniqueTag = "native";
 
@@ -56,10 +359,39 @@ VFSMeta NativeHost::Meta()
 
 NativeHost::NativeHost(nc::utility::NativeFSManager &_native_fs_man,
                        nc::utility::FSEventsFileUpdate &_fsevents_file_update)
-    : Host("", nullptr, UniqueTag), m_NativeFSManager(_native_fs_man), m_FSEventsFileUpdate(_fsevents_file_update)
+    : Host("", nullptr, UniqueTag), m_NativeFSManager(_native_fs_man), m_FSEventsFileUpdate(_fsevents_file_update),
+      m_DirectoryCache(std::make_shared<DirectoryCache>())
 {
     AddFeatures(HostFeatures::FetchUsers | HostFeatures::FetchGroups | HostFeatures::SetOwnership |
                 HostFeatures::SetFlags | HostFeatures::SetPermissions | HostFeatures::SetTimes);
+}
+
+NativeHost::~NativeHost()
+{
+    if( m_DirectoryCache )
+        m_DirectoryCache->Clear();
+}
+
+void NativeHost::CacheDirectoryListing(std::string_view _path, const unsigned long _flags, VFSListingPtr _listing)
+{
+    if( !m_DirectoryCache || !_path.starts_with('/') )
+        return;
+    const std::string directory_path = EnsureTrailingSlash(std::string(_path));
+    if( access(directory_path.c_str(), R_OK | X_OK) != 0 )
+        return;
+    m_DirectoryCache->Store(directory_path, _flags, std::move(_listing));
+}
+
+void NativeHost::SetDirectoryCacheMinEntries(const size_t _min_entries) noexcept
+{
+    if( m_DirectoryCache )
+        m_DirectoryCache->min_entries.store(_min_entries, std::memory_order_relaxed);
+}
+
+void NativeHost::ClearDirectoryCache()
+{
+    if( m_DirectoryCache )
+        m_DirectoryCache->Clear();
 }
 
 bool NativeHost::ShouldProduceThumbnails() const
@@ -102,6 +434,38 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
 
     StackAllocator alloc;
     const std::pmr::string path(_path, &alloc);
+    const std::string directory_path = EnsureTrailingSlash(std::string(_path));
+
+    if( (_flags & VFSFlags::F_ForceRefresh) != 0 ) {
+        if( m_DirectoryCache )
+            m_DirectoryCache->InvalidateDirectory(directory_path);
+    }
+    else if( m_DirectoryCache ) {
+        if( VFSListingPtr cached = m_DirectoryCache->TryGet(*this, directory_path, _flags, _cancel_checker) ) {
+            if( _cancel_checker && _cancel_checker() )
+                return std::unexpected(Error{Error::POSIX, ECANCELED});
+            if( std::getenv("NC_PERF_LOG") != nullptr ) {
+                using namespace std::chrono;
+                const auto ms =
+                    static_cast<double>(duration_cast<microseconds>(steady_clock::now() - perf_begin).count()) / 1000.0;
+                try {
+                    const std::string line =
+                        fmt::format("[perf] fetch.cache-hit n={} total={:.1f}ms dir={}", cached->Count(), ms, path);
+                    std::fwrite(line.data(), 1, line.size(), stderr);
+                    std::fputc('\n', stderr);
+                } catch( ... ) {
+                }
+            }
+            if( _on_chunk != nullptr ) {
+                if( !(*_on_chunk)(std::move(cached)) )
+                    return std::unexpected(Error{Error::POSIX, ECANCELED});
+                return VFSListing::EmptyListing();
+            }
+            return cached;
+        }
+        if( _cancel_checker && _cancel_checker() )
+            return std::unexpected(Error{Error::POSIX, ECANCELED});
+    }
 
     const auto need_to_add_dot_dot = !(_flags & VFSFlags::F_NoDotDot) && _path != "/";
     auto &io = routedio::RoutedIO::InterfaceForAccess(path.c_str(), R_OK);
@@ -117,7 +481,6 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     const auto close_fd = at_scope_end([fd] { close(fd); });
 
     using nc::base::variable_container;
-    const std::string directory_path = EnsureTrailingSlash(std::string(_path));
     const VFSHostPtr host_ptr = shared_from_this();
     const auto init_listing_source = [&](ListingInput &_src) {
         _src = ListingInput{};
@@ -135,6 +498,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
         _src.sizes.reset(variable_container<>::type::dense);
         _src.symlinks.reset(variable_container<>::type::sparse);
         _src.display_filenames.reset(variable_container<>::type::sparse);
+        _src.filename_offsets.push_back(0);
     };
     ListingInput listing_source;
     init_listing_source(listing_source);
@@ -149,7 +513,10 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     size_t allocated_size = 0;
     size_t total_emitted_entries = 0;
     auto resize_dense = [&](size_t _sz) {
-        listing_source.filenames.resize(_sz);
+        if( _sz + 1 > listing_source.filename_offsets.capacity() )
+            listing_source.filename_offsets.reserve(_sz + 1);
+        if( _sz * 24 > listing_source.filename_arena.capacity() )
+            listing_source.filename_arena.reserve(_sz * 24);
         listing_source.inodes.resize(_sz);
         listing_source.unix_types.resize(_sz);
         listing_source.atimes.resize(_sz);
@@ -183,13 +550,16 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
             return;
         }
         auto &dnc = DisplayNamesCache::Instance();
+        std::string full_path;
         for( size_t n = _begin; n != _end; ++n ) {
             if( !S_ISDIR(listing_source.unix_modes[n]) )
                 continue;
-            const auto &filename = listing_source.filenames[n];
+            const std::string_view filename = listing_source.FilenameAt(n);
             if( filename.empty() || filename == ".." )
                 continue;
-            if( auto display_name = dnc.DisplayName(listing_source.inodes[n], devs[n], directory_path + filename) )
+            full_path.assign(directory_path);
+            full_path.append(filename);
+            if( auto display_name = dnc.DisplayName(listing_source.inodes[n], devs[n], full_path) )
                 listing_source.display_filenames.insert(n, std::string(*display_name));
         }
     };
@@ -219,20 +589,27 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
                 return;
         }
 
-        const auto epilogue_pass = [&](const std::string &filename) {
+        const auto epilogue_pass = [&](const uint8_t &_unix_type) {
             // index of the item in the listing
-            const size_t n = &filename - listing_source.filenames.data();
+            const size_t n = &_unix_type - listing_source.unix_types.data();
+            const char *const filename_c = listing_source.FilenameCAt(n);
+            const std::string_view filename = listing_source.FilenameAt(n);
 
             // If this entry is symbolic link - read the target path, stat it and put the target info into the listing.
-            if( listing_source.unix_types[n] == DT_LNK ) {
+            if( _unix_type == DT_LNK ) {
+                const auto make_full_path = [&] {
+                    std::string full;
+                    full.reserve(directory_path.size() + filename.size());
+                    full.append(directory_path);
+                    full.append(filename);
+                    return full;
+                };
                 // read an actual link path
                 char linkpath[MAXPATHLEN];
-                ssize_t sz =
-                    opened_via_helper
-                        ? io.readlink((directory_path + listing_source.filenames[n]).c_str(), linkpath, MAXPATHLEN)
-                        : readlinkat(fd, listing_source.filenames[n].c_str(), linkpath, MAXPATHLEN);
+                ssize_t sz = opened_via_helper ? io.readlink(make_full_path().c_str(), linkpath, MAXPATHLEN)
+                                               : readlinkat(fd, filename_c, linkpath, MAXPATHLEN);
                 if( !opened_via_helper && sz < 0 && (errno == EACCES || errno == EPERM) && io.isrouted() ) {
-                    sz = io.readlink((directory_path + listing_source.filenames[n]).c_str(), linkpath, MAXPATHLEN);
+                    sz = io.readlink(make_full_path().c_str(), linkpath, MAXPATHLEN);
                 }
                 if( sz >= 0 ) {
                     linkpath[sz] = 0;
@@ -243,11 +620,10 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
 
                     // stat the target file
                     struct ::stat stat_buffer;
-                    int stat_ret = opened_via_helper
-                                       ? io.stat((directory_path + listing_source.filenames[n]).c_str(), &stat_buffer)
-                                       : fstatat(fd, listing_source.filenames[n].c_str(), &stat_buffer, 0);
+                    int stat_ret = opened_via_helper ? io.stat(make_full_path().c_str(), &stat_buffer)
+                                                     : fstatat(fd, filename_c, &stat_buffer, 0);
                     if( !opened_via_helper && stat_ret != 0 && (errno == EACCES || errno == EPERM) && io.isrouted() ) {
-                        stat_ret = io.stat((directory_path + listing_source.filenames[n]).c_str(), &stat_buffer);
+                        stat_ret = io.stat(make_full_path().c_str(), &stat_buffer);
                     }
                     if( stat_ret == 0 ) {
                         listing_source.unix_modes[n] = stat_buffer.st_mode;
@@ -264,7 +640,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
             // if an entry doesn't have an EF_NO_XATTRS flag (to do less unnecessary syscalls).
             if( chunk_tags_enabled && (ext_flags.empty() || !(ext_flags[n] & EF_NO_XATTRS)) ) {
                 // TODO: is it worth routing the I/O here? guess not atm
-                const int entry_fd = openat(fd, filename.c_str(), O_RDONLY | O_NONBLOCK);
+                const int entry_fd = openat(fd, filename_c, O_RDONLY | O_NONBLOCK);
                 if( entry_fd >= 0 ) {
                     const auto close_entry_fd = at_scope_end([entry_fd] { close(entry_fd); });
 
@@ -279,9 +655,9 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
         };
 
         pstld::for_each_n(
-            listing_source.filenames.begin() + _begin, _end - _begin, [&epilogue_pass](const std::string &_filename) {
+            listing_source.unix_types.begin() + _begin, _end - _begin, [&epilogue_pass](const uint8_t &_unix_type) {
                 try {
-                    epilogue_pass(_filename);
+                    epilogue_pass(_unix_type);
                 } catch( ... ) {
                     // PSTL gets very upset when the functor throws an exception, so
                     // swallow it silently instead of terminating.
@@ -327,8 +703,9 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     resize_dense(initial_prealloc_size);
 
     auto fill = [&](size_t _n, const Fetching::CallbackParams &_params) {
-        assert(_n < listing_source.filenames.size());
-        listing_source.filenames[_n] = _params.filename;
+        assert(_n < allocated_size);
+        assert(_n == listing_source.ItemCount());
+        listing_source.AppendArenaFilename(_params.filename);
         listing_source.inodes[_n] = _params.inode;
         listing_source.unix_types[_n] = IFTODT(_params.mode);
         listing_source.atimes[_n] = _params.acc_time;
@@ -360,8 +737,11 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     };
 
     if( need_to_add_dot_dot ) {
-        Fetching::ReadSingleEntryAttributesByPath(io, path, cb_param);
-        listing_source.filenames[0] = "..";
+        Fetching::ReadSingleEntryAttributesByPath(io, path, [&](const Fetching::CallbackParams &_params) {
+            Fetching::CallbackParams dotdot = _params;
+            dotdot.filename = "..";
+            cb_param(dotdot);
+        });
     }
 
     const auto cb_fetch = [&](size_t _fetched_now) {
@@ -376,16 +756,17 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
         return true;
     };
 
-    // Use fast getattrlistbulk() whenever the directory was opened directly and is searchable;
-    // fall back to per-entry routed lstat() when the directory was opened via the privileged helper
-    // or lacks direct search access (e.g. mode 0444 or ACL restrictions).
+    // Use fast getattrlistbulk() everywhere: directly when the directory is accessible, or via
+    // batched helper RPC when opened through the privileged helper / lacking direct search access.
+    // Fall back to streaming parallel ReadDirAttributesStat() if getattrlistbulk() is unsupported
+    // on the volume or by an older helper.
     const size_t entries_before_enum = next_entry_index;
-    const bool use_bulk = !opened_via_helper && (!io.isrouted() || access(path.c_str(), R_OK | X_OK) == 0);
-    int ret = use_bulk
-                  ? Fetching::ReadDirAttributesBulk(fd, cb_fetch, cb_param)
-                  : Fetching::ReadDirAttributesStat(fd, directory_path.c_str(), cb_fetch, cb_param, _cancel_checker);
-    if( use_bulk && (ret == EACCES || ret == EPERM) && io.isrouted() && total_emitted_entries == 0 &&
-        next_entry_index == entries_before_enum ) {
+    const bool prefer_helper_bulk = opened_via_helper || (io.isrouted() && access(path.c_str(), R_OK | X_OK) != 0);
+    int ret = Fetching::ReadDirAttributesBulk(io, fd, cb_fetch, cb_param, 0, prefer_helper_bulk);
+    const bool fallback_eligible = ret == ENOTSUP || ret == EOPNOTSUPP || ret == ENOSYS ||
+                                   (prefer_helper_bulk && ret == EINVAL) ||
+                                   ((ret == EACCES || ret == EPERM) && io.isrouted());
+    if( fallback_eligible && total_emitted_entries == 0 && next_entry_index == entries_before_enum ) {
         lseek(fd, 0, SEEK_SET);
         ret = Fetching::ReadDirAttributesStat(fd, directory_path.c_str(), cb_fetch, cb_param, _cancel_checker);
     }
@@ -419,6 +800,8 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
 
     // And, finally, compose the listing source into a compact immutable listing object.
     VFSListingPtr listing = VFSListing::Build(std::move(listing_source));
+    if( !opened_via_helper && m_DirectoryCache )
+        m_DirectoryCache->Store(directory_path, _flags, listing);
 
     if( std::getenv("NC_PERF_LOG") != nullptr ) {
         using namespace std::chrono;
@@ -804,6 +1187,8 @@ std::expected<void, Error> NativeHost::Unlink(std::string_view _path,
     if( io.unlink(path.c_str()) != 0 )
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 
+    if( m_DirectoryCache )
+        m_DirectoryCache->NotifyPathMutated(_path);
     return {};
 }
 
@@ -819,8 +1204,11 @@ NativeHost::CreateDirectory(std::string_view _path, int _mode, [[maybe_unused]] 
     const std::pmr::string path(_path, &alloc);
     auto &io = routedio::RoutedIO::Default;
     const int ret = io.mkdir(path.c_str(), mode_t(_mode));
-    if( ret == 0 )
+    if( ret == 0 ) {
+        if( m_DirectoryCache )
+            m_DirectoryCache->NotifyPathMutated(_path);
         return {};
+    }
 
     return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 }
@@ -832,8 +1220,13 @@ std::expected<void, Error> NativeHost::RemoveDirectory(std::string_view _path,
     const std::pmr::string path(_path, &alloc);
     auto &io = routedio::RoutedIO::Default;
     const int ret = io.rmdir(path.c_str());
-    if( ret == 0 )
+    if( ret == 0 ) {
+        if( m_DirectoryCache ) {
+            m_DirectoryCache->InvalidateDirectory(_path);
+            m_DirectoryCache->NotifyPathMutated(_path);
+        }
         return {};
+    }
 
     return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 }
@@ -869,6 +1262,8 @@ std::expected<void, Error> NativeHost::CreateSymlink(std::string_view _symlink_p
     if( result != 0 )
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 
+    if( m_DirectoryCache )
+        m_DirectoryCache->NotifyPathMutated(_symlink_path);
     return {};
 }
 
@@ -898,6 +1293,8 @@ std::expected<void, Error> NativeHost::SetTimes(const std::string_view _path,
     if( _acc_time && io.chatime(path.c_str(), *_acc_time) != 0 )
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 
+    if( m_DirectoryCache )
+        m_DirectoryCache->NotifyPathMutated(_path);
     return {};
 }
 
@@ -911,8 +1308,14 @@ std::expected<void, Error> NativeHost::Rename(std::string_view _old_path,
 
     auto &io = routedio::RoutedIO::Default;
     const int ret = io.rename(old_path.c_str(), new_path.c_str());
-    if( ret == 0 )
+    if( ret == 0 ) {
+        if( m_DirectoryCache ) {
+            m_DirectoryCache->InvalidateDirectory(_old_path);
+            m_DirectoryCache->NotifyPathMutated(_old_path);
+            m_DirectoryCache->NotifyPathMutated(_new_path);
+        }
         return {};
+    }
 
     return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 }
@@ -942,6 +1345,10 @@ std::expected<void, nc::Error> NativeHost::Trash(std::string_view _path,
     if( ret != 0 )
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 
+    if( m_DirectoryCache ) {
+        m_DirectoryCache->InvalidateDirectory(_path);
+        m_DirectoryCache->NotifyPathMutated(_path);
+    }
     return {};
 }
 
@@ -960,6 +1367,8 @@ std::expected<void, Error> NativeHost::SetPermissions(std::string_view _path,
     if( ret != 0 )
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 
+    if( m_DirectoryCache )
+        m_DirectoryCache->NotifyPathMutated(_path);
     return {};
 }
 
@@ -980,6 +1389,8 @@ std::expected<void, Error> NativeHost::SetFlags(std::string_view _path,
     if( ret != 0 )
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 
+    if( m_DirectoryCache )
+        m_DirectoryCache->NotifyPathMutated(_path);
     return {};
 }
 
@@ -999,6 +1410,8 @@ std::expected<void, Error> NativeHost::SetOwnership(std::string_view _path,
     if( ret != 0 )
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 
+    if( m_DirectoryCache )
+        m_DirectoryCache->NotifyPathMutated(_path);
     return {};
 }
 

@@ -14,6 +14,7 @@ class NativeHost : public Host
 {
 public:
     NativeHost(nc::utility::NativeFSManager &_native_fs_man, nc::utility::FSEventsFileUpdate &_fsevents_file_update);
+    ~NativeHost() override;
 
     static const char *UniqueTag;
     VFSConfiguration Configuration() const override;
@@ -119,7 +120,15 @@ public:
 
     nc::utility::NativeFSManager &NativeFSManager() const noexcept;
 
+    // Caches a complete uniform listing of a large directory so returning to it can skip
+    // re-enumeration and catch up incrementally via FSEvents.
+    void CacheDirectoryListing(std::string_view _path, unsigned long _flags, VFSListingPtr _listing);
+    void SetDirectoryCacheMinEntries(size_t _min_entries) noexcept;
+    void ClearDirectoryCache();
+
 private:
+    struct DirectoryCache;
+
     std::expected<VFSListingPtr, Error>
     FetchDirectoryListingImpl(std::string_view _path,
                               unsigned long _flags,
@@ -133,6 +142,7 @@ private:
 
     nc::utility::NativeFSManager &m_NativeFSManager;
     [[maybe_unused]] nc::utility::FSEventsFileUpdate &m_FSEventsFileUpdate;
+    std::shared_ptr<DirectoryCache> m_DirectoryCache;
 };
 
 } // namespace nc::vfs

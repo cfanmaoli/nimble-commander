@@ -16,6 +16,7 @@
 #include <Panel/PanelDataItemVolatileData.h>
 #include "PanelDataOptionsPersistence.h"
 #include <Base/CommonPaths.h>
+#include <Base/DispatchGroup.h>
 #include <VFS/Native.h>
 #include "PanelHistory.h"
 #include <Base/SerialQueue.h>
@@ -30,6 +31,7 @@
 #include "Actions/GoToFolder.h"
 #include <NimbleCommander/Core/Alert.h>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <fmt/format.h>
 #include <thread>
@@ -265,6 +267,17 @@ nc::core::FlatListingResult BuildFlatListingForPanel(const VFSHostPtr &_host,
                                               _threads,
                                               _max_seconds,
                                               _skip_prefixes);
+}
+
+// Adaptive flush budget for streaming appends: keeps the first screen and initial growth snappy,
+// then backs off to larger batches so a million-entry directory does ~2-3 full merges instead of 5+.
+std::pair<size_t, std::chrono::milliseconds> StreamingFlushBudget(const size_t _flush_index) noexcept
+{
+    if( _flush_index == 0 )
+        return {size_t{128} * 1024, std::chrono::milliseconds{400}};
+    if( _flush_index == 1 )
+        return {size_t{384} * 1024, std::chrono::milliseconds{900}};
+    return {size_t{512} * 1024, std::chrono::milliseconds{1500}};
 }
 
 template <typename... Args>
@@ -1697,44 +1710,122 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         auto is_first_chunk = std::make_shared<bool>(true);
         auto saw_first_chunk = std::make_shared<bool>(false);
         auto stream_state = std::make_shared<data::Model::AppendState>();
-        // The chunks are applied to the panel in batches: building the patched listing and merging
-        // both sort indices happens here on the background loading queue, so the main thread only
-        // swaps the prepared arrays in place.
-        auto pending_chunks = std::make_shared<std::vector<VFSListingPtr>>();
-        auto pending_mutex = std::make_shared<std::mutex>();
-        auto pending_count = std::make_shared<size_t>(0);
-        auto last_flush = std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
-        const auto flush_pending = [self, stream_id, stream_state, pending_chunks, pending_mutex, pending_count] {
+        // Decouple kernel enumeration from listing patching and parallel index merges: the
+        // enumerator thread pushes completed chunks into a bounded queue and returns straight to
+        // getattrlistbulk(), while a dedicated merger worker runs ProducePatchedListing() and
+        // Model::PrepareAppend() concurrently and posts ready-to-swap arrays to the main queue.
+        struct StreamingMergePipeline {
+            std::mutex mutex;
+            std::condition_variable cv;
+            std::vector<VFSListingPtr> pending_chunks;
+            size_t pending_count = 0;
+            bool producer_done = false;
+            bool cancelled = false;
+            bool merger_started = false;
+        };
+        auto pipe = std::make_shared<StreamingMergePipeline>();
+        const bool use_async_pipeline = !dispatch_is_main_queue();
+        nc::base::DispatchGroup merge_group{nc::base::DispatchGroup::High};
+        const auto join_merger = at_scope_end([pipe, &merge_group] {
+            {
+                const std::lock_guard<std::mutex> lock(pipe->mutex);
+                pipe->producer_done = true;
+                pipe->cancelled = true;
+            }
+            pipe->cv.notify_all();
+            merge_group.Wait();
+        });
+        const auto apply_merge_batch =
+            [self, stream_id, stream_state](const std::shared_ptr<std::vector<VFSListingPtr>> &_batch) {
+                if( _batch->empty() || m_StreamingLoadId.load() != stream_id || m_DirectoryLoadingQ.IsStopped() ||
+                    !stream_state->listing )
+                    return;
+                unsigned appended = 0;
+                for( const VFSListingPtr &chunk : *_batch )
+                    appended += chunk->Count();
+                VFSListingPtr patched = VFSListing::ProducePatchedListing(*stream_state->listing, {}, *_batch);
+                if( patched == nullptr )
+                    patched = ProducePatchedListingGeneric(*stream_state->listing, {}, *_batch);
+                if( patched == nullptr )
+                    return;
+                auto prepared_append = std::make_shared<data::Model::PreparedAppend>(
+                    data::Model::PrepareAppend(patched, appended, *stream_state));
+                m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
+                dispatch_or_run_in_main_queue([self, stream_id, batch = _batch, prepared_append] {
+                    const auto finish_pending =
+                        at_scope_end([self] { m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel); });
+                    if( m_StreamingLoadId.load() != stream_id )
+                        return;
+                    const unsigned total_count = prepared_append->listing->Count();
+                    const unsigned chunk_count = prepared_append->appended_count;
+                    [self applyPreparedAppend:std::move(*prepared_append) fallbackBatch:*batch];
+                    if( std::getenv("NC_PERF_LOG") != nullptr )
+                        PerfLog("[perf] stream n={} chunk={}", total_count, chunk_count);
+                });
+            };
+        const auto flush_sync_pending = [pipe, apply_merge_batch] {
             auto batch = std::make_shared<std::vector<VFSListingPtr>>();
             {
-                const std::lock_guard<std::mutex> lock(*pending_mutex);
-                batch->swap(*pending_chunks);
-                *pending_count = 0;
+                const std::lock_guard<std::mutex> lock(pipe->mutex);
+                batch->swap(pipe->pending_chunks);
+                pipe->pending_count = 0;
             }
-            if( batch->empty() || m_StreamingLoadId.load() != stream_id || m_DirectoryLoadingQ.IsStopped() ||
-                !stream_state->listing )
-                return;
-            unsigned appended = 0;
-            for( const VFSListingPtr &chunk : *batch )
-                appended += chunk->Count();
-            VFSListingPtr patched = VFSListing::ProducePatchedListing(*stream_state->listing, {}, *batch);
-            if( patched == nullptr )
-                patched = ProducePatchedListingGeneric(*stream_state->listing, {}, *batch);
-            if( patched == nullptr )
-                return;
-            auto prepared_append = std::make_shared<data::Model::PreparedAppend>(
-                data::Model::PrepareAppend(patched, appended, *stream_state));
-            m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
-            dispatch_or_run_in_main_queue([self, stream_id, batch, prepared_append] {
-                const auto finish_pending =
-                    at_scope_end([self] { m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel); });
-                if( m_StreamingLoadId.load() != stream_id )
-                    return;
-                const unsigned total_count = prepared_append->listing->Count();
-                const unsigned chunk_count = prepared_append->appended_count;
-                [self applyPreparedAppend:std::move(*prepared_append) fallbackBatch:*batch];
-                if( std::getenv("NC_PERF_LOG") != nullptr )
-                    PerfLog("[perf] stream n={} chunk={}", total_count, chunk_count);
+            apply_merge_batch(batch);
+        };
+        auto sync_flush_index = std::make_shared<size_t>(0);
+        auto sync_last_flush =
+            std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
+        const auto start_async_merger = [self, stream_id, pipe, &merge_group, apply_merge_batch] {
+            merge_group.Run([self, stream_id, pipe, apply_merge_batch] {
+                size_t flush_index = 0;
+                auto last_flush = std::chrono::steady_clock::now();
+                while( true ) {
+                    auto batch = std::make_shared<std::vector<VFSListingPtr>>();
+                    {
+                        std::unique_lock<std::mutex> lock(pipe->mutex);
+                        while( true ) {
+                            if( pipe->cancelled || m_StreamingLoadId.load() != stream_id ||
+                                m_DirectoryLoadingQ.IsStopped() ) {
+                                pipe->cancelled = true;
+                                pipe->cv.notify_all();
+                                return;
+                            }
+                            const auto [entry_budget, time_budget] = StreamingFlushBudget(flush_index);
+                            const auto now = std::chrono::steady_clock::now();
+                            const bool ready = !pipe->pending_chunks.empty() &&
+                                               (pipe->producer_done || pipe->pending_count >= entry_budget ||
+                                                (now - last_flush) >= time_budget);
+                            if( ready ) {
+                                batch->swap(pipe->pending_chunks);
+                                pipe->pending_count = 0;
+                                last_flush = now;
+                                ++flush_index;
+                                break;
+                            }
+                            if( pipe->producer_done && pipe->pending_chunks.empty() )
+                                return;
+                            const auto wake_at = last_flush + time_budget;
+                            const auto poll_at = now + std::chrono::milliseconds(50);
+                            pipe->cv.wait_until(lock, std::min(wake_at, poll_at));
+                        }
+                    }
+                    pipe->cv.notify_all();
+                    try {
+                        apply_merge_batch(batch);
+                    } catch( const std::exception &e ) {
+                        Log::Error("[PanelController] streaming merge failed: {}", e.what());
+                        const std::lock_guard<std::mutex> lock(pipe->mutex);
+                        pipe->cancelled = true;
+                        pipe->cv.notify_all();
+                        return;
+                    } catch( ... ) {
+                        Log::Error("[PanelController] streaming merge failed with unknown exception");
+                        const std::lock_guard<std::mutex> lock(pipe->mutex);
+                        pipe->cancelled = true;
+                        pipe->cv.notify_all();
+                        return;
+                    }
+                }
             });
         };
         const auto on_chunk = [self,
@@ -1742,11 +1833,12 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                                is_first_chunk,
                                saw_first_chunk,
                                stream_state,
-                               pending_chunks,
-                               pending_mutex,
-                               pending_count,
-                               last_flush,
-                               flush_pending,
+                               pipe,
+                               use_async_pipeline,
+                               start_async_merger,
+                               flush_sync_pending,
+                               sync_flush_index,
+                               sync_last_flush,
                                _request,
                                _sort_mode,
                                _hard_filter,
@@ -1799,29 +1891,76 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                     }
                 });
             }
+            else if( use_async_pipeline ) {
+                // Bounded backpressure keeps queued chunks from growing unbounded if sorting lags
+                // behind enumeration.
+                constexpr size_t max_queued_entries = size_t{512} * 1024;
+                bool need_start_merger = false;
+                {
+                    std::unique_lock<std::mutex> lock(pipe->mutex);
+                    while( pipe->pending_count >= max_queued_entries && !pipe->cancelled ) {
+                        if( m_StreamingLoadId.load() != stream_id || m_DirectoryLoadingQ.IsStopped() ) {
+                            pipe->cancelled = true;
+                            lock.unlock();
+                            pipe->cv.notify_all();
+                            return false;
+                        }
+                        pipe->cv.wait_for(lock, std::chrono::milliseconds(50));
+                    }
+                    if( pipe->cancelled )
+                        return false;
+                    pipe->pending_count += _chunk->Count();
+                    pipe->pending_chunks.emplace_back(std::move(_chunk));
+                    if( !pipe->merger_started ) {
+                        pipe->merger_started = true;
+                        need_start_merger = true;
+                    }
+                }
+                if( need_start_merger )
+                    start_async_merger();
+                pipe->cv.notify_one();
+            }
             else {
-                // Accumulate; the budget below decides when the panel gets them.
                 bool should_flush = false;
                 {
-                    const std::lock_guard<std::mutex> lock(*pending_mutex);
-                    *pending_count += _chunk->Count();
-                    pending_chunks->emplace_back(std::move(_chunk));
+                    const std::lock_guard<std::mutex> lock(pipe->mutex);
+                    pipe->pending_count += _chunk->Count();
+                    pipe->pending_chunks.emplace_back(std::move(_chunk));
+                    const auto [entry_budget, time_budget] = StreamingFlushBudget(*sync_flush_index);
                     const auto now = std::chrono::steady_clock::now();
-                    should_flush =
-                        *pending_count >= size_t{256} * 1024 || (now - *last_flush) >= std::chrono::milliseconds(400);
-                    if( should_flush )
-                        *last_flush = now;
+                    should_flush = pipe->pending_count >= entry_budget || (now - *sync_last_flush) >= time_budget;
+                    if( should_flush ) {
+                        *sync_last_flush = now;
+                        ++(*sync_flush_index);
+                    }
                 }
                 if( should_flush )
-                    flush_pending();
+                    flush_sync_pending();
             }
             return true;
         };
 
         const std::expected<void, Error> stream_result =
             vfs.FetchDirectoryListingIncremental(directory, fetch_flags, canceller, on_chunk);
-        if( stream_result || !IsCancellation(stream_result.error()) )
-            flush_pending();
+        const bool was_cancelled = !stream_result && IsCancellation(stream_result.error());
+        if( use_async_pipeline ) {
+            {
+                const std::lock_guard<std::mutex> lock(pipe->mutex);
+                pipe->producer_done = true;
+                if( was_cancelled )
+                    pipe->cancelled = true;
+            }
+            pipe->cv.notify_all();
+            merge_group.Wait();
+        }
+        else if( !was_cancelled ) {
+            flush_sync_pending();
+        }
+        if( stream_result && stream_state->listing && m_StreamingLoadId.load() == stream_id &&
+            !m_DirectoryLoadingQ.IsStopped() ) {
+            if( auto *const native_host = dynamic_cast<VFSNativeHost *>(&vfs) )
+                native_host->CacheDirectoryListing(directory, fetch_flags, stream_state->listing);
+        }
         if( !stream_result && !IsCancellation(stream_result.error()) && *saw_first_chunk ) {
             // The first screenful is already visible, so do not throw it away on a late error;
             // mark the header instead and let the user retry/refresh.

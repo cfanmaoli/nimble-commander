@@ -401,6 +401,50 @@ TEST_CASE(PREFIX "Preserves 64-bit timestamps before 1901 and after 2038 across 
     CHECK(common_wide->MTime(1) == t_2050);
 }
 
+TEST_CASE(PREFIX "Build adopts pre-packed filename_arena directly and validates malformed inputs")
+{
+    ListingInput in;
+    in.hosts.insert(0, TestEnv().vfs_native);
+    in.directories.insert(0, "/dir/");
+    in.AppendArenaFilename("alpha.txt");
+    in.AppendArenaFilename("beta_long_name_exceeding_short_string_optimization.tar.gz");
+    in.AppendArenaFilename("gamma");
+    in.unix_modes = {S_IFREG | 0644, S_IFREG | 0644, S_IFDIR | 0755};
+    in.unix_types = {DT_REG, DT_REG, DT_DIR};
+
+    const auto sliced = MakeListingInputRange(in, 1, 3);
+    REQUIRE(sliced.HasFilenameArena());
+    REQUIRE(sliced.ItemCount() == 2);
+    CHECK(sliced.FilenameAt(0) == "beta_long_name_exceeding_short_string_optimization.tar.gz");
+    CHECK(sliced.FilenameAt(1) == "gamma");
+
+    const auto listing = Listing::Build(std::move(in));
+    REQUIRE(listing);
+    REQUIRE(listing->Count() == 3);
+    CHECK(listing->Filename(0) == "alpha.txt");
+    CHECK(std::string_view{listing->FilenameC(1)} == "beta_long_name_exceeding_short_string_optimization.tar.gz");
+    CHECK(std::string_view{listing->Extension(1)} == "gz");
+    CHECK(listing->Filename(2) == "gamma");
+
+    ListingInput conflict;
+    conflict.hosts.insert(0, TestEnv().vfs_native);
+    conflict.directories.insert(0, "/dir/");
+    conflict.filenames.emplace_back("a");
+    conflict.AppendArenaFilename("a");
+    conflict.unix_modes = {S_IFREG | 0644};
+    conflict.unix_types = {DT_REG};
+    CHECK_THROWS_AS(Listing::Build(std::move(conflict)), std::logic_error);
+
+    ListingInput bad_offsets;
+    bad_offsets.hosts.insert(0, TestEnv().vfs_native);
+    bad_offsets.directories.insert(0, "/dir/");
+    bad_offsets.filename_arena = {'a', '\0'};
+    bad_offsets.filename_offsets = {0, 1}; // missing NUL terminator
+    bad_offsets.unix_modes = {S_IFREG | 0644};
+    bad_offsets.unix_types = {DT_REG};
+    CHECK_THROWS_AS(Listing::Build(std::move(bad_offsets)), std::logic_error);
+}
+
 } // namespace
 
 #undef PREFIX

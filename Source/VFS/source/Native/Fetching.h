@@ -63,6 +63,13 @@ public:
                                      const std::function<bool(size_t _fetched_now)> &_cb_fetch,
                                      const Callback &_cb_param,
                                      size_t _max_entries = 0);
+
+    static int ReadDirAttributesBulk(routedio::PosixIOInterface &_io,
+                                     const int _dir_fd,
+                                     const std::function<bool(size_t _fetched_now)> &_cb_fetch,
+                                     const Callback &_cb_param,
+                                     size_t _max_entries = 0,
+                                     bool _prefer_helper = false);
 };
 
 } // namespace nc::vfs::native

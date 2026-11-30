@@ -3,11 +3,15 @@
 #include <sys/attr.h>
 #include <sys/errno.h>
 #include <sys/vnode.h>
+#include <Base/DispatchGroup.h>
 #include <Base/algo.h>
 #include <Base/StackAllocator.h>
 #include <RoutedIO/RoutedIO.h>
 #include <Utility/PathManip.h>
+#include <algorithm>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <thread>
 #include <vector>
 
 namespace nc::vfs::native {
@@ -198,50 +202,103 @@ int Fetching::ReadSingleEntryAttributesByPath(nc::routedio::PosixIOInterface &_i
     return 0;
 }
 
-// assuming this will be called when Admin Mode is on
+// Fallback enumeration when getattrlistbulk() is unavailable (non-bulk filesystems or older
+// privileged helpers). Streams entries in batches so the first screen appears promptly, and runs
+// bounded-parallel fstatat() on direct filesystems instead of a single-threaded stat loop.
 int Fetching::ReadDirAttributesStat(const int _dir_fd,
                                     const char *_dir_path,
                                     const std::function<bool(size_t _fetched_now)> &_cb_fetch,
                                     const Callback &_cb_param,
                                     const std::function<bool()> &_cancelled)
 {
-    // initial directory lookup
-    std::vector<std::tuple<std::string, uint64_t, uint8_t>> dirents; // name, inode, entry_type
     const int dup_fd = dup(_dir_fd);
     if( dup_fd < 0 )
         return errno;
-    if( auto dirp = fdopendir(dup_fd) ) {
-        const auto close_dir = at_scope_end([=] { closedir(dirp); });
-        static const auto dirents_reserve_amount = 64;
-        dirents.reserve(dirents_reserve_amount);
-        while( auto entp = ::readdir(dirp) ) {
-            if( _cancelled && _cancelled() )
-                return 0;
-            if( entp->d_ino == 0 ||                      // apple's documentation suggest to skip such files
-                entp->d_name == std::string_view{"."} || // do not process self entry
-                entp->d_name == std::string_view{".."} ) // do not process parent entry
-                continue;
-
-            dirents.emplace_back(std::string(entp->d_name, entp->d_namlen), entp->d_ino, entp->d_type);
-        }
-    }
-    else {
+    DIR *const dirp = fdopendir(dup_fd);
+    if( dirp == nullptr ) {
         const int err = errno;
         close(dup_fd);
         return err;
     }
+    const auto close_dir = at_scope_end([dirp] { closedir(dirp); });
 
-    // call stat() for every directory entry
     auto &io = nc::routedio::RoutedIO::Default;
-    for( auto &e : dirents ) {
-        // need absolute paths
-        const std::string entry_path = _dir_path + std::get<0>(e);
+    const bool routed = io.isrouted();
+    const std::string_view dir_prefix = _dir_path != nullptr ? std::string_view{_dir_path} : std::string_view{};
 
-        // stat the file
-        struct stat stat_buffer;
-        if( io.lstat(entry_path.c_str(), &stat_buffer) == 0 ) {
+    constexpr size_t kFirstBatchSize = 512;
+    constexpr size_t kNextBatchSize = 4096;
+    constexpr size_t kParallelThreshold = 64;
+    const unsigned worker_count = std::min<unsigned>(8u, std::max<unsigned>(1u, std::thread::hardware_concurrency()));
+
+    std::vector<std::string> batch_names;
+    std::vector<struct ::stat> batch_stats;
+    std::vector<uint8_t> batch_ok;
+    size_t batch_limit = kFirstBatchSize;
+
+    auto process_batch = [&]() -> bool {
+        const size_t n = batch_names.size();
+        if( n == 0 )
+            return true;
+        batch_stats.resize(n);
+        batch_ok.assign(n, 0);
+
+        if( routed ) {
+            std::string entry_path;
+            for( size_t i = 0; i != n; ++i ) {
+                if( _cancelled && _cancelled() )
+                    return false;
+                entry_path.assign(dir_prefix);
+                entry_path.append(batch_names[i]);
+                if( io.lstat(entry_path.c_str(), &batch_stats[i]) == 0 )
+                    batch_ok[i] = 1;
+            }
+        }
+        else if( n >= kParallelThreshold && worker_count > 1 ) {
+            const unsigned threads = std::min<unsigned>(worker_count, static_cast<unsigned>(n));
+            const size_t chunk = (n + threads - 1) / threads;
+            const nc::base::DispatchGroup group{nc::base::DispatchGroup::High};
+            for( unsigned t = 0; t != threads; ++t ) {
+                const size_t begin = static_cast<size_t>(t) * chunk;
+                const size_t end = std::min(n, begin + chunk);
+                if( begin >= end )
+                    break;
+                group.Run([&, begin, end] {
+                    for( size_t i = begin; i != end; ++i ) {
+                        if( _cancelled && _cancelled() )
+                            return;
+                        if( ::fstatat(_dir_fd, batch_names[i].c_str(), &batch_stats[i], AT_SYMLINK_NOFOLLOW) == 0 )
+                            batch_ok[i] = 1;
+                    }
+                });
+            }
+            group.Wait();
+            if( _cancelled && _cancelled() )
+                return false;
+        }
+        else {
+            for( size_t i = 0; i != n; ++i ) {
+                if( _cancelled && _cancelled() )
+                    return false;
+                if( ::fstatat(_dir_fd, batch_names[i].c_str(), &batch_stats[i], AT_SYMLINK_NOFOLLOW) == 0 )
+                    batch_ok[i] = 1;
+            }
+        }
+
+        size_t valid_count = 0;
+        for( const uint8_t ok : batch_ok )
+            valid_count += ok;
+        if( valid_count == 0 )
+            return true;
+        if( !_cb_fetch(valid_count) )
+            return false;
+
+        for( size_t i = 0; i != n; ++i ) {
+            if( batch_ok[i] == 0 )
+                continue;
+            const struct ::stat &stat_buffer = batch_stats[i];
             CallbackParams params;
-            params.filename = std::get<0>(e).c_str();
+            params.filename = batch_names[i].c_str();
             params.crt_time = stat_buffer.st_birthtimespec.tv_sec;
             params.mod_time = stat_buffer.st_mtimespec.tv_sec;
             params.chg_time = stat_buffer.st_ctimespec.tv_sec;
@@ -254,16 +311,32 @@ int Fetching::ReadDirAttributesStat(const int _dir_fd,
             params.inode = stat_buffer.st_ino;
             params.flags = stat_buffer.st_flags;
             params.ext_flags = 0;
-            params.size = -1;
-            if( !S_ISDIR(stat_buffer.st_mode) )
-                params.size = stat_buffer.st_size;
-
-            if( !_cb_fetch(1) )
-                return 0;
+            params.size = S_ISDIR(stat_buffer.st_mode) ? -1 : stat_buffer.st_size;
             _cb_param(params);
+        }
+        return true;
+    };
+
+    batch_names.reserve(batch_limit);
+    while( auto *const entp = ::readdir(dirp) ) {
+        if( _cancelled && _cancelled() )
+            return 0;
+        if( entp->d_ino == 0 ||                      // apple's documentation suggest to skip such files
+            entp->d_name == std::string_view{"."} || // do not process self entry
+            entp->d_name == std::string_view{".."} ) // do not process parent entry
+            continue;
+
+        batch_names.emplace_back(entp->d_name, entp->d_namlen);
+        if( batch_names.size() >= batch_limit ) {
+            if( !process_batch() )
+                return 0;
+            batch_names.clear();
+            batch_limit = kNextBatchSize;
+            batch_names.reserve(batch_limit);
         }
     }
 
+    process_batch();
     return 0;
 }
 
@@ -271,6 +344,16 @@ int Fetching::ReadDirAttributesBulk(const int _dir_fd,
                                     const std::function<bool(size_t _fetched_now)> &_cb_fetch,
                                     const Callback &_cb_param,
                                     const size_t _max_entries)
+{
+    return ReadDirAttributesBulk(nc::routedio::RoutedIO::Direct, _dir_fd, _cb_fetch, _cb_param, _max_entries, false);
+}
+
+int Fetching::ReadDirAttributesBulk(routedio::PosixIOInterface &_io,
+                                    const int _dir_fd,
+                                    const std::function<bool(size_t _fetched_now)> &_cb_fetch,
+                                    const Callback &_cb_param,
+                                    const size_t _max_entries,
+                                    const bool _prefer_helper)
 {
     attrlist attr_list;
     memset(&attr_list, 0, sizeof(attr_list));
@@ -283,14 +366,13 @@ int Fetching::ReadDirAttributesBulk(const int _dir_fd,
     attr_list.fileattr = ATTR_FILE_DATALENGTH;
     attr_list.forkattr = ATTR_CMNEXT_EXT_FLAGS;
 
-    // TODO: handle ENOTSUP
-    //    getattrlist() will return ENOTSUP if it is not supported on a particular volume.
-
     constexpr uint64_t options = FSOPT_ATTR_CMN_EXTENDED;
     // A larger buffer means fewer getattrlistbulk() calls - the per-call overhead is non-trivial
     // for directories with hundreds of thousands of entries (2809 calls for 1M items with 64 KiB
-    // vs 176 calls with 1 MiB, measured ~5% faster end-to-end).
+    // vs 176 calls with 1 MiB, measured ~5% faster end-to-end). Helper XPC messages cap at 512 KiB.
     constexpr size_t attr_buf_size = size_t{1024} * 1024;
+    constexpr size_t helper_buf_size = size_t{512} * 1024;
+    const size_t call_buf_size = (_prefer_helper || _io.isrouted()) ? helper_buf_size : attr_buf_size;
     // A per-thread scratch buffer: the flat view enumerates hundreds of thousands of small
     // directories, and allocating (and zeroing) a megabyte for each of them dominated the scan.
     // It is deliberately never freed - one buffer per worker thread for the lifetime of the
@@ -302,7 +384,7 @@ int Fetching::ReadDirAttributesBulk(const int _dir_fd,
     size_t processed_entries = 0;
     CallbackParams params;
     while( true ) {
-        const int retcount = getattrlistbulk(_dir_fd, &attr_list, attr_buf, attr_buf_size, options);
+        const int retcount = _io.getattrlistbulk(_dir_fd, &attr_list, attr_buf, call_buf_size, options, _prefer_helper);
         if( retcount < 0 )
             return errno;
 

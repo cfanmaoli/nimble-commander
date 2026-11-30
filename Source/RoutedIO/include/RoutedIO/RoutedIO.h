@@ -45,6 +45,12 @@ public:
     virtual int link(const char *_path_exist, const char *_path_newnode) noexcept = 0;
     virtual int killpg(int _pid, int _signal) noexcept = 0;
     virtual int trash(const char *_path) noexcept = 0;
+    virtual int getattrlistbulk(int _dir_fd,
+                                void *_attr_list,
+                                void *_attr_buf,
+                                size_t _buf_size,
+                                uint64_t _options,
+                                bool _prefer_helper = false) noexcept = 0;
 };
 
 class RoutedIO

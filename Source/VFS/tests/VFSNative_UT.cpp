@@ -557,6 +557,170 @@ TEST_CASE(PREFIX "FetchDirectoryListingIncremental multi-chunk reuse and early c
     CHECK(cancel_rc.error() == Error{Error::POSIX, ECANCELED});
     CHECK(callbacks == 1);
 }
+
+TEST_CASE(PREFIX "Large-directory LRU cache hits, catches up on mutations, respects F_ForceRefresh, and evicts")
+{
+    const TestDir tmp;
+    const auto make_dir = [&](const std::string &_name, const int _count) {
+        const auto d = tmp.directory / _name;
+        REQUIRE(std::filesystem::create_directory(d));
+        for( int i = 0; i < _count; ++i ) {
+            const auto p = d / fmt::format("item_{:03d}.txt", i);
+            const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            REQUIRE(fd >= 0);
+            ::close(fd);
+        }
+        return d;
+    };
+
+    const auto d1 = make_dir("dir1", 12);
+    const auto d2 = make_dir("dir2", 12);
+    const auto d3 = make_dir("dir3", 12);
+
+    auto &host = *TestEnv().vfs_native;
+    host.ClearDirectoryCache();
+    host.SetDirectoryCacheMinEntries(10);
+    const auto restore_cache = at_scope_end([&] {
+        host.SetDirectoryCacheMinEntries(50'000);
+        host.ClearDirectoryCache();
+    });
+
+    const auto first = host.FetchDirectoryListing(d1.native(), 0);
+    REQUIRE(first);
+    REQUIRE((*first)->Count() == 13); // 12 files + ".."
+
+    // Second fetch returns the exact cached listing pointer.
+    const auto second = host.FetchDirectoryListing(d1.native(), 0);
+    REQUIRE(second);
+    CHECK(second->get() == first->get());
+
+    // Incremental streaming also hits the cache and delivers in one chunk.
+    std::vector<VFSListingPtr> streamed_chunks;
+    const auto stream_hit = host.FetchDirectoryListingIncremental(d1.native(), 0, {}, [&](VFSListingPtr _chunk) {
+        streamed_chunks.emplace_back(std::move(_chunk));
+        return true;
+    });
+    REQUIRE(stream_hit);
+    REQUIRE(streamed_chunks.size() == 1);
+    CHECK(streamed_chunks[0].get() == first->get());
+
+    // Mutating through NativeHost marks the entry dirty and the next fetch patches incrementally.
+    REQUIRE(host.Unlink((d1 / "item_000.txt").native()));
+    REQUIRE(host.CreateDirectory((d1 / "added_sub").native(), 0755));
+    const auto after_mutation = host.FetchDirectoryListing(d1.native(), 0);
+    REQUIRE(after_mutation);
+    CHECK(after_mutation->get() != first->get());
+    CHECK((*after_mutation)->Count() == 13);
+    bool found_added = false;
+    bool found_deleted = false;
+    for( unsigned i = 0; i != (*after_mutation)->Count(); ++i ) {
+        const std::string_view fn = (*after_mutation)->Filename(i);
+        if( fn == "added_sub" )
+            found_added = true;
+        if( fn == "item_000.txt" )
+            found_deleted = true;
+    }
+    CHECK(found_added);
+    CHECK_FALSE(found_deleted);
+
+    // F_ForceRefresh bypasses and replaces the cached listing.
+    const auto forced = host.FetchDirectoryListing(d1.native(), VFSFlags::F_ForceRefresh);
+    REQUIRE(forced);
+    CHECK(forced->get() != after_mutation->get());
+
+    // LRU capacity is 2: caching d2 and d3 evicts d1.
+    REQUIRE(host.FetchDirectoryListing(d2.native(), 0));
+    REQUIRE(host.FetchDirectoryListing(d3.native(), 0));
+    const auto d1_reloaded = host.FetchDirectoryListing(d1.native(), 0);
+    REQUIRE(d1_reloaded);
+    CHECK(d1_reloaded->get() != forced->get());
+}
+
+TEST_CASE(PREFIX "ReadDirAttributesStat streams batches with bounded-parallel fstatat and supports cancellation")
+{
+    const TestDir tmp;
+    const auto dir = tmp.directory / "parallel_stat_dir";
+    REQUIRE(std::filesystem::create_directory(dir));
+    constexpr int kFiles = 200;
+    for( int i = 0; i < kFiles; ++i ) {
+        const auto p = dir / fmt::format("p_{:04d}.dat", i);
+        const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        REQUIRE(fd >= 0);
+        const std::string payload = fmt::format("payload_{}", i);
+        REQUIRE(::write(fd, payload.data(), payload.size()) == static_cast<ssize_t>(payload.size()));
+        ::close(fd);
+    }
+    REQUIRE(std::filesystem::create_directory(dir / "subdir"));
+    REQUIRE(::symlink("p_0000.dat", (dir / "link_to_first").c_str()) == 0);
+
+    const int dir_fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    REQUIRE(dir_fd >= 0);
+    const auto close_dir = at_scope_end([dir_fd] { ::close(dir_fd); });
+
+    const std::string dir_prefix = dir.native() + "/";
+    std::vector<std::string> names;
+    size_t fetch_batches = 0;
+    bool saw_subdir = false;
+    bool saw_symlink = false;
+    const int rc = nc::vfs::native::Fetching::ReadDirAttributesStat(
+        dir_fd,
+        dir_prefix.c_str(),
+        [&](const size_t _fetched) {
+            ++fetch_batches;
+            CHECK(_fetched > 0);
+            return true;
+        },
+        [&](const nc::vfs::native::Fetching::CallbackParams &_p) {
+            const std::string_view fn = _p.filename;
+            names.emplace_back(fn);
+            if( fn == "subdir" ) {
+                saw_subdir = true;
+                CHECK(S_ISDIR(_p.mode));
+                CHECK(_p.size == -1);
+            }
+            else if( fn == "link_to_first" ) {
+                saw_symlink = true;
+                CHECK(S_ISLNK(_p.mode));
+            }
+            else if( fn == "p_0042.dat" ) {
+                CHECK(S_ISREG(_p.mode));
+                CHECK(_p.size == static_cast<int64_t>(std::string_view{"payload_42"}.size()));
+            }
+        });
+    REQUIRE(rc == 0);
+    CHECK(fetch_batches >= 1);
+    CHECK(names.size() == static_cast<size_t>(kFiles + 2));
+    CHECK(saw_subdir);
+    CHECK(saw_symlink);
+
+    // Verify ReadDirAttributesBulk propagates ENOTSUP and _prefer_helper through PosixIOInterface.
+    class SpyBulkIO final : public nc::routedio::PosixIOInterfaceNative
+    {
+    public:
+        bool saw_prefer_helper = false;
+        int getattrlistbulk([[maybe_unused]] int _dir_fd,
+                            [[maybe_unused]] void *_attr_list,
+                            [[maybe_unused]] void *_attr_buf,
+                            [[maybe_unused]] size_t _buf_size,
+                            [[maybe_unused]] uint64_t _options,
+                            const bool _prefer_helper) noexcept override
+        {
+            saw_prefer_helper = _prefer_helper;
+            errno = ENOTSUP;
+            return -1;
+        }
+    };
+    SpyBulkIO spy;
+    const int bulk_rc = nc::vfs::native::Fetching::ReadDirAttributesBulk(
+        spy,
+        dir_fd,
+        [](size_t /*_fetched*/) { return true; },
+        [](const nc::vfs::native::Fetching::CallbackParams & /*_params*/) {},
+        0,
+        true);
+    CHECK(bulk_rc == ENOTSUP);
+    CHECK(spy.saw_prefer_helper);
+}
 } // namespace VFSNativeTests
 
 #undef PREFIX

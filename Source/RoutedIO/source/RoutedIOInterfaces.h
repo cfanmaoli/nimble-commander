@@ -36,6 +36,12 @@ public:
     int chatime(const char *_path, time_t _time) noexcept override;
     int killpg(int _pid, int _signal) noexcept override;
     int trash(const char *_path) noexcept override;
+    int getattrlistbulk(int _dir_fd,
+                        void *_attr_list,
+                        void *_attr_buf,
+                        size_t _buf_size,
+                        uint64_t _options,
+                        bool _prefer_helper = false) noexcept override;
 
 private:
     static int ApplyTimeChange(const char *_path, time_t _time, uint32_t _attr);
@@ -68,6 +74,12 @@ public:
     int chatime(const char *_path, time_t _time) noexcept override;
     int killpg(int _pid, int _signal) noexcept override;
     int trash(const char *_path) noexcept override;
+    int getattrlistbulk(int _dir_fd,
+                        void *_attr_list,
+                        void *_attr_buf,
+                        size_t _buf_size,
+                        uint64_t _options,
+                        bool _prefer_helper = false) noexcept override;
 
 protected:
     virtual xpc_connection_t Connection();

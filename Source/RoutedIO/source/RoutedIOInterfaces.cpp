@@ -167,6 +167,16 @@ int PosixIOInterfaceNative::trash(const char *_path) noexcept
     return TrashItemAtPath(_path);
 }
 
+int PosixIOInterfaceNative::getattrlistbulk(const int _dir_fd,
+                                            void *_attr_list,
+                                            void *_attr_buf,
+                                            const size_t _buf_size,
+                                            const uint64_t _options,
+                                            [[maybe_unused]] const bool _prefer_helper) noexcept
+{
+    return ::getattrlistbulk(_dir_fd, _attr_list, _attr_buf, _buf_size, _options);
+}
+
 int PosixIOInterfaceNative::ApplyTimeChange(const char *_path, time_t _time, uint32_t _attr)
 {
     struct attrlist attrs;
@@ -856,6 +866,75 @@ int PosixIOInterfaceRouted::trash(const char *_path) noexcept
     // user would be told that the item was moved to the trash while it effectively disappeared.
     // Files that only the helper can touch are still deletable through Delete Permanently.
     return super::trash(_path);
+}
+
+int PosixIOInterfaceRouted::getattrlistbulk(const int _dir_fd,
+                                            void *_attr_list,
+                                            void *_attr_buf,
+                                            const size_t _buf_size,
+                                            const uint64_t _options,
+                                            const bool _prefer_helper) noexcept
+{
+    int direct_err = EACCES;
+    if( !_prefer_helper ) {
+        const int direct_ret = super::getattrlistbulk(_dir_fd, _attr_list, _attr_buf, _buf_size, _options, false);
+        if( direct_ret >= 0 || !ShouldEscalateToHelper(errno) )
+            return direct_ret;
+        direct_err = errno;
+    }
+
+    xpc_connection_t conn = Connection();
+    if( !conn ) {
+        if( _prefer_helper )
+            return super::getattrlistbulk(_dir_fd, _attr_list, _attr_buf, _buf_size, _options, false);
+        errno = direct_err;
+        return -1;
+    }
+
+    xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
+    xpc_dictionary_set_string(message, "operation", "getattrlistbulk");
+    xpc_dictionary_set_fd(message, "fd", _dir_fd);
+    xpc_dictionary_set_data(message, "attr_list", _attr_list, sizeof(struct attrlist));
+    xpc_dictionary_set_uint64(message, "buf_size", _buf_size);
+    xpc_dictionary_set_uint64(message, "options", _options);
+
+    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(conn, message);
+    xpc_release(message);
+
+    if( xpc_get_type(reply) == XPC_TYPE_ERROR ) {
+        xpc_release(reply);
+        errno = direct_err;
+        return -1;
+    }
+
+    if( const int64_t err = xpc_dictionary_get_int64(reply, "error") ) {
+        xpc_release(reply);
+        errno = static_cast<int>(err);
+        return -1;
+    }
+
+    const int64_t count = xpc_dictionary_get_int64(reply, "count");
+    if( count < 0 ) {
+        xpc_release(reply);
+        errno = EIO;
+        return -1;
+    }
+    if( count == 0 ) {
+        xpc_release(reply);
+        return 0;
+    }
+
+    size_t data_size = 0;
+    const void *data = xpc_dictionary_get_data(reply, "data", &data_size);
+    if( data == nullptr || data_size > _buf_size ) {
+        xpc_release(reply);
+        errno = EIO;
+        return -1;
+    }
+    if( data_size != 0 )
+        memcpy(_attr_buf, data, data_size);
+    xpc_release(reply);
+    return static_cast<int>(count);
 }
 
 } // namespace nc::routedio
