@@ -54,7 +54,7 @@ auto at_scope_end(T _l)
                 try {
                     m_l();
                 } catch( ... ) {
-                    fmt::println(stderr, "exception thrown inside a at_scope_end() lambda!");
+                    std::fputs("exception thrown inside a at_scope_end() lambda!\n", stderr);
                 }
         }
 

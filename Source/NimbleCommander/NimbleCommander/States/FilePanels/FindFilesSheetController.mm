@@ -19,6 +19,7 @@
 #include <NimbleCommander/Core/ParallelContentSearch.h>
 #include <NimbleCommander/Core/ParallelFileSearch.h>
 #include <algorithm>
+#include <cstdio>
 #include <fmt/format.h>
 #include <iostream>
 
@@ -641,12 +642,18 @@ private:
     // The options, the filters and the host decide which implementation runs. Both feed the same
     // found/finish/looking-in callbacks, so the rest of the dialog doesn't care.
     const bool use_parallel = [self canUseParallelSearchWithContent:(text_query.length != 0)];
-    if( std::getenv("NC_PERF_LOG") != nullptr )
-        fmt::println(stderr,
-                     "[perf] findfiles engine={} content={} mask={}",
-                     use_parallel ? "parallel" : "vfs",
-                     text_query.length != 0,
-                     filename_mask.empty() ? std::string_view{"<any>"} : std::string_view{filename_mask});
+    if( std::getenv("NC_PERF_LOG") != nullptr ) {
+        try {
+            const std::string line =
+                fmt::format("[perf] findfiles engine={} content={} mask={}",
+                            use_parallel ? "parallel" : "vfs",
+                            text_query.length != 0,
+                            filename_mask.empty() ? std::string_view{"<any>"} : std::string_view{filename_mask});
+            std::fwrite(line.data(), 1, line.size(), stderr);
+            std::fputc('\n', stderr);
+        } catch( ... ) {
+        }
+    }
     bool started = false;
     if( use_parallel ) {
         started = [self startParallelSearchWithMask:(filename_mask.empty() ? std::string{} : std::string{filename_mask})

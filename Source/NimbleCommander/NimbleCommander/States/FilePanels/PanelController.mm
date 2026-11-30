@@ -31,7 +31,7 @@
 #include <NimbleCommander/Core/Alert.h>
 #include <chrono>
 #include <cstdio>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <thread>
 #include <ankerl/unordered_dense.h>
 #include "Actions/Enter.h"
@@ -267,6 +267,17 @@ nc::core::FlatListingResult BuildFlatListingForPanel(const VFSHostPtr &_host,
                                               _skip_prefixes);
 }
 
+template <typename... Args>
+void PerfLog(fmt::format_string<Args...> _fmt, Args &&..._args) noexcept
+{
+    try {
+        const std::string line = fmt::format(_fmt, std::forward<Args>(_args)...);
+        std::fwrite(line.data(), 1, line.size(), stderr);
+        std::fputc('\n', stderr);
+    } catch( ... ) {
+    }
+}
+
 } // namespace
 
 // Produces a new listing out of '_base' by dropping the entries at '_removed' (sorted ascending)
@@ -403,11 +414,10 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
         const auto ms = [](auto _from, auto _to) {
             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
         };
-        fmt::println(stderr,
-                     "[perf] patchcopy n={} copy={:.1f}ms build={:.1f}ms",
-                     total,
-                     ms(perf_copy_begin, perf_copied),
-                     ms(perf_copied, perf_end));
+        PerfLog("[perf] patchcopy n={} copy={:.1f}ms build={:.1f}ms",
+                total,
+                ms(perf_copy_begin, perf_copied),
+                ms(perf_copied, perf_end));
     }
     return patched;
 }
@@ -437,6 +447,10 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
     // Identifies the incremental directory load whose chunks are being installed; bumped by every
     // navigation so that the stale chunks of a superseded load are ignored.
     std::atomic<unsigned long> m_StreamingLoadId;
+    // Number of streaming chunk installs posted to the main queue that have not finished yet;
+    // keeps FSEvents / periodic refreshes from racing ahead of a queued tail chunk after
+    // m_DirectoryLoadingQ empties.
+    std::atomic<unsigned> m_PendingStreamingInstalls;
 
     // Invalidates a listing restore that finishes after the user has already navigated elsewhere.
     std::atomic<uint64_t> m_NavigationEpoch;
@@ -535,6 +549,7 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
         m_NextActivityTicket = 1;
         m_DataGeneration = 0;
         m_StreamingLoadId = 0;
+        m_PendingStreamingInstalls = 0;
         m_NavigationEpoch = 0;
         m_IsAnythingWorksInBackground = false;
         m_PendingRefreshScheduled = false;
@@ -702,6 +717,7 @@ namespace {
     assert(dispatch_is_main_queue());
     Log::Info("Reloading refreshed listing, {}", _ptr->IsUniform() ? _ptr->Directory().c_str() : "uniform");
 
+    m_StreamingLoadId.fetch_add(1);
     const auto pers = CursorBackup{m_View.curpos, m_Data};
 
     m_Data.ReLoad(_ptr);
@@ -743,7 +759,8 @@ namespace {
       pc->m_PendingRefreshScheduled = false;
 
       // don't step on the toes of an operation that is already running - try again a bit later
-      if( !pc->m_DirectoryLoadingQ.Empty() || pc->m_DirectoryReLoadingQ.Length() > 0 ) {
+      if( !pc->m_DirectoryLoadingQ.Empty() || pc->m_PendingStreamingInstalls.load(std::memory_order_acquire) != 0 ||
+          pc->m_DirectoryReLoadingQ.Length() > 0 ) {
           [pc schedulePendingRefresh];
           return;
       }
@@ -771,7 +788,8 @@ namespace {
         [self refreshPanel];
         return;
     }
-    if( !m_DirectoryLoadingQ.Empty() || m_DirectoryReLoadingQ.Length() > 0 ) {
+    if( !m_DirectoryLoadingQ.Empty() || m_PendingStreamingInstalls.load(std::memory_order_acquire) != 0 ||
+        m_DirectoryReLoadingQ.Length() > 0 ) {
         // a load/reload is already in flight - replay these names once it's finished
         [self accumulateChangedNames:_names];
         return;
@@ -829,11 +847,10 @@ namespace {
             else {
                 // something unusual, e.g. a permission problem - let the slow path deal with it
                 if( std::getenv("NC_PERF_LOG") != nullptr )
-                    fmt::println(stderr,
-                                 "[perf] incr.fetch-failed domain={} code={} name={}",
-                                 fetched.error().Domain(),
-                                 fetched.error().Code(),
-                                 change.name);
+                    PerfLog("[perf] incr.fetch-failed domain={} code={} name={}",
+                            fetched.error().Domain(),
+                            fetched.error().Code(),
+                            change.name);
                 need_full_reload = true;
                 break;
             }
@@ -865,14 +882,13 @@ namespace {
             const auto ms = [](auto _from, auto _to) {
                 return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
             };
-            fmt::println(stderr,
-                         "[perf] incr k={} removed={} appended={} mem={:.1f}MB fetch={:.1f}ms patch={:.1f}ms",
-                         changes.size(),
-                         removed.size(),
-                         appended_count,
-                         patched ? static_cast<double>(patched->ApproximateMemoryFootprint()) / (1024.0 * 1024.0) : 0.0,
-                         ms(perf_begin, perf_fetched),
-                         ms(perf_fetched, perf_end));
+            PerfLog("[perf] incr k={} removed={} appended={} mem={:.1f}MB fetch={:.1f}ms patch={:.1f}ms",
+                    changes.size(),
+                    removed.size(),
+                    appended_count,
+                    patched ? static_cast<double>(patched->ApproximateMemoryFootprint()) / (1024.0 * 1024.0) : 0.0,
+                    ms(perf_begin, perf_fetched),
+                    ms(perf_fetched, perf_end));
         }
         if( patched == nullptr ) {
             Log::Warn("[PanelController] failed to patch the listing, falling back to a full reload");
@@ -889,6 +905,19 @@ namespace {
                 return;
             if( pc.currentDirectoryPath != directory )
                 return;
+            if( pc->m_Data.ListingPtr() != listing ) {
+                // Another load, streaming chunk, or reload replaced the model while this patch was
+                // built - applying raw indices computed against the old listing would mismatch or
+                // corrupt the model. Replay the changed names against the current listing instead.
+                Log::Debug("[PanelController] discarding stale incremental patch; replaying {} change(s)",
+                           changes.size());
+                std::vector<std::string> replay_names;
+                replay_names.reserve(changes.size());
+                for( const auto &change : changes )
+                    replay_names.push_back(change.name);
+                [pc accumulateChangedNames:replay_names];
+                return;
+            }
             [pc applyPatchedListing:patched removed:removed appended:appended_count];
         });
     });
@@ -915,7 +944,7 @@ namespace {
     const std::optional<std::string> top_item = [m_View topVisibleItemName];
     const NSPoint viewport_position = [m_View viewportScrollPosition];
     if( std::getenv("NC_PERF_LOG") != nullptr )
-        fmt::println(stderr, "[perf] anchor {}", top_item ? *top_item : std::string{"<none>"});
+        PerfLog("[perf] anchor {}", top_item ? *top_item : std::string{"<none>"});
     const auto perf_begin = std::chrono::steady_clock::now();
     const auto pers = CursorBackup{m_View.curpos, m_Data};
     m_Data.ApplyPatchedListing(_listing, _removed, _appended);
@@ -944,14 +973,13 @@ namespace {
         const auto ms = [](auto _from, auto _to) {
             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
         };
-        fmt::println(stderr,
-                     "[perf] incr.ui n={} model={:.1f}ms view={:.1f}ms qs={:.1f}ms rest={:.1f}ms total={:.1f}ms",
-                     _listing->Count(),
-                     ms(perf_begin, perf_patched),
-                     ms(perf_view_begin, perf_view_done),
-                     ms(perf_view_done, perf_qs_done),
-                     ms(perf_qs_done, perf_end),
-                     ms(perf_begin, perf_end));
+        PerfLog("[perf] incr.ui n={} model={:.1f}ms view={:.1f}ms qs={:.1f}ms rest={:.1f}ms total={:.1f}ms",
+                _listing->Count(),
+                ms(perf_begin, perf_patched),
+                ms(perf_view_begin, perf_view_done),
+                ms(perf_view_done, perf_qs_done),
+                ms(perf_qs_done, perf_end),
+                ms(perf_begin, perf_end));
     }
 }
 
@@ -959,7 +987,7 @@ namespace {
               fallbackBatch:(const std::vector<VFSListingPtr> &)_batch
 {
     const VFSListingPtr current_base = m_Data.ListingPtr();
-    if( !current_base )
+    if( !current_base || !current_base->IsUniform() )
         return;
     if( current_base != _prepared.base_listing ) {
         VFSListingPtr patched = VFSListing::ProducePatchedListing(*current_base, {}, _batch);
@@ -980,7 +1008,7 @@ namespace {
     const std::optional<std::string> top_item = [m_View topVisibleItemName];
     const NSPoint viewport_position = [m_View viewportScrollPosition];
     if( std::getenv("NC_PERF_LOG") != nullptr )
-        fmt::println(stderr, "[perf] anchor {}", top_item ? *top_item : std::string{"<none>"});
+        PerfLog("[perf] anchor {}", top_item ? *top_item : std::string{"<none>"});
     const auto perf_begin = std::chrono::steady_clock::now();
     const auto pers = CursorBackup{m_View.curpos, m_Data};
     if( !m_Data.TryInstallPreparedAppend(std::move(_prepared)) )
@@ -1010,14 +1038,13 @@ namespace {
         const auto ms = [](auto _from, auto _to) {
             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
         };
-        fmt::println(stderr,
-                     "[perf] incr.ui n={} model={:.1f}ms view={:.1f}ms qs={:.1f}ms rest={:.1f}ms total={:.1f}ms",
-                     patched_listing->Count(),
-                     ms(perf_begin, perf_patched),
-                     ms(perf_view_begin, perf_view_done),
-                     ms(perf_view_done, perf_qs_done),
-                     ms(perf_qs_done, perf_end),
-                     ms(perf_begin, perf_end));
+        PerfLog("[perf] incr.ui n={} model={:.1f}ms view={:.1f}ms qs={:.1f}ms rest={:.1f}ms total={:.1f}ms",
+                patched_listing->Count(),
+                ms(perf_begin, perf_patched),
+                ms(perf_view_begin, perf_view_done),
+                ms(perf_view_done, perf_qs_done),
+                ms(perf_qs_done, perf_end),
+                ms(perf_begin, perf_end));
     }
 }
 
@@ -1056,7 +1083,7 @@ namespace {
     if( &m_Data.Listing() == VFSListing::EmptyListing().get() )
         return; // guard agains calls from init process
 
-    if( !m_DirectoryLoadingQ.Empty() ) {
+    if( !m_DirectoryLoadingQ.Empty() || m_PendingStreamingInstalls.load(std::memory_order_acquire) != 0 ) {
         Log::Debug("Discarding the refresh request as there is a load request in place");
         return; // reducing overhead
     }
@@ -1364,12 +1391,12 @@ namespace {
                 }
                 if( !changed_names.empty() ) {
                     if( std::getenv("NC_PERF_LOG") != nullptr )
-                        fmt::println(stderr, "[perf] change.paths n={}", changed_names.size());
+                        PerfLog("[perf] change.paths n={}", changed_names.size());
                     [pc accumulateChangedNames:changed_names];
                 }
                 else {
                     if( std::getenv("NC_PERF_LOG") != nullptr )
-                        fmt::println(stderr, "[perf] change.no_paths -> full refresh");
+                        PerfLog("[perf] change.no_paths -> full refresh");
                     [pc refreshPanel];
                 }
             });
@@ -1697,14 +1724,17 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                 return;
             auto prepared_append = std::make_shared<data::Model::PreparedAppend>(
                 data::Model::PrepareAppend(patched, appended, *stream_state));
+            m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
             dispatch_or_run_in_main_queue([self, stream_id, batch, prepared_append] {
+                const auto finish_pending =
+                    at_scope_end([self] { m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel); });
                 if( m_StreamingLoadId.load() != stream_id )
                     return;
                 const unsigned total_count = prepared_append->listing->Count();
                 const unsigned chunk_count = prepared_append->appended_count;
                 [self applyPreparedAppend:std::move(*prepared_append) fallbackBatch:*batch];
                 if( std::getenv("NC_PERF_LOG") != nullptr )
-                    fmt::println(stderr, "[perf] stream n={} chunk={}", total_count, chunk_count);
+                    PerfLog("[perf] stream n={} chunk={}", total_count, chunk_count);
             });
         };
         const auto on_chunk = [self,
@@ -1730,7 +1760,10 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                 auto prepared = std::make_shared<data::Model::PreparedLoad>(data::Model::PrepareLoad(
                     _chunk, data::Model::PanelType::Directory, _sort_mode, _hard_filter, _soft_filter));
                 *stream_state = data::Model::MakeAppendState(*prepared, _sort_mode);
+                m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
                 dispatch_or_run_in_main_queue([self, stream_id, prepared, _request] {
+                    const auto finish_pending =
+                        at_scope_end([self] { m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel); });
                     if( m_StreamingLoadId.load() != stream_id )
                         return;
                     const auto perf_begin = std::chrono::steady_clock::now();
@@ -1756,14 +1789,13 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                         const auto ms = [](auto _from, auto _to) {
                             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
                         };
-                        fmt::println(stderr,
-                                     "[perf] ui n={} modelLoad={:.1f}ms dataUpdated={:.1f}ms tail={:.1f}ms "
-                                     "total={:.1f}ms",
-                                     m_Data.ListingPtr()->Count(),
-                                     ms(perf_begin, perf_loaded),
-                                     ms(perf_loaded, perf_updated),
-                                     ms(perf_updated, perf_end),
-                                     ms(perf_begin, perf_end));
+                        PerfLog("[perf] ui n={} modelLoad={:.1f}ms dataUpdated={:.1f}ms tail={:.1f}ms "
+                                "total={:.1f}ms",
+                                m_Data.ListingPtr()->Count(),
+                                ms(perf_begin, perf_loaded),
+                                ms(perf_loaded, perf_updated),
+                                ms(perf_updated, perf_end),
+                                ms(perf_begin, perf_end));
                     }
                 });
             }
@@ -1932,13 +1964,12 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
             const auto ms = [](auto _from, auto _to) {
                 return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
             };
-            fmt::println(stderr,
-                         "[perf] ui n={} loadListing={:.1f}ms dataUpdated={:.1f}ms pathChanged={:.1f}ms total={:.1f}ms",
-                         _listing->Count(),
-                         ms(perf_begin, perf_loaded),
-                         ms(perf_loaded, perf_updated),
-                         ms(perf_updated, perf_end),
-                         ms(perf_begin, perf_end));
+            PerfLog("[perf] ui n={} loadListing={:.1f}ms dataUpdated={:.1f}ms pathChanged={:.1f}ms total={:.1f}ms",
+                    _listing->Count(),
+                    ms(perf_begin, perf_loaded),
+                    ms(perf_loaded, perf_updated),
+                    ms(perf_updated, perf_end),
+                    ms(perf_begin, perf_end));
         }
     });
 }
@@ -2099,22 +2130,21 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         if( std::getenv("NC_PERF_LOG") != nullptr ) {
             using namespace std::chrono;
             const auto ms = duration_cast<milliseconds>(steady_clock::now() - flat_begin).count();
-            fmt::println(stderr,
-                         "[perf] flat root={} items={} dirs={} skipped={} truncated={} listing={} took={}ms "
-                         "scan={}ms compose={}ms fetch={}ms fold={}ms threads={} strategy={}",
-                         root,
-                         result.scanned_items,
-                         result.scanned_directories,
-                         result.skipped_cloud_directories,
-                         result.truncated ? 1 : 0,
-                         result.listing ? 1 : 0,
-                         static_cast<long long>(ms),
-                         result.scan_ms,
-                         result.compose_ms,
-                         result.fetch_ms,
-                         result.fold_ms,
-                         threads,
-                         ConfigFlatScanStrategy().c_str());
+            PerfLog("[perf] flat root={} items={} dirs={} skipped={} truncated={} listing={} took={}ms "
+                    "scan={}ms compose={}ms fetch={}ms fold={}ms threads={} strategy={}",
+                    root,
+                    result.scanned_items,
+                    result.scanned_directories,
+                    result.skipped_cloud_directories,
+                    result.truncated ? 1 : 0,
+                    result.listing ? 1 : 0,
+                    static_cast<long long>(ms),
+                    result.scan_ms,
+                    result.compose_ms,
+                    result.fetch_ms,
+                    result.fold_ms,
+                    threads,
+                    ConfigFlatScanStrategy().c_str());
         }
         if( !result.listing )
             return; // cancelled, or nothing could be fetched at all

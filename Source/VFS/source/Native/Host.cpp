@@ -426,14 +426,19 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
         const auto ms = [](auto _from, auto _to) {
             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
         };
-        fmt::println(stderr,
-                     "[perf] fetch n={} enum={:.1f}ms epilogue={:.1f}ms build={:.1f}ms total={:.1f}ms dir={}",
-                     next_entry_index,
-                     ms(perf_begin, perf_enumerated),
-                     ms(perf_enumerated, perf_epilogue),
-                     ms(perf_epilogue, perf_end),
-                     ms(perf_begin, perf_end),
-                     path);
+        try {
+            const std::string line =
+                fmt::format("[perf] fetch n={} enum={:.1f}ms epilogue={:.1f}ms build={:.1f}ms total={:.1f}ms dir={}",
+                            next_entry_index,
+                            ms(perf_begin, perf_enumerated),
+                            ms(perf_enumerated, perf_epilogue),
+                            ms(perf_epilogue, perf_end),
+                            ms(perf_begin, perf_end),
+                            path);
+            std::fwrite(line.data(), 1, line.size(), stderr);
+            std::fputc('\n', stderr);
+        } catch( ... ) {
+        }
     }
     return listing;
 }

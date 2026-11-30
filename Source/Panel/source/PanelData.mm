@@ -7,7 +7,7 @@
 #include <Base/DispatchGroup.h>
 #include <VFS/VFS.h>
 #include <algorithm>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <magic_enum.hpp>
 #include <numeric>
 #include <pstld/pstld.h>
@@ -15,6 +15,19 @@
 #include <cstdio>
 
 namespace nc::panel::data {
+
+namespace {
+template <typename... Args>
+void PerfLog(fmt::format_string<Args...> _fmt, Args &&..._args) noexcept
+{
+    try {
+        const std::string line = fmt::format(_fmt, std::forward<Args>(_args)...);
+        std::fwrite(line.data(), 1, line.size(), stderr);
+        std::fputc('\n', stderr);
+    } catch( ... ) {
+    }
+}
+} // namespace
 
 // Don't bother with parallelism unless we have at least 10'000 items in a listing
 constexpr inline size_t g_ParallelSortThresh = 10'000;
@@ -149,15 +162,14 @@ Model::PreparedLoad Model::PrepareLoad(const VFSListingPtr &_listing,
         const auto ms = [](auto _from, auto _to) {
             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
         };
-        fmt::println(stderr,
-                     "[perf] prepare n={} vd={:.1f}ms sorts={:.1f}ms softfilter={:.1f}ms stats={:.1f}ms "
-                     "total={:.1f}ms",
-                     _listing->Count(),
-                     ms(perf_begin, perf_vd),
-                     ms(perf_vd, perf_sorted),
-                     ms(perf_sorted, perf_filtered),
-                     ms(perf_filtered, perf_end),
-                     ms(perf_begin, perf_end));
+        PerfLog("[perf] prepare n={} vd={:.1f}ms sorts={:.1f}ms softfilter={:.1f}ms stats={:.1f}ms "
+                "total={:.1f}ms",
+                _listing->Count(),
+                ms(perf_begin, perf_vd),
+                ms(perf_vd, perf_sorted),
+                ms(perf_sorted, perf_filtered),
+                ms(perf_filtered, perf_end),
+                ms(perf_begin, perf_end));
     }
 
     PreparedLoad prepared;
@@ -524,11 +536,10 @@ Model::PreparedLoad Model::PrepareReload(const VFSListingPtr &_listing, ReloadSn
         const auto ms = [](auto _from, auto _to) {
             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
         };
-        fmt::println(stderr,
-                     "[perf] prepare.reload n={} sort+merge={:.1f}ms rest={:.1f}ms",
-                     _listing->Count(),
-                     ms(perf_begin, perf_sorted),
-                     ms(perf_sorted, steady_clock::now()));
+        PerfLog("[perf] prepare.reload n={} sort+merge={:.1f}ms rest={:.1f}ms",
+                _listing->Count(),
+                ms(perf_begin, perf_sorted),
+                ms(perf_sorted, steady_clock::now()));
     }
 
     PreparedLoad prepared;

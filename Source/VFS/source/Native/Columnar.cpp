@@ -10,7 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <cstdlib>
 #include <functional>
 #include <mutex>
@@ -169,8 +169,14 @@ void AppendDirectory(SharedState &_state,
     if( std::getenv("NC_PERF_LOG") != nullptr ) {
         const auto ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
-        if( ms > 200 )
-            fmt::println(stderr, "[perf] flat slowdir {}ms {}", ms, dir);
+        if( ms > 200 ) {
+            try {
+                const std::string line = fmt::format("[perf] flat slowdir {}ms {}", ms, dir);
+                std::fwrite(line.data(), 1, line.size(), stderr);
+                std::fputc('\n', stderr);
+            } catch( ... ) {
+            }
+        }
     }
 
     if( !subdirs.empty() )

@@ -1,7 +1,7 @@
 // Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Base/dispatch_cpp.h>
 #include <cassert>
-#include <fmt/core.h>
+#include <cstdio>
 #include <pthread.h>
 #include <stdexcept>
 
@@ -57,6 +57,14 @@ bool dispatch_is_main_queue() noexcept
 
 namespace base {
 
+static void WriteStderrLine(const char *_prefix, const char *_detail = nullptr) noexcept
+{
+    std::fputs(_prefix, stderr);
+    if( _detail != nullptr )
+        std::fputs(_detail, stderr);
+    std::fputc('\n', stderr);
+}
+
 void dispatch_cpp_support::wrapped_call(void (*_call)(void *_ctx), void *_ctx) noexcept
 {
     assert(_call);
@@ -64,9 +72,9 @@ void dispatch_cpp_support::wrapped_call(void (*_call)(void *_ctx), void *_ctx) n
     try {
         _call(_ctx);
     } catch( const std::exception &e ) {
-        fmt::print(stderr, "Exception caught: {}\n", e.what());
+        WriteStderrLine("Exception caught: ", e.what() != nullptr ? e.what() : "(null)");
     } catch( ... ) {
-        fmt::print(stderr, "Caught an unhandled exception!\n");
+        WriteStderrLine("Caught an unhandled exception!");
     }
 }
 
@@ -78,9 +86,9 @@ void dispatch_cpp_support::wrapped_call(void (*_call)(void *_ctx), void (*_delet
     try {
         _call(_ctx);
     } catch( const std::exception &e ) {
-        fmt::print(stderr, "Exception caught: {}\n", e.what());
+        WriteStderrLine("Exception caught: ", e.what() != nullptr ? e.what() : "(null)");
     } catch( ... ) {
-        fmt::print(stderr, "Caught an unhandled exception!\n");
+        WriteStderrLine("Caught an unhandled exception!");
     }
     _delete(_ctx);
 }

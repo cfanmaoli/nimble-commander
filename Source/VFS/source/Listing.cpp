@@ -9,9 +9,22 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <fmt/core.h>
+#include <fmt/format.h>
 
 namespace nc::vfs {
+
+namespace {
+template <typename... Args>
+void PerfLog(fmt::format_string<Args...> _fmt, Args &&..._args) noexcept
+{
+    try {
+        const std::string line = fmt::format(_fmt, std::forward<Args>(_args)...);
+        std::fwrite(line.data(), 1, line.size(), stderr);
+        std::fputc('\n', stderr);
+    } catch( ... ) {
+    }
+}
+} // namespace
 
 using nc::base::variable_container;
 
@@ -236,16 +249,15 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
         const auto ms = [](auto _from, auto _to) {
             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
         };
-        fmt::println(stderr,
-                     "[perf] build n={} mem={:.1f}MB validate={:.1f}ms compress={:.1f}ms move={:.1f}ms "
-                     "filenames={:.1f}ms total={:.1f}ms",
-                     l->m_ItemsCount,
-                     static_cast<double>(l->ApproximateMemoryFootprint()) / (1024.0 * 1024.0),
-                     ms(perf_begin, perf_validated),
-                     ms(perf_validated, perf_compressed),
-                     ms(perf_compressed, perf_moved),
-                     ms(perf_moved, perf_end),
-                     ms(perf_begin, perf_end));
+        PerfLog("[perf] build n={} mem={:.1f}MB validate={:.1f}ms compress={:.1f}ms move={:.1f}ms "
+                "filenames={:.1f}ms total={:.1f}ms",
+                l->m_ItemsCount,
+                static_cast<double>(l->ApproximateMemoryFootprint()) / (1024.0 * 1024.0),
+                ms(perf_begin, perf_validated),
+                ms(perf_validated, perf_compressed),
+                ms(perf_compressed, perf_moved),
+                ms(perf_moved, perf_end),
+                ms(perf_begin, perf_end));
     }
 
     return l;
@@ -274,7 +286,7 @@ Listing::ProducePatchedListing(const Listing &_base,
 
     const auto bail = [](const char *_why) -> base::intrusive_ptr<const Listing> {
         if( std::getenv("NC_PERF_LOG") != nullptr )
-            fmt::println(stderr, "[perf] patch.fallback {}", _why);
+            PerfLog("[perf] patch.fallback {}", _why);
         return nullptr;
     };
     for( const auto &l : _appended )
