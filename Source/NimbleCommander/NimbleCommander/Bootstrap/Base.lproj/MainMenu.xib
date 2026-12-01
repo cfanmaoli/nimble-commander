@@ -294,6 +294,12 @@ DQ
                                     <action selector="OnCompareFolders:" target="-1" id="CmF-mn-Act"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Compare Folders in Detail…" tag="12070" id="CmD-mn-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="OnCompareFoldersInDetail:" target="-1" id="CmD-mn-Act"/>
+                                </connections>
+                            </menuItem>
                         </items>
                     </menu>
                 </menuItem>

@@ -1,4 +1,5 @@
 #include "Comparators_UT.mm"
+#include "DeepFolderComparison_UT.mm"
 #include "ExternalTools_IT.mm"
 #include "ExternalTools_UT.mm"
 #include "ItemVolatileData_UT.mm"
