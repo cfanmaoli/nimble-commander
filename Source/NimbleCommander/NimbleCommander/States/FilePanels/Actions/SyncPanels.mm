@@ -72,6 +72,23 @@ void CompareFolders::Perform(MainWindowFilePanelState *_target, id /*_sender*/) 
 
     const auto left = _target.leftPanelController;
     const auto right = _target.rightPanelController;
+
+    // Huge folders are streamed into the panel in chunks. Comparing a listing that is still loading,
+    // or whose loading was interrupted, would report the entries that haven't arrived yet as missing.
+    if( left.isLoadingListing || right.isLoadingListing || left.listingIncomplete || right.listingIncomplete ) {
+        Alert *const alert = [[Alert alloc] init];
+        alert.messageText =
+            NSLocalizedString(@"The folders can't be compared yet", "Comparing folders while a listing is loading");
+        alert.informativeText = NSLocalizedString(
+            @"A panel is still loading its folder, or didn't load it completely. Try again once the folder has loaded.",
+            "Comparing folders while a listing is loading");
+        [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
+        [alert beginSheetModalForWindow:_target.window
+                      completionHandler:^([[maybe_unused]] NSModalResponse _response){
+                      }];
+        return;
+    }
+
     const auto comparison = data::CompareFolders(left.data, right.data);
     [left setEntriesSelection:comparison.left];
     [right setEntriesSelection:comparison.right];

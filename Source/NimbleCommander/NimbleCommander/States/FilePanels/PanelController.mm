@@ -2557,6 +2557,11 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
     return !m_DirectoryLoadingQ.Empty();
 }
 
+- (bool)isLoadingListing
+{
+    return !m_DirectoryLoadingQ.Empty() || m_PendingStreamingInstalls.load(std::memory_order_acquire) != 0;
+}
+
 - (std::unique_ptr<nc::panel::DragReceiver>)panelView:(PanelView *) [[maybe_unused]] _view
                       requestsDragReceiverForDragging:(id<NSDraggingInfo>)_dragging
                                                onItem:(int)_on_sorted_index
