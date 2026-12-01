@@ -351,6 +351,39 @@ public:
                                                     unsigned _gid,                                 //
                                                     const VFSCancelChecker &_cancel_checker = {}); //
 
+    /**
+     * Optional write-batching transaction hooks for hosts where individual mutations are expensive
+     * (such as archive files rebuilt on commit). Batches may nest; the actual commit executes when
+     * the outermost batch commits. Default implementations are no-ops.
+     */
+    virtual std::expected<void, Error> BeginWriteBatch();
+    virtual std::expected<void, Error> CommitWriteBatch(const VFSCancelChecker &_cancel_checker = {});
+    virtual void AbortWriteBatch();
+
+    /**
+     * RAII helper that opens a write batch on construction and aborts it on destruction unless
+     * Commit() is called first.
+     */
+    class WriteBatchGuard
+    {
+    public:
+        explicit WriteBatchGuard(VFSHostPtr _host);
+        WriteBatchGuard(const WriteBatchGuard &) = delete;
+        WriteBatchGuard(WriteBatchGuard &&_other) noexcept;
+        ~WriteBatchGuard();
+        WriteBatchGuard &operator=(const WriteBatchGuard &) = delete;
+        WriteBatchGuard &operator=(WriteBatchGuard &&_other) noexcept;
+
+        std::expected<void, Error> Commit(const VFSCancelChecker &_cancel_checker = {});
+        void Abort() noexcept;
+        [[nodiscard]] bool IsActive() const noexcept { return m_Active; }
+
+    private:
+        VFSHostPtr m_Host;
+        std::expected<void, Error> m_BeginResult;
+        bool m_Active = false;
+    };
+
     /***********************************************************************************************
      * Observation of changes
      **********************************************************************************************/

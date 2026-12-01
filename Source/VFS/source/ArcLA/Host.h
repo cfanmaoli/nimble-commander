@@ -3,8 +3,12 @@
 
 #include "../../include/VFS/Host.h"
 #include "../../include/VFS/VFSFile.h"
-#include <memory>
+#include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <variant>
 
 struct archive;
 
@@ -40,6 +44,7 @@ public:
 
     static VFSMeta Meta();
 
+    bool IsWritable() const override;
     bool IsImmutableFS() const noexcept override;
 
     bool
@@ -53,6 +58,39 @@ public:
 
     std::expected<std::shared_ptr<VFSFile>, Error> CreateFile(std::string_view _path,
                                                               const VFSCancelChecker &_cancel_checker = {}) override;
+
+    std::expected<void, Error>
+    CreateDirectory(std::string_view _path, int _mode, const VFSCancelChecker &_cancel_checker = {}) override;
+
+    std::expected<void, Error> CreateSymlink(std::string_view _symlink_path,
+                                             std::string_view _symlink_value,
+                                             const VFSCancelChecker &_cancel_checker = {}) override;
+
+    std::expected<void, Error> Unlink(std::string_view _path, const VFSCancelChecker &_cancel_checker = {}) override;
+
+    std::expected<void, Error> RemoveDirectory(std::string_view _path,
+                                               const VFSCancelChecker &_cancel_checker = {}) override;
+
+    std::expected<void, Error> Rename(std::string_view _old_path,
+                                      std::string_view _new_path,
+                                      const VFSCancelChecker &_cancel_checker = {}) override;
+
+    std::expected<void, Error> SetTimes(std::string_view _path,
+                                        std::optional<time_t> _birth_time,
+                                        std::optional<time_t> _mod_time,
+                                        std::optional<time_t> _chg_time,
+                                        std::optional<time_t> _acc_time,
+                                        const VFSCancelChecker &_cancel_checker = {}) override;
+
+    std::expected<void, Error>
+    SetPermissions(std::string_view _path, uint16_t _mode, const VFSCancelChecker &_cancel_checker = {}) override;
+
+    std::expected<void, Error> BeginWriteBatch() override;
+    std::expected<void, Error> CommitWriteBatch(const VFSCancelChecker &_cancel_checker = {}) override;
+    void AbortWriteBatch() override;
+
+    bool IsDirectoryChangeObservationAvailable(std::string_view _path) override;
+    HostDirObservationTicket ObserveDirectoryChanges(std::string_view _path, std::function<void()> _handler) override;
 
     std::expected<VFSListingPtr, Error> FetchDirectoryListing(std::string_view _path,
                                                               unsigned long _flags,
@@ -71,6 +109,10 @@ public:
     uint32_t StatTotalDirs() const;
     uint32_t StatTotalRegs() const;
 
+    // Global policy switch allowing upper layers (e.g. app preferences) to disable archive editing.
+    static void SetEditingEnabled(bool _enabled) noexcept;
+    static bool IsEditingEnabled() noexcept;
+
     // Caching section - to reduce seeking overhead:
 
     // return zero on not found
@@ -81,6 +123,29 @@ public:
 
     // use SeekCache or open a new file and seeks to requested item
     std::expected<std::unique_ptr<arc::State>, Error> ArchiveStateForItem(const char *_filename);
+    std::expected<std::unique_ptr<arc::State>, Error> ArchiveStateForUID(uint32_t _requested_item);
+
+    // Internal hooks used by arc::File for staged reads and writes.
+    struct StagedReadResult {
+        std::string temp_path;
+        uint64_t size = 0;
+    };
+    using OpenReadTarget = std::variant<std::unique_ptr<arc::State>, StagedReadResult>;
+    std::expected<OpenReadTarget, Error> OpenItemForReading(std::string_view _path, unsigned long _open_flags);
+
+    struct WriteTarget {
+        std::string staging_path;
+        uint16_t mode = 0644;
+        bool allow_overwrite = true;
+        bool copy_existing_for_append = false;
+    };
+    std::expected<WriteTarget, Error> PrepareWriteFile(std::string_view _path, unsigned long _open_flags);
+    std::expected<void, Error> CommitStagedFile(std::string_view _path,
+                                                std::string _staging_path,
+                                                uint64_t _size,
+                                                uint16_t _mode,
+                                                bool _overwrite,
+                                                const VFSCancelChecker &_cancel_checker = {});
 
     std::shared_ptr<const ArchiveHost> SharedPtr() const;
 
@@ -120,10 +185,14 @@ public:
     /** find symlink and resolves it if not already. returns nullptr on error. */
     const Symlink *ResolvedSymlink(uint32_t _uid);
 
+protected:
+    void StopDirChangeObserving(unsigned long _ticket) override;
+
 private:
     struct Impl;
 
     std::expected<void, Error> DoInit(const VFSCancelChecker &_cancel_checker);
+    std::expected<void, Error> ReloadUnlocked(const VFSCancelChecker &_cancel_checker);
     const class VFSArchiveHostConfiguration &Config() const;
 
     std::expected<void, Error> ReadArchiveListing();
@@ -133,7 +202,17 @@ private:
     void InsertDummyDirInto(arc::Dir *_parent, std::string_view _dir_name);
     struct ::archive *SpawnLibarchive();
 
+    void EnsureOverlayUnlocked();
+    std::expected<void, Error> CommitOverlayLocked(const VFSCancelChecker &_cancel_checker);
+    void NotifyAllDirectoryObservers();
+
     std::expected<void, Error> ResolvePath(std::string_view _path, std::pmr::string &_resolved_path);
+    std::expected<void, Error>
+    ResolvePathIfNeededUnlocked(std::string_view _path, std::pmr::string &_resolved_path, unsigned long _flags);
+    const arc::DirEntry *FindEntryUnlocked(std::string_view _path) noexcept;
+    const arc::DirEntry *FindEntryUnlocked(uint32_t _uid) noexcept;
+    uint32_t ItemUIDUnlocked(const char *_filename);
+    const Symlink *ResolvedSymlinkUnlocked(uint32_t _uid);
 
     void ResolveSymlink(uint32_t _uid);
 

@@ -4,9 +4,11 @@
 
 #include "Host.h"
 #include "../ListingInput.h"
+#include "ArchiveMutation.h"
 #include "EncodingDetection.h"
 #include "File.h"
 #include "Internal.h"
+#include "ZipFastRewriter.h"
 #include <Base/CFStackAllocator.h>
 #include <Base/UnorderedUtil.h>
 #include <Base/algo.h>
@@ -16,14 +18,138 @@
 #include <Utility/PathManip.h>
 #include <VFS/AppleDoubleEA.h>
 #include <VFS/Log.h>
+#include <atomic>
+#include <cerrno>
+#include <fcntl.h>
+#include <filesystem>
 #include <fmt/format.h>
 #include <mutex>
+#include <shared_mutex>
 #include <sys/dirent.h>
 #include <sys/param.h>
+#include <unistd.h>
 
 namespace nc::vfs {
 
 const char *const ArchiveHost::UniqueTag = "arc_libarchive";
+
+namespace {
+
+std::atomic_bool g_ArchiveEditingEnabled{true};
+std::atomic_uint64_t g_TempArchiveCounter{0};
+
+std::expected<std::string, Error> CreateStandaloneTempFilePath()
+{
+    std::error_code ec;
+    std::filesystem::path base = std::filesystem::temp_directory_path(ec);
+    if( ec || base.empty() )
+        base = "/tmp";
+    std::string tmpl = (base / "nc-arc-write-XXXXXX").native();
+    std::vector<char> buf(tmpl.begin(), tmpl.end());
+    buf.push_back('\0');
+    const int fd = mkstemp(buf.data());
+    if( fd < 0 )
+        return std::unexpected(Error{Error::POSIX, errno});
+    ::close(fd);
+    return std::string(buf.data());
+}
+
+std::optional<std::string> ResolveOverlaySymlinks(const arc::ArchiveOverlay &_overlay,
+                                                  const std::string_view _norm_path,
+                                                  const unsigned long _flags)
+{
+    if( (_flags & VFSFlags::F_NoFollow) != 0 || _norm_path == "/" )
+        return std::string(_norm_path);
+
+    std::string current(_norm_path);
+    for( int depth = 0; depth < 32; ++depth ) {
+        const auto *entry = _overlay.Find(current);
+        if( !entry )
+            return current;
+        if( !S_ISLNK(entry->st.st_mode) )
+            return current;
+
+        std::filesystem::path target(entry->symlink_target);
+        std::filesystem::path resolved;
+        if( target.is_relative() ) {
+            resolved = std::filesystem::path(arc::ArchiveParentDir(current)) / target;
+        }
+        else {
+            resolved = target;
+        }
+        resolved = resolved.lexically_normal();
+        auto next_norm = arc::NormalizeArchivePath(resolved.native());
+        if( !next_norm )
+            return std::nullopt;
+        current = std::move(*next_norm);
+    }
+    return std::nullopt;
+}
+
+bool SourceStatMatches(const struct stat &_expected, const VFSStat &_current, const bool _is_native_parent) noexcept
+{
+    if( static_cast<uint64_t>(_expected.st_size) != _current.size )
+        return false;
+    if( _expected.st_mtimespec.tv_sec != _current.mtime.tv_sec )
+        return false;
+    if( _is_native_parent ) {
+        return _expected.st_ino == _current.inode && _expected.st_mtimespec.tv_nsec == _current.mtime.tv_nsec;
+    }
+    return true;
+}
+
+// Local staging writer used when Parent() only supports Upload-paradigm writes (e.g. FTP/WebDAV)
+// that require SetUploadSize() before streaming bytes.
+class LocalStagingOutFile final : public VFSFile
+{
+public:
+    LocalStagingOutFile(std::string _path, const int _fd)
+        : VFSFile(_path, VFSHost::DummyHost()), m_Path(std::move(_path)), m_FD(_fd)
+    {
+    }
+    ~LocalStagingOutFile() override { std::ignore = Close(); }
+
+    bool IsOpened() const override { return m_FD >= 0; }
+    WriteParadigm GetWriteParadigm() const override { return WriteParadigm::Sequential; }
+    std::expected<uint64_t, Error> Size() const override { return m_Size; }
+    std::expected<uint64_t, Error> Pos() const override { return m_Size; }
+
+    std::expected<size_t, Error> Write(const void *_buf, const size_t _size) override
+    {
+        if( m_FD < 0 )
+            return std::unexpected(Error{Error::POSIX, EBADF});
+        while( true ) {
+            const ssize_t n = ::write(m_FD, _buf, _size);
+            if( n < 0 ) {
+                if( errno == EINTR )
+                    continue;
+                return std::unexpected(Error{Error::POSIX, errno});
+            }
+            m_Size += static_cast<uint64_t>(n);
+            return static_cast<size_t>(n);
+        }
+    }
+
+    std::expected<void, Error> Close() override
+    {
+        if( m_FD >= 0 ) {
+            const int rc = ::close(m_FD);
+            m_FD = -1;
+            if( rc < 0 )
+                return std::unexpected(Error{Error::POSIX, errno});
+        }
+        return {};
+    }
+
+    const std::string &LocalPath() const noexcept { return m_Path; }
+
+private:
+    std::string m_Path;
+    int m_FD = -1;
+    uint64_t m_Size = 0;
+};
+
+} // namespace
 
 struct ArchiveHost::Impl {
     // Path to a dir including trailing slash -> Dir structure
@@ -31,6 +157,15 @@ struct ArchiveHost::Impl {
         segmented_map<std::string, arc::Dir, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>;
 
     using SymlinksT = ankerl::unordered_dense::map<uint32_t, Symlink>;
+
+    struct DirObserver {
+        unsigned long ticket = 0;
+        std::string path;
+        std::function<void()> handler;
+    };
+
+    mutable std::shared_mutex m_IndexLock;
+    std::mutex m_CommitMutex;
 
     std::shared_ptr<VFSFile> m_ArFile;
     std::shared_ptr<arc::Mediator> m_Mediator;
@@ -41,6 +176,7 @@ struct ArchiveHost::Impl {
     uint32_t m_TotalDirs = 0;
     uint32_t m_TotalRegs = 0;
     uint32_t m_LastItemUID = 0;
+    uint32_t m_TotalArchiveHeaders = 0;
     uint64_t m_ArchivedFilesTotalSize = 0;
 
     bool m_NeedsPathResolving = false; // true if there are any symlinks present in archive
@@ -53,7 +189,15 @@ struct ArchiveHost::Impl {
     std::vector<std::unique_ptr<arc::State>> m_States;
     std::mutex m_StatesLock;
 
-    struct stat m_SrcFileStat;
+    struct stat m_SrcFileStat{};
+    arc::ArchiveFormatInfo m_FormatInfo;
+
+    std::unique_ptr<arc::ArchiveOverlay> m_Overlay;
+    size_t m_BatchDepth = 0;
+
+    std::mutex m_ObserversLock;
+    std::vector<DirObserver> m_Observers;
+    unsigned long m_NextObserverTicket = 1;
 };
 
 class VFSArchiveHostConfiguration
@@ -142,9 +286,27 @@ ArchiveHost::~ArchiveHost()
         archive_read_free(I->m_Arc);
 }
 
+void ArchiveHost::SetEditingEnabled(const bool _enabled) noexcept
+{
+    g_ArchiveEditingEnabled.store(_enabled, std::memory_order_relaxed);
+}
+
+bool ArchiveHost::IsEditingEnabled() noexcept
+{
+    return g_ArchiveEditingEnabled.load(std::memory_order_relaxed);
+}
+
+bool ArchiveHost::IsWritable() const
+{
+    if( !IsEditingEnabled() )
+        return false;
+    const std::shared_lock lock(I->m_IndexLock);
+    return I->m_FormatInfo.editable;
+}
+
 bool ArchiveHost::IsImmutableFS() const noexcept
 {
-    return true;
+    return !IsWritable();
 }
 
 VFSConfiguration ArchiveHost::Configuration() const
@@ -237,12 +399,68 @@ std::expected<void, Error> ArchiveHost::DoInit(const VFSCancelChecker &_cancel_c
         return std::unexpected(Error{Error::POSIX, ENEEDAUTH});
 
     const std::expected<void, Error> list_rc = ReadArchiveListing();
-    if( archive_read_has_encrypted_entries(I->m_Arc) > 0 && !Config().password )
+    const bool has_encrypted = archive_read_has_encrypted_entries(I->m_Arc) > 0;
+    if( has_encrypted && !Config().password )
         return std::unexpected(Error{Error::POSIX, ENEEDAUTH});
 
     if( !list_rc )
         return std::unexpected(list_rc.error());
 
+    const int fmt_code = archive_format(I->m_Arc);
+    const int flt_count = archive_filter_count(I->m_Arc);
+    const int flt_code = flt_count > 0 ? archive_filter_code(I->m_Arc, 0) : ARCHIVE_FILTER_NONE;
+    const std::string_view parent_dir = utility::PathManip::Parent(JunctionPath());
+    const bool parent_writable = Parent() && Parent()->IsWritableAtPath(parent_dir.empty() ? "/" : parent_dir);
+
+    I->m_FormatInfo.format_code = fmt_code;
+    I->m_FormatInfo.filter_code = flt_code;
+    I->m_FormatInfo.filter_count = flt_count;
+    I->m_FormatInfo.has_encrypted = has_encrypted;
+    I->m_FormatInfo.editable =
+        parent_writable && ArchiveFormatInfo::IsEditableFormat(
+                               fmt_code, flt_code, flt_count, has_encrypted, Config().password.has_value());
+
+    return {};
+}
+
+std::expected<void, Error> ArchiveHost::ReloadUnlocked(const VFSCancelChecker &_cancel_checker)
+{
+    const arc::ArchiveFormatInfo prev_format = I->m_FormatInfo;
+
+    {
+        const std::lock_guard<std::mutex> states_lock(I->m_StatesLock);
+        I->m_States.clear();
+    }
+
+    if( I->m_Arc != nullptr ) {
+        archive_read_free(I->m_Arc);
+        I->m_Arc = nullptr;
+    }
+    I->m_Mediator.reset();
+    I->m_ArFile.reset();
+    I->m_PathToDir.clear();
+    I->m_Symlinks.clear();
+    I->m_EntryByUID.clear();
+    I->m_TotalFiles = 0;
+    I->m_TotalDirs = 0;
+    I->m_TotalRegs = 0;
+    I->m_LastItemUID = 0;
+    I->m_TotalArchiveHeaders = 0;
+    I->m_ArchivedFilesTotalSize = 0;
+    I->m_NeedsPathResolving = false;
+
+    const auto rc = DoInit(_cancel_checker);
+    if( !rc )
+        return rc;
+
+    // An emptied archive (e.g. empty TAR) may report ARCHIVE_FORMAT_EMPTY on re-open; retain its
+    // original container format so the user can add entries back into it.
+    if( I->m_FormatInfo.format_code == 0 || I->m_FormatInfo.format_code == ARCHIVE_FORMAT_EMPTY ) {
+        I->m_FormatInfo = prev_format;
+    }
+    else if( prev_format.has_encrypted && I->m_FormatInfo.format_code == prev_format.format_code ) {
+        I->m_FormatInfo.has_encrypted = true;
+    }
     return {};
 }
 
@@ -423,7 +641,8 @@ std::expected<void, Error> ArchiveHost::ReadArchiveListing()
         I->m_TotalFiles++;
     }
 
-    I->m_LastItemUID = aruid - 1;
+    I->m_TotalArchiveHeaders = aruid;
+    I->m_LastItemUID = aruid > 0 ? aruid - 1 : 0;
 
     UpdateDirectorySize(I->m_PathToDir["/"], "/");
 
@@ -526,9 +745,81 @@ std::expected<VFSListingPtr, Error> ArchiveHost::FetchDirectoryListing(std::stri
                                                                        unsigned long _flags,
                                                                        const VFSCancelChecker & /*_cancel_checker*/)
 {
+    const std::shared_lock lock(I->m_IndexLock);
+
+    if( I->m_Overlay ) {
+        auto norm = arc::NormalizeArchivePath(_path);
+        if( !norm )
+            return std::unexpected(Error{Error::POSIX, ENOENT});
+        auto resolved = ResolveOverlaySymlinks(*I->m_Overlay, *norm, _flags);
+        if( !resolved || !I->m_Overlay->IsDir(*resolved) )
+            return std::unexpected(Error{Error::POSIX, ENOENT});
+
+        using nc::base::variable_container;
+        ListingInput listing_source;
+        listing_source.hosts[0] = shared_from_this();
+        listing_source.directories[0] = EnsureTrailingSlash(std::string(_path));
+        listing_source.atimes.reset(variable_container<>::type::dense);
+        listing_source.mtimes.reset(variable_container<>::type::dense);
+        listing_source.ctimes.reset(variable_container<>::type::dense);
+        listing_source.btimes.reset(variable_container<>::type::dense);
+        listing_source.unix_flags.reset(variable_container<>::type::dense);
+        listing_source.uids.reset(variable_container<>::type::dense);
+        listing_source.gids.reset(variable_container<>::type::dense);
+        listing_source.sizes.reset(variable_container<>::type::dense);
+        listing_source.symlinks.reset(variable_container<>::type::sparse);
+
+        if( !(_flags & VFSFlags::F_NoDotDot) ) {
+            listing_source.filenames.emplace_back("..");
+            listing_source.unix_types.emplace_back(DT_DIR);
+            listing_source.unix_modes.emplace_back(S_IRUSR | S_IXUSR | S_IFDIR);
+            const auto curtime = time(nullptr);
+            listing_source.atimes.insert(0, curtime);
+            listing_source.btimes.insert(0, curtime);
+            listing_source.ctimes.insert(0, curtime);
+            listing_source.mtimes.insert(0, curtime);
+            listing_source.sizes.insert(0, 0);
+            listing_source.uids.insert(0, 0);
+            listing_source.gids.insert(0, 0);
+            listing_source.unix_flags.insert(0, 0);
+        }
+
+        const std::string prefix = *resolved == "/" ? "/" : *resolved + "/";
+        for( auto it = I->m_Overlay->entries.lower_bound(prefix);
+             it != I->m_Overlay->entries.end() && it->first.starts_with(prefix);
+             ++it ) {
+            const std::string_view rest = std::string_view(it->first).substr(prefix.size());
+            if( rest.empty() || rest.contains('/') )
+                continue;
+
+            const auto &staged = it->second;
+            listing_source.filenames.emplace_back(rest);
+            listing_source.unix_types.emplace_back(IFTODT(staged.st.st_mode));
+            const int index = static_cast<int>(listing_source.filenames.size() - 1);
+            auto st = staged.st;
+            if( S_ISLNK(staged.st.st_mode) ) {
+                listing_source.symlinks.insert(index, staged.symlink_target);
+                if( auto sym_target = ResolveOverlaySymlinks(*I->m_Overlay, it->first, 0) ) {
+                    if( const auto *target_entry = I->m_Overlay->Find(*sym_target) )
+                        st = target_entry->st;
+                }
+            }
+            listing_source.unix_modes.emplace_back(st.st_mode);
+            listing_source.sizes.insert(index, st.st_size);
+            listing_source.atimes.insert(index, st.st_atime);
+            listing_source.ctimes.insert(index, st.st_ctime);
+            listing_source.mtimes.insert(index, st.st_mtime);
+            listing_source.btimes.insert(index, st.st_birthtime);
+            listing_source.uids.insert(index, st.st_uid);
+            listing_source.gids.insert(index, st.st_gid);
+            listing_source.unix_flags.insert(index, st.st_flags);
+        }
+        return VFSListing::Build(std::move(listing_source));
+    }
+
     StackAllocator alloc;
     std::pmr::string path(&alloc);
-    if( const std::expected<void, Error> rc = ResolvePathIfNeeded(_path, path, _flags); !rc )
+    if( const std::expected<void, Error> rc = ResolvePathIfNeededUnlocked(_path, path, _flags); !rc )
         return std::unexpected(rc.error());
 
     if( path.back() != '/' )
@@ -576,10 +867,10 @@ std::expected<VFSListingPtr, Error> ArchiveHost::FetchDirectoryListing(std::stri
         const int index = int(listing_source.filenames.size() - 1);
         auto stat = entry.st;
         if( S_ISLNK(entry.st.st_mode) )
-            if( auto symlink = ResolvedSymlink(entry.aruid) ) {
+            if( auto symlink = ResolvedSymlinkUnlocked(entry.aruid) ) {
                 listing_source.symlinks.insert(index, symlink->value);
                 if( symlink->state == SymlinkState::Resolved )
-                    if( auto target_entry = FindEntry(symlink->target_uid) )
+                    if( auto target_entry = FindEntryUnlocked(symlink->target_uid) )
                         stat = target_entry->st;
             }
 
@@ -624,13 +915,35 @@ ArchiveHost::Stat(std::string_view _path, unsigned long _flags, const VFSCancelC
         return st;
     }
 
+    const std::shared_lock lock(I->m_IndexLock);
+
+    if( I->m_Overlay ) {
+        auto norm = arc::NormalizeArchivePath(_path);
+        if( !norm )
+            return std::unexpected(Error{Error::POSIX, ENOENT});
+        auto resolved = ResolveOverlaySymlinks(*I->m_Overlay, *norm, _flags);
+        if( !resolved )
+            return std::unexpected(Error{Error::POSIX, ENOENT});
+        if( *resolved == "/" ) {
+            VFSStat st;
+            st.mode = S_IRUSR | S_IFDIR;
+            return st;
+        }
+        if( const auto *entry = I->m_Overlay->Find(*resolved) ) {
+            VFSStat st;
+            VFSStat::FromSysStat(entry->st, st);
+            return st;
+        }
+        return std::unexpected(Error{Error::POSIX, ENOENT});
+    }
+
     StackAllocator alloc;
     std::pmr::string resolve_buf(&alloc);
 
-    if( const std::expected<void, Error> rc = ResolvePathIfNeeded(_path, resolve_buf, _flags); !rc )
+    if( const std::expected<void, Error> rc = ResolvePathIfNeededUnlocked(_path, resolve_buf, _flags); !rc )
         return std::unexpected(rc.error());
 
-    if( auto it = FindEntry(resolve_buf) ) {
+    if( auto it = FindEntryUnlocked(resolve_buf) ) {
         VFSStat st;
         VFSStat::FromSysStat(it->st, st);
         return st;
@@ -641,8 +954,15 @@ ArchiveHost::Stat(std::string_view _path, unsigned long _flags, const VFSCancelC
 std::expected<void, Error>
 ArchiveHost::ResolvePathIfNeeded(std::string_view _path, std::pmr::string &_resolved_path, unsigned long _flags)
 {
+    const std::shared_lock lock(I->m_IndexLock);
+    return ResolvePathIfNeededUnlocked(_path, _resolved_path, _flags);
+}
+
+std::expected<void, Error>
+ArchiveHost::ResolvePathIfNeededUnlocked(std::string_view _path, std::pmr::string &_resolved_path, unsigned long _flags)
+{
     if( _path.empty() )
-        std::unexpected(Error{Error::POSIX, EINVAL});
+        return std::unexpected(Error{Error::POSIX, EINVAL});
 
     if( !I->m_NeedsPathResolving || (_flags & VFSFlags::F_NoFollow) ) {
         _resolved_path = _path;
@@ -660,10 +980,46 @@ ArchiveHost::IterateDirectoryListing(std::string_view _path,
     if( !_path.starts_with('/') )
         return std::unexpected(Error{Error::POSIX, ENOENT});
 
+    const std::shared_lock lock(I->m_IndexLock);
+
+    if( I->m_Overlay ) {
+        auto norm = arc::NormalizeArchivePath(_path);
+        if( !norm )
+            return std::unexpected(Error{Error::POSIX, ENOENT});
+        auto resolved = ResolveOverlaySymlinks(*I->m_Overlay, *norm, 0);
+        if( !resolved || !I->m_Overlay->IsDir(*resolved) )
+            return std::unexpected(Error{Error::POSIX, ENOENT});
+
+        const std::string prefix = *resolved == "/" ? "/" : *resolved + "/";
+        for( auto it = I->m_Overlay->entries.lower_bound(prefix);
+             it != I->m_Overlay->entries.end() && it->first.starts_with(prefix);
+             ++it ) {
+            const std::string_view rest = std::string_view(it->first).substr(prefix.size());
+            if( rest.empty() || rest.contains('/') )
+                continue;
+
+            VFSDirEnt dir;
+            dir.name = rest;
+            const mode_t m = it->second.st.st_mode;
+            if( S_ISDIR(m) )
+                dir.type = VFSDirEnt::Dir;
+            else if( S_ISREG(m) )
+                dir.type = VFSDirEnt::Reg;
+            else if( S_ISLNK(m) )
+                dir.type = VFSDirEnt::Link;
+            else
+                dir.type = VFSDirEnt::Unknown;
+
+            if( !_handler(dir) )
+                break;
+        }
+        return {};
+    }
+
     StackAllocator alloc;
     std::pmr::string buf(&alloc);
 
-    if( const std::expected<void, Error> rc = ResolvePathIfNeeded(_path, buf, 0); !rc )
+    if( const std::expected<void, Error> rc = ResolvePathIfNeededUnlocked(_path, buf, 0); !rc )
         return std::unexpected(rc.error());
 
     if( buf.back() != '/' )
@@ -695,13 +1051,25 @@ ArchiveHost::IterateDirectoryListing(std::string_view _path,
 
 uint32_t ArchiveHost::ItemUID(const char *_filename)
 {
-    auto it = FindEntry(_filename);
+    const std::shared_lock lock(I->m_IndexLock);
+    return ItemUIDUnlocked(_filename);
+}
+
+uint32_t ArchiveHost::ItemUIDUnlocked(const char *_filename)
+{
+    auto it = FindEntryUnlocked(_filename);
     if( it )
         return it->aruid;
     return 0;
 }
 
 const arc::DirEntry *ArchiveHost::FindEntry(std::string_view _path) noexcept
+{
+    const std::shared_lock lock(I->m_IndexLock);
+    return FindEntryUnlocked(_path);
+}
+
+const arc::DirEntry *ArchiveHost::FindEntryUnlocked(std::string_view _path) noexcept
 {
     if( _path.empty() || _path[0] != '/' )
         return nullptr; // sanitation
@@ -715,7 +1083,7 @@ const arc::DirEntry *ArchiveHost::FindEntry(std::string_view _path) noexcept
 
     // special treatment for dot-dot
     if( filename == ".." )
-        return FindEntry(parent_directory);
+        return FindEntryUnlocked(parent_directory);
 
     // 1st - try to find _path directly (assume it's directory)
     const auto i = I->m_PathToDir.find(parent_directory);
@@ -732,6 +1100,12 @@ const arc::DirEntry *ArchiveHost::FindEntry(std::string_view _path) noexcept
 }
 
 const arc::DirEntry *ArchiveHost::FindEntry(uint32_t _uid) noexcept
+{
+    const std::shared_lock lock(I->m_IndexLock);
+    return FindEntryUnlocked(_uid);
+}
+
+const arc::DirEntry *ArchiveHost::FindEntryUnlocked(uint32_t _uid) noexcept
 {
     if( !_uid || _uid >= I->m_EntryByUID.size() )
         return nullptr;
@@ -756,7 +1130,7 @@ std::expected<void, Error> ArchiveHost::ResolvePath(std::string_view _path, std:
     for( const auto i : p ) {
         result_path /= i;
 
-        const arc::DirEntry *const entry = FindEntry(result_path.native());
+        const arc::DirEntry *const entry = FindEntryUnlocked(result_path.native());
         if( !entry )
             return std::unexpected(Error{Error::POSIX, ENOENT});
 
@@ -779,8 +1153,7 @@ std::expected<void, Error> ArchiveHost::ResolvePath(std::string_view _path, std:
     return {};
 }
 
-std::expected<VFSStatFS, Error> ArchiveHost::StatFS(std::string_view /*_path*/,
-                                                    const VFSCancelChecker & /*_cancel_checker*/)
+std::expected<VFSStatFS, Error> ArchiveHost::StatFS(std::string_view /*_path*/, const VFSCancelChecker &_cancel_checker)
 {
     const std::string_view vol_name = utility::PathManip::Filename(JunctionPath());
     if( vol_name.empty() )
@@ -788,9 +1161,21 @@ std::expected<VFSStatFS, Error> ArchiveHost::StatFS(std::string_view /*_path*/,
 
     VFSStatFS stat;
     stat.volume_name = vol_name;
-    stat.total_bytes = I->m_ArchivedFilesTotalSize;
+    bool writable = false;
+    {
+        const std::shared_lock lock(I->m_IndexLock);
+        stat.total_bytes = I->m_ArchivedFilesTotalSize;
+        writable = IsEditingEnabled() && I->m_FormatInfo.editable;
+    }
     stat.free_bytes = 0;
     stat.avail_bytes = 0;
+    if( writable && Parent() ) {
+        const std::string_view parent_dir = utility::PathManip::Parent(JunctionPath());
+        if( const auto pstat = Parent()->StatFS(parent_dir.empty() ? "/" : parent_dir, _cancel_checker) ) {
+            stat.free_bytes = pstat->free_bytes;
+            stat.avail_bytes = pstat->avail_bytes;
+        }
+    }
     return stat;
 }
 
@@ -918,25 +1303,40 @@ std::expected<std::unique_ptr<arc::State>, Error> ArchiveHost::ArchiveStateForIt
     if( requested_item == 0 )
         return std::unexpected(Error{Error::POSIX, ENOENT});
 
-    auto state = ClosestState(requested_item);
+    return ArchiveStateForUID(requested_item);
+}
+
+std::expected<std::unique_ptr<arc::State>, Error> ArchiveHost::ArchiveStateForUID(const uint32_t _requested_item)
+{
+    if( _requested_item == 0 )
+        return std::unexpected(Error{Error::POSIX, ENOENT});
+
+    auto state = ClosestState(_requested_item);
 
     if( !state ) {
+        VFSFilePtr ar_file;
+        {
+            const std::shared_lock lock(I->m_IndexLock);
+            ar_file = I->m_ArFile;
+        }
+        if( !ar_file )
+            return std::unexpected(Error{Error::POSIX, EIO});
+
         VFSFilePtr file;
 
         // bad-bad design decision, need to refactor this later
-        if( const auto wrapping = std::dynamic_pointer_cast<VFSSeqToRandomROWrapperFile>(I->m_ArFile) )
+        if( const auto wrapping = std::dynamic_pointer_cast<VFSSeqToRandomROWrapperFile>(ar_file) )
             file = wrapping->Share();
         else
-            file = I->m_ArFile->Clone();
+            file = ar_file->Clone();
 
         if( !file )
             return std::unexpected(Error{Error::POSIX, ENOTSUP});
 
         if( !file->IsOpened() ) {
             if( const std::expected<void, Error> rc = file->Open(VFSFlags::OF_Read); !rc ) {
-                if( I->m_ArFile && I->m_ArFile->IsOpened() &&
-                    I->m_ArFile->GetReadParadigm() == VFSFile::ReadParadigm::Random ) {
-                    file = std::make_shared<SharedRandomReadFile>(I->m_ArFile);
+                if( ar_file->IsOpened() && ar_file->GetReadParadigm() == VFSFile::ReadParadigm::Random ) {
+                    file = std::make_shared<SharedRandomReadFile>(ar_file);
                 }
                 else {
                     return std::unexpected(rc.error());
@@ -952,7 +1352,7 @@ std::expected<std::unique_ptr<arc::State>, Error> ArchiveHost::ArchiveStateForIt
         }
         state = std::move(new_state);
     }
-    else if( state->UID() == requested_item && !state->Consumed() ) {
+    else if( state->UID() == _requested_item && !state->Consumed() ) {
         assert(state->Entry());
         return std::move(state);
     }
@@ -965,7 +1365,7 @@ std::expected<std::unique_ptr<arc::State>, Error> ArchiveHost::ArchiveStateForIt
     uint32_t entry_uid = state->UID();
     while( archive_read_next_header(state->Archive(), &entry) == ARCHIVE_OK ) {
         entry_uid++;
-        if( entry_uid == requested_item ) {
+        if( entry_uid == _requested_item ) {
             found = true;
             break;
         }
@@ -974,8 +1374,63 @@ std::expected<std::unique_ptr<arc::State>, Error> ArchiveHost::ArchiveStateForIt
     if( !found )
         return std::unexpected(Error{Error::POSIX, ENOENT});
 
-    state->SetEntry(entry, requested_item);
+    state->SetEntry(entry, _requested_item);
     return std::move(state);
+}
+
+std::expected<ArchiveHost::OpenReadTarget, Error> ArchiveHost::OpenItemForReading(const std::string_view _path,
+                                                                                  const unsigned long _open_flags)
+{
+    uint32_t target_uid = 0;
+    {
+        const std::shared_lock lock(I->m_IndexLock);
+
+        if( I->m_Overlay ) {
+            auto norm = arc::NormalizeArchivePath(_path);
+            if( !norm )
+                return std::unexpected(Error{Error::POSIX, ENOENT});
+            auto resolved = ResolveOverlaySymlinks(*I->m_Overlay, *norm, _open_flags);
+            if( !resolved )
+                return std::unexpected(Error{Error::POSIX, ENOENT});
+            if( *resolved == "/" )
+                return std::unexpected(Error{Error::POSIX, EISDIR});
+
+            const auto *entry = I->m_Overlay->Find(*resolved);
+            if( !entry )
+                return std::unexpected(Error{Error::POSIX, ENOENT});
+            if( S_ISDIR(entry->st.st_mode) && !(_open_flags & VFSFlags::OF_Directory) )
+                return std::unexpected(Error{Error::POSIX, EISDIR});
+
+            if( entry->source == arc::StagedEntry::Source::StagedFile ) {
+                return OpenReadTarget{
+                    StagedReadResult{.temp_path = entry->temp_path, .size = static_cast<uint64_t>(entry->st.st_size)}};
+            }
+            if( entry->source != arc::StagedEntry::Source::Original || entry->orig_aruid == 0 ||
+                entry->orig_aruid == arc::SyntheticArUID ) {
+                return std::unexpected(Error{Error::POSIX, EISDIR});
+            }
+            target_uid = entry->orig_aruid;
+        }
+        else {
+            StackAllocator alloc;
+            std::pmr::string file_path(&alloc);
+            if( const std::expected<void, Error> rc = ResolvePathIfNeededUnlocked(_path, file_path, _open_flags); !rc )
+                return std::unexpected(rc.error());
+
+            const auto *entry = FindEntryUnlocked(file_path);
+            if( !entry )
+                return std::unexpected(Error{Error::POSIX, ENOENT});
+            if( S_ISDIR(entry->st.st_mode) && !(_open_flags & VFSFlags::OF_Directory) )
+                return std::unexpected(Error{Error::POSIX, EISDIR});
+
+            target_uid = entry->aruid;
+        }
+    }
+
+    auto state_exp = ArchiveStateForUID(target_uid);
+    if( !state_exp )
+        return std::unexpected(state_exp.error());
+    return OpenReadTarget{std::move(*state_exp)};
 }
 
 struct ::archive *ArchiveHost::SpawnLibarchive()
@@ -1055,7 +1510,7 @@ void ArchiveHost::ResolveSymlink(uint32_t _uid)
                 }
             }
 
-            const uint32_t curr_uid = ItemUID(result_path.c_str());
+            const uint32_t curr_uid = ItemUIDUnlocked(result_path.c_str());
             if( curr_uid == _uid ) {
                 make_invalid_state.disengage();
                 symlink.state = SymlinkState::Loop;
@@ -1094,7 +1549,7 @@ void ArchiveHost::ResolveSymlink(uint32_t _uid)
         result_path = symlink_path;
     }
 
-    const uint32_t result_uid = ItemUID(result_path.c_str());
+    const uint32_t result_uid = ItemUIDUnlocked(result_path.c_str());
     if( result_uid == 0 )
         return;
 
@@ -1105,6 +1560,12 @@ void ArchiveHost::ResolveSymlink(uint32_t _uid)
 }
 
 const ArchiveHost::Symlink *ArchiveHost::ResolvedSymlink(uint32_t _uid)
+{
+    const std::shared_lock lock(I->m_IndexLock);
+    return ResolvedSymlinkUnlocked(_uid);
+}
+
+const ArchiveHost::Symlink *ArchiveHost::ResolvedSymlinkUnlocked(uint32_t _uid)
 {
     const auto iter = I->m_Symlinks.find(_uid);
     if( iter == std::end(I->m_Symlinks) )
@@ -1119,7 +1580,21 @@ const ArchiveHost::Symlink *ArchiveHost::ResolvedSymlink(uint32_t _uid)
 std::expected<std::string, Error> ArchiveHost::ReadSymlink(std::string_view _symlink_path,
                                                            const VFSCancelChecker & /*_cancel_checker*/)
 {
-    auto entry = FindEntry(_symlink_path);
+    const std::shared_lock lock(I->m_IndexLock);
+
+    if( I->m_Overlay ) {
+        auto norm = arc::NormalizeArchivePath(_symlink_path);
+        if( !norm )
+            return std::unexpected(Error{Error::POSIX, ENOENT});
+        const auto *entry = I->m_Overlay->Find(*norm);
+        if( !entry )
+            return std::unexpected(Error{Error::POSIX, ENOENT});
+        if( !S_ISLNK(entry->st.st_mode) )
+            return std::unexpected(Error{Error::POSIX, EINVAL});
+        return entry->symlink_target;
+    }
+
+    auto entry = FindEntryUnlocked(_symlink_path);
     if( !entry )
         return std::unexpected(Error{Error::POSIX, ENOENT});
 
@@ -1136,16 +1611,19 @@ std::expected<std::string, Error> ArchiveHost::ReadSymlink(std::string_view _sym
 
 uint32_t ArchiveHost::StatTotalFiles() const
 {
+    const std::shared_lock lock(I->m_IndexLock);
     return I->m_TotalFiles;
 }
 
 uint32_t ArchiveHost::StatTotalDirs() const
 {
+    const std::shared_lock lock(I->m_IndexLock);
     return I->m_TotalDirs;
 }
 
 uint32_t ArchiveHost::StatTotalRegs() const
 {
+    const std::shared_lock lock(I->m_IndexLock);
     return I->m_TotalRegs;
 }
 
@@ -1157,6 +1635,729 @@ std::shared_ptr<const ArchiveHost> ArchiveHost::SharedPtr() const
 std::shared_ptr<ArchiveHost> ArchiveHost::SharedPtr()
 {
     return std::static_pointer_cast<ArchiveHost>(Host::SharedPtr());
+}
+
+void ArchiveHost::EnsureOverlayUnlocked()
+{
+    if( I->m_Overlay )
+        return;
+
+    auto overlay = std::make_unique<arc::ArchiveOverlay>();
+    for( const auto &[dir_path, dir] : I->m_PathToDir ) {
+        for( const auto &entry : dir.entries ) {
+            std::string full_path = dir_path;
+            full_path += entry.name;
+            auto norm = arc::NormalizeArchivePath(full_path);
+            if( !norm || *norm == "/" )
+                continue;
+
+            arc::StagedEntry se;
+            se.source = arc::StagedEntry::Source::Original;
+            se.orig_aruid = entry.aruid;
+            se.st = entry.st;
+            if( S_ISLNK(entry.st.st_mode) ) {
+                if( const auto sym_it = I->m_Symlinks.find(entry.aruid); sym_it != I->m_Symlinks.end() )
+                    se.symlink_target = sym_it->second.value.native();
+            }
+            overlay->entries.emplace(std::move(*norm), std::move(se));
+        }
+    }
+    I->m_Overlay = std::move(overlay);
+}
+
+std::expected<ArchiveHost::WriteTarget, Error> ArchiveHost::PrepareWriteFile(const std::string_view _path,
+                                                                             const unsigned long _open_flags)
+{
+    auto norm = arc::NormalizeArchivePath(_path);
+    if( !norm || *norm == "/" )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    const std::unique_lock index_lock(I->m_IndexLock);
+
+    if( !IsEditingEnabled() || !I->m_FormatInfo.editable )
+        return std::unexpected(Error{Error::POSIX, ENOTSUP});
+
+    const std::string_view parent = arc::ArchiveParentDir(*norm);
+    bool parent_exists = false;
+    bool parent_is_dir = false;
+    bool entry_exists = false;
+    bool entry_is_dir = false;
+    uint16_t existing_mode = 0644;
+
+    if( I->m_Overlay ) {
+        parent_exists = I->m_Overlay->Exists(parent);
+        parent_is_dir = I->m_Overlay->IsDir(parent);
+        if( const auto *e = I->m_Overlay->Find(*norm) ) {
+            entry_exists = true;
+            entry_is_dir = S_ISDIR(e->st.st_mode);
+            existing_mode = static_cast<uint16_t>(e->st.st_mode & 07777);
+        }
+    }
+    else {
+        if( parent == "/" ) {
+            parent_exists = true;
+            parent_is_dir = true;
+        }
+        else if( const auto *pe = FindEntryUnlocked(parent) ) {
+            parent_exists = true;
+            parent_is_dir = S_ISDIR(pe->st.st_mode);
+        }
+        if( const auto *e = FindEntryUnlocked(*norm) ) {
+            entry_exists = true;
+            entry_is_dir = S_ISDIR(e->st.st_mode);
+            existing_mode = static_cast<uint16_t>(e->st.st_mode & 07777);
+        }
+    }
+
+    if( !parent_is_dir )
+        return std::unexpected(Error{Error::POSIX, parent_exists ? ENOTDIR : ENOENT});
+
+    if( entry_exists ) {
+        if( entry_is_dir )
+            return std::unexpected(Error{Error::POSIX, EISDIR});
+        if( (_open_flags & VFSFlags::OF_NoExist) != 0 )
+            return std::unexpected(Error{Error::POSIX, EEXIST});
+    }
+    else if( (_open_flags & VFSFlags::OF_Create) == 0 ) {
+        return std::unexpected(Error{Error::POSIX, ENOENT});
+    }
+
+    std::expected<std::string, Error> staging_exp;
+    if( I->m_Overlay )
+        staging_exp = I->m_Overlay->AllocateStagingFilePath();
+    else
+        staging_exp = CreateStandaloneTempFilePath();
+
+    if( !staging_exp )
+        return std::unexpected(staging_exp.error());
+
+    WriteTarget target;
+    target.staging_path = std::move(*staging_exp);
+    const uint16_t requested_mode = static_cast<uint16_t>(_open_flags & 0777);
+    if( requested_mode != 0 )
+        target.mode = requested_mode;
+    else if( entry_exists && existing_mode != 0 )
+        target.mode = existing_mode;
+    else
+        target.mode = 0644;
+    target.allow_overwrite = (_open_flags & VFSFlags::OF_NoExist) == 0;
+    target.copy_existing_for_append =
+        entry_exists && ((_open_flags & VFSFlags::OF_Append) != 0) && ((_open_flags & VFSFlags::OF_Truncate) == 0);
+    return target;
+}
+
+std::expected<void, Error> ArchiveHost::CommitStagedFile(const std::string_view _path,
+                                                         std::string _staging_path,
+                                                         const uint64_t _size,
+                                                         const uint16_t _mode,
+                                                         const bool _overwrite,
+                                                         const VFSCancelChecker &_cancel_checker)
+{
+    auto norm = arc::NormalizeArchivePath(_path);
+    if( !norm || *norm == "/" )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    bool need_commit = false;
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        if( !IsEditingEnabled() || !I->m_FormatInfo.editable )
+            return std::unexpected(Error{Error::POSIX, ENOTSUP});
+        EnsureOverlayUnlocked();
+        if( const auto rc = I->m_Overlay->PutStagedFile(*norm, std::move(_staging_path), _size, _mode, _overwrite);
+            !rc ) {
+            if( I->m_BatchDepth == 0 && !I->m_Overlay->dirty )
+                I->m_Overlay.reset();
+            return rc;
+        }
+        need_commit = (I->m_BatchDepth == 0);
+    }
+
+    if( need_commit ) {
+        const auto rc = CommitOverlayLocked(_cancel_checker);
+        if( !rc ) {
+            const std::unique_lock index_lock(I->m_IndexLock);
+            I->m_Overlay.reset();
+        }
+        return rc;
+    }
+    return {};
+}
+
+std::expected<void, Error>
+ArchiveHost::CreateDirectory(const std::string_view _path, const int _mode, const VFSCancelChecker &_cancel_checker)
+{
+    auto norm = arc::NormalizeArchivePath(_path);
+    if( !norm )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    bool need_commit = false;
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        if( !IsEditingEnabled() || !I->m_FormatInfo.editable )
+            return std::unexpected(Error{Error::POSIX, ENOTSUP});
+        EnsureOverlayUnlocked();
+        if( const auto rc = I->m_Overlay->CreateDirectory(*norm, _mode); !rc ) {
+            if( I->m_BatchDepth == 0 && !I->m_Overlay->dirty )
+                I->m_Overlay.reset();
+            return rc;
+        }
+        need_commit = (I->m_BatchDepth == 0);
+    }
+
+    if( need_commit ) {
+        const auto rc = CommitOverlayLocked(_cancel_checker);
+        if( !rc ) {
+            const std::unique_lock index_lock(I->m_IndexLock);
+            I->m_Overlay.reset();
+        }
+        return rc;
+    }
+    return {};
+}
+
+std::expected<void, Error> ArchiveHost::CreateSymlink(const std::string_view _symlink_path,
+                                                      const std::string_view _symlink_value,
+                                                      const VFSCancelChecker &_cancel_checker)
+{
+    auto norm = arc::NormalizeArchivePath(_symlink_path);
+    if( !norm )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    bool need_commit = false;
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        if( !IsEditingEnabled() || !I->m_FormatInfo.editable )
+            return std::unexpected(Error{Error::POSIX, ENOTSUP});
+        EnsureOverlayUnlocked();
+        if( const auto rc = I->m_Overlay->CreateSymlink(*norm, _symlink_value); !rc ) {
+            if( I->m_BatchDepth == 0 && !I->m_Overlay->dirty )
+                I->m_Overlay.reset();
+            return rc;
+        }
+        need_commit = (I->m_BatchDepth == 0);
+    }
+
+    if( need_commit ) {
+        const auto rc = CommitOverlayLocked(_cancel_checker);
+        if( !rc ) {
+            const std::unique_lock index_lock(I->m_IndexLock);
+            I->m_Overlay.reset();
+        }
+        return rc;
+    }
+    return {};
+}
+
+std::expected<void, Error> ArchiveHost::Unlink(const std::string_view _path, const VFSCancelChecker &_cancel_checker)
+{
+    auto norm = arc::NormalizeArchivePath(_path);
+    if( !norm )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    bool need_commit = false;
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        if( !IsEditingEnabled() || !I->m_FormatInfo.editable )
+            return std::unexpected(Error{Error::POSIX, ENOTSUP});
+        EnsureOverlayUnlocked();
+        if( const auto rc = I->m_Overlay->Unlink(*norm); !rc ) {
+            if( I->m_BatchDepth == 0 && !I->m_Overlay->dirty )
+                I->m_Overlay.reset();
+            return rc;
+        }
+        need_commit = (I->m_BatchDepth == 0);
+    }
+
+    if( need_commit ) {
+        const auto rc = CommitOverlayLocked(_cancel_checker);
+        if( !rc ) {
+            const std::unique_lock index_lock(I->m_IndexLock);
+            I->m_Overlay.reset();
+        }
+        return rc;
+    }
+    return {};
+}
+
+std::expected<void, Error> ArchiveHost::RemoveDirectory(const std::string_view _path,
+                                                        const VFSCancelChecker &_cancel_checker)
+{
+    auto norm = arc::NormalizeArchivePath(_path);
+    if( !norm )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    bool need_commit = false;
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        if( !IsEditingEnabled() || !I->m_FormatInfo.editable )
+            return std::unexpected(Error{Error::POSIX, ENOTSUP});
+        EnsureOverlayUnlocked();
+        if( const auto rc = I->m_Overlay->RemoveDirectory(*norm); !rc ) {
+            if( I->m_BatchDepth == 0 && !I->m_Overlay->dirty )
+                I->m_Overlay.reset();
+            return rc;
+        }
+        need_commit = (I->m_BatchDepth == 0);
+    }
+
+    if( need_commit ) {
+        const auto rc = CommitOverlayLocked(_cancel_checker);
+        if( !rc ) {
+            const std::unique_lock index_lock(I->m_IndexLock);
+            I->m_Overlay.reset();
+        }
+        return rc;
+    }
+    return {};
+}
+
+std::expected<void, Error> ArchiveHost::Rename(const std::string_view _old_path,
+                                               const std::string_view _new_path,
+                                               const VFSCancelChecker &_cancel_checker)
+{
+    auto old_norm = arc::NormalizeArchivePath(_old_path);
+    auto new_norm = arc::NormalizeArchivePath(_new_path);
+    if( !old_norm || !new_norm )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    bool need_commit = false;
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        if( !IsEditingEnabled() || !I->m_FormatInfo.editable )
+            return std::unexpected(Error{Error::POSIX, ENOTSUP});
+        EnsureOverlayUnlocked();
+        if( const auto rc = I->m_Overlay->Rename(*old_norm, *new_norm); !rc ) {
+            if( I->m_BatchDepth == 0 && !I->m_Overlay->dirty )
+                I->m_Overlay.reset();
+            return rc;
+        }
+        need_commit = (I->m_BatchDepth == 0);
+    }
+
+    if( need_commit ) {
+        const auto rc = CommitOverlayLocked(_cancel_checker);
+        if( !rc ) {
+            const std::unique_lock index_lock(I->m_IndexLock);
+            I->m_Overlay.reset();
+        }
+        return rc;
+    }
+    return {};
+}
+
+std::expected<void, Error> ArchiveHost::SetTimes(const std::string_view _path,
+                                                 const std::optional<time_t> _birth_time,
+                                                 const std::optional<time_t> _mod_time,
+                                                 const std::optional<time_t> _chg_time,
+                                                 const std::optional<time_t> _acc_time,
+                                                 const VFSCancelChecker &_cancel_checker)
+{
+    auto norm = arc::NormalizeArchivePath(_path);
+    if( !norm )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    bool need_commit = false;
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        if( !IsEditingEnabled() || !I->m_FormatInfo.editable )
+            return std::unexpected(Error{Error::POSIX, ENOTSUP});
+        EnsureOverlayUnlocked();
+        if( const auto rc = I->m_Overlay->SetTimes(*norm, _birth_time, _mod_time, _chg_time, _acc_time); !rc ) {
+            if( I->m_BatchDepth == 0 && !I->m_Overlay->dirty )
+                I->m_Overlay.reset();
+            return rc;
+        }
+        need_commit = (I->m_BatchDepth == 0);
+    }
+
+    if( need_commit ) {
+        const auto rc = CommitOverlayLocked(_cancel_checker);
+        if( !rc ) {
+            const std::unique_lock index_lock(I->m_IndexLock);
+            I->m_Overlay.reset();
+        }
+        return rc;
+    }
+    return {};
+}
+
+std::expected<void, Error>
+ArchiveHost::SetPermissions(const std::string_view _path, const uint16_t _mode, const VFSCancelChecker &_cancel_checker)
+{
+    auto norm = arc::NormalizeArchivePath(_path);
+    if( !norm )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    bool need_commit = false;
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        if( !IsEditingEnabled() || !I->m_FormatInfo.editable )
+            return std::unexpected(Error{Error::POSIX, ENOTSUP});
+        EnsureOverlayUnlocked();
+        if( const auto rc = I->m_Overlay->SetPermissions(*norm, _mode); !rc ) {
+            if( I->m_BatchDepth == 0 && !I->m_Overlay->dirty )
+                I->m_Overlay.reset();
+            return rc;
+        }
+        need_commit = (I->m_BatchDepth == 0);
+    }
+
+    if( need_commit ) {
+        const auto rc = CommitOverlayLocked(_cancel_checker);
+        if( !rc ) {
+            const std::unique_lock index_lock(I->m_IndexLock);
+            I->m_Overlay.reset();
+        }
+        return rc;
+    }
+    return {};
+}
+
+std::expected<void, Error> ArchiveHost::BeginWriteBatch()
+{
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    const std::unique_lock index_lock(I->m_IndexLock);
+    if( !IsEditingEnabled() || !I->m_FormatInfo.editable )
+        return std::unexpected(Error{Error::POSIX, ENOTSUP});
+    ++I->m_BatchDepth;
+    return {};
+}
+
+std::expected<void, Error> ArchiveHost::CommitWriteBatch(const VFSCancelChecker &_cancel_checker)
+{
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        if( I->m_BatchDepth == 0 )
+            return {};
+        --I->m_BatchDepth;
+        if( I->m_BatchDepth > 0 )
+            return {};
+        if( !I->m_Overlay || !I->m_Overlay->dirty ) {
+            I->m_Overlay.reset();
+            return {};
+        }
+    }
+
+    const auto rc = CommitOverlayLocked(_cancel_checker);
+    if( !rc ) {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        I->m_Overlay.reset();
+    }
+    return rc;
+}
+
+void ArchiveHost::AbortWriteBatch()
+{
+    const std::unique_lock commit_lock(I->m_CommitMutex);
+    const std::unique_lock index_lock(I->m_IndexLock);
+    if( I->m_BatchDepth > 0 )
+        --I->m_BatchDepth;
+    if( I->m_BatchDepth == 0 )
+        I->m_Overlay.reset();
+}
+
+std::expected<void, Error> ArchiveHost::CommitOverlayLocked(const VFSCancelChecker &_cancel_checker)
+{
+    arc::ArchiveFormatInfo format_info;
+    struct stat expected_stat{};
+    VFSFilePtr ar_file;
+    uint64_t staged_bytes = 0;
+    uint32_t total_archive_headers = 0;
+
+    {
+        const std::shared_lock index_lock(I->m_IndexLock);
+        if( !I->m_Overlay || !I->m_Overlay->dirty ) {
+            return {};
+        }
+        format_info = I->m_FormatInfo;
+        expected_stat = I->m_SrcFileStat;
+        ar_file = I->m_ArFile;
+        total_archive_headers = I->m_TotalArchiveHeaders;
+        for( const auto &[_, entry] : I->m_Overlay->entries ) {
+            if( entry.source == arc::StagedEntry::Source::StagedFile && entry.st.st_size > 0 )
+                staged_bytes += static_cast<uint64_t>(entry.st.st_size);
+        }
+    }
+
+    if( _cancel_checker && _cancel_checker() )
+        return std::unexpected(Error{Error::POSIX, ECANCELED});
+
+    const bool is_native_parent = Parent()->IsNativeFS();
+    const std::string junction(JunctionPath());
+    const std::string_view parent_dir_sv = utility::PathManip::Parent(junction);
+    const std::string parent_dir = parent_dir_sv.empty() ? "/" : std::string(parent_dir_sv);
+    const std::string_view base_name = utility::PathManip::Filename(junction);
+
+    // Optimistic concurrency check before doing rewrite work.
+    {
+        const auto cur_stat = Parent()->Stat(junction, VFSFlags::F_NoFollow, _cancel_checker);
+        if( !cur_stat )
+            return std::unexpected(cur_stat.error());
+        if( !SourceStatMatches(expected_stat, *cur_stat, is_native_parent) )
+            return std::unexpected(Error{Error::POSIX, ESTALE});
+    }
+
+    // Coarse free-space pre-check to fail fast on an obviously full volume.
+    if( const auto fs_stat = Parent()->StatFS(parent_dir, _cancel_checker); fs_stat && fs_stat->avail_bytes > 0 ) {
+        const uint64_t min_needed = staged_bytes + 65536;
+        if( fs_stat->avail_bytes < min_needed )
+            return std::unexpected(Error{Error::POSIX, ENOSPC});
+    }
+
+    // Helper that rewrites the archive into _out_file: tries the zero-recompression ZIP fast path
+    // first for unencrypted ZIPs on a random-access backing file, falling back seamlessly to
+    // libarchive for encrypted ZIPs, non-ZIP formats, or unusual ZIP layouts.
+    const auto write_new_archive = [&](VFSFile &_out_file) -> std::expected<void, Error> {
+        const bool can_try_zip_fast = (format_info.format_code & ARCHIVE_FORMAT_BASE_MASK) == ARCHIVE_FORMAT_ZIP &&
+                                      format_info.filter_code == ARCHIVE_FILTER_NONE && !format_info.has_encrypted &&
+                                      ar_file && ar_file->IsOpened() &&
+                                      ar_file->GetReadParadigm() == VFSFile::ReadParadigm::Random;
+
+        if( can_try_zip_fast ) {
+            if( auto fast_rc = arc::TryRewriteZipFast(
+                    *ar_file, total_archive_headers, *I->m_Overlay, _out_file, _cancel_checker) ) {
+                return *fast_rc;
+            }
+        }
+
+        // Open a dedicated libarchive reader over the already-opened original archive inode/buffer.
+        std::unique_ptr<arc::State> src_state;
+        if( ar_file && ar_file->IsOpened() ) {
+            VFSFilePtr reader_file;
+            if( ar_file->GetReadParadigm() == VFSFile::ReadParadigm::Random )
+                reader_file = std::make_shared<SharedRandomReadFile>(ar_file);
+            else if( const auto wrapping = std::dynamic_pointer_cast<VFSSeqToRandomROWrapperFile>(ar_file) )
+                reader_file = wrapping->Share();
+            else
+                reader_file = ar_file->Clone();
+
+            if( reader_file && !reader_file->IsOpened() ) {
+                if( const auto rc = reader_file->Open(VFSFlags::OF_Read, _cancel_checker); !rc )
+                    return std::unexpected(rc.error());
+            }
+            if( reader_file ) {
+                src_state = std::make_unique<arc::State>(reader_file, SpawnLibarchive());
+                if( src_state->Open() < 0 ) {
+                    const int err = src_state->Errno();
+                    return std::unexpected(Error{Error::POSIX, err != 0 ? err : EIO});
+                }
+            }
+        }
+
+        return arc::RewriteArchiveWithLibarchive(src_state ? src_state->Archive() : nullptr,
+                                                 format_info,
+                                                 Config().password,
+                                                 *I->m_Overlay,
+                                                 _out_file,
+                                                 _cancel_checker);
+    };
+
+    // Wrap parent writes in a WriteBatchGuard so nested editable archives (e.g. outer.zip/inner.zip)
+    // coalesce temp-file creation, chmod, and atomic rename into a single parent archive rebuild.
+    VFSHost::WriteBatchGuard parent_batch(Parent());
+
+    // Allocate a sibling temporary archive file on the parent host.
+    std::string tmp_path;
+    VFSFilePtr tmp_file;
+    const auto open_flags =
+        VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_NoExist | VFSFlags::OF_IRUsr | VFSFlags::OF_IWUsr;
+    for( int attempt = 0; attempt < 64; ++attempt ) {
+        const uint64_t seq = ++g_TempArchiveCounter;
+        tmp_path = fmt::format(
+            "{}.{}.nc-tmp-{}-{}", EnsureTrailingSlash(parent_dir), base_name, static_cast<long>(getpid()), seq);
+        auto exp_file = Parent()->CreateFile(tmp_path, _cancel_checker);
+        if( !exp_file )
+            return std::unexpected(exp_file.error());
+        if( (*exp_file)->GetWriteParadigm() == VFSFile::WriteParadigm::Upload ) {
+            // Upload-paradigm remote hosts (FTP/WebDAV) require SetUploadSize() before writing;
+            // keep tmp_file unopened here and upload after staging locally.
+            tmp_file = std::move(*exp_file);
+            break;
+        }
+        if( const auto rc = (*exp_file)->Open(open_flags, _cancel_checker); rc ) {
+            tmp_file = std::move(*exp_file);
+            break;
+        }
+        else if( rc.error() != Error{Error::POSIX, EEXIST} ) {
+            return std::unexpected(rc.error());
+        }
+    }
+    if( !tmp_file )
+        return std::unexpected(Error{Error::POSIX, EEXIST});
+
+    bool swapped = false;
+    bool remote_tmp_created = tmp_file->IsOpened();
+    auto cleanup_tmp = at_scope_end([&] {
+        if( tmp_file && tmp_file->IsOpened() )
+            std::ignore = tmp_file->Close();
+        if( !swapped && remote_tmp_created && !tmp_path.empty() )
+            std::ignore = Parent()->Unlink(tmp_path);
+    });
+
+    if( tmp_file->GetWriteParadigm() == VFSFile::WriteParadigm::Upload ) {
+        // Stage to a local temp file first so we know the exact byte size for SetUploadSize().
+        auto local_path_exp = CreateStandaloneTempFilePath();
+        if( !local_path_exp )
+            return std::unexpected(local_path_exp.error());
+        const std::string local_path = std::move(*local_path_exp);
+        auto cleanup_local = at_scope_end([&] {
+            std::error_code ec;
+            std::filesystem::remove(local_path, ec);
+        });
+
+        const int lfd = ::open(local_path.c_str(), O_WRONLY | O_TRUNC, 0600);
+        if( lfd < 0 )
+            return std::unexpected(Error{Error::POSIX, errno});
+        LocalStagingOutFile local_out(local_path, lfd);
+
+        if( const auto rc = write_new_archive(local_out); !rc )
+            return rc;
+        if( const auto rc = local_out.Close(); !rc )
+            return rc;
+
+        const uint64_t upload_size = local_out.Size().value_or(0);
+        if( const auto rc = tmp_file->Open(open_flags, _cancel_checker); !rc )
+            return rc;
+        remote_tmp_created = true;
+        if( const auto rc = tmp_file->SetUploadSize(upload_size); !rc )
+            return rc;
+
+        const int rfd = ::open(local_path.c_str(), O_RDONLY);
+        if( rfd < 0 )
+            return std::unexpected(Error{Error::POSIX, errno});
+        auto close_rfd = at_scope_end([&] { ::close(rfd); });
+
+        std::vector<char> buf(65536);
+        while( true ) {
+            if( _cancel_checker && _cancel_checker() )
+                return std::unexpected(Error{Error::POSIX, ECANCELED});
+            const ssize_t r = ::read(rfd, buf.data(), buf.size());
+            if( r < 0 ) {
+                if( errno == EINTR )
+                    continue;
+                return std::unexpected(Error{Error::POSIX, errno});
+            }
+            if( r == 0 )
+                break;
+            size_t off = 0;
+            while( off < static_cast<size_t>(r) ) {
+                const auto w = tmp_file->Write(buf.data() + off, static_cast<size_t>(r) - off);
+                if( !w )
+                    return std::unexpected(w.error());
+                if( *w == 0 )
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                off += *w;
+            }
+        }
+        if( const auto rc = tmp_file->Close(); !rc )
+            return rc;
+        tmp_file.reset();
+    }
+    else {
+        if( const auto rc = write_new_archive(*tmp_file); !rc )
+            return rc;
+        if( const auto rc = tmp_file->Close(); !rc )
+            return rc;
+        tmp_file.reset();
+    }
+
+    if( _cancel_checker && _cancel_checker() )
+        return std::unexpected(Error{Error::POSIX, ECANCELED});
+
+    // Preserve original archive file permissions before swapping into place.
+    std::ignore = Parent()->SetPermissions(tmp_path, static_cast<uint16_t>(expected_stat.st_mode & 07777));
+
+    // Final optimistic concurrency check immediately prior to atomic rename.
+    {
+        const auto cur_stat = Parent()->Stat(junction, VFSFlags::F_NoFollow, _cancel_checker);
+        if( !cur_stat )
+            return std::unexpected(cur_stat.error());
+        if( !SourceStatMatches(expected_stat, *cur_stat, is_native_parent) )
+            return std::unexpected(Error{Error::POSIX, ESTALE});
+    }
+
+    // Replace original archive; if a non-native remote server rejects overwrite-on-rename
+    // (e.g. SFTP v3), fall back to a rollback-safe 3-step swap via a backup name.
+    if( const auto rc = Parent()->Rename(tmp_path, junction, _cancel_checker); !rc ) {
+        if( is_native_parent )
+            return rc;
+        const std::string backup_path = fmt::format("{}.{}.nc-bak-{}-{}",
+                                                    EnsureTrailingSlash(parent_dir),
+                                                    base_name,
+                                                    static_cast<long>(getpid()),
+                                                    ++g_TempArchiveCounter);
+        if( const auto bak_rc = Parent()->Rename(junction, backup_path, _cancel_checker); !bak_rc )
+            return rc;
+        if( const auto swap_rc = Parent()->Rename(tmp_path, junction, _cancel_checker); !swap_rc ) {
+            std::ignore = Parent()->Rename(backup_path, junction);
+            return swap_rc;
+        }
+        std::ignore = Parent()->Unlink(backup_path);
+    }
+    swapped = true;
+
+    if( const auto commit_parent_rc = parent_batch.Commit(_cancel_checker); !commit_parent_rc )
+        return commit_parent_rc;
+
+    // Atomically reload the in-memory index from the newly committed archive.
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        I->m_Overlay.reset();
+        if( const auto rc = ReloadUnlocked(_cancel_checker); !rc )
+            return rc;
+    }
+
+    NotifyAllDirectoryObservers();
+    return {};
+}
+
+bool ArchiveHost::IsDirectoryChangeObservationAvailable([[maybe_unused]] std::string_view _path)
+{
+    return IsWritable();
+}
+
+HostDirObservationTicket ArchiveHost::ObserveDirectoryChanges(std::string_view _path, std::function<void()> _handler)
+{
+    if( _path.empty() || _path[0] != '/' || !_handler )
+        return {};
+
+    const std::lock_guard<std::mutex> lock(I->m_ObserversLock);
+    const unsigned long ticket = I->m_NextObserverTicket++;
+    std::string dir_path(_path);
+    if( dir_path.back() != '/' )
+        dir_path.push_back('/');
+    I->m_Observers.push_back(
+        Impl::DirObserver{.ticket = ticket, .path = std::move(dir_path), .handler = std::move(_handler)});
+    return {ticket, shared_from_this()};
+}
+
+void ArchiveHost::StopDirChangeObserving(unsigned long _ticket)
+{
+    const std::lock_guard<std::mutex> lock(I->m_ObserversLock);
+    std::erase_if(I->m_Observers, [=](const Impl::DirObserver &_o) { return _o.ticket == _ticket; });
+}
+
+void ArchiveHost::NotifyAllDirectoryObservers()
+{
+    std::vector<std::function<void()>> handlers;
+    {
+        const std::lock_guard<std::mutex> lock(I->m_ObserversLock);
+        handlers.reserve(I->m_Observers.size());
+        for( const auto &o : I->m_Observers )
+            handlers.push_back(o.handler);
+    }
+    for( const auto &h : handlers )
+        h();
 }
 
 } // namespace nc::vfs

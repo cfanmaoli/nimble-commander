@@ -2,9 +2,12 @@
 #include "Tests.h"
 #include "TestEnv.h"
 #include <VFS/VFS.h>
+#include <VFS/ArcLA.h>
 #include <VFS/ArcLARaw.h>
 #include <VFS/Native.h>
 #include <Base/WriteAtomically.h>
+#include <atomic>
+#include <cerrno>
 #include <sys/stat.h>
 #include <thread>
 
@@ -189,6 +192,99 @@ TEST_CASE(PREFIX "gracefully discards non-compressed input")
             CHECK(ex.error() == Error{Error::POSIX, EFTYPE});
         }
     }
+}
+
+TEST_CASE(PREFIX "edits and persists raw compressed files across supported filters")
+{
+    const Case writable_cases[] = {
+        {.bytes = __hello_txt_gz, .size = __hello_txt_gz_len, .name = "hello.txt.gz"},
+        {.bytes = __hello_txt_bz2, .size = __hello_txt_bz2_len, .name = "hello.txt.bz2"},
+        {.bytes = __hello_txt_zst, .size = __hello_txt_zst_len, .name = "hello.txt.zst"},
+        {.bytes = __hello_txt_xz, .size = __hello_txt_xz_len, .name = "hello.txt.xz"},
+        {.bytes = __hello_txt_lz4, .size = __hello_txt_lz4_len, .name = "hello.txt.lz4"},
+        {.bytes = __hello_txt_lzma, .size = __hello_txt_lzma_len, .name = "hello.txt.lzma"},
+    };
+
+    const TestDir dir;
+    for( const auto &tc : writable_cases ) {
+        INFO(tc.name);
+        const auto path = std::filesystem::path(dir.directory) / tc.name;
+        REQUIRE(nc::base::WriteAtomically(path, {reinterpret_cast<const std::byte *>(tc.bytes), tc.size}));
+
+        auto host = std::make_shared<ArchiveRawHost>(path.c_str(), TestEnv().vfs_native);
+        REQUIRE(host->IsWritable());
+        CHECK_FALSE(host->IsImmutableFS());
+
+        std::atomic_int obs_calls{0};
+        auto ticket = host->ObserveDirectoryChanges("/", [&] { ++obs_calls; });
+
+        // Overwrite content
+        {
+            const auto file = host->CreateFile("/hello.txt").value();
+            REQUIRE(file->Open(Flags::OF_Write | Flags::OF_Truncate));
+            const std::string_view updated = "updated content";
+            REQUIRE(file->Write(updated.data(), updated.size()).value() == updated.size());
+            REQUIRE(file->Close());
+        }
+        CHECK(obs_calls.load() == 1);
+
+        // Append content
+        {
+            const auto file = host->CreateFile("/hello.txt").value();
+            REQUIRE(file->Open(Flags::OF_Write | Flags::OF_Append));
+            const std::string_view suffix = " + more";
+            REQUIRE(file->Write(suffix.data(), suffix.size()).value() == suffix.size());
+            REQUIRE(file->Close());
+        }
+        CHECK(obs_calls.load() == 2);
+
+        // Fresh reload verifies persistence on disk
+        auto reloaded = std::make_shared<ArchiveRawHost>(path.c_str(), TestEnv().vfs_native);
+        const auto file = reloaded->CreateFile("/hello.txt").value();
+        REQUIRE(file->Open(Flags::OF_Read));
+        const auto data = file->ReadFile().value();
+        CHECK(std::string_view(reinterpret_cast<const char *>(data.data()), data.size()) == "updated content + more");
+    }
+
+    // Unsupported-write raw filters stay read-only
+    const Case readonly_cases[] = {
+        {.bytes = __hello_txt_Z, .size = __hello_txt_Z_len, .name = "hello.txt.Z"},
+        {.bytes = __hello_txt_lz, .size = __hello_txt_lz_len, .name = "hello.txt.lz"},
+        {.bytes = __hello_txt_lzo, .size = __hello_txt_lzo_len, .name = "hello.txt.lzo"},
+    };
+    for( const auto &tc : readonly_cases ) {
+        INFO(tc.name);
+        const auto path = std::filesystem::path(dir.directory) / tc.name;
+        REQUIRE(nc::base::WriteAtomically(path, {reinterpret_cast<const std::byte *>(tc.bytes), tc.size}));
+        auto host = std::make_shared<ArchiveRawHost>(path.c_str(), TestEnv().vfs_native);
+        CHECK_FALSE(host->IsWritable());
+        CHECK(host->IsImmutableFS());
+        const auto file = host->CreateFile("/hello.txt").value();
+        CHECK(file->Open(Flags::OF_Write | Flags::OF_Truncate).error() == Error{Error::POSIX, ENOTSUP});
+    }
+}
+
+TEST_CASE(PREFIX "ArchiveRawHost detects external modification conflict (ESTALE)")
+{
+    const TestDir dir;
+    const auto path = std::filesystem::path(dir.directory) / "conflict.txt.gz";
+    REQUIRE(nc::base::WriteAtomically(path, {reinterpret_cast<const std::byte *>(__hello_txt_gz), __hello_txt_gz_len}));
+
+    auto host = std::make_shared<ArchiveRawHost>(path.c_str(), TestEnv().vfs_native);
+    REQUIRE(host->IsWritable());
+
+    // Externally replace the file with a new inode
+    const auto ext_path = std::filesystem::path(dir.directory) / "conflict_ext.txt.gz";
+    REQUIRE(
+        nc::base::WriteAtomically(ext_path, {reinterpret_cast<const std::byte *>(__hello_txt_gz), __hello_txt_gz_len}));
+    REQUIRE(::rename(ext_path.c_str(), path.c_str()) == 0);
+
+    const auto file = host->CreateFile("/hello.txt").value();
+    REQUIRE(file->Open(Flags::OF_Write | Flags::OF_Truncate));
+    REQUIRE(file->Write("stale", 5).has_value());
+    const auto close_rc = file->Close();
+    REQUIRE_FALSE(close_rc.has_value());
+    CHECK(close_rc.error() == Error{Error::POSIX, ESTALE});
 }
 
 } // namespace VFSArchiveRawTest

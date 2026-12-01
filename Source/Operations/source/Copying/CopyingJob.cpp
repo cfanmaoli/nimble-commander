@@ -133,6 +133,8 @@ void CopyingJob::ProcessItems()
 
     Statistics().CommitEstimated(Statistics::SourceType::Bytes, m_SourceItems.TotalRegBytes());
 
+    VFSHost::WriteBatchGuard dst_batch(m_DestinationHost);
+
     for( int index = 0, index_end = m_SourceItems.ItemsAmount(); index != index_end; ++index ) {
         const auto step_result = ProcessItemNo(index);
 
@@ -154,6 +156,15 @@ void CopyingJob::ProcessItems()
     ApplyTimestampsFixups();
     if( BlockIfPaused(); IsStopped() )
         return;
+
+    // Commit batched destination mutations (e.g. archive rebuild) BEFORE checksum verification and
+    // source cleanup so a failed move never deletes source files.
+    if( const auto commit_rc = dst_batch.Commit([this] { return IsStopped(); }); !commit_rc ) {
+        if( !IsStopped() )
+            std::ignore = m_OnDestinationFileWriteError(commit_rc.error(), m_DestinationPath, *m_DestinationHost);
+        Stop();
+        return;
+    }
 
     bool all_matched = true;
     if( !m_Checksums.empty() ) {
@@ -540,6 +551,8 @@ CopyingJob::StepResult CopyingJob::BuildDestinationDirectory() const
     // found directories are in a reverse order, so reverse this list
     std::ranges::reverse(paths_to_build);
 
+    VFSHost::WriteBatchGuard batch(m_DestinationHost);
+
     // build absent directories. no skipping here - all or nothing.
     for( const auto &path : paths_to_build ) {
         while( true ) {
@@ -553,6 +566,12 @@ CopyingJob::StepResult CopyingJob::BuildDestinationDirectory() const
                     continue;
             };
         }
+    }
+
+    if( const auto rc = batch.Commit([this] { return IsStopped(); }); !rc ) {
+        if( !IsStopped() )
+            std::ignore = m_OnCantCreateDestinationRootDir(rc.error(), m_DestinationPath, *m_DestinationHost);
+        return StepResult::Stop;
     }
 
     return StepResult::Ok;
@@ -2572,6 +2591,16 @@ CopyingJob::StepResult CopyingJob::RenameVFSFile(VFSHost &_common_host,
 
 void CopyingJob::ClearSourceItems()
 {
+    std::vector<VFSHostPtr> unique_hosts;
+    std::vector<VFSHost::WriteBatchGuard> batches;
+    for( const unsigned int index : m_SourceItemsToDelete ) {
+        auto host_ptr = m_SourceItems.ItemHost(index).shared_from_this();
+        if( std::ranges::find(unique_hosts, host_ptr) == unique_hosts.end() ) {
+            unique_hosts.push_back(host_ptr);
+            batches.emplace_back(std::move(host_ptr));
+        }
+    }
+
     for( const unsigned int index : std::ranges::reverse_view(m_SourceItemsToDelete) ) {
         const auto mode = m_SourceItems.ItemMode(index);
         auto &host = m_SourceItems.ItemHost(index);
@@ -2581,6 +2610,15 @@ void CopyingJob::ClearSourceItems()
 
         if( BlockIfPaused(); IsStopped() )
             return;
+    }
+
+    for( size_t i = 0; i < batches.size(); ++i ) {
+        if( const auto rc = batches[i].Commit([this] { return IsStopped(); }); !rc ) {
+            if( !IsStopped() )
+                std::ignore = m_OnCantDeleteSourceItem(rc.error(), "/", *unique_hosts[i]);
+            Stop();
+            return;
+        }
     }
 }
 

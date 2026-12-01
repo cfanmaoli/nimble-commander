@@ -10,11 +10,21 @@
 #include <VFS/NetWebDAV.h>
 #include <VFS/RarHelper.h>
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
+#include <NimbleCommander/Bootstrap/Config.h>
 
 namespace nc::bootstrap {
 
 void RegisterAvailableVFS()
 {
+    static constexpr std::string_view kAllowArchiveEditing = "filePanel.general.allowArchiveEditing";
+    const auto apply_archive_editing = [] {
+        const bool enabled = !GlobalConfig().Has(kAllowArchiveEditing) || GlobalConfig().GetBool(kAllowArchiveEditing);
+        vfs::ArchiveHost::SetEditingEnabled(enabled);
+    };
+    apply_archive_editing();
+    [[clang::no_destroy]] static const auto archive_editing_ticket =
+        GlobalConfig().Observe(kAllowArchiveEditing, apply_archive_editing);
+
     auto native_meta = VFSNativeHost::Meta();
     native_meta.SpawnWithConfig = [](const VFSHostPtr &, const VFSConfiguration &, VFSCancelChecker) {
         return NCAppDelegate.me.nativeHostPtr;

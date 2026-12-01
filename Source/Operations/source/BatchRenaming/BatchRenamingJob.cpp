@@ -19,11 +19,24 @@ void BatchRenamingJob::Perform()
 {
     Statistics().CommitEstimated(Statistics::SourceType::Items, m_Source.size());
 
+    VFSHost::WriteBatchGuard batch(m_VFS);
+
     for( int i = 0, e = static_cast<int>(m_Source.size()); i != e; ++i ) {
         if( BlockIfPaused(); IsStopped() )
             return;
 
         Rename(m_Source[i], m_Destination[i]);
+    }
+
+    if( BlockIfPaused(); IsStopped() )
+        return;
+
+    if( const auto rc = batch.Commit([this] { return IsStopped(); }); !rc ) {
+        if( !IsStopped() ) {
+            const std::string report_path = m_Destination.empty() ? std::string{"/"} : m_Destination.front();
+            std::ignore = m_OnRenameError(rc.error(), report_path, *m_VFS);
+        }
+        Stop();
     }
 }
 

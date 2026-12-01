@@ -17,6 +17,8 @@ void DirectoryCreationJob::Perform()
 {
     Statistics().CommitEstimated(Statistics::SourceType::Items, m_DirectoriesChain.size());
 
+    VFSHost::WriteBatchGuard batch(m_VFS);
+
     std::filesystem::path p = m_RootFolder;
     for( auto &s : m_DirectoriesChain ) {
         if( BlockIfPaused(); IsStopped() )
@@ -27,6 +29,12 @@ void DirectoryCreationJob::Perform()
             return;
 
         Statistics().CommitProcessed(Statistics::SourceType::Items, 1);
+    }
+
+    if( const auto rc = batch.Commit([this] { return IsStopped(); }); !rc ) {
+        if( !IsStopped() )
+            std::ignore = m_OnError(rc.error(), p.native(), *m_VFS);
+        Stop();
     }
 }
 

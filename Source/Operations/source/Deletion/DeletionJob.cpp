@@ -132,6 +132,16 @@ void DeletionJob::ScanDirectory(const std::string &_path,
 
 void DeletionJob::DoDelete()
 {
+    std::vector<VFSHostPtr> unique_hosts;
+    std::vector<VFSHost::WriteBatchGuard> batches;
+    for( const auto &item : m_SourceItems ) {
+        const auto &host = item.Host();
+        if( host && std::ranges::find(unique_hosts, host) == unique_hosts.end() ) {
+            unique_hosts.push_back(host);
+            batches.emplace_back(host);
+        }
+    }
+
     while( !m_Script.empty() ) {
         if( BlockIfPaused(); IsStopped() )
             return;
@@ -152,6 +162,18 @@ void DeletionJob::DoDelete()
         }
         else {
             DoTrash(path, *vfs, entry);
+        }
+    }
+
+    if( BlockIfPaused(); IsStopped() )
+        return;
+
+    for( size_t i = 0; i < batches.size(); ++i ) {
+        if( const auto rc = batches[i].Commit([this] { return IsStopped(); }); !rc ) {
+            if( !IsStopped() )
+                std::ignore = m_OnUnlinkError(rc.error(), "/", *unique_hosts[i]);
+            Stop();
+            return;
         }
     }
 }

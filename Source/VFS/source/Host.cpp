@@ -351,6 +351,69 @@ std::expected<void, Error> Host::SetPermissions([[maybe_unused]] std::string_vie
     return std::unexpected(nc::Error{nc::Error::POSIX, ENOTSUP});
 }
 
+std::expected<void, Error> Host::BeginWriteBatch()
+{
+    return {};
+}
+
+std::expected<void, Error> Host::CommitWriteBatch([[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+{
+    return {};
+}
+
+void Host::AbortWriteBatch()
+{
+}
+
+Host::WriteBatchGuard::WriteBatchGuard(VFSHostPtr _host) : m_Host(std::move(_host))
+{
+    if( m_Host ) {
+        m_BeginResult = m_Host->BeginWriteBatch();
+        m_Active = m_BeginResult.has_value();
+    }
+}
+
+Host::WriteBatchGuard::WriteBatchGuard(WriteBatchGuard &&_other) noexcept
+    : m_Host(std::move(_other.m_Host)), m_BeginResult(std::move(_other.m_BeginResult)), m_Active(_other.m_Active)
+{
+    _other.m_Active = false;
+}
+
+Host::WriteBatchGuard::~WriteBatchGuard()
+{
+    Abort();
+}
+
+Host::WriteBatchGuard &Host::WriteBatchGuard::operator=(WriteBatchGuard &&_other) noexcept
+{
+    if( this != &_other ) {
+        Abort();
+        m_Host = std::move(_other.m_Host);
+        m_BeginResult = std::move(_other.m_BeginResult);
+        m_Active = _other.m_Active;
+        _other.m_Active = false;
+    }
+    return *this;
+}
+
+std::expected<void, Error> Host::WriteBatchGuard::Commit(const VFSCancelChecker &_cancel_checker)
+{
+    if( !m_BeginResult )
+        return m_BeginResult;
+    if( !m_Active || !m_Host )
+        return {};
+    m_Active = false;
+    return m_Host->CommitWriteBatch(_cancel_checker);
+}
+
+void Host::WriteBatchGuard::Abort() noexcept
+{
+    if( m_Active && m_Host ) {
+        m_Active = false;
+        m_Host->AbortWriteBatch();
+    }
+}
+
 const std::shared_ptr<Host> &Host::DummyHost()
 {
     [[clang::no_destroy]] static const auto host = std::make_shared<Host>("", nullptr, Host::UniqueTag);

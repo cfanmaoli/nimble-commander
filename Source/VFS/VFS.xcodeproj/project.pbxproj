@@ -81,6 +81,7 @@
 		CF1FDD061F5D4AEC00AF1EBD /* PathRoutines.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PathRoutines.mm; path = source/NetWebDAV/PathRoutines.mm; sourceTree = "<group>"; };
 		CF2343EE22CD321300F516CB /* KeyValidator_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = KeyValidator_UT.cpp; path = tests/NetSFTP/KeyValidator_UT.cpp; sourceTree = SOURCE_ROOT; };
 		CFA120000000000000000030 /* NetFTP_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = NetFTP_UT.cpp; path = tests/NetFTP_UT.cpp; sourceTree = SOURCE_ROOT; };
+		CFA120000000000000000031 /* ArchiveWrite_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = ArchiveWrite_UT.cpp; path = tests/ArchiveWrite_UT.cpp; sourceTree = SOURCE_ROOT; };
 		CF24E1F922901C6800C166FA /* SearchForFiles.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = SearchForFiles.cpp; path = source/SearchForFiles.cpp; sourceTree = "<group>"; };
 		CF24E1FB22901C7800C166FA /* SearchForFiles.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SearchForFiles.h; path = include/VFS/SearchForFiles.h; sourceTree = "<group>"; };
 		CF24E1FD2290200400C166FA /* SearchForFiles_IT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = SearchForFiles_IT.cpp; path = tests/SearchForFiles_IT.cpp; sourceTree = SOURCE_ROOT; };
@@ -162,6 +163,10 @@
 		CF69D0541DA2336500992B84 /* Host.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Host.cpp; path = source/ArcLA/Host.cpp; sourceTree = "<group>"; };
 		CF69D0551DA2336500992B84 /* Internal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Internal.h; path = source/ArcLA/Internal.h; sourceTree = "<group>"; };
 		CF69D0561DA2336500992B84 /* Internal.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Internal.cpp; path = source/ArcLA/Internal.cpp; sourceTree = "<group>"; };
+		CF69D0571DA2336500992B84 /* ArchiveMutation.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ArchiveMutation.h; path = source/ArcLA/ArchiveMutation.h; sourceTree = "<group>"; };
+		CF69D0581DA2336500992B84 /* ArchiveMutation.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = ArchiveMutation.cpp; path = source/ArcLA/ArchiveMutation.cpp; sourceTree = "<group>"; };
+		CF69D0591DA2336500992B84 /* ZipFastRewriter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ZipFastRewriter.h; path = source/ArcLA/ZipFastRewriter.h; sourceTree = "<group>"; };
+		CF69D05A1DA2336500992B84 /* ZipFastRewriter.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = ZipFastRewriter.cpp; path = source/ArcLA/ZipFastRewriter.cpp; sourceTree = "<group>"; };
 		CF69D05D1DA233EC00992B84 /* AppleDoubleEA.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = AppleDoubleEA.h; path = include/VFS/AppleDoubleEA.h; sourceTree = "<group>"; };
 		CF69D05F1DA233F700992B84 /* AppleDoubleEA.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = AppleDoubleEA.cpp; path = source/AppleDoubleEA.cpp; sourceTree = "<group>"; };
 		CF69D06F1DA2353000992B84 /* File.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = File.cpp; path = source/PS/File.cpp; sourceTree = "<group>"; };
@@ -341,6 +346,7 @@
 			children = (
 				CF2343EE22CD321300F516CB /* KeyValidator_UT.cpp */,
 				CFA120000000000000000030 /* NetFTP_UT.cpp */,
+				CFA120000000000000000031 /* ArchiveWrite_UT.cpp */,
 			);
 			name = NetSFTP;
 			sourceTree = "<group>";
@@ -517,6 +523,8 @@
 		CF69D0501DA2335700992B84 /* ArcLA */ = {
 			isa = PBXGroup;
 			children = (
+				CF69D0581DA2336500992B84 /* ArchiveMutation.cpp */,
+				CF69D0571DA2336500992B84 /* ArchiveMutation.h */,
 				CF5099931F95C881000AFDE7 /* EncodingDetection.h */,
 				CF5099941F95C881000AFDE7 /* EncodingDetection.mm */,
 				CF69D0511DA2336500992B84 /* File.cpp */,
@@ -525,6 +533,8 @@
 				CF69D0531DA2336500992B84 /* Host.h */,
 				CF69D0561DA2336500992B84 /* Internal.cpp */,
 				CF69D0551DA2336500992B84 /* Internal.h */,
+				CF69D05A1DA2336500992B84 /* ZipFastRewriter.cpp */,
+				CF69D0591DA2336500992B84 /* ZipFastRewriter.h */,
 			);
 			name = ArcLA;
 			sourceTree = "<group>";

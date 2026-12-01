@@ -1,7 +1,9 @@
-// Copyright (C) 2013-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
 #include "Host.h"
+#include <cstdint>
+#include <string>
 
 namespace nc::vfs {
 struct AppleDoubleEA;
@@ -19,7 +21,10 @@ public:
     bool IsOpened() const override;
     std::expected<void, Error> Close() override;
     std::expected<size_t, Error> Read(void *_buf, size_t _size) override;
+    std::expected<size_t, Error> Write(const void *_buf, size_t _size) override;
+    std::expected<uint64_t, Error> Seek(off_t _off, int _basis) override;
     ReadParadigm GetReadParadigm() const override;
+    WriteParadigm GetWriteParadigm() const override;
     std::expected<uint64_t, Error> Pos() const override;
     std::expected<uint64_t, Error> Size() const override;
     bool Eof() const override;
@@ -28,10 +33,24 @@ public:
     std::expected<size_t, Error> XAttrGet(std::string_view _xattr_name, void *_buffer, size_t _buf_size) const override;
 
 private:
+    enum class Mode : uint8_t {
+        None,
+        ArchiveRead,
+        StagedRead,
+        StagedWrite,
+    };
+
+    void DiscardStagedWrite() noexcept;
+
+    Mode m_Mode = Mode::None;
     std::unique_ptr<State> m_State;
     std::vector<AppleDoubleEA> m_EA;
-    ssize_t m_Position;
-    ssize_t m_Size;
+    int m_StagingFD = -1;
+    std::string m_StagingPath;
+    uint16_t m_WriteMode = 0644;
+    bool m_AllowOverwrite = true;
+    ssize_t m_Position = 0;
+    ssize_t m_Size = 0;
 };
 
 } // namespace nc::vfs::arc
