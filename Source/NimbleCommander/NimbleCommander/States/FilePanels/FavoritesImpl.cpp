@@ -64,7 +64,7 @@ FavoriteLocationsStorageImpl::ComposeFavoriteLocation(VFSHost &_host,
 
     Favorite f;
     f.location = location;
-    f.footprint = _host.FullHashForPath(_directory);
+    f.footprint = m_Persistency.MakeFootprintStringHash(location->hosts_stack);
     if( _title.empty() ) {
         if( _directory == "/" ) {
             if( const std::expected<VFSStatFS, Error> statfs = _host.StatFS(_directory);
@@ -89,7 +89,8 @@ void FavoriteLocationsStorageImpl::ReportLocationVisit(VFSHost &_host, const std
 {
     dispatch_assert_main_queue();
     const auto timestamp = time(nullptr);
-    const auto footprint = _host.FullHashForPath(_directory);
+    const auto normalized = EnsureTrailingSlash(_directory);
+    const auto footprint = _host.FullHashForPath(normalized);
 
     const auto existing = m_Visits.find(footprint);
     if( existing != end(m_Visits) ) {

@@ -4,6 +4,8 @@
 #include <Panel/NetworkConnectionsManager.h>
 #include <VFS/VFS.h>
 #include <Config/Config.h>
+#include <Base/SerialQueue.h>
+#include <atomic>
 #include <mutex>
 
 namespace nc::utility {
@@ -56,8 +58,11 @@ private:
     nc::config::Config &m_Config;
     nc::utility::NativeFSManager &m_NativeFSManager;
     std::vector<nc::config::Token> m_ConfigObservations;
-    bool m_IsWritingConfig{false};
+    std::atomic_bool m_IsWritingConfig{false};
 
     mutable std::mutex m_PendingMountRequestsLock;
     std::vector<std::pair<void *, MountShareCallback>> m_PendingMountRequests;
+
+    // Declared last so its destructor drains pending Save() calls before any other member is destroyed.
+    nc::base::SerialQueue m_SaveQueue;
 };

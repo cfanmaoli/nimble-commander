@@ -1,0 +1,161 @@
+// Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
+#include "Tests.h"
+#include "../source/NetFTP/Internals.h"
+#include <arpa/inet.h>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <netinet/in.h>
+#include <string>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
+
+#define PREFIX "nc::vfs::ftp::Internals "
+
+namespace NetFTPTests {
+
+using namespace nc::vfs::ftp;
+using namespace std::chrono_literals;
+
+namespace {
+
+// A TCP listener on loopback that accepts a client socket and never sends any bytes, simulating
+// a blackholed FTP server after a VPN or network switch.
+class SilentTCPServer
+{
+public:
+    SilentTCPServer()
+    {
+        m_ListenFD = ::socket(AF_INET, SOCK_STREAM, 0);
+        REQUIRE(m_ListenFD >= 0);
+
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        REQUIRE(::bind(m_ListenFD, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) == 0);
+        REQUIRE(::listen(m_ListenFD, 4) == 0);
+
+        socklen_t len = sizeof(addr);
+        REQUIRE(::getsockname(m_ListenFD, reinterpret_cast<sockaddr *>(&addr), &len) == 0);
+        m_Port = ntohs(addr.sin_port);
+
+        m_AcceptThread = std::thread([this] {
+            const int client = ::accept(m_ListenFD, nullptr, nullptr);
+            if( client >= 0 )
+                m_ClientFD.store(client, std::memory_order_release);
+        });
+    }
+
+    ~SilentTCPServer()
+    {
+        if( m_ListenFD >= 0 ) {
+            ::shutdown(m_ListenFD, SHUT_RDWR);
+            ::close(m_ListenFD);
+        }
+        if( m_AcceptThread.joinable() )
+            m_AcceptThread.join();
+        if( const int client = m_ClientFD.exchange(-1, std::memory_order_acq_rel); client >= 0 )
+            ::close(client);
+    }
+
+    SilentTCPServer(const SilentTCPServer &) = delete;
+    SilentTCPServer &operator=(const SilentTCPServer &) = delete;
+
+    [[nodiscard]] uint16_t Port() const noexcept { return m_Port; }
+
+private:
+    int m_ListenFD = -1;
+    std::atomic_int m_ClientFD{-1};
+    uint16_t m_Port = 0;
+    std::thread m_AcceptThread;
+};
+
+} // namespace
+
+TEST_CASE(PREFIX "PerformMulti honors cancellation promptly on a blackholed FTP socket")
+{
+    // Regression for #715: PerformMulti previously blocked in curl_multi_wait(10000ms) without
+    // checking cancellation, hanging indefinitely on stalled sockets after VPN/network switches.
+    const SilentTCPServer server;
+
+    CURLInstance inst;
+    inst.curl = curl_easy_init();
+    inst.curlm = curl_multi_init();
+    REQUIRE(inst.curl != nullptr);
+    REQUIRE(inst.curlm != nullptr);
+
+    const std::string url = "ftp://127.0.0.1:" + std::to_string(server.Port()) + "/";
+    inst.EasySetOpt(CURLOPT_URL, url.c_str());
+    inst.EasySetOpt(CURLOPT_NOSIGNAL, 1L);
+    REQUIRE(inst.Attach() == CURLM_OK);
+
+    const auto started = std::chrono::steady_clock::now();
+    const CURLcode rc = inst.PerformMulti([started] { return std::chrono::steady_clock::now() - started >= 150ms; });
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+
+    CHECK(rc == CURLE_ABORTED_BY_CALLBACK);
+    CHECK(elapsed < 3s);
+    // Destructor must safely detach the still-attached handle before cleaning up curl/curlm.
+}
+
+TEST_CASE(PREFIX "ParseListing parses standard UNIX FTP listings and ignores empty/malformed lines")
+{
+    const char *raw = "drwxr-xr-x 2 ftp ftp 4096 Jan 15 10:30 docs\r\n"
+                      "-rw-r--r-- 1 ftp ftp 12345 Feb 20 2024 report.pdf\r\n"
+                      "lrwxrwxrwx 1 ftp ftp 10 Mar 01 12:00 latest -> report.pdf\r\n"
+                      "\r\n"
+                      "total 16\r\n";
+
+    const auto dir = ParseListing(raw);
+    REQUIRE(dir != nullptr);
+    REQUIRE(dir->entries.size() == 3);
+
+    CHECK(dir->entries[0].name == "docs");
+    CHECK(S_ISDIR(dir->entries[0].mode));
+
+    CHECK(dir->entries[1].name == "report.pdf");
+    CHECK(S_ISREG(dir->entries[1].mode));
+    CHECK(dir->entries[1].size == 12345);
+
+    CHECK(dir->entries[2].name == "latest");
+    CHECK(S_ISLNK(dir->entries[2].mode));
+}
+
+TEST_CASE(PREFIX "ReadBuffer and WriteBuffer handle partial reads, discards, and exhaustion")
+{
+    ReadBuffer rb;
+    CHECK(rb.Size() == 0);
+    const char data[] = "abcdef";
+    CHECK(ReadBuffer::Write(data, 1, 6, &rb) == 6);
+    CHECK(rb.Size() == 6);
+    rb.Discard(2);
+    CHECK(rb.Size() == 4);
+    CHECK(std::memcmp(rb.Data(), "cdef", 4) == 0);
+    rb.Clear();
+    CHECK(rb.Size() == 0);
+
+    WriteBuffer wb;
+    CHECK(wb.Exhausted());
+    wb.Write("0123456789", 10);
+    CHECK(wb.Size() == 10);
+    CHECK_FALSE(wb.Exhausted());
+
+    char out[4] = {};
+    CHECK(WriteBuffer::Read(out, 1, 4, &wb) == 4);
+    CHECK(std::memcmp(out, "0123", 4) == 0);
+    CHECK(wb.Consumed() == 4);
+    wb.DiscardConsumed();
+    CHECK(wb.Consumed() == 0);
+    CHECK(wb.Size() == 6);
+
+    char rest[10] = {};
+    CHECK(WriteBuffer::Read(rest, 1, 10, &wb) == 6);
+    CHECK(std::memcmp(rest, "456789", 6) == 0);
+    CHECK(wb.Exhausted());
+}
+
+} // namespace NetFTPTests
+
+#undef PREFIX

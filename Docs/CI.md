@@ -87,6 +87,11 @@ export PATH="$(brew --prefix)/opt/llvm@23/bin:$PATH"
 Then:
 
 ```sh
+# fast pre-commit check on changed Source/ files (clang-format + clang-tidy)
+Scripts/precommit.sh
+Scripts/precommit.sh --fix           # format changed files in place, then run clang-tidy
+Scripts/precommit.sh --format-only   # formatting only
+
 cd Scripts
 ./run_clang_format.sh --check
 

@@ -9,6 +9,11 @@
 /* Begin PBXBuildFile section */
 		CFA110000000000000000001 /* UpstreamSettingsImport.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA110000000000000000004 /* UpstreamSettingsImport.mm */; };
 		CFA110000000000000000002 /* UpstreamSettingsImport_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA110000000000000000005 /* UpstreamSettingsImport_UT.mm */; };
+		CFA120000000000000000020 /* ClosedPanelsHistoryImpl_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000010 /* ClosedPanelsHistoryImpl_UT.mm */; };
+		CFA120000000000000000021 /* PanelHistory_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000011 /* PanelHistory_UT.mm */; };
+		CFA120000000000000000022 /* ConfigBackedNetworkConnectionsManager_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */; };
+		CFA120000000000000000023 /* PanelDataPersistency_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000013 /* PanelDataPersistency_UT.mm */; };
+		CFA120000000000000000024 /* FavoritesImpl_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000014 /* FavoritesImpl_UT.mm */; };
 		C0DE20261117000100000001 /* LanguagePackFormat_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261117000100000002 /* LanguagePackFormat_UT.mm */; };
 		A1B2C3D40000000000000051 /* UtilityResources.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* UtilityResources.bundle */; };
 		A1B2C3D40000000000000052 /* UtilityResources.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* UtilityResources.bundle */; };
@@ -894,6 +899,11 @@
 		CFA110000000000000000003 /* UpstreamSettingsImport.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = UpstreamSettingsImport.h; path = NimbleCommander/Core/UpstreamSettingsImport.h; sourceTree = SOURCE_ROOT; };
 		CFA110000000000000000004 /* UpstreamSettingsImport.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = UpstreamSettingsImport.mm; path = NimbleCommander/Core/UpstreamSettingsImport.mm; sourceTree = SOURCE_ROOT; };
 		CFA110000000000000000005 /* UpstreamSettingsImport_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = UpstreamSettingsImport_UT.mm; path = NimbleCommander/Tests/UpstreamSettingsImport_UT.mm; sourceTree = SOURCE_ROOT; };
+		CFA120000000000000000010 /* ClosedPanelsHistoryImpl_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ClosedPanelsHistoryImpl_UT.mm; path = NimbleCommander/Tests/ClosedPanelsHistoryImpl_UT.mm; sourceTree = SOURCE_ROOT; };
+		CFA120000000000000000011 /* PanelHistory_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelHistory_UT.mm; path = NimbleCommander/Tests/PanelHistory_UT.mm; sourceTree = SOURCE_ROOT; };
+		CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ConfigBackedNetworkConnectionsManager_UT.mm; path = NimbleCommander/Tests/ConfigBackedNetworkConnectionsManager_UT.mm; sourceTree = SOURCE_ROOT; };
+		CFA120000000000000000013 /* PanelDataPersistency_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelDataPersistency_UT.mm; path = NimbleCommander/Tests/PanelDataPersistency_UT.mm; sourceTree = SOURCE_ROOT; };
+		CFA120000000000000000014 /* FavoritesImpl_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FavoritesImpl_UT.mm; path = NimbleCommander/Tests/FavoritesImpl_UT.mm; sourceTree = SOURCE_ROOT; };
 		C0DE20261117000100000003 /* LanguagePackFormat.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LanguagePackFormat.h; path = NimbleCommander/Core/LanguagePackFormat.h; sourceTree = SOURCE_ROOT; };
 		C0DE20261117000100000002 /* LanguagePackFormat_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = LanguagePackFormat_UT.mm; path = NimbleCommander/Tests/LanguagePackFormat_UT.mm; sourceTree = SOURCE_ROOT; };
 		A1B2C3D40000000000000001 /* LanguagePack.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LanguagePack.h; path = NimbleCommander/Core/LanguagePack.h; sourceTree = SOURCE_ROOT; };
@@ -1782,6 +1792,11 @@
 				AB12CD34EF5600000000002C /* ParallelContentSearch_UT.mm */,
 				CFD2D26028A03DC0003C18F9 /* ThemesManager_UT.mm */,
 				CFA110000000000000000005 /* UpstreamSettingsImport_UT.mm */,
+				CFA120000000000000000010 /* ClosedPanelsHistoryImpl_UT.mm */,
+				CFA120000000000000000011 /* PanelHistory_UT.mm */,
+				CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */,
+				CFA120000000000000000013 /* PanelDataPersistency_UT.mm */,
+				CFA120000000000000000014 /* FavoritesImpl_UT.mm */,
 			);
 			name = Tests;
 			sourceTree = "<group>";
@@ -3307,6 +3322,11 @@
 				CF764D432587837200D7ED17 /* PanelBriefViewDynamicWidthLayoutEngine_UT.mm in Sources */,
 				CF764CE72587661300D7ED17 /* DragSender_UT.mm in Sources */,
 				CFA110000000000000000002 /* UpstreamSettingsImport_UT.mm in Sources */,
+				CFA120000000000000000020 /* ClosedPanelsHistoryImpl_UT.mm in Sources */,
+				CFA120000000000000000021 /* PanelHistory_UT.mm in Sources */,
+				CFA120000000000000000022 /* ConfigBackedNetworkConnectionsManager_UT.mm in Sources */,
+				CFA120000000000000000023 /* PanelDataPersistency_UT.mm in Sources */,
+				CFA120000000000000000024 /* FavoritesImpl_UT.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

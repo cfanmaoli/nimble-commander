@@ -178,12 +178,17 @@ std::shared_ptr<Directory> ParseListing(const char *_str)
     std::string link;
 
     while( (line_end = strchr(line_start, '\n')) != nullptr ) {
-        //      handle win-style newlines somehow:
-        //        if (end > start && *(end-1) == '\r') end--;
-        assert(line_end - line_start < current_line_sz);
+        const char *trimmed_end = line_end;
+        if( trimmed_end > line_start && *(trimmed_end - 1) == '\r' )
+            --trimmed_end;
+        const size_t line_len = static_cast<size_t>(trimmed_end - line_start);
+        if( line_len >= current_line_sz ) {
+            line_start = line_end + 1;
+            continue;
+        }
 
-        memcpy(current_line, line_start, line_end - line_start);
-        current_line[line_end - line_start] = 0;
+        memcpy(current_line, line_start, line_len);
+        current_line[line_len] = 0;
 
         struct stat st;
         memset(&st, 0, sizeof(st));

@@ -1,7 +1,8 @@
-// Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
 #include <atomic>
-#include <thread>
+#include <condition_variable>
+#include <mutex>
 #include "../include/Operations/Operation.h"
 #include "../include/Operations/Job.h"
 
@@ -12,18 +13,37 @@ using namespace nc::ops;
 
 namespace {
 
-struct MyJob : public Job {
+struct GatedJob : public Job {
     void Perform() override
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds{500});
+        std::unique_lock lock{m_Lock};
+        m_CV.wait(lock, [this] { return m_Release; });
         SetCompleted();
     }
+
+    void Release()
+    {
+        {
+            const std::lock_guard lock{m_Lock};
+            m_Release = true;
+        }
+        m_CV.notify_all();
+    }
+
+private:
+    std::mutex m_Lock;
+    std::condition_variable m_CV;
+    bool m_Release = false;
 };
 
-struct MyOperation : public Operation {
-    ~MyOperation() override { Wait(); }
+struct GatedOperation : public Operation {
+    ~GatedOperation() override
+    {
+        job.Release();
+        Wait();
+    }
     Job *GetJob() noexcept override { return &job; }
-    MyJob job;
+    GatedJob job;
 };
 
 } // namespace
@@ -32,7 +52,7 @@ struct MyOperation : public Operation {
 
 TEST_CASE(PREFIX "External wait")
 {
-    MyOperation myop;
+    GatedOperation myop;
 
     std::mutex cv_lock;
     std::condition_variable cv;
@@ -41,6 +61,7 @@ TEST_CASE(PREFIX "External wait")
 
     myop.Start();
     REQUIRE(myop.State() == OperationState::Running);
+    myop.job.Release();
 
     std::unique_lock<std::mutex> lock{cv_lock};
     cv.wait(lock, [&] { return myop.State() >= OperationState::Stopped; });
@@ -50,30 +71,34 @@ TEST_CASE(PREFIX "External wait")
 
 TEST_CASE(PREFIX "builtin wait")
 {
-    MyOperation myop;
+    GatedOperation myop;
     myop.Start();
+    myop.job.Release();
     myop.Wait();
     REQUIRE(myop.State() == OperationState::Completed);
 }
 
 TEST_CASE(PREFIX "builtin partial wait")
 {
-    MyOperation myop;
+    GatedOperation myop;
     myop.Start();
-    REQUIRE(myop.Wait(std::chrono::milliseconds{200}) == false);
+    REQUIRE(myop.Wait(std::chrono::milliseconds{50}) == false);
     REQUIRE(myop.State() == OperationState::Running);
+    myop.job.Release();
+    REQUIRE(myop.Wait(std::chrono::seconds{5}) == true);
+    REQUIRE(myop.State() == OperationState::Completed);
 }
 
 TEST_CASE(PREFIX "accidental operation wait")
 {
-    MyOperation myop;
+    GatedOperation myop;
     myop.Start();
     REQUIRE(myop.State() == OperationState::Running);
 }
 
 TEST_CASE(PREFIX "non-started operation behaviour")
 {
-    const MyOperation myop;
+    const GatedOperation myop;
     REQUIRE(myop.State() == OperationState::Cold);
 }
 
@@ -88,19 +113,25 @@ TEST_CASE(PREFIX "rapid stack destruction after Wait does not race Job teardown"
         FastJob job;
     };
 
-    std::atomic<int> after_calls{0};
+    std::mutex lock;
+    std::condition_variable cv;
+    int after_calls = 0;
     constexpr int kIterations = 200;
     for( int i = 0; i < kIterations; ++i ) {
         FastOperation op;
-        op.SetAfterJobFinishedCallback([&after_calls] { after_calls.fetch_add(1, std::memory_order_relaxed); });
+        op.SetAfterJobFinishedCallback([&] {
+            {
+                const std::lock_guard guard{lock};
+                ++after_calls;
+            }
+            cv.notify_one();
+        });
         op.Start();
         op.Wait();
         REQUIRE(op.State() == OperationState::Completed);
     }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-    while( after_calls.load(std::memory_order_relaxed) < kIterations && std::chrono::steady_clock::now() < deadline )
-        std::this_thread::sleep_for(std::chrono::milliseconds{1});
-    CHECK(after_calls.load(std::memory_order_relaxed) == kIterations);
+    std::unique_lock guard{lock};
+    CHECK(cv.wait_for(guard, std::chrono::seconds{5}, [&] { return after_calls == kIterations; }));
 }
 
 #undef PREFIX

@@ -239,7 +239,7 @@ static std::string KeychainAccountFromConnection(const NetworkConnectionsManager
 ConfigBackedNetworkConnectionsManager::ConfigBackedNetworkConnectionsManager(
     nc::config::Config &_config,
     nc::utility::NativeFSManager &_native_fs_man)
-    : m_Config(_config), m_NativeFSManager(_native_fs_man)
+    : m_Config(_config), m_NativeFSManager(_native_fs_man), m_SaveQueue("ConfigBackedNetworkConnectionsManager.Save")
 {
     // Load current configuration
     Load();
@@ -254,7 +254,11 @@ ConfigBackedNetworkConnectionsManager::ConfigBackedNetworkConnectionsManager(
         std::initializer_list<const char *>{g_ConnectionsKey, g_MRUKey});
 }
 
-ConfigBackedNetworkConnectionsManager::~ConfigBackedNetworkConnectionsManager() = default;
+ConfigBackedNetworkConnectionsManager::~ConfigBackedNetworkConnectionsManager()
+{
+    m_SaveQueue.Wait();
+    m_ConfigObservations.clear();
+}
 
 void ConfigBackedNetworkConnectionsManager::InsertConnection(const NetworkConnectionsManager::Connection &_conn)
 {
@@ -266,7 +270,7 @@ void ConfigBackedNetworkConnectionsManager::InsertConnection(const NetworkConnec
         else
             m_Connections.emplace_back(_conn);
     }
-    dispatch_to_background([this] { Save(); });
+    m_SaveQueue.Run([this] { Save(); });
 }
 
 void ConfigBackedNetworkConnectionsManager::RemoveConnection(const Connection &_connection)
@@ -281,7 +285,7 @@ void ConfigBackedNetworkConnectionsManager::RemoveConnection(const Connection &_
         if( i != end(m_MRU) )
             m_MRU.erase(i);
     }
-    dispatch_to_background([this] { Save(); });
+    m_SaveQueue.Run([this] { Save(); });
 }
 
 std::optional<NetworkConnectionsManager::Connection>
@@ -348,7 +352,7 @@ void ConfigBackedNetworkConnectionsManager::ReportUsage(const Connection &_conne
         else
             m_MRU.insert(begin(m_MRU), _connection.Uuid());
     }
-    dispatch_to_background([this] { Save(); });
+    m_SaveQueue.Run([this] { Save(); });
 }
 
 std::vector<NetworkConnectionsManager::Connection> ConfigBackedNetworkConnectionsManager::FTPConnectionsByMRU() const
