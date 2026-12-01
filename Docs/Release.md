@@ -68,10 +68,10 @@ Development certificate satisfies the same requirement.
 
 ## Step 7: Create the release tag and make the build
 
-Pushes to `main` don't start CI; pull requests run the gate (Debug tests with clang-format and
-clang-tidy) and stop there. Run the gate by hand when a commit is worth checking: `gh workflow run
-build.yml --ref main`. Tick `full` for the complete matrix, the full clang-tidy and the integration
-tests.
+Pushes to `main` don't start CI; pull requests run the gate (`clang-format` on Linux plus Debug
+tests and `clang-tidy`) and stop there. Run the gate by hand when a commit is worth checking:
+`gh workflow run build.yml --ref main`. Pass `-f configuration=all -f run_integration_tests=true`
+for the complete matrix, the full `clang-tidy` and the integration tests.
 
 Create the version tag **before** building, on the exact commit that was tested, and check it out:
 

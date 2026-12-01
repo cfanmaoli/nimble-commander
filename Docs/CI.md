@@ -11,10 +11,10 @@ shared macOS runner pool and starves the queue.
 
 | Event | Jobs |
 |---|---|
-| `pull_request` | gate only: Debug tests with clang-format and clang-tidy, no packaging |
+| `pull_request` | gate only: `clang-format` on Linux + Debug unit tests and `clang-tidy` on 1 macOS runner, no packaging |
 | `push` to `main` | nothing - run the gate manually (see below) |
-| `schedule` (nightly) | all four test configurations (the Debug one also runs clang-format and clang-tidy), integration tests, DMG - **skipped when `main` has not moved since the last successful nightly, or when only documentation (`.md` files / `appcast.xml`) changed** |
-| `workflow_dispatch` | Debug tests with clang-format and clang-tidy, DMG; tick `full` to get the nightly set |
+| `schedule` (nightly) | `clang-format` on Linux, all four test configurations grouped onto 2 macOS runners (`Debug-Release` with `clang-tidy`, plus `ASAN-UBSAN`), integration tests, DMG - **skipped when `main` has not moved since the last successful nightly, or when only documentation (`.md` files / `appcast.xml`) changed** |
+| `workflow_dispatch` | `clang-format` on Linux + selected `configuration` (`Debug` default, `Release`, `ASAN`, `UBSAN`, or `all`); optionally enable `run_integration_tests`, `build_dmg`, or `publish_nightly` |
 
 The `preflight` job runs first on `ubuntu-latest` (a few seconds, no macOS runner). For a scheduled
 run it looks up the most recent **successful scheduled** run and compares its `head_sha` with the
@@ -28,32 +28,36 @@ failed or was cancelled is not counted as "last successful", so a broken night i
 next day.
 
 Trigger a run from the Actions tab (*Build and Test* → *Run workflow*) or with
-`gh workflow run build.yml --ref main -f full=true`.
+`gh workflow run build.yml --ref main -f configuration=all -f run_integration_tests=true`.
 
-The nightly cron runs at **18:17 UTC**, deliberately not at the top of the hour: GitHub's schedule
-queue is congested there, and the runs used to start hours late. Scheduled runs are also the first
-thing affected by GitHub's Actions incidents, and a dropped night is not retried - if a nightly is
-missing, trigger it by hand with `gh workflow run build.yml --repo cfanmaoli/nimble-commander
---ref main` and check `gh run list`.
+The nightly cron runs at **00:23 UTC** (08:23 CST), off-peak for GitHub's macOS arm64 runner pool
+and offset from `:00` to avoid top-of-the-hour scheduler congestion. Scheduled runs are also the
+first thing affected by GitHub's Actions incidents, and a dropped night is not retried - if a
+nightly is missing, trigger it by hand with `gh workflow run build.yml --repo
+cfanmaoli/nimble-commander --ref main -f publish_nightly=true` and check `gh run list`.
 
 A newer run on the same branch cancels the stale one (`concurrency`), and every job has a
-`timeout-minutes` cap so a stuck build cannot hold a runner for an hour.
+`timeout-minutes` cap so a stuck build cannot hold a runner indefinitely.
 
 ## Jobs
 
+- **clang-format** - runs `Scripts/run_clang_format.sh --check` with pinned `clang-format`
+  `LLVM_VERSION` on `ubuntu-latest` (~30s, never waits for a macOS runner) before `unit-tests`
+  starts.
 - **unit-tests** - `Scripts/run_all_unit_tests.sh <configuration>` builds the `UnitTests` umbrella
-  and runs every test binary: `Debug`, `Release`, `ASAN`, `UBSAN`.
-  The Debug job also builds the whole project (`All`) and keeps its compilation database when
-  clang-tidy is going to run, so tidy does not need a second build of everything.
-  It is the only job that installs LLVM, and it runs `Scripts/run_clang_format.sh --check` and
-  clang-tidy itself - folding the linting in here means there is no separate gate job whose
-  cancellation (e.g. when no runner can be acquired) would skip every other job.
-- **clang-tidy** (inside the Debug job) - `Scripts/run_clang_tidy.sh --check --use-db run_all_unit_tests.tmp`,
+  and runs every test binary (`Debug`, `Release`, `ASAN`, `UBSAN`).
+  Full runs group the four configurations onto **2** `macos-26` runners (`Debug-Release` and
+  `ASAN-UBSAN`, with `max-parallel: 2`) instead of requesting 4 macOS runners simultaneously,
+  reducing runner-acquisition timeouts.
+  The `Debug` configuration also builds the whole project (`All`) and keeps its compilation
+  database so `clang-tidy` can reuse it without rebuilding everything a second time.
+- **clang-tidy** (inside the Debug step) - `Scripts/run_clang_tidy.sh --check --use-db run_all_unit_tests.tmp`,
   reusing the compilation database that the Debug build has just produced.
 - **integration-tests** - starts the docker/colima dependencies and runs
-  `Scripts/run_all_integration_tests.sh`.
+  `Scripts/run_all_integration_tests.sh`. Runs on `schedule`, or on `workflow_dispatch` when
+  `run_integration_tests` or `publish_nightly` is enabled.
 - **build-unsigned** - `Scripts/build_unsigned.sh`, producing the `nimble-commander-fork-unsigned` DMG.
-  Scheduled runs and manual dispatches only - a push or a pull request never reaches it.
+  Runs on `schedule`, or on `workflow_dispatch` when `build_dmg` or `publish_nightly` is enabled.
 - **publish-nightly** - only on a scheduled run (or a manual dispatch with `publish_nightly` ticked):
   recreates the rolling [`nightly` pre-release](https://github.com/cfanmaoli/nimble-commander/releases/tag/nightly)
   with the freshly built DMG as `nimble-commander-fork-nightly.dmg` plus its `.sha256`, moves the
