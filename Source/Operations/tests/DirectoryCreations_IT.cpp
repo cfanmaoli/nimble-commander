@@ -113,7 +113,7 @@ TEST_CASE(PREFIX "Alredy existing reg file")
     REQUIRE(!host->Exists((dir.directory / "Test1/Test2/Test3").c_str()));
 }
 
-TEST_CASE(PREFIX "On local FTP server")
+TEST_CASE(PREFIX "On local FTP server", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<nc::vfs::FTPHost>("127.0.0.1", "ftpuser", "ftpuserpasswd", "/", 9021));

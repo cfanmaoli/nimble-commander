@@ -103,7 +103,7 @@ TEST_CASE(PREFIX "Can detect filesystem mounts and unmounts")
     REQUIRE(runMainLoopUntilExpectationOrTimeout(10s, predicate));
 }
 
-TEST_CASE(PREFIX "Can detect filesystem renames", "[!mayfail]")
+TEST_CASE(PREFIX "Can detect filesystem renames", "[.diskutil]")
 {
     using namespace std::chrono_literals;
     const TempTestDir tmp_dir;

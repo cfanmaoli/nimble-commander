@@ -38,19 +38,19 @@ static std::shared_ptr<WebDAVHost> Spawn(const std::string &_server)
 }
 
 #define INSTANTIATE_TEST(Name, Function, Server)                                                                       \
-    TEST_CASE(PREFIX Name " - " Server)                                                                                \
+    TEST_CASE(PREFIX Name " - " Server, "[docker]")                                                                    \
     {                                                                                                                  \
         Function(Spawn(Server));                                                                                       \
     }
 
-TEST_CASE(PREFIX "can connect to localhost")
+TEST_CASE(PREFIX "can connect to localhost", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = spawnLocalHost());
     CHECK(host->FetchDirectoryListing("/", 0));
 }
 
-TEST_CASE(PREFIX "invalid credentials")
+TEST_CASE(PREFIX "invalid credentials", "[docker]")
 {
     REQUIRE_THROWS_AS(
         new WebDAVHost(g_AlpineHost, g_AlpineUsername, "SomeRandomGibberish", "webdav", false, g_AlpinePort),

@@ -17,14 +17,14 @@ static constexpr long g_FtpPort = 9021;
 
 #define PREFIX "VFSFTP "
 
-TEST_CASE(PREFIX "just connect")
+TEST_CASE(PREFIX "just connect", "[docker]")
 {
     REQUIRE_NOTHROW(std::make_shared<FTPHost>(g_FtpAddress, g_FtpUser, g_FtpPassword, "/", g_FtpPort));
     REQUIRE_THROWS(std::make_shared<FTPHost>(g_FtpAddress, "wronguser", g_FtpPassword, "/", g_FtpPort));
     REQUIRE_THROWS(std::make_shared<FTPHost>(g_FtpAddress, g_FtpUser, "wronguserpasswd", "/", g_FtpPort));
 }
 
-TEST_CASE(PREFIX "upload and compare")
+TEST_CASE(PREFIX "upload and compare", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<FTPHost>(g_FtpAddress, g_FtpUser, g_FtpPassword, "/", g_FtpPort));
@@ -53,7 +53,7 @@ TEST_CASE(PREFIX "upload and compare")
     REQUIRE(!host->Stat(fn2, 0));
 }
 
-TEST_CASE(PREFIX "empty file test")
+TEST_CASE(PREFIX "empty file test", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<FTPHost>(g_FtpAddress, g_FtpUser, g_FtpPassword, "/", g_FtpPort));
@@ -78,7 +78,7 @@ TEST_CASE(PREFIX "empty file test")
     REQUIRE(!host->Stat(fn, 0));
 }
 
-TEST_CASE(PREFIX "MKD RMD")
+TEST_CASE(PREFIX "MKD RMD", "[docker]")
 {
     VFSHostPtr host;
     VFSHostPtr shadowhost;
@@ -141,7 +141,7 @@ TEST_CASE(PREFIX "MKD RMD")
     }
 }
 
-TEST_CASE(PREFIX "renaming")
+TEST_CASE(PREFIX "renaming", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<FTPHost>(g_FtpAddress, g_FtpUser, g_FtpPassword, "/", g_FtpPort));
@@ -173,7 +173,7 @@ TEST_CASE(PREFIX "renaming")
     REQUIRE(host->RemoveDirectory("/DirectoryName2"));
 }
 
-TEST_CASE(PREFIX "listing")
+TEST_CASE(PREFIX "listing", "[docker]")
 {
     {
         // Create the context to check with a separate instance of FTPHost to not have any cached state.
@@ -225,7 +225,7 @@ static void WriteAll(VFSFile &_file, const std::span<const uint8_t> _bytes)
     }
 }
 
-TEST_CASE(PREFIX "seekread")
+TEST_CASE(PREFIX "seekread", "[docker]")
 {
     {
         // Create the context to check with a separate instance of FTPHost to not have any cached state.
@@ -277,7 +277,7 @@ TEST_CASE(PREFIX "seekread")
     std::ignore = easy::VFSEasyDelete("/TestSeekRead", host);
 }
 
-TEST_CASE(PREFIX "big files reading cancellation")
+TEST_CASE(PREFIX "big files reading cancellation", "[docker]")
 {
     {
         // Create the context to check with a separate instance of FTPHost to not have any cached state.
@@ -323,7 +323,7 @@ TEST_CASE(PREFIX "big files reading cancellation")
     std::ignore = easy::VFSEasyDelete("/TestCancellation", host);
 }
 
-TEST_CASE(PREFIX "repeated cancellations")
+TEST_CASE(PREFIX "repeated cancellations", "[docker]")
 {
     {
         // Create the context to check with a separate instance of FTPHost to not have any cached state.
@@ -367,7 +367,7 @@ TEST_CASE(PREFIX "repeated cancellations")
     std::ignore = easy::VFSEasyDelete("/TestRepeatedCancellation", host);
 }
 
-TEST_CASE(PREFIX "connection timeout")
+TEST_CASE(PREFIX "connection timeout", "[docker]")
 {
     // port 9 is discard protocol, so it should not respond
     try {

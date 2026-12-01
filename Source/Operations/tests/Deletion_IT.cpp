@@ -280,7 +280,7 @@ TEST_CASE(PREFIX "Complex deletion")
     REQUIRE(!host->Exists((dir.directory / "Mail.app").c_str()));
 }
 
-TEST_CASE(PREFIX "Simple delete from FTP")
+TEST_CASE(PREFIX "Simple delete from FTP", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<nc::vfs::FTPHost>("127.0.0.1", "ftpuser", "ftpuserpasswd", "/", 9021));
@@ -304,7 +304,7 @@ TEST_CASE(PREFIX "Simple delete from FTP")
     std::ignore = easy::VFSEasyDelete("/Public/!FilesTesting", host);
 }
 
-TEST_CASE(PREFIX "Deleting from FTP directory")
+TEST_CASE(PREFIX "Deleting from FTP directory", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<nc::vfs::FTPHost>("127.0.0.1", "ftpuser", "ftpuserpasswd", "/", 9021));

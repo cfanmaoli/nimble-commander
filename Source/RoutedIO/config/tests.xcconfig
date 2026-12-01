@@ -1,0 +1,7 @@
+#include "default.xcconfig"
+
+OTHER_LDFLAGS = $(inherited) -lgmock -lgtest -lRoutedIO -lUtility -lBase -lCatch2
+HEADER_SEARCH_PATHS = $(inherited) $(PROJECT_DIR)/source
+PRODUCT_NAME = $(TARGET_NAME)
+EXECUTABLE_PREFIX=
+ONLY_ACTIVE_ARCH=YES

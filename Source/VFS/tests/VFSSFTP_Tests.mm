@@ -316,63 +316,63 @@ static void TestAlpineLayoutWithHost(SFTPHost &_host)
     CHECK(at(root_listing, "var").UnixType() == DT_DIR);
 }
 
-TEST_CASE(PREFIX "auth via plain password")
+TEST_CASE(PREFIX "auth via plain password", "[docker]")
 {
     const auto host = hostForAlpine_User1_Pwd();
     TestAlpineLayoutWithHost(*host);
     CHECK(host->HomeDir() == "/home/user1");
 }
 
-TEST_CASE(PREFIX "auth via RSA key")
+TEST_CASE(PREFIX "auth via RSA key", "[docker]")
 {
     const auto host = hostForAlpine_User2_RSA();
     TestAlpineLayoutWithHost(*host);
     CHECK(host->HomeDir() == "/home/user2");
 }
 
-TEST_CASE(PREFIX "auth via ECDSA key")
+TEST_CASE(PREFIX "auth via ECDSA key", "[docker]")
 {
     const auto host = hostForAlpine_User3_ECDSA();
     TestAlpineLayoutWithHost(*host);
     CHECK(host->HomeDir() == "/home/user3");
 }
 
-TEST_CASE(PREFIX "auth via ED25519 key")
+TEST_CASE(PREFIX "auth via ED25519 key", "[docker]")
 {
     const auto host = hostForAlpine_User4_ED25519();
     TestAlpineLayoutWithHost(*host);
     CHECK(host->HomeDir() == "/home/user4");
 }
 
-TEST_CASE(PREFIX "auth via password for SSH-less SFTP")
+TEST_CASE(PREFIX "auth via password for SSH-less SFTP", "[docker]")
 {
     const auto host = hostForAlpine_User6_Passwd();
     TestAlpineLayoutWithHost(*host);
     CHECK(host->HomeDir() == "/home/user6");
 }
 
-TEST_CASE(PREFIX "auth via password-protected RSA key")
+TEST_CASE(PREFIX "auth via password-protected RSA key", "[docker]")
 {
     const auto host = hostForAlpine_User7_RSA_Passwd();
     TestAlpineLayoutWithHost(*host);
     CHECK(host->HomeDir() == "/home/user7");
 }
 
-TEST_CASE(PREFIX "auth via password-protected ECDSA key")
+TEST_CASE(PREFIX "auth via password-protected ECDSA key", "[docker]")
 {
     const auto host = hostForAlpine_User8_ECDSA_Passwd();
     TestAlpineLayoutWithHost(*host);
     CHECK(host->HomeDir() == "/home/user8");
 }
 
-TEST_CASE(PREFIX "auth via password-protected ED25519 key")
+TEST_CASE(PREFIX "auth via password-protected ED25519 key", "[docker]")
 {
     const auto host = hostForAlpine_User9_ED25519_Passwd();
     TestAlpineLayoutWithHost(*host);
     CHECK(host->HomeDir() == "/home/user9");
 }
 
-TEST_CASE(PREFIX "doesn't crash on many connections")
+TEST_CASE(PREFIX "doesn't crash on many connections", "[docker]")
 {
     auto host = hostForAlpine_User1_Pwd();
 
@@ -384,7 +384,7 @@ TEST_CASE(PREFIX "doesn't crash on many connections")
     grp.Wait();
 }
 
-TEST_CASE(PREFIX "basic read")
+TEST_CASE(PREFIX "basic read", "[docker]")
 {
     const VFSHostPtr host = hostForAlpine_User1_Pwd();
     // /etc/nc_sftp_test is a fixed-content file baked into the Docker image
@@ -399,7 +399,7 @@ TEST_CASE(PREFIX "basic read")
     REQUIRE(memcmp(contents->data(), expected.data(), expected.length()) == 0);
 }
 
-TEST_CASE(PREFIX "read link")
+TEST_CASE(PREFIX "read link", "[docker]")
 {
     const VFSHostPtr host = hostForAlpine_User1_Pwd();
     // On Alpine, /etc/os-release is a symlink to ../usr/lib/os-release
@@ -408,7 +408,7 @@ TEST_CASE(PREFIX "read link")
     REQUIRE(*link == std::string_view("../usr/lib/os-release"));
 }
 
-TEST_CASE(PREFIX "create link")
+TEST_CASE(PREFIX "create link", "[docker]")
 {
     const VFSHostPtr host = hostForAlpine_User1_Pwd();
     const auto lnk_path = "/home/user1/smtest";
@@ -422,7 +422,7 @@ TEST_CASE(PREFIX "create link")
     CHECK(host->Unlink(lnk_path));
 }
 
-TEST_CASE(PREFIX "chmod")
+TEST_CASE(PREFIX "chmod", "[docker]")
 {
     const VFSHostPtr host = hostForAlpine_User1_Pwd();
     const auto path = "/home/user1/chmodtest";
@@ -441,7 +441,7 @@ TEST_CASE(PREFIX "chmod")
     REQUIRE(host->Unlink(path));
 }
 
-TEST_CASE(PREFIX "chown")
+TEST_CASE(PREFIX "chown", "[docker]")
 {
     const VFSHostPtr host = hostForAlpine_Root_ED25519();
     const auto path = "/root/chowntest";
@@ -460,7 +460,7 @@ TEST_CASE(PREFIX "chown")
     REQUIRE(host->Unlink(path));
 }
 
-TEST_CASE(PREFIX "FetchUsers")
+TEST_CASE(PREFIX "FetchUsers", "[docker]")
 {
     const VFSHostPtr host = hostForAlpine_User1_Pwd();
     const std::expected<std::vector<VFSUser>, nc::Error> users = host->FetchUsers();
@@ -482,7 +482,7 @@ TEST_CASE(PREFIX "FetchUsers")
     CHECK(users == expected_users);
 }
 
-TEST_CASE(PREFIX "FetchGroups")
+TEST_CASE(PREFIX "FetchGroups", "[docker]")
 {
     const VFSHostPtr host = hostForAlpine_User1_Pwd();
     const std::expected<std::vector<VFSGroup>, nc::Error> groups = host->FetchGroups();
@@ -515,7 +515,7 @@ TEST_CASE(PREFIX "FetchGroups")
 
 // I had a weird behavior of ssh, which return a permission error when reading past end-of-file.
 // That behaviour occured in VFSSeqToRandomWrapper
-TEST_CASE(PREFIX "RandomWrappers")
+TEST_CASE(PREFIX "RandomWrappers", "[docker]")
 {
     const auto host = hostForAlpine_User2_RSA();
 
@@ -525,7 +525,7 @@ TEST_CASE(PREFIX "RandomWrappers")
     REQUIRE(wrapper->Open(VFSFlags::OF_Read | VFSFlags::OF_ShLock, nullptr, nullptr));
 }
 
-TEST_CASE(PREFIX "Invalid auth")
+TEST_CASE(PREFIX "Invalid auth", "[docker]")
 {
     const TestDir td;
     const auto rsa = td.directory / "rsa";

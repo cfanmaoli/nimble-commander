@@ -506,7 +506,7 @@ TEST_CASE(PREFIX "Our tags can be read back by Cocoa")
     }
 }
 
-TEST_CASE(PREFIX "Spotlight detects items with new tags invented by NC", "[!mayfail]")
+TEST_CASE(PREFIX "Spotlight detects items with new tags invented by NC", "[.spotlight]")
 {
     // Need to place these temp files into an indexable location (which the temp dir is not)
     const auto basepath = std::filesystem::path{nc::base::CommonPaths::Library()} / "__nc_testing_tags_ut__";
@@ -535,7 +535,7 @@ TEST_CASE(PREFIX "Spotlight detects items with new tags invented by NC", "[!mayf
     }
 }
 
-TEST_CASE(PREFIX "GatherAllItemsWithTag", "[!mayfail]")
+TEST_CASE(PREFIX "GatherAllItemsWithTag", "[.spotlight]")
 {
     // Need to place these temp files into an indexable location (which the temp dir is not)
     const auto basepath = std::filesystem::path{nc::base::CommonPaths::Library()} / "__nc_testing_tags_ut__";
@@ -578,7 +578,7 @@ TEST_CASE(PREFIX "GatherAllItemsWithTag", "[!mayfail]")
     }
 }
 
-TEST_CASE(PREFIX "ChangeColorOfAllItemsWithTag", "[!mayfail]")
+TEST_CASE(PREFIX "ChangeColorOfAllItemsWithTag", "[.spotlight]")
 {
     // Need to place these temp files into an indexable location (which the temp dir is not)
     const auto basepath = std::filesystem::path{nc::base::CommonPaths::Library()} / "__nc_testing_tags_ut__";
@@ -621,7 +621,7 @@ TEST_CASE(PREFIX "ChangeColorOfAllItemsWithTag", "[!mayfail]")
     CHECK(Tags::ReadTags(p3) == std::vector<Tags::Tag>{{&label2, orig_color2}, {&label1, new_color1}});
 }
 
-TEST_CASE(PREFIX "ChangeLabelOfAllItemsWithTag", "[!mayfail]")
+TEST_CASE(PREFIX "ChangeLabelOfAllItemsWithTag", "[.spotlight]")
 {
     // Need to place these temp files into an indexable location (which the temp dir is not)
     const auto basepath = std::filesystem::path{nc::base::CommonPaths::Library()} / "__nc_testing_tags_ut__";
@@ -724,7 +724,7 @@ TEST_CASE(PREFIX "RemoveTag")
     }
 }
 
-TEST_CASE(PREFIX "RemoveTagFromAllItems", "[!mayfail]")
+TEST_CASE(PREFIX "RemoveTagFromAllItems", "[.spotlight]")
 {
     // Need to place these temp files into an indexable location (which the temp dir is not)
     const auto basepath = std::filesystem::path{nc::base::CommonPaths::Library()} / "__nc_testing_tags_ut__";

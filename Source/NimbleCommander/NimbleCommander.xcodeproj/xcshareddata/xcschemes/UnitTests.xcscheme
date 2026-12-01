@@ -43,6 +43,20 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "C0DE7E570000000000000001"
+               BuildableName = "RoutedIOUT"
+               BlueprintName = "RoutedIOUT"
+               ReferencedContainer = "container:../RoutedIO/RoutedIO.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "CF5DE0B1258414CA00604DEE"
                BuildableName = "NimbleCommanderUT"
                BlueprintName = "NimbleCommanderUT"

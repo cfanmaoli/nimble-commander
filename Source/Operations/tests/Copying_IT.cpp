@@ -832,7 +832,7 @@ TEST_CASE(PREFIX "Copy native->xattr->xattr")
     }
 }
 
-TEST_CASE(PREFIX "Copy to local FTP, part1")
+TEST_CASE(PREFIX "Copy to local FTP, part1", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<nc::vfs::FTPHost>("127.0.0.1", "ftpuser", "ftpuserpasswd", "/", 9021));
@@ -857,7 +857,7 @@ TEST_CASE(PREFIX "Copy to local FTP, part1")
     REQUIRE(host->Unlink(fn2));
 }
 
-TEST_CASE(PREFIX "Copy to local FTP")
+TEST_CASE(PREFIX "Copy to local FTP", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<nc::vfs::FTPHost>("127.0.0.1", "ftpuser", "ftpuserpasswd", "/", 9021));
@@ -887,7 +887,7 @@ TEST_CASE(PREFIX "Copy to local FTP")
     std::ignore = easy::VFSEasyDelete("/Public", host);
 }
 
-TEST_CASE(PREFIX "Copy to local FTP, part3")
+TEST_CASE(PREFIX "Copy to local FTP, part3", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<nc::vfs::FTPHost>("127.0.0.1", "ftpuser", "ftpuserpasswd", "/", 9021));
@@ -906,7 +906,7 @@ TEST_CASE(PREFIX "Copy to local FTP, part3")
     std::ignore = easy::VFSEasyDelete("/Public/!FilesTesting/bin", host);
 }
 
-TEST_CASE(PREFIX "Copy to local FTP part4")
+TEST_CASE(PREFIX "Copy to local FTP part4", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<nc::vfs::FTPHost>("127.0.0.1", "ftpuser", "ftpuserpasswd", "/", 9021));
@@ -943,7 +943,7 @@ TEST_CASE(PREFIX "Copy to local FTP part4")
     REQUIRE(host->Unlink(fn3));
 }
 
-TEST_CASE(PREFIX "Copy to local FTP, special characters")
+TEST_CASE(PREFIX "Copy to local FTP, special characters", "[docker]")
 {
     VFSHostPtr host;
     REQUIRE_NOTHROW(host = std::make_shared<nc::vfs::FTPHost>("127.0.0.1", "ftpuser", "ftpuserpasswd", "/", 9021));
@@ -1431,7 +1431,7 @@ TEST_CASE(PREFIX "Setting directory permissions in an epilogue - (vfs -> native)
     }
 }
 
-TEST_CASE(PREFIX "Setting directory permissions in an epilogue - (vfs -> vfs)")
+TEST_CASE(PREFIX "Setting directory permissions in an epilogue - (vfs -> vfs)", "[docker]")
 {
     TempTestDir dir;
     REQUIRE(mkdir((dir.directory / "dir").c_str(), S_IRWXU) == 0);

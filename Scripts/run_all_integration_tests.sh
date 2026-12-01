@@ -1,15 +1,22 @@
-#!/bin/sh
+#!/usr/bin/env bash
+# Usage: ./run_all_integration_tests.sh [--no-docker]
+#   --no-docker  don't start the FTP/SFTP/WebDAV containers and skip the [docker] test cases
 
 set -e
 set -o pipefail
+
+USE_DOCKER=1
+if [ "$1" = "--no-docker" ]; then
+    USE_DOCKER=0
+fi
 
 if ! [ -x "$(command -v xcpretty)" ] ; then
     echo 'xcpretty is not found, aborting. (https://github.com/xcpretty/xcpretty)'
     exit -1
 fi
 
-if ! [ -x "$(command -v docker)" ] ; then
-    echo 'docker is not found, aborting. (https://www.docker.com)'
+if [ $USE_DOCKER -eq 1 ] && ! [ -x "$(command -v docker)" ] ; then
+    echo 'docker is not found, aborting. (https://www.docker.com) Use --no-docker to skip the [docker] cases.'
     exit -1
 fi
 
@@ -33,16 +40,18 @@ mkdir -p "${BUILD_DIR}"
 LOG_FILE=${BUILD_DIR}/xcodebuild.log
 
 # start up the docker stuff
-echo "=== Starting docker dependencies ==="
-cd ${ROOT_DIR}/Source/VFS/tests/data/docker
-./start.sh
+if [ $USE_DOCKER -eq 1 ]; then
+    echo "=== Starting docker dependencies ==="
+    cd ${ROOT_DIR}/Source/VFS/tests/data/docker
+    ./start.sh
 
-# stop the docker stuff in a cleanup function
-function cleanup {
-  echo "=== Stopping docker dependencies ==="
-  ${ROOT_DIR}/Source/VFS/tests/data/docker/stop.sh
-}
-trap cleanup EXIT
+    # stop the docker stuff in a cleanup function
+    function cleanup {
+      echo "=== Stopping docker dependencies ==="
+      ${ROOT_DIR}/Source/VFS/tests/data/docker/stop.sh
+    }
+    trap cleanup EXIT
+fi
 
 # go to the scripts directory
 cd ${SCRIPTS_DIR}
@@ -92,7 +101,11 @@ ${XC} build | tee -a ${LOG_FILE} | xcpretty
 # Run the produced binaries
 for path in "${binary_paths[@]}"; do
     echo Now Running ${path}
-    ${path}
+    if [ $USE_DOCKER -eq 1 ]; then
+        ${path}
+    else
+        ${path} "~[docker]"
+    fi
 done
 
 # cleanup

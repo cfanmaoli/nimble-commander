@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Usage: ./run_all_unit_tests.sh [Debug|Release|ASAN|UBSAN]
+#   EMIT_COMPILE_DB=1              build the whole project and keep compile_commands.json for clang-tidy
+#   RUN_LOCAL_INTEGRATION_TESTS=1  also run the integration tests, minus the [docker] cases
 
 set -e
 set -o pipefail
@@ -61,6 +63,12 @@ fi
 # that clang-tidy can reuse it instead of rebuilding everything itself.
 BUILD_TARGET="${TARGET}"
 if [ -n "${EMIT_COMPILE_DB:-}" ]; then
+    BUILD_TARGET="All"
+fi
+
+# Optionally also run the integration test binaries, excluding the cases that need the Docker
+# containers (tagged [docker]). The "All" scheme already builds them, so this costs no extra build.
+if [ -n "${RUN_LOCAL_INTEGRATION_TESTS:-}" ]; then
     BUILD_TARGET="All"
 fi
 
@@ -128,6 +136,38 @@ for path in "${binary_paths[@]}"; do
     echo Now Running ${path}
     ${path}
 done
+
+# Run the integration test binaries without the Docker-dependent cases
+if [ -n "${RUN_LOCAL_INTEGRATION_TESTS:-}" ]; then
+    XC_IT_SETTINGS="xcodebuild \
+        -project ${XCODEPROJ} \
+        -scheme IntegrationTests \
+        -configuration ${CONFIGURATION} \
+        -destination "platform=macOS,arch=${HOST_ARCH}" \
+        SYMROOT=${BUILD_DIR} \
+        OBJROOT=${BUILD_DIR} \
+        ${asan_flags} \
+        ${ubsan_flags}"
+    IT_DIRS="$($XC_IT_SETTINGS -showBuildSettings 2>/dev/null | grep ' BUILT_PRODUCTS_DIR =' | sed -e 's/.*= *//')"
+    IT_NAMES="$($XC_IT_SETTINGS -showBuildSettings 2>/dev/null | grep ' FULL_PRODUCT_NAME =' | sed -e 's/.*= *//')"
+    it_dirs=()
+    while IFS= read -r d; do
+        it_dirs+=("$d")
+    done <<< "$IT_DIRS"
+    it_names=()
+    while IFS= read -r n; do
+        it_names+=("$n")
+    done <<< "$IT_NAMES"
+    if [[ ${#it_dirs[@]} -ne ${#it_names[@]} ]]; then
+        echo "Mismatch: ${#it_dirs[@]} dirs vs ${#it_names[@]} names" >&2
+        exit 1
+    fi
+    for ((i=0; i<${#it_names[@]}; i++)); do
+        path="${it_dirs[$i]}/${it_names[$i]}"
+        echo Now Running ${path} without the [docker] cases
+        ${path} "~[docker]"
+    done
+fi
 
 # Cleanup - keep the build directory when a compilation database was requested
 if [ -z "${EMIT_COMPILE_DB:-}" ]; then

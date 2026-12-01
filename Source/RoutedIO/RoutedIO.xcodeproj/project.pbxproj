@@ -18,6 +18,10 @@
 		CF9B084D270067CA00D2842B /* Internal.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF9B084B270067CA00D2842B /* Internal.mm */; };
 		CF9B084E270067CA00D2842B /* Internal.h in Headers */ = {isa = PBXBuildFile; fileRef = CF9B084C270067CA00D2842B /* Internal.h */; };
 		CFC762CA2D3D2A79000498AA /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762C92D3D2A79000498AA /* Localizable.xcstrings */; };
+		C0DE7E570000000000000020 /* Tests.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C0DE7E570000000000000010 /* Tests.cpp */; };
+		C0DE7E570000000000000021 /* SendMessageWithReplyTimeout_UT.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C0DE7E570000000000000011 /* SendMessageWithReplyTimeout_UT.cpp */; };
+		C0DE7E570000000000000022 /* RoutedIO_UT.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C0DE7E570000000000000012 /* RoutedIO_UT.cpp */; };
+		C0DE7E570000000000000023 /* PosixIOInterfaceRouted_UT.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C0DE7E570000000000000013 /* PosixIOInterfaceRouted_UT.cpp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -60,6 +64,13 @@
 		CFFA94A51F4541D20035E606 /* ServiceManagement.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ServiceManagement.framework; path = System/Library/Frameworks/ServiceManagement.framework; sourceTree = SDKROOT; };
 		CFFA94A71F4541E30035E606 /* libUtility.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libUtility.dylib; path = "../../../../Library/Developer/Xcode/DerivedData/NimbleCommander-gmplwpfcimcucreprhpqaoectnmi/Build/Products/Debug/libUtility.dylib"; sourceTree = "<group>"; };
 		CFFA94A91F4541E80035E606 /* libHabanero.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libHabanero.dylib; path = "../../../../Library/Developer/Xcode/DerivedData/NimbleCommander-gmplwpfcimcucreprhpqaoectnmi/Build/Products/Debug/libHabanero.dylib"; sourceTree = "<group>"; };
+		C0DE7E570000000000000010 /* Tests.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Tests.cpp; path = tests/Tests.cpp; sourceTree = "<group>"; };
+		C0DE7E570000000000000011 /* SendMessageWithReplyTimeout_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = SendMessageWithReplyTimeout_UT.cpp; path = tests/SendMessageWithReplyTimeout_UT.cpp; sourceTree = "<group>"; };
+		C0DE7E570000000000000012 /* RoutedIO_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = RoutedIO_UT.cpp; path = tests/RoutedIO_UT.cpp; sourceTree = "<group>"; };
+		C0DE7E570000000000000013 /* PosixIOInterfaceRouted_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = PosixIOInterfaceRouted_UT.cpp; path = tests/PosixIOInterfaceRouted_UT.cpp; sourceTree = "<group>"; };
+		C0DE7E570000000000000014 /* FakeHelper.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FakeHelper.h; path = tests/FakeHelper.h; sourceTree = "<group>"; };
+		C0DE7E570000000000000009 /* tests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = tests.xcconfig; path = config/tests.xcconfig; sourceTree = "<group>"; };
+		C0DE7E570000000000000002 /* RoutedIOUT */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = RoutedIOUT; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -87,6 +98,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C0DE7E570000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -94,6 +112,7 @@
 			isa = PBXGroup;
 			children = (
 				CF2343E922C908AC00F516CB /* default.xcconfig */,
+				C0DE7E570000000000000009 /* tests.xcconfig */,
 			);
 			name = Config;
 			sourceTree = "<group>";
@@ -155,6 +174,7 @@
 				CF2343E822C9086B00F516CB /* Config */,
 				CF69CF9F1DA2005100992B84 /* Headers */,
 				CF69CFA11DA2006200992B84 /* Source */,
+				C0DE7E570000000000000008 /* Tests */,
 				CF69CFAB1DA2098300992B84 /* Resources */,
 				CF8D0D591D9E4D7400ADFF14 /* Products */,
 				CF69CFBC1DA20B4F00992B84 /* Frameworks */,
@@ -167,8 +187,21 @@
 				CF69CFB41DA209F000992B84 /* info.filesmanager.Files.PrivilegedIOHelperV3 */,
 				CF46022F256312190095FC73 /* libRoutedIO.a */,
 				CF9B081E2700650900D2842B /* RoutedIOResources.bundle */,
+				C0DE7E570000000000000002 /* RoutedIOUT */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		C0DE7E570000000000000008 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				C0DE7E570000000000000014 /* FakeHelper.h */,
+				C0DE7E570000000000000010 /* Tests.cpp */,
+				C0DE7E570000000000000011 /* SendMessageWithReplyTimeout_UT.cpp */,
+				C0DE7E570000000000000012 /* RoutedIO_UT.cpp */,
+				C0DE7E570000000000000013 /* PosixIOInterfaceRouted_UT.cpp */,
+			);
+			name = Tests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -236,6 +269,22 @@
 			productReference = CF9B081E2700650900D2842B /* RoutedIOResources.bundle */;
 			productType = "com.apple.product-type.bundle";
 		};
+		C0DE7E570000000000000001 /* RoutedIOUT */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C0DE7E570000000000000005 /* Build configuration list for PBXNativeTarget "RoutedIOUT" */;
+			buildPhases = (
+				C0DE7E570000000000000003 /* Sources */,
+				C0DE7E570000000000000004 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = RoutedIOUT;
+			productName = RoutedIOUT;
+			productReference = C0DE7E570000000000000002 /* RoutedIOUT */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -254,6 +303,9 @@
 					};
 					CF9B081D2700650900D2842B = {
 						CreatedOnToolsVersion = 12.3;
+					};
+					C0DE7E570000000000000001 = {
+						CreatedOnToolsVersion = 26.0;
 					};
 				};
 			};
@@ -275,6 +327,7 @@
 				CF69CFB31DA209F000992B84 /* info.filesmanager.Files.PrivilegedIOHelperV3 */,
 				CF46022E256312190095FC73 /* RoutedIO */,
 				CF9B081D2700650900D2842B /* RoutedIOResources */,
+				C0DE7E570000000000000001 /* RoutedIOUT */,
 			);
 		};
 /* End PBXProject section */
@@ -315,6 +368,17 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C0DE7E570000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C0DE7E570000000000000020 /* Tests.cpp in Sources */,
+				C0DE7E570000000000000021 /* SendMessageWithReplyTimeout_UT.cpp in Sources */,
+				C0DE7E570000000000000022 /* RoutedIO_UT.cpp in Sources */,
+				C0DE7E570000000000000023 /* PosixIOInterfaceRouted_UT.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -409,6 +473,20 @@
 			};
 			name = Release;
 		};
+		C0DE7E570000000000000006 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = C0DE7E570000000000000009 /* tests.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		C0DE7E570000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = C0DE7E570000000000000009 /* tests.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -444,6 +522,15 @@
 			buildConfigurations = (
 				CF9B08222700650A00D2842B /* Debug */,
 				CF9B08232700650A00D2842B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C0DE7E570000000000000005 /* Build configuration list for PBXNativeTarget "RoutedIOUT" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C0DE7E570000000000000006 /* Debug */,
+				C0DE7E570000000000000007 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

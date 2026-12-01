@@ -223,7 +223,9 @@ jobs:
           rm -rf Scripts/run_all_unit_tests.tmp
           if [ "$cfg" = "Debug" ] && [ "$RUN_TIDY" = "true" ]; then
             # Build the whole project and keep the compilation database so clang-tidy can reuse it.
-            (cd Scripts && EMIT_COMPILE_DB=1 ./run_all_unit_tests.sh "$cfg")
+            # The "All" build also produces the integration test binaries, so run them as well,
+            # minus the cases that need the Docker containers (those stay on the nightly job).
+            (cd Scripts && EMIT_COMPILE_DB=1 RUN_LOCAL_INTEGRATION_TESTS=1 ./run_all_unit_tests.sh "$cfg")
             cp Scripts/run_all_unit_tests.tmp/xcodebuild.log "Scripts/ci-logs/xcodebuild-${cfg}.log" || true
             echo "::endgroup::"
             echo "::group::clang-tidy"
