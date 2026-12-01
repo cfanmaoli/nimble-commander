@@ -91,4 +91,9 @@ TEST_CASE(PREFIX "Tests")
         const auto path = auto_completion.Complete(dir + "di", "Dir");
         CHECK(path == dir + "Dir/");
     }
+    { // tilde preservation (#202)
+        CHECK(auto_completion.Complete("~", "Desktop") == "~/Desktop/");
+        CHECK(auto_completion.Complete("~/", "Desktop") == "~/Desktop/");
+        CHECK(auto_completion.Complete("~/Desk", "Desktop") == "~/Desktop/");
+    }
 }

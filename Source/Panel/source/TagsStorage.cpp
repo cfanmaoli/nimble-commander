@@ -21,7 +21,7 @@ TagsStorage::TagsStorage(config::Config &_persistant_storage, std::string_view _
             {Tags::Tag::Internalize("Green"), Tags::Color::Green},
             {Tags::Tag::Internalize("Blue"), Tags::Color::Blue},
             {Tags::Tag::Internalize("Purple"), Tags::Color::Purple},
-            {Tags::Tag::Internalize("Grey"), Tags::Color::Gray},
+            {Tags::Tag::Internalize("Gray"), Tags::Color::Gray},
             {Tags::Tag::Internalize("None"), Tags::Color::None},
         };
     }

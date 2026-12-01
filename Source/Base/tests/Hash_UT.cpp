@@ -11,8 +11,6 @@ TEST_CASE(PREFIX "check the hash results")
                           "VUzGjsaQ6M#%ZdJk${VbsWw_!F^NMnfDCC5A=5bPNf(#*"
                           "HKYmu8NJd4qdAM[+a)4--J*mj#x7SriKU=sH6";
 
-    CHECK(Hash::Hex(Hash(Hash::SHA1_160).Feed(d.c_str(), d.size()).Final()) ==
-          "d73c1e4c9531646c26605f672bfe1c74b4a40bd7");
     CHECK(Hash::Hex(Hash(Hash::SHA2_224).Feed(d.c_str(), d.size()).Final()) ==
           "c5023cbfc38ddaa4c599cde471a9f1a6a7c8ff6192c0d560e4a7b188");
     CHECK(Hash::Hex(Hash(Hash::SHA2_256).Feed(d.c_str(), d.size()).Final()) ==

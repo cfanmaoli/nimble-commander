@@ -14,6 +14,8 @@
 #include <Utility/StringExtras.h>
 #include <Utility/ObjCpp.h>
 #include <algorithm>
+#include <atomic>
+#include <vector>
 
 using namespace nc;
 using namespace nc::term;
@@ -37,6 +39,11 @@ static const auto g_LongProcessDelay = 100ms;
     std::function<void()> m_OnLongTaskFinished;
     int m_BashCommandStartX;
     int m_BashCommandStartY;
+    std::vector<char32_t> m_PromptLineTail;
+    std::string m_PendingChDir;
+    std::atomic_bool m_HasUserInputSincePrompt;
+    std::atomic_bool m_ExpectingChDirPrompt;
+    std::atomic_uint64_t m_PromptSeq;
     volatile bool m_RunningLongTask;
 }
 
@@ -48,7 +55,10 @@ static const auto g_LongProcessDelay = 100ms;
 {
     self = [super initWithFrame:frameRect];
     if( self ) {
-        m_BashCommandStartX = m_BashCommandStartY = std::numeric_limits<int>::max();
+        m_BashCommandStartX = m_BashCommandStartY = 0;
+        m_HasUserInputSincePrompt = false;
+        m_ExpectingChDirPrompt = false;
+        m_PromptSeq = 0;
         m_RunningLongTask = false;
         m_InitalWD = nc::base::CommonPaths::Home();
         __weak FilePanelOverlappedTerminal *weak_self = self;
@@ -80,7 +90,18 @@ static const auto g_LongProcessDelay = 100ms;
 
         // input translator
         m_InputTranslator = std::make_unique<InputTranslatorImpl>();
-        m_InputTranslator->SetOuput([=](std::span<const std::byte> _bytes) {
+        m_InputTranslator->SetOuput([weak_self, task_ptr](std::span<const std::byte> _bytes) {
+            if( FilePanelOverlappedTerminal *const me = weak_self ) {
+                if( !_bytes.empty() ) {
+                    if( _bytes.size() == 1 && _bytes[0] == std::byte{0x03} &&
+                        task_ptr->State() == ShellTask::TaskState::Shell ) {
+                        me->m_HasUserInputSincePrompt.store(false, std::memory_order_release);
+                    }
+                    else {
+                        me->m_HasUserInputSincePrompt.store(true, std::memory_order_release);
+                    }
+                }
+            }
             task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
         });
 
@@ -139,8 +160,15 @@ static const auto g_LongProcessDelay = 100ms;
 
     dispatch_to_main_queue([weak_self, cmds = std::move(cmds)] {
         FilePanelOverlappedTerminal *const me = weak_self;
-        if( const auto lock = me->m_TermScrollView.screen.AcquireLock() )
+        if( !me )
+            return;
+        if( const auto lock = me->m_TermScrollView.screen.AcquireLock() ) {
             me->m_Interpreter->Interpret(cmds);
+            if( !me->m_HasUserInputSincePrompt.load(std::memory_order_acquire) &&
+                me->m_Task->State() == ShellTask::TaskState::Shell ) {
+                [me capturePromptPositionLocked];
+            }
+        }
         [me->m_TermScrollView.view.fpsDrawer invalidate];
         [me->m_TermScrollView.view adjustSizes:false];
     });
@@ -149,13 +177,30 @@ static const auto g_LongProcessDelay = 100ms;
 - (void)onBashPrompt:(std::string_view) [[maybe_unused]] _cwd cwdChanged:(bool)_changed
 {
     dispatch_assert_background_queue();
-    dispatch_to_main_queue_after(g_BashPromptInputDelay, [=] { [self guessWhereCommandLineIs]; });
+    m_PromptSeq.fetch_add(1, std::memory_order_acq_rel);
+    m_HasUserInputSincePrompt.store(false, std::memory_order_release);
+    const bool was_chdir = m_ExpectingChDirPrompt.exchange(false, std::memory_order_acq_rel);
 
-    if( _changed )
+    dispatch_to_main_queue_after(g_BashPromptInputDelay, [=] {
+        if( !m_HasUserInputSincePrompt.load(std::memory_order_acquire) )
+            [self guessWhereCommandLineIs];
+    });
+
+    if( was_chdir ) {
+        dispatch_to_main_queue([=] {
+            if( !m_PendingChDir.empty() && self.isShellVirgin ) {
+                auto next = std::move(m_PendingChDir);
+                m_PendingChDir.clear();
+                [self changeWorkingDirectory:next];
+            }
+        });
+    }
+    else if( _changed ) {
         dispatch_to_main_queue([=] {
             if( m_OnShellCWDChanged )
                 m_OnShellCWDChanged();
         });
+    }
 }
 
 - (void)onTaskStateChanged:(ShellTask::TaskState)_state
@@ -186,19 +231,23 @@ static const auto g_LongProcessDelay = 100ms;
     }
 }
 
-- (void)guessWhereCommandLineIs
+- (void)capturePromptPositionLocked
 {
-    //    m_TermScrollView.screen.Lock();
-
-    //    cout << m_TermScrollView.screen.Buffer().DumpScreenAsANSI() << endl;
-    //    printf( "cursor is at (%d, %d)\n",
-    //           m_TermScrollView.screen.CursorX(),
-    //           m_TermScrollView.screen.CursorY());
-    auto lock = m_TermScrollView.screen.AcquireLock();
     m_BashCommandStartX = m_TermScrollView.screen.CursorX();
     m_BashCommandStartY = m_TermScrollView.screen.CursorY();
+    m_PromptLineTail.clear();
+    if( const auto line = m_TermScrollView.screen.Buffer().LineFromNo(m_BashCommandStartY); !line.empty() ) {
+        const auto start_x = std::clamp(m_BashCommandStartX, 0, static_cast<int>(line.size()));
+        m_PromptLineTail.reserve(line.size() - static_cast<size_t>(start_x));
+        for( size_t i = static_cast<size_t>(start_x); i != line.size(); ++i )
+            m_PromptLineTail.push_back(line[i].l);
+    }
+}
 
-    //    m_TermScrollView.screen.Unlock();
+- (void)guessWhereCommandLineIs
+{
+    auto lock = m_TermScrollView.screen.AcquireLock();
+    [self capturePromptPositionLocked];
 }
 
 - (double)bottomGapForLines:(int)_lines_amount
@@ -251,7 +300,22 @@ static const auto g_LongProcessDelay = 100ms;
 
 - (void)changeWorkingDirectory:(const std::string &)_new_dir
 {
-    m_Task->ChDir(_new_dir.c_str());
+    if( m_Task->State() == ShellTask::TaskState::Shell ) {
+        m_PendingChDir.clear();
+        const auto seq = m_PromptSeq.load(std::memory_order_acquire);
+        m_ExpectingChDirPrompt.store(true, std::memory_order_release);
+        m_Task->ChDir(_new_dir.c_str());
+        if( m_Task->State() == ShellTask::TaskState::Shell && m_PromptSeq.load(std::memory_order_acquire) == seq )
+            m_ExpectingChDirPrompt.store(false, std::memory_order_release);
+    }
+    else if( m_ExpectingChDirPrompt.load(std::memory_order_acquire) ) {
+        m_PendingChDir = _new_dir;
+    }
+}
+
+- (bool)isChDirInProgress
+{
+    return m_ExpectingChDirPrompt.load(std::memory_order_acquire);
 }
 
 - (void)focusTerminal
@@ -272,6 +336,7 @@ static const auto g_LongProcessDelay = 100ms;
     auto esc = Task::EscapeShellFeed(_input);
     if( !esc.empty() ) {
         esc += ' ';
+        m_HasUserInputSincePrompt.store(true, std::memory_order_release);
         m_Task->WriteChildInput(esc);
     }
 }
@@ -288,15 +353,37 @@ static const auto g_LongProcessDelay = 100ms;
     if( self.state != ShellTask::TaskState::Shell )
         return false;
 
-    auto virgin = false;
+    if( !m_HasUserInputSincePrompt.load(std::memory_order_acquire) )
+        return true;
+
     auto lock = m_TermScrollView.screen.AcquireLock();
-    if( auto line = m_TermScrollView.screen.Buffer().LineFromNo(m_BashCommandStartY); !line.empty() ) {
-        auto i = std::min(std::max(begin(line), std::begin(line) + m_BashCommandStartX), std::end(line));
-        auto e = std::end(line);
-        virgin = std::all_of(i, e, [](const ScreenBuffer::Space &sp) { return sp.l == 0 || sp.l == ' '; });
+    if( m_TermScrollView.screen.CursorY() != m_BashCommandStartY ||
+        m_TermScrollView.screen.CursorX() != m_BashCommandStartX )
+        return false;
+
+    const auto line = m_TermScrollView.screen.Buffer().LineFromNo(m_BashCommandStartY);
+    if( line.empty() )
+        return false;
+
+    const auto start_x = std::clamp(m_BashCommandStartX, 0, static_cast<int>(line.size()));
+    const auto tail_len = line.size() - static_cast<size_t>(start_x);
+    if( m_PromptLineTail.size() == tail_len ) {
+        for( size_t i = 0; i != tail_len; ++i ) {
+            const char32_t cur = line[static_cast<size_t>(start_x) + i].l;
+            const char32_t orig = m_PromptLineTail[i];
+            const bool cur_blank = (cur == 0 || cur == ' ');
+            const bool orig_blank = (orig == 0 || orig == ' ');
+            if( cur_blank && orig_blank )
+                continue;
+            if( cur != orig )
+                return false;
+        }
+        return true;
     }
 
-    return virgin;
+    return std::all_of(std::begin(line) + start_x, std::end(line), [](const ScreenBuffer::Space &sp) {
+        return sp.l == 0 || sp.l == ' ';
+    });
 }
 
 - (void)runPasteMenu:(const std::vector<std::string> &)_strings

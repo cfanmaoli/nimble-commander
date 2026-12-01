@@ -101,7 +101,7 @@ private:
 
     void InformDirectoryChanged(const std::string &_dir_wth_sl);
 
-    void BasicOptsSetup(ftp::CURLInstance *_inst);
+    void BasicOptsSetup(ftp::CURLInstance *_inst) const;
     const class VFSNetFTPHostConfiguration &Config() const noexcept;
 
     std::unique_ptr<ftp::Cache> m_Cache;

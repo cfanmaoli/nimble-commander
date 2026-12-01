@@ -766,6 +766,41 @@ TEST_CASE(PREFIX "RemoveTagFromAllItems", "[!mayfail]")
     CHECK(Tags::ReadTags(p3) == std::vector<Tags::Tag>{{&label2, color2}});
 }
 
+TEST_CASE(PREFIX "MatchesTag and RemoveMatchingTag deduplicate color aliases")
+{
+    using C = Tags::Color;
+    const auto tag = [](std::string_view _l, Tags::Color _c) { return Tags::Tag(Tags::Tag::Internalize(_l), _c); };
+
+    CHECK(Tags::MatchesTag(tag("Gray", C::Gray), tag("Grey", C::Gray)));
+    CHECK(Tags::MatchesTag(tag("Red", C::Red), tag("Красный", C::Red)));
+    CHECK_FALSE(Tags::MatchesTag(tag("Custom", C::Red), tag("Red", C::Red)));
+    CHECK_FALSE(Tags::MatchesTag(tag("Custom", C::Red), tag("Other", C::Red)));
+
+    const TempTestDir dir;
+    const auto path = dir.directory / "alias.txt";
+    close(open(path.c_str(), O_CREAT, S_IRUSR | S_IWUSR));
+
+    REQUIRE(Tags::WriteTags(path, std::vector<Tags::Tag>{tag("Grey", C::Gray)}));
+    REQUIRE(Tags::AddTag(path, tag("Gray", C::Gray)));
+    CHECK(Tags::ReadTags(path).size() == 1);
+
+    REQUIRE(Tags::RemoveMatchingTag(path, tag("Gray", C::Gray)));
+    CHECK(Tags::ReadTags(path).empty());
+}
+
+TEST_CASE(PREFIX "Deduces standard color for ASCII tag without newline color code")
+{
+    // bplist containing ["Red"] without trailing "\n6"
+    const uint8_t plist[] = {0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xa1, 0x01, 0x53, 0x52,
+                             0x65, 0x64, 0x08, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01,
+                             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+                             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0e};
+    const auto parsed = Tags::ParseMDItemUserTags({reinterpret_cast<const std::byte *>(plist), sizeof(plist)});
+    REQUIRE(parsed.size() == 1);
+    CHECK(parsed[0].Label() == "Red");
+    CHECK(parsed[0].Color() == Tags::Color::Red);
+}
+
 } // namespace
 
 #undef PREFIX

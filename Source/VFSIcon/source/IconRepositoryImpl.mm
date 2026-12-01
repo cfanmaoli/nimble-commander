@@ -130,6 +130,7 @@ void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingIt
     slot.file_size = _item.Size();
     slot.file_mtime = _item.MTime();
     slot.file_mode = _item.UnixMode();
+    slot.file_flags = _item.UnixFlags();
     slot.state = SlotState::Production;
 
     auto work_block = [this, alive = m_Alive, slot_index, context] {
@@ -271,7 +272,8 @@ int IconRepositoryImpl::ToIndex(SlotKey _key)
 
 bool IconRepositoryImpl::HasFileChanged(const Slot &_slot, const VFSListingItem &_item)
 {
-    return _slot.file_size != _item.Size() || _slot.file_mtime != _item.MTime() || _slot.file_mode != _item.UnixMode();
+    return _slot.file_size != _item.Size() || _slot.file_mtime != _item.MTime() ||
+           _slot.file_mode != _item.UnixMode() || _slot.file_flags != _item.UnixFlags();
 }
 
 static NSImage *BestFromLookupResult(const IconBuilder::LookupResult &_lr)

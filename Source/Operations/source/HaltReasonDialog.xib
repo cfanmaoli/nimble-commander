@@ -9,9 +9,12 @@
         <customObject id="-2" userLabel="File's Owner" customClass="NCOpsHaltReasonDialog">
             <connections>
                 <outlet property="appIcon" destination="htH-37-L1T" id="qHi-Gb-JT3"/>
+                <outlet property="closeButton" destination="9zl-iE-hls" id="ncH-cl-Btn"/>
                 <outlet property="errorLabel" destination="G0J-gI-2o4" id="dvv-m3-T50"/>
+                <outlet property="errorLabelPrompt" destination="myL-lZ-nj7" id="ncH-er-Prm"/>
                 <outlet property="messageLabel" destination="4Zu-z5-EXm" id="uCJ-28-sys"/>
                 <outlet property="pathLabel" destination="iyb-Uy-XBD" id="yvW-RM-skf"/>
+                <outlet property="pathLabelPrompt" destination="24v-y8-bvO" id="ncH-pt-Prm"/>
                 <outlet property="window" destination="F0z-JX-Cv5" id="gIp-Ho-8D9"/>
             </connections>
         </customObject>

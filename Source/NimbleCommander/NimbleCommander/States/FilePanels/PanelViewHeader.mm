@@ -133,8 +133,6 @@ static bool IsDark(NSColor *_color);
         m_BusyIndicator.style = NSProgressIndicatorStyleSpinning;
         m_BusyIndicator.controlSize = NSControlSizeSmall;
         m_BusyIndicator.displayedWhenStopped = false;
-        if( IsDark(m_Theme->ActiveBackgroundColor()) )
-            m_BusyIndicator.appearance = [NSAppearance appearanceNamed:NSAppearanceNameVibrantDark];
         [self addSubview:m_BusyIndicator positioned:NSWindowAbove relativeTo:m_PathTextField];
 
         [self setupAppearance];
@@ -160,6 +158,9 @@ static bool IsDark(NSColor *_color);
 
     const bool active = m_Active;
     m_Background = active ? m_Theme->ActiveBackgroundColor() : m_Theme->InactiveBackgroundColor();
+    m_BusyIndicator.appearance = IsDark(m_Theme->ActiveBackgroundColor())
+                                     ? [NSAppearance appearanceNamed:NSAppearanceNameVibrantDark]
+                                     : [NSAppearance appearanceNamed:NSAppearanceNameVibrantLight];
 
     NSColor *text_color = active ? m_Theme->ActiveTextColor() : m_Theme->TextColor();
     m_NormalPathTextColor = text_color;

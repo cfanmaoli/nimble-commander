@@ -100,6 +100,7 @@ private:
     struct Slot {
         SlotState state = SlotState::Empty;
         mode_t file_mode = 0;
+        uint32_t file_flags = 0;
         uint64_t file_size = 0;
         time_t file_mtime = 0;
         NSImage *icon = nil;

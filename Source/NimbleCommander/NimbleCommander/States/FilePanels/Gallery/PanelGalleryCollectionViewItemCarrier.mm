@@ -360,6 +360,27 @@ static bool HasNoModifiers(NSEvent *_event)
     return (m & mask) == 0;
 }
 
+- (bool)filenameHitTest:(NSPoint)_position
+{
+    const NSRect text_rect = [self calculateTextSegmentFromBounds:self.bounds];
+    if( !NSPointInRect(_position, text_rect) )
+        return false;
+    if( m_AttrStrings.empty() )
+        [self buildTextAttributes];
+    double line_top = text_rect.origin.y + text_rect.size.height;
+    for( NSAttributedString *attr_str : m_AttrStrings ) {
+        const double line_bottom = line_top - m_ItemLayout.font_height;
+        if( _position.y >= line_bottom && _position.y <= line_top ) {
+            const NSRect rc = [attr_str boundingRectWithSize:NSMakeSize(text_rect.size.width, 0) options:0 context:nil];
+            const double width = std::min(rc.size.width, text_rect.size.width);
+            const double x_origin = text_rect.origin.x + ((text_rect.size.width - width) / 2.);
+            return _position.x >= x_origin && _position.x <= x_origin + width;
+        }
+        line_top = line_bottom;
+    }
+    return false;
+}
+
 - (void)mouseDown:(NSEvent *)_event
 {
     const NSPoint local_point = [self convertPoint:_event.locationInWindow fromView:nil];
@@ -377,7 +398,8 @@ static bool HasNoModifiers(NSEvent *_event)
     if( my_index < 0 )
         return;
 
-    m_PermitFieldRenaming = m_Controller.selected && m_Controller.panelActive && HasNoModifiers(_event);
+    m_PermitFieldRenaming = m_Controller.selected && m_Controller.panelActive && HasNoModifiers(_event) &&
+                            [self filenameHitTest:local_point];
 
     [m_Controller.galleryView.panelView panelItem:my_index mouseDown:_event];
 

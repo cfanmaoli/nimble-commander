@@ -194,7 +194,7 @@ static const auto g_ConfigGapPath = "filePanel.general.bottomGapForOverlappedTer
 - (void)synchronizeOverlappedTerminalWithPanel:(PanelController *)_pc
 {
     if( _pc.isUniform && _pc.vfs->IsNativeFS() && self.overlappedTerminalVisible &&
-        m_OverlappedTerminal->terminal.isShellVirgin )
+        (m_OverlappedTerminal->terminal.isShellVirgin || m_OverlappedTerminal->terminal.isChDirInProgress) )
         [m_OverlappedTerminal->terminal changeWorkingDirectory:_pc.currentDirectoryPath];
 }
 

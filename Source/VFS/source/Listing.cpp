@@ -888,6 +888,14 @@ ListingInput Listing::Compose(const std::vector<base::intrusive_ptr<const Listin
 
 VFSListingPtr Listing::ProduceUpdatedTemporaryPanelListing(const Listing &_original, VFSCancelChecker _cancel_checker)
 {
+    return ProduceUpdatedTemporaryPanelListing(_original, std::move(_cancel_checker), {});
+}
+
+VFSListingPtr Listing::ProduceUpdatedTemporaryPanelListing(
+    const Listing &_original,
+    VFSCancelChecker _cancel_checker,
+    const std::function<std::optional<std::string>(unsigned)> &_renamed_filename)
+{
     ListingInput result;
     unsigned count = 0;
     result.title = _original.Title();
@@ -910,12 +918,33 @@ VFSListingPtr Listing::ProduceUpdatedTemporaryPanelListing(const Listing &_origi
         if( _cancel_checker && _cancel_checker() )
             return nullptr;
 
-        path.assign(_original.Directory(i));
-        path.append(_original.Filename(i));
-
         const uint64_t stat_flags = _original.IsSymlink(i) ? VFSFlags::F_NoFollow : 0;
-        if( const std::expected<VFSStat, Error> st = _original.Host(i)->Stat(path, stat_flags, _cancel_checker) ) {
-            result.filenames.emplace_back(_original.Filename(i));
+        std::string_view effective_filename = _original.Filename(i);
+        std::optional<std::string> renamed_storage;
+        bool was_renamed = false;
+        std::expected<VFSStat, Error> st = std::unexpected(Error{Error::POSIX, ENOENT});
+
+        if( _renamed_filename ) {
+            if( auto candidate = _renamed_filename(i); candidate && !candidate->empty() ) {
+                path.assign(_original.Directory(i));
+                path.append(*candidate);
+                st = _original.Host(i)->Stat(path, stat_flags, _cancel_checker);
+                if( st ) {
+                    renamed_storage = std::move(candidate);
+                    effective_filename = *renamed_storage;
+                    was_renamed = true;
+                }
+            }
+        }
+
+        if( !st ) {
+            path.assign(_original.Directory(i));
+            path.append(_original.Filename(i));
+            st = _original.Host(i)->Stat(path, stat_flags, _cancel_checker);
+        }
+
+        if( st ) {
+            result.filenames.emplace_back(effective_filename);
             result.unix_modes.emplace_back(_original.UnixMode(i));
             result.unix_types.emplace_back(_original.UnixType(i));
             result.hosts.insert(count, _original.Host(i));
@@ -943,7 +972,7 @@ VFSListingPtr Listing::ProduceUpdatedTemporaryPanelListing(const Listing &_origi
             // mb update symlink too?
             if( _original.HasSymlink(i) )
                 result.symlinks.insert(count, _original.Symlink(i));
-            if( _original.HasDisplayFilename(i) )
+            if( !was_renamed && _original.HasDisplayFilename(i) )
                 result.display_filenames.insert(count, _original.m_DisplayFilenames[i]);
 
             count++;

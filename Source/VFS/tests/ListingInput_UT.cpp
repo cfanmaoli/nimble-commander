@@ -445,6 +445,47 @@ TEST_CASE(PREFIX "Build adopts pre-packed filename_arena directly and validates 
     CHECK_THROWS_AS(Listing::Build(std::move(bad_offsets)), std::logic_error);
 }
 
+TEST_CASE(PREFIX "ProduceUpdatedTemporaryPanelListing reflects in-place renamed entry")
+{
+    const TestDir dir;
+    const auto dir_path = dir.directory;
+    const auto a_path = dir_path / "a.txt";
+    const auto a_new_path = dir_path / "a_renamed.txt";
+    const auto b_path = dir_path / "b.txt";
+    REQUIRE(close(open(a_path.c_str(), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)) == 0);
+    REQUIRE(close(open(b_path.c_str(), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)) == 0);
+
+    ListingInput input;
+    input.title = "Temp";
+    input.hosts.reset(variable_container<>::type::dense);
+    input.directories.reset(variable_container<>::type::dense);
+    const std::string &dir_str = dir_path.native();
+    input.filenames = {"a.txt", "b.txt"};
+    input.unix_modes = {S_IFREG | 0644, S_IFREG | 0644};
+    input.unix_types = {DT_REG, DT_REG};
+    input.hosts.insert(0, TestEnv().vfs_native);
+    input.hosts.insert(1, TestEnv().vfs_native);
+    input.directories.insert(0, dir_str);
+    input.directories.insert(1, dir_str);
+
+    const auto orig = Listing::Build(std::move(input));
+    REQUIRE(orig);
+    REQUIRE_FALSE(orig->IsUniform());
+
+    std::filesystem::rename(a_path, a_new_path);
+
+    const auto updated =
+        Listing::ProduceUpdatedTemporaryPanelListing(*orig, {}, [](const unsigned _idx) -> std::optional<std::string> {
+            if( _idx == 0 )
+                return "a_renamed.txt";
+            return std::nullopt;
+        });
+    REQUIRE(updated);
+    REQUIRE(updated->Count() == 2);
+    CHECK(updated->Filename(0) == "a_renamed.txt");
+    CHECK(updated->Filename(1) == "b.txt");
+}
+
 } // namespace
 
 #undef PREFIX

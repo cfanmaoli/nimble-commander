@@ -396,13 +396,17 @@ static int CountMainWindows()
 {
     dispatch_assert_main_queue();
 
+    std::filesystem::path target_wd;
+    if( PanelController *pc = m_PanelState.activePanelController )
+        if( pc.isUniform && pc.vfs->IsNativeFS() )
+            target_wd = pc.currentDirectoryPath;
+
     if( m_Terminal == nil ) {
         const auto state = [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
                                                    nativeFSManager:NCAppDelegate.me.nativeFSManager
                                            actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
-        if( PanelController *pc = m_PanelState.activePanelController )
-            if( pc.isUniform && pc.vfs->IsNativeFS() )
-                state.initialWD = pc.currentDirectoryPath;
+        if( !target_wd.empty() )
+            state.initialWD = target_wd.native();
         [self pushState:state];
         m_Terminal = state;
     }
@@ -410,7 +414,7 @@ static int CountMainWindows()
         [self pushState:m_Terminal];
     }
 
-    [m_Terminal executeWithFullPath:_binary_path andArguments:_params];
+    [m_Terminal executeWithFullPath:_binary_path andArguments:_params at:target_wd];
 }
 
 - (void)RequestExternalEditorTerminalExecution:(const std::string &)_full_app_path

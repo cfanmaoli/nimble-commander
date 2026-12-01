@@ -6,6 +6,7 @@
 #include <Utility/PathManip.h>
 #include <Base/UnorderedUtil.h>
 #include <Cocoa/Cocoa.h>
+#include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <unordered_map>
 #include <ankerl/unordered_dense.h>
 #include <mutex>
@@ -38,16 +39,14 @@ inline T all_equal_or_default(InputIterator _first, InputIterator _last, UnaryPr
 static std::string GetDefaultHandlerPathForNativeItem(std::string_view _path)
 {
     std::string result;
-    const auto url = CFURLCreateFromFileSystemRepresentation(
-        nullptr, reinterpret_cast<const UInt8 *>(_path.data()), _path.length(), false);
-    if( url ) {
-        const auto handler_url = LSCopyDefaultApplicationURLForURL(url, kLSRolesAll, nullptr);
-
-        if( handler_url ) {
-            result = ((__bridge NSURL *)handler_url).path.fileSystemRepresentation;
-            CFRelease(handler_url);
+    const auto cf_url = CFURLCreateFromFileSystemRepresentation(
+        nullptr, reinterpret_cast<const UInt8 *>(_path.data()), static_cast<CFIndex>(_path.length()), false);
+    if( cf_url != nullptr ) {
+        NSURL *const ns_url = (__bridge_transfer NSURL *)cf_url;
+        if( NSURL *const handler_url = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:ns_url];
+            handler_url != nil && handler_url.path != nil ) {
+            result = handler_url.path.fileSystemRepresentation;
         }
-        CFRelease(url);
     }
     return result;
 }
@@ -55,13 +54,15 @@ static std::string GetDefaultHandlerPathForNativeItem(std::string_view _path)
 static std::vector<std::string> GetHandlersPathsForNativeItem(std::string_view _path)
 {
     std::vector<std::string> result;
-    const auto url = CFURLCreateFromFileSystemRepresentation(
-        nullptr, reinterpret_cast<const UInt8 *>(_path.data()), _path.length(), false);
-    if( url ) {
-        const auto apps = (__bridge_transfer NSArray *)LSCopyApplicationURLsForURL(url, kLSRolesAll);
+    const auto cf_url = CFURLCreateFromFileSystemRepresentation(
+        nullptr, reinterpret_cast<const UInt8 *>(_path.data()), static_cast<CFIndex>(_path.length()), false);
+    if( cf_url != nullptr ) {
+        NSURL *const ns_url = (__bridge_transfer NSURL *)cf_url;
+        NSArray<NSURL *> *const apps = [NSWorkspace.sharedWorkspace URLsForApplicationsToOpenURL:ns_url];
+        result.reserve(apps.count);
         for( NSURL *app_url in apps )
-            result.emplace_back(app_url.path.fileSystemRepresentation);
-        CFRelease(url);
+            if( app_url.path != nil )
+                result.emplace_back(app_url.path.fileSystemRepresentation);
     }
     return result;
 }
@@ -72,13 +73,12 @@ static std::string GetDefaultHandlerPathForUTI(const std::string &_uti)
     if( !uti )
         return {};
 
-    NSString *const bundle =
-        (__bridge_transfer NSString *)LSCopyDefaultRoleHandlerForContentType((__bridge CFStringRef)uti, kLSRolesAll);
-    if( !bundle )
+    UTType *const type = [UTType typeWithIdentifier:uti];
+    if( !type )
         return {};
 
-    NSURL *const app_url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundle];
-    if( app_url )
+    NSURL *const app_url = [NSWorkspace.sharedWorkspace URLForApplicationToOpenContentType:type];
+    if( app_url != nil && app_url.path != nil )
         return app_url.path.fileSystemRepresentation;
     return {};
 }
@@ -89,12 +89,15 @@ static std::vector<std::string> GetHandlersPathsForUTI(const std::string &_uti)
     if( !uti )
         return {};
 
-    NSArray *const bundles =
-        (__bridge_transfer NSArray *)LSCopyAllRoleHandlersForContentType((__bridge CFStringRef)uti, kLSRolesAll);
+    UTType *const type = [UTType typeWithIdentifier:uti];
+    if( !type )
+        return {};
 
+    NSArray<NSURL *> *const apps = [NSWorkspace.sharedWorkspace URLsForApplicationsToOpenContentType:type];
     std::vector<std::string> result;
-    for( NSString *bundle in bundles )
-        if( NSURL *const app_url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundle] )
+    result.reserve(apps.count);
+    for( NSURL *app_url in apps )
+        if( app_url.path != nil )
             result.emplace_back(app_url.path.fileSystemRepresentation);
 
     return result;

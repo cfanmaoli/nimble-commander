@@ -208,9 +208,23 @@ DirectoryPathAutoCompletionImpl::DirectoryPathAutoCompletionImpl(VFSHostPtr _vfs
 
 std::vector<std::string> DirectoryPathAutoCompletionImpl::PossibleCompletions(const std::string &_path)
 {
-    const auto directory = ExtractDirectory(_path);
+    std::string lookup_path = _path;
+    if( m_VFS->IsNativeFS() && !lookup_path.empty() && lookup_path.front() == '~' ) {
+        if( lookup_path == "~" )
+            lookup_path = "~/";
+        if( NSString *const ns = [NSString stringWithUTF8StdString:lookup_path] ) {
+            NSString *const expanded = ns.stringByExpandingTildeInPath;
+            if( expanded != nil ) {
+                const bool had_slash = lookup_path.back() == '/';
+                lookup_path = expanded.fileSystemRepresentationSafe;
+                if( had_slash )
+                    lookup_path = EnsureTrailingSlash(lookup_path);
+            }
+        }
+    }
+    const auto directory = ExtractDirectory(lookup_path);
     if( const auto listing = ListingForDir(directory) ) {
-        const auto filename = ExtractFilename(_path);
+        const auto filename = ExtractFilename(lookup_path);
         const auto indices = ListDirsWithPrefix(*listing, filename);
 
         std::vector<std::string> directories;
@@ -227,6 +241,9 @@ std::vector<std::string> DirectoryPathAutoCompletionImpl::PossibleCompletions(co
 
 std::string DirectoryPathAutoCompletionImpl::Complete(const std::string &_path, const std::string &_completion)
 {
+    if( _path == "~" )
+        return EnsureTrailingSlash("~/" + _completion);
+
     std::filesystem::path path = _path;
 
     if( path.has_filename() )

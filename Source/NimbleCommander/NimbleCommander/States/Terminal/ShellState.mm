@@ -310,6 +310,13 @@ static const auto g_CustomPath = "terminal.customShellPath";
     m_Task->ExecuteWithFullPath(_binary_path, _params);
 }
 
+- (void)executeWithFullPath:(const std::filesystem::path &)_binary_path
+               andArguments:(std::span<const std::string>)_params
+                         at:(const std::filesystem::path &)_cwd
+{
+    m_Task->ExecuteWithFullPath(_binary_path, _params, _cwd);
+}
+
 - (bool)windowStateShouldClose:(NCMainWindowController *)sender
 {
     if( m_Task->State() == ShellTask::TaskState::Dead || m_Task->State() == ShellTask::TaskState::Inactive ||

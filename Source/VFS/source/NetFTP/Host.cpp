@@ -164,20 +164,28 @@ FTPHost::DownloadListing(ftp::CURLInstance *_inst, const char *_path, const VFSC
     Log::Trace("Request: {}", request);
 
     std::string response;
-    _inst->call_lock.lock();
-    _inst->EasySetOpt(CURLOPT_URL, request.c_str());
-    _inst->EasySetOpt(CURLOPT_WRITEFUNCTION, CURLWriteDataIntoString);
-    _inst->EasySetOpt(CURLOPT_WRITEDATA, &response);
-    _inst->EasySetupProgFunc();
-    _inst->prog_func = [=](curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-        if( !_cancel_checker )
-            return 0;
-        return _cancel_checker() ? 1 : 0;
-    };
+    CURLcode result = CURLE_OK;
+    {
+        const std::lock_guard<std::mutex> lock{_inst->call_lock};
+        _inst->EasySetOpt(CURLOPT_URL, request.c_str());
+        _inst->EasySetOpt(CURLOPT_WRITEFUNCTION, CURLWriteDataIntoString);
+        _inst->EasySetOpt(CURLOPT_WRITEDATA, &response);
+        _inst->EasySetupProgFunc();
+        _inst->prog_func = [=](curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+            if( !_cancel_checker )
+                return 0;
+            return _cancel_checker() ? 1 : 0;
+        };
 
-    const CURLcode result = _inst->PerformEasy();
-    _inst->EasyClearProgFunc();
-    _inst->call_lock.unlock();
+        result = _inst->PerformEasy();
+        _inst->EasyClearProgFunc();
+        if( result != CURLE_OK ) {
+            // Flush libcurl's cached dead TCP connection (e.g. after network/VPN switch).
+            curl_easy_cleanup(_inst->curl);
+            _inst->curl = curl_easy_init();
+            BasicOptsSetup(_inst);
+        }
+    }
 
     Log::Trace("CURLcode = {}", std::to_underlying(result));
 
@@ -372,8 +380,7 @@ std::expected<std::shared_ptr<VFSFile>, Error> FTPHost::CreateFile(std::string_v
     return file;
 }
 
-std::expected<void, Error> FTPHost::Unlink(std::string_view _path,
-                                           [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+std::expected<void, Error> FTPHost::Unlink(std::string_view _path, const VFSCancelChecker &_cancel_checker)
 {
     using namespace ftp;
     const std::filesystem::path path = _path;
@@ -401,25 +408,22 @@ std::expected<void, Error> FTPHost::Unlink(std::string_view _path,
 
     curlm_e = curl->Attach();
     assert(curlm_e == CURLM_OK);
-    const CURLcode curl_res = curl->PerformMulti();
+    const CURLcode curl_res = curl->PerformMulti(_cancel_checker);
 
     curl_slist_free_all(header);
 
-    if( curl_res == CURLE_OK )
+    if( curl_res == CURLE_OK ) {
         m_Cache->CommitUnlink(_path);
-
-    CommitIOInstanceAtDir(parent_path, std::move(curl));
-
-    if( curl_res == CURLE_OK )
+        CommitIOInstanceAtDir(parent_path, std::move(curl));
         return {};
+    }
 
     return std::unexpected(CURLErrorToError(curl_res));
 }
 
 // _mode is ignored, since we can't specify any access mode from ftp
-std::expected<void, Error> FTPHost::CreateDirectory(std::string_view _path,
-                                                    [[maybe_unused]] int _mode,
-                                                    [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+std::expected<void, Error>
+FTPHost::CreateDirectory(std::string_view _path, [[maybe_unused]] int _mode, const VFSCancelChecker &_cancel_checker)
 {
     using namespace ftp;
     const std::filesystem::path path = EnsureNoTrailingSlash(std::string(_path));
@@ -448,23 +452,20 @@ std::expected<void, Error> FTPHost::CreateDirectory(std::string_view _path,
     curlm_e = curl->Attach();
     assert(curlm_e == CURLM_OK);
 
-    const CURLcode curl_e = curl->PerformMulti();
+    const CURLcode curl_e = curl->PerformMulti(_cancel_checker);
 
     curl_slist_free_all(header);
 
-    if( curl_e == CURLE_OK )
+    if( curl_e == CURLE_OK ) {
         m_Cache->CommitMKD(path.native());
-
-    CommitIOInstanceAtDir(parent_path, std::move(curl));
-
-    if( curl_e == CURLE_OK )
+        CommitIOInstanceAtDir(parent_path, std::move(curl));
         return {};
+    }
 
     return std::unexpected(CURLErrorToError(curl_e));
 }
 
-std::expected<void, Error> FTPHost::RemoveDirectory(std::string_view _path,
-                                                    [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+std::expected<void, Error> FTPHost::RemoveDirectory(std::string_view _path, const VFSCancelChecker &_cancel_checker)
 {
     using namespace ftp;
     const std::filesystem::path path = EnsureNoTrailingSlash(std::string(_path));
@@ -492,23 +493,20 @@ std::expected<void, Error> FTPHost::RemoveDirectory(std::string_view _path,
 
     curlm_e = curl->Attach();
     assert(curlm_e == CURLM_OK);
-    const CURLcode curl_res = curl->PerformMulti();
+    const CURLcode curl_res = curl->PerformMulti(_cancel_checker);
     curl_slist_free_all(header);
 
-    if( curl_res == CURLE_OK )
+    if( curl_res == CURLE_OK ) {
         m_Cache->CommitRMD(path.native());
-
-    CommitIOInstanceAtDir(parent_path, std::move(curl));
-
-    if( curl_res == CURLE_OK )
+        CommitIOInstanceAtDir(parent_path, std::move(curl));
         return {};
+    }
 
     return std::unexpected(CURLErrorToError(curl_res));
 }
 
-std::expected<void, Error> FTPHost::Rename(std::string_view _old_path,
-                                           std::string_view _new_path,
-                                           [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+std::expected<void, Error>
+FTPHost::Rename(std::string_view _old_path, std::string_view _new_path, const VFSCancelChecker &_cancel_checker)
 {
     using namespace std::string_literals;
     using namespace ftp;
@@ -541,17 +539,15 @@ std::expected<void, Error> FTPHost::Rename(std::string_view _old_path,
 
     curlm_e = curl->Attach();
     assert(curlm_e == CURLM_OK);
-    const CURLcode curl_res = curl->PerformMulti();
+    const CURLcode curl_res = curl->PerformMulti(_cancel_checker);
 
     curl_slist_free_all(header);
 
-    if( curl_res == CURLE_OK )
+    if( curl_res == CURLE_OK ) {
         m_Cache->CommitRename(old_path.native(), new_path.native());
-
-    CommitIOInstanceAtDir(old_parent_path, std::move(curl));
-
-    if( curl_res == CURLE_OK )
+        CommitIOInstanceAtDir(old_parent_path, std::move(curl));
         return {};
+    }
 
     return std::unexpected(CURLErrorToError(curl_res));
 }
@@ -660,14 +656,17 @@ void FTPHost::CommitIOInstanceAtDir(const std::filesystem::path &_dir, std::uniq
     assert(!_dir.empty() && _dir.native().back() == '/');
     const std::lock_guard<std::mutex> lock(m_IOIntancesLock);
 
+    if( _i->IsAttached() )
+        _i->Detach();
     _i->EasyReset();
     BasicOptsSetup(_i.get());
     m_IOIntances[_dir] = std::move(_i);
 }
 
-void FTPHost::BasicOptsSetup(ftp::CURLInstance *_inst)
+void FTPHost::BasicOptsSetup(ftp::CURLInstance *_inst) const
 {
     using namespace ftp;
+    _inst->EasySetOpt(CURLOPT_NOSIGNAL, 1L);
     _inst->EasySetOpt(CURLOPT_VERBOSE, g_CURLVerbose);
     _inst->EasySetOpt(CURLOPT_FTP_FILEMETHOD, g_CURLFTPMethod);
 
@@ -680,11 +679,14 @@ void FTPHost::BasicOptsSetup(ftp::CURLInstance *_inst)
     if( Config().active )
         _inst->EasySetOpt(CURLOPT_FTPPORT, "-");
 
-    // Timeouts
-    _inst->EasySetOpt(CURLOPT_CONNECTTIMEOUT, 30L);       // 30s connection timeout
-    _inst->EasySetOpt(CURLOPT_FTP_RESPONSE_TIMEOUT, 30L); // 30s for FTP responses
+    // Timeouts and TCP keepalive so network/VPN switches abort stalled sockets promptly
+    _inst->EasySetOpt(CURLOPT_TCP_KEEPALIVE, 1L);
+    _inst->EasySetOpt(CURLOPT_TCP_KEEPIDLE, 15L);
+    _inst->EasySetOpt(CURLOPT_TCP_KEEPINTVL, 5L);
+    _inst->EasySetOpt(CURLOPT_CONNECTTIMEOUT, 15L);       // 15s connection timeout
+    _inst->EasySetOpt(CURLOPT_FTP_RESPONSE_TIMEOUT, 15L); // 15s for FTP responses
     _inst->EasySetOpt(CURLOPT_LOW_SPEED_LIMIT, 1L);       // Abort if < 1 byte/sec
-    _inst->EasySetOpt(CURLOPT_LOW_SPEED_TIME, 60L);       // For 60 seconds
+    _inst->EasySetOpt(CURLOPT_LOW_SPEED_TIME, 20L);       // For 20 seconds
 
     // TODO: SSL support
     // _inst->EasySetOpt(CURLOPT_USE_SSL, CURLUSESSL_TRY);

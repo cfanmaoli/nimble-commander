@@ -27,6 +27,7 @@ public:
     struct FileStateHint {
         uint64_t size = 0;
         uint64_t mtime = 0;
+        uint32_t flags = 0;
     };
 
     using ThumbnailCallback = std::function<void(NSImage *)>;

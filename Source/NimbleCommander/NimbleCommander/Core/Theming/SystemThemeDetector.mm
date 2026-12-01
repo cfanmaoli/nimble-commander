@@ -71,9 +71,11 @@ SystemThemeDetector::SystemThemeDetector() : I(std::make_unique<Impl>())
     I->appearance = Impl::Detect();
     I->shim = [[NCSystemThemeDetectorObjCShim alloc] init];
     I->shim.onChange = [this] {
-        // The 30ms delay is to partially mitigate a race condition between the 'AppleInterfaceThemeChangedNotification'
-        // notification and setting the 'AppleInterfaceStyle' value.
+        // The delayed re-checks mitigate a race condition between 'AppleInterfaceThemeChangedNotification'
+        // and cfprefsd flushing the updated 'AppleInterfaceStyle' value (especially during automatic
+        // light/dark transitions). OnChanged() is idempotent when the appearance has not changed.
         dispatch_to_main_queue_after(std::chrono::milliseconds{30}, [this] { OnChanged(); });
+        dispatch_to_main_queue_after(std::chrono::milliseconds{250}, [this] { OnChanged(); });
     };
 }
 
@@ -101,16 +103,14 @@ ThemeAppearance SystemThemeDetector::SystemAppearance() const noexcept
 
 ThemeAppearance SystemThemeDetector::Impl::Detect()
 {
-    // TODO: check me on different versions!
-    NSString *const style = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"];
-    if( style == nil )
+    const CFPropertyListRef raw = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
+    if( raw == nullptr )
         return ThemeAppearance::Light;
-    else {
-        if( [style.lowercaseString containsString:@"dark"] )
-            return ThemeAppearance::Dark;
-        else
-            return ThemeAppearance::Light;
-    }
+    const bool is_dark =
+        CFGetTypeID(raw) == CFStringGetTypeID() &&
+        [(__bridge NSString *)raw rangeOfString:@"dark" options:NSCaseInsensitiveSearch].location != NSNotFound;
+    CFRelease(raw);
+    return is_dark ? ThemeAppearance::Dark : ThemeAppearance::Light;
 }
 
 void SystemThemeDetector::OnChanged()

@@ -1,5 +1,4 @@
 // Copyright (C) 2014-2026 Michael Kazakov. Subject to GNU General Public License version 3.
-#include <RoutedIO/Trash.h>
 #include <Security/Security.h>
 #include <cerrno>
 #include <cstdio>
@@ -526,24 +525,6 @@ static bool HandleKillPG(xpc_object_t _event) noexcept
     return true;
 }
 
-static bool HandleTrash(xpc_object_t _event) noexcept
-{
-    const xpc_object_t xpc_path = xpc_dictionary_get_value(_event, "path");
-    if( xpc_path == nullptr || xpc_get_type(xpc_path) != XPC_TYPE_STRING )
-        return false;
-    const char *const path = xpc_string_get_string_ptr(xpc_path);
-    assert(path != nullptr);
-
-    const int result = nc::routedio::TrashItemAtPath(path);
-    if( result == 0 ) {
-        send_reply_ok(_event);
-    }
-    else {
-        send_reply_error(_event, errno);
-    }
-    return true;
-}
-
 static bool HandleGetAttrListBulk(xpc_object_t _event) noexcept
 {
     const int dir_fd = xpc_dictionary_dup_fd(_event, "fd");
@@ -614,7 +595,7 @@ static bool HandleGetAttrListBulk(xpc_object_t _event) noexcept
     return true;
 }
 
-static constexpr frozen::unordered_map<frozen::string, bool (*)(xpc_object_t), 25> g_Handlers{
+static constexpr frozen::unordered_map<frozen::string, bool (*)(xpc_object_t), 24> g_Handlers{
     {"heartbeat", HandleHeartbeat},               //
     {"cleanup_legacy_v2", HandleCleanupLegacyV2}, //
     {"uninstall", HandleUninstall},               //
@@ -638,7 +619,6 @@ static constexpr frozen::unordered_map<frozen::string, bool (*)(xpc_object_t), 2
     {"symlink", HandleSymlink},                   //
     {"link", HandleLink},                         //
     {"killpg", HandleKillPG},                     //
-    {"trash", HandleTrash},                       //
     {"getattrlistbulk", HandleGetAttrListBulk}    //
 };
 

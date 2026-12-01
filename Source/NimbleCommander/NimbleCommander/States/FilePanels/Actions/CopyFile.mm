@@ -162,13 +162,18 @@ void CopyAs::Perform(MainWindowFilePanelState *_target, id /*_sender*/) const
       op->ObserveUnticketed(nc::ops::Operation::NotifyAboutFinish, update);
 
       __weak PanelController *weak_panel = act_pc;
+      const std::weak_ptr<nc::ops::Copying> weak_op = op;
       op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [=] {
+          std::string actual_path = path;
+          if( const auto strong_op = weak_op.lock() )
+              if( auto written = strong_op->FirstWrittenDestinationPath() )
+                  actual_path = std::move(*written);
           dispatch_to_main_queue([=] {
               if( PanelController *const panel = weak_panel ) {
                   if( panel.isUniform &&
-                      panel.currentDirectoryPath == std::filesystem::path(path).parent_path().native() + "/" ) {
+                      panel.currentDirectoryPath == std::filesystem::path(actual_path).parent_path().native() + "/" ) {
                       nc::panel::DelayedFocusing req;
-                      req.filename = std::filesystem::path(path).filename().native();
+                      req.filename = std::filesystem::path(actual_path).filename().native();
                       [panel scheduleDelayedFocusing:req];
                   }
               }
@@ -300,10 +305,15 @@ void MoveAs::Perform(MainWindowFilePanelState *_target, id /*_sender*/) const
       op->ObserveUnticketed(nc::ops::Operation::NotifyAboutFinish, update);
 
       __weak auto cur = act_pc;
+      const std::weak_ptr<nc::ops::Copying> weak_op = op;
       op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [=] {
+          std::string actual_path = path;
+          if( const auto strong_op = weak_op.lock() )
+              if( auto written = strong_op->FirstWrittenDestinationPath() )
+                  actual_path = std::move(*written);
           dispatch_to_main_queue([=] {
               nc::panel::DelayedFocusing req;
-              req.filename = std::filesystem::path(path).filename().native();
+              req.filename = std::filesystem::path(actual_path).filename().native();
               [static_cast<PanelController *>(cur) scheduleDelayedFocusing:req];
           });
       });

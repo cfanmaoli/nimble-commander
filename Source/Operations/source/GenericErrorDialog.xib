@@ -15,6 +15,7 @@
                 <outlet property="errorLabelPrompt" destination="I1M-mX-9B6" id="Xr5-Q7-gTC"/>
                 <outlet property="messageLabel" destination="PVP-KA-Bex" id="BEj-JI-SWJ"/>
                 <outlet property="pathLabel" destination="w9F-1a-aUt" id="YQe-pZ-J9U"/>
+                <outlet property="pathLabelPrompt" destination="jUz-gF-Cf1" id="ncP-th-Prm"/>
                 <outlet property="window" destination="F0z-JX-Cv5" id="gIp-Ho-8D9"/>
             </connections>
         </customObject>

@@ -848,6 +848,70 @@ void ArchiveHost::CommitState(std::unique_ptr<arc::State> _state)
     }
 }
 
+namespace {
+
+// Read-only view over an already-opened random-access VFSFile (using thread-safe ReadAt/pread)
+// with its own independent cursor. Keeps archive extraction working even if the backing archive
+// file was renamed on disk after the ArchiveHost opened it.
+class SharedRandomReadFile final : public VFSFile
+{
+public:
+    explicit SharedRandomReadFile(VFSFilePtr _backing)
+        : VFSFile(_backing->Path(), _backing->Host()), m_Backing(std::move(_backing))
+    {
+    }
+
+    bool IsOpened() const override { return m_Backing && m_Backing->IsOpened(); }
+    ReadParadigm GetReadParadigm() const override { return ReadParadigm::Random; }
+    std::expected<uint64_t, Error> Size() const override { return m_Backing->Size(); }
+    std::expected<uint64_t, Error> Pos() const override { return static_cast<uint64_t>(m_Pos); }
+    bool Eof() const override
+    {
+        const auto sz = m_Backing->Size();
+        return !sz || static_cast<uint64_t>(m_Pos) >= *sz;
+    }
+    std::expected<size_t, Error> Read(void *_buf, const size_t _size) override
+    {
+        const auto r = m_Backing->ReadAt(m_Pos, _buf, _size);
+        if( r )
+            m_Pos += static_cast<off_t>(*r);
+        return r;
+    }
+    std::expected<size_t, Error> ReadAt(const off_t _pos, void *_buf, const size_t _size) override
+    {
+        return m_Backing->ReadAt(_pos, _buf, _size);
+    }
+    std::expected<uint64_t, Error> Seek(const off_t _off, const int _basis) override
+    {
+        off_t target = 0;
+        if( _basis == Seek_Set ) {
+            target = _off;
+        }
+        else if( _basis == Seek_Cur ) {
+            target = m_Pos + _off;
+        }
+        else if( _basis == Seek_End ) {
+            const auto sz = m_Backing->Size();
+            if( !sz )
+                return std::unexpected(sz.error());
+            target = static_cast<off_t>(*sz) + _off;
+        }
+        else {
+            return std::unexpected(Error{Error::POSIX, EINVAL});
+        }
+        if( target < 0 )
+            return std::unexpected(Error{Error::POSIX, EINVAL});
+        m_Pos = target;
+        return static_cast<uint64_t>(m_Pos);
+    }
+
+private:
+    VFSFilePtr m_Backing;
+    off_t m_Pos = 0;
+};
+
+} // namespace
+
 std::expected<std::unique_ptr<arc::State>, Error> ArchiveHost::ArchiveStateForItem(const char *_filename)
 {
     const uint32_t requested_item = ItemUID(_filename);
@@ -869,8 +933,15 @@ std::expected<std::unique_ptr<arc::State>, Error> ArchiveHost::ArchiveStateForIt
             return std::unexpected(Error{Error::POSIX, ENOTSUP});
 
         if( !file->IsOpened() ) {
-            if( const std::expected<void, Error> rc = file->Open(VFSFlags::OF_Read); !rc )
-                return std::unexpected(rc.error());
+            if( const std::expected<void, Error> rc = file->Open(VFSFlags::OF_Read); !rc ) {
+                if( I->m_ArFile && I->m_ArFile->IsOpened() &&
+                    I->m_ArFile->GetReadParadigm() == VFSFile::ReadParadigm::Random ) {
+                    file = std::make_shared<SharedRandomReadFile>(I->m_ArFile);
+                }
+                else {
+                    return std::unexpected(rc.error());
+                }
+            }
         }
 
         auto new_state = std::make_unique<arc::State>(file, SpawnLibarchive());

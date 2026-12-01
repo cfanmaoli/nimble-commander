@@ -262,9 +262,22 @@ static bool HasNoModifiers(NSEvent *_event)
     return (m & mask) == 0;
 }
 
+- (bool)filenameHitTest:(NSPoint)_position
+{
+    const auto bounds = self.bounds;
+    const auto geometry = self.row.listView.geometry;
+    const auto text_rect = [self calculateTextSegmentFromBounds:bounds andGeometry:geometry];
+    const auto rc = [m_AttrString boundingRectWithSize:text_rect.size options:0 context:nil];
+    const auto width = std::min(rc.size.width, text_rect.size.width);
+    const auto hit_rect = NSMakeRect(text_rect.origin.x, 0., width, bounds.size.height);
+    return NSPointInRect(_position, hit_rect);
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
-    m_PermitFieldRenaming = self.row.selected && self.row.panelActive && HasNoModifiers(event);
+    const NSPoint local_point = [self convertPoint:event.locationInWindow fromView:nil];
+    m_PermitFieldRenaming =
+        self.row.selected && self.row.panelActive && HasNoModifiers(event) && [self filenameHitTest:local_point];
     [super mouseDown:event];
 }
 

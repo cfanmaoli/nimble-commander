@@ -115,6 +115,7 @@ void IconBuilderImpl::BuildRealIconAsync(const VFSListingItem &_item,
         auto hint = QLThumbnailsCache::FileStateHint{};
         hint.size = _item.Size();
         hint.mtime = _item.MTime();
+        hint.flags = _item.UnixFlags();
         if( _item.Size() <= 64ull * 1024 * 1024 && IsDirectImageExtension(_item.Extension()) ) {
             if( NSImage *const cached = m_QLThumbnailsCache->ThumbnailIfFresh(path, _icon_px_size, hint) ) {
                 BuildResult result;

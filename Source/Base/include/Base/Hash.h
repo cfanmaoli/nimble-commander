@@ -13,7 +13,6 @@ public:
     enum Mode : uint8_t {
         Adler32,
         CRC32,
-        SHA1_160,
         SHA2_224,
         SHA2_256,
         SHA2_384,

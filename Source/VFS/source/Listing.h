@@ -65,6 +65,10 @@ public:
 
     static base::intrusive_ptr<const Listing> ProduceUpdatedTemporaryPanelListing(const Listing &_original,
                                                                                   VFSCancelChecker _cancel_checker);
+    static base::intrusive_ptr<const Listing>
+    ProduceUpdatedTemporaryPanelListing(const Listing &_original,
+                                        VFSCancelChecker _cancel_checker,
+                                        const std::function<std::optional<std::string>(unsigned)> &_renamed_filename);
 
     /**
      * Returns items amount in this listing.

@@ -36,7 +36,7 @@ struct CURLInstance {
     CURLMcode Attach();
     CURLMcode Detach();
     [[nodiscard]] CURLcode PerformEasy() const;
-    [[nodiscard]] CURLcode PerformMulti() const;
+    [[nodiscard]] CURLcode PerformMulti(const VFSCancelChecker &_cancel_checker = {}) const;
 
     void EasySetupProgFunc(); // after this call client code can set/change prog_func, that will be
                               // called upon curl work and thus control it's flow

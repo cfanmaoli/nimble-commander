@@ -1178,6 +1178,9 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
                           backgroundColor:CurrentTheme().FilePanelsListHeaderBackgroundColor()];
         }
     }
+    [m_TableView.headerView setNeedsDisplay:true];
+    [m_TableView.cornerView setNeedsDisplay:true];
+    [m_ScrollView setNeedsDisplay:true];
 
     // Notify both active and stashed rows about the theme change
     [m_TableView enumerateAvailableRowViewsUsingBlock:^(PanelListViewRowView *_row_view, [[maybe_unused]] long _row) {

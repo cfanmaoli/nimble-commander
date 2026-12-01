@@ -34,6 +34,7 @@ public:
     };
 
     enum Stage Stage() const noexcept;
+    std::optional<std::string> FirstWrittenDestinationPath() const;
     bool IsSingleInitialItemProcessing() const noexcept;
     bool IsSingleScannedItemProcessing() const noexcept;
     const std::vector<VFSListingItem> &SourceItems() const noexcept;
@@ -188,6 +189,8 @@ private:
     const std::string m_InitialDestinationPath; // must be an absolute path, used solely in AnalizeDestination()
     std::string m_DestinationPath;
     PathCompositionType m_PathCompositionType;
+    mutable spinlock m_FirstWrittenPathLock;
+    std::optional<std::string> m_FirstWrittenDestinationPath;
     nc::utility::NativeFSManager *const m_NativeFSManager;
 
     // Buffers are allocated once during the Job init and are used to manupulate files' bytes.

@@ -49,7 +49,8 @@ private:
     std::string m_URLRequest;
     uint64_t m_FileSize = 0;
     uint64_t m_FilePos = 0;
-    constexpr static const struct timeval m_SelectTimeout = {.tv_sec = 0, .tv_usec = 10000};
+    bool m_HasError = false;
+    static constexpr int m_PollTimeoutMs = 200;
 };
 
 } // namespace nc::vfs::ftp

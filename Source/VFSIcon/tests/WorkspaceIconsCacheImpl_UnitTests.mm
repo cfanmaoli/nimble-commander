@@ -66,3 +66,28 @@ TEST_CASE("WorkspaceIconsCacheImpl evicts the least recently used icons")
     for( int i = 0; i < WorkspaceIconsCacheImpl::CacheMaxSize(); ++i )
         cache.ProduceIcon(std::to_string(i));
 }
+
+TEST_CASE("WorkspaceIconsCacheImpl rebuilds icon when unix flags change")
+{
+    FileStateReaderMock file_state_reader;
+    IconBuilderMock icon_builder;
+    base::FileStateHint unlocked{};
+    unlocked.size = 128;
+    unlocked.mtime = 1000;
+    unlocked.mode = S_IFREG | 0644;
+    unlocked.flags = 0;
+
+    base::FileStateHint locked = unlocked;
+    locked.flags = UF_IMMUTABLE;
+
+    EXPECT_CALL(file_state_reader, ReadState(_))
+        .WillOnce(Return(unlocked))
+        .WillOnce(Return(unlocked))
+        .WillOnce(Return(locked));
+    EXPECT_CALL(icon_builder, Build(_)).Times(2).WillRepeatedly(Return(nil));
+
+    WorkspaceIconsCacheImpl cache{file_state_reader, icon_builder};
+    cache.ProduceIcon("/Fake/Locked.txt");
+    cache.ProduceIcon("/Fake/Locked.txt");
+    cache.ProduceIcon("/Fake/Locked.txt");
+}

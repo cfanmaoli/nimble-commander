@@ -218,6 +218,7 @@ struct ShellTask::Impl {
     std::string tcsh_semaphore_path;
 
     bool temporary_suppressed = false; // will give no output until a next bash prompt will show the requested_cwd path
+    int suppressed_mismatches = 0;
     std::string requested_cwd;
     std::string cwd;
 
@@ -630,12 +631,31 @@ void ShellTask::Impl::DoCalloutOnChildOutput(const void *_d, size_t _sz)
     }
 }
 
+static bool PathsEquivalent(std::string_view _a, std::string_view _b) noexcept
+{
+    const auto strip_trailing = [](std::string_view p) {
+        while( p.size() > 1 && p.back() == '/' )
+            p.remove_suffix(1);
+        return p;
+    };
+    const auto na = strip_trailing(_a);
+    const auto nb = strip_trailing(_b);
+    if( na == nb )
+        return true;
+    std::error_code ec_a;
+    std::error_code ec_b;
+    const auto ca = std::filesystem::weakly_canonical(std::filesystem::path{na}, ec_a);
+    const auto cb = std::filesystem::weakly_canonical(std::filesystem::path{nb}, ec_b);
+    return !ec_a && !ec_b && ca == cb;
+}
+
 void ShellTask::Impl::ProcessPwdPrompt(const void *_d, int _sz)
 {
     dispatch_assert_background_queue();
-    std::string current_cwd = cwd;
+    std::string current_cwd;
     bool do_nr_hack = false;
     bool current_wd_changed = false;
+    bool notify_pwd = false;
 
     std::string new_cwd(static_cast<const char *>(_d), _sz);
     while( !new_cwd.empty() && (new_cwd.back() == '\n' || new_cwd.back() == '\r') )
@@ -646,6 +666,7 @@ void ShellTask::Impl::ProcessPwdPrompt(const void *_d, int _sz)
     {
         const auto lock_g = std::lock_guard{lock};
 
+        current_cwd = cwd;
         cwd = new_cwd;
 
         if( current_cwd != cwd ) {
@@ -658,21 +679,34 @@ void ShellTask::Impl::ProcessPwdPrompt(const void *_d, int _sz)
             SetState(TaskState::Shell);
         }
 
-        if( temporary_suppressed && (requested_cwd.empty() || requested_cwd == cwd) ) {
-            temporary_suppressed = false;
-            if( !requested_cwd.empty() ) {
-                requested_cwd = "";
-                do_nr_hack = true;
+        if( temporary_suppressed ) {
+            if( requested_cwd.empty() || PathsEquivalent(requested_cwd, cwd) ) {
+                temporary_suppressed = false;
+                suppressed_mismatches = 0;
+                if( !requested_cwd.empty() ) {
+                    requested_cwd.clear();
+                    do_nr_hack = true;
+                }
+            }
+            else if( ++suppressed_mismatches >= 2 ) {
+                // First mismatch is expected from the leading Ctrl+C before `cd`; a second mismatch
+                // means `cd` itself failed, so stop suppressing output instead of wedging forever.
+                temporary_suppressed = false;
+                suppressed_mismatches = 0;
+                requested_cwd.clear();
             }
         }
+
+        notify_pwd = requested_cwd.empty();
     }
 
-    if( requested_cwd.empty() )
-        DoOnPwdPromptCallout(current_cwd, current_wd_changed);
     if( do_nr_hack )
         DoCalloutOnChildOutput("\n\r", 2);
 
     write(semaphore_pipe[1], "OK\n\r", 4);
+
+    if( notify_pwd )
+        DoOnPwdPromptCallout(current_cwd, current_wd_changed);
 }
 
 void ShellTask::Impl::DoOnPwdPromptCallout(std::string_view _cwd, bool _changed) const
@@ -778,6 +812,7 @@ void ShellTask::Impl::DoCleanUp()
     }
 
     temporary_suppressed = false;
+    suppressed_mismatches = 0;
     requested_cwd = "";
     cwd = "";
 
@@ -826,7 +861,7 @@ void ShellTask::ChDir(const std::filesystem::path &_new_cwd)
 
     {
         const auto lock = std::lock_guard{I->lock};
-        if( I->cwd == requested_cwd )
+        if( PathsEquivalent(I->cwd, requested_cwd) )
             return; // do nothing if current working directory is the same as requested
     }
 
@@ -837,6 +872,7 @@ void ShellTask::ChDir(const std::filesystem::path &_new_cwd)
     {
         const auto lock = std::lock_guard{I->lock};
         I->temporary_suppressed = true; // will show no output of shell when changing a directory
+        I->suppressed_mismatches = 0;
         I->requested_cwd = requested_cwd;
     }
 
@@ -855,15 +891,8 @@ void ShellTask::ChDir(const std::filesystem::path &_new_cwd)
 
 bool ShellTask::IsCurrentWD(const std::string_view _what) const noexcept
 {
-    if( utility::PathManip::HasTrailingSlash(_what) ) {
-        return I->cwd == _what;
-    }
-    else {
-        std::string_view cwd{I->cwd};
-        if( !cwd.empty() )
-            cwd.remove_suffix(1);
-        return cwd == _what;
-    }
+    const auto lock = std::lock_guard{I->lock};
+    return PathsEquivalent(I->cwd, _what);
 }
 
 void ShellTask::Execute(const char *_short_fn, const char *_at, const char *_parameters)
@@ -893,8 +922,8 @@ void ShellTask::Execute(const char *_short_fn, const char *_at, const char *_par
 
     std::string input;
     if( cwd )
-        input = fmt::format("cd '{}'; ./{}{}{}\n",
-                            *cwd,
+        input = fmt::format("cd {}; ./{}{}{}\n",
+                            EscapeShellFeed(*cwd),
                             cmd,
                             _parameters != nullptr ? " " : "",
                             _parameters != nullptr ? _parameters : "");
@@ -906,12 +935,29 @@ void ShellTask::Execute(const char *_short_fn, const char *_at, const char *_par
     WriteChildInput(input);
 }
 
-void ShellTask::ExecuteWithFullPath(const std::filesystem::path &_binary_path, std::span<const std::string> _arguments)
+void ShellTask::ExecuteWithFullPath(const std::filesystem::path &_binary_path,
+                                    std::span<const std::string> _arguments,
+                                    const std::filesystem::path &_at)
 {
     if( I->state != TaskState::Shell )
         return;
 
-    std::string cmd = EscapeShellFeed(_binary_path.native());
+    std::optional<std::string> target_cwd;
+    if( !_at.empty() ) {
+        std::string dir = _at.native();
+        if( utility::PathManip::HasTrailingSlash(dir) && dir.length() > 1 )
+            dir.pop_back();
+        if( !IsCurrentWD(dir) && IsDirectoryAvailableForBrowsing(dir) )
+            target_cwd = std::move(dir);
+    }
+
+    std::string cmd;
+    if( target_cwd ) {
+        cmd = "cd ";
+        cmd += EscapeShellFeed(*target_cwd);
+        cmd += "; ";
+    }
+    cmd += EscapeShellFeed(_binary_path.native());
     for( auto &arg : _arguments ) {
         cmd += ' ';
         cmd += EscapeShellFeed(arg);
@@ -1134,9 +1180,17 @@ std::string ShellTask::ComposePromptCommand() const
     // 3) the shell resumes
     const int pid = I->shell_pid;
     if( I->shell_type == ShellType::Bash )
-        return fmt::format(" PROMPT_COMMAND='if [ $$ -eq {} ]; then pwd>&20; read sema <&21; fi'\n", pid);
+        return fmt::format(" __nc_prompt_cmd(){{ local _nc_rc=$?; if [ $$ -eq {} ]; then pwd>&20; read -r _nc_sema "
+                           "<&21; fi; return $_nc_rc; }}; "
+                           "if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == \"declare -a\"* ]]; then "
+                           "PROMPT_COMMAND+=(__nc_prompt_cmd); else "
+                           "PROMPT_COMMAND=\"${{PROMPT_COMMAND:+${{PROMPT_COMMAND%;}}; }}__nc_prompt_cmd\"; fi\n",
+                           pid);
     else if( I->shell_type == ShellType::ZSH )
-        return fmt::format(" precmd(){{ if [ $$ -eq {} ]; then pwd>&20; read sema <&21; fi; }}\n", pid);
+        return fmt::format(" __nc_precmd(){{ local __nc_rc=$?; if [ $$ -eq {} ]; then pwd>&20; local __nc_sema; read "
+                           "-r __nc_sema <&21; fi; return $__nc_rc; }}; "
+                           "typeset -ga precmd_functions; precmd_functions+=(__nc_precmd)\n",
+                           pid);
     else if( I->shell_type == ShellType::TCSH )
         return fmt::format(" alias precmd 'if ( $$ == {} ) pwd>>{};dd if={} of=/dev/null bs=4 count=1 >&/dev/null'\n",
                            pid,

@@ -4,6 +4,7 @@
 #include <NimbleCommander/Core/Alert.h>
 #include <Utility/NSMenu+Hierarchical.h>
 #include "PanelController.h"
+#include "PanelView.h"
 #include "Helpers/Pasteboard.h"
 #include "Actions/GoToFolder.h"
 #include "Actions/OpenFile.h"
@@ -148,6 +149,9 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+    if( m_PC.view.isFieldEditorActive && item.action != @selector(OnRenameFileInPlace:) )
+        return false;
+
     try {
         if( const auto action = ActionBySel(item.action, *m_AM) )
             return action->ValidateMenuItem(m_PC, item);

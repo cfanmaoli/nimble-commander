@@ -66,7 +66,7 @@ void WorkspaceIconsCacheImpl::UpdateIfNeeded(const std::string &_file_path, Info
 
         // check if cache is up-to-date
         if( _info.file_size == file_state_hint->size && _info.mtime == file_state_hint->mtime &&
-            _info.mode == file_state_hint->mode ) {
+            _info.mode == file_state_hint->mode && _info.flags == file_state_hint->flags ) {
             return; // is up-to-date => nothing to do
         }
 
@@ -75,6 +75,7 @@ void WorkspaceIconsCacheImpl::UpdateIfNeeded(const std::string &_file_path, Info
         _info.file_size = file_state_hint->size;
         _info.mtime = file_state_hint->mtime;
         _info.mode = file_state_hint->mode;
+        _info.flags = file_state_hint->flags;
 
         // we prefer to keep the previous version of an icon in case if QL can't produce a new
         // version for the changed file.
@@ -106,6 +107,7 @@ void WorkspaceIconsCacheImpl::ProduceNew(const std::string &_file_path, Info &_i
     _info.file_size = file_state_hint->size;
     _info.mtime = file_state_hint->mtime;
     _info.mode = file_state_hint->mode;
+    _info.flags = file_state_hint->flags;
     _info.image = m_IconBuilder.Build(_file_path); // img may be nil - it's ok
 
     if( _info.image == nil ) {
@@ -129,6 +131,7 @@ WorkspaceIconsCacheImplBase::FileStateReaderImpl::ReadState(const std::string &_
     hint.size = static_cast<uint64_t>(st.st_size);
     hint.mtime = static_cast<uint64_t>(st.st_mtime);
     hint.mode = st.st_mode;
+    hint.flags = st.st_flags;
     return hint;
 }
 

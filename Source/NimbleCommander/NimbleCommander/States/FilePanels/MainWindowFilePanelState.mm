@@ -1070,6 +1070,9 @@ static bool RouteKeyboardInputIntoTerminal()
 
 - (BOOL)performKeyEquivalent:(NSEvent *)theEvent
 {
+    if( self.activePanelController.view.isFieldEditorActive )
+        return [super performKeyEquivalent:theEvent];
+
     if( m_AttachedResponder && [m_AttachedResponder performKeyEquivalent:theEvent] )
         return true;
 

@@ -1,13 +1,17 @@
 // Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #import "HaltReasonDialog.h"
+#include <Operations/Localizable.h>
 #include <VFS/VFS.h>
 #include "Internal.h"
 
 @interface NCOpsHaltReasonDialog ()
 @property(strong, nonatomic) IBOutlet NSTextField *pathLabel;
+@property(strong, nonatomic) IBOutlet NSTextField *pathLabelPrompt;
 @property(strong, nonatomic) IBOutlet NSTextField *errorLabel;
+@property(strong, nonatomic) IBOutlet NSTextField *errorLabelPrompt;
 @property(strong, nonatomic) IBOutlet NSTextField *messageLabel;
 @property(strong, nonatomic) IBOutlet NSImageView *appIcon;
+@property(strong, nonatomic) IBOutlet NSButton *closeButton;
 
 @end
 
@@ -20,9 +24,12 @@
 @synthesize message = m_Message;
 @synthesize path = m_Path;
 @synthesize pathLabel;
+@synthesize pathLabelPrompt;
 @synthesize errorLabel;
+@synthesize errorLabelPrompt;
 @synthesize messageLabel;
 @synthesize appIcon;
+@synthesize closeButton;
 
 - (instancetype)init
 {
@@ -36,7 +43,11 @@
 
 - (void)windowDidLoad
 {
+    using namespace nc::ops;
     [super windowDidLoad];
+    self.pathLabelPrompt.stringValue = localizable::GenericErrorDialogPathPromptTitle();
+    self.errorLabelPrompt.stringValue = localizable::GenericErrorDialogErrorPromptTitle();
+    self.closeButton.title = localizable::GenericErrorDialogCloseTitle();
     self.pathLabel.stringValue = m_Path ? m_Path : @"";
     self.errorLabel.stringValue = m_Error ? m_Error : @"";
     self.messageLabel.stringValue = m_Message ? m_Message : @"";

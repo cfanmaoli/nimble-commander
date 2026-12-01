@@ -13,7 +13,6 @@
 		CF69CFBB1DA20A1E00992B84 /* PrivilegedIOHelper.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CF69CFAC1DA2099C00992B84 /* PrivilegedIOHelper.cpp */; };
 		CF69CFBE1DA20B4F00992B84 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CF69CFBD1DA20B4F00992B84 /* Foundation.framework */; };
 		CF69CFC01DA20B5500992B84 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CF69CFBF1DA20B5500992B84 /* Security.framework */; };
-		CF8E4CC825F43A3800F0881B /* Trash.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF8E4CC725F43A3800F0881B /* Trash.mm */; };
 		CF8E4CCF25F441DF00F0881B /* Trash.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF8E4CC725F43A3800F0881B /* Trash.mm */; };
 		CF9B080326FF57F900D2842B /* Log.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CF9B080226FF57F900D2842B /* Log.cpp */; };
 		CF9B084D270067CA00D2842B /* Internal.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF9B084B270067CA00D2842B /* Internal.mm */; };
@@ -309,7 +308,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				CF69CFBB1DA20A1E00992B84 /* PrivilegedIOHelper.cpp in Sources */,
-				CF8E4CC825F43A3800F0881B /* Trash.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

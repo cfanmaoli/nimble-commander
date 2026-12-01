@@ -8,8 +8,13 @@
 #include <VFS/Log.h>
 
 #include <algorithm>
+#include <chrono>
 
 namespace nc::vfs::ftp {
+
+static constexpr auto g_IOStallTimeout = std::chrono::seconds{20};
+static constexpr auto g_FinishWriteTimeout = std::chrono::seconds{10};
+static constexpr auto g_FinishReadTimeout = std::chrono::seconds{2};
 
 File::File(std::string_view _relative_path, std::shared_ptr<FTPHost> _host) : VFSFile(_relative_path, _host)
 {
@@ -33,21 +38,33 @@ std::expected<void, Error> File::Close()
 
     if( m_CURL && m_Mode == Mode::Write ) {
         // if we're still writing - finish it and tell cache about changes
-        FinishWriting();
-        std::dynamic_pointer_cast<FTPHost>(Host())->Cache().CommitNewFile(Path());
+        if( !m_HasError ) {
+            FinishWriting();
+            if( !m_HasError )
+                std::dynamic_pointer_cast<FTPHost>(Host())->Cache().CommitNewFile(Path());
+        }
+        else if( m_CURL->IsAttached() ) {
+            m_CURL->Detach();
+        }
     }
     if( m_CURL && m_Mode == Mode::Read ) {
         // if we're still reading something - cancel it and wait
-        FinishReading();
+        if( !m_HasError ) {
+            FinishReading();
+        }
+        else if( m_CURL->IsAttached() ) {
+            m_CURL->Detach();
+        }
     }
 
-    if( m_CURL ) {
+    if( m_CURL && !m_HasError ) {
         const auto host = std::dynamic_pointer_cast<FTPHost>(Host());
         host->CommitIOInstanceAtDir(DirName().c_str(), std::move(m_CURL));
     }
 
     m_FilePos = 0;
     m_FileSize = 0;
+    m_HasError = false;
     m_Mode = Mode::Closed;
     m_ReadBuf.Clear();
     m_BufFileOffset = 0;
@@ -73,20 +90,22 @@ std::expected<void, Error> File::Open(unsigned long _open_flags, const VFSCancel
         m_URLRequest = ftp_host->BuildFullURLString(Path());
         m_CURL = ftp_host->InstanceForIOAtDir(DirName().c_str());
         m_FileSize = stat->size;
+        m_HasError = false;
 
         if( m_FileSize == 0 ) {
             m_Mode = Mode::Read;
             return {};
         }
 
-        if( ReadChunk(nullptr, 1, 0, _cancel_checker) == 1 ) {
+        const std::expected<size_t, Error> rc = ReadChunk(nullptr, 1, 0, _cancel_checker);
+        if( rc && *rc == 1 ) {
             m_Mode = Mode::Read;
             return {};
         }
 
         std::ignore = Close();
 
-        return std::unexpected(Error{Error::POSIX, EINVAL});
+        return std::unexpected(rc ? Error{Error::POSIX, EINVAL} : rc.error());
     }
     else if( (!(_open_flags & VFSFlags::OF_NoExist) || !stat) && //
              (_open_flags & VFSFlags::OF_Read) == 0 &&           //
@@ -105,9 +124,11 @@ std::expected<void, Error> File::Open(unsigned long _open_flags, const VFSCancel
         m_CURL->EasySetOpt(CURLOPT_INFILESIZE, -1l);
         m_CURL->EasySetOpt(CURLOPT_READFUNCTION, WriteBuffer::Read);
         m_CURL->EasySetOpt(CURLOPT_READDATA, &m_WriteBuf);
+        m_CURL->EasySetupProgFunc();
 
         m_FilePos = 0;
         m_FileSize = 0;
+        m_HasError = false;
         if( _open_flags & VFSFlags::OF_Append ) {
             m_CURL->EasySetOpt(CURLOPT_APPEND, 1l);
 
@@ -174,11 +195,18 @@ File::ReadChunk(void *_read_to, uint64_t _read_size, uint64_t _file_offset, cons
         }
 
         int still_running = 0;
+        CURLcode curl_err = CURLE_OK;
+        size_t last_buf_size = m_ReadBuf.Size();
+        auto last_progress = std::chrono::steady_clock::now();
         do {
-            CURLMcode mc;
-            mc = curl_multi_perform(m_CURL->curlm, &still_running);
-            if( mc == CURLM_OK ) {
-                mc = curl_multi_wait(m_CURL->curlm, nullptr, 0, m_SelectTimeout.tv_usec, nullptr);
+            CURLMcode mc = curl_multi_perform(m_CURL->curlm, &still_running);
+            if( m_ReadBuf.Size() != last_buf_size ) {
+                last_buf_size = m_ReadBuf.Size();
+                last_progress = std::chrono::steady_clock::now();
+            }
+            if( mc == CURLM_OK && still_running != 0 &&
+                (m_ReadBuf.Size() < _read_size + _file_offset - m_BufFileOffset) ) {
+                mc = curl_multi_poll(m_CURL->curlm, nullptr, 0, m_PollTimeoutMs, nullptr);
             }
             if( mc != CURLM_OK ) {
                 Log::Error("curl_multi failed, code {}.", std::to_underlying(mc));
@@ -190,7 +218,13 @@ File::ReadChunk(void *_read_to, uint64_t _read_size, uint64_t _file_offset, cons
                 has_range = false;
             }
             if( _cancel_checker && _cancel_checker() ) {
+                m_HasError = true;
                 return std::unexpected(Error{Error::POSIX, ECANCELED});
+            }
+            if( still_running != 0 && std::chrono::steady_clock::now() - last_progress >= g_IOStallTimeout ) {
+                Log::Error("FTP read stalled for more than {}s, aborting.", g_IOStallTimeout.count());
+                m_HasError = true;
+                return std::unexpected(Error{Error::POSIX, ETIMEDOUT});
             }
         } while( still_running && (m_ReadBuf.Size() < _read_size + _file_offset - m_BufFileOffset) );
 
@@ -199,16 +233,23 @@ File::ReadChunk(void *_read_to, uint64_t _read_size, uint64_t _file_offset, cons
             int msgs_left = 1;
             while( msgs_left ) {
                 const CURLMsg *msg = curl_multi_info_read(m_CURL->curlm, &msgs_left);
-                if( msg == nullptr || msg->msg != CURLMSG_DONE || msg->data.result != CURLE_OK ) {
-                    Log::Error("curl_multi_info_read() returned {}.", std::to_underlying(msg->msg));
+                if( msg == nullptr )
+                    break;
+                if( msg->msg != CURLMSG_DONE || msg->data.result != CURLE_OK ) {
+                    Log::Error("curl_multi_info_read() returned msg={}, result={}.",
+                               std::to_underlying(msg->msg),
+                               std::to_underlying(msg->data.result));
+                    curl_err = msg->data.result;
                     error = true;
                 }
             }
         }
-    }
 
-    if( error )
-        return std::unexpected(Error{Error::POSIX, EIO});
+        if( error ) {
+            m_HasError = true;
+            return std::unexpected(curl_err != CURLE_OK ? CURLErrorToError(curl_err) : Error{Error::POSIX, EIO});
+        }
+    }
 
     if( m_BufFileOffset < _file_offset ) {
         const uint64_t discard = std::min(m_ReadBuf.Size(), static_cast<size_t>(_file_offset - m_BufFileOffset));
@@ -256,17 +297,31 @@ std::expected<size_t, Error> File::Write(const void *_buf, size_t _size)
     m_WriteBuf.Write(_buf, _size);
 
     bool error = false;
+    CURLcode curl_err = CURLE_OK;
 
     int still_running = 0;
+    size_t last_consumed = m_WriteBuf.Consumed();
+    auto last_progress = std::chrono::steady_clock::now();
     do {
-        CURLMcode mc;
-        mc = curl_multi_perform(m_CURL->curlm, &still_running);
-        if( mc == CURLM_OK ) {
-            mc = curl_multi_wait(m_CURL->curlm, nullptr, 0, m_SelectTimeout.tv_usec, nullptr);
+        CURLMcode mc = curl_multi_perform(m_CURL->curlm, &still_running);
+        if( m_WriteBuf.Consumed() != last_consumed ) {
+            last_consumed = m_WriteBuf.Consumed();
+            last_progress = std::chrono::steady_clock::now();
+        }
+        if( mc == CURLM_OK && still_running != 0 && !m_WriteBuf.Exhausted() ) {
+            mc = curl_multi_poll(m_CURL->curlm, nullptr, 0, m_PollTimeoutMs, nullptr);
         }
         if( mc != CURLM_OK ) {
             Log::Error("curl_multi failed, code {}.", std::to_underlying(mc));
+            error = true;
             break;
+        }
+        if( still_running != 0 && !m_WriteBuf.Exhausted() &&
+            std::chrono::steady_clock::now() - last_progress >= g_IOStallTimeout ) {
+            Log::Error("FTP write stalled for more than {}s, aborting.", g_IOStallTimeout.count());
+            m_WriteBuf.DiscardConsumed();
+            m_HasError = true;
+            return std::unexpected(Error{Error::POSIX, ETIMEDOUT});
         }
     } while( still_running && !m_WriteBuf.Exhausted() );
 
@@ -276,19 +331,25 @@ std::expected<size_t, Error> File::Write(const void *_buf, size_t _size)
         while( msgs_left ) {
             const CURLMsg *msg = curl_multi_info_read(m_CURL->curlm, &msgs_left);
             if( msg != nullptr && (msg->msg != CURLMSG_DONE || msg->data.result != CURLE_OK) ) {
-                Log::Error("curl_multi_info_read() returned {}.", std::to_underlying(msg->msg));
+                Log::Error("curl_multi_info_read() returned msg={}, result={}.",
+                           std::to_underlying(msg->msg),
+                           std::to_underlying(msg->data.result));
+                curl_err = msg->data.result;
                 error = true;
             }
         }
     }
 
+    const size_t consumed = m_WriteBuf.Consumed();
     m_WriteBuf.DiscardConsumed(); // discard unconditionally.
 
-    if( error )
-        return std::unexpected(Error{Error::POSIX, EIO});
+    if( error ) {
+        m_HasError = true;
+        return std::unexpected(curl_err != CURLE_OK ? CURLErrorToError(curl_err) : Error{Error::POSIX, EIO});
+    }
 
-    m_FilePos += m_WriteBuf.Consumed();
-    m_FileSize += m_WriteBuf.Consumed();
+    m_FilePos += consumed;
+    m_FileSize += consumed;
 
     return _size;
 }
@@ -355,17 +416,27 @@ void File::FinishWriting()
     Log::Trace("File::FinishWriting() called");
     assert(m_Mode == Mode::Write);
 
+    const auto deadline = std::chrono::steady_clock::now() + g_FinishWriteTimeout;
     int still_running = 0;
     do {
         CURLMcode mc = curl_multi_perform(m_CURL->curlm, &still_running);
-        if( mc == CURLM_OK ) {
-            mc = curl_multi_wait(m_CURL->curlm, nullptr, 0, m_SelectTimeout.tv_usec, nullptr);
+        if( mc == CURLM_OK && still_running != 0 ) {
+            mc = curl_multi_poll(m_CURL->curlm, nullptr, 0, m_PollTimeoutMs, nullptr);
         }
         if( mc != CURLM_OK ) {
             Log::Error("curl_multi failed, code {}.", std::to_underlying(mc));
+            m_HasError = true;
+            break;
+        }
+        if( still_running != 0 && std::chrono::steady_clock::now() >= deadline ) {
+            Log::Error("FTP FinishWriting timed out after {}s, dropping connection.", g_FinishWriteTimeout.count());
+            m_HasError = true;
             break;
         }
     } while( still_running );
+
+    if( m_HasError && m_CURL->IsAttached() )
+        m_CURL->Detach();
 }
 
 void File::FinishReading()
@@ -376,17 +447,27 @@ void File::FinishReading()
     // tell curl to cancel any going reading if any
     m_CURL->prog_func = [](curl_off_t, curl_off_t, curl_off_t, curl_off_t) { return 1; };
 
+    const auto deadline = std::chrono::steady_clock::now() + g_FinishReadTimeout;
     int still_running = 0;
     do {
         CURLMcode mc = curl_multi_perform(m_CURL->curlm, &still_running);
-        if( mc == CURLM_OK ) {
-            mc = curl_multi_wait(m_CURL->curlm, nullptr, 0, m_SelectTimeout.tv_usec, nullptr);
+        if( mc == CURLM_OK && still_running != 0 ) {
+            mc = curl_multi_poll(m_CURL->curlm, nullptr, 0, m_PollTimeoutMs, nullptr);
         }
         if( mc != CURLM_OK ) {
             Log::Error("curl_multi failed, code {}.", std::to_underlying(mc));
+            m_HasError = true;
+            break;
+        }
+        if( still_running != 0 && std::chrono::steady_clock::now() >= deadline ) {
+            Log::Error("FTP FinishReading timed out after {}s, dropping connection.", g_FinishReadTimeout.count());
+            m_HasError = true;
             break;
         }
     } while( still_running );
+
+    if( m_HasError && m_CURL->IsAttached() )
+        m_CURL->Detach();
 }
 
 } // namespace nc::vfs::ftp

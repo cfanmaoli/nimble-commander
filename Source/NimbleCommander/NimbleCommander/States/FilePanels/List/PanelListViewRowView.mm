@@ -280,7 +280,15 @@ static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_
 
 - (void)notifyThemeChanged
 {
-    [self updateColors];
+    m_RowColor = [self findCurrentBackgroundColor];
+    m_TextColor = [self findCurrentTextColor];
+    if( const unsigned opacity = nc::CurrentTheme().FilePanelsListSecondaryColumnsOpacity(); opacity < 100 )
+        m_TextSecondaryColor = [m_TextColor colorWithAlphaComponent:static_cast<double>(opacity) / 100.];
+    else
+        m_TextSecondaryColor = m_TextColor;
+    m_TagAccentColor = [self findCurrentTagAccentColor];
+    [self setNeedsDisplay:true];
+    [self notifySubviewsToRebuildPresentation];
 }
 
 - (BOOL)wantsUpdateLayer

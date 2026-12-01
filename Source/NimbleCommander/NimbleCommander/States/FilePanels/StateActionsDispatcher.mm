@@ -5,6 +5,8 @@
 #include <NimbleCommander/Core/Alert.h>
 #include "MainWindowFilePanelState.h"
 #include "MainWindowFilePanelState+OverlappedTerminalSupport.h"
+#include "PanelController.h"
+#include "PanelView.h"
 #include <iostream>
 
 using namespace nc::core;
@@ -37,6 +39,9 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+    if( m_FS.activePanelController.view.isFieldEditorActive )
+        return false;
+
     try {
         if( const auto action = ActionBySel(item.action, *m_AM) )
             return action->ValidateMenuItem(m_FS, item);

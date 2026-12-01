@@ -262,6 +262,18 @@ static bool HasNoModifiers(NSEvent *_event)
     return (m & mask) == 0;
 }
 
+- (bool)filenameHitTest:(NSPoint)_position
+{
+    const auto bounds = self.bounds;
+    const auto text_segment_rect = [self calculateTextSegmentFromBounds:bounds];
+    const auto text_rect =
+        NSMakeRect(text_segment_rect.origin.x, m_LayoutConstants.font_baseline, text_segment_rect.size.width, 0);
+    const auto rc = [m_AttrString boundingRectWithSize:text_rect.size options:0 context:nil];
+    const auto width = std::min(rc.size.width, text_segment_rect.size.width);
+    const auto hit_rect = NSMakeRect(text_segment_rect.origin.x, 0., width, bounds.size.height);
+    return NSPointInRect(_position, hit_rect);
+}
+
 - (void)mouseDown:(NSEvent *)_event
 {
     const NSPoint local_point = [self convertPoint:_event.locationInWindow fromView:nil];
@@ -279,7 +291,8 @@ static bool HasNoModifiers(NSEvent *_event)
     if( my_index < 0 )
         return;
 
-    m_PermitFieldRenaming = m_Controller.selected && m_Controller.panelActive && HasNoModifiers(_event);
+    m_PermitFieldRenaming = m_Controller.selected && m_Controller.panelActive && HasNoModifiers(_event) &&
+                            [self filenameHitTest:local_point];
 
     [m_Controller.briefView.panelView panelItem:my_index mouseDown:_event];
 

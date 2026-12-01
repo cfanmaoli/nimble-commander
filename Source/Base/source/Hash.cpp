@@ -9,9 +9,6 @@ namespace nc::base {
 Hash::Hash(Mode _mode) : m_Mode(_mode)
 {
     switch( m_Mode ) {
-        case SHA1_160:
-            CC_SHA1_Init(reinterpret_cast<CC_SHA1_CTX *>(m_Stuff));
-            break;
         case SHA2_224:
             CC_SHA224_Init(reinterpret_cast<CC_SHA256_CTX *>(m_Stuff));
             break;
@@ -39,9 +36,6 @@ Hash &Hash::Feed(const void *_data, size_t _size)
 {
     const auto usize = static_cast<unsigned>(_size);
     switch( m_Mode ) {
-        case SHA1_160:
-            CC_SHA1_Update(reinterpret_cast<CC_SHA1_CTX *>(m_Stuff), _data, usize);
-            break;
         case SHA2_224:
             CC_SHA224_Update(reinterpret_cast<CC_SHA256_CTX *>(m_Stuff), _data, usize);
             break;
@@ -71,11 +65,6 @@ Hash &Hash::Feed(const void *_data, size_t _size)
 std::vector<uint8_t> Hash::Final()
 {
     switch( m_Mode ) {
-        case SHA1_160: {
-            std::vector<uint8_t> r(CC_SHA1_DIGEST_LENGTH);
-            CC_SHA1_Final(r.data(), reinterpret_cast<CC_SHA1_CTX *>(m_Stuff));
-            return r;
-        }
         case SHA2_224: {
             std::vector<uint8_t> r(CC_SHA224_DIGEST_LENGTH);
             CC_SHA224_Final(r.data(), reinterpret_cast<CC_SHA256_CTX *>(m_Stuff));

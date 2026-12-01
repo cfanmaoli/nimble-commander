@@ -31,6 +31,26 @@ NSString *GenericErrorDialogSkipAllTitle()
     return NSLocalizedString(@"Skip All", "");
 }
 
+NSString *GenericErrorDialogPathPromptTitle()
+{
+    return NSLocalizedString(@"Path:", "Label for file path in operation error dialogs");
+}
+
+NSString *GenericErrorDialogErrorPromptTitle()
+{
+    return NSLocalizedString(@"Error:", "Label for error description in operation error dialogs");
+}
+
+NSString *GenericErrorDialogApplyToAllTitle()
+{
+    return NSLocalizedString(@"Apply to all", "Checkbox title in operation error dialogs");
+}
+
+NSString *GenericErrorDialogApplyToAllTooltip()
+{
+    return NSLocalizedString(@"Hold Shift to apply to all", "Checkbox tooltip in operation error dialogs");
+}
+
 NSString *AttrChangingAlteringFileAttributesTitle()
 {
     return NSLocalizedString(@"Altering file attributes", "Title for attributes changing operation");

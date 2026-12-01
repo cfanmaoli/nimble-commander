@@ -141,6 +141,7 @@ static std::optional<QLThumbnailsCache::FileStateHint> ReadFileState(const std::
     QLThumbnailsCache::FileStateHint hint;
     hint.size = static_cast<uint64_t>(st.st_size);
     hint.mtime = static_cast<uint64_t>(st.st_mtime);
+    hint.flags = st.st_flags;
     return hint;
 }
 
@@ -168,7 +169,8 @@ NSImage *QLThumbnailsCacheImpl::ThumbnailIfFresh(const std::string &_filename, i
     if( m_Items.count(temp_key) != 0 ) {
         const auto &info = m_Items[temp_key];
         assert(info != nullptr);
-        if( info->file_size == _hint.size && info->mtime == _hint.mtime && info->image != nil )
+        if( info->file_size == _hint.size && info->mtime == _hint.mtime && info->flags == _hint.flags &&
+            info->image != nil )
             return info->image;
     }
     return nil;
@@ -196,6 +198,7 @@ void QLThumbnailsCacheImpl::StoreThumbnail(const std::string &_filename,
     info->image = _image;
     info->file_size = _hint.size;
     info->mtime = _hint.mtime;
+    info->flags = _hint.flags;
 }
 
 QLThumbnailsCacheImpl::QLThumbnailsCacheImpl() = default;
@@ -229,7 +232,7 @@ void QLThumbnailsCacheImpl::ProduceThumbnailAsync(const std::string &_filename,
     }
     assert(info != nullptr);
 
-    if( info->file_size == file_state->size && info->mtime == file_state->mtime ) {
+    if( info->file_size == file_state->size && info->mtime == file_state->mtime && info->flags == file_state->flags ) {
         NSImage *const image = info->image;
         lock.unlock();
         _callback(image);
@@ -244,6 +247,7 @@ void QLThumbnailsCacheImpl::ProduceThumbnailAsync(const std::string &_filename,
     const uint64_t generation = ++info->generation;
     const uint64_t requested_size = file_state->size;
     const uint64_t requested_mtime = file_state->mtime;
+    const uint32_t requested_flags = file_state->flags;
     info->waiters.emplace_back(std::move(_callback));
     lock.unlock();
 
@@ -277,6 +281,7 @@ void QLThumbnailsCacheImpl::ProduceThumbnailAsync(const std::string &_filename,
               info->image = image;
               info->file_size = requested_size;
               info->mtime = requested_mtime;
+              info->flags = requested_flags;
               result_image = image;
           }
           else {

@@ -1533,13 +1533,83 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         std::string curr_path = self.currentDirectoryPath;
         auto curr_vfs = self.vfs;
         op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [=] {
+            std::string final_fn = target_fn;
+            if( const auto written = op->FirstWrittenDestinationPath() ) {
+                if( const auto slash = written->rfind('/'); slash != std::string::npos && slash + 1 < written->size() )
+                    final_fn = written->substr(slash + 1);
+            }
             if( self.currentDirectoryPath == curr_path && self.vfs == curr_vfs )
                 dispatch_to_main_queue([=] {
                     DelayedFocusing req;
-                    req.filename = target_fn;
+                    req.filename = final_fn;
                     [self scheduleDelayedFocusing:req];
                     [self refreshPanel];
                 });
+        });
+    }
+    else if( m_FlatView ) {
+        const bool focused = m_View.item && m_View.item.Filename() == _item.Filename() &&
+                             m_View.item.Directory() == _item.Directory() && m_View.item.Host() == _item.Host();
+        op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [=] {
+            std::string final_fn = target_fn;
+            if( const auto written = op->FirstWrittenDestinationPath() ) {
+                if( const auto slash = written->rfind('/'); slash != std::string::npos && slash + 1 < written->size() )
+                    final_fn = written->substr(slash + 1);
+            }
+            dispatch_to_main_queue([=] {
+                if( !m_FlatView )
+                    return;
+                if( focused ) {
+                    DelayedFocusing req;
+                    req.filename = final_fn;
+                    [self scheduleDelayedFocusing:req];
+                }
+                [self refreshPanel];
+            });
+        });
+    }
+    else if( !self.isUniform ) {
+        const auto &orig_host = _item.Host();
+        const auto &orig_dir = _item.Directory();
+        const auto orig_fn = std::string{_item.Filename()};
+        const bool focused = m_View.item && m_View.item.Filename() == _item.Filename() &&
+                             m_View.item.Directory() == _item.Directory() && m_View.item.Host() == _item.Host();
+        op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [=] {
+            std::string final_fn = target_fn;
+            if( const auto written = op->FirstWrittenDestinationPath() ) {
+                if( const auto slash = written->rfind('/'); slash != std::string::npos && slash + 1 < written->size() )
+                    final_fn = written->substr(slash + 1);
+            }
+            dispatch_to_main_queue([=] {
+                if( self.isUniform || m_FlatView )
+                    return;
+                if( focused ) {
+                    DelayedFocusing req;
+                    req.filename = final_fn;
+                    [self scheduleDelayedFocusing:req];
+                }
+                const auto current_listing = m_Data.ListingPtr();
+                m_DirectoryReLoadingQ.Run([=] {
+                    if( m_DirectoryReLoadingQ.IsStopped() )
+                        return;
+                    const auto updated = VFSListing::ProduceUpdatedTemporaryPanelListing(
+                        *current_listing,
+                        [&] { return m_DirectoryReLoadingQ.IsStopped(); },
+                        [&](const unsigned _idx) -> std::optional<std::string> {
+                            if( current_listing->Host(_idx) == orig_host &&
+                                current_listing->Directory(_idx) == orig_dir &&
+                                current_listing->Filename(_idx) == orig_fn ) {
+                                return final_fn;
+                            }
+                            return std::nullopt;
+                        });
+                    if( updated )
+                        dispatch_to_main_queue([=] {
+                            if( !self.isUniform && !m_FlatView && m_Data.ListingPtr() == current_listing )
+                                [self reloadRefreshedListing:updated];
+                        });
+                });
+            });
         });
     }
 

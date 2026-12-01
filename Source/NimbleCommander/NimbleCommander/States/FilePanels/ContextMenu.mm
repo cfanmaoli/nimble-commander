@@ -238,11 +238,20 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
     // Tags stuff
     if( const auto eligible = std::ranges::all_of(m_Items, [](const auto &_i) { return _i.Host()->IsNativeFS(); });
         eligible && NCAppDelegate.me.globalConfig.GetBool("filePanel.FinderTags.enable") ) {
-        const std::vector<nc::utility::Tags::Tag> all_tags = NCAppDelegate.me.tagsStorage.Get();
+        std::vector<nc::utility::Tags::Tag> all_tags = NCAppDelegate.me.tagsStorage.Get();
+        for( const VFSListingItem &_item : m_Items ) {
+            for( const auto &item_tag : _item.Tags() ) {
+                const bool known = std::ranges::any_of(
+                    all_tags, [&](const auto &_t) { return nc::utility::Tags::MatchesTag(_t, item_tag); });
+                if( !known )
+                    all_tags.push_back(item_tag);
+            }
+        }
         auto tag_state = [&](const nc::utility::Tags::Tag &_tag) -> NSControlStateValue {
             const auto count = std::ranges::count_if(m_Items, [&](const VFSListingItem &_item) -> bool {
                 const auto item_tags = _item.Tags();
-                return std::ranges::find(item_tags, _tag) != item_tags.end();
+                return std::ranges::any_of(
+                    item_tags, [&](const auto &_existing) { return nc::utility::Tags::MatchesTag(_existing, _tag); });
             });
             if( count == 0 )
                 return NSControlStateValueOff;
@@ -414,7 +423,7 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
     dispatch_to_background([tag, state, items = m_Items] {
         pstld::for_each(items.begin(), items.end(), [&](const VFSListingItem &_item) {
             if( state == NSControlStateValueOn )
-                nc::utility::Tags::RemoveTag(_item.Path(), tag.Label());
+                nc::utility::Tags::RemoveMatchingTag(_item.Path(), tag);
             else
                 nc::utility::Tags::AddTag(_item.Path(), tag);
         });

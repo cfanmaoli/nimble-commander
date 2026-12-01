@@ -274,7 +274,8 @@ static NSString *FormHumanReadableBytesAndFiles(uint64_t _sz,
                                                       m_VolumeLabel,
                                                       m_VSeparatorLine1,
                                                       m_VSeparatorLine2);
-    const auto metrics = @{@"lm1": @400, @"lm2": @450};
+    const auto edge_margin = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 14 : 10;
+    const auto metrics = @{@"lm1": @400, @"lm2": @450, @"em": @(edge_margin)};
     const auto ac = [&](NSString *_vf) {
         const auto constraints = [NSLayoutConstraint constraintsWithVisualFormat:_vf
                                                                          options:0
@@ -292,10 +293,10 @@ static NSString *FormHumanReadableBytesAndFiles(uint64_t _sz,
     [self addConstraint:LayoutConstraintForCenteringViewVertically(m_VolumeLabel, self)];
 
     ac(@"|-(0)-[m_SeparatorLine]-(0)-|");
-    ac(@"[m_ModTime]-(>=4@500)-|");
-    ac(@"|-(7)-[m_FilenameLabel]-(>=4)-[m_SizeLabel]-(4)-[m_ModTime(>=140@500)]-(4@400)-"
+    ac(@"[m_ModTime]-(>=em@500)-|");
+    ac(@"|-(em)-[m_FilenameLabel]-(>=4)-[m_SizeLabel]-(4)-[m_ModTime(>=140@500)]-(4@400)-"
         "[m_VSeparatorLine1(==1@300)]-(2@300)-[m_ItemsLabel(>=50@300)]-(4@300)-"
-        "[m_VSeparatorLine2(==1@290)]-(2@300)-[m_VolumeLabel(>=120@280)]-(4@300)-|");
+        "[m_VSeparatorLine2(==1@290)]-(2@300)-[m_VolumeLabel(>=120@280)]-(em@300)-|");
     ac(@"|-(>=lm1@400)-[m_VSeparatorLine1]");
     ac(@"|-(>=lm1@400)-[m_ItemsLabel]");
     ac(@"|-(>=lm2@400)-[m_VSeparatorLine2]");

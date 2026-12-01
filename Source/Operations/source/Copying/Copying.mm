@@ -89,6 +89,11 @@ Job *Copying::GetJob() noexcept
     return m_Job.get();
 }
 
+std::optional<std::string> Copying::FirstWrittenDestinationPath() const
+{
+    return m_Job ? m_Job->FirstWrittenDestinationPath() : std::nullopt;
+}
+
 Copying::CB::CopyDestExistsResolution
 Copying::OnCopyDestExists(const struct stat &_src, const struct stat &_dst, const std::string &_path)
 {

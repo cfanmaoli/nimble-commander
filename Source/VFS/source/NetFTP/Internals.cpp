@@ -5,6 +5,7 @@
 #include <fmt/format.h>
 #include <sys/stat.h>
 #include <VFS/Log.h>
+#include <chrono>
 
 namespace nc::vfs::ftp {
 
@@ -210,13 +211,20 @@ std::shared_ptr<Directory> ParseListing(const char *_str)
 
 CURLInstance::~CURLInstance()
 {
+    if( curl && curlm && attached ) {
+        curl_multi_remove_handle(curlm, curl);
+        attached = false;
+    }
+
     if( curl ) {
         curl_easy_cleanup(curl);
         curl = nullptr;
     }
 
-    if( curlm )
+    if( curlm ) {
         curl_multi_cleanup(curlm);
+        curlm = nullptr;
+    }
 }
 
 CURLcode CURLInstance::PerformEasy() const
@@ -226,20 +234,41 @@ CURLcode CURLInstance::PerformEasy() const
     return curl_easy_perform(curl);
 }
 
-CURLcode CURLInstance::PerformMulti() const
+CURLcode CURLInstance::PerformMulti(const VFSCancelChecker &_cancel_checker) const
 {
+    constexpr int poll_timeout_ms = 200;
+    constexpr auto max_stall_duration = std::chrono::seconds{20};
+    const auto deadline = std::chrono::steady_clock::now() + max_stall_duration;
     int still_running = 0;
+    bool canceled = false;
+    bool timed_out = false;
+    bool multi_failed = false;
     do {
-        CURLMcode mc;
-        mc = curl_multi_perform(curlm, &still_running);
-        if( mc == CURLM_OK ) {
-            mc = curl_multi_wait(curlm, nullptr, 0, 10000, nullptr);
+        CURLMcode mc = curl_multi_perform(curlm, &still_running);
+        if( mc == CURLM_OK && still_running != 0 ) {
+            mc = curl_multi_poll(curlm, nullptr, 0, poll_timeout_ms, nullptr);
         }
         if( mc != CURLM_OK ) {
             Log::Error("curl_multi failed, code {}", std::to_underlying(mc));
+            multi_failed = true;
+            break;
+        }
+        if( _cancel_checker && _cancel_checker() ) {
+            canceled = true;
+            break;
+        }
+        if( still_running != 0 && std::chrono::steady_clock::now() >= deadline ) {
+            timed_out = true;
             break;
         }
     } while( still_running );
+
+    if( canceled )
+        return CURLE_ABORTED_BY_CALLBACK;
+    if( timed_out )
+        return CURLE_OPERATION_TIMEDOUT;
+    if( multi_failed )
+        return CURLE_RECV_ERROR;
 
     CURLcode result = CURLE_OK;
 

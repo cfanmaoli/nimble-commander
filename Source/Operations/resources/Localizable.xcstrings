@@ -1,16 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%@ “%@” to “%@”" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ “%2$@”至“%3$@”"
-          }
-        }
-      }
-    },
     "%@ %@ items to “%@”" : {
       "localizations" : {
         "zh-Hans" : {
@@ -82,6 +72,16 @@
         }
       }
     },
+    "%@ “%@” to “%@”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ “%2$@”至“%3$@”"
+          }
+        }
+      }
+    },
     "Abort" : {
       "localizations" : {
         "zh-Hans" : {
@@ -109,6 +109,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在更改文件属性"
+          }
+        }
+      }
+    },
+    "Apply to all" : {
+      "comment" : "Checkbox title in operation error dialogs",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部应用"
           }
         }
       }
@@ -175,17 +186,6 @@
         }
       }
     },
-    "Change file attributes for “%@”" : {
-      "comment" : "Title for file attributes sheet, single item",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更改“%@”的文件属性"
-          }
-        }
-      }
-    },
     "Change file attributes for %@ selected items" : {
       "comment" : "Title for file attributes sheet, multiple items",
       "localizations" : {
@@ -193,6 +193,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更改 %@ 个所选项目的文件属性"
+          }
+        }
+      }
+    },
+    "Change file attributes for “%@”" : {
+      "comment" : "Title for file attributes sheet, single item",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改“%@”的文件属性"
           }
         }
       }
@@ -227,17 +238,6 @@
         }
       }
     },
-    "Compress “%@” to:" : {
-      "comment" : "Compress files sheet prompt, compressing single file",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将“%@”压缩到："
-          }
-        }
-      }
-    },
     "Compress %@ items to:" : {
       "comment" : "Compress files sheet prompt, compressing many files",
       "localizations" : {
@@ -249,24 +249,13 @@
         }
       }
     },
-    "Only the Zip format can protect the archive with a password." : {
-      "comment" : "Compress files sheet, the password controls are disabled for non-zip formats",
+    "Compress “%@” to:" : {
+      "comment" : "Compress files sheet prompt, compressing single file",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有 Zip 格式可以用密码保护归档。"
-          }
-        }
-      }
-    },
-    "Compressing “%@”" : {
-      "comment" : "Compressing “%@”",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在压缩“%@”"
+            "value" : "将“%@”压缩到："
           }
         }
       }
@@ -309,23 +298,23 @@
         }
       }
     },
+    "Compressing “%@”" : {
+      "comment" : "Compressing “%@”",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在压缩“%@”"
+          }
+        }
+      }
+    },
     "Continue" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "继续"
-          }
-        }
-      }
-    },
-    "Copy “%@” to:" : {
-      "comment" : "Copy files sheet prompt, copying single file",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将“%@”拷贝到："
           }
         }
       }
@@ -337,6 +326,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将 %@ 个项目拷贝到："
+          }
+        }
+      }
+    },
+    "Copy “%@” to:" : {
+      "comment" : "Copy files sheet prompt, copying single file",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将“%@”拷贝到："
           }
         }
       }
@@ -404,6 +404,17 @@
         }
       }
     },
+    "Deleting %@ items" : {
+      "comment" : "Operation title for multiple items deletion",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在删除 %@ 个项目"
+          }
+        }
+      }
+    },
     "Deleting “%@”" : {
       "comment" : "Operation title for single item deletion",
       "localizations" : {
@@ -415,13 +426,13 @@
         }
       }
     },
-    "Deleting %@ items" : {
-      "comment" : "Operation title for multiple items deletion",
+    "Do you want to delete %@ items?" : {
+      "comment" : "Asking user to delete multiple files",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在删除 %@ 个项目"
+            "value" : "要删除 %@ 个项目吗？"
           }
         }
       }
@@ -437,13 +448,13 @@
         }
       }
     },
-    "Do you want to delete %@ items?" : {
-      "comment" : "Asking user to delete multiple files",
+    "Error:" : {
+      "comment" : "Label for error description in operation error dialogs",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "要删除 %@ 个项目吗？"
+            "value" : "错误："
           }
         }
       }
@@ -688,6 +699,17 @@
         }
       }
     },
+    "Hold Shift to apply to all" : {
+      "comment" : "Checkbox tooltip in operation error dialogs",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 Shift 键以全部应用"
+          }
+        }
+      }
+    },
     "Item is not a directory" : {
       "localizations" : {
         "zh-Hans" : {
@@ -720,6 +742,17 @@
         }
       }
     },
+    "Only the Zip format can protect the archive with a password." : {
+      "comment" : "Compress files sheet, the password controls are disabled for non-zip formats",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有 Zip 格式可以用密码保护归档。"
+          }
+        }
+      }
+    },
     "Overwrite" : {
       "localizations" : {
         "zh-Hans" : {
@@ -730,12 +763,13 @@
         }
       }
     },
-    "Preparing to copy “%@”" : {
+    "Path:" : {
+      "comment" : "Label for file path in operation error dialogs",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在准备拷贝“%@”"
+            "value" : "路径："
           }
         }
       }
@@ -750,12 +784,12 @@
         }
       }
     },
-    "Preparing to move “%@”" : {
+    "Preparing to copy “%@”" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在准备移动“%@”"
+            "value" : "正在准备拷贝“%@”"
           }
         }
       }
@@ -770,13 +804,12 @@
         }
       }
     },
-    "Rename/move “%@” to:" : {
-      "comment" : "Move files sheet prompt, moving single file",
+    "Preparing to move “%@”" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将“%@”重命名/移动到："
+            "value" : "正在准备移动“%@”"
           }
         }
       }
@@ -788,6 +821,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将 %@ 个项目重命名/移动到："
+          }
+        }
+      }
+    },
+    "Rename/move “%@” to:" : {
+      "comment" : "Move files sheet prompt, moving single file",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将“%@”重命名/移动到："
           }
         }
       }

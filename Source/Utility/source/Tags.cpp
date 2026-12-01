@@ -188,7 +188,7 @@ static std::optional<Tags::Tag> ParseTag(std::string_view _tag_rep) noexcept
 {
     if( _tag_rep.empty() )
         return {};
-    Tags::Color color = Tags::Color::None;
+    std::optional<Tags::Color> color;
     if( _tag_rep.size() >= 3 &&                    //
         _tag_rep[_tag_rep.size() - 2] == '\x0a' && //
         _tag_rep[_tag_rep.size() - 1] >= '0' &&    //
@@ -196,7 +196,12 @@ static std::optional<Tags::Tag> ParseTag(std::string_view _tag_rep) noexcept
         color = static_cast<Tags::Color>(_tag_rep.back() - '0');
         _tag_rep.remove_suffix(2);
     }
-    return Tags::Tag{InternalizeString(_tag_rep), color};
+    if( color == std::nullopt ) {
+        // Finder and iCloud can write base color labels in ASCII without the "\n<color>" suffix.
+        const auto it = g_LocalizedToColors.find(frozen::string(_tag_rep));
+        color = it == g_LocalizedToColors.end() ? Tags::Color::None : Tags::Color{it->second};
+    }
+    return Tags::Tag{InternalizeString(_tag_rep), *color};
 }
 
 static std::optional<Tags::Tag> ParseTag(std::u16string_view _tag_rep) noexcept
@@ -413,15 +418,21 @@ std::vector<Tags::Tag> Tags::ReadTags(int _fd) noexcept
     // 1st - try MDItemUserTags
     const bool has_usertags =
         memmem(buf.data(), res, g_MDItemUserTags, std::string_view{g_MDItemUserTags}.length() + 1) != nullptr;
+    const bool has_finfo =
+        memmem(buf.data(), res, g_FinderInfo, std::string_view{g_FinderInfo}.length() + 1) != nullptr;
     if( has_usertags ) {
         auto tags = ReadMDItemUserTags(_fd);
-        if( !tags.empty() )
+        if( !tags.empty() ) {
+            if( has_finfo && tags.size() == 1 && tags[0].Color() == Tags::Color::None ) {
+                const auto finfo_tags = ReadFinderInfo(_fd);
+                if( !finfo_tags.empty() && finfo_tags[0].Color() != Tags::Color::None )
+                    tags[0] = Tags::Tag{InternalizeString(tags[0].Label()), finfo_tags[0].Color()};
+            }
             return tags;
+        }
     }
 
     // 2nd - try FinderInfo
-    const bool has_finfo =
-        memmem(buf.data(), res, g_FinderInfo, std::string_view{g_FinderInfo}.length() + 1) != nullptr;
     if( !has_finfo )
         return {};
 
@@ -841,6 +852,22 @@ void Tags::ChangeLabelOfAllItemsWithTag(std::string_view _tag, std::string_view 
     pstld::for_each(paths.begin(), paths.end(), change);
 }
 
+static bool IsStandardColorAliasFor(const std::string_view _label, const Tags::Color _color) noexcept
+{
+    if( _color == Tags::Color::None )
+        return false;
+    const auto it = g_LocalizedToColors.find(frozen::string(_label));
+    return it != g_LocalizedToColors.end() && static_cast<Tags::Color>(it->second) == _color;
+}
+
+bool Tags::MatchesTag(const Tag &_lhs, const Tag &_rhs) noexcept
+{
+    if( _lhs.Label() == _rhs.Label() )
+        return true;
+    return _lhs.Color() != Color::None && _lhs.Color() == _rhs.Color() &&
+           IsStandardColorAliasFor(_lhs.Label(), _lhs.Color()) && IsStandardColorAliasFor(_rhs.Label(), _rhs.Color());
+}
+
 bool Tags::AddTag(const std::filesystem::path &_path, const Tag &_new_tag) noexcept
 {
     const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK);
@@ -853,9 +880,9 @@ bool Tags::AddTag(const std::filesystem::path &_path, const Tag &_new_tag) noexc
         return true; // an exact tag is already present in this item, so there's nothing to do
     }
 
-    if( const auto it = std::ranges::find_if(tags, [&](const Tag &_tag) { return _tag.Label() == _new_tag.Label(); });
+    if( const auto it = std::ranges::find_if(tags, [&](const Tag &_tag) { return MatchesTag(_tag, _new_tag); });
         it != tags.end() ) {
-        // there's a tag with the same name, but with a different color - override it
+        // there's a tag with the same name or standard color alias - override it instead of duplicating
         *it = _new_tag;
     }
     else {
@@ -877,6 +904,19 @@ bool Tags::RemoveTag(const std::filesystem::path &_path, std::string_view _label
     if( it == tags.end() )
         return true; // nothing to do - there's no tag with this label in the fs item
     tags.erase(it);
+    return WriteTags(fd, tags);
+}
+
+bool Tags::RemoveMatchingTag(const std::filesystem::path &_path, const Tag &_tag) noexcept
+{
+    const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK);
+    if( fd < 0 )
+        return false;
+    const auto cleanup = at_scope_end([fd] { close(fd); });
+    auto tags = ReadTags(fd);
+    const auto erased = std::erase_if(tags, [&](const Tag &_existing) { return MatchesTag(_existing, _tag); });
+    if( erased == 0 )
+        return true;
     return WriteTags(fd, tags);
 }
 

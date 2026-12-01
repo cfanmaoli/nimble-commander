@@ -20,6 +20,7 @@ struct WorkspaceIconsCacheImplBase {
         uint64_t size = 0;
         uint64_t mtime = 0;
         mode_t mode = 0;
+        uint32_t flags = 0;
     };
     struct FileStateReader {
         virtual ~FileStateReader() = default;
@@ -61,6 +62,7 @@ private:
         uint64_t file_size = 0;
         uint64_t mtime = 0;
         mode_t mode = 0;
+        uint32_t flags = 0;
         // 'image' may be nil, it means that Workspace can't produce icon for this file.
         NSImage *image = nil;
         std::atomic_flag is_in_work = {false}; // item is currenly updating its image

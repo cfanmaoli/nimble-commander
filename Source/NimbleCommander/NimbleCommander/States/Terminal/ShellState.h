@@ -34,6 +34,9 @@ class ShellTask;
 
 - (void)executeWithFullPath:(const std::filesystem::path &)_binary_path
                andArguments:(std::span<const std::string>)_params;
+- (void)executeWithFullPath:(const std::filesystem::path &)_binary_path
+               andArguments:(std::span<const std::string>)_params
+                         at:(const std::filesystem::path &)_cwd;
 
 - (void)terminate;
 

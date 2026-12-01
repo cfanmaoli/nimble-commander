@@ -105,8 +105,11 @@ public:
     void Execute(const char *_short_fn, const char *_at, const char *_parameters);
 
     // Executes a binary at its full path.
-    // Arguments are separated by space and are always shell-escaped
-    void ExecuteWithFullPath(const std::filesystem::path &_binary_path, std::span<const std::string> _arguments);
+    // Arguments are separated by space and are always shell-escaped.
+    // If _at is non-empty and differs from the current working directory, changes directory first.
+    void ExecuteWithFullPath(const std::filesystem::path &_binary_path,
+                             std::span<const std::string> _arguments,
+                             const std::filesystem::path &_at = {});
 
     /**
      * Can be used in any TermShellTask state.

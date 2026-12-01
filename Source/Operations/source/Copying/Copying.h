@@ -21,6 +21,7 @@ public:
     ~Copying() override;
 
     void SetCallbackHooks(const CopyingJobCallbacks *_callbacks);
+    std::optional<std::string> FirstWrittenDestinationPath() const;
 
 private:
     using CB = CopyingJobCallbacks;

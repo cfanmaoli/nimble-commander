@@ -10,6 +10,7 @@
 
 @interface NCOpsGenericErrorDialog ()
 @property(strong, nonatomic) IBOutlet NSTextField *pathLabel;
+@property(strong, nonatomic) IBOutlet NSTextField *pathLabelPrompt;
 @property(strong, nonatomic) IBOutlet NSTextField *errorLabel;
 @property(strong, nonatomic) IBOutlet NSTextField *errorLabelPrompt;
 @property(strong, nonatomic) IBOutlet NSTextField *messageLabel;
@@ -38,6 +39,7 @@
 @synthesize errorMessage = m_ErrorMessage;
 @synthesize showApplyToAll = m_ShowApplyToAll;
 @synthesize pathLabel;
+@synthesize pathLabelPrompt;
 @synthesize errorLabel;
 @synthesize errorLabelPrompt;
 @synthesize messageLabel;
@@ -75,6 +77,10 @@
     self.dialogIcon.image = m_Style == GenericErrorDialogStyle::Caution ? [Bundle() imageForResource:@"AlertCautionBig"]
                                                                         : [Bundle() imageForResource:@"AlertStopBig"];
     self.appIcon.image = NSApp.applicationIconImage;
+    self.pathLabelPrompt.stringValue = localizable::GenericErrorDialogPathPromptTitle();
+    self.errorLabelPrompt.stringValue = localizable::GenericErrorDialogErrorPromptTitle();
+    self.applyToAllCheckBox.title = localizable::GenericErrorDialogApplyToAllTitle();
+    self.applyToAllCheckBox.toolTip = localizable::GenericErrorDialogApplyToAllTooltip();
     self.pathLabel.stringValue = m_Path ? m_Path : @"";
     self.errorLabel.stringValue = m_ErrorMessage ? m_ErrorMessage : @"";
     self.errorLabel.toolTip = m_ErrorTooltip ? m_ErrorTooltip : @"";
