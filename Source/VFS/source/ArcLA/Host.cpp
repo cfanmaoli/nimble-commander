@@ -2274,6 +2274,20 @@ std::expected<void, Error> ArchiveHost::CommitOverlayLocked(const VFSCancelCheck
     if( _cancel_checker && _cancel_checker() )
         return std::unexpected(Error{Error::POSIX, ECANCELED});
 
+    // Flush the new archive to stable storage before it replaces the original, so that a crash or a
+    // power loss right after the rename can't leave a truncated archive in its place. F_FULLFSYNC is
+    // not supported by every filesystem (e.g. some network volumes); fsync() is the fallback there.
+    if( is_native_parent ) {
+        const int sync_fd = ::open(tmp_path.c_str(), O_RDONLY | O_CLOEXEC);
+        if( sync_fd < 0 )
+            return std::unexpected(Error{Error::POSIX, errno});
+        const int sync_rc = ::fcntl(sync_fd, F_FULLFSYNC) == 0 ? 0 : ::fsync(sync_fd);
+        const int sync_errno = errno;
+        ::close(sync_fd);
+        if( sync_rc != 0 )
+            return std::unexpected(Error{Error::POSIX, sync_errno});
+    }
+
     // Preserve original archive file permissions before swapping into place.
     std::ignore = Parent()->SetPermissions(tmp_path, static_cast<uint16_t>(expected_stat.st_mode & 07777));
 
