@@ -15,6 +15,7 @@
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/States/MainWindowController.h>
 #include "MainWindowFilePanelState.h"
+#include "../WindowRestorationPolicy.h"
 #include "PanelController.h"
 #include "PanelController+DataAccess.h"
 #include "MainWindowFilePanelsStateToolbarDelegate.h"
@@ -39,6 +40,7 @@
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
 #include <Base/dispatch_cpp.h>
+#include <chrono>
 #include <Base/debug.h>
 
 using namespace nc;
@@ -580,10 +582,27 @@ static nc::config::Value EncodeUIState(MainWindowFilePanelState *_state)
     return ui;
 }
 
+// Identifies this run of the app in the encoded panels state, see WindowRestorationPolicy.h.
+static const std::string &SessionTag()
+{
+    [[clang::no_destroy]] static const std::string tag = NSUUID.UUID.UUIDString.UTF8String;
+    return tag;
+}
+
 - (nc::config::Value)encodeRestorableState
 {
     using namespace rapidjson;
     nc::config::Value json{kObjectType};
+
+    json.AddMember(nc::config::MakeStandaloneString(nc::bootstrap::g_WindowStateSessionKey),
+                   nc::config::MakeStandaloneString(SessionTag()),
+                   nc::config::g_CrtAllocator);
+    const int64_t written_at =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    json.AddMember(nc::config::MakeStandaloneString(nc::bootstrap::g_WindowStateWrittenAtKey),
+                   nc::config::Value(written_at),
+                   nc::config::g_CrtAllocator);
 
     json.AddMember(nc::config::MakeStandaloneString(g_ResorationPanelsKey),
                    EncodePanelsStates(m_LeftPanelControllers, m_RightPanelControllers),

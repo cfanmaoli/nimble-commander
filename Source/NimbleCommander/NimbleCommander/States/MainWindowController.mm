@@ -12,6 +12,9 @@
 #include "InternalViewer/MainWindowInternalViewerState.h"
 #include <Utility/NativeFSManager.h>
 #include "MainWindow.h"
+#include "WindowRestorationPolicy.h"
+#include <Base/dispatch_cpp.h>
+#include <utility>
 #include "../Bootstrap/AppDelegate.h"
 #include "../Bootstrap/AppDelegate+ViewerCreation.h"
 #include "FilePanels/MainWindowFilePanelState.h"
@@ -32,6 +35,7 @@ static const auto g_ConfigShowToolbar = "general.showToolbar";
 static const auto g_ConfigModalInternalViewer = "viewer.modalMode";
 
 static auto g_CocoaRestorationFilePanelsStateKey = @"filePanelsState";
+static const auto g_ConfigRestoreLastWindowState = "filePanel.general.restoreLastWindowState";
 static const auto g_JSONRestorationFilePanelsStateKey = "filePanel.defaultState";
 static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
 
@@ -154,12 +158,45 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
 
 - (void)restoreStateWithCoder:(NSCoder *)coder
 {
+    nc::config::Document system_state;
+    bool has_system_state = false;
     const id encoded_state = [coder decodeObjectOfClass:NSString.class forKey:g_CocoaRestorationFilePanelsStateKey];
     if( auto json = objc_cast<NSString>(encoded_state) ) {
-        nc::config::Document state;
-        rapidjson::ParseResult ok = state.Parse<rapidjson::kParseCommentsFlag>(json.UTF8String);
-        if( ok )
-            [m_PanelState decodeRestorableState:state];
+        const rapidjson::ParseResult ok = system_state.Parse<rapidjson::kParseCommentsFlag>(json.UTF8String);
+        has_system_state = ok && system_state.IsObject();
+    }
+
+    // Only the first window restored in a launch may take the app's own saved state - there is just one.
+    static bool first_restored_window = true;
+    const bool is_first = std::exchange(first_restored_window, false);
+
+    // Decode one state only: decoding appends tabs, so a second attempt on a partially restored window would
+    // duplicate them.
+    bool restored = false;
+    bool used_saved_state = false;
+    if( is_first && GlobalConfig().GetBool(g_ConfigRestoreLastWindowState) ) {
+        const auto saved_state = StateConfig().Get(g_JSONRestorationFilePanelsStateKey);
+        if( nc::bootstrap::PreferSavedWindowStateOverSystemState(has_system_state ? &system_state : nullptr,
+                                                                 saved_state) ) {
+            used_saved_state = true;
+            restored = [m_PanelState decodeRestorableState:saved_state];
+        }
+    }
+    if( !used_saved_state && has_system_state )
+        restored = [m_PanelState decodeRestorableState:system_state];
+
+    // A window restored by the system starts without any content, so make sure the panels show something.
+    if( !restored )
+        [m_PanelState loadDefaultPanelContent];
+
+    // AppKit ignores invalidations while it restores a window, so the system copy would keep the stale state if
+    // the user quit without touching anything. Mark it as changed once the restoration is over.
+    if( used_saved_state ) {
+        __weak NCMainWindowController *weak_self = self;
+        dispatch_to_main_queue([weak_self] {
+            if( NCMainWindowController *const me = weak_self )
+                [me invalidateRestorableState];
+        });
     }
 
     [super restoreStateWithCoder:coder];
