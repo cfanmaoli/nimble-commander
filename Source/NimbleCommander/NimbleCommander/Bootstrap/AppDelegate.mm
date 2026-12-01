@@ -230,6 +230,7 @@ static NCAppDelegate *g_Me = nil;
     std::unique_ptr<nc::SystemThemeDetector> m_SystemThemeDetector;
     std::unique_ptr<nc::ThemesManager> m_ThemesManager;
     NCSpdLogWindowController *m_LogWindowController;
+    bool m_TogglingAdminMode;
 }
 
 @synthesize mainWindowControllers = m_MainWindows;
@@ -629,19 +630,30 @@ static NCAppDelegate *g_Me = nil;
 - (IBAction)OnMenuToggleAdminMode:(id) [[maybe_unused]] _sender
 {
     using nc::routedio::RoutedIO;
-    if( RoutedIO::Instance().Enabled() )
+    if( m_TogglingAdminMode )
+        return;
+
+    if( RoutedIO::Instance().Enabled() ) {
         RoutedIO::Instance().TurnOff();
-    else {
-        const auto turned_on = RoutedIO::Instance().TurnOn();
-        if( !turned_on ) {
-            if( RoutedIO::Instance().RequiresApproval() )
-                InformAboutPrivilegedHelperApprovalRequired();
-            else
-                WarnAboutFailingToAccessPrivilegedHelper();
-        }
+        self.dock.SetAdminBadge(RoutedIO::Instance().Enabled());
+        return;
     }
 
-    self.dock.SetAdminBadge(RoutedIO::Instance().Enabled());
+    m_TogglingAdminMode = true;
+    dispatch_to_default([self] {
+        const auto turned_on = RoutedIO::Instance().TurnOn();
+        const auto requires_approval = RoutedIO::Instance().RequiresApproval();
+        dispatch_to_main_queue([self, turned_on, requires_approval] {
+            m_TogglingAdminMode = false;
+            self.dock.SetAdminBadge(RoutedIO::Instance().Enabled());
+            if( !turned_on ) {
+                if( requires_approval )
+                    InformAboutPrivilegedHelperApprovalRequired();
+                else
+                    WarnAboutFailingToAccessPrivilegedHelper();
+            }
+        });
+    });
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item
@@ -651,6 +663,10 @@ static NCAppDelegate *g_Me = nil;
     const long tag = item.tag;
 
     if( tag == admin_mode_tag ) {
+        if( m_TogglingAdminMode ) {
+            item.title = NSLocalizedString(@"Enable Admin Mode", "Menu item title for enabling an admin mode");
+            return false;
+        }
         bool enabled = nc::routedio::RoutedIO::Instance().Enabled();
         item.title = enabled ? NSLocalizedString(@"Disable Admin Mode", "Menu item title for disabling an admin mode")
                              : NSLocalizedString(@"Enable Admin Mode", "Menu item title for enabling an admin mode");

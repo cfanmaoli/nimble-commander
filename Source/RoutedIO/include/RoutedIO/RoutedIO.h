@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <atomic>
+#include <mutex>
 
 namespace nc::routedio {
 
@@ -79,18 +80,21 @@ public:
     static void UninstallViaRootCLI();
 
 private:
-    bool Connect();
+    bool Connect(bool *_timed_out = nullptr);
+    void Disconnect() noexcept;
     bool EnsureHelperRegistered();
     bool ReRegisterHelper();
     void CleanupLegacyHelperIfPresent();
     bool ConnectionAvailable();
     bool AuthenticateAsAdmin();
-    bool SayImAuthenticated(xpc_connection_t _connection) noexcept;
+    bool SayImAuthenticated(xpc_connection_t _connection, bool *_timed_out = nullptr) noexcept;
 
     std::atomic_bool m_Enabled{false};
     std::atomic_bool m_RequiresApproval{false};
     std::atomic_bool m_AuthenticatedAsAdmin{false};
     std::atomic_bool m_LegacyCleanupDone{false};
+    std::mutex m_LifecycleLock;
+    std::mutex m_ConnectionLock;
     xpc_connection_t m_Connection = nullptr;
     bool m_Sandboxed = false;
 };

@@ -5,7 +5,11 @@
 #include <RoutedIO/Log.h>
 #include <array>
 #include <chrono>
+#include <condition_variable>
+#include <dispatch/dispatch.h>
 #include <iostream>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -28,8 +32,54 @@ static constexpr std::string_view g_ExpectedHelperPathSuffix =
 static const char *g_LegacyHelperLabel = "info.filesmanager.Files.PrivilegedIOHelperV2";
 static const char *g_LegacyPlistPath = "/Library/LaunchDaemons/info.filesmanager.Files.PrivilegedIOHelperV2.plist";
 static const char *g_LegacyBinaryPath = "/Library/PrivilegedHelperTools/info.filesmanager.Files.PrivilegedIOHelperV2";
+static constexpr std::chrono::milliseconds g_HelperAuthTimeout{2000};
+static constexpr std::chrono::milliseconds g_HelperHeartbeatTimeout{2000};
+static constexpr std::chrono::milliseconds g_HelperExitTimeout{2000};
+static constexpr std::chrono::milliseconds g_HelperCleanupTimeout{5000};
 
 static const char *AuthRCToString(OSStatus _rc) noexcept;
+
+// xpc_connection_send_message_with_reply_sync() has no timeout and blocks indefinitely in
+// mach_msg2_trap if launchd cannot spawn the helper (for instance after a bundle update leaves a
+// stale BTM UUID or launch constraint in launchd and launchd throttles respawns every 10s).
+// Bound lifecycle/handshake replies so TurnOn() never hangs and can fall through to ReRegisterHelper().
+static xpc_object_t SendMessageWithReplyTimeout(xpc_connection_t _connection,
+                                                xpc_object_t _message,
+                                                std::chrono::milliseconds _timeout) noexcept
+{
+    if( !_connection || !_message )
+        return nullptr;
+
+    struct ReplyState {
+        std::mutex lock;
+        std::condition_variable cv;
+        xpc_object_t reply = nullptr;
+        bool completed = false;
+        bool abandoned = false;
+    };
+    auto state = std::make_shared<ReplyState>();
+    dispatch_queue_t reply_queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+
+    xpc_connection_send_message_with_reply(_connection, _message, reply_queue, ^(xpc_object_t _reply) {
+      {
+          const std::lock_guard<std::mutex> guard(state->lock);
+          if( !state->abandoned && _reply != nullptr )
+              state->reply = xpc_retain(_reply);
+          state->completed = true;
+      }
+      state->cv.notify_one();
+    });
+
+    std::unique_lock<std::mutex> lock(state->lock);
+    if( !state->cv.wait_for(lock, _timeout, [&] { return state->completed; }) ) {
+        state->abandoned = true;
+        lock.unlock();
+        Log::Warn("Timed out after {}ms waiting for reply from privileged helper", _timeout.count());
+        return nullptr;
+    }
+
+    return state->reply;
+}
 
 static PosixIOInterface &IODirectCreateProxy()
 {
@@ -141,13 +191,20 @@ bool RoutedIO::ReRegisterHelper()
 
 void RoutedIO::CleanupLegacyHelperIfPresent()
 {
-    if( !m_Connection || m_LegacyCleanupDone )
+    xpc_connection_t connection = nullptr;
+    {
+        const std::lock_guard<std::mutex> guard(m_ConnectionLock);
+        connection = m_Connection;
+    }
+    if( !connection || m_LegacyCleanupDone )
         return;
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "cleanup_legacy_v2");
-    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(m_Connection, message);
+    xpc_object_t reply = SendMessageWithReplyTimeout(connection, message, g_HelperCleanupTimeout);
     xpc_release(message);
+    if( !reply )
+        return;
 
     if( xpc_get_type(reply) != XPC_TYPE_ERROR && xpc_dictionary_get_bool(reply, "ok") ) {
         m_LegacyCleanupDone = true;
@@ -156,8 +213,23 @@ void RoutedIO::CleanupLegacyHelperIfPresent()
     xpc_release(reply);
 }
 
+void RoutedIO::Disconnect() noexcept
+{
+    xpc_connection_t connection = nullptr;
+    {
+        const std::lock_guard<std::mutex> guard(m_ConnectionLock);
+        connection = m_Connection;
+        m_Connection = nullptr;
+    }
+    if( connection ) {
+        xpc_connection_cancel(connection);
+        xpc_release(connection);
+    }
+}
+
 bool RoutedIO::TurnOn()
 {
+    const std::lock_guard<std::mutex> lifecycle_guard(m_LifecycleLock);
     Log::Info("RoutedIO::TurnOn() called");
 
     if( m_Sandboxed ) {
@@ -178,11 +250,13 @@ bool RoutedIO::TurnOn()
         return false;
     }
 
-    if( !Connect() || !IsHelperAlive() ) {
+    bool connect_timed_out = false;
+    if( !Connect(&connect_timed_out) || !IsHelperAlive() ) {
         bool recovered = false;
-        if( !m_Connection ) {
-            // If launchd simply has not bootstrapped the daemon yet while BTM already reports
-            // Enabled, try registering directly before falling back to unregister+register.
+        if( !ConnectionAvailable() && !connect_timed_out ) {
+            // If launchd simply has not bootstrapped the daemon yet (immediate XPC error rather
+            // than a timed-out Mach port held by a stuck/throttled launchd job) while BTM already
+            // reports Enabled, try registering directly before falling back to unregister+register.
             const DaemonServiceResult reg = RegisterDaemonService(g_HelperPlistName);
             if( reg.status == DaemonServiceStatus::RequiresApproval ) {
                 m_RequiresApproval = true;
@@ -193,29 +267,31 @@ bool RoutedIO::TurnOn()
         }
 
         if( !recovered ) {
-            if( m_Connection ) {
+            if( ConnectionAvailable() ) {
                 // Ask a stale helper instance to exit cleanly before re-registering so launchd
                 // starts the current bundle's PrivilegedIOHelperV3 binary.
-                xpc_object_t exit_msg = xpc_dictionary_create(nullptr, nullptr, 0);
-                xpc_dictionary_set_string(exit_msg, "operation", "exit");
-                xpc_object_t exit_reply = xpc_connection_send_message_with_reply_sync(m_Connection, exit_msg);
-                xpc_release(exit_msg);
-                xpc_release(exit_reply);
-
-                xpc_connection_cancel(m_Connection);
-                xpc_release(m_Connection);
-                m_Connection = nullptr;
+                xpc_connection_t connection = nullptr;
+                {
+                    const std::lock_guard<std::mutex> guard(m_ConnectionLock);
+                    connection = m_Connection;
+                }
+                if( connection ) {
+                    xpc_object_t exit_msg = xpc_dictionary_create(nullptr, nullptr, 0);
+                    xpc_dictionary_set_string(exit_msg, "operation", "exit");
+                    if( xpc_object_t exit_reply =
+                            SendMessageWithReplyTimeout(connection, exit_msg, g_HelperExitTimeout) ) {
+                        xpc_release(exit_reply);
+                    }
+                    xpc_release(exit_msg);
+                }
+                Disconnect();
             }
             // Per SMAppService documentation, updating the app bundle can require unregistering and
             // re-registering the daemon before launchd will bootstrap the updated binary.
             if( !ReRegisterHelper() )
                 return false;
             if( !Connect() || !IsHelperAlive() ) {
-                if( m_Connection ) {
-                    xpc_connection_cancel(m_Connection);
-                    xpc_release(m_Connection);
-                    m_Connection = nullptr;
-                }
+                Disconnect();
                 Log::Error("Failed to connect to privileged helper after re-registration.");
                 return false;
             }
@@ -231,13 +307,10 @@ bool RoutedIO::TurnOn()
 
 void RoutedIO::TurnOff()
 {
+    const std::lock_guard<std::mutex> lifecycle_guard(m_LifecycleLock);
     Log::Info("RoutedIO::Turnoff() called");
 
-    if( m_Connection ) {
-        xpc_connection_cancel(m_Connection);
-        xpc_release(m_Connection);
-        m_Connection = nullptr;
-    }
+    Disconnect();
     m_Enabled = false;
     m_RequiresApproval = false;
     m_AuthenticatedAsAdmin = false;
@@ -245,13 +318,21 @@ void RoutedIO::TurnOff()
     Log::Info("RoutedIO enabled={}", m_Enabled.load());
 }
 
-bool RoutedIO::SayImAuthenticated(xpc_connection_t _connection) noexcept
+bool RoutedIO::SayImAuthenticated(xpc_connection_t _connection, bool *_timed_out) noexcept
 {
+    if( _timed_out )
+        *_timed_out = false;
+
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_bool(message, "auth", m_AuthenticatedAsAdmin);
 
-    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(_connection, message);
+    xpc_object_t reply = SendMessageWithReplyTimeout(_connection, message, g_HelperAuthTimeout);
     xpc_release(message);
+    if( !reply ) {
+        if( _timed_out )
+            *_timed_out = true;
+        return false;
+    }
 
     bool result = false;
     if( xpc_get_type(reply) != XPC_TYPE_ERROR )
@@ -306,9 +387,12 @@ bool RoutedIO::AuthenticateAsAdmin()
     return m_AuthenticatedAsAdmin;
 }
 
-bool RoutedIO::Connect()
+bool RoutedIO::Connect(bool *_timed_out)
 {
-    if( m_Connection )
+    if( _timed_out )
+        *_timed_out = false;
+
+    if( ConnectionAvailable() )
         return true;
 
     if( !m_AuthenticatedAsAdmin ) {
@@ -324,38 +408,46 @@ bool RoutedIO::Connect()
     }
 
     xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
-      xpc_type_t type = xpc_get_type(event);
-      if( type == XPC_TYPE_ERROR ) {
-          if( event == XPC_ERROR_CONNECTION_INVALID ) {
+      if( xpc_get_type(event) == XPC_TYPE_ERROR && event == XPC_ERROR_CONNECTION_INVALID ) {
+          const std::lock_guard<std::mutex> guard(m_ConnectionLock);
+          if( m_Connection == connection )
               m_Connection = nullptr;
-          }
       }
     });
 
     xpc_connection_resume(connection);
 
-    if( !SayImAuthenticated(connection) ) {
+    if( !SayImAuthenticated(connection, _timed_out) ) {
         Log::Error("RoutedIO::Connect() failed to call SayImAuthenticated()");
         xpc_connection_cancel(connection);
         xpc_release(connection);
         return false;
     }
 
-    m_Connection = connection;
+    {
+        const std::lock_guard<std::mutex> guard(m_ConnectionLock);
+        m_Connection = connection;
+    }
     return true;
 }
 
 bool RoutedIO::ConnectionAvailable()
 {
+    const std::lock_guard<std::mutex> guard(m_ConnectionLock);
     return m_Connection != nullptr;
 }
 
 xpc_connection_t RoutedIO::Connection()
 {
-    if( ConnectionAvailable() )
+    {
+        const std::lock_guard<std::mutex> guard(m_ConnectionLock);
+        if( m_Connection )
+            return m_Connection;
+    }
+    if( Connect() ) {
+        const std::lock_guard<std::mutex> guard(m_ConnectionLock);
         return m_Connection;
-    if( Connect() )
-        return m_Connection;
+    }
     return nullptr;
 }
 
@@ -368,11 +460,18 @@ bool RoutedIO::IsHelperAlive()
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "heartbeat");
 
-    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(connection, message);
+    xpc_object_t reply = SendMessageWithReplyTimeout(connection, message, g_HelperHeartbeatTimeout);
     xpc_release(message);
+    if( !reply ) {
+        Disconnect();
+        return false;
+    }
 
     bool result = false;
-    if( xpc_get_type(reply) != XPC_TYPE_ERROR && xpc_dictionary_get_bool(reply, "ok") ) {
+    if( xpc_get_type(reply) == XPC_TYPE_ERROR ) {
+        Disconnect();
+    }
+    else if( xpc_dictionary_get_bool(reply, "ok") ) {
         const int64_t protocol = xpc_dictionary_get_int64(reply, "protocol");
         const char *const path = xpc_dictionary_get_string(reply, "path");
         const bool path_matches = path != nullptr && std::string_view{path}.ends_with(g_ExpectedHelperPathSuffix);
