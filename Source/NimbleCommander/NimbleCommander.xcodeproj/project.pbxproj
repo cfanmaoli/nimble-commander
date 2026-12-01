@@ -11,6 +11,7 @@
 		CFA110000000000000000002 /* UpstreamSettingsImport_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA110000000000000000005 /* UpstreamSettingsImport_UT.mm */; };
 		CFA120000000000000000020 /* ClosedPanelsHistoryImpl_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000010 /* ClosedPanelsHistoryImpl_UT.mm */; };
 		CFA120000000000000000021 /* PanelHistory_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000011 /* PanelHistory_UT.mm */; };
+		DA5F1C0000000000000000A1 /* VFSInstanceManagerImpl_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5F1C0000000000000000B1 /* VFSInstanceManagerImpl_UT.mm */; };
 		DA5C0000000000000000A002 /* WindowRestorationPolicy_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000A001 /* WindowRestorationPolicy_UT.mm */; };
 		CFA120000000000000000022 /* ConfigBackedNetworkConnectionsManager_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */; };
 		CFA120000000000000000023 /* PanelDataPersistency_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000013 /* PanelDataPersistency_UT.mm */; };
@@ -902,6 +903,7 @@
 		CFA110000000000000000005 /* UpstreamSettingsImport_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = UpstreamSettingsImport_UT.mm; path = NimbleCommander/Tests/UpstreamSettingsImport_UT.mm; sourceTree = SOURCE_ROOT; };
 		CFA120000000000000000010 /* ClosedPanelsHistoryImpl_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ClosedPanelsHistoryImpl_UT.mm; path = NimbleCommander/Tests/ClosedPanelsHistoryImpl_UT.mm; sourceTree = SOURCE_ROOT; };
 		CFA120000000000000000011 /* PanelHistory_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelHistory_UT.mm; path = NimbleCommander/Tests/PanelHistory_UT.mm; sourceTree = SOURCE_ROOT; };
+		DA5F1C0000000000000000B1 /* VFSInstanceManagerImpl_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = VFSInstanceManagerImpl_UT.mm; path = NimbleCommander/Tests/VFSInstanceManagerImpl_UT.mm; sourceTree = SOURCE_ROOT; };
 		DA5C0000000000000000A001 /* WindowRestorationPolicy_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = WindowRestorationPolicy_UT.mm; path = NimbleCommander/Tests/WindowRestorationPolicy_UT.mm; sourceTree = SOURCE_ROOT; };
 		CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ConfigBackedNetworkConnectionsManager_UT.mm; path = NimbleCommander/Tests/ConfigBackedNetworkConnectionsManager_UT.mm; sourceTree = SOURCE_ROOT; };
 		CFA120000000000000000013 /* PanelDataPersistency_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelDataPersistency_UT.mm; path = NimbleCommander/Tests/PanelDataPersistency_UT.mm; sourceTree = SOURCE_ROOT; };
@@ -1796,6 +1798,7 @@
 				CFA110000000000000000005 /* UpstreamSettingsImport_UT.mm */,
 				CFA120000000000000000010 /* ClosedPanelsHistoryImpl_UT.mm */,
 				CFA120000000000000000011 /* PanelHistory_UT.mm */,
+				DA5F1C0000000000000000B1 /* VFSInstanceManagerImpl_UT.mm */,
 				DA5C0000000000000000A001 /* WindowRestorationPolicy_UT.mm */,
 				CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */,
 				CFA120000000000000000013 /* PanelDataPersistency_UT.mm */,
@@ -3327,6 +3330,7 @@
 				CFA110000000000000000002 /* UpstreamSettingsImport_UT.mm in Sources */,
 				CFA120000000000000000020 /* ClosedPanelsHistoryImpl_UT.mm in Sources */,
 				CFA120000000000000000021 /* PanelHistory_UT.mm in Sources */,
+				DA5F1C0000000000000000A1 /* VFSInstanceManagerImpl_UT.mm in Sources */,
 				DA5C0000000000000000A002 /* WindowRestorationPolicy_UT.mm in Sources */,
 				CFA120000000000000000022 /* ConfigBackedNetworkConnectionsManager_UT.mm in Sources */,
 				CFA120000000000000000023 /* PanelDataPersistency_UT.mm in Sources */,

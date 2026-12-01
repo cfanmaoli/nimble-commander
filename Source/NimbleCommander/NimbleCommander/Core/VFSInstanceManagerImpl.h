@@ -93,7 +93,8 @@ private:
     Info *InfoFromVFSPtr_Unlocked(const std::shared_ptr<VFSHost> &_ptr);
     Info *InfoFromID_Unlocked(uint64_t _inst_id);
 
-    std::shared_ptr<VFSHost> GetOrRestoreVFS_Unlocked(Info *_info, const std::function<bool()> &_cancel_checker);
+    // Takes m_MemoryLock only briefly, must not be called with it held.
+    std::shared_ptr<VFSHost> GetOrRestoreVFS(uint64_t _inst_id, const std::function<bool()> &_cancel_checker);
 
     std::vector<Info> m_Memory;
     uint64_t m_MemoryNextID = 1;

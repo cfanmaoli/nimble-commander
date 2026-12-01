@@ -260,13 +260,7 @@ VFSHostPtr VFSInstanceManagerImpl::RetrieveVFS(const Promise &_promise, std::fun
     if( !_promise )
         return nullptr;
     assert(InstanceFromPromise(_promise) == this);
-
-    const auto lock = std::lock_guard{m_MemoryLock};
-    auto info = InfoFromID_Unlocked(_promise.id());
-    if( !info )
-        return nullptr; // this should never happen!
-
-    return GetOrRestoreVFS_Unlocked(info, _cancel_checker);
+    return GetOrRestoreVFS(_promise.id(), _cancel_checker);
 }
 
 unsigned VFSInstanceManagerImpl::KnownVFSCount()
@@ -313,35 +307,54 @@ const char *VFSInstanceManagerImpl::GetTag(const Promise &_promise)
     return info->m_Configuration.Tag();
 }
 
-// assumes that m_MemoryLock is aquired
-VFSHostPtr VFSInstanceManagerImpl::GetOrRestoreVFS_Unlocked(Info *_info, const std::function<bool()> &_cancel_checker)
+// Must be called without m_MemoryLock held: restoring a host can take long (e.g. a network connection that asks
+// the user for a password via the main thread), and nobody else may be blocked on the lock meanwhile.
+VFSHostPtr VFSInstanceManagerImpl::GetOrRestoreVFS(uint64_t _inst_id, const std::function<bool()> &_cancel_checker)
 {
-    // check if host is alive - in this case we can return it immediately
-    if( auto host = _info->m_WeakHost.lock() )
-        return host;
+    uint64_t parent_id = 0;
+    std::optional<VFSConfiguration> config;
+    {
+        const auto lock = std::lock_guard{m_MemoryLock};
+        Info *const info = InfoFromID_Unlocked(_inst_id);
+        if( !info )
+            return nullptr; // this should never happen!
+        // check if host is alive - in this case we can return it immediately
+        if( auto host = info->m_WeakHost.lock() )
+            return host;
+        if( info->m_ParentVFSID > 0 && !InfoFromID_Unlocked(info->m_ParentVFSID) )
+            return nullptr; // this should never happen!
+        parent_id = info->m_ParentVFSID;
+        config = info->m_Configuration;
+    }
 
     // nope - need to restore host(s)
     VFSHostPtr parent_host = nullptr;
-    if( _info->m_ParentVFSID > 0 ) {
-        auto parent_info = InfoFromID_Unlocked(_info->m_ParentVFSID);
-        if( !parent_info )
-            return nullptr; // this should never happen!
-
-        parent_host = GetOrRestoreVFS_Unlocked(parent_info, _cancel_checker); // may throw here
-    }
+    if( parent_id > 0 )
+        parent_host = GetOrRestoreVFS(parent_id, _cancel_checker); // may throw here
 
     // find meta information about vfs so we can recreate it
-    auto vfs_meta = VFSFactory::Instance().Find(_info->m_Configuration.Tag());
+    auto vfs_meta = VFSFactory::Instance().Find(config->Tag());
     if( !vfs_meta )
         return nullptr; // unregistered vfs???
 
     // try to recreate a vfs
-    auto host = vfs_meta->SpawnWithConfig(parent_host, _info->m_Configuration, _cancel_checker); // may throw here
-    if( host ) {
-        _info->m_WeakHost = host;
-        EnrollAliveHost(host);
-    }
+    VFSHostPtr host = vfs_meta->SpawnWithConfig(parent_host, *config, _cancel_checker); // may throw here
+    if( !host )
+        return nullptr;
 
+    VFSHostPtr existing;
+    {
+        const auto lock = std::lock_guard{m_MemoryLock};
+        if( Info *const info = InfoFromID_Unlocked(_inst_id) ) {
+            existing = info->m_WeakHost.lock();
+            if( !existing ) // otherwise another thread has restored the same host meanwhile, its instance is kept
+                info->m_WeakHost = host;
+        }
+    }
+    if( existing )
+        return existing; // the spawned duplicate is destroyed here, outside of the lock
+
+    EnrollAliveHost(host);
     return host;
 }
 
