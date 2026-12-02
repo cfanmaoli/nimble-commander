@@ -3,6 +3,7 @@
 
 #include "MainWindowStateProtocol.h"
 #include <VFS/VFS.h>
+#include <functional>
 #include <span>
 
 @class OperationsController;
@@ -14,6 +15,10 @@ namespace nc::ops {
 class Pool;
 class Operation;
 } // namespace nc::ops
+
+namespace nc::panel::cmdline {
+enum class RunResult : unsigned char;
+}
 
 @interface NCMainWindowController : NSWindowController <NSWindowDelegate, NSWindowRestoration, NSMenuItemValidation>
 
@@ -27,6 +32,15 @@ class Operation;
 - (void)requestTerminal:(const std::string &)_cwd;
 - (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd;
 - (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd withParameters:(const char *)_params;
+/**
+ * Runs a command line typed by the user in _cwd in the full-window terminal and shows it. If the terminal's shell is
+ * running, the command runs only if the shell waits at its prompt with nothing typed there; otherwise the terminal is
+ * not shown. If there is no shell yet, one is started in _cwd and gets the command when its first prompt is ready.
+ * _completion is called on the main queue exactly once, possibly before this method returns.
+ */
+- (void)requestTerminalCommandLine:(const std::string &)_command
+                                at:(const std::string &)_cwd
+                        completion:(std::function<void(nc::panel::cmdline::RunResult)>)_completion;
 - (void)requestTerminalExecutionWithFullPath:(const std::filesystem::path &)_binary_path
                                 andArguments:(std::span<const std::string>)_params;
 - (void)RequestExternalEditorTerminalExecution:(const std::string &)_full_app_path

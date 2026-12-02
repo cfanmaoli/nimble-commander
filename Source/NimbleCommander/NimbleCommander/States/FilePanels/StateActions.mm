@@ -7,6 +7,7 @@
 #include "Actions/CopyFile.h"
 #include "Actions/RevealInOppositePanel.h"
 #include "Actions/ShowTerminal.h"
+#include "Actions/ShowCommandLine.h"
 #include "Actions/SyncPanels.h"
 #include "Actions/ExecuteExternalTool.h"
 #include "Actions/ChangePanelsPosition.h"
@@ -41,6 +42,8 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
     add(@selector(OnWindowShowNextTab:), new ShowNextTab);
     add(@selector(OnShowTabs:), new ShowTabs);
     add(@selector(OnShowTerminal:), new ShowTerminal);
+    add(@selector(OnShowCommandLine:), new ShowCommandLine);
+    add(@selector(OnFocusCommandLine:), new FocusCommandLine);
     add(@selector(OnShowTerminalInOppositePanel:), new ShowTerminalInOppositePanel);
     add(@selector(OnSyncTerminalInOppositePanelWithPanel:), new SyncTerminalInOppositePanelWithPanel);
     add(@selector(OnSyncPanels:), new SyncPanels);

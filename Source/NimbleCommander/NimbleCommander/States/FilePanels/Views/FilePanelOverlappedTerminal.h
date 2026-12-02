@@ -4,6 +4,11 @@
 #include <Term/ShellTask.h>
 #include <Term/View.h>
 #include <Term/ScrollView.h>
+#include <optional>
+
+namespace nc::panel::cmdline {
+enum class RunResult : unsigned char;
+}
 
 @interface FilePanelOverlappedTerminal : NSView
 
@@ -15,6 +20,18 @@
 - (void)changeWorkingDirectory:(const std::string &)_new_dir;
 - (void)feedShellWithInput:(const std::string &)_input;
 - (void)commitShell;
+
+/**
+ * Why a command line typed by the user can't run now: the shell is not waiting at its prompt (a program runs, the
+ * folder is being changed, the first prompt hasn't appeared yet), or something is typed there. Nothing if it can run.
+ */
+@property(nonatomic, readonly) std::optional<nc::panel::cmdline::RunResult> commandLineRefusal;
+
+/**
+ * Types a command line typed by the user into the shell, to run it in _folder, if the shell is waiting at its prompt
+ * with nothing typed there. Returns what happened.
+ */
+- (nc::panel::cmdline::RunResult)runCommandLine:(const std::string &)_command inFolder:(const std::string &)_folder;
 - (void)runPasteMenu:(const std::vector<std::string> &)_strings;
 
 - (bool)canFeedShellWithKeyDown:(NSEvent *)event;

@@ -563,6 +563,18 @@ DQ
                                     <action selector="OnSyncTerminalInOppositePanelWithPanel:" target="-1" id="TSy-nc-Act"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Show/Hide Command Line" tag="13197" id="CLn-sh-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="OnShowCommandLine:" target="-1" id="CLn-sh-Act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Focus Command Line" tag="13198" keyEquivalent="l" id="CLn-fc-Itm">
+                                <modifierMask key="keyEquivalentModifierMask" control="YES" command="YES"/>
+                                <connections>
+                                    <action selector="OnFocusCommandLine:" target="-1" id="CLn-fc-Act"/>
+                                </connections>
+                            </menuItem>
                         </items>
                     </menu>
                 </menuItem>

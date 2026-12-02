@@ -219,6 +219,14 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
 {
     PERFORM;
 }
+- (IBAction)OnShowCommandLine:(id)sender
+{
+    PERFORM;
+}
+- (IBAction)OnFocusCommandLine:(id)sender
+{
+    PERFORM;
+}
 - (IBAction)performClose:(id)sender
 {
     PERFORM;

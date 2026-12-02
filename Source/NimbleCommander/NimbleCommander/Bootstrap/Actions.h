@@ -92,6 +92,8 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.view.show_terminal",                         13'190},
     {"menu.view.show_terminal_in_opposite_panel",       13'195},
     {"menu.view.sync_terminal_with_panel",              13'196},
+    {"menu.view.show_command_line",                     13'197},
+    {"menu.view.focus_command_line",                    13'198},
     {"menu.view.panels_position.move_up",               13'200},
     {"menu.view.panels_position.move_down",             13'210},
     {"menu.view.panels_position.move_left",             13'220},
@@ -315,6 +317,8 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.view.show_terminal",                             "⇧⌥⌘o"    }, // shift+alt+cmd+o
     {"menu.view.show_terminal_in_opposite_panel",           "⌥⌘o"     }, // alt+cmd+o
     {"menu.view.sync_terminal_with_panel",                  "⌥⌘s"     }, // alt+cmd+s
+    {"menu.view.show_command_line",                         ""        },
+    {"menu.view.focus_command_line",                        "^⌘l"     }, // ctrl+cmd+l
     
     {"menu.go.back",                                        "⌘["      }, // cmd+[
     {"menu.go.forward",                                     "⌘]"      }, // cmd+]

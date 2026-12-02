@@ -12,14 +12,18 @@
 #include <ShellTask.h>
 #include <Utility/SystemInformation.h>
 #include <algorithm>
+#include <atomic>
 #include <fmt/format.h>
 #include <fmt/std.h>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <libproc.h>
 #include <magic_enum.hpp>
 #include <numeric>
 #include <sys/param.h>
 #include <sys/proc_info.h>
+#include <sys/sysctl.h>
 #include <unordered_map>
 
 #pragma clang diagnostic ignored "-Wframe-larger-than="
@@ -1120,26 +1124,388 @@ TEST_CASE(PREFIX "ChDir succeeds across symlinked path and many transitions")
     }
 }
 
+// Keeps a shell away from the user's startup files, histories and readline settings.
+static void IsolateShell(ShellTask &_shell, const TempTestDir &_dir)
+{
+    _shell.SetEnvVar("HOME", _dir.directory.native());
+    _shell.SetEnvVar("ZDOTDIR", _dir.directory.native());
+    _shell.SetEnvVar("HISTFILE", (_dir.directory / "history").native());
+    _shell.SetEnvVar("INPUTRC", "/dev/null");
+}
+
+static bool WaitFor(const std::function<bool()> &_condition, std::chrono::nanoseconds _deadline);
+
 TEST_CASE(PREFIX "rejects a fish shell and can then start a supported shell")
 {
     const TempTestDir dir;
-    std::atomic_int prompt_count{0};
-    AtomicHolder<int> prompts{0};
+    std::atomic_int prompts = 0;
     ShellTask shell;
-    shell.SetEnvVar("HOME", dir.directory.native());
-    shell.SetEnvVar("ZDOTDIR", dir.directory.native());
-    shell.SetEnvVar("HISTFILE", (dir.directory / "history").native());
-    shell.SetEnvVar("INPUTRC", "/dev/null");
-    shell.SetOnPwdPrompt(
-        [&](std::string_view, bool) { prompts.store(prompt_count.fetch_add(1, std::memory_order_relaxed) + 1); });
+    IsolateShell(shell, dir);
+    shell.SetOnPwdPrompt([&](std::string_view, bool) { ++prompts; });
     shell.SetShellPath("/opt/homebrew/bin/fish");
     CHECK(shell.GetShellType() == ShellTask::ShellType::Unknown);
     CHECK_FALSE(shell.Launch(dir.directory));
     CHECK(shell.State() == TaskState::Inactive);
-    CHECK(prompt_count.load(std::memory_order_relaxed) == 0);
+    CHECK(prompts == 0);
 
     shell.SetShellPath("/bin/zsh");
     REQUIRE(shell.Launch(dir.directory));
-    REQUIRE(prompts.wait_to_become(5s, 1));
+    REQUIRE(WaitFor([&] { return prompts == 1; }, 5s));
     CHECK(shell.GetShellType() == ShellTask::ShellType::ZSH);
+}
+
+TEST_CASE(PREFIX "can reopen a terminal while its exited shell is being cleaned up")
+{
+    const TempTestDir dir;
+    std::promise<void> exited;
+    std::promise<void> release_cleanup;
+    auto cleanup_signal = release_cleanup.get_future();
+    std::atomic_int prompts = 0;
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    shell.SetShellPath("/bin/bash");
+    shell.SetOnStateChange([&](TaskState _state) {
+        if( _state == TaskState::Dead ) {
+            exited.set_value();
+            cleanup_signal.wait_for(5s);
+        }
+    });
+    shell.SetOnPwdPrompt([&](std::string_view, bool) { ++prompts; });
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitFor([&] { return prompts == 1; }, 5s));
+    shell.WriteChildInput("exit\r");
+    REQUIRE(exited.get_future().wait_for(5s) == std::future_status::ready);
+    CHECK(shell.State() == TaskState::Dead);
+    auto reopen = std::async(std::launch::async, [&] { return shell.Launch(dir.directory); });
+    const auto status = reopen.wait_for(50ms);
+    release_cleanup.set_value();
+    CHECK(status == std::future_status::timeout); // reuse waits for the old I/O cleanup
+    REQUIRE(reopen.get());
+    REQUIRE(WaitFor([&] { return prompts == 2; }, 5s));
+    shell.SetOnStateChange({});
+    shell.SetOnPwdPrompt({});
+}
+
+TEST_CASE(PREFIX "IsCurrentWD() compares folders, not paths")
+{
+    // A shell started through a symlink reports the folder behind it, like one started in /tmp reports /private/tmp.
+    const TempTestDir dir;
+    const auto real = std::filesystem::canonical(dir.directory) / "real";
+    const auto link = dir.directory / "link";
+    std::filesystem::create_directory(real);
+    std::filesystem::create_directory_symlink(real, link);
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    SECTION("/bin/bash")
+    {
+        shell.SetShellPath("/bin/bash");
+    }
+    SECTION("/bin/zsh")
+    {
+        shell.SetShellPath("/bin/zsh");
+    }
+    SECTION("/bin/tcsh")
+    {
+        shell.SetShellPath("/bin/tcsh");
+    }
+    AtomicHolder<std::filesystem::path> cwd;
+    shell.SetOnPwdPrompt([&](const std::string_view _cwd, bool) { cwd.store(_cwd); });
+    REQUIRE(shell.Launch(link));
+    REQUIRE(cwd.wait_to_become(5s, real / ""));
+    CHECK(shell.CWD() != (link / "").native()); // comparing the paths would say "another folder"
+    CHECK(shell.IsCurrentWD(link.native()));
+    CHECK(shell.IsCurrentWD((link / "").native()));
+    CHECK(shell.IsCurrentWD(real.native()));
+    CHECK(!shell.IsCurrentWD(dir.directory.native()));
+    shell.Terminate();
+}
+
+static bool WaitIdlePromptToBecome(const ShellTask &_shell, bool _expected, std::chrono::nanoseconds _deadline)
+{
+    const auto deadline = nc::base::machtime() + _deadline;
+    while( true ) {
+        if( _shell.IsAtIdlePrompt() == _expected )
+            return true;
+        if( nc::base::machtime() >= deadline )
+            return false;
+        std::this_thread::sleep_for(5ms);
+    }
+}
+
+// True if IsAtIdlePrompt() gives _expected all the time for _duration. Waiting for a change is not enough: right
+// after fork() a child is in its parent's process group for a moment, which makes the shell look busy.
+static bool IdlePromptStays(const ShellTask &_shell, bool _expected, std::chrono::nanoseconds _duration)
+{
+    const auto end = nc::base::machtime() + _duration;
+    while( nc::base::machtime() < end ) {
+        if( _shell.IsAtIdlePrompt() != _expected )
+            return false;
+        std::this_thread::sleep_for(5ms);
+    }
+    return true;
+}
+
+static bool WaitFor(const std::function<bool()> &_condition, std::chrono::nanoseconds _deadline)
+{
+    const auto deadline = nc::base::machtime() + _deadline;
+    while( !_condition() ) {
+        if( nc::base::machtime() >= deadline )
+            return false;
+        std::this_thread::sleep_for(5ms);
+    }
+    return true;
+}
+
+// Waits until the shell has been idle at its prompt for a moment. tcsh reports its prompt from its prompt hook before
+// the hook starts dd to wait for the answer, so a single idle reading may come just before dd runs.
+static bool WaitIdlePromptToSettle(const ShellTask &_shell)
+{
+    return WaitFor([&] { return _shell.IsAtIdlePrompt() && IdlePromptStays(_shell, true, 100ms); }, 5s);
+}
+
+// The number of zombies in the process group, or -1 if the system can't tell.
+static int ZombiesInProcessGroup(pid_t _pgid)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PGRP, _pgid};
+    size_t size = 0;
+    if( sysctl(mib, 4, nullptr, &size, nullptr, 0) != 0 )
+        return -1;
+    std::vector<kinfo_proc> procs(size / sizeof(kinfo_proc) + 8);
+    size = procs.size() * sizeof(kinfo_proc);
+    if( sysctl(mib, 4, procs.data(), &size, nullptr, 0) != 0 )
+        return -1;
+    procs.resize(size / sizeof(kinfo_proc));
+    return static_cast<int>(
+        std::ranges::count_if(procs, [](const kinfo_proc &_proc) { return _proc.kp_proc.p_stat == SZOMB; }));
+}
+
+TEST_CASE(PREFIX "IsAtIdlePrompt() sees programs in the foreground")
+{
+    const TempTestDir dir;
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    // bash and zsh get a prompt hook that runs after the one of ShellTask: it starts a program in the foreground or a
+    // command substitution right after a prompt, when only the process group tells that the shell is busy.
+    std::string hook;
+    SECTION("/bin/bash")
+    {
+        shell.SetShellPath("/bin/bash");
+        hook = " nc_hook() { if [ -e fg ]; then rm fg; sleep 1; fi; if [ -e sub ]; then rm sub; x=$(sleep 1); fi; }; "
+               "PROMPT_COMMAND=\"$PROMPT_COMMAND; nc_hook\"\n";
+    }
+    SECTION("/bin/zsh")
+    {
+        shell.SetShellPath("/bin/zsh");
+        hook = " nc_hook() { if [ -e fg ]; then rm fg; sleep 1; fi; if [ -e sub ]; then rm sub; x=$(sleep 1); fi; }; "
+               "precmd_functions+=(nc_hook)\n";
+    }
+    SECTION("/bin/tcsh")
+    {
+        shell.SetShellPath("/bin/tcsh");
+    }
+    std::atomic_int prompts = 0;
+    shell.SetOnPwdPrompt([&](std::string_view, bool) { ++prompts; });
+    CHECK(!shell.IsAtIdlePrompt()); // not launched
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitIdlePromptToBecome(shell, true, 5s));
+    const auto next_prompt = [&](int _after) { return WaitFor([&] { return prompts > _after; }, 5s); };
+
+    // A program in the foreground.
+    shell.WriteChildInput("sleep 1\n");
+    CHECK(WaitIdlePromptToBecome(shell, false, 1s));
+    CHECK(WaitIdlePromptToBecome(shell, true, 5s));
+
+    if( !hook.empty() ) {
+        int seen = prompts;
+        shell.WriteChildInput(hook);
+        REQUIRE(next_prompt(seen));
+        REQUIRE(WaitIdlePromptToBecome(shell, true, 5s));
+
+        // After the prompt: the program's process group owns the terminal.
+        std::ofstream{dir.directory / "fg"};
+        seen = prompts;
+        shell.WriteChildInput("\n");
+        REQUIRE(next_prompt(seen));
+        REQUIRE(shell.State() == TaskState::Shell);
+        std::this_thread::sleep_for(300ms); // "sleep 1" has started
+        CHECK(IdlePromptStays(shell, false, 300ms));
+        CHECK(WaitIdlePromptToBecome(shell, true, 5s));
+
+        // After the prompt: a command substitution runs in the shell's own process group, as programs started by the
+        // line editor's key bindings do (e.g. fzf). The terminal still belongs to the shell, the other process tells.
+        std::ofstream{dir.directory / "sub"};
+        seen = prompts;
+        shell.WriteChildInput("\n");
+        REQUIRE(next_prompt(seen));
+        REQUIRE(shell.State() == TaskState::Shell);
+        std::this_thread::sleep_for(300ms); // "sleep 1" has started
+        CHECK(IdlePromptStays(shell, false, 300ms));
+        CHECK(WaitIdlePromptToBecome(shell, true, 5s));
+    }
+
+    // A job in the background has a process group of its own: the shell waits at its prompt.
+    shell.WriteChildInput("sleep 3 &\n");
+    REQUIRE(WaitFor([&] { return !shell.ChildrenList().empty(); }, 2s));
+    CHECK(WaitIdlePromptToSettle(shell));
+    CHECK(IdlePromptStays(shell, true, 300ms));
+    CHECK(!shell.ChildrenList().empty()); // still running
+
+    // A zombie in the shell's process group: a background job's child joins the group and ends, and nobody reaps it
+    // for a while. It can't read from the terminal, so the shell still waits at its prompt.
+    const pid_t pgid = shell.ShellPID();
+    shell.WriteChildInput(fmt::format("env NCPG={} /usr/bin/perl -e 'fork || do {{ setpgrp(0, $ENV{{NCPG}}) || die; "
+                                      "exit 0 }}; sleep 3' &\n",
+                                      pgid));
+    REQUIRE(WaitFor([&] { return ZombiesInProcessGroup(pgid) > 0; }, 3s));
+    CHECK(WaitIdlePromptToSettle(shell));
+    CHECK(IdlePromptStays(shell, true, 300ms));
+    CHECK(ZombiesInProcessGroup(pgid) > 0); // still there
+
+    // Changing the folder is not idle until its prompt arrives.
+    std::filesystem::create_directory(dir.directory / "sub dir");
+    shell.ChDir(dir.directory / "sub dir");
+    CHECK(!shell.IsAtIdlePrompt());
+    CHECK(WaitIdlePromptToBecome(shell, true, 5s));
+
+    shell.Terminate();
+    CHECK(!shell.IsAtIdlePrompt());
+}
+
+TEST_CASE(PREFIX "WriteCommandAtIdlePrompt() types a line only into a shell idle at its prompt")
+{
+    const TempTestDir dir;
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    SECTION("/bin/bash")
+    {
+        shell.SetShellPath("/bin/bash");
+    }
+    SECTION("/bin/zsh")
+    {
+        shell.SetShellPath("/bin/zsh");
+    }
+    SECTION("/bin/tcsh")
+    {
+        shell.SetShellPath("/bin/tcsh");
+    }
+    using CommandResult = ShellTask::CommandResult;
+    std::atomic_int prompts = 0;
+    shell.SetOnPwdPrompt([&](std::string_view, bool) { ++prompts; });
+    const auto next_prompt = [&](int _after) { return WaitFor([&] { return prompts > _after; }, 5s); };
+    // The observer is told after the task's lock is released: asking the task from it doesn't deadlock.
+    std::atomic_int external = 0;
+    shell.SetOnStateChange([&](TaskState _state) {
+        if( _state == TaskState::ProgramExternal ) {
+            [[maybe_unused]] const bool idle = shell.IsAtIdlePrompt();
+            ++external;
+        }
+    });
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+
+    // The line runs in the shell.
+    int seen = prompts;
+    REQUIRE(shell.WriteCommandAtIdlePrompt("touch made\n") == CommandResult::Sent);
+    CHECK(external == 1);
+    REQUIRE(next_prompt(seen));
+    CHECK(std::filesystem::exists(dir.directory / "made"));
+
+    // Not while a program runs.
+    REQUIRE(WaitIdlePromptToSettle(shell));
+    seen = prompts;
+    REQUIRE(shell.WriteCommandAtIdlePrompt("sleep 1\n") == CommandResult::Sent);
+    CHECK(!shell.IsAtIdlePrompt());
+    CHECK(shell.WriteCommandAtIdlePrompt("true\n") == CommandResult::Busy);
+    REQUIRE(next_prompt(seen));
+
+    // A key read by a program in the foreground, e.g. "q" quitting less, leaves nothing behind: the next prompt takes a
+    // command.
+    REQUIRE(WaitIdlePromptToSettle(shell));
+    seen = prompts;
+    REQUIRE(shell.WriteCommandAtIdlePrompt(
+                "/bin/sh -c 'stty -icanon -echo min 1; head -c 1 >/dev/null; stty icanon echo'\n") ==
+            CommandResult::Sent);
+    REQUIRE(WaitFor([&] { return !shell.ChildrenList().empty(); }, 2s));
+    std::this_thread::sleep_for(300ms); // stty has run
+    shell.WriteChildInput("q");
+    REQUIRE(next_prompt(seen));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+    seen = prompts;
+    CHECK(shell.WriteCommandAtIdlePrompt("touch after-key\n") == CommandResult::Sent);
+    REQUIRE(next_prompt(seen));
+    CHECK(std::filesystem::exists(dir.directory / "after-key"));
+
+    // After ChDir() the command runs in the new folder.
+    const auto sub = std::filesystem::canonical(dir.directory) / "sub dir";
+    std::filesystem::create_directory(sub);
+    shell.ChDir(sub);
+    REQUIRE(WaitFor([&] { return shell.IsCurrentWD(sub.native()); }, 5s));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+    seen = prompts;
+    CHECK(shell.WriteCommandAtIdlePrompt("touch after-chdir\n") == CommandResult::Sent);
+    REQUIRE(next_prompt(seen));
+    CHECK(std::filesystem::exists(sub / "after-chdir"));
+
+    // Return at an idle prompt, typed fast: the shell shows its next prompt and is idle again.
+    for( int i = 0; i != 20; ++i ) {
+        REQUIRE(WaitIdlePromptToSettle(shell));
+        seen = prompts;
+        shell.WriteChildInput("\r");
+        REQUIRE(next_prompt(seen));
+        REQUIRE(WaitIdlePromptToBecome(shell, true, 5s));
+        CHECK(shell.State() == TaskState::Shell);
+    }
+
+    // A fast command never leaves the shell looking busy: its prompt can't overtake the state change.
+    for( int i = 0; i != 20; ++i ) {
+        REQUIRE(WaitIdlePromptToSettle(shell));
+        REQUIRE(shell.WriteCommandAtIdlePrompt("true\n") == CommandResult::Sent);
+    }
+    CHECK(WaitIdlePromptToBecome(shell, true, 5s));
+    CHECK(shell.State() == TaskState::Shell);
+
+    CHECK(shell.WriteCommandAtIdlePrompt("true") == CommandResult::Failed); // not a whole line
+    shell.Terminate();
+    CHECK(shell.WriteCommandAtIdlePrompt("true\n") == CommandResult::Busy);
+}
+
+TEST_CASE(PREFIX "WriteCommandAtIdlePrompt() reports a line it couldn't write")
+{
+    const TempTestDir dir;
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    SECTION("/bin/bash")
+    {
+        shell.SetShellPath("/bin/bash");
+    }
+    SECTION("/bin/zsh")
+    {
+        shell.SetShellPath("/bin/zsh");
+    }
+    SECTION("/bin/tcsh")
+    {
+        shell.SetShellPath("/bin/tcsh");
+    }
+    std::atomic_int external = 0;
+    shell.SetOnStateChange([&](TaskState _state) {
+        if( _state == TaskState::ProgramExternal )
+            ++external;
+    });
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+
+    // Far more than the terminal's input queue takes at once: the write stops instead of blocking. Nothing counts as
+    // sent, and the state is back at Shell: only the start of a line was written, which waits at the prompt.
+    const std::string huge = std::string(256 * 1024, 'x') + "\n";
+    CHECK(shell.WriteCommandAtIdlePrompt(huge) == ShellTask::CommandResult::Failed);
+    CHECK(shell.State() == TaskState::Shell);
+    CHECK(external == 0);
+    shell.Terminate();
+
+    // If a part that was written ends a line, the shell runs it: the state stays ProgramExternal until its prompt.
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+    CHECK(shell.WriteCommandAtIdlePrompt("true\n" + huge) == ShellTask::CommandResult::Failed);
+    CHECK(external == 1);
+    shell.Terminate();
 }

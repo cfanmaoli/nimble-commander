@@ -184,6 +184,11 @@
             "maxFPS": 60,
   
             "bottomGapForOverlappedTerminal": 0,
+
+            /**
+             * Show the command line below the panels.
+             */
+            "showCommandLine": true,
             
             /**
              * Separator between filenames/filepaths for copying in pasteboard.

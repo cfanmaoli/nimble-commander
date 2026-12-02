@@ -35,6 +35,7 @@ class Model;
 @class ColoredSeparatorLine;
 @class NCPanelQLPanelAdaptor;
 @class NCCommandPopover;
+@class NCCommandLineBar;
 
 struct MainWindowFilePanelState_OverlappedTerminalSupport;
 
@@ -59,6 +60,14 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
     MainWindowFilePanelsStateToolbarDelegate *m_ToolbarDelegate;
     __weak NSResponder *m_LastResponder;
     NCCommandPopover *m_CommandPopover;
+
+    // The command line below the panels, see MainWindowFilePanelState+CommandLineSupport.
+    NCCommandLineBar *m_CommandLineBar;
+    NSLayoutConstraint *m_CommandLineBarHeight;
+    uint64_t m_CommandLineRequest;
+    // Set while the focus goes back to the panel after a command was typed into a terminal next to the panels: that
+    // terminal must not be sent to the panel's folder then, which could undo or hide what the command does.
+    bool m_SkipTerminalFolderSync;
 
     bool m_ShowTabs;
 

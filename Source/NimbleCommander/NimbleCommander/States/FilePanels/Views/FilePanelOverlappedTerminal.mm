@@ -12,6 +12,7 @@
 #include <NimbleCommander/States/Terminal/ShellState.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include "FilePanelOverlappedTerminal.h"
+#include "../Helpers/PanelCommandLine.h"
 #include <Base/dispatch_cpp.h>
 #include <Utility/StringExtras.h>
 #include <Utility/ObjCpp.h>
@@ -27,6 +28,23 @@ static const auto g_BashPromptInputDelay = 10ms;
 static const auto g_TaskStartInputDelay = 50ms;
 static const auto g_LongProcessDelay = 100ms;
 static const auto g_HintBarHeight = 20.;
+
+using nc::panel::cmdline::RunResult;
+
+static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noexcept
+{
+    switch( _type ) {
+        case ShellTask::ShellType::Bash:
+            return nc::panel::cmdline::ShellKind::Bash;
+        case ShellTask::ShellType::ZSH:
+            return nc::panel::cmdline::ShellKind::ZSH;
+        case ShellTask::ShellType::TCSH:
+            return nc::panel::cmdline::ShellKind::TCSH;
+        case ShellTask::ShellType::Unknown:
+            return nc::panel::cmdline::ShellKind::Unknown;
+    }
+    return nc::panel::cmdline::ShellKind::Unknown;
+}
 
 @implementation FilePanelOverlappedTerminal {
     NCTermScrollView *m_TermScrollView;
@@ -49,6 +67,9 @@ static const auto g_HintBarHeight = 20.;
     std::atomic_bool m_HasUserInputSincePrompt;
     std::atomic_bool m_ExpectingChDirPrompt;
     std::atomic_uint64_t m_PromptSeq;
+    // Like m_HasUserInputSincePrompt, for commands from the command line, which check it rather than isShellVirgin: it
+    // also keeps text typed before the first prompt of a new shell, and a command line that couldn't be written whole.
+    nc::panel::cmdline::TypedAtPrompt m_TypedAtPrompt;
     volatile bool m_RunningLongTask;
 }
 
@@ -101,6 +122,11 @@ static const auto g_HintBarHeight = 20.;
                     else {
                         me->m_HasUserInputSincePrompt.store(true, std::memory_order_release);
                     }
+                    // Text typed at the prompt would become a part of a command from the command line.
+                    me->m_TypedAtPrompt.Typed(
+                        std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()),
+                        task_ptr->State() == ShellTask::TaskState::Shell,
+                        _bytes.size() != 1 || _bytes[0] != std::byte{0x03} || task_ptr->IsAtIdlePrompt());
                 }
             }
             task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
@@ -229,6 +255,7 @@ static const auto g_HintBarHeight = 20.;
     dispatch_assert_background_queue();
     m_PromptSeq.fetch_add(1, std::memory_order_acq_rel);
     m_HasUserInputSincePrompt.store(false, std::memory_order_release);
+    m_TypedAtPrompt.Prompt();
     const bool was_chdir = m_ExpectingChDirPrompt.exchange(false, std::memory_order_acq_rel);
 
     dispatch_to_main_queue_after(g_BashPromptInputDelay, [=] {
@@ -353,6 +380,7 @@ static const auto g_HintBarHeight = 20.;
     if( s == ShellTask::TaskState::Inactive || s == ShellTask::TaskState::Dead ) {
         ConfigureTerminalShell(*m_Task);
         m_Task->ResizeWindow(m_TermScrollView.screen.Width(), m_TermScrollView.screen.Height());
+        m_TypedAtPrompt.Launched();
         return m_Task->Launch(m_InitalWD.c_str());
     }
     return true;
@@ -402,6 +430,7 @@ static const auto g_HintBarHeight = 20.;
     if( !esc.empty() ) {
         esc += ' ';
         m_HasUserInputSincePrompt.store(true, std::memory_order_release);
+        m_TypedAtPrompt.Typed(esc, true);
         m_Task->WriteChildInput(esc);
     }
 }
@@ -410,7 +439,43 @@ static const auto g_HintBarHeight = 20.;
 {
     if( self.state != ShellTask::TaskState::Shell )
         return;
+    m_TypedAtPrompt.Typed("\n", true);
     m_Task->WriteChildInput("\n");
+}
+
+- (std::optional<RunResult>)commandLineRefusal
+{
+    if( self.state != ShellTask::TaskState::Shell || m_PromptSeq.load(std::memory_order_acquire) == 0 ||
+        self.isChDirInProgress || !m_Task->IsAtIdlePrompt() )
+        return RunResult::Busy;
+    // Any input since the prompt counts, also keys that leave the screen as it was, e.g. Escape switching a vi-mode
+    // line editor to command mode, or the Ctrl+X prefix: the command would be taken as keys of the editor. Hence not
+    // isShellVirgin, which compares the screen.
+    if( m_TypedAtPrompt.Any() )
+        return RunResult::TextAtPrompt;
+    return std::nullopt;
+}
+
+- (RunResult)runCommandLine:(const std::string &)_command inFolder:(const std::string &)_folder
+{
+    dispatch_assert_main_queue();
+    if( const std::optional<RunResult> refusal = self.commandLineRefusal )
+        return *refusal;
+    const auto input = nc::panel::cmdline::ComposeShellInput(
+        _command, _folder, m_Task->IsCurrentWD(_folder), ShellKindOf(m_Task->GetShellType()));
+    if( !input )
+        return input.error();
+    // Checked once more together with writing, so that nothing can change in between.
+    switch( m_Task->WriteCommandAtIdlePrompt(*input) ) {
+        case ShellTask::CommandResult::Sent:
+            return RunResult::Sent;
+        case ShellTask::CommandResult::Busy:
+            return RunResult::Busy;
+        case ShellTask::CommandResult::Failed:
+            m_TypedAtPrompt.WriteFailed();
+            return RunResult::NotReady;
+    }
+    return RunResult::NotReady;
 }
 
 - (bool)isShellVirgin

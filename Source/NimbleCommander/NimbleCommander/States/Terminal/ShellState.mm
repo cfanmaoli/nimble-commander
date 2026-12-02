@@ -19,8 +19,10 @@
 #include <Term/InterpreterImpl.h>
 #include <Term/ChildrenTracker.h>
 #include "SettingsAdaptor.h"
+#include <NimbleCommander/States/FilePanels/Helpers/PanelCommandLine.h>
 #include <Base/dispatch_cpp.h>
 #include <Utility/StringExtras.h>
+#include <chrono>
 #include <fmt/core.h>
 
 using namespace nc;
@@ -58,6 +60,52 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
         [alert runModal];
 }
 
+// How long a command line from the panels waits for a shell that has just been started to show its first prompt.
+static constexpr auto g_CommandLineStartTimeout = std::chrono::seconds(10);
+static constexpr auto g_CommandLinePollPeriod = std::chrono::milliseconds(50);
+
+using nc::panel::cmdline::RunResult;
+
+namespace {
+
+// A command line from the panels that waits for the shell's first prompt.
+struct PendingCommandLine {
+    std::string command;
+    std::string cwd;
+    std::function<void(RunResult)> completion;
+    std::chrono::steady_clock::time_point deadline;
+};
+
+nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noexcept
+{
+    switch( _type ) {
+        case ShellTask::ShellType::Bash:
+            return nc::panel::cmdline::ShellKind::Bash;
+        case ShellTask::ShellType::ZSH:
+            return nc::panel::cmdline::ShellKind::ZSH;
+        case ShellTask::ShellType::TCSH:
+            return nc::panel::cmdline::ShellKind::TCSH;
+        case ShellTask::ShellType::Unknown:
+            return nc::panel::cmdline::ShellKind::Unknown;
+    }
+    return nc::panel::cmdline::ShellKind::Unknown;
+}
+
+RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
+{
+    switch( _result ) {
+        case ShellTask::CommandResult::Sent:
+            return RunResult::Sent;
+        case ShellTask::CommandResult::Busy:
+            return RunResult::Busy;
+        case ShellTask::CommandResult::Failed:
+            return RunResult::NotReady;
+    }
+    return RunResult::NotReady;
+}
+
+} // namespace
+
 @implementation NCTermShellState {
     NCTermScrollView *m_TermScrollView;
     std::unique_ptr<ShellTask> m_Task;
@@ -71,6 +119,8 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
     std::string m_WindowTitle;
     std::string m_IconTitle;
     std::unique_ptr<ChildrenTracker> m_ChildrenTracker;
+    nc::panel::cmdline::TypedAtPrompt m_TypedAtPrompt;
+    std::optional<PendingCommandLine> m_PendingCommandLine; // main queue only
 }
 
 - (id)initWithFrame:(NSRect)frameRect
@@ -103,7 +153,19 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
         auto task_ptr = m_Task.get();
 
         m_InputTranslator = std::make_unique<InputTranslatorImpl>();
-        m_InputTranslator->SetOuput([task_ptr](std::span<const std::byte> _bytes) {
+        m_InputTranslator->SetOuput([weak_self, task_ptr](std::span<const std::byte> _bytes) {
+            if( NCTermShellState *const me = weak_self; me != nil && !_bytes.empty() ) {
+                // Text typed at the prompt would become a part of a command line typed from the panels.
+                me->m_TypedAtPrompt.Typed(
+                    std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()),
+                    task_ptr->State() == ShellTask::TaskState::Shell,
+                    _bytes.size() != 1 || _bytes[0] != std::byte{0x03} || task_ptr->IsAtIdlePrompt());
+                // The user takes over: a command line from the panels waiting for the first prompt is given up.
+                dispatch_or_run_in_main_queue([weak_self] {
+                    if( NCTermShellState *const strong = weak_self )
+                        [strong finishPendingCommandLine:RunResult::TextAtPrompt];
+                });
+            }
             task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
         });
 
@@ -249,6 +311,7 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
 
     m_Task->SetOnPwdPrompt([=]([[maybe_unused]] const std::string_view _cwd, [[maybe_unused]] bool _changed) {
         if( const auto strongself = weakself ) {
+            strongself->m_TypedAtPrompt.Prompt();
             strongself->m_IconTitle = "";
             strongself->m_WindowTitle = "";
             [strongself updateTitle];
@@ -264,6 +327,7 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
     if( m_Task->State() == ShellTask::TaskState::Inactive || m_Task->State() == ShellTask::TaskState::Dead ) {
         ConfigureTerminalShell(*m_Task);
         m_Task->ResizeWindow(m_TermScrollView.screen.Width(), m_TermScrollView.screen.Height());
+        m_TypedAtPrompt.Launched();
         m_Task->Launch(m_InitalWD.c_str());
     }
 
@@ -273,9 +337,17 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
     [m_TermScrollView.view scrollToBottom];
 }
 
+- (void)windowStateWillClose
+{
+    // Closing the window is no failure to report.
+    [self finishPendingCommandLine:RunResult::WindowClosed];
+}
+
 - (void)windowStateDidResign
 {
     m_TopLayoutConstraint.active = false;
+    // A hidden terminal never gets a command line typed into it.
+    [self finishPendingCommandLine:RunResult::NotReady];
 }
 
 - (NSString *)buildTitle
@@ -344,6 +416,96 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
     m_Task->ExecuteWithFullPath(_binary_path, _params, _cwd);
 }
 
+- (bool)isShellAlive
+{
+    const auto state = m_Task->State();
+    return state != ShellTask::TaskState::Inactive && state != ShellTask::TaskState::Dead;
+}
+
+- (bool)canLaunchShell
+{
+    if( !self.isShellAlive )
+        ConfigureTerminalShell(*m_Task);
+    return m_Task->GetShellType() != ShellTask::ShellType::Unknown;
+}
+
+- (std::optional<RunResult>)commandLineRefusal
+{
+    if( !m_Task->IsAtIdlePrompt() )
+        return RunResult::Busy;
+    // Any key since the prompt counts, also one that leaves the screen as it was, e.g. Escape in a vi-mode editor.
+    if( m_TypedAtPrompt.Any() )
+        return RunResult::TextAtPrompt;
+    return std::nullopt;
+}
+
+- (RunResult)runCommandLine:(const std::string &)_command at:(const std::string &)_cwd
+{
+    dispatch_assert_main_queue();
+    // The cheap checks first: this runs every few milliseconds while a new shell starts.
+    if( const std::optional<RunResult> refusal = self.commandLineRefusal )
+        return *refusal;
+    const auto input = nc::panel::cmdline::ComposeShellInput(
+        _command, _cwd, m_Task->IsCurrentWD(_cwd), ShellKindOf(m_Task->GetShellType()));
+    if( !input )
+        return input.error();
+    // Checked once more together with writing, so that nothing can change in between.
+    const ShellTask::CommandResult result = m_Task->WriteCommandAtIdlePrompt(*input);
+    if( result == ShellTask::CommandResult::Failed )
+        m_TypedAtPrompt.WriteFailed();
+    return RunResultOf(result);
+}
+
+- (void)runCommandLineWhenReady:(const std::string &)_command
+                             at:(const std::string &)_cwd
+                     completion:(std::function<void(RunResult)>)_completion
+{
+    dispatch_assert_main_queue();
+    if( m_PendingCommandLine ) {
+        if( _completion )
+            _completion(RunResult::Busy);
+        return;
+    }
+    m_PendingCommandLine = PendingCommandLine{.command = _command,
+                                              .cwd = _cwd,
+                                              .completion = std::move(_completion),
+                                              .deadline = std::chrono::steady_clock::now() + g_CommandLineStartTimeout};
+    [self checkPendingCommandLine];
+}
+
+// Runs the pending command line once the shell waits at its prompt, polling until then.
+- (void)checkPendingCommandLine
+{
+    if( !m_PendingCommandLine )
+        return;
+    if( !self.isShellAlive || std::chrono::steady_clock::now() >= m_PendingCommandLine->deadline ) {
+        [self finishPendingCommandLine:RunResult::NotReady];
+        return;
+    }
+    const RunResult result = [self runCommandLine:m_PendingCommandLine->command at:m_PendingCommandLine->cwd];
+    if( result != RunResult::Busy ) {
+        // Sent, or refused for good, e.g. because something was typed before the first prompt.
+        [self finishPendingCommandLine:result];
+        return;
+    }
+    __weak NCTermShellState *weak_self = self;
+    dispatch_to_main_queue_after(g_CommandLinePollPeriod, [weak_self] {
+        if( NCTermShellState *const me = weak_self )
+            [me checkPendingCommandLine];
+    });
+}
+
+- (void)finishPendingCommandLine:(RunResult)_result
+{
+    dispatch_assert_main_queue();
+    if( !m_PendingCommandLine )
+        return;
+    auto completion = std::move(m_PendingCommandLine->completion);
+    m_PendingCommandLine.reset();
+    if( completion )
+        completion(_result);
+}
+
 - (bool)windowStateShouldClose:(NCMainWindowController *)sender
 {
     if( m_Task->State() == ShellTask::TaskState::Dead || m_Task->State() == ShellTask::TaskState::Inactive ||
@@ -382,19 +544,6 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
 {
     auto state = m_Task->State();
     return state == ShellTask::TaskState::ProgramExternal || state == ShellTask::TaskState::ProgramInternal;
-}
-
-- (bool)isShellAlive
-{
-    const auto state = m_Task->State();
-    return state != ShellTask::TaskState::Inactive && state != ShellTask::TaskState::Dead;
-}
-
-- (bool)canLaunchShell
-{
-    if( !self.isShellAlive )
-        ConfigureTerminalShell(*m_Task);
-    return m_Task->GetShellType() != ShellTask::ShellType::Unknown;
 }
 
 - (void)terminate

@@ -126,6 +126,26 @@ public:
      */
     void WriteChildInput(std::string_view _data);
 
+    enum class CommandResult : unsigned char {
+        // The whole line was written; the state is ProgramExternal until the next prompt.
+        Sent,
+        // The shell is not idle at its prompt (see IsAtIdlePrompt()), or another thread is writing to the terminal.
+        Busy,
+        // The line couldn't be written completely; the part that was written may wait at the prompt.
+        Failed
+    };
+
+    /**
+     * Writes a command line, which must end with a newline, if the shell is idle at its prompt. Checking and writing
+     * are one step: nothing can change in between. The state is set to ProgramExternal before writing, so that a
+     * prompt of a fast command can't arrive before it; the state-change callback is called afterwards, once the lock
+     * is released. The write never blocks: if the line can't be written completely, the state is set back to Shell,
+     * unless a part that ends a line (newline, carriage return, Ctrl+C) was written, which the shell carries out.
+     * It doesn't know about text the user has typed: that is up to the caller.
+     * Thread-safe.
+     */
+    CommandResult WriteCommandAtIdlePrompt(std::string_view _line);
+
     /**
      * Returns the current shell task state.
      * Thread-safe.
@@ -138,6 +158,13 @@ public:
      * condition. Thread-safe.
      */
     [[nodiscard]] std::string CWD() const;
+
+    /**
+     * True if _what names the shell's current working directory. Compares the folders, not only the paths: a shell
+     * started in /tmp reports /private/tmp, and both are the same folder here. May do file I/O, without holding a lock.
+     * Thread-safe.
+     */
+    [[nodiscard]] bool IsCurrentWD(std::string_view _what) const;
 
     /**
      * returns a list of children excluding topmost shell (ie bash).
@@ -160,12 +187,23 @@ public:
     [[nodiscard]] int ShellChildPID() const;
 
     /**
+     * True if the shell is waiting at its prompt, so that input typed now becomes its next command line:
+     * - the state is Shell and the shell has shown at least one prompt since it was launched,
+     * - no ChDir() is in progress,
+     * - the shell's process group owns the terminal (tcgetpgrp), i.e. no job runs in the foreground,
+     * - no other live process is in the shell's process group, e.g. a program started by a key binding of the line
+     *   editor. Zombies don't count; jobs in the background have process groups of their own.
+     * When in doubt it returns false. Asks the system about the shell's process group only, which is cheap.
+     * Thread-safe.
+     */
+    [[nodiscard]] bool IsAtIdlePrompt() const;
+
+    /**
      * Returns a shell type, depending on a startup path, regardless of an actual state
      */
     [[nodiscard]] ShellType GetShellType() const;
 
 private:
-    [[nodiscard]] bool IsCurrentWD(std::string_view _what) const noexcept;
     [[nodiscard]] char **BuildShellArgs() const;
     [[nodiscard]] std::string ComposePromptCommand() const;
     struct Impl;

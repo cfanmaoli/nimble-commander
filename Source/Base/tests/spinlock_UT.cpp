@@ -46,4 +46,14 @@ TEST_CASE(PREFIX "contested passage")
     CHECK(counter == num_threads * increments_per_thread);
 }
 
+TEST_CASE(PREFIX "try_lock() takes only a free lock")
+{
+    nc::spinlock lock;
+    REQUIRE(lock.try_lock());
+    CHECK(!lock.try_lock());
+    lock.unlock();
+    CHECK(lock.try_lock());
+    lock.unlock();
+}
+
 #undef PREFIX

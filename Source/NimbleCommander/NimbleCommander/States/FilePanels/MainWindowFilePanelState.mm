@@ -37,6 +37,7 @@
 #include "PanelHistory.h"
 #include "MainWindowFilePanelState+OverlappedTerminalSupport.h"
 #include "MainWindowFilePanelState+TabsSupport.h"
+#include "MainWindowFilePanelState+CommandLineSupport.h"
 #include "ToolsMenuDelegate.h"
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
@@ -283,6 +284,8 @@ static NSString *TitleForData(const data::Model *_data);
     m_SeparatorLine.borderColor = nc::CurrentTheme().FilePanelsGeneralTopSeparatorColor();
     [self addSubview:m_SeparatorLine];
 
+    NCCommandLineBar *const command_line = [self createCommandLineBar];
+
     m_ToolbarDelegate =
         [[MainWindowFilePanelsStateToolbarDelegate alloc] initWithToolsStorage:NCAppDelegate.me.externalTools
                                                        actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager
@@ -297,11 +300,12 @@ static NSString *TitleForData(const data::Model *_data);
                                                                      options:0
                                                                      metrics:nil
                                                                        views:views]];
+    // The panels end above the command line, which sits at the bottom.
     m_MainSplitViewBottomConstraint = [NSLayoutConstraint constraintWithItem:m_SplitView
                                                                    attribute:NSLayoutAttributeBottom
                                                                    relatedBy:NSLayoutRelationEqual
-                                                                      toItem:self
-                                                                   attribute:NSLayoutAttributeBottom
+                                                                      toItem:command_line
+                                                                   attribute:NSLayoutAttributeTop
                                                                   multiplier:1
                                                                     constant:0];
     m_MainSplitViewBottomConstraint.priority = NSLayoutPriorityDragThatCannotResizeWindow;
@@ -313,12 +317,12 @@ static NSString *TitleForData(const data::Model *_data);
         [self addSubview:m_OverlappedTerminal->terminal positioned:NSWindowBelow relativeTo:nil];
 
         auto terminal = m_OverlappedTerminal->terminal;
-        views = NSDictionaryOfVariableBindings(terminal, m_SeparatorLine);
-        [self
-            addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[m_SeparatorLine]-(0)-[terminal]-(==0)-|"
-                                                                   options:0
-                                                                   metrics:nil
-                                                                     views:views]];
+        views = NSDictionaryOfVariableBindings(terminal, m_SeparatorLine, command_line);
+        [self addConstraints:[NSLayoutConstraint
+                                 constraintsWithVisualFormat:@"V:[m_SeparatorLine]-(0)-[terminal]-(==0)-[command_line]"
+                                                     options:0
+                                                     metrics:nil
+                                                       views:views]];
         [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-(0)-[terminal]-(0)-|"
                                                                      options:0
                                                                      metrics:nil
@@ -363,6 +367,7 @@ static NSString *TitleForData(const data::Model *_data);
     }
 
     [self updateTitle];
+    [self updateCommandLinePrompt];
 }
 
 - (void)layout
@@ -379,9 +384,15 @@ static NSString *TitleForData(const data::Model *_data);
 {
     if( _wnd == nil ) {
         m_LastResponder = nil;
-        if( auto resp = nc::objc_cast<NSView>(self.window.firstResponder) )
+        if( self.isCommandLineFocused ) {
+            // The command line's field editor can't be restored later, the panel it works on can.
+            if( PanelController *const panel = self.commandLineTargetPanel )
+                m_LastResponder = panel.view;
+        }
+        else if( auto resp = nc::objc_cast<NSView>(self.window.firstResponder) ) {
             if( [resp isDescendantOf:self] )
                 m_LastResponder = resp;
+        }
     }
 }
 
@@ -529,8 +540,11 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
 {
     [self updateTitle];
     m_LastFocusedPanelController = controller;
-    [self synchronizeOverlappedTerminalWithPanel:controller];
-    [self synchronizeTerminalInOppositePanelWithPanel:controller];
+    if( !m_SkipTerminalFolderSync ) {
+        [self synchronizeOverlappedTerminalWithPanel:controller];
+        [self synchronizeTerminalInOppositePanelWithPanel:controller];
+    }
+    [self updateCommandLinePrompt];
     [self markRestorableStateAsInvalid];
 }
 
@@ -742,6 +756,10 @@ static const std::string &SessionTag()
     }
 
     [self updateTabNameForController:_panel];
+
+    // The command line works on the last active panel also while it has the focus itself.
+    if( _panel == self.commandLineTargetPanel )
+        [self updateCommandLinePrompt];
 
     if( _panel.isUniform ) {
         if( m_FavoriteLocationsStorage )
@@ -1266,6 +1284,10 @@ static bool RouteKeyboardInputIntoTerminal()
 - (BOOL)performKeyEquivalent:(NSEvent *)theEvent
 {
     if( self.activePanelController.view.isFieldEditorActive )
+        return [super performKeyEquivalent:theEvent];
+
+    // Keys like Shift+Cmd+Left select text in the command line instead of switching panels.
+    if( self.isCommandLineFocused )
         return [super performKeyEquivalent:theEvent];
 
     if( m_AttachedResponder && [m_AttachedResponder performKeyEquivalent:theEvent] )
