@@ -2844,6 +2844,57 @@
           }
         }
       }
+    },
+    "Nimble Commander-Fork couldn’t start the terminal" : {
+      "comment" : "Terminal startup error",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Nimble Commander-Fork couldn’t start the terminal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nimble Commander-Fork 无法启动终端"
+          }
+        }
+      }
+    },
+    "Check the shell path in Nimble Commander-Fork Settings → Terminal." : {
+      "comment" : "Invalid terminal shell path",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Check the shell path in Nimble Commander-Fork Settings → Terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查 Nimble Commander-Fork“设置 → 终端”中的 shell 路径。"
+          }
+        }
+      }
+    },
+    "In Nimble Commander-Fork Settings → Terminal, set Command (complete path) to /bin/zsh or choose bash or tcsh." : {
+      "comment" : "Unsupported terminal shell",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "In Nimble Commander-Fork Settings → Terminal, set Command (complete path) to /bin/zsh or choose bash or tcsh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 Nimble Commander-Fork“设置 → 终端”中将命令（完整路径）设为 /bin/zsh，或选择 bash 或 tcsh。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -29,6 +29,35 @@ using namespace nc::term;
 static const auto g_UseDefault = "terminal.useDefaultLoginShell";
 static const auto g_CustomPath = "terminal.customShellPath";
 
+void nc::term::ConfigureTerminalShell(ShellTask &_shell)
+{
+    if( _shell.State() == ShellTask::TaskState::Dead )
+        _shell.Terminate();
+    const auto &config = GlobalConfig();
+    if( !config.GetBool(g_UseDefault) && config.Has(g_CustomPath) )
+        _shell.SetShellPath(config.GetString(g_CustomPath));
+    else
+        _shell.SetShellPath(ShellTask::DefaultShellPath());
+}
+
+void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_shell)
+{
+    NSAlert *const alert = [[NSAlert alloc] init];
+    alert.messageText =
+        NSLocalizedString(@"Nimble Commander-Fork couldn’t start the terminal", "Terminal startup error");
+    alert.informativeText =
+        _supported_shell ? NSLocalizedString(@"Check the shell path in Nimble Commander-Fork Settings → Terminal.",
+                                             "Invalid terminal shell path")
+                         : NSLocalizedString(@"In Nimble Commander-Fork Settings → Terminal, set Command (complete "
+                                             @"path) to /bin/zsh or choose bash or tcsh.",
+                                             "Unsupported terminal shell");
+    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
+    if( _window )
+        [alert beginSheetModalForWindow:_window completionHandler:nil];
+    else
+        [alert runModal];
+}
+
 @implementation NCTermShellState {
     NCTermScrollView *m_TermScrollView;
     std::unique_ptr<ShellTask> m_Task;
@@ -71,9 +100,6 @@ static const auto g_CustomPath = "terminal.customShellPath";
                                                                        views:views]];
 
         m_Task = std::make_unique<ShellTask>();
-        if( !GlobalConfig().GetBool(g_UseDefault) )
-            if( GlobalConfig().Has(g_CustomPath) )
-                m_Task->SetShellPath(GlobalConfig().GetString(g_CustomPath));
         auto task_ptr = m_Task.get();
 
         m_InputTranslator = std::make_unique<InputTranslatorImpl>();
@@ -236,6 +262,7 @@ static const auto g_CustomPath = "terminal.customShellPath";
 
     // need right CWD here
     if( m_Task->State() == ShellTask::TaskState::Inactive || m_Task->State() == ShellTask::TaskState::Dead ) {
+        ConfigureTerminalShell(*m_Task);
         m_Task->ResizeWindow(m_TermScrollView.screen.Width(), m_TermScrollView.screen.Height());
         m_Task->Launch(m_InitalWD.c_str());
     }
@@ -355,6 +382,19 @@ static const auto g_CustomPath = "terminal.customShellPath";
 {
     auto state = m_Task->State();
     return state == ShellTask::TaskState::ProgramExternal || state == ShellTask::TaskState::ProgramInternal;
+}
+
+- (bool)isShellAlive
+{
+    const auto state = m_Task->State();
+    return state != ShellTask::TaskState::Inactive && state != ShellTask::TaskState::Dead;
+}
+
+- (bool)canLaunchShell
+{
+    if( !self.isShellAlive )
+        ConfigureTerminalShell(*m_Task);
+    return m_Task->GetShellType() != ShellTask::ShellType::Unknown;
 }
 
 - (void)terminate

@@ -391,20 +391,39 @@ static int CountMainWindows()
     });
 }
 
+- (bool)showIntegratedTerminal:(const std::string &)_cwd
+{
+    if( m_Terminal.isShellAlive ) {
+        [self pushState:m_Terminal];
+        return true;
+    }
+
+    NCTermShellState *const state =
+        m_Terminal
+            ?: [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
+                                       nativeFSManager:NCAppDelegate.me.nativeFSManager
+                               actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
+    if( !state.canLaunchShell ) {
+        nc::term::ReportTerminalLaunchFailure(self.window, false);
+        return false;
+    }
+    state.initialWD = _cwd;
+    [self pushState:state];
+    if( !state.isShellAlive ) {
+        m_Terminal = nil;
+        [self ResignAsWindowState:state];
+        nc::term::ReportTerminalLaunchFailure(self.window, true);
+        return false;
+    }
+    m_Terminal = state;
+    return true;
+}
+
 - (void)requestTerminal:(const std::string &)_cwd
 {
-    if( m_Terminal == nil ) {
-        const auto state = [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
-                                                   nativeFSManager:NCAppDelegate.me.nativeFSManager
-                                           actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
-        state.initialWD = _cwd;
-        [self pushState:state];
-        m_Terminal = state;
-    }
-    else {
-        [self pushState:m_Terminal];
+    const bool reuse = m_Terminal.isShellAlive;
+    if( [self showIntegratedTerminal:_cwd] && reuse )
         [m_Terminal chDir:_cwd];
-    }
 }
 
 - (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd
@@ -414,18 +433,8 @@ static int CountMainWindows()
 
 - (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd withParameters:(const char *)_params
 {
-    if( m_Terminal == nil ) {
-        const auto state = [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
-                                                   nativeFSManager:NCAppDelegate.me.nativeFSManager
-                                           actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
-        state.initialWD = std::string(_cwd);
-        [self pushState:state];
-        m_Terminal = state;
-    }
-    else {
-        [self pushState:m_Terminal];
-    }
-    [m_Terminal execute:_filename at:_cwd parameters:_params];
+    if( [self showIntegratedTerminal:_cwd ? std::string(_cwd) : std::string{}] )
+        [m_Terminal execute:_filename at:_cwd parameters:_params];
 }
 
 - (void)requestTerminalExecutionWithFullPath:(const std::filesystem::path &)_binary_path
@@ -438,20 +447,8 @@ static int CountMainWindows()
         if( pc.isUniform && pc.vfs->IsNativeFS() )
             target_wd = pc.currentDirectoryPath;
 
-    if( m_Terminal == nil ) {
-        const auto state = [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
-                                                   nativeFSManager:NCAppDelegate.me.nativeFSManager
-                                           actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
-        if( !target_wd.empty() )
-            state.initialWD = target_wd.native();
-        [self pushState:state];
-        m_Terminal = state;
-    }
-    else {
-        [self pushState:m_Terminal];
-    }
-
-    [m_Terminal executeWithFullPath:_binary_path andArguments:_params at:target_wd];
+    if( [self showIntegratedTerminal:target_wd.native()] )
+        [m_Terminal executeWithFullPath:_binary_path andArguments:_params at:target_wd];
 }
 
 - (void)RequestExternalEditorTerminalExecution:(const std::string &)_full_app_path

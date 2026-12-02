@@ -1119,3 +1119,27 @@ TEST_CASE(PREFIX "ChDir succeeds across symlinked path and many transitions")
         REQUIRE(cwd.wait_to_become(5s, target));
     }
 }
+
+TEST_CASE(PREFIX "rejects a fish shell and can then start a supported shell")
+{
+    const TempTestDir dir;
+    std::atomic_int prompt_count{0};
+    AtomicHolder<int> prompts{0};
+    ShellTask shell;
+    shell.SetEnvVar("HOME", dir.directory.native());
+    shell.SetEnvVar("ZDOTDIR", dir.directory.native());
+    shell.SetEnvVar("HISTFILE", (dir.directory / "history").native());
+    shell.SetEnvVar("INPUTRC", "/dev/null");
+    shell.SetOnPwdPrompt(
+        [&](std::string_view, bool) { prompts.store(prompt_count.fetch_add(1, std::memory_order_relaxed) + 1); });
+    shell.SetShellPath("/opt/homebrew/bin/fish");
+    CHECK(shell.GetShellType() == ShellTask::ShellType::Unknown);
+    CHECK_FALSE(shell.Launch(dir.directory));
+    CHECK(shell.State() == TaskState::Inactive);
+    CHECK(prompt_count.load(std::memory_order_relaxed) == 0);
+
+    shell.SetShellPath("/bin/zsh");
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(prompts.wait_to_become(5s, 1));
+    CHECK(shell.GetShellType() == ShellTask::ShellType::ZSH);
+}

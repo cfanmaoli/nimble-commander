@@ -14,7 +14,7 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport {
 - (void)saveOverlappedTerminalSettings;
 
 - (bool)overlappedTerminalVisible;
-- (void)activateOverlappedTerminal;
+- (bool)activateOverlappedTerminal:(bool)_report_error;
 - (void)updateOverlappedTerminalVisibility;
 
 - (bool)canIncreaseBootomTerminalGap;

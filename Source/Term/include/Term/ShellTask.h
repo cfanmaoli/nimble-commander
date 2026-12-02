@@ -70,6 +70,7 @@ public:
      * Should be called before Launch().
      */
     void SetShellPath(const std::filesystem::path &_shell_path);
+    static std::filesystem::path DefaultShellPath();
 
     /**
      * Adds an argument to be passed to the shell upon startup.

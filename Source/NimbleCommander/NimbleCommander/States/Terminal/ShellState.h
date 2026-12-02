@@ -14,11 +14,15 @@ class NativeFSManager;
 
 namespace nc::term {
 class ShellTask;
-}
+void ConfigureTerminalShell(ShellTask &_shell);
+void ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_shell);
+} // namespace nc::term
 
 @interface NCTermShellState : NSView <NCMainWindowState, NSMenuItemValidation>
 
 @property(nonatomic, readonly) bool isAnythingRunning;
+@property(nonatomic, readonly) bool isShellAlive;
+@property(nonatomic, readonly) bool canLaunchShell;
 
 - (instancetype)initWithFrame:(NSRect)frameRect NS_UNAVAILABLE;
 - (instancetype)initWithFrame:(NSRect)frameRect
