@@ -21,6 +21,8 @@ public:
     ~Copying() override;
 
     void SetCallbackHooks(const CopyingJobCallbacks *_callbacks);
+    // Install before enqueueing. The check runs on the copy worker before it touches the destination.
+    void SetPreflight(std::function<bool(const VFSCancelChecker &)> _check);
     std::optional<std::string> FirstWrittenDestinationPath() const;
 
 private:

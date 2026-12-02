@@ -201,7 +201,7 @@ void CompareFoldersInDetail::Perform(MainWindowFilePanelState *_target, id /*_se
                                                                                                 rightHost:right.vfs
                                                                                                 rightPath:right_path];
     __weak MainWindowFilePanelState *weak_target = _target;
-    window.enqueueOperation = [weak_target](const std::shared_ptr<nc::ops::Operation> &_operation) {
+    window.enqueueOperation = [weak_target](const std::shared_ptr<nc::ops::Operation> &_operation, bool _first) {
         MainWindowFilePanelState *const target = weak_target;
         if( !target || !target.mainWindowController )
             return false;
@@ -216,7 +216,8 @@ void CompareFoldersInDetail::Perform(MainWindowFilePanelState *_target, id /*_se
         });
         [target.mainWindowController enqueueOperation:_operation];
         // The copy shows its progress and any questions about existing items on the main window.
-        [target.window makeKeyAndOrderFront:nil];
+        if( _first )
+            [target.window makeKeyAndOrderFront:nil];
         return true;
     };
     [window showOverWindow:_target.window];

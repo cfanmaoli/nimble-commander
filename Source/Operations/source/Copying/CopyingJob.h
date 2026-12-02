@@ -40,6 +40,7 @@ public:
     const std::vector<VFSListingItem> &SourceItems() const noexcept;
     const std::string &DestinationPath() const noexcept;
     const CopyingOptions &Options() const noexcept;
+    std::function<bool(const VFSCancelChecker &)> preflight;
 
 private:
     using ChecksumVerification = CopyingOptions::ChecksumVerification;

@@ -12,7 +12,6 @@
 #include <map>
 #include <string_view>
 #include <tuple>
-#include <unordered_map>
 #include <vector>
 
 using namespace nc;
@@ -30,7 +29,6 @@ struct PlannedCopy {
     Direction direction;
     dc::ExistingItemPolicy policy;
     std::string source_dir;              // relative, source side spelling
-    std::string source_name;             // item name on the source side
     std::string destination_dir;         // relative, destination side spelling
     std::string destination_name;        // the item's name at the destination
     dc::Side source;                     // the source item as the comparison saw it
@@ -39,16 +37,48 @@ struct PlannedCopy {
 
 // One copy operation: items of one source folder copied into one destination folder with one policy.
 struct CopyJob {
+    std::vector<PlannedCopy> plan;
     std::vector<VFSListingItem> items;
+    std::string source;
+    std::string source_root;
+    std::optional<dc::CopyRootIdentity> source_identity;
+    VFSHostPtr source_host;
     std::string destination;
+    std::string destination_root;
+    std::optional<dc::CopyRootIdentity> destination_identity;
     VFSHostPtr destination_host;
     dc::ExistingItemPolicy policy;
 };
+
+std::expected<std::vector<VFSListingItem>, std::string>
+CheckCopyJob(const CopyJob &_job, const dc::FolderSnapshot &_source, const dc::FolderSnapshot &_destination)
+{
+    std::vector<VFSListingItem> items;
+    items.reserve(_job.plan.size());
+    for( const PlannedCopy &p : _job.plan ) {
+        const auto index = dc::StillAsCompared(_source, p.source, _destination, p.destination, p.destination_name);
+        if( !index )
+            return std::unexpected(p.source.path);
+        items.emplace_back(_source.ListingPtr(), *index);
+    }
+    return items;
+}
+
+std::shared_ptr<const dc::FolderSnapshot> FetchSnapshot(const VFSHostPtr &_host,
+                                                        const std::string &_path,
+                                                        bool _case_insensitive,
+                                                        const VFSCancelChecker &_cancel)
+{
+    auto listing = _host->FetchDirectoryListing(_path, VFSFlags::F_NoDotDot | VFSFlags::F_ForceRefresh, _cancel);
+    return listing ? std::make_shared<const dc::FolderSnapshot>(*listing, _case_insensitive) : nullptr;
+}
 
 // Shared between the window and its background work, so that closing the window stops a running scan.
 struct ScanState {
     std::atomic_bool cancelled{false};
     std::atomic<int64_t> last_progress_ms{0};
+    std::optional<dc::CopyRootIdentity> left_root;
+    std::optional<dc::CopyRootIdentity> right_root;
 };
 
 std::pair<std::string, std::string> SplitParent(const std::string &_relative)
@@ -143,7 +173,6 @@ PlannedCopy Plan(const dc::Entry &_entry, Direction _direction)
     return PlannedCopy{.direction = _direction,
                        .policy = dc::PolicyForCopy(_entry.difference),
                        .source_dir = source_dir,
-                       .source_name = source_name,
                        .destination_dir = destination_dir,
                        .destination_name = destination ? SplitParent(destination->path).second : source_name,
                        .source = source,
@@ -200,7 +229,7 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
     bool m_Preparing;
     int m_PendingOperations;
     std::deque<CopyJob> m_QueuedJobs; // copies run one after another, so that they never write to one place at once
-    bool m_ScanFailed;                // the status line shows why the last scan failed
+    bool m_ShowScanSummary;           // the status line may instead show a failure or a stopped copy
     bool m_Closed;                    // the window was closed: start nothing new
     NCDeepCompareWindowController *m_KeepAlive; // nothing else owns the window while it is shown
 
@@ -249,7 +278,7 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
     m_Scanning = false;
     m_Preparing = false;
     m_PendingOperations = 0;
-    m_ScanFailed = false;
+    m_ShowScanSummary = false;
     m_Closed = false;
     m_DateFormatter = [[NSDateFormatter alloc] init];
     m_DateFormatter.dateStyle = NSDateFormatterShortStyle;
@@ -436,7 +465,7 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
     // Copies already confirmed keep running one after another, and the panels refresh through the operations
     // themselves; the controller stays alive until the last one has finished. Otherwise let go of it once the
     // window has finished closing.
-    if( m_PendingOperations == 0 && m_QueuedJobs.empty() )
+    if( !m_Preparing && m_PendingOperations == 0 && m_QueuedJobs.empty() )
         dispatch_to_main_queue([self] { m_KeepAlive = nil; });
 }
 
@@ -451,7 +480,7 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
 {
     if( m_Closed || m_Preparing || m_PendingOperations != 0 || !m_QueuedJobs.empty() )
         return;
-    m_ScanFailed = false;
+    m_ShowScanSummary = false;
     if( m_Scan )
         m_Scan->cancelled = true;
     m_Scan = std::make_shared<ScanState>();
@@ -493,6 +522,8 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
                             left_path = m_LeftPath,
                             right_host = m_RightHost,
                             right_path = m_RightPath] {
+        scan->left_root = dc::IdentifyCopyRoot(*left_host, left_path, options.cancel);
+        scan->right_root = dc::IdentifyCopyRoot(*right_host, right_path, options.cancel);
         auto result = dc::Compare(*left_host, left_path, *right_host, right_path, options);
         dispatch_to_main_queue([weak_self, scan, result = std::move(result)]() mutable {
             NCDeepCompareWindowController *const me = weak_self;
@@ -508,7 +539,6 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
     m_Scanning = false;
     [m_Spinner stopAnimation:self];
     if( !_result ) {
-        m_ScanFailed = true;
         m_Status.stringValue = [NSString
             stringWithFormat:NSLocalizedString(@"The comparison failed: %@", "Compare Folders in Detail: status"),
                              ToNS(_result.error().LocalizedFailureReason())];
@@ -516,6 +546,7 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
         return;
     }
     m_Entries = std::move(*_result);
+    m_ShowScanSummary = true;
     [self refilter];
 }
 
@@ -532,7 +563,7 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
             m_Visible.push_back(i);
     }
     [m_Table reloadData];
-    if( !self.busy && !m_ScanFailed ) {
+    if( !self.busy && m_ShowScanSummary ) {
         if( differences == 0 )
             m_Status.stringValue = NSLocalizedString(@"No differences", "Compare Folders in Detail: status");
         else if( differences == 1 )
@@ -785,6 +816,7 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
     if( m_Closed || self.busy )
         return;
     m_Preparing = true;
+    m_ShowScanSummary = false;
     [m_Spinner startAnimation:self];
     m_Status.stringValue = NSLocalizedString(@"Preparing to copy…", "Compare Folders in Detail: status");
     [self updateControls];
@@ -814,18 +846,15 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
             const auto [it, inserted] = snapshots.try_emplace({_left, _relative_dir});
             if( inserted ) {
                 const VFSHostPtr &host = _left ? left_host : right_host;
+                const auto &base = _left ? left_path : right_path;
+                const auto path = AbsoluteDir(base, _relative_dir);
                 // Read afresh: FTP and WebDAV would otherwise answer from the listings cached by the scan, and the
                 // copy decides about existing items by what the host reports.
-                if( auto fetched =
-                        host->FetchDirectoryListing(AbsoluteDir(_left ? left_path : right_path, _relative_dir),
-                                                    VFSFlags::F_NoDotDot | VFSFlags::F_ForceRefresh,
-                                                    cancel) )
-                    it->second = std::make_shared<const dc::FolderSnapshot>(*fetched, case_insensitive);
+                const auto &identity = _left ? scan->left_root : scan->right_root;
+                if( dc::CopyDirectoryIsSafe(*host, AbsoluteDir(base, {}), identity, path, cancel) )
+                    it->second = FetchSnapshot(host, path, case_insensitive, cancel);
             }
             return it->second;
-        };
-        const auto relative = [](const std::string &_dir, const std::string &_name) {
-            return _dir.empty() ? _name : _dir + "/" + _name;
         };
         for( const auto &[key, items] : groups ) {
             // Nothing will be copied once something changed, so stop reading.
@@ -840,25 +869,27 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
                 changed.push_back(dir.empty() ? std::string("/") : dir);
                 break;
             }
-            CopyJob job{.items = {},
+            CopyJob job{.plan = {},
+                        .items = {},
+                        .source = AbsoluteDir(to_right ? left_path : right_path, source_dir),
+                        .source_root = AbsoluteDir(to_right ? left_path : right_path, {}),
+                        .source_identity = to_right ? scan->left_root : scan->right_root,
+                        .source_host = to_right ? left_host : right_host,
                         .destination = AbsoluteDir(to_right ? right_path : left_path, destination_dir),
+                        .destination_root = AbsoluteDir(to_right ? right_path : left_path, {}),
+                        .destination_identity = to_right ? scan->right_root : scan->left_root,
                         .destination_host = to_right ? right_host : left_host,
                         .policy = policy};
-            for( const PlannedCopy *p : items ) {
-                // A missing item must still be missing: the copy would skip a file that appeared meanwhile, but
-                // merge into a folder. An existing one must be unchanged, since the copy replaces it by its date or
-                // asks about it, and either was decided on what the comparison saw. The source must be unchanged
-                // too, as it was judged newer or different by its attributes then.
-                const std::optional<unsigned> source_index = dc::StillAsCompared(
-                    *source_folder, p->source, *destination_folder, p->destination, p->destination_name);
-                if( !source_index ) {
-                    changed.push_back(relative(source_dir, p->source_name));
-                    break;
-                }
-                job.items.emplace_back(source_folder->ListingPtr(), *source_index);
+            job.plan.reserve(items.size());
+            for( const PlannedCopy *p : items )
+                job.plan.push_back(*p);
+            auto checked = CheckCopyJob(job, *source_folder, *destination_folder);
+            if( !checked ) {
+                changed.push_back(std::move(checked.error()));
+                break;
             }
-            if( !job.items.empty() )
-                jobs.push_back(std::move(job));
+            job.items = std::move(*checked);
+            jobs.push_back(std::move(job));
         }
         dispatch_to_main_queue([weak_self, jobs = std::move(jobs), changed = std::move(changed)] {
             if( NCDeepCompareWindowController *const me = weak_self )
@@ -871,8 +902,10 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
 {
     m_Preparing = false;
     [m_Spinner stopAnimation:self];
-    if( m_Closed )
+    if( m_Closed ) {
+        m_KeepAlive = nil;
         return;
+    }
     if( m_Scan && m_Scan->cancelled ) {
         [self updateControls];
         m_Status.stringValue = NSLocalizedString(@"Nothing was copied", "Compare Folders in Detail: status");
@@ -891,7 +924,7 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
         return;
     }
     m_QueuedJobs.assign(_jobs.begin(), _jobs.end());
-    if( [self startNextJob] ) {
+    if( [self startNextJob:true] ) {
         m_Status.stringValue = NSLocalizedString(@"Copying…", "Compare Folders in Detail: status");
         [m_Spinner startAnimation:self];
     }
@@ -905,11 +938,11 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
 }
 
 // Starts the next queued copy. Returns false, dropping the queue, if there was none or it couldn't be started.
-- (bool)startNextJob
+- (bool)startNextJob:(bool)_first
 {
     if( m_QueuedJobs.empty() )
         return false;
-    const CopyJob job = std::move(m_QueuedJobs.front());
+    CopyJob job = std::move(m_QueuedJobs.front());
     m_QueuedJobs.pop_front();
     if( !self.enqueueOperation ) {
         m_QueuedJobs.clear();
@@ -917,25 +950,48 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
     }
     auto opts = panel::MakeDefaultFileCopyOptions();
     opts.exist_behavior = ToExistBehavior(job.policy);
-    const auto op = std::make_shared<ops::Copying>(job.items, job.destination, job.destination_host, opts);
+    const auto op = std::make_shared<ops::Copying>(std::move(job.items), job.destination, job.destination_host, opts);
+    const auto changed = std::make_shared<std::string>();
+    op->SetPreflight(
+        [job = std::move(job), changed, case_insensitive = m_CaseInsensitive](const VFSCancelChecker &_cancel) {
+            const auto snapshot = [&](const VFSHostPtr &_host,
+                                      const std::string &_root,
+                                      const std::optional<dc::CopyRootIdentity> &_identity,
+                                      const std::string &_path) {
+                if( !dc::CopyDirectoryIsSafe(*_host, _root, _identity, _path, _cancel) )
+                    return std::shared_ptr<const dc::FolderSnapshot>{};
+                return FetchSnapshot(_host, _path, case_insensitive, _cancel);
+            };
+            const auto source = snapshot(job.source_host, job.source_root, job.source_identity, job.source);
+            const auto destination =
+                source ? snapshot(job.destination_host, job.destination_root, job.destination_identity, job.destination)
+                       : nullptr;
+            if( _cancel() )
+                return false;
+            auto checked = source && destination ? CheckCopyJob(job, *source, *destination)
+                                                 : std::unexpected(!source ? job.source : job.destination);
+            if( !checked )
+                *changed = std::move(checked.error());
+            return checked.has_value();
+        });
     __weak NCDeepCompareWindowController *weak_self = self;
     // An operation may report its end more than once, e.g. when it is stopped after it has completed; only the
     // first report counts. Touched on the main queue only.
     const auto reported = std::make_shared<bool>(false);
     const auto observe = [&](uint64_t _what, bool _stopped) {
-        op->ObserveUnticketed(_what, [weak_self, _stopped, reported] {
-            dispatch_to_main_queue([weak_self, _stopped, reported] {
+        op->ObserveUnticketed(_what, [weak_self, _stopped, reported, changed] {
+            dispatch_to_main_queue([weak_self, _stopped, reported, changed] {
                 if( *reported )
                     return;
                 *reported = true;
                 if( NCDeepCompareWindowController *const me = weak_self )
-                    [me operationFinished:_stopped];
+                    [me operationFinished:_stopped changed:*changed];
             });
         });
     };
     observe(ops::Operation::NotifyAboutCompletion, false);
     observe(ops::Operation::NotifyAboutStop, true);
-    if( !self.enqueueOperation(op) ) {
+    if( !self.enqueueOperation(op, _first) ) {
         m_QueuedJobs.clear();
         return false;
     }
@@ -943,7 +999,7 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
     return true;
 }
 
-- (void)operationFinished:(bool)_stopped
+- (void)operationFinished:(bool)_stopped changed:(const std::string &)_changed
 {
     if( m_PendingOperations > 0 )
         --m_PendingOperations;
@@ -959,11 +1015,17 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
         }
         m_Status.stringValue = NSLocalizedString(@"Copying was stopped. Rescan to see the current state.",
                                                  "Compare Folders in Detail: status");
+        if( !_changed.empty() )
+            [self
+                showMessage:NSLocalizedString(@"The folders changed before copying", "Compare Folders in Detail: alert")
+                    details:[NSString stringWithFormat:NSLocalizedString(@"First changed item: %@",
+                                                                         "Compare Folders in Detail: alert"),
+                                                       ToNS(_changed)]];
         [self updateControls];
         return;
     }
     const bool had_more = !m_QueuedJobs.empty();
-    if( [self startNextJob] )
+    if( [self startNextJob:false] )
         return;
     [m_Spinner stopAnimation:self];
     if( m_Closed ) {

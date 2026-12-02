@@ -661,4 +661,9 @@ void Copying::SetCallbackHooks(const CopyingJobCallbacks *_callbacks)
     m_CallbackHooks = _callbacks;
 }
 
+void Copying::SetPreflight(std::function<bool(const VFSCancelChecker &)> _check)
+{
+    m_Job->preflight = std::move(_check);
+}
+
 } // namespace nc::ops

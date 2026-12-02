@@ -115,7 +115,7 @@ private:
 };
 
 // Whether an item about to be copied still is what the comparison saw:
-// - the source exists under its name with the same kind, size, time and link target (folders: any time);
+// - the source exists alone and under its name with the same kind, size, time and link target (folders: any time);
 // - a destination item the comparison saw exists alone and under the same name, unchanged likewise;
 // - a destination item the comparison didn't see is still missing, under any spelling.
 // Returns the index of the source item in _source_folder's listing if so.
@@ -124,6 +124,23 @@ std::optional<unsigned> StillAsCompared(const FolderSnapshot &_source_folder,
                                         const FolderSnapshot &_destination_folder,
                                         const std::optional<Side> &_destination,
                                         std::string_view _destination_name);
+
+struct CopyRootIdentity {
+    std::optional<std::string> link_target;
+    std::optional<uint64_t> inode;
+    std::optional<int32_t> device;
+    bool operator==(const CopyRootIdentity &) const = default;
+};
+
+std::optional<CopyRootIdentity>
+IdentifyCopyRoot(VFSHost &_host, std::string_view _root, const VFSCancelChecker &_cancel);
+
+// Verify the selected root and check that every component below it is still a real directory.
+bool CopyDirectoryIsSafe(VFSHost &_host,
+                         std::string_view _root,
+                         const std::optional<CopyRootIdentity> &_identity,
+                         std::string_view _directory,
+                         const VFSCancelChecker &_cancel);
 
 // True for the differences which "Copy to the right" acts upon: items missing on the right, newer on the left,
 // or of the same time but different size, contents or symlink target. Items newer on the right, type clashes,

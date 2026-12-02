@@ -92,6 +92,11 @@ void CopyingJob::Perform()
 {
     SetStage(Stage::Preparing);
 
+    if( preflight && (!preflight([this] { return IsStopped(); }) || IsStopped()) ) {
+        Stop();
+        return;
+    }
+
     bool need_to_build = false;
     const auto composition_type = AnalyzeInitialDestination(m_DestinationPath, need_to_build);
     if( need_to_build ) {

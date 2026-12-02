@@ -2,9 +2,11 @@
 #include <Panel/DeepFolderComparison.h>
 #include <Base/algo.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <VFS/NetFTP.h>
+#include <VFS/NetWebDAV.h>
 #include <algorithm>
 #include <cerrno>
-#include <map>
+#include <tuple>
 #include <string_view>
 #include <sys/stat.h>
 
@@ -118,23 +120,74 @@ std::optional<unsigned> StillAsCompared(const FolderSnapshot &_source_folder,
 {
     const std::string_view source_name = LeafName(_source.path);
     const auto sources = _source_folder.Matching(source_name);
-    const auto source = std::ranges::find_if(
-        sources, [&](unsigned _i) { return _source_folder.Listing().Filename(_i) == source_name; });
-    if( source == sources.end() || !Unchanged(SideOf(_source_folder.Listing(), *source, {}), _source) )
+    if( sources.size() != 1 || _source_folder.Listing().Filename(sources[0]) != source_name ||
+        !Unchanged(SideOf(_source_folder.Listing(), sources[0], {}), _source) )
         return std::nullopt;
+    const unsigned source = sources[0];
 
     const auto destinations = _destination_folder.Matching(_destination_name);
     if( !_destination ) {
         if( !destinations.empty() )
             return std::nullopt;
-        return *source;
+        return source;
     }
     // Exactly one item, spelled as before: a renamed or an added namesake would make the copy create a second
     // item next to it on a case-sensitive file system.
     if( destinations.size() != 1 || _destination_folder.Listing().Filename(destinations[0]) != _destination_name ||
         !Unchanged(SideOf(_destination_folder.Listing(), destinations[0], {}), *_destination) )
         return std::nullopt;
-    return *source;
+    return source;
+}
+
+std::optional<CopyRootIdentity>
+IdentifyCopyRoot(VFSHost &_host, std::string_view _root, const VFSCancelChecker &_cancel)
+{
+    while( _root.size() > 1 && _root.back() == '/' )
+        _root.remove_suffix(1);
+    auto info = _host.Stat(_root, VFSFlags::F_NoFollow | VFSFlags::F_ForceRefresh, _cancel);
+    if( !info ) {
+        // These backends stat a folder via its parent listing. The selected folder may be
+        // readable even when its parent is hidden. The caller still has to list the root itself.
+        const std::string_view tag = _host.Tag();
+        if( tag == nc::vfs::FTPHost::UniqueTag || tag == nc::vfs::WebDAVHost::UniqueTag )
+            return CopyRootIdentity{};
+        return std::nullopt;
+    }
+    CopyRootIdentity identity;
+    if( S_ISLNK(info->mode) ) {
+        auto target = _host.ReadSymlink(_root, _cancel);
+        if( !target )
+            return std::nullopt;
+        identity.link_target = std::move(*target);
+        info = _host.Stat(_root, VFSFlags::F_ForceRefresh, _cancel);
+    }
+    if( !info || !S_ISDIR(info->mode) )
+        return std::nullopt;
+    if( info->meaning.inode )
+        identity.inode = info->inode;
+    if( info->meaning.dev )
+        identity.device = info->dev;
+    return identity;
+}
+
+bool CopyDirectoryIsSafe(VFSHost &_host,
+                         std::string_view _root,
+                         const std::optional<CopyRootIdentity> &_identity,
+                         std::string_view _directory,
+                         const VFSCancelChecker &_cancel)
+{
+    if( _root.empty() || _root.back() != '/' || !_directory.starts_with(_root) || _directory.back() != '/' )
+        return false;
+    if( !_identity || IdentifyCopyRoot(_host, _root, _cancel) != _identity )
+        return false;
+    for( size_t slash = _directory.find('/', _root.size()); slash != std::string_view::npos;
+         slash = _directory.find('/', slash + 1) ) {
+        const auto info =
+            _host.Stat(_directory.substr(0, slash), VFSFlags::F_NoFollow | VFSFlags::F_ForceRefresh, _cancel);
+        if( !info || !S_ISDIR(info->mode) )
+            return false;
+    }
+    return true;
 }
 
 namespace {
@@ -240,55 +293,69 @@ struct Walker {
             return {};
         }
 
-        // Group the items of both sides by their matching key.
-        std::map<std::string, std::pair<std::vector<const Item *>, std::vector<const Item *>>> groups;
+        // Keep matching groups contiguous. This avoids separate map nodes and vectors for every
+        // unique name, which dominate the allocation count in very large folders.
+        struct KeyedItem {
+            std::string key;
+            const Item *item;
+            bool right;
+        };
+        std::vector<KeyedItem> keyed;
+        keyed.reserve(left->size() + right->size());
         for( const Item &item : *left )
-            groups[MatchingKey(item.name, options.case_insensitive)].first.push_back(&item);
+            keyed.push_back({MatchingKey(item.name, options.case_insensitive), &item, false});
         for( const Item &item : *right )
-            groups[MatchingKey(item.name, options.case_insensitive)].second.push_back(&item);
+            keyed.push_back({MatchingKey(item.name, options.case_insensitive), &item, true});
+        std::ranges::sort(keyed, [](const KeyedItem &_a, const KeyedItem &_b) {
+            return std::tie(_a.key, _a.right, _a.item->name) < std::tie(_b.key, _b.right, _b.item->name);
+        });
 
-        for( const auto &[key, group] : groups ) {
+        for( auto first = keyed.begin(); first != keyed.end(); ) {
             if( Cancelled() )
                 return std::unexpected(Error{Error::POSIX, ECANCELED});
-            auto [l, r] = group;
+            const auto end =
+                std::find_if(first, keyed.end(), [&](const KeyedItem &_item) { return _item.key != first->key; });
+            const auto middle = std::partition_point(first, end, [](const KeyedItem &_item) { return !_item.right; });
+            const std::span l(first, middle);
+            const std::span r(middle, end);
+            first = end;
             if( l.size() > 1 || r.size() > 1 ) {
-                const auto by_name = [](const Item *_a, const Item *_b) { return _a->name < _b->name; };
-                std::ranges::sort(l, by_name);
-                std::ranges::sort(r, by_name);
                 // Names the other side can't tell apart: never pair them up or copy them.
-                for( const Item *item : l )
-                    result.push_back(Entry{.path = JoinRelative(_left_rel, item->name),
+                for( const auto &item : l )
+                    result.push_back(Entry{.path = JoinRelative(_left_rel, item.item->name),
                                            .difference = Difference::NameClash,
-                                           .left = ToSide(*item, _left_rel),
+                                           .left = ToSide(*item.item, _left_rel),
                                            .right = std::nullopt});
-                for( const Item *item : r )
-                    result.push_back(Entry{.path = JoinRelative(_right_rel, item->name),
+                for( const auto &item : r )
+                    result.push_back(Entry{.path = JoinRelative(_right_rel, item.item->name),
                                            .difference = Difference::NameClash,
                                            .left = std::nullopt,
-                                           .right = ToSide(*item, _right_rel)});
+                                           .right = ToSide(*item.item, _right_rel)});
                 continue;
             }
             if( r.empty() ) {
-                result.push_back(Entry{.path = JoinRelative(_left_rel, l[0]->name),
+                const Item &li = *l.front().item;
+                result.push_back(Entry{.path = JoinRelative(_left_rel, li.name),
                                        .difference = Difference::LeftOnly,
-                                       .left = ToSide(*l[0], _left_rel),
+                                       .left = ToSide(li, _left_rel),
                                        .right = std::nullopt,
                                        .error = {},
                                        .other_side_dir = _right_rel});
                 continue;
             }
             if( l.empty() ) {
-                result.push_back(Entry{.path = JoinRelative(_right_rel, r[0]->name),
+                const Item &ri = *r.front().item;
+                result.push_back(Entry{.path = JoinRelative(_right_rel, ri.name),
                                        .difference = Difference::RightOnly,
                                        .left = std::nullopt,
-                                       .right = ToSide(*r[0], _right_rel),
+                                       .right = ToSide(ri, _right_rel),
                                        .error = {},
                                        .other_side_dir = _left_rel});
                 continue;
             }
 
-            const Item &li = *l[0];
-            const Item &ri = *r[0];
+            const Item &li = *l.front().item;
+            const Item &ri = *r.front().item;
             Entry entry{.path = JoinRelative(_left_rel, li.name),
                         .difference = Difference::Same,
                         .left = ToSide(li, _left_rel),
