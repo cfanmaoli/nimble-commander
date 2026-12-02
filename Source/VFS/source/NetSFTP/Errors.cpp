@@ -1,4 +1,4 @@
-// Copyright (C) 2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2025-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Errors.h"
 #include <libssh2.h>
 #include <libssh2_sftp.h>
@@ -84,7 +84,7 @@ static_assert(Errors::fx_not_a_directory == LIBSSH2_FX_NOT_A_DIRECTORY);
 static_assert(Errors::fx_invalid_filename == LIBSSH2_FX_INVALID_FILENAME);
 static_assert(Errors::fx_link_loop == LIBSSH2_FX_LINK_LOOP);
 
-static constinit frozen::unordered_map<long, const char *, 79> g_Messages{
+static constinit frozen::unordered_map<long, const char *, 85> g_Messages{
     {Errors::none, "No error."},
     {Errors::socket_none, "The socket is invalid."},
     {Errors::banner_recv, "No banner was received from the remote host."},
@@ -103,7 +103,7 @@ static constinit frozen::unordered_map<long, const char *, 79> g_Messages{
     {Errors::password_expired, "Password expired."},
     {Errors::file, "Unable to read public key from file."},
     {Errors::method_none, "No method negotiated."},
-    {Errors::authentication_failed, "Authentication using the supplied public key was not accepted."},
+    {Errors::authentication_failed, "The server did not accept the password or key."},
     {Errors::publickey_unverified, "The username/public key combination was invalid."},
     {Errors::channel_outoforder, "Channel out of order."},
     {Errors::channel_failure, "Unable to startup channel."},
@@ -142,6 +142,13 @@ static constinit frozen::unordered_map<long, const char *, 79> g_Messages{
     {Errors::hash_calc, "Failed to calculate hash."},
     {Errors::connect_failed, "Unable to connect to the server."},
     {Errors::couldnt_resolve, "Couldn't resolve the SFTP server host."},
+    {Errors::ssh_spawn_failed, "Unable to start the ssh process."},
+    {Errors::ssh_exited, "The ssh process exited unexpectedly."},
+    {Errors::ssh_timeout, "The server did not respond in time."},
+    {Errors::host_key_verification_failed, "Host key verification failed."},
+    {Errors::message_too_long,
+     "Received an SFTP message that is too long. The remote shell may print text when it starts."},
+    {Errors::unsupported_version, "The server uses an unsupported version of the SFTP protocol."},
     {Errors::fx_eof, "End-of-file encountered."},
     {Errors::fx_no_such_file, "File does not exist in the server."},
     {Errors::fx_permission_denied, "The user does not have permission to perform the operation on the server."},
@@ -170,7 +177,7 @@ std::string ErrorDescriptionProvider::Description(int64_t _code) const noexcept
     if( auto it = g_Messages.find(_code); it != g_Messages.end() )
         return it->second;
     else
-        return fmt::format("LibSSH2 error ({}).", _code);
+        return fmt::format("SFTP error ({}).", _code);
 }
 
 std::string ErrorDescriptionProvider::LocalizedFailureReason(int64_t _code) const noexcept

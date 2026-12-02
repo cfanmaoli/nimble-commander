@@ -242,6 +242,19 @@
 		CFFA956A1F5A43DD0035E606 /* File.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = File.cpp; path = source/NetWebDAV/File.cpp; sourceTree = "<group>"; };
 		CFFA956D1F5A4EDC0035E606 /* ReadBuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ReadBuffer.h; path = source/NetWebDAV/ReadBuffer.h; sourceTree = "<group>"; };
 		CFFA956E1F5A4EDC0035E606 /* ReadBuffer.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = ReadBuffer.cpp; path = source/NetWebDAV/ReadBuffer.cpp; sourceTree = "<group>"; };
+		DA5CEAE69FA3D788423DE918 /* Session.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Session.h; path = source/NetSFTP/Session.h; sourceTree = "<group>"; };
+		DA5EBCA7782455676D45C897 /* Session.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Session.cpp; path = source/NetSFTP/Session.cpp; sourceTree = "<group>"; };
+		DA5C408C234BB6D235D8F510 /* LibSSH2Session.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LibSSH2Session.h; path = source/NetSFTP/LibSSH2Session.h; sourceTree = "<group>"; };
+		DA5ACB3028565856CF814CB7 /* LibSSH2Session.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = LibSSH2Session.cpp; path = source/NetSFTP/LibSSH2Session.cpp; sourceTree = "<group>"; };
+		DA56177F807CFE0C99450788 /* Protocol.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Protocol.h; path = source/NetSFTP/Protocol.h; sourceTree = "<group>"; };
+		DA50D5710481E6A53639372C /* Protocol.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Protocol.cpp; path = source/NetSFTP/Protocol.cpp; sourceTree = "<group>"; };
+		DA5C23098D51F8C19D4AA0A0 /* Protocol_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Protocol_UT.cpp; path = tests/NetSFTP/Protocol_UT.cpp; sourceTree = SOURCE_ROOT; };
+		DA5AC22EC6BB632FB0F674A8 /* OpenSSHSession.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = OpenSSHSession.h; path = source/NetSFTP/OpenSSHSession.h; sourceTree = "<group>"; };
+		DA510C4F2C1EA9EBB8FAD38A /* OpenSSHSession.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = OpenSSHSession.cpp; path = source/NetSFTP/OpenSSHSession.cpp; sourceTree = "<group>"; };
+		DA520323A9C49D204126568A /* OpenSSHSession_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = OpenSSHSession_UT.cpp; path = tests/NetSFTP/OpenSSHSession_UT.cpp; sourceTree = SOURCE_ROOT; };
+		DA5C140B6392F16F9565A53B /* Askpass.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Askpass.h; path = source/NetSFTP/Askpass.h; sourceTree = "<group>"; };
+		DA52353DE68487CC9A7A4666 /* Askpass.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Askpass.cpp; path = source/NetSFTP/Askpass.cpp; sourceTree = "<group>"; };
+		DA5094457167063B2794A830 /* Askpass_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Askpass_UT.cpp; path = tests/NetSFTP/Askpass_UT.cpp; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -344,6 +357,9 @@
 		CF2343ED22CD31F300F516CB /* NetSFTP */ = {
 			isa = PBXGroup;
 			children = (
+				DA5094457167063B2794A830 /* Askpass_UT.cpp */,
+				DA520323A9C49D204126568A /* OpenSSHSession_UT.cpp */,
+				DA5C23098D51F8C19D4AA0A0 /* Protocol_UT.cpp */,
 				CF2343EE22CD321300F516CB /* KeyValidator_UT.cpp */,
 				CFA120000000000000000030 /* NetFTP_UT.cpp */,
 				CFA120000000000000000031 /* ArchiveWrite_UT.cpp */,
@@ -503,6 +519,16 @@
 		CF69D0471DA232E300992B84 /* NetSFTP */ = {
 			isa = PBXGroup;
 			children = (
+				DA52353DE68487CC9A7A4666 /* Askpass.cpp */,
+				DA5C140B6392F16F9565A53B /* Askpass.h */,
+				DA510C4F2C1EA9EBB8FAD38A /* OpenSSHSession.cpp */,
+				DA5AC22EC6BB632FB0F674A8 /* OpenSSHSession.h */,
+				DA50D5710481E6A53639372C /* Protocol.cpp */,
+				DA56177F807CFE0C99450788 /* Protocol.h */,
+				DA5ACB3028565856CF814CB7 /* LibSSH2Session.cpp */,
+				DA5C408C234BB6D235D8F510 /* LibSSH2Session.h */,
+				DA5EBCA7782455676D45C897 /* Session.cpp */,
+				DA5CEAE69FA3D788423DE918 /* Session.h */,
 				CFC4F9FA1F171E990000B3EE /* AccountsFetcher.h */,
 				CFC4F9F91F171E990000B3EE /* AccountsFetcher.cpp */,
 				CFDA17E82D496A2E00EE375B /* Errors.h */,

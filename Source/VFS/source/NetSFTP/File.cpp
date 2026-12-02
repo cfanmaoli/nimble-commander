@@ -1,8 +1,5 @@
 // Copyright (C) 2014-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "File.h"
-#include <libssh2.h>
-#include <libssh2_sftp.h>
-
 #include "SFTPHost.h"
 #include <algorithm>
 
@@ -17,58 +14,54 @@ File::~File()
     std::ignore = Close();
 }
 
-std::expected<void, Error> File::Open(unsigned long _open_flags,
-                                      [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+std::expected<void, Error> File::Open(unsigned long _open_flags, const VFSCancelChecker &_cancel_checker)
 {
     if( IsOpened() )
         std::ignore = Close();
 
     const auto sftp_host = std::dynamic_pointer_cast<SFTPHost>(Host());
-    std::expected<std::unique_ptr<SFTPHost::Connection>, Error> conn = sftp_host->GetConnection();
+    std::expected<std::unique_ptr<Session>, Error> conn = sftp_host->GetConnection(_cancel_checker);
     if( !conn )
         return std::unexpected(conn.error());
 
-    int sftp_flags = 0;
+    uint32_t sftp_flags = 0;
     if( _open_flags & VFSFlags::OF_Read )
-        sftp_flags |= LIBSSH2_FXF_READ;
+        sftp_flags |= OpenFlags::Read;
     if( _open_flags & VFSFlags::OF_Write )
-        sftp_flags |= LIBSSH2_FXF_WRITE;
+        sftp_flags |= OpenFlags::Write;
     if( _open_flags & VFSFlags::OF_Append )
-        sftp_flags |= LIBSSH2_FXF_APPEND;
+        sftp_flags |= OpenFlags::Append;
     if( _open_flags & VFSFlags::OF_Create )
-        sftp_flags |= LIBSSH2_FXF_CREAT;
+        sftp_flags |= OpenFlags::Create;
     if( _open_flags & VFSFlags::OF_Truncate )
-        sftp_flags |= LIBSSH2_FXF_TRUNC;
+        sftp_flags |= OpenFlags::Truncate;
     if( _open_flags & VFSFlags::OF_NoExist )
-        sftp_flags |= LIBSSH2_FXF_EXCL;
+        sftp_flags |= OpenFlags::Exclusive;
 
-    const int mode = _open_flags & (S_IRWXU | S_IRWXG | S_IRWXO);
+    const uint32_t mode = _open_flags & (S_IRWXU | S_IRWXG | S_IRWXO);
 
-    const char *const path = Path();
-    LIBSSH2_SFTP_HANDLE *handle = libssh2_sftp_open_ex((*conn)->sftp,
-                                                       path,
-                                                       static_cast<unsigned>(std::string_view{path}.length()),
-                                                       sftp_flags,
-                                                       mode,
-                                                       LIBSSH2_SFTP_OPENFILE);
-    if( handle == nullptr ) {
-        const Error err = SFTPHost::ErrorForConnection(**conn);
-        sftp_host->ReturnConnection(std::move(*conn));
-        return std::unexpected(err);
-    }
+    std::expected<Handle, Error> handle;
+    std::expected<Attributes, Error> attrs;
+    {
+        const CancelScope cancel_scope(**conn, _cancel_checker);
+        handle = (*conn)->Open(Path(), sftp_flags, mode);
+        if( !handle ) {
+            sftp_host->ReturnConnection(std::move(*conn));
+            return std::unexpected(handle.error());
+        }
 
-    LIBSSH2_SFTP_ATTRIBUTES attrs;
-    const int fstat_rc = libssh2_sftp_fstat_ex(handle, &attrs, 0);
-    if( fstat_rc < 0 ) {
-        const Error err = SFTPHost::ErrorForConnection(**conn);
-        sftp_host->ReturnConnection(std::move(*conn));
-        return std::unexpected(err);
+        attrs = (*conn)->FStat(*handle);
+        if( !attrs ) {
+            std::ignore = (*conn)->Close(*handle);
+            sftp_host->ReturnConnection(std::move(*conn));
+            return std::unexpected(attrs.error());
+        }
     }
 
     m_Connection = std::move(*conn);
-    m_Handle = handle;
+    m_Handle = *handle;
     m_Position = 0;
-    m_Size = attrs.filesize;
+    m_Size = static_cast<ssize_t>(attrs->size);
 
     return {};
 }
@@ -80,17 +73,17 @@ bool File::IsOpened() const
 
 std::expected<void, Error> File::Close()
 {
-    if( m_Handle ) {
-        libssh2_sftp_close(m_Handle);
-        m_Handle = nullptr;
-    }
+    std::expected<void, Error> rc;
+    if( m_Connection && m_Handle )
+        rc = m_Connection->Close(*m_Handle);
+    m_Handle.reset();
 
     if( m_Connection )
         std::dynamic_pointer_cast<SFTPHost>(Host())->ReturnConnection(std::move(m_Connection));
 
     m_Position = 0;
     m_Size = 0;
-    return {};
+    return rc;
 }
 
 VFSFile::ReadParadigm File::GetReadParadigm() const
@@ -105,7 +98,10 @@ VFSFile::WriteParadigm File::GetWriteParadigm() const
 
 std::expected<uint64_t, Error> File::Seek(off_t _off, int _basis)
 {
-    uint64_t req = 0;
+    if( !IsOpened() )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    int64_t req = 0;
     if( _basis == VFSFile::Seek_Set )
         req = _off;
     else if( _basis == VFSFile::Seek_Cur )
@@ -113,12 +109,11 @@ std::expected<uint64_t, Error> File::Seek(off_t _off, int _basis)
     else if( _basis == VFSFile::Seek_End )
         req = m_Size + _off;
 
-    // TODO: why errors are not handled?
-    libssh2_sftp_seek64(m_Handle, req);
-    const libssh2_uint64_t pos = libssh2_sftp_tell64(m_Handle);
-    m_Position = pos;
+    if( req < 0 )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
 
-    return pos;
+    m_Position = req;
+    return m_Position;
 }
 
 std::expected<size_t, Error> File::Read(void *_buf, size_t _size)
@@ -126,14 +121,12 @@ std::expected<size_t, Error> File::Read(void *_buf, size_t _size)
     if( !IsOpened() )
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
-    const ssize_t rc = libssh2_sftp_read(m_Handle, static_cast<char *>(_buf), _size);
+    const std::expected<size_t, Error> rc = m_Connection->Read(*m_Handle, m_Position, _buf, _size);
+    if( !rc )
+        return std::unexpected(rc.error());
 
-    if( rc >= 0 ) {
-        m_Position += rc;
-        return rc;
-    }
-    else
-        return std::unexpected(SFTPHost::ErrorForConnection(*m_Connection));
+    m_Position += *rc;
+    return *rc;
 }
 
 std::expected<size_t, Error> File::Write(const void *_buf, size_t _size)
@@ -141,15 +134,13 @@ std::expected<size_t, Error> File::Write(const void *_buf, size_t _size)
     if( !IsOpened() )
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
-    const ssize_t rc = libssh2_sftp_write(m_Handle, static_cast<const char *>(_buf), _size);
+    const std::expected<size_t, Error> rc = m_Connection->Write(*m_Handle, m_Position, _buf, _size);
+    if( !rc )
+        return std::unexpected(rc.error());
 
-    if( rc >= 0 ) {
-        m_Size = std::max(m_Position + rc, m_Size);
-        m_Position += rc;
-        return rc;
-    }
-    else
-        return std::unexpected(SFTPHost::ErrorForConnection(*m_Connection));
+    m_Size = std::max(m_Position + static_cast<ssize_t>(*rc), m_Size);
+    m_Position += *rc;
+    return *rc;
 }
 
 std::expected<uint64_t, Error> File::Pos() const
@@ -176,4 +167,14 @@ bool File::Eof() const
 
     return m_Position >= m_Size;
 }
+
+std::expected<size_t, Error> File::PreferredIOSize() const
+{
+    if( !IsOpened() )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+    if( const size_t size = m_Connection->PreferredIOSize(); size != 0 )
+        return size;
+    return VFSFile::PreferredIOSize();
+}
+
 } // namespace nc::vfs::sftp

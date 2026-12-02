@@ -18,6 +18,7 @@
 
 #include <spdlog/sinks/stdout_sinks.h>
 #include <VFS/Log.h>
+#include "../source/NetSFTP/Askpass.h"
 
 static auto g_TestDirPrefix = "_nc__vfs__test_";
 
@@ -26,6 +27,11 @@ static auto g_TestDirPrefix = "_nc__vfs__test_";
 
 int main(int argc, char *argv[])
 {
+    // ssh starts this executable as SSH_ASKPASS in the SFTP tests
+    if( nc::vfs::sftp::IsAskpassHelperInvocation() )
+        return nc::vfs::sftp::AskpassHelperMain(argc, argv);
+    nc::vfs::sftp::UseThisExecutableAsAskpassHelper();
+
     //    g_Log->set_level(spdlog::level::trace);
     //    nc::vfs::Log::Set(g_Log);
     nc::base::SetSystemLocaleAsCLocale();

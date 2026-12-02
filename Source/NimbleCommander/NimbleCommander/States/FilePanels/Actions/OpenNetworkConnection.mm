@@ -9,6 +9,7 @@
 #include <VFS/Native.h>
 #include <VFS/NetFTP.h>
 #include <VFS/NetSFTP.h>
+#include <NimbleCommander/Core/SFTPConnectionOptions.h>
 #include <VFS/NetWebDAV.h>
 #include <NimbleCommander/Bootstrap/NativeVFSHostInstance.h>
 #include <NimbleCommander/Core/Alert.h>
@@ -68,7 +69,7 @@ static bool GoToSFTP(PanelController *_target,
     dispatch_assert_background_queue();
     auto &info = _connection.Get<NetworkConnectionsManager::SFTP>();
     try {
-        const auto host = std::make_shared<vfs::SFTPHost>(info.host, info.user, _passwd, info.keypath, info.port);
+        const auto host = std::make_shared<vfs::SFTPHost>(nc::core::SFTPHostOptionsForConnection(info, _passwd));
         dispatch_to_main_queue([=] {
             const auto request = std::make_shared<DirectoryChangeRequest>();
             request->RequestedDirectory = host->HomeDir();
@@ -215,7 +216,8 @@ void OpenNewSFTPConnection::Perform(PanelController *_target, id /*_sender*/) co
                const std::string password = sheet.password;
 
                m_NetMgr.InsertConnection(connection);
-               m_NetMgr.SetPassword(connection, password);
+               if( NetworkConnectionsManager::ShouldSavePassword(connection, password) )
+                   m_NetMgr.SetPassword(connection, password);
                dispatch_to_background([=, this] {
                    const auto activity = [_target registerExtActivity];
                    GoToSFTP(_target, connection, password, m_NetMgr);
@@ -276,7 +278,8 @@ static void GoToConnection(PanelController *_target,
 {
     std::string passwd;
     bool should_save_passwd = false;
-    if( !_net_mgr.GetPassword(connection, passwd) ) {
+    if( !_net_mgr.GetPassword(connection, passwd) &&
+        NetworkConnectionsManager::NeedsPasswordBeforeConnecting(connection) ) {
         if( !_net_mgr.AskForPassword(connection, passwd) )
             return;
         should_save_passwd = true;

@@ -9,5 +9,8 @@
 #include "VFSArchive_UT.cpp"
 #include "VFSArchiveRaw_UT.cpp"
 #include "VFSNative_UT.cpp"
+#include "NetSFTP/Askpass_UT.cpp"
 #include "NetSFTP/KeyValidator_UT.cpp"
+#include "NetSFTP/OpenSSHSession_UT.cpp"
+#include "NetSFTP/Protocol_UT.cpp"
 #include "NetFTP_UT.cpp"

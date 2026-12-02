@@ -9,6 +9,7 @@
 #include <Utility/NativeFSManager.h>
 #include <VFS/NetFTP.h>
 #include <VFS/NetSFTP.h>
+#include "SFTPConnectionOptions.h"
 #include <VFS/NetWebDAV.h>
 #include <Config/RapidJSON.h>
 #include <NimbleCommander/GeneralUI/AskForPasswordWindowController.h>
@@ -73,6 +74,7 @@ static config::Value ConnectionToJSONObject(NetworkConnectionsManager::Connectio
         o.AddMember("host", value(c.host.c_str(), alloc), alloc);
         o.AddMember("keypath", value(c.keypath.c_str(), alloc), alloc);
         o.AddMember("port", value(static_cast<int>(c.port)), alloc);
+        o.AddMember("engine", value(c.builtin_ssh ? "libssh2" : "openssh", alloc), alloc);
         return o;
     }
     if( _c.IsType<NetworkConnectionsManager::LANShare>() ) {
@@ -155,6 +157,8 @@ static std::optional<NetworkConnectionsManager::Connection> JSONObjectToConnecti
         c.host = _object["host"].GetString();
         c.keypath = _object["keypath"].GetString();
         c.port = _object["port"].GetInt();
+        // connections saved before the OpenSSH engine have no "engine" and move to OpenSSH
+        c.builtin_ssh = has_string("engine") && std::string_view{_object["engine"].GetString()} == "libssh2";
 
         return NetworkConnectionsManager::Connection(std::move(c));
     }
@@ -435,7 +439,7 @@ ConfigBackedNetworkConnectionsManager::ConnectionForVFS(const VFSHost &_vfs) con
         pred = [sftp](const Connection &i) {
             if( auto p = i.Cast<SFTP>() )
                 return p->host == sftp->ServerUrl() && p->user == sftp->User() && p->keypath == sftp->Keypath() &&
-                       p->port == sftp->Port();
+                       p->port == sftp->Port() && p->builtin_ssh == (sftp->Engine() == vfs::SFTPEngine::LibSSH2);
             return false;
         };
     else if( auto webdav = dynamic_cast<const vfs::WebDAVHost *>(&_vfs) )
@@ -461,7 +465,7 @@ VFSHostPtr ConfigBackedNetworkConnectionsManager::SpawnHostFromConnection(const 
 {
     std::string passwd;
     bool shoud_save_passwd = false;
-    if( !GetPassword(_connection, passwd) ) {
+    if( !GetPassword(_connection, passwd) && NetworkConnectionsManager::NeedsPasswordBeforeConnecting(_connection) ) {
         if( !_allow_password_ui || !AskForPassword(_connection, passwd) )
             return nullptr;
         shoud_save_passwd = true;
@@ -471,7 +475,7 @@ VFSHostPtr ConfigBackedNetworkConnectionsManager::SpawnHostFromConnection(const 
     if( auto ftp = _connection.Cast<FTP>() )
         host = std::make_shared<vfs::FTPHost>(ftp->host, ftp->user, passwd, ftp->path, ftp->port, ftp->active);
     else if( auto sftp = _connection.Cast<SFTP>() )
-        host = std::make_shared<vfs::SFTPHost>(sftp->host, sftp->user, passwd, sftp->keypath, sftp->port);
+        host = std::make_shared<vfs::SFTPHost>(core::SFTPHostOptionsForConnection(*sftp, passwd, _allow_password_ui));
     else if( auto w = _connection.Cast<WebDAV>() )
         host = std::make_shared<vfs::WebDAVHost>(w->host, w->user, passwd, w->path, w->https, w->port);
 

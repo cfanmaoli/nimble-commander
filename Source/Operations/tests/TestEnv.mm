@@ -24,6 +24,7 @@ std::shared_ptr<nc::vfs::SFTPHost> TestEnvironment::SpawnSFTPHost()
     const auto ubuntu2004_port = 9022;
     const auto ubuntu2004_user = "user1";
     const auto ubuntu2004_passwd = "Oc6har5tOu34";
+    // The built-in client connects without the user's ssh configuration, which tests must not use.
     return std::make_shared<nc::vfs::SFTPHost>(
-        ubuntu2004_address, ubuntu2004_user, ubuntu2004_passwd, "", ubuntu2004_port);
+        ubuntu2004_address, ubuntu2004_user, ubuntu2004_passwd, "", ubuntu2004_port, "", nc::vfs::SFTPEngine::LibSSH2);
 }

@@ -227,3 +227,102 @@ TEST_CASE(PREFIX "rapid destruction after mutations does not use-after-free")
     }
     CHECK(config.Get("connections").IsArray());
 }
+
+TEST_CASE(PREFIX "SFTP connections saved before the engine choice use OpenSSH")
+{
+    const auto old_json = R"({
+        "connections": [
+            { "type": "sftp", "title": "Old", "uuid": "33333333-3333-3333-3333-333333333333",
+              "user": "joe", "host": "example.com", "keypath": "/Users/joe/.ssh/id_rsa", "port": 22 },
+            { "type": "sftp", "title": "Legacy", "uuid": "44444444-4444-4444-4444-444444444444",
+              "user": "joe", "host": "example.com", "keypath": "", "port": 22, "engine": "libssh2" },
+            { "type": "sftp", "title": "Unknown engine", "uuid": "55555555-5555-5555-5555-555555555555",
+              "user": "", "host": "alias", "keypath": "", "port": 0, "engine": "something-new" }
+        ],
+        "mostRecentlyUsed": []
+    })";
+    ConfigImpl config{old_json, std::make_shared<NonPersistentOverwritesStorage>("")};
+    StubNativeFSManager fs_man;
+    ConfigBackedNetworkConnectionsManager mgr{config, fs_man};
+
+    const auto old = mgr.ConnectionByUUID(*UUID::FromString("33333333-3333-3333-3333-333333333333"));
+    REQUIRE(old);
+    REQUIRE(old->IsType<NetworkConnectionsManager::SFTP>());
+    CHECK(old->Get<NetworkConnectionsManager::SFTP>().builtin_ssh == false);
+    CHECK(old->Get<NetworkConnectionsManager::SFTP>().port == 22);
+
+    const auto legacy = mgr.ConnectionByUUID(*UUID::FromString("44444444-4444-4444-4444-444444444444"));
+    REQUIRE(legacy);
+    CHECK(legacy->Get<NetworkConnectionsManager::SFTP>().builtin_ssh == true);
+
+    const auto unknown = mgr.ConnectionByUUID(*UUID::FromString("55555555-5555-5555-5555-555555555555"));
+    REQUIRE(unknown);
+    CHECK(unknown->Get<NetworkConnectionsManager::SFTP>().builtin_ssh == false);
+}
+
+TEST_CASE(PREFIX "SFTP engine and optional fields round-trip through Config")
+{
+    ConfigImpl config{g_EmptyNetworkConfigJSON, std::make_shared<NonPersistentOverwritesStorage>("")};
+    StubNativeFSManager fs_man;
+
+    NetworkConnectionsManager::SFTP alias;
+    alias.uuid = NetworkConnectionsManager::MakeUUID();
+    alias.title = "Alias";
+    alias.host = "my-alias"; // user, key and port are left to the ssh config
+    const NetworkConnectionsManager::Connection alias_conn{alias};
+
+    auto legacy = alias;
+    legacy.uuid = NetworkConnectionsManager::MakeUUID();
+    legacy.builtin_ssh = true;
+    legacy.user = "joe";
+    legacy.port = 22;
+    const NetworkConnectionsManager::Connection legacy_conn{legacy};
+
+    {
+        ConfigBackedNetworkConnectionsManager writer{config, fs_man};
+        writer.InsertConnection(alias_conn);
+        writer.InsertConnection(legacy_conn);
+    }
+    ConfigBackedNetworkConnectionsManager reader{config, fs_man};
+    CHECK(reader.ConnectionByUUID(alias.uuid) == alias_conn);
+    CHECK(reader.ConnectionByUUID(legacy.uuid) == legacy_conn);
+    CHECK(reader.ConnectionByUUID(alias.uuid) != reader.ConnectionByUUID(legacy.uuid));
+
+    CHECK(NetworkConnectionsManager::MakeConnectionPath(alias_conn) == "sftp://my-alias");
+    CHECK(NetworkConnectionsManager::MakeConnectionPath(legacy_conn) == "sftp://joe@my-alias");
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(alias_conn) == false);
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(legacy_conn) == true);
+}
+
+TEST_CASE(PREFIX "a sandboxed process always uses the built-in SSH and needs the password up front")
+{
+    NetworkConnectionsManager::SFTP sftp;
+    sftp.host = "my-alias";
+    const NetworkConnectionsManager::Connection openssh{sftp};
+    CHECK(!NetworkConnectionsManager::UsesBuiltinSSH(sftp, false));
+    CHECK(NetworkConnectionsManager::UsesBuiltinSSH(sftp, true));
+    CHECK(!NetworkConnectionsManager::NeedsPasswordBeforeConnecting(openssh, false));
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(openssh, true));
+
+    sftp.builtin_ssh = true;
+    const NetworkConnectionsManager::Connection builtin{sftp};
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(builtin, false));
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(builtin, true));
+
+    NetworkConnectionsManager::FTP ftp;
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(NetworkConnectionsManager::Connection{ftp}, false));
+}
+
+TEST_CASE(PREFIX "an empty password is saved only for connections that need one")
+{
+    NetworkConnectionsManager::SFTP sftp;
+    sftp.host = "my-alias";
+    const NetworkConnectionsManager::Connection openssh{sftp};
+    CHECK(!NetworkConnectionsManager::ShouldSavePassword(openssh, ""));
+    CHECK(NetworkConnectionsManager::ShouldSavePassword(openssh, "pw"));
+
+    sftp.builtin_ssh = true;
+    CHECK(NetworkConnectionsManager::ShouldSavePassword(NetworkConnectionsManager::Connection{sftp}, ""));
+    NetworkConnectionsManager::FTP ftp;
+    CHECK(NetworkConnectionsManager::ShouldSavePassword(NetworkConnectionsManager::Connection{ftp}, ""));
+}

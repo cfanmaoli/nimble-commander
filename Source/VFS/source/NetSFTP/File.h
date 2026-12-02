@@ -1,9 +1,9 @@
-// Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2014-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
 #include <VFS/VFSFile.h>
-#include <libssh2_sftp.h>
 #include "SFTPHost.h"
+#include "Session.h"
 
 namespace nc::vfs::sftp {
 
@@ -24,10 +24,11 @@ public:
     std::expected<uint64_t, Error> Pos() const override;
     std::expected<uint64_t, Error> Size() const override;
     bool Eof() const override;
+    std::expected<size_t, Error> PreferredIOSize() const override;
 
 private:
-    std::unique_ptr<SFTPHost::Connection> m_Connection;
-    LIBSSH2_SFTP_HANDLE *m_Handle = nullptr;
+    std::unique_ptr<Session> m_Connection;
+    std::optional<Handle> m_Handle;
     ssize_t m_Position = 0;
     ssize_t m_Size = 0;
 };

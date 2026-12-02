@@ -1,4 +1,4 @@
-// Copyright (C) 2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2025-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
 #include <Base/Error.h>
@@ -65,6 +65,13 @@ struct Errors {
     static constexpr long hash_calc = -54;
     static constexpr long connect_failed = -1000000;
     static constexpr long couldnt_resolve = -1000001;
+    // the codes below are produced by the OpenSSH engine
+    static constexpr long ssh_spawn_failed = -1000002;
+    static constexpr long ssh_exited = -1000003;
+    static constexpr long ssh_timeout = -1000004;
+    static constexpr long host_key_verification_failed = -1000005;
+    static constexpr long message_too_long = -1000006;
+    static constexpr long unsupported_version = -1000007;
     static constexpr long fx_eof = 1;
     static constexpr long fx_no_such_file = 2;
     static constexpr long fx_permission_denied = 3;

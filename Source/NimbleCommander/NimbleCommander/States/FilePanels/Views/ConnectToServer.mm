@@ -242,7 +242,11 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
                        self->m_Manager->InsertConnection(new_connection);
                        [self reloadConnections];
                    }
-                   if( new_password != password || new_connection != connection )
+                   // a changed password is written even when emptied, so that the old one is gone; an edited
+                   // connection only takes its password along when there's one worth keeping
+                   if( new_password != password ||
+                       (new_connection != connection &&
+                        nc::panel::NetworkConnectionsManager::ShouldSavePassword(new_connection, new_password)) )
                        self->m_Manager->SetPassword(new_connection, new_password);
                }
              }];
@@ -262,7 +266,8 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
                    withPassword:(const std::string &)_password
 {
     m_Manager->InsertConnection(_connection);
-    m_Manager->SetPassword(_connection, _password);
+    if( nc::panel::NetworkConnectionsManager::ShouldSavePassword(_connection, _password) )
+        m_Manager->SetPassword(_connection, _password);
 
     [self reloadConnections];
     [self focusConnection:_connection];

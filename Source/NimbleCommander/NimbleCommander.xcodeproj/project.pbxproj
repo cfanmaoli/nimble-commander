@@ -417,6 +417,7 @@
 		CFF835F92DC9504A00CED300 /* PanelGalleryCollectionViewItem.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFF835F72DC9504A00CED300 /* PanelGalleryCollectionViewItem.mm */; };
 		CFF836B92DCFE98B00CED300 /* PanelGalleryCollectionView.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFF836B82DCFE98B00CED300 /* PanelGalleryCollectionView.mm */; };
 		CFF836BA2DCFE98B00CED300 /* PanelGalleryCollectionView.h in Headers */ = {isa = PBXBuildFile; fileRef = CFF836B72DCFE98B00CED300 /* PanelGalleryCollectionView.h */; };
+		DA591AF76F24E9F0FAE7CBE8 /* SFTPAskpassPrompt.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5D5B1421C220717C539A11 /* SFTPAskpassPrompt.mm */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1458,6 +1459,9 @@
 		CFFA952E1F4930BA0035E606 /* DragSender.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = DragSender.mm; path = NimbleCommander/States/FilePanels/DragSender.mm; sourceTree = SOURCE_ROOT; };
 		CFFED0891CC0B41F0059611B /* SpotlightSearchPopupViewController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SpotlightSearchPopupViewController.h; path = NimbleCommander/States/FilePanels/Views/SpotlightSearchPopupViewController.h; sourceTree = SOURCE_ROOT; };
 		CFFED08A1CC0B41F0059611B /* SpotlightSearchPopupViewController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = SpotlightSearchPopupViewController.mm; path = NimbleCommander/States/FilePanels/Views/SpotlightSearchPopupViewController.mm; sourceTree = SOURCE_ROOT; };
+		DA5E196764717E05FCD4F21B /* SFTPConnectionOptions.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SFTPConnectionOptions.h; path = NimbleCommander/Core/SFTPConnectionOptions.h; sourceTree = SOURCE_ROOT; };
+		DA57AFC6B02FC6A42DED3985 /* SFTPAskpassPrompt.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SFTPAskpassPrompt.h; path = NimbleCommander/Core/SFTPAskpassPrompt.h; sourceTree = SOURCE_ROOT; };
+		DA5D5B1421C220717C539A11 /* SFTPAskpassPrompt.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = SFTPAskpassPrompt.mm; path = NimbleCommander/Core/SFTPAskpassPrompt.mm; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2040,6 +2044,9 @@
 		CF9DBE171A48836A00FF735B /* Helpers */ = {
 			isa = PBXGroup;
 			children = (
+				DA5D5B1421C220717C539A11 /* SFTPAskpassPrompt.mm */,
+				DA57AFC6B02FC6A42DED3985 /* SFTPAskpassPrompt.h */,
+				DA5E196764717E05FCD4F21B /* SFTPConnectionOptions.h */,
 				CF9721DA214FD43100A1B19E /* IconRepositoryCleaner.h */,
 				CF9721F0214FD43100A1B19E /* IconRepositoryCleaner.mm */,
 				CF2C4DEB1C57A00400DEC75A /* AskForPasswordWindowController.h */,
@@ -3127,6 +3134,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DA591AF76F24E9F0FAE7CBE8 /* SFTPAskpassPrompt.mm in Sources */,
 				CF0A47F82BDD9E8000833160 /* AppDelegate+ViewerCreation.mm in Sources */,
 				CF0A47032BDD864D00833160 /* Dock.mm in Sources */,
 				CF0A487A2BDDA51600833160 /* GoToFolderSheetController.mm in Sources */,

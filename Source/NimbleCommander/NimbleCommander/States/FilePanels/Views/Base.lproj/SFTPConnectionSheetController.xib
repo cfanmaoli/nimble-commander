@@ -8,7 +8,12 @@
     <objects>
         <customObject id="-2" userLabel="File's Owner" customClass="SFTPConnectionSheetController">
             <connections>
+                <outlet property="builtinSSHCheckbox" destination="dcB-sS-hCk" id="dcB-o1-out"/>
                 <outlet property="connectButton" destination="4EZ-Tn-asl" id="m95-5a-TfK"/>
+                <outlet property="keypathField" destination="Qra-SE-Lqs" id="dcB-o2-out"/>
+                <outlet property="portField" destination="PQd-d9-Ay3" id="dcB-o3-out"/>
+                <outlet property="serverField" destination="zZD-vm-Gxs" id="dcB-o4-out"/>
+                <outlet property="usernameField" destination="Sa0-iT-u8K" id="dcB-o5-out"/>
                 <outlet property="window" destination="F0z-JX-Cv5" id="gIp-Ho-8D9"/>
             </connections>
         </customObject>
@@ -17,14 +22,14 @@
         <window allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" releasedWhenClosed="NO" visibleAtLaunch="NO" animationBehavior="default" id="F0z-JX-Cv5" customClass="NSPanel">
             <windowStyleMask key="styleMask" titled="YES" closable="YES" miniaturizable="YES"/>
             <windowPositionMask key="initialPositionMask" leftStrut="YES" rightStrut="YES" topStrut="YES" bottomStrut="YES"/>
-            <rect key="contentRect" x="196" y="240" width="415" height="270"/>
+            <rect key="contentRect" x="196" y="240" width="415" height="296"/>
             <rect key="screenRect" x="0.0" y="0.0" width="1920" height="1080"/>
             <view key="contentView" id="se5-gp-TjO">
-                <rect key="frame" x="0.0" y="0.0" width="415" height="262"/>
+                <rect key="frame" x="0.0" y="0" width="415" height="288"/>
                 <autoresizingMask key="autoresizingMask"/>
                 <subviews>
                     <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="CzC-r1-7am">
-                        <rect key="frame" x="18" y="226" width="379" height="16"/>
+                        <rect key="frame" x="18" y="252" width="379" height="16"/>
                         <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" sendsActionOnEndEditing="YES" title="Connect to SFTP server:" id="096-ee-9Lb">
                             <font key="font" metaFont="systemBold"/>
                             <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
@@ -32,7 +37,7 @@
                         </textFieldCell>
                     </textField>
                     <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="gve-zu-Wdw">
-                        <rect key="frame" x="18" y="167" width="104" height="16"/>
+                        <rect key="frame" x="18" y="193" width="104" height="16"/>
                         <constraints>
                             <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="100" id="7Oa-iR-isX"/>
                         </constraints>
@@ -43,7 +48,7 @@
                         </textFieldCell>
                     </textField>
                     <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="Ode-Ap-fuH">
-                        <rect key="frame" x="18" y="140" width="104" height="16"/>
+                        <rect key="frame" x="18" y="166" width="104" height="16"/>
                         <constraints>
                             <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="100" id="1vI-7n-dDA"/>
                         </constraints>
@@ -54,8 +59,8 @@
                         </textFieldCell>
                     </textField>
                     <textField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="Sa0-iT-u8K">
-                        <rect key="frame" x="128" y="137" width="267" height="21"/>
-                        <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" placeholderString="root" drawsBackground="YES" usesSingleLineMode="YES" id="vmN-6P-k8r">
+                        <rect key="frame" x="128" y="163" width="267" height="21"/>
+                        <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" drawsBackground="YES" usesSingleLineMode="YES" id="vmN-6P-k8r">
                             <font key="font" metaFont="system"/>
                             <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
                             <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
@@ -64,7 +69,6 @@
                             <binding destination="-2" name="value" keyPath="self.username" id="9Qu-hD-qcg">
                                 <dictionary key="options">
                                     <bool key="NSContinuouslyUpdatesValue" value="YES"/>
-                                    <string key="NSNullPlaceholder">root</string>
                                 </dictionary>
                             </binding>
                             <outlet property="delegate" destination="-2" id="A4n-co-UhQ"/>
@@ -72,7 +76,7 @@
                         </connections>
                     </textField>
                     <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="9Cs-2f-MgP">
-                        <rect key="frame" x="18" y="59" width="104" height="16"/>
+                        <rect key="frame" x="18" y="85" width="104" height="16"/>
                         <constraints>
                             <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="100" id="dgh-Vh-Cz1"/>
                         </constraints>
@@ -82,6 +86,17 @@
                             <color key="backgroundColor" name="controlColor" catalog="System" colorSpace="catalog"/>
                         </textFieldCell>
                     </textField>
+                    <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="dcB-sS-hCk">
+                        <rect key="frame" x="126" y="56" width="200" height="18"/>
+                        <buttonCell key="cell" type="check" title="Use built-in SSH (legacy)" bezelStyle="regularSquare" imagePosition="left" state="on" inset="2" id="dcB-cL-cel">
+                            <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
+                            <font key="font" metaFont="system"/>
+                        </buttonCell>
+                        <connections>
+                            <binding destination="-2" name="value" keyPath="self.useBuiltinSSH" id="dcB-bN-bnd"/>
+                            <outlet property="nextKeyView" destination="MMc-NS-R8I" id="dcB-nK-nkv"/>
+                        </connections>
+                    </button>
                     <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="MMc-NS-R8I">
                         <rect key="frame" x="206" y="13" width="99" height="32"/>
                         <constraints>
@@ -118,7 +133,7 @@ DQ
                         </connections>
                     </button>
                     <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="46d-tn-9xt">
-                        <rect key="frame" x="18" y="86" width="104" height="16"/>
+                        <rect key="frame" x="18" y="112" width="104" height="16"/>
                         <constraints>
                             <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="100" id="mED-Tq-s78"/>
                         </constraints>
@@ -129,8 +144,8 @@ DQ
                         </textFieldCell>
                     </textField>
                     <textField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="Qra-SE-Lqs">
-                        <rect key="frame" x="128" y="83" width="236" height="21"/>
-                        <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" placeholderString="path" drawsBackground="YES" usesSingleLineMode="YES" id="KZu-2u-jyV">
+                        <rect key="frame" x="128" y="109" width="236" height="21"/>
+                        <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" drawsBackground="YES" usesSingleLineMode="YES" id="KZu-2u-jyV">
                             <font key="font" metaFont="system"/>
                             <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
                             <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
@@ -139,7 +154,6 @@ DQ
                             <binding destination="-2" name="value" keyPath="self.keypath" id="Kba-yc-QkI">
                                 <dictionary key="options">
                                     <bool key="NSContinuouslyUpdatesValue" value="YES"/>
-                                    <string key="NSNullPlaceholder">path</string>
                                 </dictionary>
                             </binding>
                             <outlet property="delegate" destination="-2" id="o4t-GN-lNX"/>
@@ -147,11 +161,11 @@ DQ
                         </connections>
                     </textField>
                     <textField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="zZD-vm-Gxs">
-                        <rect key="frame" x="128" y="164" width="267" height="21"/>
+                        <rect key="frame" x="128" y="190" width="267" height="21"/>
                         <constraints>
                             <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="215" id="3Tz-UT-y8L"/>
                         </constraints>
-                        <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" placeholderString="example.com" drawsBackground="YES" usesSingleLineMode="YES" id="gyX-qm-mJx">
+                        <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" drawsBackground="YES" usesSingleLineMode="YES" id="gyX-qm-mJx">
                             <font key="font" metaFont="system"/>
                             <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
                             <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
@@ -160,7 +174,6 @@ DQ
                             <binding destination="-2" name="value" keyPath="self.server" id="F0g-IE-q0P">
                                 <dictionary key="options">
                                     <bool key="NSContinuouslyUpdatesValue" value="YES"/>
-                                    <string key="NSNullPlaceholder">example.com</string>
                                 </dictionary>
                             </binding>
                             <outlet property="delegate" destination="-2" id="FuA-cQ-b0H"/>
@@ -168,7 +181,7 @@ DQ
                         </connections>
                     </textField>
                     <textField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="Mab-yq-YbO" customClass="NSSecureTextField">
-                        <rect key="frame" x="128" y="110" width="267" height="21"/>
+                        <rect key="frame" x="128" y="136" width="267" height="21"/>
                         <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" placeholderString="passwd" drawsBackground="YES" usesSingleLineMode="YES" id="Xfi-d5-khm">
                             <font key="font" metaFont="system"/>
                             <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
@@ -186,12 +199,12 @@ DQ
                         </connections>
                     </textField>
                     <textField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="PQd-d9-Ay3">
-                        <rect key="frame" x="128" y="56" width="50" height="21"/>
+                        <rect key="frame" x="128" y="82" width="50" height="21"/>
                         <constraints>
                             <constraint firstAttribute="width" constant="50" id="6th-LI-Bop"/>
                             <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="50" id="Prp-0k-z5u"/>
                         </constraints>
-                        <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" placeholderString="22" drawsBackground="YES" usesSingleLineMode="YES" id="RDb-c0-5jY">
+                        <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" drawsBackground="YES" usesSingleLineMode="YES" id="RDb-c0-5jY">
                             <font key="font" metaFont="system"/>
                             <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
                             <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
@@ -200,15 +213,14 @@ DQ
                             <binding destination="-2" name="value" keyPath="self.port" id="OFd-Oy-lpd">
                                 <dictionary key="options">
                                     <bool key="NSContinuouslyUpdatesValue" value="YES"/>
-                                    <string key="NSNullPlaceholder">22</string>
                                 </dictionary>
                             </binding>
                             <outlet property="delegate" destination="-2" id="wvN-gW-BKd"/>
-                            <outlet property="nextKeyView" destination="MMc-NS-R8I" id="mfc-rW-cLu"/>
+                            <outlet property="nextKeyView" destination="dcB-sS-hCk" id="mfc-rW-cLu"/>
                         </connections>
                     </textField>
                     <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="W5O-sW-shM">
-                        <rect key="frame" x="18" y="194" width="104" height="16"/>
+                        <rect key="frame" x="18" y="220" width="104" height="16"/>
                         <constraints>
                             <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="100" id="SSg-Dk-Db1"/>
                         </constraints>
@@ -219,7 +231,7 @@ DQ
                         </textFieldCell>
                     </textField>
                     <textField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="3Er-QW-l2B">
-                        <rect key="frame" x="128" y="191" width="267" height="21"/>
+                        <rect key="frame" x="128" y="217" width="267" height="21"/>
                         <constraints>
                             <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="215" id="E3a-RJ-4nm"/>
                         </constraints>
@@ -240,7 +252,7 @@ DQ
                         </connections>
                     </textField>
                     <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="hPo-uX-6GI">
-                        <rect key="frame" x="18" y="113" width="104" height="16"/>
+                        <rect key="frame" x="18" y="139" width="104" height="16"/>
                         <constraints>
                             <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="100" id="NhV-RQ-KYp"/>
                         </constraints>
@@ -251,7 +263,7 @@ DQ
                         </textFieldCell>
                     </textField>
                     <button translatesAutoresizingMaskIntoConstraints="NO" id="DI3-z6-lAe">
-                        <rect key="frame" x="370" y="83" width="25" height="22"/>
+                        <rect key="frame" x="370" y="109" width="25" height="22"/>
                         <constraints>
                             <constraint firstAttribute="height" constant="22" id="TAB-2t-PKc"/>
                             <constraint firstAttribute="width" constant="25" id="aKj-QM-h4z"/>
@@ -266,7 +278,7 @@ DQ
                         </connections>
                     </button>
                     <imageView horizontalHuggingPriority="251" verticalHuggingPriority="251" translatesAutoresizingMaskIntoConstraints="NO" id="Hh0-N7-1SZ">
-                        <rect key="frame" x="397" y="113" width="16" height="16"/>
+                        <rect key="frame" x="397" y="139" width="16" height="16"/>
                         <constraints>
                             <constraint firstAttribute="width" constant="16" id="VL7-2I-Wj2"/>
                             <constraint firstAttribute="height" constant="16" id="qI4-lR-1Q9"/>
@@ -281,7 +293,7 @@ DQ
                         </connections>
                     </imageView>
                     <imageView horizontalHuggingPriority="251" verticalHuggingPriority="251" translatesAutoresizingMaskIntoConstraints="NO" id="UK4-Rh-Yvg">
-                        <rect key="frame" x="397" y="86" width="16" height="16"/>
+                        <rect key="frame" x="397" y="112" width="16" height="16"/>
                         <constraints>
                             <constraint firstAttribute="width" constant="16" id="Ska-5k-wI2"/>
                             <constraint firstAttribute="height" constant="16" id="VZr-ZG-eKr"/>
@@ -341,7 +353,10 @@ DQ
                     <constraint firstItem="Qra-SE-Lqs" firstAttribute="leading" secondItem="46d-tn-9xt" secondAttribute="trailing" constant="8" symbolic="YES" id="qSn-Ub-EHU"/>
                     <constraint firstItem="Qra-SE-Lqs" firstAttribute="baseline" secondItem="46d-tn-9xt" secondAttribute="baseline" id="rOy-Wc-f73"/>
                     <constraint firstItem="Sa0-iT-u8K" firstAttribute="baseline" secondItem="Ode-Ap-fuH" secondAttribute="baseline" id="rQE-JD-tUj"/>
-                    <constraint firstItem="MMc-NS-R8I" firstAttribute="top" secondItem="PQd-d9-Ay3" secondAttribute="bottom" constant="16" id="saj-gr-84A"/>
+                    <constraint firstItem="MMc-NS-R8I" firstAttribute="top" secondItem="dcB-sS-hCk" secondAttribute="bottom" constant="16" id="saj-gr-84A"/>
+                    <constraint firstItem="dcB-sS-hCk" firstAttribute="top" secondItem="PQd-d9-Ay3" secondAttribute="bottom" constant="10" id="dcB-c1-top"/>
+                    <constraint firstItem="dcB-sS-hCk" firstAttribute="leading" secondItem="PQd-d9-Ay3" secondAttribute="leading" id="dcB-c2-led"/>
+                    <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="dcB-sS-hCk" secondAttribute="trailing" constant="20" symbolic="YES" id="dcB-c3-trl"/>
                     <constraint firstItem="Mab-yq-YbO" firstAttribute="baseline" secondItem="hPo-uX-6GI" secondAttribute="baseline" id="t4W-nT-6si"/>
                     <constraint firstAttribute="trailing" secondItem="4EZ-Tn-asl" secondAttribute="trailing" constant="20" symbolic="YES" id="tgO-lL-Hzg"/>
                     <constraint firstItem="4EZ-Tn-asl" firstAttribute="centerY" secondItem="MMc-NS-R8I" secondAttribute="centerY" id="tim-lI-R9y"/>
