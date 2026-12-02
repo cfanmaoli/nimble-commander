@@ -20,14 +20,13 @@ export ASAN_OPTIONS=detect_container_overflow=0
 # Determine the host architecture
 HOST_ARCH=$(uname -m)
 
-# Get current directory
+# Use the same project-relative paths from any starting directory.
 SCRIPTS_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
+cd "${SCRIPTS_DIR}"
 
 # Allocate a directory for the build artifacts
 BUILD_DIR="${SCRIPTS_DIR}/run_all_unit_tests.tmp"
 mkdir "${BUILD_DIR}"
-
-ROOT_DIR=$(cd "$SCRIPTS_DIR/.." && pwd)
 
 XCODEPROJ="../Source/NimbleCommander/NimbleCommander.xcodeproj"
 
