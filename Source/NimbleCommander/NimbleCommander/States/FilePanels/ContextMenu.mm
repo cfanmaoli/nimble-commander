@@ -10,6 +10,7 @@
 #include "NCPanelOpenWithMenuDelegate.h"
 #include "PanelController.h"
 #include "PanelAux.h"
+#include "FinderReveal.h"
 #include <Panel/TagsStorage.h>
 #include <Panel/UI/TagsPresentation.h>
 #include <Utility/ObjCpp.h>

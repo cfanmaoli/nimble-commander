@@ -1,10 +1,10 @@
 // Copyright (C) 2026 The Das Commander contributors. Subject to GNU General Public License version 3.
 #include "ShowCommandPalette.h"
-#include "OpenFile.h"
+#include "OpenWithPicker.h"
 #include "../CommandPalette.h"
 #include "../MainWindowFilePanelState.h"
 #include "../MainWindowFilePanelState+CommandLineSupport.h"
-#include "../PanelAux.h"
+#include "../FinderReveal.h"
 #include "../PanelController.h"
 #include "../PanelController+DataAccess.h"
 #include "../PanelControllerActionsDispatcher.h"

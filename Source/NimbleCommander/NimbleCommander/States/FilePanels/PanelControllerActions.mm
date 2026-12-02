@@ -28,6 +28,7 @@
 #include "Actions/Duplicate.h"
 #include "Actions/Compress.h"
 #include "Actions/OpenFile.h"
+#include "Actions/OpenWithPicker.h"
 #include "Actions/Enter.h"
 #include "Actions/Link.h"
 #include "Actions/ViewFile.h"

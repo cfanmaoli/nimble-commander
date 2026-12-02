@@ -69,8 +69,6 @@ private:
 };
 
 bool IsEligbleToTryToExecuteInConsole(const VFSListingItem &_item);
-bool CanRevealInFinder(std::span<const VFSListingItem> _items);
-void RevealInFinder(std::span<const VFSListingItem> _items);
 nc::ops::CopyingOptions MakeDefaultFileCopyOptions();
 nc::ops::CopyingOptions MakeDefaultFileMoveOptions();
 bool IsExtensionInArchivesWhitelist(std::string_view _ext) noexcept;

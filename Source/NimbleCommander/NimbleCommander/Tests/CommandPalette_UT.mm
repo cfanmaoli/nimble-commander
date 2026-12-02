@@ -3,7 +3,7 @@
 #include <NimbleCommander/Bootstrap/Actions.h>
 #include <NimbleCommander/States/FilePanels/Actions/DefaultAction.h>
 #include <NimbleCommander/States/FilePanels/CommandPalette.h>
-#include <NimbleCommander/States/FilePanels/PanelAux.h>
+#include <NimbleCommander/States/FilePanels/FinderReveal.h>
 #include <NimbleCommander/States/FilePanels/PanelControllerActionsDispatcher.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <Config/ConfigImpl.h>

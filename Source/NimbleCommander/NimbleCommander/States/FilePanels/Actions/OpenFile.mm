@@ -7,42 +7,11 @@
 #include "../PanelAux.h"
 #include <VFS/VFS.h>
 #include <Utility/ObjCpp.h>
-#include <Utility/StringExtras.h>
-#include "../StateActionsDispatcher.h"
 #include <algorithm>
-#include <set>
 
 namespace nc::panel::actions {
 
-static NSString *const g_AppPickerRecentAppsKey = @"FilePanelsOpenWithAppPickerRecentApplications";
-static constexpr size_t g_AppPickerMaxRecentApps = 9;
-// Recently picked applications, most recent first. Non-existing ones are skipped.
-NSArray<NSString *> *RecentOpenWithApplications()
-{
-    NSArray *const stored = [NSUserDefaults.standardUserDefaults arrayForKey:g_AppPickerRecentAppsKey];
-    NSMutableArray<NSString *> *const recent = [NSMutableArray array];
-    for( id path in stored )
-        if( [path isKindOfClass:NSString.class] && [NSFileManager.defaultManager fileExistsAtPath:path] )
-            [recent addObject:path];
-    return recent;
-}
-
-static void StoreRecentApp(NSString *_app_path)
-{
-    NSMutableArray<NSString *> *const recent = [RecentOpenWithApplications() mutableCopy];
-    [recent removeObject:_app_path];
-    [recent insertObject:_app_path atIndex:0];
-    while( recent.count > g_AppPickerMaxRecentApps )
-        [recent removeLastObject];
-    [NSUserDefaults.standardUserDefaults setObject:recent forKey:g_AppPickerRecentAppsKey];
-}
-
-static void PerformOpeningFilesWithDefaultHandler(const std::vector<VFSListingItem> &_items,
-                                                  PanelController *_target,
-                                                  FileOpener &_file_opener,
-                                                  std::string_view _with_app_at_path = {});
-
-static bool CommonPredicate(PanelController *_target)
+bool HasOpenablePanelItem(PanelController *_target)
 {
     const auto i = _target.view.item;
     if( !i )
@@ -62,7 +31,7 @@ OpenFileWithSubmenu::OpenFileWithSubmenu(NCPanelOpenWithMenuDelegate *_menu_dele
 
 bool OpenFileWithSubmenu::Predicate(PanelController *_target) const
 {
-    return CommonPredicate(_target);
+    return HasOpenablePanelItem(_target);
 }
 
 bool OpenFileWithSubmenu::ValidateMenuItem(PanelController *_target, NSMenuItem *_item) const
@@ -87,7 +56,7 @@ AlwaysOpenFileWithSubmenu::AlwaysOpenFileWithSubmenu(NCPanelOpenWithMenuDelegate
 
 bool AlwaysOpenFileWithSubmenu::Predicate(PanelController *_target) const
 {
-    return CommonPredicate(_target);
+    return HasOpenablePanelItem(_target);
 }
 
 bool AlwaysOpenFileWithSubmenu::ValidateMenuItem(PanelController *_target, NSMenuItem *_item) const
@@ -132,13 +101,13 @@ void OpenFilesWithDefaultHandler::Perform(PanelController *_target, id /*_sender
     }
 
     const auto entries = _target.selectedEntriesOrFocusedEntryWithDotDot;
-    PerformOpeningFilesWithDefaultHandler(entries, _target, m_FileOpener);
+    OpenPanelItems(entries, _target, m_FileOpener);
 }
 
-static void PerformOpeningFilesWithDefaultHandler(const std::vector<VFSListingItem> &_items,
-                                                  PanelController *_target,
-                                                  FileOpener &_file_opener,
-                                                  std::string_view _with_app_at_path)
+void OpenPanelItems(const std::vector<VFSListingItem> &_items,
+                    PanelController *_target,
+                    FileOpener &_file_opener,
+                    std::string_view _with_app_at_path)
 {
     if( _items.empty() )
         return;
@@ -161,84 +130,6 @@ static void PerformOpeningFilesWithDefaultHandler(const std::vector<VFSListingIt
     }
 }
 
-// Gathers .app bundles from the standard application folders, also looking one level deep into plain subfolders
-// like "/Applications/Utilities". The result is sorted by display name.
-std::vector<OpenWithApplication> GatherOpenWithApplications()
-{
-    NSFileManager *const fm = NSFileManager.defaultManager;
-    std::vector<NSURL *> roots;
-    for( NSURL *url in [fm URLsForDirectory:NSApplicationDirectory inDomains:NSAllDomainsMask] )
-        roots.emplace_back(url);
-    roots.emplace_back([NSURL fileURLWithPath:@"/System/Library/CoreServices/Applications" isDirectory:true]);
-
-    std::vector<OpenWithApplication> apps;
-    std::set<std::string> seen;
-    const auto add_app = [&](NSURL *_url) {
-        NSString *const path = _url.URLByResolvingSymlinksInPath.path;
-        if( !path || !seen.emplace(path.fileSystemRepresentation).second )
-            return;
-        apps.push_back({.path = path, .name = [fm displayNameAtPath:path]});
-    };
-
-    const auto scan = [&](NSURL *_dir, int _depth, const auto &_self) -> void {
-        NSArray<NSURL *> *const items = [fm contentsOfDirectoryAtURL:_dir
-                                          includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLIsPackageKey]
-                                                             options:NSDirectoryEnumerationSkipsHiddenFiles
-                                                               error:nil];
-        for( NSURL *url in items ) {
-            if( [url.pathExtension caseInsensitiveCompare:@"app"] == NSOrderedSame ) {
-                add_app(url);
-                continue;
-            }
-            NSNumber *is_dir = nil;
-            NSNumber *is_package = nil;
-            [url getResourceValue:&is_dir forKey:NSURLIsDirectoryKey error:nil];
-            [url getResourceValue:&is_package forKey:NSURLIsPackageKey error:nil];
-            if( _depth > 0 && is_dir.boolValue && !is_package.boolValue )
-                _self(url, _depth - 1, _self);
-        }
-    };
-
-    for( NSURL *root : roots )
-        scan(root, 1, scan);
-
-    std::ranges::sort(apps, [](const auto &_lhs, const auto &_rhs) {
-        return [_lhs.name localizedStandardCompare:_rhs.name] == NSOrderedAscending;
-    });
-    return apps;
-}
-
-bool CanOpenWithApplication(std::span<const VFSListingItem> _items)
-{
-    return !_items.empty() &&
-           std::ranges::all_of(_items, [&](const auto &_item) { return _item.Host() == _items.front().Host(); });
-}
-
-void OpenItemsWithApplication(const std::vector<VFSListingItem> &_items,
-                              PanelController *_panel,
-                              FileOpener &_file_opener,
-                              NSString *_application_path)
-{
-    const char *const path = _application_path.fileSystemRepresentation;
-    if( !path || !CanOpenWithApplication(_items) ) {
-        NSBeep();
-        return;
-    }
-    StoreRecentApp(_application_path);
-    PerformOpeningFilesWithDefaultHandler(_items, _panel, _file_opener, path);
-}
-
-bool OpenFilesWithAppPicker::Predicate(PanelController *_target) const
-{
-    return CommonPredicate(_target);
-}
-
-void OpenFilesWithAppPicker::Perform(PanelController *_target, id /*_sender*/) const
-{
-    if( !Predicate(_target) || ![NSApp sendAction:@selector(onShowCommandPalette:) to:nil from:_target] )
-        NSBeep();
-}
-
 context::OpenFileWithDefaultHandler::OpenFileWithDefaultHandler(const std::vector<VFSListingItem> &_items,
                                                                 FileOpener &_file_opener)
     : m_Items(_items), m_FileOpener(_file_opener)
@@ -257,7 +148,7 @@ bool context::OpenFileWithDefaultHandler::Predicate([[maybe_unused]] PanelContro
 
 void context::OpenFileWithDefaultHandler::Perform(PanelController *_target, id /*_sender*/) const
 {
-    PerformOpeningFilesWithDefaultHandler(m_Items, _target, m_FileOpener);
+    OpenPanelItems(m_Items, _target, m_FileOpener);
 }
 
 } // namespace nc::panel::actions
