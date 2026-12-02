@@ -17,6 +17,7 @@
 #include <Base/dispatch_cpp.h>
 
 #include <algorithm>
+#include <future>
 
 using namespace nc;
 using namespace std::literals;
@@ -408,8 +409,11 @@ std::vector<NetworkConnectionsManager::Connection> ConfigBackedNetworkConnection
 
 bool ConfigBackedNetworkConnectionsManager::SetPassword(const Connection &_conn, const std::string &_password)
 {
-    return KeychainServices::SetPassword(
-        KeychainWhereFromConnection(_conn), KeychainAccountFromConnection(_conn), _password);
+    const auto where = KeychainWhereFromConnection(_conn);
+    const auto account = KeychainAccountFromConnection(_conn);
+    if( !ShouldSavePassword(_conn, _password) )
+        return KeychainServices::ErasePassword(where, account);
+    return KeychainServices::SetPassword(where, account, _password);
 }
 
 bool ConfigBackedNetworkConnectionsManager::GetPassword(const Connection &_conn, std::string &_password)
@@ -460,6 +464,71 @@ ConfigBackedNetworkConnectionsManager::ConnectionForVFS(const VFSHost &_vfs) con
     return std::nullopt;
 }
 
+struct ConfigBackedNetworkConnectionsManager::PendingSFTPOpen {
+    SFTP connection;
+    std::string password;
+    std::promise<VFSHostPtr> result;
+    std::shared_future<VFSHostPtr> future = result.get_future();
+
+    ~PendingSFTPOpen()
+    {
+        volatile char *bytes = password.data();
+        for( size_t i = 0; i < password.size(); ++i )
+            bytes[i] = 0;
+    }
+};
+
+VFSHostPtr ConfigBackedNetworkConnectionsManager::CreateSFTPHost(const SFTP &_connection,
+                                                                 const std::string &_password,
+                                                                 bool _allow_password_ui)
+{
+    return std::make_shared<vfs::SFTPHost>(
+        core::SFTPHostOptionsForConnection(_connection, _password, _allow_password_ui));
+}
+
+VFSHostPtr ConfigBackedNetworkConnectionsManager::OpenSFTP(const SFTP &_connection,
+                                                           const std::string &_password,
+                                                           bool _allow_password_ui)
+{
+    // Restored tabs can open the same saved connection at once. Share the in-progress host creation
+    // for matching settings and credentials. A main-thread caller must never wait for an SSH prompt.
+    if( !_allow_password_ui || dispatch_is_main_queue() || UsesBuiltinSSH(_connection) )
+        return CreateSFTPHost(_connection, _password, _allow_password_ui);
+
+    std::shared_future<VFSHostPtr> existing;
+    std::shared_ptr<PendingSFTPOpen> pending;
+    {
+        const auto lock = std::lock_guard{m_PendingSFTPOpensLock};
+        const auto it = std::ranges::find_if(m_PendingSFTPOpens, [&](const auto &_open) {
+            return _open->connection == _connection && _open->password == _password;
+        });
+        if( it != m_PendingSFTPOpens.end() ) {
+            existing = (*it)->future;
+        }
+        else {
+            pending = std::make_shared<PendingSFTPOpen>();
+            pending->connection = _connection;
+            pending->password = _password;
+            m_PendingSFTPOpens.push_back(pending);
+        }
+    }
+    if( existing.valid() )
+        return existing.get();
+
+    const auto remove = at_scope_end([&] {
+        const auto lock = std::lock_guard{m_PendingSFTPOpensLock};
+        std::erase(m_PendingSFTPOpens, pending);
+    });
+    try {
+        auto host = CreateSFTPHost(_connection, _password, _allow_password_ui);
+        pending->result.set_value(host);
+        return host;
+    } catch( ... ) {
+        pending->result.set_exception(std::current_exception());
+        throw;
+    }
+}
+
 VFSHostPtr ConfigBackedNetworkConnectionsManager::SpawnHostFromConnection(const Connection &_connection,
                                                                           bool _allow_password_ui)
 {
@@ -475,7 +544,7 @@ VFSHostPtr ConfigBackedNetworkConnectionsManager::SpawnHostFromConnection(const 
     if( auto ftp = _connection.Cast<FTP>() )
         host = std::make_shared<vfs::FTPHost>(ftp->host, ftp->user, passwd, ftp->path, ftp->port, ftp->active);
     else if( auto sftp = _connection.Cast<SFTP>() )
-        host = std::make_shared<vfs::SFTPHost>(core::SFTPHostOptionsForConnection(*sftp, passwd, _allow_password_ui));
+        host = OpenSFTP(*sftp, passwd, _allow_password_ui);
     else if( auto w = _connection.Cast<WebDAV>() )
         host = std::make_shared<vfs::WebDAVHost>(w->host, w->user, passwd, w->path, w->https, w->port);
 

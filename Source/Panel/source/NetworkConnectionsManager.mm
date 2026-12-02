@@ -149,6 +149,22 @@ bool NetworkConnectionsManager::ShouldSavePassword(const Connection &_conn, cons
     return !_password.empty() || NeedsPasswordBeforeConnecting(_conn);
 }
 
+bool NetworkConnectionsManager::ShouldUpdateEditedPassword(const Connection &_previous,
+                                                           const std::string &_previous_password,
+                                                           const Connection &_edited,
+                                                           const std::string &_edited_password)
+{
+    if( !ShouldSavePassword(_edited, _edited_password) ) {
+        // Clearing an OpenSSH password only affects the same Keychain target. Another target may
+        // already have credentials of its own.
+        const auto previous = _previous.Cast<SFTP>();
+        const auto edited = _edited.Cast<SFTP>();
+        return !_previous_password.empty() && previous && edited && previous->host == edited->host &&
+               previous->user == edited->user;
+    }
+    return _edited_password != _previous_password || _edited != _previous;
+}
+
 bool NetworkConnectionsManager::SFTP::operator==(const SFTP &_rhs) const noexcept
 {
     return BaseConnection::operator==(_rhs) && user == _rhs.user && host == _rhs.host && keypath == _rhs.keypath &&

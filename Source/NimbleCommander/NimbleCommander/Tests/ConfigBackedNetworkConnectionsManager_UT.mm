@@ -5,6 +5,7 @@
 #include <Config/RapidJSON.h>
 #include <NimbleCommander/Core/ConfigBackedNetworkConnectionsManager.h>
 #include <Utility/NativeFSManager.h>
+#include <future>
 
 #define PREFIX "ConfigBackedNetworkConnectionsManager "
 
@@ -325,4 +326,69 @@ TEST_CASE(PREFIX "an empty password is saved only for connections that need one"
     CHECK(NetworkConnectionsManager::ShouldSavePassword(NetworkConnectionsManager::Connection{sftp}, ""));
     NetworkConnectionsManager::FTP ftp;
     CHECK(NetworkConnectionsManager::ShouldSavePassword(NetworkConnectionsManager::Connection{ftp}, ""));
+}
+
+TEST_CASE(PREFIX "editing an OpenSSH connection only clears the same Keychain target")
+{
+    NetworkConnectionsManager::SFTP sftp;
+    sftp.host = "old-host";
+    sftp.user = "user";
+    const NetworkConnectionsManager::Connection previous{sftp};
+    CHECK(NetworkConnectionsManager::ShouldUpdateEditedPassword(previous, "pw", previous, ""));
+    CHECK_FALSE(NetworkConnectionsManager::ShouldUpdateEditedPassword(previous, "", previous, ""));
+
+    sftp.title = "Renamed";
+    CHECK(NetworkConnectionsManager::ShouldUpdateEditedPassword(
+        previous, "pw", NetworkConnectionsManager::Connection{sftp}, ""));
+    sftp.host = "new-host";
+    const NetworkConnectionsManager::Connection changed_host{sftp};
+    CHECK_FALSE(NetworkConnectionsManager::ShouldUpdateEditedPassword(previous, "pw", changed_host, ""));
+    CHECK(NetworkConnectionsManager::ShouldUpdateEditedPassword(previous, "pw", changed_host, "new-pw"));
+}
+
+TEST_CASE(PREFIX "simultaneous OpenSSH restores share a single host creation")
+{
+    using namespace std::chrono_literals;
+    struct Manager final : ConfigBackedNetworkConnectionsManager {
+        using ConfigBackedNetworkConnectionsManager::ConfigBackedNetworkConnectionsManager;
+        std::promise<void> started;
+        std::promise<void> second_read;
+        std::promise<void> finish;
+        std::shared_future<void> ready = finish.get_future();
+        std::atomic_int opens{0};
+        std::atomic_int reads{0};
+
+        bool GetPassword(const Connection &, std::string &_password) override
+        {
+            _password = "test-password";
+            if( ++reads == 2 )
+                second_read.set_value();
+            return true;
+        }
+
+        VFSHostPtr CreateSFTPHost(const SFTP &, const std::string &, bool) override
+        {
+            if( ++opens == 1 )
+                started.set_value();
+            ready.wait_for(5s);
+            return std::make_shared<VFSHost>("", nullptr, "restored-sftp-test");
+        }
+    };
+
+    ConfigImpl config{g_EmptyNetworkConfigJSON, std::make_shared<NonPersistentOverwritesStorage>("")};
+    StubNativeFSManager fs_man;
+    Manager mgr{config, fs_man};
+    const auto connection = MakeSFTP("Shared", "test-alias");
+    auto first = std::async(std::launch::async, [&] { return mgr.SpawnHostFromConnection(connection); });
+    REQUIRE(mgr.started.get_future().wait_for(5s) == std::future_status::ready);
+    auto second = std::async(std::launch::async, [&] { return mgr.SpawnHostFromConnection(connection); });
+    const auto read = mgr.second_read.get_future().wait_for(5s);
+    const auto waiting = second.wait_for(100ms);
+    mgr.finish.set_value();
+    REQUIRE(read == std::future_status::ready);
+    CHECK(waiting == std::future_status::timeout);
+    CHECK(first.get() == second.get());
+    CHECK(mgr.opens == 1);
+    CHECK(mgr.SpawnHostFromConnection(connection));
+    CHECK(mgr.opens == 2); // completed opens hold no cached credentials
 }

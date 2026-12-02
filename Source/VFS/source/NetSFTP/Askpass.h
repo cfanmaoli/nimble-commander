@@ -91,7 +91,8 @@ PrepareAskpass(AskpassHandler _responder, std::string _destination, bool _intera
 //   ssh process (and for the configured user, if any), a key passphrase only to the passphrase prompt for the
 //   configured key file. One-time codes, password changes and everything else are never answered automatically.
 // - Otherwise the user is asked via the interactive handler, one question at a time. Typed passwords and
-//   passphrases are kept in memory and replayed for the same question; other answers are never remembered.
+//   passphrases for the destination are kept in memory and replayed for the same question. Hop answers and other
+//   answers are never remembered, since separate hops may print the same prompt.
 class AskpassResponder
 {
 public:
@@ -117,7 +118,6 @@ public:
     [[nodiscard]] static bool IsRememberable(const PromptClassification &_class) noexcept;
 
 private:
-    static std::string RememberedKey(const AskpassRequest &_request);
     std::optional<std::string> Remembered(const AskpassRequest &_request);
 
     Config m_Config;

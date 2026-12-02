@@ -54,6 +54,10 @@ public:
      * writing to the Keychain then.
      */
     static bool ShouldSavePassword(const Connection &_conn, const std::string &_password);
+    static bool ShouldUpdateEditedPassword(const Connection &_previous,
+                                           const std::string &_previous_password,
+                                           const Connection &_edited,
+                                           const std::string &_edited_password);
 
     [[nodiscard]] virtual std::optional<Connection> ConnectionByUUID(const nc::base::UUID &_uuid) const = 0;
     [[nodiscard]] virtual std::optional<Connection> ConnectionForVFS(const VFSHost &_vfs) const = 0;

@@ -45,7 +45,8 @@ static NSString *DisplayString(const std::string &_s)
 }
 
 // Runs the alert modally and aborts it once the question is given up. Returns NSModalResponseAbort then.
-static NSModalResponse RunModal(NSAlert *_alert, const std::shared_ptr<PromptState> &_state)
+static NSModalResponse
+RunModal(NSAlert *_alert, const std::shared_ptr<PromptState> &_state, bool _decline_shortcuts = false)
 {
     NSWindow *const window = _alert.window;
     const std::shared_ptr<PromptState> state = _state;
@@ -59,6 +60,24 @@ static NSModalResponse RunModal(NSAlert *_alert, const std::shared_ptr<PromptSta
                                                     }];
     [NSRunLoop.currentRunLoop addTimer:timer forMode:NSModalPanelRunLoopMode];
     const auto invalidate = at_scope_end([timer] { [timer invalidate]; });
+    id monitor = nil;
+    if( _decline_shortcuts )
+        monitor =
+            [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                  handler:^NSEvent *(NSEvent *_event) {
+                                                    const NSString *const key = _event.characters;
+                                                    if( NSApp.modalWindow == window &&
+                                                        ([key isEqualToString:@"\e"] || [key isEqualToString:@"\r"] ||
+                                                         [key isEqualToString:@"\003"]) ) {
+                                                        [NSApp stopModalWithCode:NSAlertSecondButtonReturn];
+                                                        return nil;
+                                                    }
+                                                    return _event;
+                                                  }];
+    const auto remove_monitor = at_scope_end([monitor] {
+        if( monitor )
+            [NSEvent removeMonitor:monitor];
+    });
     if( _state->abandoned )
         return NSModalResponseAbort;
     return [_alert runModal];
@@ -91,7 +110,7 @@ static NSString *RunPrompt(AskpassRequest::Kind _kind,
         [alert addButtonWithTitle:NSLocalizedString(@"Allow", "SFTP askpass, accept a confirmation")];
         [alert addButtonWithTitle:NSLocalizedString(@"Deny", "SFTP askpass, decline a confirmation")];
         MakeSecondButtonDefault(alert);
-        return RunModal(alert, _state) == NSAlertFirstButtonReturn ? @"" : nil;
+        return RunModal(alert, _state, true) == NSAlertFirstButtonReturn ? @"" : nil;
     }
 
     if( _category == PromptCategory::HostKey ) {
@@ -103,7 +122,7 @@ static NSString *RunPrompt(AskpassRequest::Kind _kind,
         [alert addButtonWithTitle:NSLocalizedString(@"Connect", "SFTP askpass, accept an unknown host key")];
         [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
         MakeSecondButtonDefault(alert);
-        return RunModal(alert, _state) == NSAlertFirstButtonReturn ? @"yes" : @"no";
+        return RunModal(alert, _state, true) == NSAlertFirstButtonReturn ? @"yes" : @"no";
     }
 
     if( _category == PromptCategory::YesNo ) {
@@ -114,7 +133,7 @@ static NSString *RunPrompt(AskpassRequest::Kind _kind,
         [alert addButtonWithTitle:NSLocalizedString(@"Yes", "SFTP askpass, answer yes")];
         [alert addButtonWithTitle:NSLocalizedString(@"No", "SFTP askpass, answer no")];
         MakeSecondButtonDefault(alert);
-        return RunModal(alert, _state) == NSAlertFirstButtonReturn ? @"yes" : @"no";
+        return RunModal(alert, _state, true) == NSAlertFirstButtonReturn ? @"yes" : @"no";
     }
 
     alert.messageText = [NSString

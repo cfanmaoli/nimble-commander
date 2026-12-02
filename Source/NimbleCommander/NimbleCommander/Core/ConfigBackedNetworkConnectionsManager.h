@@ -48,6 +48,10 @@ public:
     bool MountShareAsync(const Connection &_conn, const std::string &_password, MountShareCallback _callback) override;
 
 private:
+    struct PendingSFTPOpen;
+    VFSHostPtr OpenSFTP(const SFTP &_connection, const std::string &_password, bool _allow_password_ui);
+    virtual VFSHostPtr CreateSFTPHost(const SFTP &_connection, const std::string &_password, bool _allow_password_ui);
+
     void Save();
     void Load();
     void NetFSCallback(int _status, void *_requestID, CFArrayRef _mountpoints);
@@ -59,6 +63,9 @@ private:
     nc::utility::NativeFSManager &m_NativeFSManager;
     std::vector<nc::config::Token> m_ConfigObservations;
     std::atomic_bool m_IsWritingConfig{false};
+
+    std::mutex m_PendingSFTPOpensLock;
+    std::vector<std::shared_ptr<PendingSFTPOpen>> m_PendingSFTPOpens;
 
     mutable std::mutex m_PendingMountRequestsLock;
     std::vector<std::pair<void *, MountShareCallback>> m_PendingMountRequests;
