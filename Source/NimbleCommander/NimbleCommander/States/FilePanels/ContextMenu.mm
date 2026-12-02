@@ -9,6 +9,7 @@
 #include "Actions/OpenFile.h"
 #include "NCPanelOpenWithMenuDelegate.h"
 #include "PanelController.h"
+#include "PanelAux.h"
 #include <Panel/TagsStorage.h>
 #include <Panel/UI/TagsPresentation.h>
 #include <Utility/ObjCpp.h>
@@ -145,6 +146,15 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
         always_openwith.keyEquivalent = @"";
         always_openwith.keyEquivalentModifierMask = NSEventModifierFlagOption;
         [self addItem:always_openwith];
+
+        if( CanRevealInFinder(m_Items) ) {
+            NSMenuItem *const reveal = [[NSMenuItem alloc]
+                initWithTitle:NSLocalizedString(@"Reveal in Finder", "Reveal selected items in Finder")
+                       action:@selector(OnRevealInFinder:)
+                keyEquivalent:@""];
+            reveal.target = self;
+            [self addItem:reveal];
+        }
 
         [self addItem:NSMenuItem.separatorItem];
     }
@@ -330,6 +340,11 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
 - (void)OnRegularOpen:(id)sender
 {
     m_OpenFileAction->Perform(m_Panel, sender);
+}
+
+- (void)OnRevealInFinder:(id) [[maybe_unused]] _sender
+{
+    RevealInFinder(m_Items);
 }
 
 - (void)OnMoveToTrash:(id)sender

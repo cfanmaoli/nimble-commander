@@ -24,7 +24,8 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
                                      nc::utility::TemporaryFileStorage &_temp_file_storage,
                                      nc::utility::NativeFSManager &_native_fs_manager,
                                      const nc::panel::TagsStorage &_tags_storage,
-                                     const nc::utility::ActionsShortcutsManager &_shortcuts_manager)
+                                     const nc::utility::ActionsShortcutsManager &_shortcuts_manager,
+                                     nc::panel::FileOpener &_file_opener)
 {
     StateActionsMap m;
     const auto add = [&](SEL _sel, actions::StateAction *_action) { m[_sel].reset(_action); };
@@ -57,7 +58,7 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
     add(@selector(OnViewPanelsPositionFocusOverlappedTerminal:), new FocusOverlappedTerminal);
     add(@selector(onFocusLeftPanel:), new FocusLeftPanel);
     add(@selector(onFocusRightPanel:), new FocusRightPanel);
-    add(@selector(onShowCommandPalette:), new ShowCommandPalette{_shortcuts_manager});
+    add(@selector(onShowCommandPalette:), new ShowCommandPalette{_shortcuts_manager, _file_opener});
     return m;
 }
 

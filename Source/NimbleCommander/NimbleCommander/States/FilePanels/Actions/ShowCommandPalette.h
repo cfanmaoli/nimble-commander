@@ -7,6 +7,10 @@ namespace nc::utility {
 class ActionsShortcutsManager;
 }
 
+namespace nc::panel {
+class FileOpener;
+}
+
 namespace nc::panel::actions {
 
 // Shows a searchable list of the main menu commands and runs the chosen one the same way the menu would.
@@ -14,12 +18,13 @@ namespace nc::panel::actions {
 // The palette can only be opened while the state's window is key and has no sheet attached, otherwise the commands
 // would be validated against another window or could act on this one behind a sheet.
 struct ShowCommandPalette final : StateAction {
-    explicit ShowCommandPalette(const nc::utility::ActionsShortcutsManager &_shortcuts_manager);
+    ShowCommandPalette(const nc::utility::ActionsShortcutsManager &_shortcuts_manager, FileOpener &_file_opener);
     [[nodiscard]] bool Predicate(MainWindowFilePanelState *_target) const override;
     void Perform(MainWindowFilePanelState *_target, id _sender) const override;
 
 private:
     const nc::utility::ActionsShortcutsManager &m_ShortcutsManager;
+    FileOpener &m_FileOpener;
 };
 
 } // namespace nc::panel::actions

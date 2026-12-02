@@ -8,55 +8,16 @@
 #include <VFS/VFS.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
-#include <CUI/CommandPopover.h>
+#include "../StateActionsDispatcher.h"
 #include <algorithm>
-#include <functional>
 #include <set>
-#include <tuple>
 
-// A single application candidate shown in the app picker.
-struct NCAppPickerEntry {
-    NSString *path;
-    NSString *name;
-};
+namespace nc::panel::actions {
 
 static NSString *const g_AppPickerRecentAppsKey = @"FilePanelsOpenWithAppPickerRecentApplications";
 static constexpr size_t g_AppPickerMaxRecentApps = 9;
-static constexpr size_t g_AppPickerMaxSearchResults = 15;
-static const auto g_AppPickerIconSize = NSMakeSize(16, 16);
-
-// Returns a rank of how well the name matches the query, smaller is better, nullopt if it doesn't match at all:
-// 0 - the name starts with the query, i.e. "subl" -> "Sublime Text";
-// 1 - some word of the name starts with the query, i.e. "text" -> "Sublime Text";
-// 2 - initials of the words start with the query, i.e. "st" -> "Sublime Text";
-// 3 - the name contains the query somewhere.
-static std::optional<int> RankAppNameMatch(NSString *_name, NSString *_query)
-{
-    const auto opts = NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch;
-    if( [_name rangeOfString:_query options:opts | NSAnchoredSearch].location != NSNotFound )
-        return 0;
-
-    NSCharacterSet *const separators = [NSCharacterSet characterSetWithCharactersInString:@" -_."];
-    NSMutableString *const initials = [NSMutableString string];
-    bool word_prefix = false;
-    for( NSString *word in [_name componentsSeparatedByCharactersInSet:separators] ) {
-        if( word.length == 0 )
-            continue;
-        [initials appendString:[word substringToIndex:1]];
-        if( [word rangeOfString:_query options:opts | NSAnchoredSearch].location != NSNotFound )
-            word_prefix = true;
-    }
-    if( word_prefix )
-        return 1;
-    if( [initials rangeOfString:_query options:opts | NSAnchoredSearch].location != NSNotFound )
-        return 2;
-    if( [_name rangeOfString:_query options:opts].location != NSNotFound )
-        return 3;
-    return std::nullopt;
-}
-
 // Recently picked applications, most recent first. Non-existing ones are skipped.
-static NSArray<NSString *> *LoadRecentApps()
+NSArray<NSString *> *RecentOpenWithApplications()
 {
     NSArray *const stored = [NSUserDefaults.standardUserDefaults arrayForKey:g_AppPickerRecentAppsKey];
     NSMutableArray<NSString *> *const recent = [NSMutableArray array];
@@ -68,125 +29,13 @@ static NSArray<NSString *> *LoadRecentApps()
 
 static void StoreRecentApp(NSString *_app_path)
 {
-    NSMutableArray<NSString *> *const recent = [LoadRecentApps() mutableCopy];
+    NSMutableArray<NSString *> *const recent = [RecentOpenWithApplications() mutableCopy];
     [recent removeObject:_app_path];
     [recent insertObject:_app_path atIndex:0];
     while( recent.count > g_AppPickerMaxRecentApps )
         [recent removeLastObject];
     [NSUserDefaults.standardUserDefaults setObject:recent forKey:g_AppPickerRecentAppsKey];
 }
-
-// Feeds the command popover: shows the recently used applications initially and searches through all the installed
-// applications as the user types.
-@interface NCAppPickerMediator : NSObject <NCCommandPopoverDelegate>
-- (instancetype)initWithApplications:(std::vector<NCAppPickerEntry>)_apps
-                              onPick:(std::function<void(const std::string &_app_path)>)_on_pick;
-- (NCCommandPopover *)makePopover;
-@end
-
-// Keeps the popover and its mediator alive while it's shown - popover items reference their target weakly.
-static NCCommandPopover *g_AppPickerPopover = nil;
-static NCAppPickerMediator *g_AppPickerMediator = nil;
-
-@implementation NCAppPickerMediator {
-    std::vector<NCAppPickerEntry> m_Apps;
-    NSArray<NSString *> *m_Recent;
-    std::function<void(const std::string &_app_path)> m_OnPick;
-}
-
-- (instancetype)initWithApplications:(std::vector<NCAppPickerEntry>)_apps
-                              onPick:(std::function<void(const std::string &_app_path)>)_on_pick
-{
-    self = [super init];
-    if( self ) {
-        m_Apps = std::move(_apps);
-        m_Recent = LoadRecentApps();
-        m_OnPick = std::move(_on_pick);
-    }
-    return self;
-}
-
-- (NCCommandPopoverItem *)itemForAppAtPath:(NSString *)_path withName:(NSString *)_name
-{
-    NCCommandPopoverItem *const item = [[NCCommandPopoverItem alloc] init];
-    item.title = _name;
-    item.toolTip = _path;
-    NSImage *const icon = [[NSWorkspace.sharedWorkspace iconForFile:_path] copy];
-    icon.size = g_AppPickerIconSize;
-    item.image = icon;
-    item.representedObject = _path;
-    item.target = self;
-    item.action = @selector(callout:);
-    return item;
-}
-
-- (NCCommandPopover *)makePopover
-{
-    NCCommandPopover *const popover =
-        [[NCCommandPopover alloc] initWithTitle:NSLocalizedString(@"Open With", "Title of the app picker popover")];
-    popover.delegate = self;
-    popover.minimumTitleWidth = 240.;
-    if( m_Recent.count != 0 ) {
-        [popover addItem:[NCCommandPopoverItem
-                             sectionHeaderWithTitle:NSLocalizedString(@"Recently Used",
-                                                                      "Recently used apps in the app picker")]];
-        for( NSString *path in m_Recent )
-            [popover addItem:[self itemForAppAtPath:path
-                                           withName:[NSFileManager.defaultManager displayNameAtPath:path]]];
-    }
-    else {
-        [popover addItem:[NCCommandPopoverItem
-                             sectionHeaderWithTitle:NSLocalizedString(@"Type to search for an application",
-                                                                      "Hint in the app picker without recent apps")]];
-    }
-    return popover;
-}
-
-- (NSArray<NCCommandPopoverItem *> *)commandPopover:(NCCommandPopover *) [[maybe_unused]] _popover
-                               itemsForSearchString:(NSString *)_search
-{
-    NSString *const query = [_search stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-    if( query.length == 0 )
-        return @[];
-
-    // rank, not recent, index - recently used apps go first among equally good matches
-    std::vector<std::tuple<int, bool, size_t>> ranked;
-    for( size_t i = 0; i < m_Apps.size(); ++i )
-        if( auto rank = RankAppNameMatch(m_Apps[i].name, query) )
-            ranked.emplace_back(*rank, ![m_Recent containsObject:m_Apps[i].path], i);
-    std::ranges::sort(ranked);
-
-    NSMutableArray<NCCommandPopoverItem *> *const items = [NSMutableArray array];
-    for( size_t i = 0; i < std::min(ranked.size(), g_AppPickerMaxSearchResults); ++i ) {
-        const auto &app = m_Apps[std::get<2>(ranked[i])];
-        [items addObject:[self itemForAppAtPath:app.path withName:app.name]];
-    }
-    return items;
-}
-
-- (void)callout:(id)_sender
-{
-    if( auto item = nc::objc_cast<NCCommandPopoverItem>(_sender) )
-        if( NSString *const path = nc::objc_cast<NSString>(item.representedObject) ) {
-            StoreRecentApp(path);
-            if( m_OnPick )
-                m_OnPick(path.fileSystemRepresentation);
-        }
-}
-
-- (void)commandPopoverDidClose:(NCCommandPopover *) [[maybe_unused]] _popover
-{
-    g_AppPickerPopover.delegate = nil;
-    // Release asynchronously - the action of the clicked item is sent right after the popover is closed.
-    dispatch_async(dispatch_get_main_queue(), ^{
-      g_AppPickerPopover = nil;
-      g_AppPickerMediator = nil;
-    });
-}
-
-@end
-
-namespace nc::panel::actions {
 
 static void PerformOpeningFilesWithDefaultHandler(const std::vector<VFSListingItem> &_items,
                                                   PanelController *_target,
@@ -314,7 +163,7 @@ static void PerformOpeningFilesWithDefaultHandler(const std::vector<VFSListingIt
 
 // Gathers .app bundles from the standard application folders, also looking one level deep into plain subfolders
 // like "/Applications/Utilities". The result is sorted by display name.
-static std::vector<NCAppPickerEntry> GatherInstalledApplications()
+std::vector<OpenWithApplication> GatherOpenWithApplications()
 {
     NSFileManager *const fm = NSFileManager.defaultManager;
     std::vector<NSURL *> roots;
@@ -322,7 +171,7 @@ static std::vector<NCAppPickerEntry> GatherInstalledApplications()
         roots.emplace_back(url);
     roots.emplace_back([NSURL fileURLWithPath:@"/System/Library/CoreServices/Applications" isDirectory:true]);
 
-    std::vector<NCAppPickerEntry> apps;
+    std::vector<OpenWithApplication> apps;
     std::set<std::string> seen;
     const auto add_app = [&](NSURL *_url) {
         NSString *const path = _url.URLByResolvingSymlinksInPath.path;
@@ -359,8 +208,24 @@ static std::vector<NCAppPickerEntry> GatherInstalledApplications()
     return apps;
 }
 
-OpenFilesWithAppPicker::OpenFilesWithAppPicker(FileOpener &_file_opener) : m_FileOpener(_file_opener)
+bool CanOpenWithApplication(std::span<const VFSListingItem> _items)
 {
+    return !_items.empty() &&
+           std::ranges::all_of(_items, [&](const auto &_item) { return _item.Host() == _items.front().Host(); });
+}
+
+void OpenItemsWithApplication(const std::vector<VFSListingItem> &_items,
+                              PanelController *_panel,
+                              FileOpener &_file_opener,
+                              NSString *_application_path)
+{
+    const char *const path = _application_path.fileSystemRepresentation;
+    if( !path || !CanOpenWithApplication(_items) ) {
+        NSBeep();
+        return;
+    }
+    StoreRecentApp(_application_path);
+    PerformOpeningFilesWithDefaultHandler(_items, _panel, _file_opener, path);
 }
 
 bool OpenFilesWithAppPicker::Predicate(PanelController *_target) const
@@ -370,34 +235,10 @@ bool OpenFilesWithAppPicker::Predicate(PanelController *_target) const
 
 void OpenFilesWithAppPicker::Perform(PanelController *_target, id /*_sender*/) const
 {
-    if( !Predicate(_target) || !_target.view ) {
+    if( !Predicate(_target) || ![NSApp sendAction:@selector(onShowCommandPalette:) to:nil from:_target] )
         NSBeep();
-        return;
-    }
-
-    // Capture the items now - the panel's cursor could move while the popover is shown.
-    auto items = _target.selectedEntriesOrFocusedEntry;
-    if( items.empty() ) {
-        NSBeep();
-        return;
-    }
-
-    if( g_AppPickerPopover )
-        [g_AppPickerPopover close];
-
-    FileOpener *const file_opener = &m_FileOpener;
-    g_AppPickerMediator = [[NCAppPickerMediator alloc]
-        initWithApplications:GatherInstalledApplications()
-                      onPick:[items = std::move(items), _target, file_opener](const std::string &_app_path) {
-                          PerformOpeningFilesWithDefaultHandler(items, _target, *file_opener, _app_path);
-                      }];
-    g_AppPickerPopover = [g_AppPickerMediator makePopover];
-
-    PanelView *const view = _target.view;
-    [g_AppPickerPopover showRelativeToRect:NSMakeRect(4, view.bounds.size.height - 8, view.bounds.size.width - 8, 0)
-                                    ofView:view
-                                 alignment:NCCommandPopoverAlignment::Center];
 }
+
 context::OpenFileWithDefaultHandler::OpenFileWithDefaultHandler(const std::vector<VFSListingItem> &_items,
                                                                 FileOpener &_file_opener)
     : m_Items(_items), m_FileOpener(_file_opener)

@@ -1,6 +1,7 @@
 // Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <VFS/VFS.h>
 #include <Operations/CopyingOptions.h>
+#include <span>
 #include <string_view>
 
 @class PanelController;
@@ -68,6 +69,8 @@ private:
 };
 
 bool IsEligbleToTryToExecuteInConsole(const VFSListingItem &_item);
+bool CanRevealInFinder(std::span<const VFSListingItem> _items);
+void RevealInFinder(std::span<const VFSListingItem> _items);
 nc::ops::CopyingOptions MakeDefaultFileCopyOptions();
 nc::ops::CopyingOptions MakeDefaultFileMoveOptions();
 bool IsExtensionInArchivesWhitelist(std::string_view _ext) noexcept;

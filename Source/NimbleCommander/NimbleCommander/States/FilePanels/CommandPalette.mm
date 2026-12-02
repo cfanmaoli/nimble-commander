@@ -93,7 +93,7 @@ void Collect(NSMenu *_menu, NSString *_path, const CollectOptions &_options, std
             continue;
         }
 
-        if( item.action == nil || IsDynamicListItem(item) )
+        if( item.action == nil || (IsDynamicListItem(item) && item.action != _options.location_action) )
             continue;
 
         _commands.push_back(MenuCommand{.item = item, .path = path, .enabled = static_cast<bool>(item.enabled)});

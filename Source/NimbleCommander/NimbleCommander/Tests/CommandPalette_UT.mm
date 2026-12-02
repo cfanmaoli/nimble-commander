@@ -1,10 +1,13 @@
 // Copyright (C) 2026 The Das Commander contributors. Subject to GNU General Public License version 3.
 #include "Tests.h"
 #include <NimbleCommander/States/FilePanels/CommandPalette.h>
+#include <NimbleCommander/States/FilePanels/PanelAux.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
+#include <VFS/VFSListingInput.h>
 
+#include <dirent.h>
 #include <ranges>
 
 using namespace nc::panel::command_palette;
@@ -15,11 +18,15 @@ using namespace nc::panel::command_palette;
 @interface NCCommandPaletteUTTarget : NSObject <NSMenuItemValidation>
 @property(nonatomic) bool enable;
 - (void)run:(id)_sender;
+- (void)goToLocation:(id)_sender;
 @end
 
 @implementation NCCommandPaletteUTTarget
 @synthesize enable;
 - (void)run:(id) [[maybe_unused]] _sender
+{
+}
+- (void)goToLocation:(id) [[maybe_unused]] _sender
 {
 }
 - (BOOL)validateMenuItem:(NSMenuItem *) [[maybe_unused]] _item
@@ -65,6 +72,52 @@ TEST_CASE(PREFIX "FuzzyScore matches subsequences only")
     CHECK_FALSE(FuzzyScore(u"copyy", u"copy").has_value());
     CHECK_FALSE(FuzzyScore(u"x", u"copy").has_value());
     CHECK_FALSE(FuzzyScore(u"a", u"").has_value());
+}
+
+TEST_CASE(PREFIX "The palette includes opted-in locations without including other menu payloads")
+{
+    [NSApplication sharedApplication];
+    NCCommandPaletteUTTarget *const target = [[NCCommandPaletteUTTarget alloc] init];
+    target.enable = true;
+    NSMenu *const root = [[NSMenu alloc] initWithTitle:@"Menu Bar"];
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@"Go"];
+    [root addItemWithTitle:@"Go" action:nil keyEquivalent:@""].submenu = menu;
+    NSMenuItem *const location = [menu addItemWithTitle:@"Project" action:@selector(goToLocation:) keyEquivalent:@""];
+    location.target = target;
+    location.representedObject = @"/tmp/projects";
+    NSMenuItem *const tool = [menu addItemWithTitle:@"External Tool" action:@selector(run:) keyEquivalent:@""];
+    tool.target = target;
+    tool.representedObject = @"tool";
+    CHECK(CollectMenuCommands(root, {}).empty());
+    const auto commands = CollectMenuCommands(root, { .location_action = @selector(goToLocation:) });
+    REQUIRE(commands.size() == 1);
+    CHECK(commands.front().item == location);
+    CHECK(commands.front().enabled);
+}
+
+TEST_CASE(PREFIX "Reveal in Finder applies to real items in native listings")
+{
+    struct LocalHost : VFSHost {
+        LocalHost() : VFSHost("", nullptr, "Finder eligibility test") {}
+        bool IsNativeFS() const noexcept override { return true; }
+    };
+    const auto item = [](const VFSHostPtr &_host, std::string _name) {
+        nc::vfs::ListingInput input;
+        input.hosts[0] = _host;
+        input.directories[0] = "/";
+        input.filenames.emplace_back(std::move(_name));
+        input.unix_modes.emplace_back(S_IFDIR | 0755);
+        input.unix_types.emplace_back(DT_DIR);
+        return VFSListingItem{VFSListing::Build(std::move(input)), 0};
+    };
+    const auto local = std::make_shared<LocalHost>();
+    const auto folder = item(local, "project");
+    const auto dotdot = item(local, "..");
+    const auto remote = item(VFSHost::DummyHost(), "remote");
+    CHECK(nc::panel::CanRevealInFinder(std::array{folder}));
+    CHECK_FALSE(nc::panel::CanRevealInFinder(std::array{dotdot}));
+    CHECK_FALSE(nc::panel::CanRevealInFinder(std::array{folder, remote}));
+    CHECK_FALSE(nc::panel::CanRevealInFinder({}));
 }
 
 TEST_CASE(PREFIX "FuzzyScore prefers prefixes, word starts and consecutive characters")

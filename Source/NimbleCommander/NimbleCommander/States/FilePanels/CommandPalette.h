@@ -44,12 +44,15 @@ struct CollectOptions {
     // Whether to call -[NSMenu update] on every visited menu before reading the enabled state of its items.
     // The validation goes through the responder chain of the current key window.
     bool validate = true;
+
+    // Payload-bearing menu items are normally excluded. This action can supply location snapshots.
+    SEL location_action = nullptr;
 };
 
 // Walks the menu recursively and returns the items that can be run, in menu order.
 // Skipped are: separators, hidden items, items with a custom view, items without an action or a title, submenu
 // holders (their items are visited instead), the window list (items targeting an NSWindow) and items generated on the
-// fly by menu delegates, which carry their payload in .representedObject (favorites, recently closed tabs, tools etc).
+// fly by menu delegates, which carry their payload in .representedObject (except the configured location action).
 // The items of a submenu are only visited if its holder item is not hidden.
 std::vector<MenuCommand> CollectMenuCommands(NSMenu *_menu, const CollectOptions &_options);
 

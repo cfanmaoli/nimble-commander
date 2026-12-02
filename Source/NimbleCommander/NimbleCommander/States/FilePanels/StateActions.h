@@ -18,6 +18,7 @@ class ActionsShortcutsManager;
 namespace nc::panel {
 class TagsStorage;
 class NetworkConnectionsManager;
+class FileOpener;
 
 using StateActionsMap = ankerl::unordered_dense::map<SEL, std::unique_ptr<const actions::StateAction>>;
 
@@ -26,6 +27,7 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
                                      nc::utility::TemporaryFileStorage &_temp_file_storage,
                                      nc::utility::NativeFSManager &_native_fs_manager,
                                      const nc::panel::TagsStorage &_tags_storage,
-                                     const nc::utility::ActionsShortcutsManager &_shortcuts_manager);
+                                     const nc::utility::ActionsShortcutsManager &_shortcuts_manager,
+                                     nc::panel::FileOpener &_file_opener);
 
 } // namespace nc::panel

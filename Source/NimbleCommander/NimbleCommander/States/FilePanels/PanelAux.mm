@@ -18,6 +18,7 @@
 #include <Operations/Copying.h>
 #include <Base/dispatch_cpp.h>
 #include <Utility/StringExtras.h>
+#include <algorithm>
 #include <ranges>
 
 // TODO: remove this, DI stuff instead
@@ -469,6 +470,27 @@ bool FileOpener::AskUserForPermissionToOpen(NSString *_message_str, NSString *_i
     });
     allow.wait(std::nullopt);
     return allow.load().value();
+}
+
+bool CanRevealInFinder(std::span<const VFSListingItem> _items)
+{
+    return !_items.empty() && std::ranges::all_of(_items, [](const auto &_item) {
+        return !_item.IsDotDot() && _item.Host()->IsNativeFS();
+    });
+}
+
+void RevealInFinder(std::span<const VFSListingItem> _items)
+{
+    if( !CanRevealInFinder(_items) )
+        return;
+    NSMutableArray<NSURL *> *const urls = [NSMutableArray arrayWithCapacity:_items.size()];
+    for( const auto &item : _items ) {
+        const auto path = item.Path();
+        [urls addObject:[NSURL fileURLWithFileSystemRepresentation:path.c_str()
+                                                       isDirectory:item.IsDir()
+                                                     relativeToURL:nil]];
+    }
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:urls];
 }
 
 bool IsEligbleToTryToExecuteInConsole(const VFSListingItem &_item)
