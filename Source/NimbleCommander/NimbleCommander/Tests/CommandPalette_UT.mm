@@ -1,7 +1,10 @@
 // Copyright (C) 2026 The Das Commander contributors. Subject to GNU General Public License version 3.
 #include "Tests.h"
+#include <NimbleCommander/Bootstrap/Actions.h>
+#include <NimbleCommander/States/FilePanels/Actions/DefaultAction.h>
 #include <NimbleCommander/States/FilePanels/CommandPalette.h>
 #include <NimbleCommander/States/FilePanels/PanelAux.h>
+#include <NimbleCommander/States/FilePanels/PanelControllerActionsDispatcher.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
@@ -13,6 +16,46 @@
 using namespace nc::panel::command_palette;
 
 #define PREFIX "nc::panel::command_palette "
+
+TEST_CASE(PREFIX "The palette defaults to Cmd+P and Open With can be reassigned from Escape")
+{
+    [NSApplication sharedApplication];
+    using nc::utility::ActionShortcut;
+    namespace priority = nc::panel::view::BiddingPriority;
+    nc::config::ConfigImpl config{"{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
+    nc::core::ActionsShortcutsManager manager{
+        nc::bootstrap::g_ActionsTags, nc::bootstrap::g_DefaultActionShortcuts, config};
+    const auto commands = manager.ActionTagsFromShortcut(ActionShortcut{"⌘p"});
+    REQUIRE(commands);
+    REQUIRE(commands->size() == 1);
+    CHECK(manager.ActionFromTag(commands->front()) == "menu.command.command_palette");
+
+    nc::panel::PanelActionsMap actions;
+    actions[@selector(onOpenFileWithAppPicker:)] = std::make_unique<nc::panel::actions::PanelAction>();
+    NCPanelControllerActionsDispatcher *const dispatcher =
+        [[NCPanelControllerActionsDispatcher alloc] initWithController:nil
+                                                            actionsMap:actions
+                                               actionsShortcutsManager:manager];
+    const auto event = [](NSString *_key, unsigned short _key_code, NSEventModifierFlags _modifiers) {
+        return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                location:NSZeroPoint
+                           modifierFlags:_modifiers
+                               timestamp:0
+                            windowNumber:0
+                                 context:nil
+                              characters:_key
+             charactersIgnoringModifiers:_key
+                               isARepeat:NO
+                                 keyCode:_key_code];
+    };
+    NSEvent *const escape = event(@"\x1b", 53, 0);
+    NSEvent *const custom = event(@"o", 31, NSEventModifierFlagControl | NSEventModifierFlagOption);
+    CHECK([dispatcher bidForHandlingKeyDown:escape forPanelView:nil] == priority::Low);
+    CHECK([dispatcher bidForHandlingKeyDown:custom forPanelView:nil] == priority::Skip);
+    REQUIRE(manager.SetShortcutOverride("panel.open_with_palette", ActionShortcut{"^⌥o"}));
+    CHECK([dispatcher bidForHandlingKeyDown:escape forPanelView:nil] == priority::Skip);
+    CHECK([dispatcher bidForHandlingKeyDown:custom forPanelView:nil] == priority::High);
+}
 
 // A target which reports its menu items as enabled or disabled
 @interface NCCommandPaletteUTTarget : NSObject <NSMenuItemValidation>

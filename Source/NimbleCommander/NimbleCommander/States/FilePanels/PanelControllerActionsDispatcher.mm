@@ -68,6 +68,7 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
         int go_into_folder = -1;
         int go_into_enclosing_folder = -1;
         int show_context_menu = -1;
+        int open_with_palette = -1;
     };
     static const Tags tags = [&] {
         Tags t;
@@ -79,23 +80,22 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
         t.go_into_folder = m_ActionsShortcutsManager->TagFromAction("panel.go_into_folder").value();
         t.go_into_enclosing_folder = m_ActionsShortcutsManager->TagFromAction("panel.go_into_enclosing_folder").value();
         t.show_context_menu = m_ActionsShortcutsManager->TagFromAction("panel.show_context_menu").value();
+        t.open_with_palette = m_ActionsShortcutsManager->TagFromAction("panel.open_with_palette").value();
         return t;
     }();
 
+    const nc::utility::ActionShortcut shortcut{nc::utility::ActionShortcut::EventData(_event)};
     const std::optional<int> event_action_tag = m_ActionsShortcutsManager->FirstOfActionTagsFromShortcut(
-        {reinterpret_cast<const int *>(&tags), sizeof(tags) / sizeof(int)},
-        nc::utility::ActionShortcut::EventData(_event));
+        {reinterpret_cast<const int *>(&tags), sizeof(tags) / sizeof(int)}, shortcut);
 
-    // A plain Esc shows the "open with application" picker. The bid is low so that other handlers which
-    // use Esc (quick search, cancelling background operations, closing QuickLook, etc.) take precedence.
-    const auto modifiers = _event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask &
-                           ~(NSEventModifierFlagFunction | NSEventModifierFlagNumericPad);
-    if( _event.keyCode == 53 && modifiers == 0 ) { // Esc button
+    if( event_action_tag == tags.open_with_palette ) {
         if( ![self validateActionBySelector:@selector(onOpenFileWithAppPicker:)] )
             return view::BiddingPriority::Skip;
         if( _handle )
             [self onOpenFileWithAppPicker:self];
-        return view::BiddingPriority::Low;
+        // Let quick search, Quick Look and loading cancellation handle plain Escape first.
+        return shortcut == nc::utility::ActionShortcut{"\x1b"} ? view::BiddingPriority::Low
+                                                               : view::BiddingPriority::High;
     }
 
     if( event_action_tag == tags.show_preview ) {
