@@ -1,6 +1,7 @@
 // Copyright (C) 2017-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "OpenWithPicker.h"
 #include "OpenFile.h"
+#include "../FinderReveal.h"
 #include "../PanelController.h"
 #include "../StateActionsDispatcher.h"
 #include <algorithm>
@@ -71,6 +72,8 @@ std::vector<OpenWithApplication> GatherOpenWithApplications()
 
     for( NSURL *root : roots )
         scan(root, 1, scan);
+    if( NSURL *const finder = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.finder"] )
+        add_app(finder);
 
     std::ranges::sort(apps, [](const auto &_lhs, const auto &_rhs) {
         return [_lhs.name localizedStandardCompare:_rhs.name] == NSOrderedAscending;
@@ -80,11 +83,13 @@ std::vector<OpenWithApplication> GatherOpenWithApplications()
 
 bool CanOpenWithApplication(std::span<const VFSListingItem> _items)
 {
-    return !_items.empty() &&
-           std::ranges::all_of(_items, [&](const auto &_item) { return _item.Host() == _items.front().Host(); });
+    return !_items.empty() && std::ranges::all_of(_items, [&](const auto &_item) {
+        return _item && _item.Host() == _items.front().Host() &&
+               (!_item.IsDotDot() || (_items.size() == 1 && !LocalParentForDotDot(_item).empty()));
+    });
 }
 
-void OpenItemsWithApplication(const std::vector<VFSListingItem> &_items,
+bool OpenItemsWithApplication(const std::vector<VFSListingItem> &_items,
                               PanelController *_panel,
                               FileOpener &_file_opener,
                               NSString *_application_path)
@@ -92,15 +97,16 @@ void OpenItemsWithApplication(const std::vector<VFSListingItem> &_items,
     const char *const path = _application_path.fileSystemRepresentation;
     if( !path || !CanOpenWithApplication(_items) ) {
         NSBeep();
-        return;
+        return false;
     }
     StoreRecentApp(_application_path);
     OpenPanelItems(_items, _panel, _file_opener, path);
+    return true;
 }
 
 bool OpenFilesWithAppPicker::Predicate(PanelController *_target) const
 {
-    return HasOpenablePanelItem(_target);
+    return _target != nil;
 }
 
 void OpenFilesWithAppPicker::Perform(PanelController *_target, id /*_sender*/) const

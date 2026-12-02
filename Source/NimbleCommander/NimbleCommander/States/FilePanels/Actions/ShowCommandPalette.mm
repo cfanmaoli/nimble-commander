@@ -39,6 +39,26 @@ static NCCommandPaletteController *g_CurrentPalette = nil;
 
 // The commands run from the palette during this session, the most recent first.
 [[clang::no_destroy]] static RecentCommands g_RecentCommands;
+static NSString *const g_PaletteUsageDefaultsKey = @"FilePanelsCommandPaletteUsage";
+
+static SearchHistory &UsageHistory()
+{
+    [[clang::no_destroy]] static SearchHistory history{
+        [NSUserDefaults.standardUserDefaults arrayForKey:g_PaletteUsageDefaultsKey]};
+    return history;
+}
+
+static void RecordChoice(std::string_view _key, std::u16string_view _query)
+{
+    auto &history = UsageHistory();
+    history.Record(_key, _query, NSDate.date.timeIntervalSince1970);
+    [NSUserDefaults.standardUserDefaults setObject:history.StoredVisits() forKey:g_PaletteUsageDefaultsKey];
+}
+
+static std::string ApplicationKey(NSString *_path)
+{
+    return std::string("app:") + _path.fileSystemRepresentation;
+}
 
 // The tag of the Help > Debug submenu, which is hidden unless Option is held (see NCHelpMenuDelegate).
 static constexpr NSInteger g_DebugSubmenuTag = 17'020;
@@ -100,9 +120,9 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     bool m_ApplicationsLoaded;
     bool m_CanOpenWithApplication;
     std::vector<actions::OpenWithApplication> m_Applications;
-    std::vector<Candidate> m_ApplicationCandidates;
     std::vector<MenuCommand> m_Commands;
     std::vector<Candidate> m_Candidates;
+    std::u16string m_Query;
     NSArray<NCCommandPopoverItem *> *m_Items;        // one per command, same indices
     NSArray<NCCommandPopoverItem *> *m_InitialItems; // the list shown for an empty query, with section headers
     NCCommandPopover *m_Popover;
@@ -118,7 +138,8 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     if( self ) {
         m_Window = _panel.view.window;
         m_Panel = _panel;
-        m_Selection = std::make_shared<const std::vector<VFSListingItem>>(_panel.selectedEntriesOrFocusedEntry);
+        m_Selection =
+            std::make_shared<const std::vector<VFSListingItem>>(_panel.selectedEntriesOrFocusedEntryWithDotDot);
         m_FileOpener = &_file_opener;
         m_AppsFirst = _apps_first;
         m_CanOpenWithApplication = actions::CanOpenWithApplication(*m_Selection);
@@ -130,6 +151,8 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
         for( size_t idx = 0; idx < m_Commands.size(); ++idx ) {
             const MenuCommand &command = m_Commands[idx];
             NSString *const path = IsLocation(command.item) ? command.item.toolTip ?: command.path : command.path;
+            if( IsLocation(command.item) )
+                keys[idx] = std::string("location:") + (command.item.toolTip ?: command.item.title).UTF8String;
             m_Candidates.emplace_back(command.item.title, path, command.enabled, std::move(keys[idx]));
 
             NCCommandPopoverItem *const item = [[NCCommandPopoverItem alloc] init];
@@ -214,7 +237,7 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
         [NSMutableOrderedSet orderedSetWithArray:actions::RecentOpenWithApplications()];
     const auto &first = m_Selection->front();
     if( first.Host()->IsNativeFS() ) {
-        const auto path = first.Path();
+        const auto path = first.IsDotDot() ? std::string{LocalParentForDotDot(first)} : first.Path();
         NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:path.c_str()
                                                           isDirectory:first.IsDir()
                                                         relativeToURL:nil];
@@ -229,24 +252,14 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     return items;
 }
 
-- (NSArray<NCCommandPopoverItem *> *)applicationItemsMatching:(NSString *)_query
+- (void)loadApplications
 {
-    if( !m_CanOpenWithApplication )
-        return @[];
-    if( !m_ApplicationsLoaded ) {
-        m_Applications = actions::GatherOpenWithApplications();
-        for( const auto &app : m_Applications )
-            m_ApplicationCandidates.emplace_back(app.name, app.name);
-        m_ApplicationsLoaded = true;
-    }
-    NSMutableArray<NCCommandPopoverItem *> *const apps = [NSMutableArray array];
-    for( size_t idx : Rank(_query, m_ApplicationCandidates) ) {
-        const auto &app = m_Applications[idx];
-        [apps addObject:[self applicationItem:app.path name:app.name]];
-        if( apps.count == 15 )
-            break;
-    }
-    return apps;
+    if( !m_CanOpenWithApplication || m_ApplicationsLoaded )
+        return;
+    m_Applications = actions::GatherOpenWithApplications();
+    for( const auto &app : m_Applications )
+        m_Candidates.emplace_back(app.name, app.name, true, ApplicationKey(app.path));
+    m_ApplicationsLoaded = true;
 }
 
 - (void)showRelativeToRect:(NSRect)_rect ofView:(NSView *)_view
@@ -263,17 +276,40 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
                                itemsForSearchString:(NSString *)_search
 {
     // E.g. a typed space, show the same list as for an empty query, including the recently used commands.
-    if( IsBlankQuery(_search) )
+    m_Query = FoldQuery(_search);
+    if( m_Query.empty() )
         return m_InitialItems;
 
+    [self loadApplications];
+    const auto ranking = RankSearch(m_Query, m_Candidates, UsageHistory(), NSDate.date.timeIntervalSince1970);
     NSMutableArray<NCCommandPopoverItem *> *const items = [NSMutableArray array];
     NSMutableArray<NCCommandPopoverItem *> *const locations = [NSMutableArray array];
     NSMutableArray<NCCommandPopoverItem *> *const commands = [NSMutableArray array];
-    for( const size_t idx : Rank(_search, m_Candidates) ) {
-        auto *const group = idx < m_Commands.size() && IsLocation(m_Commands[idx].item) ? locations : commands;
-        [group addObject:m_Items[idx]];
+    NSMutableArray<NCCommandPopoverItem *> *const apps = [NSMutableArray array];
+    constexpr size_t max_apps = 15;
+    size_t app_count = 0;
+    for( const size_t idx : ranking.matches ) {
+        NCCommandPopoverItem *item;
+        NSMutableArray<NCCommandPopoverItem *> *group;
+        if( idx < m_Items.count ) {
+            item = m_Items[idx];
+            group = idx < m_Commands.size() && IsLocation(m_Commands[idx].item) ? locations : commands;
+        }
+        else {
+            if( app_count >= max_apps )
+                continue;
+            const auto &app = m_Applications[idx - m_Items.count];
+            item = [self applicationItem:app.path name:app.name];
+            group = apps;
+            ++app_count;
+        }
+        if( ranking.best_match == idx ) {
+            AppendSection(items, NSLocalizedString(@"Best Match", "Best result in the command palette"), @[item]);
+        }
+        else {
+            [group addObject:item];
+        }
     }
-    NSArray<NCCommandPopoverItem *> *const apps = [self applicationItemsMatching:_search];
     if( m_AppsFirst )
         AppendSection(items, g_OpenWith, apps);
     AppendSection(items, g_Locations, locations);
@@ -301,12 +337,14 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
         return;
     const size_t idx = static_cast<size_t>(popover_item.tag);
     const std::string key = m_Candidates[idx].key;
+    const std::u16string query = m_Query;
 
     // The popover is closed by now. Give the key status back to the window the palette was opened for and run the
     // command on the next run loop cycle, once the popover window is gone.
     NSMenuItem *const menu_item = m_Commands[idx].item;
     [self performWithPanel:^(PanelController *) {
       if( RunMenuItem(menu_item) ) {
+          RecordChoice(key, query);
           if( !IsLocation(menu_item) )
               g_RecentCommands.Add(key);
       }
@@ -319,8 +357,11 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
 - (void)onRevealChosen:(id) [[maybe_unused]] _sender
 {
     const auto selection = m_Selection;
+    const std::u16string query = m_Query;
     [self performWithPanel:^(PanelController *) {
       RevealInFinder(*selection);
+      RecordChoice("reveal-in-finder", query);
+      g_RecentCommands.Add("reveal-in-finder");
     }];
 }
 
@@ -328,9 +369,11 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
 {
     NSString *const path = nc::objc_cast<NSString>(_sender.representedObject);
     const auto selection = m_Selection;
+    const std::u16string query = m_Query;
     FileOpener *const file_opener = m_FileOpener;
     [self performWithPanel:^(PanelController *panel) {
-      actions::OpenItemsWithApplication(*selection, panel, *file_opener, path);
+      if( actions::OpenItemsWithApplication(*selection, panel, *file_opener, path) )
+          RecordChoice(ApplicationKey(path), query);
     }];
 }
 

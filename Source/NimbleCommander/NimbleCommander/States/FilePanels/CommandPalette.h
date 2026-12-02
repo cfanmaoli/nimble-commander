@@ -90,6 +90,9 @@ struct Candidate {
     // Folded title of the menu item, e.g. "copy to...".
     std::u16string title;
 
+    // The title folded the same way as the query, for exact matches.
+    std::u16string exact_title;
+
     // Folded full path of the menu item, e.g. "command › copy to...".
     std::u16string path;
 
@@ -104,9 +107,44 @@ struct Candidate {
 std::optional<int> CandidateScore(std::u16string_view _query, const Candidate &_candidate) noexcept;
 
 // Returns the indices of the candidates matching the query, the best matches first.
-// Enabled commands go before disabled ones, then a higher score wins, then a shorter title, then menu order.
+// Enabled commands go before disabled ones, then exact titles, fuzzy score, shorter titles and menu order.
 // An empty query matches everything in menu order.
 std::vector<size_t> Rank(NSString *_query, std::span<const Candidate> _candidates);
+
+// Bounded local history of results chosen in the palette. Times are seconds since the Unix epoch.
+class SearchHistory
+{
+public:
+    explicit SearchHistory(NSArray *_stored = nil);
+    void Record(std::string_view _key, std::u16string_view _query, double _now);
+    [[nodiscard]] NSArray *StoredVisits() const;
+
+    struct Usage {
+        int boost = 0;
+        std::optional<size_t> last_query_match;
+    };
+    [[nodiscard]] Usage Relevance(std::string_view _key, std::u16string_view _query, double _now) const;
+
+private:
+    struct Visit {
+        std::string key;
+        std::u16string query;
+        double time;
+    };
+    std::vector<Visit> m_Visits;
+};
+
+struct SearchRanking {
+    std::vector<size_t> matches;
+    std::optional<size_t> best_match;
+};
+
+// Exact names win first, then the latest choice for the same query. Only matching, enabled items
+// can be the best match. A modest usage boost helps order the remaining fuzzy matches.
+SearchRanking RankSearch(std::u16string_view _query,
+                         std::span<const Candidate> _candidates,
+                         const SearchHistory &_history,
+                         double _now);
 
 // An in-memory list of recently used commands, the most recent one first.
 class RecentCommands

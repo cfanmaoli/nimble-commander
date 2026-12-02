@@ -4,6 +4,7 @@
 #include <Utility/ActionsShortcutsManager.h>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <numeric>
 #include <ranges>
@@ -23,6 +24,9 @@ constexpr int g_GapPenalty = 1;           // every skipped character between two
 constexpr int g_MaxLeadingGapPenalty = 5; // cap of the penalty for the characters before the first match
 constexpr int g_TitleMatchBonus = 20;     // a match within the title rather than within the full menu path
 constexpr int g_Impossible = std::numeric_limits<int>::min() / 2;
+constexpr size_t g_MaxVisits = 64;
+constexpr size_t g_MaxRecordedQueryLength = 128;
+constexpr double g_Day = 24 * 60 * 60;
 
 bool IsWordSeparator(char16_t _c) noexcept
 {
@@ -247,7 +251,8 @@ std::vector<std::string> RecentKeys(std::span<const MenuCommand> _commands)
 }
 
 Candidate::Candidate(NSString *_title, NSString *_path, bool _enabled, std::string _key)
-    : title(Fold(_title)), path(Fold(_path)), key(_key.empty() ? ToUTF8(_path) : std::move(_key)), enabled(_enabled)
+    : title(Fold(_title)), exact_title(FoldQuery(_title)), path(Fold(_path)),
+      key(_key.empty() ? ToUTF8(_path) : std::move(_key)), enabled(_enabled)
 {
 }
 
@@ -263,28 +268,105 @@ std::optional<int> CandidateScore(std::u16string_view _query, const Candidate &_
 
 std::vector<size_t> Rank(NSString *_query, std::span<const Candidate> _candidates)
 {
-    const std::u16string query = FoldQuery(_query);
-    if( query.empty() ) {
-        std::vector<size_t> all(_candidates.size());
-        std::iota(all.begin(), all.end(), size_t{0});
-        return all;
+    return RankSearch(FoldQuery(_query), _candidates, SearchHistory{}, 0.).matches;
+}
+
+SearchHistory::SearchHistory(NSArray *_stored)
+{
+    const NSUInteger from = _stored.count > g_MaxVisits ? _stored.count - g_MaxVisits : 0;
+    for( NSUInteger index = from; index < _stored.count; ++index ) {
+        id value = _stored[index];
+        if( ![value isKindOfClass:NSDictionary.class] )
+            continue;
+        NSDictionary *const visit = value;
+        id key = visit[@"key"];
+        id query = visit[@"query"];
+        id time = visit[@"time"];
+        if( [key isKindOfClass:NSString.class] && [query isKindOfClass:NSString.class] &&
+            [time isKindOfClass:NSNumber.class] ) {
+            Record(ToUTF8(key), ToU16(query), [time doubleValue]);
+        }
+    }
+}
+
+void SearchHistory::Record(std::string_view _key, std::u16string_view _query, double _now)
+{
+    if( _key.empty() || !std::isfinite(_now) )
+        return;
+    // Long searches can still influence an item's general usage without retaining their text.
+    if( _query.size() > g_MaxRecordedQueryLength )
+        _query = {};
+    m_Visits.push_back({std::string{_key}, std::u16string{_query}, _now});
+    if( m_Visits.size() > g_MaxVisits )
+        m_Visits.erase(m_Visits.begin());
+}
+
+NSArray *SearchHistory::StoredVisits() const
+{
+    NSMutableArray *const visits = [NSMutableArray arrayWithCapacity:m_Visits.size()];
+    for( const Visit &visit : m_Visits ) {
+        NSString *const key = [NSString stringWithUTF8String:visit.key.c_str()];
+        NSString *const query = [NSString stringWithCharacters:reinterpret_cast<const unichar *>(visit.query.data())
+                                                        length:visit.query.size()];
+        if( key != nil && query != nil )
+            [visits addObject:@{@"key": key, @"query": query, @"time": @(visit.time)}];
+    }
+    return visits;
+}
+
+SearchHistory::Usage SearchHistory::Relevance(std::string_view _key, std::u16string_view _query, double _now) const
+{
+    Usage usage;
+    for( size_t idx = 0; idx < m_Visits.size(); ++idx ) {
+        const Visit &visit = m_Visits[idx];
+        const double age = _now - visit.time;
+        if( visit.key != _key || age < 0 || age > 30 * g_Day )
+            continue;
+        usage.boost += age <= 7 * g_Day ? 2 : 1;
+        if( !_query.empty() && visit.query == _query )
+            usage.last_query_match = idx;
+    }
+    usage.boost = std::min(usage.boost, 6);
+    return usage;
+}
+
+SearchRanking RankSearch(std::u16string_view _query,
+                         std::span<const Candidate> _candidates,
+                         const SearchHistory &_history,
+                         double _now)
+{
+    SearchRanking result;
+    if( _query.empty() ) {
+        result.matches.resize(_candidates.size());
+        std::iota(result.matches.begin(), result.matches.end(), size_t{0});
+        return result;
     }
 
     struct Scored {
         size_t index;
         int score;
+        bool exact;
+        std::optional<size_t> last_query_match;
     };
     std::vector<Scored> scored;
     scored.reserve(_candidates.size());
-    for( size_t i = 0; i < _candidates.size(); ++i )
-        if( const auto score = CandidateScore(query, _candidates[i]) )
-            scored.push_back({i, *score});
+    for( size_t i = 0; i < _candidates.size(); ++i ) {
+        const Candidate &candidate = _candidates[i];
+        if( const auto score = CandidateScore(_query, candidate) ) {
+            const auto usage = _history.Relevance(candidate.key, _query, _now);
+            scored.push_back({i, *score + usage.boost, candidate.exact_title == _query, usage.last_query_match});
+        }
+    }
 
     std::ranges::stable_sort(scored, [&](const Scored &_lhs, const Scored &_rhs) {
         const Candidate &lhs = _candidates[_lhs.index];
         const Candidate &rhs = _candidates[_rhs.index];
         if( lhs.enabled != rhs.enabled )
             return lhs.enabled;
+        if( _lhs.exact != _rhs.exact )
+            return _lhs.exact;
+        if( _lhs.last_query_match != _rhs.last_query_match )
+            return _lhs.last_query_match > _rhs.last_query_match;
         if( _lhs.score != _rhs.score )
             return _lhs.score > _rhs.score;
         if( lhs.title.size() != rhs.title.size() )
@@ -292,10 +374,12 @@ std::vector<size_t> Rank(NSString *_query, std::span<const Candidate> _candidate
         return _lhs.index < _rhs.index;
     });
 
-    std::vector<size_t> result;
-    result.reserve(scored.size());
+    if( !scored.empty() && _candidates[scored.front().index].enabled &&
+        (scored.front().exact || scored.front().last_query_match) )
+        result.best_match = scored.front().index;
+    result.matches.reserve(scored.size());
     for( const Scored &s : scored )
-        result.push_back(s.index);
+        result.matches.push_back(s.index);
     return result;
 }
 

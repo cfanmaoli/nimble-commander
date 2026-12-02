@@ -1,5 +1,6 @@
 // Copyright (C) 2017-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "OpenFile.h"
+#include "../FinderReveal.h"
 #include "../NCPanelOpenWithMenuDelegate.h"
 #include "../PanelController.h"
 #include "../PanelView.h"
@@ -31,7 +32,7 @@ OpenFileWithSubmenu::OpenFileWithSubmenu(NCPanelOpenWithMenuDelegate *_menu_dele
 
 bool OpenFileWithSubmenu::Predicate(PanelController *_target) const
 {
-    return HasOpenablePanelItem(_target);
+    return HasOpenablePanelItem(_target) || !LocalParentForDotDot(_target.view.item).empty();
 }
 
 bool OpenFileWithSubmenu::ValidateMenuItem(PanelController *_target, NSMenuItem *_item) const
@@ -125,6 +126,11 @@ void OpenPanelItems(const std::vector<VFSListingItem> &_items,
     }
     else /* if( _items.size() == 1 ) */ {
         auto &item = _items.front();
+        if( item.IsDotDot() && !_with_app_at_path.empty() ) {
+            if( const auto parent = LocalParentForDotDot(item); !parent.empty() )
+                _file_opener.Open(parent, item.Host(), _target, _with_app_at_path);
+            return;
+        }
         const std::string path = item.IsDotDot() ? item.Directory() : item.Path();
         _file_opener.Open(path, item.Host(), _target, _with_app_at_path);
     }

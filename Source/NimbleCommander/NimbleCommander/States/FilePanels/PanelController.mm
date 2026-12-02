@@ -24,6 +24,7 @@
 #include "PanelView.h"
 #include "DragReceiver.h"
 #include "ContextMenu.h"
+#include "FinderReveal.h"
 #include <Panel/PanelDataExternalEntryKey.h>
 #include "PanelDataPersistency.h"
 #include <NimbleCommander/Core/VFSInstanceManager.h>
@@ -1467,13 +1468,13 @@ namespace {
     dispatch_assert_main_queue();
 
     const auto clicked_item = m_Data.EntryAtSortPosition(_sort_pos);
-    if( !clicked_item || clicked_item.IsDotDot() )
+    if( !clicked_item || (clicked_item.IsDotDot() && nc::panel::LocalParentForDotDot(clicked_item).empty()) )
         return nil;
 
     const auto clicked_item_vd = m_Data.VolatileDataAtSortPosition(_sort_pos);
 
     std::vector<VFSListingItem> vfs_items;
-    if( !clicked_item_vd.is_selected() )
+    if( clicked_item.IsDotDot() || !clicked_item_vd.is_selected() )
         vfs_items.emplace_back(clicked_item); // only clicked item
     else
         vfs_items = m_Data.SelectedEntriesSorted(); // all selected items

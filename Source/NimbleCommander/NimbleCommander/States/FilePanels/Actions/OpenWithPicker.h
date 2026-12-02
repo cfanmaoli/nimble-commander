@@ -24,7 +24,7 @@ struct OpenWithApplication {
 NSArray<NSString *> *RecentOpenWithApplications();
 std::vector<OpenWithApplication> GatherOpenWithApplications();
 bool CanOpenWithApplication(std::span<const VFSListingItem> _items);
-void OpenItemsWithApplication(const std::vector<VFSListingItem> &_items,
+bool OpenItemsWithApplication(const std::vector<VFSListingItem> &_items,
                               PanelController *_panel,
                               FileOpener &_file_opener,
                               NSString *_application_path);

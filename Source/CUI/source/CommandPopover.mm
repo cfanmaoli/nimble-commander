@@ -884,7 +884,7 @@ static constexpr double g_ContentViewCornerRadius = 10.;
 
     std::vector<NCCommandPopoverItem *> new_filtered;
     const id<NCCommandPopoverDelegate> delegate = m_Parent.delegate;
-    if( str.length != 0 && [delegate respondsToSelector:@selector(commandPopover:itemsForSearchString:)] ) {
+    if( [delegate respondsToSelector:@selector(commandPopover:itemsForSearchString:)] ) {
         for( NCCommandPopoverItem *item in [delegate commandPopover:m_Parent itemsForSearchString:str] )
             new_filtered.push_back(item);
     }
