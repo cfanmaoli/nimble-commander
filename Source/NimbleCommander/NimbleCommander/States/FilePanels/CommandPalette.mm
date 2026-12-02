@@ -1,0 +1,341 @@
+// Copyright (C) 2026 The Das Commander contributors. Subject to GNU General Public License version 3.
+#include "CommandPalette.h"
+#include <Utility/ActionShortcut.h>
+#include <Utility/ActionsShortcutsManager.h>
+
+#include <algorithm>
+#include <limits>
+#include <numeric>
+#include <ranges>
+#include <string>
+#include <unordered_map>
+
+namespace nc::panel::command_palette {
+
+namespace {
+
+// Scoring weights of FuzzyScore()
+constexpr int g_MatchScore = 1;           // every matched character
+constexpr int g_WordStartBonus = 10;      // a matched character at the start of a word
+constexpr int g_TextStartBonus = 15;      // a matched character at the very start of the text
+constexpr int g_ConsecutiveBonus = 8;     // a matched character right after the previous matched one
+constexpr int g_GapPenalty = 1;           // every skipped character between two matched ones
+constexpr int g_MaxLeadingGapPenalty = 5; // cap of the penalty for the characters before the first match
+constexpr int g_TitleMatchBonus = 20;     // a match within the title rather than within the full menu path
+constexpr int g_Impossible = std::numeric_limits<int>::min() / 2;
+
+bool IsWordSeparator(char16_t _c) noexcept
+{
+    if( _c < 0x80 )
+        return !((_c >= u'a' && _c <= u'z') || (_c >= u'A' && _c <= u'Z') || (_c >= u'0' && _c <= u'9'));
+    return _c == u'›' || _c == u'…' || _c == u' ' || _c == u'–' || _c == u'—';
+}
+
+bool IsWordStart(std::u16string_view _text, size_t _idx) noexcept
+{
+    return !IsWordSeparator(_text[_idx]) && (_idx == 0 || IsWordSeparator(_text[_idx - 1]));
+}
+
+std::u16string ToU16(NSString *_string)
+{
+    if( _string == nil )
+        return {};
+    std::u16string result(_string.length, u'\0');
+    [_string getCharacters:reinterpret_cast<unichar *>(result.data()) range:NSMakeRange(0, _string.length)];
+    return result;
+}
+
+std::string ToUTF8(NSString *_string)
+{
+    if( _string == nil )
+        return {};
+    const char *const utf8 = _string.UTF8String;
+    return utf8 ? std::string{utf8} : std::string{};
+}
+
+bool IsDynamicListItem(NSMenuItem *_item)
+{
+    // The window list in the Window menu.
+    if( [_item.target isKindOfClass:NSWindow.class] )
+        return true;
+    // Items generated on the fly by menu delegates carry their payload, e.g. a favorite location or an external tool.
+    if( _item.representedObject != nil )
+        return true;
+    return false;
+}
+
+void Collect(NSMenu *_menu, NSString *_path, const CollectOptions &_options, std::vector<MenuCommand> &_commands)
+{
+    if( _menu == nil || std::ranges::find(_options.excluded_menus, _menu) != _options.excluded_menus.end() )
+        return;
+
+    if( _options.validate )
+        [_menu update];
+
+    for( NSMenuItem *item in _menu.itemArray ) {
+        if( item.isSeparatorItem || item.hidden || item.view != nil || item.title.length == 0 )
+            continue;
+        if( std::ranges::find(_options.excluded_items, item) != _options.excluded_items.end() )
+            continue;
+
+        NSString *const path =
+            _path.length == 0
+                ? item.title
+                : [NSString stringWithFormat:@"%@%@%@",
+                                             _path,
+                                             [NSString stringWithCharacters:reinterpret_cast<const unichar *>(
+                                                                                g_PathSeparator.data())
+                                                                     length:g_PathSeparator.length()],
+                                             item.title];
+
+        if( item.submenu != nil ) {
+            Collect(item.submenu, path, _options, _commands);
+            continue;
+        }
+
+        if( item.action == nil || IsDynamicListItem(item) )
+            continue;
+
+        _commands.push_back(MenuCommand{.item = item, .path = path, .enabled = static_cast<bool>(item.enabled)});
+    }
+}
+
+} // namespace
+
+std::vector<MenuCommand> CollectMenuCommands(NSMenu *_menu, const CollectOptions &_options)
+{
+    std::vector<MenuCommand> commands;
+    if( _menu == nil )
+        return commands;
+    if( std::ranges::find(_options.excluded_menus, _menu) != _options.excluded_menus.end() )
+        return commands;
+
+    if( _options.validate )
+        [_menu update];
+
+    // The items of the root menu are the menu bar titles, e.g. "File" - they hold the actual menus.
+    for( NSMenuItem *item in _menu.itemArray ) {
+        if( item.hidden || item.isSeparatorItem )
+            continue;
+        if( item.submenu != nil ) {
+            NSString *const title = item.submenu.title.length != 0 ? item.submenu.title : item.title;
+            Collect(item.submenu, title, _options, commands);
+        }
+    }
+    return commands;
+}
+
+NSString *ShortcutTitle(NSMenuItem *_item, const nc::utility::ActionsShortcutsManager *_shortcuts_manager)
+{
+    if( _item == nil )
+        return @"";
+
+    if( _shortcuts_manager != nullptr ) {
+        if( const auto shortcuts = _shortcuts_manager->ShortcutsFromTag(static_cast<int>(_item.tag)) )
+            return shortcuts->empty() ? @"" : shortcuts->front().PrettyString();
+    }
+
+    NSString *const key = _item.keyEquivalent;
+    if( key.length != 1 )
+        return @"";
+
+    unichar ch = [key characterAtIndex:0];
+    unsigned long long modifiers = _item.keyEquivalentModifierMask;
+    // Reverse of what -[NSMenuItem nc_setKeyEquivalentWithShortcut:] does with Backspace and Delete.
+    if( ch == 0x0008 )
+        ch = 0x007F;
+    else if( ch == 0x007F )
+        ch = 0x7F28;
+    else if( [NSCharacterSet.uppercaseLetterCharacterSet characterIsMember:ch] ) {
+        // An uppercase key equivalent implies Shift.
+        ch = [[key lowercaseString] characterAtIndex:0];
+        modifiers |= NSEventModifierFlagShift;
+    }
+    return nc::utility::ActionShortcut(ch, modifiers).PrettyString();
+}
+
+std::u16string Fold(NSString *_string)
+{
+    if( _string == nil )
+        return {};
+    return ToU16([_string
+        stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch
+                            locale:nil]);
+}
+
+std::u16string FoldQuery(NSString *_query)
+{
+    std::u16string folded = Fold(_query);
+    std::erase_if(folded, [](char16_t _c) {
+        return [NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:static_cast<unichar>(_c)];
+    });
+    return folded;
+}
+
+bool IsBlankQuery(NSString *_query)
+{
+    return FoldQuery(_query).empty();
+}
+
+std::optional<int> FuzzyScore(std::u16string_view _query, std::u16string_view _text) noexcept
+{
+    const size_t n = _query.size();
+    const size_t m = _text.size();
+    if( n == 0 )
+        return 0;
+    if( n > m )
+        return std::nullopt;
+
+    const auto bonus = [&](size_t _j) {
+        int score = g_MatchScore;
+        if( IsWordStart(_text, _j) )
+            score += g_WordStartBonus;
+        if( _j == 0 )
+            score += g_TextStartBonus;
+        return score;
+    };
+
+    // prev[j] / cur[j] - the best score of matching the first i characters of the query with the last of them
+    // matched at _text[j].
+    std::vector<int> prev(m, g_Impossible);
+    std::vector<int> cur(m, g_Impossible);
+
+    for( size_t j = 0; j < m; ++j )
+        if( _text[j] == _query[0] )
+            prev[j] = bonus(j) - std::min(static_cast<int>(j) * g_GapPenalty, g_MaxLeadingGapPenalty);
+
+    for( size_t i = 1; i < n; ++i ) {
+        std::ranges::fill(cur, g_Impossible);
+        // The best of prev[k] + k * g_GapPenalty over k <= j - 2, i.e. over the matches leaving a gap before j.
+        int best_with_gap = g_Impossible;
+        for( size_t j = i; j < m; ++j ) {
+            if( j >= 2 && prev[j - 2] != g_Impossible )
+                best_with_gap = std::max(best_with_gap, prev[j - 2] + static_cast<int>(j - 2) * g_GapPenalty);
+            if( _text[j] != _query[i] )
+                continue;
+            int best = g_Impossible;
+            if( prev[j - 1] != g_Impossible )
+                best = prev[j - 1] + g_ConsecutiveBonus;
+            if( best_with_gap != g_Impossible ) // gap of (j - k - 1) characters
+                best = std::max(best, best_with_gap - static_cast<int>(j - 1) * g_GapPenalty);
+            if( best != g_Impossible )
+                cur[j] = best + bonus(j);
+        }
+        std::swap(prev, cur);
+    }
+
+    const int best = *std::ranges::max_element(prev);
+    if( best == g_Impossible )
+        return std::nullopt;
+    return best;
+}
+
+std::vector<std::string> RecentKeys(std::span<const MenuCommand> _commands)
+{
+    std::unordered_map<NSInteger, size_t> tag_counts;
+    for( const MenuCommand &command : _commands )
+        ++tag_counts[command.item.tag];
+
+    std::vector<std::string> keys;
+    keys.reserve(_commands.size());
+    for( const MenuCommand &command : _commands ) {
+        const NSInteger tag = command.item.tag;
+        const bool unique_tag = tag != 0 && tag_counts[tag] == 1;
+        keys.emplace_back(unique_tag ? "tag:" + std::to_string(tag) : ToUTF8(command.path));
+    }
+    return keys;
+}
+
+Candidate::Candidate(NSString *_title, NSString *_path, bool _enabled, std::string _key)
+    : title(Fold(_title)), path(Fold(_path)), key(_key.empty() ? ToUTF8(_path) : std::move(_key)), enabled(_enabled)
+{
+}
+
+std::optional<int> CandidateScore(std::u16string_view _query, const Candidate &_candidate) noexcept
+{
+    std::optional<int> score;
+    if( const auto title_score = FuzzyScore(_query, _candidate.title) )
+        score = *title_score + g_TitleMatchBonus;
+    if( const auto path_score = FuzzyScore(_query, _candidate.path) )
+        score = std::max(score.value_or(g_Impossible), *path_score);
+    return score;
+}
+
+std::vector<size_t> Rank(NSString *_query, std::span<const Candidate> _candidates)
+{
+    const std::u16string query = FoldQuery(_query);
+    if( query.empty() ) {
+        std::vector<size_t> all(_candidates.size());
+        std::iota(all.begin(), all.end(), size_t{0});
+        return all;
+    }
+
+    struct Scored {
+        size_t index;
+        int score;
+    };
+    std::vector<Scored> scored;
+    scored.reserve(_candidates.size());
+    for( size_t i = 0; i < _candidates.size(); ++i )
+        if( const auto score = CandidateScore(query, _candidates[i]) )
+            scored.push_back({i, *score});
+
+    std::ranges::stable_sort(scored, [&](const Scored &_lhs, const Scored &_rhs) {
+        const Candidate &lhs = _candidates[_lhs.index];
+        const Candidate &rhs = _candidates[_rhs.index];
+        if( lhs.enabled != rhs.enabled )
+            return lhs.enabled;
+        if( _lhs.score != _rhs.score )
+            return _lhs.score > _rhs.score;
+        if( lhs.title.size() != rhs.title.size() )
+            return lhs.title.size() < rhs.title.size();
+        return _lhs.index < _rhs.index;
+    });
+
+    std::vector<size_t> result;
+    result.reserve(scored.size());
+    for( const Scored &s : scored )
+        result.push_back(s.index);
+    return result;
+}
+
+RecentCommands::RecentCommands(size_t _capacity) noexcept : m_Capacity(_capacity)
+{
+}
+
+void RecentCommands::Add(std::string_view _key)
+{
+    if( m_Capacity == 0 )
+        return;
+    std::erase(m_Keys, _key);
+    m_Keys.insert(m_Keys.begin(), std::string(_key));
+    if( m_Keys.size() > m_Capacity )
+        m_Keys.resize(m_Capacity);
+}
+
+std::span<const std::string> RecentCommands::Keys() const noexcept
+{
+    return m_Keys;
+}
+
+EmptyQueryOrder OrderForEmptyQuery(std::span<const Candidate> _candidates, const RecentCommands &_recent)
+{
+    EmptyQueryOrder order;
+    std::vector<bool> is_recent(_candidates.size(), false);
+    for( const std::string &key : _recent.Keys() ) {
+        const auto it = std::ranges::find(_candidates, key, &Candidate::key);
+        if( it != _candidates.end() && it->enabled ) {
+            const size_t idx = static_cast<size_t>(std::distance(_candidates.begin(), it));
+            if( !is_recent[idx] ) {
+                is_recent[idx] = true;
+                order.recent.push_back(idx);
+            }
+        }
+    }
+    for( size_t i = 0; i < _candidates.size(); ++i )
+        if( !is_recent[i] )
+            order.others.push_back(i);
+    return order;
+}
+
+} // namespace nc::panel::command_palette

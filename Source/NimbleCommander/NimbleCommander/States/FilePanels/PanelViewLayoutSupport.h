@@ -120,4 +120,8 @@ private:
 
 - (id)initWithStorage:(nc::panel::PanelViewLayoutsStorage &)_storage;
 
+// Becomes the menu's delegate and sets the titles of its items to the names of the layouts right away, and again
+// whenever the layouts change.
+- (void)attachToMenu:(NSMenu *)_menu;
+
 @end

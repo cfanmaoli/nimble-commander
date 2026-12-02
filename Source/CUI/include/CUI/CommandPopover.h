@@ -39,6 +39,12 @@ enum class NCCommandPopoverAlignment : uint8_t {
 
 @property(nonatomic, readonly) bool sectionHeader;
 
+// An optional text shown right-aligned next to the title, e.g. a keyboard shortcut like "⇧⌘C". Nil by default.
+@property(nonatomic, nullable, copy) NSString *shortcut;
+
+// A disabled item is shown greyed out and can be selected but not triggered. True by default.
+@property(nonatomic, getter=isEnabled) bool enabled;
+
 @end
 
 @protocol NCCommandPopoverDelegate <NSObject>
@@ -72,5 +78,23 @@ enum class NCCommandPopoverAlignment : uint8_t {
 
 // The minimum width of the titles column, useful when the items can change while searching. Zero by default.
 @property(nonatomic) double minimumTitleWidth;
+
+// Whether the first items can be triggered with the 1...9, 0, -, = keys while the search string is empty.
+// True by default. Should be turned off if the user is expected to search by typing digits.
+@property(nonatomic) bool allowsNumericHotkeys;
+
+// Whether the Space key is typed into the search string instead of triggering the selected item. False by default.
+@property(nonatomic) bool allowsSpacesInSearch;
+
+// The maximum number of rows shown at once, the rest of the list can be scrolled. 30 by default.
+@property(nonatomic) size_t maximumVisibleRows;
+
+// Whether the mouse pointer changes the selected row only when it actually moves. False by default.
+// If turned on, the popover opens with the first row selected even if the pointer happens to be over another one,
+// rows that move under a stationary pointer (e.g. while the list is filtered or resized) don't get selected, and the
+// selection stays when the pointer leaves the list. This keeps Return triggering the row the user has last seen
+// selected. If turned off, the row under the pointer is selected on opening and the selection is cleared when the
+// pointer leaves the list.
+@property(nonatomic) bool hoverSelectsRowsOnlyOnMovement;
 
 @end

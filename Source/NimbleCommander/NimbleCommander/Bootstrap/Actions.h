@@ -161,6 +161,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.command.link_create_soft",                   15'190},
     {"menu.command.link_create_hard",                   15'200},
     {"menu.command.link_edit",                          15'210},
+    {"menu.command.command_palette",                    15'250},
         
     {"menu.window.minimize",                            16'000},
     {"menu.window.fullscreen",                          16'010},
@@ -373,6 +374,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.command.link_create_hard",                       ""        },
     {"menu.command.link_edit",                              ""        },
     {"menu.command.open_xattr",                             "⌥⌘x"     }, // alt+cmd+x
+    {"menu.command.command_palette",                        "⇧⌥⌘p"    }, // shift+alt+cmd+p
 
     {"menu.window.minimize",                                "⌘m"      }, // cmd+m
     {"menu.window.fullscreen",                              "^⌘f"     }, // ctrl+cmd+f

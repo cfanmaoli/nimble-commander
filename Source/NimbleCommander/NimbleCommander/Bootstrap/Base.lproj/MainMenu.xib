@@ -786,6 +786,13 @@ DQ
                 <menuItem title="Command" id="789">
                     <menu key="submenu" title="Command" id="790">
                         <items>
+                            <menuItem title="Command Palette..." tag="15250" id="CmP-pl-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="onShowCommandPalette:" target="-1" id="CmP-pl-Act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="CmP-pl-Sep"/>
                             <menuItem title="Brief System Overview" tag="15000" keyEquivalent="l" id="6qA-GV-cmZ">
                                 <connections>
                                     <action selector="OnBriefSystemOverviewCommand:" target="-1" id="zCw-xj-KAA"/>

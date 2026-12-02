@@ -1,0 +1,135 @@
+// Copyright (C) 2026 The Das Commander contributors. Subject to GNU General Public License version 3.
+#pragma once
+
+#include <Cocoa/Cocoa.h>
+
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace nc::utility {
+class ActionsShortcutsManager;
+}
+
+// The model behind the command palette: collecting the commands from a menu, matching a search string against them
+// and ranking the results. It doesn't depend on any UI and is covered by unit tests.
+namespace nc::panel::command_palette {
+
+// The separator between the components of a command's menu path, e.g. "View › Sorting › By Name".
+inline constexpr std::u16string_view g_PathSeparator = u" › ";
+
+// A menu item that can be run from the command palette.
+struct MenuCommand {
+    // The menu item itself, it's the one to be performed.
+    NSMenuItem *item = nil;
+
+    // The full path of the item, including the titles of the top-level menu and of the submenus,
+    // e.g. "Command › Links › Create Symbolic Link".
+    NSString *path = nil;
+
+    // Whether the item was enabled after validating its menu.
+    bool enabled = true;
+};
+
+struct CollectOptions {
+    // Menus to skip together with all their items and submenus, e.g. the Services menu.
+    std::span<NSMenu *const> excluded_menus;
+
+    // Items to skip, e.g. the item that opens the command palette itself.
+    std::span<NSMenuItem *const> excluded_items;
+
+    // Whether to call -[NSMenu update] on every visited menu before reading the enabled state of its items.
+    // The validation goes through the responder chain of the current key window.
+    bool validate = true;
+};
+
+// Walks the menu recursively and returns the items that can be run, in menu order.
+// Skipped are: separators, hidden items, items with a custom view, items without an action or a title, submenu
+// holders (their items are visited instead), the window list (items targeting an NSWindow) and items generated on the
+// fly by menu delegates, which carry their payload in .representedObject (favorites, recently closed tabs, tools etc).
+// The items of a submenu are only visited if its holder item is not hidden.
+std::vector<MenuCommand> CollectMenuCommands(NSMenu *_menu, const CollectOptions &_options);
+
+// Returns a human-readable shortcut of a menu item, e.g. "⇧⌘C" or "F5", or an empty string if it has none.
+// If the item's tag is known to the shortcuts manager, its first shortcut from there is used, otherwise the item's
+// key equivalent.
+NSString *ShortcutTitle(NSMenuItem *_item, const nc::utility::ActionsShortcutsManager *_shortcuts_manager);
+
+// Folds a string for matching: case-, diacritic- and width-insensitive.
+std::u16string Fold(NSString *_string);
+
+// Folds a search string and drops whitespace from it.
+std::u16string FoldQuery(NSString *_query);
+
+// Whether a search string has nothing to match, i.e. is empty or consists of whitespace only. Such a query shows the
+// same list as an empty one.
+bool IsBlankQuery(NSString *_query);
+
+// Scores how well a folded query matches a folded text as a subsequence, the higher the better.
+// Returns std::nullopt if the query is not a subsequence of the text. An empty query matches with zero score.
+// Matches at the start of the text, at word starts and consecutive matches are preferred, gaps between the matched
+// characters are penalized.
+std::optional<int> FuzzyScore(std::u16string_view _query, std::u16string_view _text) noexcept;
+
+// Returns the keys to remember the commands by as recently used, one per command: "tag:<tag>" if the item's tag is
+// non-zero and not shared with another command, so that the key survives title changes such as "Show Hidden Files" /
+// "Hide Hidden Files", and the full menu path otherwise.
+std::vector<std::string> RecentKeys(std::span<const MenuCommand> _commands);
+
+// A command prepared for matching.
+struct Candidate {
+    // An empty key means the unfolded path.
+    Candidate(NSString *_title, NSString *_path, bool _enabled = true, std::string _key = {});
+
+    // Folded title of the menu item, e.g. "copy to...".
+    std::u16string title;
+
+    // Folded full path of the menu item, e.g. "command › copy to...".
+    std::u16string path;
+
+    // An identifier of the command to remember it as recently used, see RecentKeys().
+    std::string key;
+
+    bool enabled = true;
+};
+
+// Returns the score of a folded query against a candidate, matching against its title first and against its full
+// menu path otherwise. Matches in the title get a bonus over matches that need the menu path.
+std::optional<int> CandidateScore(std::u16string_view _query, const Candidate &_candidate) noexcept;
+
+// Returns the indices of the candidates matching the query, the best matches first.
+// Enabled commands go before disabled ones, then a higher score wins, then a shorter title, then menu order.
+// An empty query matches everything in menu order.
+std::vector<size_t> Rank(NSString *_query, std::span<const Candidate> _candidates);
+
+// An in-memory list of recently used commands, the most recent one first.
+class RecentCommands
+{
+public:
+    explicit RecentCommands(size_t _capacity = 8) noexcept;
+
+    // Puts the command at the front of the list, removing the oldest one if the capacity is exceeded.
+    void Add(std::string_view _key);
+
+    [[nodiscard]] std::span<const std::string> Keys() const noexcept;
+
+private:
+    size_t m_Capacity;
+    std::vector<std::string> m_Keys;
+};
+
+// The order of the commands to show for an empty query.
+struct EmptyQueryOrder {
+    // Indices of recently used commands that are enabled, the most recent first. Disabled ones stay in the others.
+    std::vector<size_t> recent;
+
+    // Indices of all other commands, in menu order.
+    std::vector<size_t> others;
+};
+
+EmptyQueryOrder OrderForEmptyQuery(std::span<const Candidate> _candidates, const RecentCommands &_recent);
+
+} // namespace nc::panel::command_palette

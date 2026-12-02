@@ -12,6 +12,7 @@
 #include "Actions/ChangePanelsPosition.h"
 #include "Actions/FocusOverlappedTerminal.h"
 #include "Actions/FocusPanel.h"
+#include "Actions/ShowCommandPalette.h"
 #include "StateActionsDispatcher.h"
 
 namespace nc::panel {
@@ -22,7 +23,8 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
                                      nc::panel::NetworkConnectionsManager &_net_mgr,
                                      nc::utility::TemporaryFileStorage &_temp_file_storage,
                                      nc::utility::NativeFSManager &_native_fs_manager,
-                                     const nc::panel::TagsStorage &_tags_storage)
+                                     const nc::panel::TagsStorage &_tags_storage,
+                                     const nc::utility::ActionsShortcutsManager &_shortcuts_manager)
 {
     StateActionsMap m;
     const auto add = [&](SEL _sel, actions::StateAction *_action) { m[_sel].reset(_action); };
@@ -55,6 +57,7 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
     add(@selector(OnViewPanelsPositionFocusOverlappedTerminal:), new FocusOverlappedTerminal);
     add(@selector(onFocusLeftPanel:), new FocusLeftPanel);
     add(@selector(onFocusRightPanel:), new FocusRightPanel);
+    add(@selector(onShowCommandPalette:), new ShowCommandPalette{_shortcuts_manager});
     return m;
 }
 
