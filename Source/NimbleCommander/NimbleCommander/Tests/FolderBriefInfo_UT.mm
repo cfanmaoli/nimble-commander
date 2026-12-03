@@ -136,7 +136,7 @@ TEST_CASE(PREFIX "CollectFolderDirectContents sorting, counts, and symlinks")
     std::filesystem::create_symlink(tmp.path / "a.txt", tmp.path / "link_to_file");
     std::filesystem::create_symlink(tmp.path / "beta", tmp.path / "link_to_dir");
 
-    const auto contents = CollectFolderDirectContents(*Env().host, tmp.path.native(), 15);
+    const auto contents = CollectFolderDirectContents(*Env().host, tmp.path.native(), true, 15);
     CHECK_FALSE(contents.unreadable);
     CHECK_FALSE(contents.truncated);
     CHECK(contents.total_items == 6);
@@ -179,7 +179,7 @@ TEST_CASE(PREFIX "CollectFolderDirectContents truncation")
     std::ofstream(tmp.path / "b.txt") << "b";
     std::ofstream(tmp.path / "a.txt") << "a";
 
-    const auto contents = CollectFolderDirectContents(*Env().host, tmp.path.native(), 3);
+    const auto contents = CollectFolderDirectContents(*Env().host, tmp.path.native(), true, 3);
     CHECK_FALSE(contents.unreadable);
     CHECK(contents.truncated);
     CHECK(contents.total_items == 5);
@@ -200,8 +200,66 @@ TEST_CASE(PREFIX "CollectFolderDirectContents nonexistent and cancelled")
     CHECK(missing.preview_items.empty());
 
     std::ofstream(tmp.path / "file.txt") << "x";
-    const auto cancelled = CollectFolderDirectContents(*Env().host, tmp.path.native(), 15, [] { return true; });
+    const auto cancelled = CollectFolderDirectContents(*Env().host, tmp.path.native(), true, 15, [] { return true; });
     CHECK_FALSE(cancelled.unreadable);
     CHECK(cancelled.total_items == 0);
     CHECK(cancelled.preview_items.empty());
+}
+
+TEST_CASE(PREFIX "IsSystemMetadataEntry")
+{
+    CHECK(IsSystemMetadataEntry("$RECYCLE.BIN"));
+    CHECK(IsSystemMetadataEntry("$recycle.bin"));
+    CHECK(IsSystemMetadataEntry("$Recycle.Bin"));
+    CHECK(IsSystemMetadataEntry("System Volume Information"));
+    CHECK(IsSystemMetadataEntry("system volume information"));
+    CHECK(IsSystemMetadataEntry("Thumbs.db"));
+    CHECK(IsSystemMetadataEntry("desktop.ini"));
+    CHECK(IsSystemMetadataEntry("$MFT"));
+
+    CHECK_FALSE(IsSystemMetadataEntry("recycle.bin"));
+    CHECK_FALSE(IsSystemMetadataEntry("Documents"));
+    CHECK_FALSE(IsSystemMetadataEntry(".git"));
+    CHECK_FALSE(IsSystemMetadataEntry("notes.txt"));
+}
+
+TEST_CASE(PREFIX "CollectFolderDirectContents respects show_hidden and excludes system metadata")
+{
+    const ScopedTempDir tmp{"hidden_and_sys"};
+    std::filesystem::create_directories(tmp.path / "VisibleDir");
+    std::filesystem::create_directories(tmp.path / ".hidden_dir");
+    std::filesystem::create_directories(tmp.path / "$RECYCLE.BIN");
+    std::filesystem::create_directories(tmp.path / "System Volume Information");
+    std::ofstream(tmp.path / "visible.txt") << "ok";
+    std::ofstream(tmp.path / ".hidden_file") << "secret";
+    std::ofstream(tmp.path / "Thumbs.db") << "thumb";
+    std::ofstream(tmp.path / "desktop.ini") << "ini";
+
+    const auto flagged = tmp.path / "uf_hidden.txt";
+    std::ofstream(flagged) << "flag";
+    const bool chflags_ok = (::chflags(flagged.c_str(), UF_HIDDEN) == 0);
+
+    const auto without_hidden = CollectFolderDirectContents(*Env().host, tmp.path.native(), false, 15);
+    CHECK_FALSE(without_hidden.unreadable);
+    CHECK(without_hidden.total_items == (chflags_ok ? 2 : 3));
+    CHECK(without_hidden.folder_count == 1);
+    CHECK(without_hidden.file_count == (chflags_ok ? 1 : 2));
+    REQUIRE(without_hidden.preview_items.size() == without_hidden.total_items);
+    CHECK(without_hidden.preview_items[0].name == "VisibleDir");
+    if( chflags_ok ) {
+        CHECK(without_hidden.preview_items[1].name == "visible.txt");
+    }
+
+    const auto with_hidden = CollectFolderDirectContents(*Env().host, tmp.path.native(), true, 15);
+    CHECK_FALSE(with_hidden.unreadable);
+    // System metadata ($RECYCLE.BIN, System Volume Information, Thumbs.db, desktop.ini) are still excluded
+    CHECK(with_hidden.total_items == 5);
+    CHECK(with_hidden.folder_count == 2); // .hidden_dir, VisibleDir
+    CHECK(with_hidden.file_count == 3);   // .hidden_file, uf_hidden.txt, visible.txt
+    REQUIRE(with_hidden.preview_items.size() == 5);
+    CHECK(with_hidden.preview_items[0].name == ".hidden_dir");
+    CHECK(with_hidden.preview_items[1].name == "VisibleDir");
+    CHECK(with_hidden.preview_items[2].name == ".hidden_file");
+    CHECK(with_hidden.preview_items[3].name == "uf_hidden.txt");
+    CHECK(with_hidden.preview_items[4].name == "visible.txt");
 }

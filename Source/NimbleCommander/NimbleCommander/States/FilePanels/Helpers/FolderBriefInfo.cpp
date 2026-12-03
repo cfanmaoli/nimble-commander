@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Nimble Commander-Fork contributors. Subject to GNU General Public License version 3.
 #include "FolderBriefInfo.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <fmt/core.h>
 #include <sys/stat.h>
@@ -58,6 +59,42 @@ std::string FormatPosixPermissions(mode_t _mode)
     return fmt::format("{} ({:04o})", perms, octal);
 }
 
+static bool CaseInsensitiveEqual(std::string_view _a, std::string_view _b) noexcept
+{
+    if( _a.size() != _b.size() )
+        return false;
+    for( size_t i = 0; i < _a.size(); ++i ) {
+        const auto ca = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(_a[i])));
+        const auto cb = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(_b[i])));
+        if( ca != cb )
+            return false;
+    }
+    return true;
+}
+
+bool IsSystemMetadataEntry(std::string_view _filename) noexcept
+{
+    static constexpr std::array<std::string_view, 15> kEntries = {
+        "$recycle.bin",
+        "system volume information",
+        "thumbs.db",
+        "desktop.ini",
+        "$extend",
+        "$mft",
+        "$mftmirr",
+        "$logfile",
+        "$volume",
+        "$attrdef",
+        "$bitmap",
+        "$boot",
+        "$badclus",
+        "$secure",
+        "$upcase",
+    };
+    return std::ranges::any_of(
+        kEntries, [_filename](std::string_view _entry) { return CaseInsensitiveEqual(_filename, _entry); });
+}
+
 static bool CaseInsensitiveLess(std::string_view _a, std::string_view _b) noexcept
 {
     const size_t n = std::min(_a.size(), _b.size());
@@ -74,6 +111,7 @@ static bool CaseInsensitiveLess(std::string_view _a, std::string_view _b) noexce
 
 FolderDirectContents CollectFolderDirectContents(VFSHost &_host,
                                                  std::string_view _path,
+                                                 bool _show_hidden,
                                                  size_t _max_preview,
                                                  const VFSCancelChecker &_cancel)
 {
@@ -97,6 +135,10 @@ FolderDirectContents CollectFolderDirectContents(VFSHost &_host,
             return {};
         const auto item = l.Item(i);
         if( item.IsDotDot() )
+            continue;
+        if( IsSystemMetadataEntry(item.Filename()) )
+            continue;
+        if( !_show_hidden && item.IsHidden() )
             continue;
 
         ++result.total_items;

@@ -729,6 +729,7 @@ namespace {
 
         m_View.curpos = pers.RestoredCursorPosition();
         [m_View dataUpdated];
+        [self updateAttachedQuickLook];
         [self markRestorableStateAsInvalid];
     }
 }

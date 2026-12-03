@@ -176,6 +176,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     nc::config::Config *m_Config;
     std::string m_FolderPath;
     VFSHostWeakPtr m_FolderHost;
+    bool m_FolderShowHidden;
     std::atomic_ullong m_FolderTicket;
     std::atomic_bool m_Closed;
 }
@@ -188,6 +189,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     if( self ) {
         m_Bridge = &_vfs_bridge;
         m_Config = &_config;
+        m_FolderShowHidden = true;
         m_FolderTicket = 0;
         m_Closed = false;
         [self createQLView];
@@ -289,20 +291,22 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 
     const std::string path = _item.Path();
     const VFSHostPtr &host = _item.Host();
-    if( path == m_FolderPath && host == m_FolderHost.lock() )
+    const bool show_hidden = _panel.data.HardFiltering().show_hidden;
+    if( path == m_FolderPath && host == m_FolderHost.lock() && show_hidden == m_FolderShowHidden )
         return;
 
     m_FolderPath = path;
     m_FolderHost = host;
+    m_FolderShowHidden = show_hidden;
     const uint64_t ticket = ++m_FolderTicket;
     [m_FolderView updateWithLoadingContents];
 
-    dispatch_to_default([self, host, path, ticket] {
+    dispatch_to_default([self, host, path, show_hidden, ticket] {
         if( m_Closed || ticket != m_FolderTicket )
             return;
 
         auto contents = nc::panel::CollectFolderDirectContents(
-            *host, path, 15, [self, ticket] { return m_Closed || ticket != m_FolderTicket; });
+            *host, path, show_hidden, 15, [self, ticket] { return m_Closed || ticket != m_FolderTicket; });
 
         if( m_Closed || ticket != m_FolderTicket )
             return;

@@ -41,9 +41,11 @@ struct FolderDirectContents {
 };
 
 [[nodiscard]] bool ShouldShowFolderBriefInfo(const VFSListingItem &_item, bool _is_package) noexcept;
+[[nodiscard]] bool IsSystemMetadataEntry(std::string_view _filename) noexcept;
 [[nodiscard]] std::string FormatPosixPermissions(mode_t _mode);
 [[nodiscard]] FolderDirectContents CollectFolderDirectContents(VFSHost &_host,
                                                                std::string_view _path,
+                                                               bool _show_hidden = true,
                                                                size_t _max_preview = 15,
                                                                const VFSCancelChecker &_cancel = {});
 
