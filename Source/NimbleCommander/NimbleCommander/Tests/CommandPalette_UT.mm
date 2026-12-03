@@ -2,13 +2,17 @@
 #include "Tests.h"
 #include <NimbleCommander/Bootstrap/Actions.h>
 #include <NimbleCommander/States/FilePanels/Actions/OpenWithPicker.h>
+#include <NimbleCommander/States/FilePanels/Actions/ShowCommandPalette.h>
 #include <NimbleCommander/States/FilePanels/CommandPalette.h>
 #include <NimbleCommander/States/FilePanels/FinderReveal.h>
+#include <NimbleCommander/States/FilePanels/PanelAux.h>
 #include <NimbleCommander/States/FilePanels/PanelControllerActionsDispatcher.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
 #include <Panel/PanelData.h>
+#include <Utility/TemporaryFileStorageImpl.h>
+#include <Utility/UTIImpl.h>
 #include <VFS/VFSListingInput.h>
 
 #include <dirent.h>
@@ -37,9 +41,17 @@ using namespace nc::panel::command_palette;
 {
     return self;
 }
+- (NSWindow *)window
+{
+    return nil;
+}
 - (VFSListingItem)item
 {
     return m_Item;
+}
+- (std::vector<VFSListingItem>)selectedEntriesOrFocusedEntryWithDotDot
+{
+    return {m_Item};
 }
 - (const nc::panel::data::Model &)data
 {
@@ -96,6 +108,72 @@ TEST_CASE(PREFIX "The palette defaults to Cmd+P and Open With can be reassigned 
     CHECK([dispatcher bidForHandlingKeyDown:custom forPanelView:nil] == priority::High);
 }
 
+TEST_CASE(PREFIX "A pending application scan leaves command search and dismissal usable")
+{
+    [NSApplication sharedApplication];
+    nc::config::ConfigImpl config{"{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
+    nc::core::ActionsShortcutsManager manager{
+        nc::bootstrap::g_ActionsTags, nc::bootstrap::g_DefaultActionShortcuts, config};
+    nc::utility::TemporaryFileStorageImpl temporary{NSTemporaryDirectory().fileSystemRepresentation, "palette-test"};
+    nc::utility::UTIDBImpl uti;
+    nc::panel::FileOpener opener{temporary, uti, 0};
+
+    nc::vfs::ListingInput input;
+    input.hosts[0] = VFSHost::DummyHost();
+    input.directories[0] = "/project/";
+    input.filenames.emplace_back("file.txt");
+    input.unix_modes.emplace_back(S_IFREG | 0644);
+    input.unix_types.emplace_back(DT_REG);
+    const VFSListingItem entry{VFSListing::Build(std::move(input)), 0};
+    [[clang::objc_precise_lifetime]] NCCommandPaletteUTPanel *const panel =
+        [[NCCommandPaletteUTPanel alloc] initWithItem:entry];
+    NSMenuItem *const menu_item = [[NSMenuItem alloc] initWithTitle:@"Copy fixture" action:nil keyEquivalent:@""];
+    std::vector<MenuCommand> commands{{.item = menu_item, .path = menu_item.title}};
+
+    using namespace nc::panel::actions;
+    __block OpenWithApplicationsCompletion complete = nil;
+    __block int requests = 0;
+    NCCommandPaletteController *const palette = [[NCCommandPaletteController alloc]
+              initWithPanel:static_cast<PanelController *>(static_cast<id>(panel))
+                   commands:std::move(commands)
+                  appsFirst:false
+                 fileOpener:opener
+           shortcutsManager:manager
+        requestApplications:^OpenWithApplications(OpenWithApplicationsCompletion _completion) {
+          complete = [_completion copy];
+          ++requests;
+          return {};
+        }];
+    NCCommandPopover *const popover = [[NCCommandPopover alloc] initWithTitle:@"Search"];
+    const auto has_result = [&](NSString *_query, NSString *_title) {
+        for( NCCommandPopoverItem *item in [palette commandPopover:popover itemsForSearchString:_query] )
+            if( !item.sectionHeader && [item.title isEqualToString:_title] )
+                return true;
+        return false;
+    };
+    CHECK(has_result(@"copy", @"Copy fixture"));
+    CHECK_FALSE(has_result(@"viewer", @"Fixture Viewer"));
+    REQUIRE(complete != nil);
+    CHECK(requests == 1);
+    const auto apps = std::make_shared<const std::vector<OpenWithApplication>>(
+        std::vector<OpenWithApplication>{{.path = @"/System/Applications/Calculator.app", .name = @"Fixture Viewer"}});
+
+    SECTION("The live palette can search applications after discovery")
+    {
+        complete(apps);
+        CHECK(has_result(@"viewer", @"Fixture Viewer"));
+        CHECK(has_result(@"copy", @"Copy fixture"));
+    }
+
+    SECTION("Dismissal discards the outstanding reply")
+    {
+        [palette commandPopoverDidClose:popover];
+        complete(apps);
+        CHECK_FALSE(has_result(@"viewer", @"Fixture Viewer"));
+        CHECK(requests == 1);
+    }
+}
+
 // A target which reports its menu items as enabled or disabled
 @interface NCCommandPaletteUTTarget : NSObject <NSMenuItemValidation>
 @property(nonatomic) bool enable;
@@ -140,6 +218,7 @@ static std::vector<std::string> CommandPaletteUTRankedTitles(NSString *_query, s
 static std::vector<std::string> CommandPaletteUTPaths(const std::vector<MenuCommand> &_commands)
 {
     std::vector<std::string> paths;
+    paths.reserve(_commands.size());
     for( const MenuCommand &command : _commands )
         paths.emplace_back(command.path.UTF8String);
     return paths;
@@ -339,7 +418,7 @@ TEST_CASE(PREFIX "Search remembers the latest chosen result for a query across l
     CHECK(learned.matches == std::vector<size_t>{1, 0});
     CHECK(learned.best_match == 1);
     CHECK_FALSE(RankSearch(FoldQuery(@"rev"), candidates, reloaded, now).best_match);
-    CHECK_FALSE(RankSearch(query, candidates, reloaded, now + 31 * 86400.).best_match);
+    CHECK_FALSE(RankSearch(query, candidates, reloaded, now + (31 * 86400.)).best_match);
 }
 
 TEST_CASE(PREFIX "Best Match respects exact titles and current availability")

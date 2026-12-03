@@ -2,6 +2,9 @@
 #pragma once
 
 #include "DefaultAction.h"
+#include "OpenWithPicker.h"
+#include "../CommandPalette.h"
+#include <CUI/CommandPopover.h>
 
 namespace nc::utility {
 class ActionsShortcutsManager;
@@ -10,6 +13,21 @@ class ActionsShortcutsManager;
 namespace nc::panel {
 class FileOpener;
 }
+
+@interface NCCommandPaletteController : NSObject <NCCommandPopoverDelegate>
+
+- (instancetype)initWithPanel:(PanelController *)_panel
+                     commands:(std::vector<nc::panel::command_palette::MenuCommand>)_commands
+                    appsFirst:(bool)_apps_first
+                   fileOpener:(nc::panel::FileOpener &)_file_opener
+             shortcutsManager:(const nc::utility::ActionsShortcutsManager &)_shortcuts_manager
+          requestApplications:(nc::panel::actions::OpenWithApplicationsRequest)_request_applications;
+
+- (void)showRelativeToRect:(NSRect)_rect ofView:(NSView *)_view;
+
+- (void)close;
+
+@end
 
 namespace nc::panel::actions {
 

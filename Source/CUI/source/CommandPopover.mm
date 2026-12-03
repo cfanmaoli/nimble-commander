@@ -33,6 +33,7 @@ static constexpr double g_ContentViewCornerRadius = 10.;
 - (bool)processKeyDown:(NSEvent *)_event;
 - (void)selectRowAndScrollToIt:(NSInteger)_row;
 - (void)moveSelectionBy:(long)_direction;
+- (void)updateFilteringPreservingSelection:(bool)_preserve_selection;
 @property(readonly, nonatomic) bool numericHotkeysEnabled;
 @property(readonly, nonatomic) bool spaceTypesIntoSearch;
 // The maximum width of the popover, e.g. the width of the screen it's shown on. Zero means no limit.
@@ -846,8 +847,9 @@ static constexpr double g_ContentViewCornerRadius = 10.;
 - (void)moveSelectionBy:(long)_direction
 {
     const long rows = m_TableView.numberOfRows;
-    const long selected = m_TableView.selectedRow;
-    long row = selected == -1 ? (_direction > 0 ? -1 : rows) : selected;
+    long row = m_TableView.selectedRow;
+    if( row == -1 )
+        row = _direction > 0 ? -1 : rows;
     for( row += _direction; row >= 0 && row < rows; row += _direction ) {
         if( [self tableView:m_TableView shouldSelectRow:row] ) {
             [self selectRowAndScrollToIt:row];
@@ -873,6 +875,11 @@ static constexpr double g_ContentViewCornerRadius = 10.;
 
 - (void)updateFiltering
 {
+    [self updateFilteringPreservingSelection:false];
+}
+
+- (void)updateFilteringPreservingSelection:(bool)_preserve_selection
+{
     NSString *str = m_LabelTextField.stringValue ? m_LabelTextField.stringValue : @"";
     auto validate = [str](NCCommandPopoverItem *_item) -> bool {
         if( str.length == 0 )
@@ -894,6 +901,11 @@ static constexpr double g_ContentViewCornerRadius = 10.;
     if( new_filtered == m_FilteredItems )
         return; // nothing to do
 
+    NCCommandPopoverItem *selected_item = nil;
+    const auto selected_row = m_TableView.selectedRow;
+    if( _preserve_selection && selected_row >= 0 )
+        selected_item = m_FilteredItems[static_cast<size_t>(selected_row)];
+
     // Rows that move under a stationary pointer due to the reloading and resizing are not to be selected
     if( m_TableView.selectsOnlyOnMouseMovement )
         [m_TableView rememberMouseLocation];
@@ -907,7 +919,11 @@ static constexpr double g_ContentViewCornerRadius = 10.;
     m_Parent.contentSize = self.view.fittingSize;
     // Only once the list has its new height: scrolling within a list shrunk to a row or two would leave a leading
     // section header above the visible part after it grows again.
-    [self selectFirstSelectableRow];
+    const auto selected = std::ranges::find(m_FilteredItems, selected_item);
+    if( selected != m_FilteredItems.end() )
+        [self selectRowAndScrollToIt:std::distance(m_FilteredItems.begin(), selected)];
+    else
+        [self selectFirstSelectableRow];
 
     // Again afterwards, in case the pointer was moved meanwhile while outside the list
     if( m_TableView.selectsOnlyOnMouseMovement )
@@ -1290,6 +1306,12 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
 - (void)close
 {
     [m_Window close];
+}
+
+- (void)reloadSearchResults
+{
+    if( m_Window )
+        [m_Controller updateFilteringPreservingSelection:true];
 }
 
 - (void)windowDidResignKey:(NSNotification *)_notification

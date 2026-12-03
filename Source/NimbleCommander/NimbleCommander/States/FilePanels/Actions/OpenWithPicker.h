@@ -2,6 +2,7 @@
 #pragma once
 #include "DefaultAction.h"
 #include <VFS/VFS.h>
+#include <memory>
 #include <span>
 
 namespace nc::panel {
@@ -21,8 +22,14 @@ struct OpenWithApplication {
     NSString *name;
 };
 
+using OpenWithApplications = std::shared_ptr<const std::vector<OpenWithApplication>>;
+using OpenWithApplicationsCompletion = void (^)(OpenWithApplications);
+using OpenWithApplicationsRequest = OpenWithApplications (^)(OpenWithApplicationsCompletion);
+
 NSArray<NSString *> *RecentOpenWithApplications();
-std::vector<OpenWithApplication> GatherOpenWithApplications();
+// On the main queue, return a fresh cached result or start/join discovery and reply asynchronously.
+// Only the latest requester receives the reply because there is one command palette at a time.
+OpenWithApplications RequestOpenWithApplications(OpenWithApplicationsCompletion _completion);
 bool CanOpenWithApplication(std::span<const VFSListingItem> _items);
 bool OpenItemsWithApplication(const std::vector<VFSListingItem> &_items,
                               PanelController *_panel,

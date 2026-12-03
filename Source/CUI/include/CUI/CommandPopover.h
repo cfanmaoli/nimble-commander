@@ -74,6 +74,9 @@ enum class NCCommandPopoverAlignment : uint8_t {
 
 - (void)close;
 
+// Re-filter the current query, keeping the selected item if it is still present.
+- (void)reloadSearchResults;
+
 @property(nonatomic, nullable, weak) id<NCCommandPopoverDelegate> delegate;
 
 // The minimum width of the titles column, useful when the items can change while searching. Zero by default.

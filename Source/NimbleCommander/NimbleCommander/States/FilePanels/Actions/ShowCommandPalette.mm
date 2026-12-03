@@ -1,7 +1,5 @@
 // Copyright (C) 2026 The Das Commander contributors. Subject to GNU General Public License version 3.
 #include "ShowCommandPalette.h"
-#include "OpenWithPicker.h"
-#include "../CommandPalette.h"
 #include "../MainWindowFilePanelState.h"
 #include "../MainWindowFilePanelState+CommandLineSupport.h"
 #include "../FinderReveal.h"
@@ -9,7 +7,6 @@
 #include "../PanelController+DataAccess.h"
 #include "../PanelControllerActionsDispatcher.h"
 #include "../PanelView.h"
-#include <CUI/CommandPopover.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include <Utility/NSMenu+Hierarchical.h>
 #include <Utility/ObjCpp.h>
@@ -19,20 +16,6 @@
 
 using namespace nc::panel;
 using namespace nc::panel::command_palette;
-
-@interface NCCommandPaletteController : NSObject <NCCommandPopoverDelegate>
-
-- (instancetype)initWithPanel:(PanelController *)_panel
-                     commands:(std::vector<MenuCommand>)_commands
-                    appsFirst:(bool)_apps_first
-                   fileOpener:(FileOpener &)_file_opener
-             shortcutsManager:(const nc::utility::ActionsShortcutsManager &)_shortcuts_manager;
-
-- (void)showRelativeToRect:(NSRect)_rect ofView:(NSView *)_view;
-
-- (void)close;
-
-@end
 
 // The palette being shown, kept alive until it closes.
 static NCCommandPaletteController *g_CurrentPalette = nil;
@@ -117,9 +100,11 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     std::shared_ptr<const std::vector<VFSListingItem>> m_Selection;
     FileOpener *m_FileOpener;
     bool m_AppsFirst;
-    bool m_ApplicationsLoaded;
+    bool m_ApplicationsRequested;
     bool m_CanOpenWithApplication;
-    std::vector<actions::OpenWithApplication> m_Applications;
+    bool m_Closed;
+    actions::OpenWithApplicationsRequest m_RequestApplications;
+    actions::OpenWithApplications m_Applications;
     std::vector<MenuCommand> m_Commands;
     std::vector<Candidate> m_Candidates;
     std::u16string m_Query;
@@ -133,6 +118,7 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
                     appsFirst:(bool)_apps_first
                    fileOpener:(FileOpener &)_file_opener
              shortcutsManager:(const nc::utility::ActionsShortcutsManager &)_shortcuts_manager
+          requestApplications:(actions::OpenWithApplicationsRequest)_request_applications
 {
     self = [super init];
     if( self ) {
@@ -143,6 +129,7 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
         m_FileOpener = &_file_opener;
         m_AppsFirst = _apps_first;
         m_CanOpenWithApplication = actions::CanOpenWithApplication(*m_Selection);
+        m_RequestApplications = [_request_applications copy];
         m_Commands = std::move(_commands);
 
         NSMutableArray<NCCommandPopoverItem *> *const items = [NSMutableArray arrayWithCapacity:m_Commands.size() + 1];
@@ -252,14 +239,30 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     return items;
 }
 
-- (void)loadApplications
+- (void)useApplications:(actions::OpenWithApplications)_applications
 {
-    if( !m_CanOpenWithApplication || m_ApplicationsLoaded )
-        return;
-    m_Applications = actions::GatherOpenWithApplications();
-    for( const auto &app : m_Applications )
+    m_Applications = std::move(_applications);
+    m_Candidates.reserve(m_Candidates.size() + m_Applications->size());
+    for( const auto &app : *m_Applications )
         m_Candidates.emplace_back(app.name, app.name, true, ApplicationKey(app.path));
-    m_ApplicationsLoaded = true;
+}
+
+- (void)requestApplicationsIfNeeded
+{
+    if( !m_CanOpenWithApplication || m_ApplicationsRequested )
+        return;
+    m_ApplicationsRequested = true;
+    __weak NCCommandPaletteController *weak_self = self;
+    auto cached = m_RequestApplications(^(actions::OpenWithApplications _applications) {
+      NCCommandPaletteController *const palette = weak_self;
+      if( palette == nil || palette->m_Closed )
+          return;
+      [palette useApplications:std::move(_applications)];
+      if( !palette->m_Query.empty() )
+          [palette->m_Popover reloadSearchResults];
+    });
+    if( cached )
+        [self useApplications:std::move(cached)];
 }
 
 - (void)showRelativeToRect:(NSRect)_rect ofView:(NSView *)_view
@@ -280,7 +283,7 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     if( m_Query.empty() )
         return m_InitialItems;
 
-    [self loadApplications];
+    [self requestApplicationsIfNeeded];
     const auto ranking = RankSearch(m_Query, m_Candidates, UsageHistory(), NSDate.date.timeIntervalSince1970);
     NSMutableArray<NCCommandPopoverItem *> *const items = [NSMutableArray array];
     NSMutableArray<NCCommandPopoverItem *> *const locations = [NSMutableArray array];
@@ -298,7 +301,7 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
         else {
             if( app_count >= max_apps )
                 continue;
-            const auto &app = m_Applications[idx - m_Items.count];
+            const auto &app = (*m_Applications)[idx - m_Items.count];
             item = [self applicationItem:app.path name:app.name];
             group = apps;
             ++app_count;
@@ -321,6 +324,7 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
 
 - (void)commandPopoverDidClose:(NCCommandPopover *) [[maybe_unused]] _popover
 {
+    m_Closed = true;
     // The popover is still in the middle of closing, keep it and this controller alive until it's done.
     NCCommandPaletteController *const keep_alive = self;
     if( g_CurrentPalette == self )
@@ -455,11 +459,15 @@ void ShowCommandPalette::Perform(MainWindowFilePanelState *_target, id _sender) 
         return;
     }
 
-    NCCommandPaletteController *const palette = [[NCCommandPaletteController alloc] initWithPanel:panel
-                                                                                         commands:std::move(commands)
-                                                                                        appsFirst:from_panel != nil
-                                                                                       fileOpener:m_FileOpener
-                                                                                 shortcutsManager:m_ShortcutsManager];
+    NCCommandPaletteController *const palette = [[NCCommandPaletteController alloc]
+              initWithPanel:panel
+                   commands:std::move(commands)
+                  appsFirst:from_panel != nil
+                 fileOpener:m_FileOpener
+           shortcutsManager:m_ShortcutsManager
+        requestApplications:^OpenWithApplications(OpenWithApplicationsCompletion _completion) {
+          return RequestOpenWithApplications(_completion);
+        }];
     g_CurrentPalette = palette;
     const NSRect bounds = _target.bounds;
     [palette showRelativeToRect:NSMakeRect(0., bounds.size.height - 8., bounds.size.width, 0.) ofView:_target];

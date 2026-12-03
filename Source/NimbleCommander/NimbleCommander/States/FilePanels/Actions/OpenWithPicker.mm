@@ -4,8 +4,11 @@
 #include "../FinderReveal.h"
 #include "../PanelController.h"
 #include "../StateActionsDispatcher.h"
+#include <Base/dispatch_cpp.h>
 #include <algorithm>
+#include <chrono>
 #include <set>
+#include <utility>
 
 namespace nc::panel::actions {
 
@@ -34,7 +37,7 @@ static void StoreRecentApp(NSString *_app_path)
 
 // Gathers .app bundles from the standard application folders, also looking one level deep into plain subfolders
 // like "/Applications/Utilities". The result is sorted by display name.
-std::vector<OpenWithApplication> GatherOpenWithApplications()
+static std::vector<OpenWithApplication> GatherOpenWithApplications()
 {
     NSFileManager *const fm = NSFileManager.defaultManager;
     std::vector<NSURL *> roots;
@@ -79,6 +82,36 @@ std::vector<OpenWithApplication> GatherOpenWithApplications()
         return [_lhs.name localizedStandardCompare:_rhs.name] == NSOrderedAscending;
     });
     return apps;
+}
+
+OpenWithApplications RequestOpenWithApplications(OpenWithApplicationsCompletion _completion)
+{
+    dispatch_assert_main_queue();
+    using Clock = std::chrono::steady_clock;
+    constexpr std::chrono::seconds lifetime{60};
+    [[clang::no_destroy]] static OpenWithApplications cached;
+    static Clock::time_point refreshed;
+    static OpenWithApplicationsCompletion pending;
+
+    if( cached && Clock::now() - refreshed < lifetime )
+        return cached;
+
+    const bool running = pending != nil;
+    pending = [_completion copy];
+    if( !running ) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+          @autoreleasepool {
+              const auto apps = std::make_shared<const std::vector<OpenWithApplication>>(GatherOpenWithApplications());
+              dispatch_async(dispatch_get_main_queue(), ^{
+                cached = apps;
+                refreshed = Clock::now();
+                const auto notify = std::exchange(pending, nil);
+                notify(cached);
+              });
+          }
+        });
+    }
+    return {};
 }
 
 bool CanOpenWithApplication(std::span<const VFSListingItem> _items)
