@@ -420,6 +420,24 @@ static int CountMainWindows()
     return true;
 }
 
+- (void)terminalShellDidExit:(NCTermShellState *)_terminal
+{
+    dispatch_assert_main_queue();
+    if( _terminal == nil || _terminal != m_Terminal || _terminal.isShellAlive )
+        return;
+
+    [_terminal terminate];
+    // The shell cannot supply a working directory anymore. Keep the existing panel location.
+    m_Terminal = nil;
+    if( self.topmostState == _terminal ) {
+        [self ResignAsWindowState:_terminal];
+    }
+    else if( std::erase(m_WindowState, _terminal) != 0 ) {
+        // A viewer or an external editor can be above the terminal in the window state stack.
+        [_terminal windowStateDidResign];
+    }
+}
+
 - (void)requestTerminal:(const std::string &)_cwd
 {
     const bool reuse = m_Terminal.isShellAlive;

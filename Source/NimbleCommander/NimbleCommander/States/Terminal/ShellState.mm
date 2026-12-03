@@ -312,9 +312,12 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
         }
     });
 
-    m_Task->SetOnStateChange([=](ShellTask::TaskState _new_state) {
+    __weak NCMainWindowController *weak_controller = static_cast<NCMainWindowController *>(self.window.delegate);
+    m_Task->SetOnStateChange([weakself, weak_controller](ShellTask::TaskState _new_state) {
         if( const auto strongself = weakself )
             [strongself taskStateChanged:_new_state];
+        if( _new_state == ShellTask::TaskState::Dead )
+            dispatch_to_main_queue([weakself, weak_controller] { [weak_controller terminalShellDidExit:weakself]; });
     });
 
     // need right CWD here

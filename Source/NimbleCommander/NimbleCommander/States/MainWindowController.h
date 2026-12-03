@@ -30,6 +30,7 @@ enum class RunResult : unsigned char;
 - (void)requestViewerFor:(std::string)_filepath at:(std::shared_ptr<VFSHost>)_host;
 
 - (void)requestTerminal:(const std::string &)_cwd;
+- (void)terminalShellDidExit:(NCTermShellState *)_terminal;
 - (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd;
 - (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd withParameters:(const char *)_params;
 /**
