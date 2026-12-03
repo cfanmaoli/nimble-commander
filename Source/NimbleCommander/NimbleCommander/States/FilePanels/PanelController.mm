@@ -1559,7 +1559,6 @@ namespace {
     }
 
     [self clearFocusingRequest];
-    [self cancelPreviewSizeCalculation];
     [m_QuickSearch setSearchCriteria:nil];
 
     [self.state PanelPathChanged:self];
@@ -2084,6 +2083,7 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                     if( m_StreamingLoadId.load() != stream_id )
                         return;
                     const auto perf_begin = std::chrono::steady_clock::now();
+                    [self cancelPreviewSizeCalculation];
                     [self setListingIncomplete:false];
                     [m_View savePathState];
                     m_FlatView = false;
@@ -2235,6 +2235,9 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
     assert(_request != nullptr);
     assert(_request->VFS != nullptr);
     Log::Debug("[PanelController GoToDirWithContext] was called with {}", *_request);
+
+    if( nc::dispatch_is_main_queue() )
+        [self cancelPreviewSizeCalculation];
 
     // The sort order and the filters are owned by the model, which is main-thread-only - take a
     // snapshot of them here so that the heavy part of the load can run on a background queue.

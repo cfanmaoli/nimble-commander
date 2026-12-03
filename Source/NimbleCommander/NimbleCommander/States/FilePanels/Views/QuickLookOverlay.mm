@@ -178,6 +178,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     __weak PanelController *m_FolderPanel;
     std::string m_FolderPath;
     VFSHostWeakPtr m_FolderHost;
+    unsigned long m_FolderDataGeneration;
     bool m_FolderShowHidden;
     std::atomic_ullong m_FolderTicket;
     std::atomic_bool m_Closed;
@@ -191,6 +192,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     if( self ) {
         m_Bridge = &_vfs_bridge;
         m_Config = &_config;
+        m_FolderDataGeneration = 0;
         m_FolderShowHidden = true;
         m_FolderTicket = 0;
         m_Closed = false;
@@ -280,9 +282,11 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 
     const std::string path = _item.Path();
     const VFSHostPtr &host = _item.Host();
+    const unsigned long data_generation = _panel.dataGeneration;
     const bool show_hidden = _panel.data.HardFiltering().show_hidden;
     const bool had_previous_folder = !m_FolderPath.empty();
-    const bool is_new_folder = (path != m_FolderPath || host != m_FolderHost.lock());
+    const bool is_new_folder =
+        (path != m_FolderPath || host != m_FolderHost.lock() || data_generation != m_FolderDataGeneration);
 
     std::optional<uint64_t> calculated_size;
     if( &_panel.data.Listing() == _item.Listing().get() ) {
@@ -313,6 +317,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 
     m_FolderPath = path;
     m_FolderHost = host;
+    m_FolderDataGeneration = data_generation;
     m_FolderShowHidden = show_hidden;
     const uint64_t ticket = ++m_FolderTicket;
     [m_FolderView updateWithLoadingContents];
