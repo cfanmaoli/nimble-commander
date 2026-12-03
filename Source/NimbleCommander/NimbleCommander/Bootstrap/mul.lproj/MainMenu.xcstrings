@@ -3558,6 +3558,74 @@
           }
         }
       }
+    },
+    "CmD-mn-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Compare Folders in Detail…\"; ObjectID = \"CmD-mn-Itm\";",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Compare Folders in Detail…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "详细比较文件夹…"
+          }
+        }
+      }
+    },
+    "CLn-sh-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Show/Hide Command Line\"; ObjectID = \"CLn-sh-Itm\";",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show/Hide Command Line"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示/隐藏命令行"
+          }
+        }
+      }
+    },
+    "CLn-fc-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Focus Command Line\"; ObjectID = \"CLn-fc-Itm\";",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Focus Command Line"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦命令行"
+          }
+        }
+      }
+    },
+    "CmP-pl-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Command Palette...\"; ObjectID = \"CmP-pl-Itm\";",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Command Palette..."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板…"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -162,6 +162,23 @@
           }
         }
       }
+    },
+    "OPf-Fl-Cel.title" : {
+      "comment" : "Class = \"NSButtonCell\"; title = \"Terminal in opposite panel follows the panel's folder\"; ObjectID = \"OPf-Fl-Cel\";",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Terminal in opposite panel follows the panel's folder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对侧面板中的终端跟随当前面板目录"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
