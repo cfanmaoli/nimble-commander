@@ -174,11 +174,10 @@ static const NSEdgeInsets g_Insets = {.top = 2., .left = 5., .bottom = 2., .righ
 
 - (void)scrollWheel:(NSEvent *)theEvent
 {
-    if( m_Terminal && m_Terminal->IsAlternateScreen() ) {
-        if( m_Terminal->HasMouseTracking() || m_Terminal->AlternateScrollEnabled() ) {
-            [m_View scrollWheel:theEvent];
-            return;
-        }
+    if( m_Terminal && (m_Terminal->HasMouseTracking() ||
+                       (m_Terminal->IsAlternateScreen() && m_Terminal->AlternateScrollEnabled())) ) {
+        [m_View scrollWheel:theEvent];
+        return;
     }
 
     NSRect scrollRect = [self documentVisibleRect];

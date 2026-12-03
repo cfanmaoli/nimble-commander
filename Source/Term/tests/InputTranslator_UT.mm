@@ -1,5 +1,7 @@
-// Copyright (C) 2020-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2020-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <InputTranslatorImpl.h>
+#include <Terminal.h>
+#include <Carbon/Carbon.h>
 #include "Tests.h"
 
 #define PREFIX "nc::term::InputTranslatorImpl "
@@ -36,10 +38,11 @@ TEST_CASE(PREFIX "Mouse reporting: X10")
     }
     SECTION("LB up, (0,0)")
     {
+        // X10 mode (DECSET 9) is press-only per xterm spec
         event.type = MouseEvent::LUp;
         event.x = 0;
         event.y = 0;
-        expect("\x1B[M#!!");
+        expect("");
     }
     SECTION("MB down, (0,0)")
     {
@@ -69,9 +72,10 @@ TEST_CASE(PREFIX "Mouse reporting: X10")
     }
     SECTION("Limits: 223, 223")
     {
+        // X10 coordinate byte overflows past 222 (222 + 33 = 255) and is dropped per spec
         event.x = 223;
         event.y = 223;
-        expect("\x1B[M \xFF\xFF");
+        expect("");
     }
 }
 
@@ -153,9 +157,10 @@ TEST_CASE(PREFIX "Mouse reporting: Normal")
     }
     SECTION("Limits: 223, 223")
     {
+        // X10 coordinate byte overflows past 222 (222 + 33 = 255) and is dropped per spec
         event.x = 223;
         event.y = 223;
-        expect("\x1B[M \xFF\xFF");
+        expect("");
     }
     SECTION("Shift")
     {
@@ -276,9 +281,10 @@ TEST_CASE(PREFIX "Mouse reporting: UTF8")
     }
     SECTION("Limits: 2015, 2015")
     {
+        // UTF-8 mode encodes 2015 + 33 = U+0800 (\xE0\xA0\x80)
         event.x = 2015;
         event.y = 2015;
-        expect("\x1B[M \xDF\xBF\xDF\xBF");
+        expect("\x1B[M \xE0\xA0\x80\xE0\xA0\x80");
     }
     SECTION("Shift")
     {
@@ -437,6 +443,259 @@ TEST_CASE(PREFIX "Pasting")
         it.SetBracketedPaste(true);
         it.ProcessPaste("Hello");
         CHECK(output == "\x1B[200~Hello\x1B[201~");
+    }
+    SECTION("Unbracketed newline converted to CR and ESC sanitized")
+    {
+        it.SetBracketedPaste(false);
+        it.ProcessPaste("a\nb\x1B[201~");
+        CHECK(output == "a\rb [201~");
+    }
+    SECTION("Bracketed ESC injection sanitized")
+    {
+        it.SetBracketedPaste(true);
+        it.ProcessPaste("safe\x1B[201~evil");
+        CHECK(output == "\x1B[200~safe [201~evil\x1B[201~");
+    }
+}
+
+namespace {
+
+NSEvent *MakeKeyEvent(NSEventType _type,
+                      unsigned short _keycode,
+                      NSString *_chars,
+                      NSString *_chars_ignoring,
+                      NSEventModifierFlags _mods = 0,
+                      BOOL _repeat = NO)
+{
+    return [NSEvent keyEventWithType:_type
+                            location:NSZeroPoint
+                       modifierFlags:_mods
+                           timestamp:0
+                        windowNumber:0
+                             context:nil
+                          characters:_chars
+         charactersIgnoringModifiers:_chars_ignoring
+                           isARepeat:_repeat
+                             keyCode:_keycode];
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "Keyboard encoding via NSEvent")
+{
+    std::string output;
+    InputTranslatorImpl it;
+    it.SetOuput([&output](std::span<const std::byte> _bytes) {
+        output.assign(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+    });
+
+    SECTION("Plain letter")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_A, @"a", @"a"));
+        CHECK(output == "a");
+    }
+    SECTION("Shifted letter")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_A, @"A", @"A", NSEventModifierFlagShift));
+        CHECK(output == "A");
+    }
+    SECTION("Ctrl+C")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_C, @"\x03", @"c", NSEventModifierFlagControl));
+        CHECK(output == "\x03");
+    }
+    SECTION("Ctrl+Space")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Space, @" ", @" ", NSEventModifierFlagControl));
+        CHECK(output == std::string("\0", 1));
+    }
+    SECTION("Ctrl+I and Ctrl+M in legacy mode send Tab and CR")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_I, @"\t", @"i", NSEventModifierFlagControl));
+        CHECK(output == "\t");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_M, @"\r", @"m", NSEventModifierFlagControl));
+        CHECK(output == "\r");
+    }
+    SECTION("Ctrl+punctuation ([, \\, ], ^, _)")
+    {
+        it.ProcessKeyDown(
+            MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_LeftBracket, @"\x1B", @"[", NSEventModifierFlagControl));
+        CHECK(output == "\x1B");
+
+        it.ProcessKeyDown(
+            MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_Backslash, @"\x1C", @"\\", NSEventModifierFlagControl));
+        CHECK(output == "\x1C");
+
+        it.ProcessKeyDown(
+            MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_RightBracket, @"\x1D", @"]", NSEventModifierFlagControl));
+        CHECK(output == "\x1D");
+
+        it.ProcessKeyDown(MakeKeyEvent(
+            NSEventTypeKeyDown, kVK_ANSI_6, @"\x1E", @"^", NSEventModifierFlagControl | NSEventModifierFlagShift));
+        CHECK(output == "\x1E");
+
+        it.ProcessKeyDown(MakeKeyEvent(
+            NSEventTypeKeyDown, kVK_ANSI_Minus, @"\x1F", @"_", NSEventModifierFlagControl | NSEventModifierFlagShift));
+        CHECK(output == "\x1F");
+    }
+    SECTION("Arrows normal and application cursor keys")
+    {
+        auto *up = MakeKeyEvent(NSEventTypeKeyDown, kVK_UpArrow, @"\uF700", @"\uF700");
+        it.ProcessKeyDown(up);
+        CHECK(output == "\x1B[A");
+
+        it.SetApplicationCursorKeys(true);
+        it.ProcessKeyDown(up);
+        CHECK(output == "\x1BOA");
+    }
+    SECTION("Modified arrows")
+    {
+        auto *shift_up = MakeKeyEvent(NSEventTypeKeyDown, kVK_UpArrow, @"\uF700", @"\uF700", NSEventModifierFlagShift);
+        it.ProcessKeyDown(shift_up);
+        CHECK(output == "\x1B[1;2A");
+
+        auto *ctrl_right =
+            MakeKeyEvent(NSEventTypeKeyDown, kVK_RightArrow, @"\uF703", @"\uF703", NSEventModifierFlagControl);
+        it.ProcessKeyDown(ctrl_right);
+        CHECK(output == "\x1B[1;5C");
+    }
+    SECTION("Tab and Shift+Tab")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Tab, @"\t", @"\t"));
+        CHECK(output == "\t");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Tab, @"\x19", @"\t", NSEventModifierFlagShift));
+        CHECK(output == "\x1B[Z");
+    }
+    SECTION("Function keys F1-F12 and nav keys")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_F1, @"\uF704", @"\uF704"));
+        CHECK(output == "\x1BOP");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_F5, @"\uF708", @"\uF708"));
+        CHECK(output == "\x1B[15~");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_F12, @"\uF70F", @"\uF70F"));
+        CHECK(output == "\x1B[24~");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Home, @"\uF729", @"\uF729"));
+        CHECK(output == "\x1B[H");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_End, @"\uF72B", @"\uF72B"));
+        CHECK(output == "\x1B[F");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ForwardDelete, @"\uF728", @"\uF728"));
+        CHECK(output == "\x1B[3~");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Delete, @"\x7F", @"\x7F"));
+        CHECK(output == "\x7F");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Return, @"\r", @"\r"));
+        CHECK(output == "\r");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Escape, @"\x1B", @"\x1B"));
+        CHECK(output == "\x1B");
+    }
+    SECTION("Option key types macOS character by default")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_A, @"å", @"a", NSEventModifierFlagOption));
+        CHECK(output == "å");
+    }
+    SECTION("KeyUp produces nothing in legacy mode")
+    {
+        output = "sentinel";
+        it.ProcessKeyUp(MakeKeyEvent(NSEventTypeKeyUp, kVK_ANSI_A, @"a", @"a"));
+        CHECK(output == "sentinel");
+    }
+}
+
+TEST_CASE(PREFIX "Terminal-attached modes: Kitty keyboard, wheel, SGR-Pixels, focus, alternate scroll")
+{
+    Terminal term(80, 24);
+    std::string output;
+    InputTranslatorImpl it;
+    it.SetOuput([&output](std::span<const std::byte> _bytes) {
+        output.assign(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+    });
+    it.AttachToTerminal(&term);
+
+    SECTION("Kitty keyboard protocol disambiguate + release events")
+    {
+        // Enable disambiguate (1) + report events (2) = 3
+        term.Feed("\x1B[>3u");
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Escape, @"\x1B", @"\x1B"));
+        CHECK(output == "\x1B[27u");
+
+        it.ProcessKeyUp(MakeKeyEvent(NSEventTypeKeyUp, kVK_Escape, @"\x1B", @"\x1B"));
+        CHECK(output == "\x1B[27;1:3u");
+
+        // In Kitty mode, Ctrl+[ and Ctrl+I send disambiguated CSI-u sequences
+        it.ProcessKeyDown(
+            MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_LeftBracket, @"\x1B", @"[", NSEventModifierFlagControl));
+        CHECK(output == "\x1B[91;5u");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_I, @"\t", @"i", NSEventModifierFlagControl));
+        CHECK(output == "\x1B[105;5u");
+    }
+    SECTION("Mouse wheel in SGR mode")
+    {
+        term.Feed("\x1B[?1000;1006h");
+        MouseEvent ev;
+        ev.x = 5;
+        ev.y = 3;
+        ev.type = MouseEvent::WheelUp;
+        it.ProcessMouseEvent(ev);
+        CHECK(output == "\x1B[<64;6;4M");
+
+        ev.type = MouseEvent::WheelDown;
+        it.ProcessMouseEvent(ev);
+        CHECK(output == "\x1B[<65;6;4M");
+    }
+    SECTION("SGR-Pixels mode (1016)")
+    {
+        term.Feed("\x1B[?1000;1016h");
+        InputTranslator::PixelMouseEvent px;
+        px.x = 123.f;
+        px.y = 45.f;
+        px.cell_width = 10;
+        px.cell_height = 20;
+        px.screen_width = 800;
+        px.screen_height = 480;
+        px.type = MouseEvent::LDown;
+        it.ProcessPixelMouseEvent(px);
+        CHECK(output == "\x1B[<0;123;45M");
+    }
+    SECTION("Focus reporting mode (1004)")
+    {
+        output.clear();
+        it.ProcessFocus(true);
+        CHECK(output.empty());
+
+        term.Feed("\x1B[?1004h");
+        it.ProcessFocus(true);
+        CHECK(output == "\x1B[I");
+
+        it.ProcessFocus(false);
+        CHECK(output == "\x1B[O");
+    }
+    SECTION("Alternate scroll mode (1007)")
+    {
+        term.Feed("\x1B[?1007h");
+        output.clear();
+        // On primary screen: does nothing
+        it.ProcessAlternateScroll(2);
+        CHECK(output.empty());
+
+        // Enter alternate screen
+        term.Feed("\x1B[?1049h");
+        it.ProcessAlternateScroll(2);
+        CHECK(output == "\x1B[A\x1B[A");
+
+        // Enable DECCKM
+        term.Feed("\x1B[?1h");
+        it.ProcessAlternateScroll(-1);
+        CHECK(output == "\x1BOB");
     }
 }
 

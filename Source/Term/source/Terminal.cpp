@@ -411,6 +411,14 @@ bool Terminal::AlternateScrollEnabled() const noexcept
     return GetMode(GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL);
 }
 
+GhosttyKittyKeyFlags Terminal::KittyKeyboardFlags() const noexcept
+{
+    const std::lock_guard lock{m_Lock};
+    uint8_t flags = 0;
+    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags);
+    return flags;
+}
+
 std::string Terminal::Title() const
 {
     const std::lock_guard lock{m_Lock};

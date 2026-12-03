@@ -191,6 +191,8 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
             return MouseEvent::RDrag;
         case NSEventTypeRightMouseUp:
             return MouseEvent::RUp;
+        case NSEventTypeMouseMoved:
+            return MouseEvent::Motion;
         default:
             return MouseEvent::LDown;
     }
@@ -209,6 +211,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     int m_LastScreenFullHeight;
     bool m_ReportsSizeByOccupiedContent;
     bool m_IsFirstResponder;
+    bool m_IsFocused;
     bool m_AllowCursorBlinking;
     bool m_CursorShouldBlink;
     bool m_TerminalCursorBlinking;
@@ -229,7 +232,9 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     ColorMap m_Colors;
     std::shared_ptr<Settings> m_Settings;
     int m_SettingsNotificationTicket;
-    std::pair<int, int> m_LastMouseCell;
+    NSTrackingArea *m_MouseMovedTrackingArea;
+    double m_ScrollWheelAccumulatorY;
+    double m_ScrollWheelAccumulatorX;
 }
 
 @synthesize fpsDrawer = m_FPS;
@@ -255,12 +260,15 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
         m_AllowCursorBlinking = true;
         m_IsFirstResponder = false;
+        m_IsFocused = false;
         m_CursorShouldBlink = false;
         m_TerminalCursorBlinking = true;
         m_HasVisibleBlinkingSpaces = false;
         m_SettingsNotificationTicket = 0;
         m_DefaultCursorMode = CursorMode::BlinkingBlock;
-        m_LastMouseCell = {0, 0};
+        m_MouseMovedTrackingArea = nil;
+        m_ScrollWheelAccumulatorY = 0.0;
+        m_ScrollWheelAccumulatorX = 0.0;
 
         __weak NCTermView *weak_self = self;
         m_BlinkScheduler = utility::BlinkScheduler([weak_self] {
@@ -363,12 +371,28 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 - (void)AttachToTerminal:(nc::term::Terminal *)_terminal
 {
     m_Terminal = _terminal;
+    if( m_InputTranslator )
+        m_InputTranslator->AttachToTerminal(m_Terminal);
     [self syncThemeToTerminal];
 }
 
 - (void)AttachToInputTranslator:(nc::term::InputTranslator *)_input_translator
 {
     m_InputTranslator = _input_translator;
+    if( m_InputTranslator )
+        m_InputTranslator->AttachToTerminal(m_Terminal);
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_MouseMovedTrackingArea ) {
+        [self removeTrackingArea:m_MouseMovedTrackingArea];
+        m_MouseMovedTrackingArea = nil;
+    }
+    const NSTrackingAreaOptions opts = NSTrackingMouseMoved | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
+    m_MouseMovedTrackingArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:opts owner:self userInfo:nil];
+    [self addTrackingArea:m_MouseMovedTrackingArea];
 }
 
 - (void)setAllowCursorBlinking:(bool)allowCursorBlinking
@@ -398,14 +422,18 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     if( [character length] == 1 && m_Terminal )
         m_Terminal->ClearSelection();
 
-    if( m_InputTranslator ) {
-        if( m_Terminal )
-            m_InputTranslator->SetApplicationCursorKeys(m_Terminal->ApplicationCursorKeysEnabled());
+    if( m_InputTranslator )
         m_InputTranslator->ProcessKeyDown(event);
-    }
+
     if( m_Terminal )
         m_Terminal->ScrollViewportBottom();
     [self scrollToBottom];
+}
+
+- (void)keyUp:(NSEvent *)event
+{
+    if( m_InputTranslator )
+        m_InputTranslator->ProcessKeyUp(event);
 }
 
 - (NSSize)intrinsicContentSize
@@ -989,6 +1017,64 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     }
 }
 
+- (void)mouseMoved:(NSEvent *)_event
+{
+    if( m_Terminal && m_Terminal->GetMode(GHOSTTY_MODE_MOUSE_EVENT_ANY) ) {
+        [self passMouseEvent:_event];
+        return;
+    }
+    [super mouseMoved:_event];
+}
+
+- (void)scrollWheel:(NSEvent *)_event
+{
+    if( !m_Terminal || !m_InputTranslator )
+        return;
+
+    int lines_y = 0;
+    int lines_x = 0;
+    if( _event.hasPreciseScrollingDeltas ) {
+        const double line_h = std::max(1.0, m_FontCache->Height());
+        const double char_w = std::max(1.0, m_FontCache->Width());
+        m_ScrollWheelAccumulatorY += _event.scrollingDeltaY;
+        m_ScrollWheelAccumulatorX += _event.scrollingDeltaX;
+        lines_y = static_cast<int>(std::trunc(m_ScrollWheelAccumulatorY / line_h));
+        lines_x = static_cast<int>(std::trunc(m_ScrollWheelAccumulatorX / char_w));
+        m_ScrollWheelAccumulatorY -= static_cast<double>(lines_y) * line_h;
+        m_ScrollWheelAccumulatorX -= static_cast<double>(lines_x) * char_w;
+    }
+    else {
+        lines_y = static_cast<int>(std::lround(_event.scrollingDeltaY));
+        lines_x = static_cast<int>(std::lround(_event.scrollingDeltaX));
+        if( lines_y == 0 && _event.scrollingDeltaY != 0.0 )
+            lines_y = _event.scrollingDeltaY > 0.0 ? 1 : -1;
+        if( lines_x == 0 && _event.scrollingDeltaX != 0.0 )
+            lines_x = _event.scrollingDeltaX > 0.0 ? 1 : -1;
+    }
+
+    if( m_Terminal->HasMouseTracking() ) {
+        if( lines_y != 0 ) {
+            const auto type =
+                lines_y > 0 ? InputTranslator::MouseEvent::WheelUp : InputTranslator::MouseEvent::WheelDown;
+            const int count = std::min(std::abs(lines_y), 32);
+            for( int i = 0; i < count; ++i )
+                [self passMouseEvent:_event withType:type];
+        }
+        if( lines_x != 0 ) {
+            const auto type =
+                lines_x > 0 ? InputTranslator::MouseEvent::WheelLeft : InputTranslator::MouseEvent::WheelRight;
+            const int count = std::min(std::abs(lines_x), 32);
+            for( int i = 0; i < count; ++i )
+                [self passMouseEvent:_event withType:type];
+        }
+        return;
+    }
+
+    if( m_Terminal->IsAlternateScreen() && m_Terminal->AlternateScrollEnabled() && lines_y != 0 ) {
+        m_InputTranslator->ProcessAlternateScroll(lines_y);
+    }
+}
+
 - (void)handleSelectionWithTripleClick:(NSEvent *)event
 {
     if( !m_Terminal )
@@ -1067,9 +1153,6 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     NSString *const text = [paste_board stringForType:NSPasteboardTypeString];
     if( !text || !m_InputTranslator )
         return;
-
-    if( m_Terminal )
-        m_InputTranslator->SetBracketedPaste(m_Terminal->BracketedPasteEnabled());
 
     if( const char *utf8 = text.UTF8String )
         m_InputTranslator->ProcessPaste(utf8);
@@ -1304,7 +1387,13 @@ ANSI_COLOR(ansiColorF, setAnsiColorF, 15);
 {
     const auto wnd = self.window;
     const bool is_wnd_active = wnd.isKeyWindow;
-    m_CursorShouldBlink = is_wnd_active && m_IsFirstResponder;
+    const bool focused = is_wnd_active && m_IsFirstResponder;
+    if( m_IsFocused != focused ) {
+        m_IsFocused = focused;
+        if( m_InputTranslator )
+            m_InputTranslator->ProcessFocus(focused);
+    }
+    m_CursorShouldBlink = focused;
     [self updateBlinkSheduling];
     self.needsDisplay = YES;
 }
@@ -1318,84 +1407,33 @@ ANSI_COLOR(ansiColorF, setAnsiColorF, 15);
 
 - (void)passMouseEvent:(NSEvent *)_event
 {
+    [self passMouseEvent:_event withType:NSEventTypeToMouseEventType(_event.type)];
+}
+
+- (void)passMouseEvent:(NSEvent *)_event withType:(InputTranslator::MouseEvent::Type)_type
+{
     if( !m_Terminal || !m_InputTranslator )
         return;
 
-    constexpr auto has = [](const auto &_container, const auto &_value) -> bool {
-        return std::find(std::begin(_container), std::end(_container), _value) != std::end(_container);
-    };
-
-    const bool mode_sgr = m_Terminal->GetMode(GHOSTTY_MODE_MOUSE_FORMAT_SGR);
-    const bool mode_utf8 = m_Terminal->GetMode(GHOSTTY_MODE_MOUSE_FORMAT_UTF8);
-    const bool mode_x10 = m_Terminal->GetMode(GHOSTTY_MODE_MOUSE_EVENT_X10);
-    const bool mode_normal = m_Terminal->GetMode(GHOSTTY_MODE_MOUSE_EVENT_NORMAL);
-    const bool mode_button = m_Terminal->GetMode(GHOSTTY_MODE_MOUSE_EVENT_BUTTON);
-    const bool mode_any = m_Terminal->GetMode(GHOSTTY_MODE_MOUSE_EVENT_ANY);
-
-    if( mode_sgr )
-        m_InputTranslator->SetMouseReportingMode(InputTranslator::MouseReportingMode::SGR);
-    else if( mode_utf8 )
-        m_InputTranslator->SetMouseReportingMode(InputTranslator::MouseReportingMode::UTF8);
-    else if( mode_x10 && !mode_normal && !mode_button && !mode_any )
-        m_InputTranslator->SetMouseReportingMode(InputTranslator::MouseReportingMode::X10);
-    else
-        m_InputTranslator->SetMouseReportingMode(InputTranslator::MouseReportingMode::Normal);
-
-    const NSEventType type = _event.type;
     const utility::NSEventModifierFlagsHolder flags = _event.modifierFlags;
     const NSPoint location_px = [self convertPoint:_event.locationInWindow fromView:nil];
-    const auto [col, vp_row] = [self projectViewportPoint:location_px];
-    const std::pair<int, int> location_cell{static_cast<int>(col), static_cast<int>(vp_row)};
-    const bool location_cell_changed = (location_cell != m_LastMouseCell);
-    m_LastMouseCell = location_cell;
+    const auto sb = m_Terminal->GetScrollbar();
+    const double cell_w = std::max(1.0, m_FontCache->Width());
+    const double cell_h = std::max(1.0, m_FontCache->Height());
+    const double viewport_top_px = static_cast<double>(sb.offset) * cell_h;
 
-    if( mode_any || mode_button ) {
-        constexpr std::array<NSEventType, 9> types = {NSEventTypeLeftMouseDown,
-                                                      NSEventTypeLeftMouseDragged,
-                                                      NSEventTypeLeftMouseUp,
-                                                      NSEventTypeOtherMouseDown,
-                                                      NSEventTypeOtherMouseDragged,
-                                                      NSEventTypeOtherMouseUp,
-                                                      NSEventTypeRightMouseDown,
-                                                      NSEventTypeRightMouseDragged,
-                                                      NSEventTypeRightMouseUp};
-        constexpr std::array<NSEventType, 3> movement_types = {
-            NSEventTypeLeftMouseDragged, NSEventTypeOtherMouseDragged, NSEventTypeRightMouseDragged};
-        if( !has(types, type) )
-            return;
-        if( !location_cell_changed && has(movement_types, type) )
-            return;
-    }
-    else if( mode_normal ) {
-        constexpr std::array<NSEventType, 6> types = {NSEventTypeLeftMouseDown,
-                                                      NSEventTypeLeftMouseUp,
-                                                      NSEventTypeOtherMouseDown,
-                                                      NSEventTypeOtherMouseUp,
-                                                      NSEventTypeRightMouseDown,
-                                                      NSEventTypeRightMouseUp};
-        if( !has(types, type) )
-            return;
-    }
-    else if( mode_x10 ) {
-        constexpr std::array<NSEventType, 3> types = {
-            NSEventTypeLeftMouseDown, NSEventTypeRightMouseDown, NSEventTypeOtherMouseDown};
-        if( !has(types, type) )
-            return;
-    }
-    else {
-        return;
-    }
-
-    InputTranslator::MouseEvent evt;
-    evt.type = NSEventTypeToMouseEventType(type);
-    evt.x = static_cast<short>(col);
-    evt.y = static_cast<short>(vp_row);
-    if( mode_normal || mode_button || mode_any ) {
-        evt.shift = flags.is_shift();
-        evt.alt = flags.is_option();
-        evt.control = flags.is_control();
-    }
-    m_InputTranslator->ProcessMouseEvent(evt);
+    InputTranslator::PixelMouseEvent evt;
+    evt.x = static_cast<float>(std::max(0.0, location_px.x));
+    evt.y = static_cast<float>(std::max(0.0, location_px.y - viewport_top_px));
+    evt.cell_width = static_cast<uint32_t>(std::max(1L, std::lround(cell_w)));
+    evt.cell_height = static_cast<uint32_t>(std::max(1L, std::lround(cell_h)));
+    evt.screen_width = static_cast<uint32_t>(m_Terminal->Width()) * evt.cell_width;
+    evt.screen_height = static_cast<uint32_t>(m_Terminal->Height()) * evt.cell_height;
+    evt.type = _type;
+    evt.shift = flags.is_shift();
+    evt.alt = flags.is_option();
+    evt.control = flags.is_control();
+    m_InputTranslator->ProcessPixelMouseEvent(evt);
 }
 
 @end

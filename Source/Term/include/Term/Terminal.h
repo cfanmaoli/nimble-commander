@@ -113,6 +113,7 @@ public:
     [[nodiscard]] bool BracketedPasteEnabled() const noexcept;
     [[nodiscard]] bool ApplicationCursorKeysEnabled() const noexcept;
     [[nodiscard]] bool AlternateScrollEnabled() const noexcept;
+    [[nodiscard]] GhosttyKittyKeyFlags KittyKeyboardFlags() const noexcept;
     [[nodiscard]] std::string Title() const;
 
     // Viewport scrolling (thread-safe).
