@@ -87,8 +87,7 @@ LibSSH2Session::~LibSSH2Session()
     }
 
     if( m_SSH ) {
-        libssh2_session_disconnect_ex(
-            m_SSH, SSH_DISCONNECT_BY_APPLICATION, "Farewell from Nimble Commander-Fork!", "");
+        libssh2_session_disconnect_ex(m_SSH, SSH_DISCONNECT_BY_APPLICATION, "Farewell from Nimble Commander-Fork!", "");
         libssh2_session_free(m_SSH);
         m_SSH = nullptr;
     }

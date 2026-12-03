@@ -98,15 +98,15 @@ public:
 
     // Pipelining parameters, exposed for the tests.
     static constexpr size_t MaxRequestsInFlight = 64;
-    static constexpr size_t MaxBytesInFlight = 8 * 1024 * 1024;
+    static constexpr size_t MaxBytesInFlight = 8uz * 1024 * 1024;
     static constexpr size_t DefaultChunkSize = 32768;
-    static constexpr size_t MaxChunkSize = 255 * 1024;
+    static constexpr size_t MaxChunkSize = 255uz * 1024;
     // Room for the headers of a READ reply or a WRITE request (length, type, id, a handle of up to 256 bytes,
     // offset and data length) within the maximum packet length.
     static constexpr size_t PacketOverhead = 512;
     // The I/O size offered to callers. The copying operation reads this much into its 2 MB buffers without
     // clamping it, so it must never exceed 2 MB.
-    static constexpr size_t PreferredIOSizeBytes = 2 * 1024 * 1024;
+    static constexpr size_t PreferredIOSizeBytes = 2uz * 1024 * 1024;
 
 private:
     struct Process;
@@ -122,7 +122,7 @@ private:
     void ParseIncoming();
     void Fail(Error _error);
     void ReleaseAskpass(); // no more questions from ssh will be answered
-    Error ErrorFromStderr(long _default_code) const;
+    [[nodiscard]] Error ErrorFromStderr(long _default_code) const;
 
     uint32_t Send(const std::function<std::vector<uint8_t>(uint32_t _id)> &_encoder);
     std::expected<proto::Packet, Error> Await(uint32_t _id);
@@ -132,7 +132,7 @@ private:
     std::expected<Attributes, Error> ExpectAttrs(const proto::Packet &_packet);
     std::expected<std::string, Error> ExpectSingleName(const proto::Packet &_packet);
     Error ReplyError(const proto::Packet &_packet); // a status error or a protocol desync
-    const std::string *FindHandle(Handle _handle) const;
+    [[nodiscard]] const std::string *FindHandle(Handle _handle) const;
 
     Params m_Params;
     std::unique_ptr<Process> m_Process;

@@ -354,16 +354,16 @@ static NSString *MessageForRunResult(cmdline::RunResult _result)
     const VFSHostPtr native = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
     if( cmdline::IsHomeRelative(_path) ) {
         // "~" is always the home folder on this Mac, even when the panel shows an archive or a server.
-        candidates.push_back({native, cmdline::Resolve(_path, "/", home)});
+        candidates.push_back({.host = native, .path = cmdline::Resolve(_path, "/", home)});
     }
     else if( _panel.isUniform ) {
         // Paths are resolved in the location the panel shows, like Go > Go to Folder does: relative paths and
         // ".." move inside an archive or on a server. An absolute path that doesn't exist there is looked up on
         // this Mac, so that "/Users" leaves an archive.
         const VFSHostPtr &host = _panel.vfs;
-        candidates.push_back({host, cmdline::Resolve(_path, _panel.currentDirectoryPath, home)});
+        candidates.push_back({.host = host, .path = cmdline::Resolve(_path, _panel.currentDirectoryPath, home)});
         if( !host->IsNativeFS() && _path.front() == '/' )
-            candidates.push_back({native, cmdline::Resolve(_path, "/", home)});
+            candidates.push_back({.host = native, .path = cmdline::Resolve(_path, "/", home)});
     }
     else {
         // A panel with items from several folders, e.g. search results: relative paths start in the last folder of
@@ -371,7 +371,7 @@ static NSString *MessageForRunResult(cmdline::RunResult _result)
         std::string base_folder = _panel.history.LastNativeDirectoryVisited();
         if( base_folder.empty() )
             base_folder = home;
-        candidates.push_back({native, cmdline::Resolve(_path, base_folder, home)});
+        candidates.push_back({.host = native, .path = cmdline::Resolve(_path, base_folder, home)});
     }
 
     // Where the panel was when the line was submitted: the answer only counts if it is still there.

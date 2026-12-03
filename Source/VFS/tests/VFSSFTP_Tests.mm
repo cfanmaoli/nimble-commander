@@ -596,7 +596,9 @@ struct OpenSSHEnv {
         WriteKey("user3_ecdsa", g_Alpine_User3ECDSA);
         WriteKey("user4_ed25519", g_Alpine_User4ED25519);
         WriteKey("user9_ed25519", g_Alpine_User9ED25519);
-        std::ofstream{known_hosts};
+        {
+            const std::ofstream empty{known_hosts};
+        }
         std::ofstream cfg{config};
         cfg << "Host nc-alias\n"
             << "    HostName " << g_Alpine_Address << "\n"
@@ -717,7 +719,7 @@ TEST_CASE(PREFIX "OpenSSH: write and read back a file larger than the pipelining
     const OpenSSHEnv env;
     const auto host = env.Host();
     const std::string path = "/home/user4/big.bin";
-    constexpr size_t size = sftp::OpenSSHSession::MaxBytesInFlight * 2 + 12'345;
+    constexpr size_t size = (sftp::OpenSSHSession::MaxBytesInFlight * 2) + 12'345;
     const std::vector<std::byte> data = RandomBytes(size, 42);
 
     SECTION("in one call")
@@ -1064,7 +1066,7 @@ TEST_CASE(PREFIX "OpenSSH: a dead ssh process is reported, not crashed on", "[do
     REQUIRE(kill(pid, SIGKILL) == 0);
 
     // writing into the closed pipe must neither raise SIGPIPE nor hang
-    std::vector<std::byte> data(1024 * 1024);
+    std::vector<std::byte> data(1024uz * 1024);
     const auto handle = (*session)->Open("/home/user4/never", sftp::OpenFlags::Write | sftp::OpenFlags::Create, 0600);
     REQUIRE(!handle);
     CHECK(handle.error() == Error{sftp::ErrorDomain, sftp::Errors::ssh_exited});
@@ -1434,8 +1436,8 @@ TEST_CASE(PREFIX "OpenSSH: cancelling a connection closes its open question", "[
 TEST_CASE("SFTP throughput of the engines", "[.][docker][sftp-perf]")
 {
     const OpenSSHEnv env;
-    constexpr size_t size = 100 * 1024 * 1024;
-    constexpr size_t buffer = 2 * 1024 * 1024;
+    constexpr size_t size = 100uz * 1024 * 1024;
+    constexpr size_t buffer = 2uz * 1024 * 1024;
     const std::vector<std::byte> data = RandomBytes(size, 7);
     std::vector<std::byte> back(size);
 
@@ -1473,7 +1475,7 @@ TEST_CASE("SFTP throughput of the engines", "[.][docker][sftp-perf]")
             CHECK(back == data);
             const auto mbps = [&](auto _d) { return 100.0 / std::chrono::duration<double>(_d).count(); };
             std::cout << _name << " round " << round << ": write " << mbps(t1 - t0) << " MB/s, read " << mbps(t2 - t1)
-                      << " MB/s" << std::endl;
+                      << " MB/s\n";
         }
         REQUIRE(_host->Unlink(path));
     };

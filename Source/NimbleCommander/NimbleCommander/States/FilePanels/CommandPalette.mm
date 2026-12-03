@@ -31,7 +31,7 @@ constexpr double g_Day = 24 * 60 * 60;
 bool IsWordSeparator(char16_t _c) noexcept
 {
     if( _c < 0x80 )
-        return !((_c >= u'a' && _c <= u'z') || (_c >= u'A' && _c <= u'Z') || (_c >= u'0' && _c <= u'9'));
+        return (_c < u'a' || _c > u'z') && (_c < u'A' || _c > u'Z') && (_c < u'0' || _c > u'9');
     return _c == u'›' || _c == u'…' || _c == u' ' || _c == u'–' || _c == u'—';
 }
 
@@ -214,14 +214,14 @@ std::optional<int> FuzzyScore(std::u16string_view _query, std::u16string_view _t
         int best_with_gap = g_Impossible;
         for( size_t j = i; j < m; ++j ) {
             if( j >= 2 && prev[j - 2] != g_Impossible )
-                best_with_gap = std::max(best_with_gap, prev[j - 2] + static_cast<int>(j - 2) * g_GapPenalty);
+                best_with_gap = std::max(best_with_gap, prev[j - 2] + (static_cast<int>(j - 2) * g_GapPenalty));
             if( _text[j] != _query[i] )
                 continue;
             int best = g_Impossible;
             if( prev[j - 1] != g_Impossible )
                 best = prev[j - 1] + g_ConsecutiveBonus;
             if( best_with_gap != g_Impossible ) // gap of (j - k - 1) characters
-                best = std::max(best, best_with_gap - static_cast<int>(j - 1) * g_GapPenalty);
+                best = std::max(best, best_with_gap - (static_cast<int>(j - 1) * g_GapPenalty));
             if( best != g_Impossible )
                 cur[j] = best + bonus(j);
         }
@@ -296,7 +296,7 @@ void SearchHistory::Record(std::string_view _key, std::u16string_view _query, do
     // Long searches can still influence an item's general usage without retaining their text.
     if( _query.size() > g_MaxRecordedQueryLength )
         _query = {};
-    m_Visits.push_back({std::string{_key}, std::u16string{_query}, _now});
+    m_Visits.push_back({.key = std::string{_key}, .query = std::u16string{_query}, .time = _now});
     if( m_Visits.size() > g_MaxVisits )
         m_Visits.erase(m_Visits.begin());
 }
@@ -338,7 +338,7 @@ SearchRanking RankSearch(std::u16string_view _query,
     SearchRanking result;
     if( _query.empty() ) {
         result.matches.resize(_candidates.size());
-        std::iota(result.matches.begin(), result.matches.end(), size_t{0});
+        std::ranges::iota(result.matches, size_t{0});
         return result;
     }
 
@@ -354,7 +354,10 @@ SearchRanking RankSearch(std::u16string_view _query,
         const Candidate &candidate = _candidates[i];
         if( const auto score = CandidateScore(_query, candidate) ) {
             const auto usage = _history.Relevance(candidate.key, _query, _now);
-            scored.push_back({i, *score + usage.boost, candidate.exact_title == _query, usage.last_query_match});
+            scored.push_back({.index = i,
+                              .score = *score + usage.boost,
+                              .exact = candidate.exact_title == _query,
+                              .last_query_match = usage.last_query_match});
         }
     }
 

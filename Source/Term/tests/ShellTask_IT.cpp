@@ -1270,7 +1270,7 @@ static int ZombiesInProcessGroup(pid_t _pgid)
     size_t size = 0;
     if( sysctl(mib, 4, nullptr, &size, nullptr, 0) != 0 )
         return -1;
-    std::vector<kinfo_proc> procs(size / sizeof(kinfo_proc) + 8);
+    std::vector<kinfo_proc> procs((size / sizeof(kinfo_proc)) + 8);
     size = procs.size() * sizeof(kinfo_proc);
     if( sysctl(mib, 4, procs.data(), &size, nullptr, 0) != 0 )
         return -1;
@@ -1322,7 +1322,9 @@ TEST_CASE(PREFIX "IsAtIdlePrompt() sees programs in the foreground")
         REQUIRE(WaitIdlePromptToBecome(shell, true, 5s));
 
         // After the prompt: the program's process group owns the terminal.
-        std::ofstream{dir.directory / "fg"};
+        {
+            const std::ofstream marker{dir.directory / "fg"};
+        }
         seen = prompts;
         shell.WriteChildInput("\n");
         REQUIRE(next_prompt(seen));
@@ -1333,7 +1335,9 @@ TEST_CASE(PREFIX "IsAtIdlePrompt() sees programs in the foreground")
 
         // After the prompt: a command substitution runs in the shell's own process group, as programs started by the
         // line editor's key bindings do (e.g. fzf). The terminal still belongs to the shell, the other process tells.
-        std::ofstream{dir.directory / "sub"};
+        {
+            const std::ofstream marker{dir.directory / "sub"};
+        }
         seen = prompts;
         shell.WriteChildInput("\n");
         REQUIRE(next_prompt(seen));
@@ -1496,7 +1500,7 @@ TEST_CASE(PREFIX "WriteCommandAtIdlePrompt() reports a line it couldn't write")
 
     // Far more than the terminal's input queue takes at once: the write stops instead of blocking. Nothing counts as
     // sent, and the state is back at Shell: only the start of a line was written, which waits at the prompt.
-    const std::string huge = std::string(256 * 1024, 'x') + "\n";
+    const std::string huge = std::string(256uz * 1024, 'x') + "\n";
     CHECK(shell.WriteCommandAtIdlePrompt(huge) == ShellTask::CommandResult::Failed);
     CHECK(shell.State() == TaskState::Shell);
     CHECK(external == 0);

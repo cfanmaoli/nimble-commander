@@ -14,27 +14,27 @@ TEST_CASE(PREFIX "Parse recognises empty lines, paths, cd and commands")
         Kind kind;
         std::string_view argument;
     } const tcs[] = {
-        {"", Kind::Empty, ""},
-        {"   \t ", Kind::Empty, ""},
-        {"/Users/me", Kind::Navigate, "/Users/me"},
-        {"  ../foo  ", Kind::Navigate, "../foo"},
-        {"~/Documents", Kind::Navigate, "~/Documents"},
-        {"cd", Kind::Navigate, "~"},
-        {"  cd  ", Kind::Navigate, "~"},
-        {"cd ..", Kind::Navigate, ".."},
-        {"cd..", Kind::Navigate, ".."},
-        {"cd\t/tmp", Kind::Navigate, "/tmp"},
-        {"cd   My Folder", Kind::Navigate, "My Folder"},
-        {"cd 'My Folder'", Kind::Navigate, "My Folder"},
-        {"cd My\\ Folder", Kind::Navigate, "My Folder"},
-        {"\"/Volumes/Data Disk\"", Kind::Navigate, "/Volumes/Data Disk"},
-        {"cdrom", Kind::Navigate, "cdrom"}, // a folder named "cdrom", not "cd rom"
-        {"cd.", Kind::Navigate, "cd."},
-        {"!ls -la", Kind::Run, "ls -la"},
-        {"  !  make test  ", Kind::Run, "make test"},
-        {"!", Kind::Run, ""},
-        {"!cd /tmp", Kind::Run, "cd /tmp"},
-        {"foo!", Kind::Navigate, "foo!"},
+        {.line = "", .kind = Kind::Empty, .argument = ""},
+        {.line = "   \t ", .kind = Kind::Empty, .argument = ""},
+        {.line = "/Users/me", .kind = Kind::Navigate, .argument = "/Users/me"},
+        {.line = "  ../foo  ", .kind = Kind::Navigate, .argument = "../foo"},
+        {.line = "~/Documents", .kind = Kind::Navigate, .argument = "~/Documents"},
+        {.line = "cd", .kind = Kind::Navigate, .argument = "~"},
+        {.line = "  cd  ", .kind = Kind::Navigate, .argument = "~"},
+        {.line = "cd ..", .kind = Kind::Navigate, .argument = ".."},
+        {.line = "cd..", .kind = Kind::Navigate, .argument = ".."},
+        {.line = "cd\t/tmp", .kind = Kind::Navigate, .argument = "/tmp"},
+        {.line = "cd   My Folder", .kind = Kind::Navigate, .argument = "My Folder"},
+        {.line = "cd 'My Folder'", .kind = Kind::Navigate, .argument = "My Folder"},
+        {.line = "cd My\\ Folder", .kind = Kind::Navigate, .argument = "My Folder"},
+        {.line = "\"/Volumes/Data Disk\"", .kind = Kind::Navigate, .argument = "/Volumes/Data Disk"},
+        {.line = "cdrom", .kind = Kind::Navigate, .argument = "cdrom"}, // a folder named "cdrom", not "cd rom"
+        {.line = "cd.", .kind = Kind::Navigate, .argument = "cd."},
+        {.line = "!ls -la", .kind = Kind::Run, .argument = "ls -la"},
+        {.line = "  !  make test  ", .kind = Kind::Run, .argument = "make test"},
+        {.line = "!", .kind = Kind::Run, .argument = ""},
+        {.line = "!cd /tmp", .kind = Kind::Run, .argument = "cd /tmp"},
+        {.line = "foo!", .kind = Kind::Navigate, .argument = "foo!"},
     };
     for( const auto &tc : tcs ) {
         INFO(tc.line);
@@ -73,25 +73,25 @@ TEST_CASE(PREFIX "Resolve paths against a base folder")
         std::string_view path;
         std::string_view expected;
     } const tcs[] = {
-        {"", ""},
-        {"/", "/"},
-        {"/tmp", "/tmp"},
-        {"/tmp/", "/tmp"},
-        {"/tmp/../var/./log", "/var/log"},
-        {"/..", "/"},
-        {"~", "/Users/me"},
-        {"~/", "/Users/me"},
-        {"~/Documents/", "/Users/me/Documents"},
-        {"~/..", "/Users"},
-        {"~user", "/Users/me/Projects/~user"},
-        {".", "/Users/me/Projects"},
-        {"..", "/Users/me"},
-        {"../..", "/Users"},
-        {"../../../../..", "/"},
-        {"src", "/Users/me/Projects/src"},
-        {"src/main.cpp", "/Users/me/Projects/src/main.cpp"},
-        {"./src/../docs", "/Users/me/Projects/docs"},
-        {"My Folder", "/Users/me/Projects/My Folder"},
+        {.path = "", .expected = ""},
+        {.path = "/", .expected = "/"},
+        {.path = "/tmp", .expected = "/tmp"},
+        {.path = "/tmp/", .expected = "/tmp"},
+        {.path = "/tmp/../var/./log", .expected = "/var/log"},
+        {.path = "/..", .expected = "/"},
+        {.path = "~", .expected = "/Users/me"},
+        {.path = "~/", .expected = "/Users/me"},
+        {.path = "~/Documents/", .expected = "/Users/me/Documents"},
+        {.path = "~/..", .expected = "/Users"},
+        {.path = "~user", .expected = "/Users/me/Projects/~user"},
+        {.path = ".", .expected = "/Users/me/Projects"},
+        {.path = "..", .expected = "/Users/me"},
+        {.path = "../..", .expected = "/Users"},
+        {.path = "../../../../..", .expected = "/"},
+        {.path = "src", .expected = "/Users/me/Projects/src"},
+        {.path = "src/main.cpp", .expected = "/Users/me/Projects/src/main.cpp"},
+        {.path = "./src/../docs", .expected = "/Users/me/Projects/docs"},
+        {.path = "My Folder", .expected = "/Users/me/Projects/My Folder"},
     };
     for( const auto &tc : tcs ) {
         INFO(tc.path);
@@ -130,6 +130,7 @@ TEST_CASE(PREFIX "IsSafeText refuses control characters, separators and invalid 
         "echo ok\u2028; rm -rf ~",   // line separator
         "echo ok\u2029; rm -rf ~",   // paragraph separator
         "a\x80z",                    // a lone continuation byte
+        // NOLINTNEXTLINE(bugprone-suspicious-missing-comma)
         "a\x9b"
         "31m",               // a raw C1 byte (CSI in 8-bit terminals)
         "a\xC0\x8A",         // overlong line feed

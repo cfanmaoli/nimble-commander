@@ -49,6 +49,7 @@ static NSModalResponse
 RunModal(NSAlert *_alert, const std::shared_ptr<PromptState> &_state, bool _decline_shortcuts = false)
 {
     NSWindow *const window = _alert.window;
+    // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
     const std::shared_ptr<PromptState> state = _state;
     NSTimer *const timer = [NSTimer timerWithTimeInterval:0.2
                                                   repeats:YES

@@ -31,6 +31,7 @@ static HelperResult RunHelper(const std::vector<std::string> &_env, const std::s
         env_storage.emplace_back(*e);
     env_storage.insert(env_storage.end(), _env.begin(), _env.end());
     std::vector<char *> envp;
+    envp.reserve(env_storage.size() + 1);
     for( auto &e : env_storage )
         envp.push_back(e.data());
     envp.push_back(nullptr);
@@ -315,6 +316,7 @@ TEST_CASE(PREFIX "concurrent questions are asked one at a time and answered once
                                 },
                                 .poll = std::chrono::milliseconds{5}}};
     std::vector<std::thread> threads;
+    threads.reserve(4);
     std::atomic_int answered = 0;
     for( int i = 0; i < 4; ++i )
         threads.emplace_back([&] {
@@ -469,6 +471,7 @@ struct RunningHelper {
             env_storage.emplace_back(*e);
         env_storage.insert(env_storage.end(), _env.begin(), _env.end());
         std::vector<char *> envp;
+        envp.reserve(env_storage.size() + 1);
         for( auto &e : env_storage )
             envp.push_back(e.data());
         envp.push_back(nullptr);

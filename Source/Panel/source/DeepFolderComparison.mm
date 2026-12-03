@@ -261,7 +261,7 @@ struct Walker {
     std::vector<std::byte> left_buffer;
     std::vector<std::byte> right_buffer;
 
-    bool Cancelled() const { return cancel && cancel(); }
+    [[nodiscard]] bool Cancelled() const { return cancel && cancel(); }
 
     std::expected<void, Error> Walk(const std::string &_left_dir,
                                     const std::string &_right_dir,
@@ -303,9 +303,9 @@ struct Walker {
         std::vector<KeyedItem> keyed;
         keyed.reserve(left->size() + right->size());
         for( const Item &item : *left )
-            keyed.push_back({MatchingKey(item.name, options.case_insensitive), &item, false});
+            keyed.push_back({.key = MatchingKey(item.name, options.case_insensitive), .item = &item, .right = false});
         for( const Item &item : *right )
-            keyed.push_back({MatchingKey(item.name, options.case_insensitive), &item, true});
+            keyed.push_back({.key = MatchingKey(item.name, options.case_insensitive), .item = &item, .right = true});
         std::ranges::sort(keyed, [](const KeyedItem &_a, const KeyedItem &_b) {
             return std::tie(_a.key, _a.right, _a.item->name) < std::tie(_b.key, _b.right, _b.item->name);
         });
@@ -454,7 +454,7 @@ struct Walker {
         if( !right )
             return std::unexpected(right.error());
 
-        constexpr size_t chunk = 256 * 1024;
+        constexpr size_t chunk = 256uz * 1024;
         left_buffer.resize(chunk);
         right_buffer.resize(chunk);
         // Fills the buffer as far as the file allows, as Read() may return less than asked for.

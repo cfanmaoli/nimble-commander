@@ -88,11 +88,16 @@ enum CopyingJob::Stage CopyingJob::Stage() const noexcept
     return m_Stage;
 }
 
+void CopyingJob::SetPreflight(std::function<bool(const VFSCancelChecker &)> _preflight)
+{
+    m_Preflight = std::move(_preflight);
+}
+
 void CopyingJob::Perform()
 {
     SetStage(Stage::Preparing);
 
-    if( preflight && (!preflight([this] { return IsStopped(); }) || IsStopped()) ) {
+    if( m_Preflight && (!m_Preflight([this] { return IsStopped(); }) || IsStopped()) ) {
         Stop();
         return;
     }

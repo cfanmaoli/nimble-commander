@@ -358,7 +358,7 @@ TEST_CASE(PREFIX "simultaneous OpenSSH restores share a single host creation")
         std::atomic_int opens{0};
         std::atomic_int reads{0};
 
-        bool GetPassword(const Connection &, std::string &_password) override
+        bool GetPassword(const Connection & /*_conn*/, std::string &_password) override
         {
             _password = "test-password";
             if( ++reads == 2 )
@@ -366,7 +366,8 @@ TEST_CASE(PREFIX "simultaneous OpenSSH restores share a single host creation")
             return true;
         }
 
-        VFSHostPtr CreateSFTPHost(const SFTP &, const std::string &, bool) override
+        VFSHostPtr
+        CreateSFTPHost(const SFTP & /*_sftp*/, const std::string & /*_passwd*/, bool /*_interactive*/) override
         {
             if( ++opens == 1 )
                 started.set_value();

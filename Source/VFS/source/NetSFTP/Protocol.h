@@ -53,6 +53,7 @@ enum class Type : uint8_t {
 };
 
 // SSH_FX_* status codes of SFTP v3. They have the same values as sftp::Errors::fx_*.
+// NOLINTNEXTLINE(performance-enum-size)
 enum class StatusCode : uint32_t {
     Ok = 0,
     Eof = 1,

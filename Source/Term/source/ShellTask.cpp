@@ -1153,7 +1153,7 @@ static std::optional<bool> HasOtherLiveProcessInGroup(pid_t _pgid, pid_t _except
         if( sysctl(mib, 4, nullptr, &size, nullptr, 0) != 0 )
             return std::nullopt;
         // Room for a few more processes that may start meanwhile.
-        std::vector<kinfo_proc> procs(size / sizeof(kinfo_proc) + 4);
+        std::vector<kinfo_proc> procs((size / sizeof(kinfo_proc)) + 4);
         size = procs.size() * sizeof(kinfo_proc);
         if( sysctl(mib, 4, procs.data(), &size, nullptr, 0) != 0 ) {
             if( errno == ENOMEM )

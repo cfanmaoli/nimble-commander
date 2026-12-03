@@ -447,7 +447,7 @@ bool CanCopy(const dc::Entry &_entry, Direction _direction)
     if( _parent ) {
         const NSRect parent = _parent.frame;
         const NSSize size = self.window.frame.size;
-        [self.window setFrameOrigin:NSMakePoint(NSMidX(parent) - size.width / 2, NSMidY(parent) - size.height / 2)];
+        [self.window setFrameOrigin:NSMakePoint(NSMidX(parent) - (size.width / 2), NSMidY(parent) - (size.height / 2))];
     }
     else
         [self.window center];
