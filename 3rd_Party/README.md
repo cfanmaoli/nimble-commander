@@ -48,6 +48,7 @@ already built `.a` files.
 | lexilla         | 5.5.0      | 2026.06.01 | https://github.com/ScintillaOrg/lexilla.git
 | libarchive      | 3.8.11     | 2026.10.30 | https://github.com/libarchive/libarchive.git
 | libcxx          | 21.x       | 2024.03.05 | https://github.com/llvm/llvm-project.git
+| libghostty-vt   | 1.0.2      | 2026.11.25 | https://github.com/ghostty-org/ghostty
 | libssh2         | 1.11.1     | 2024.10.16 | https://github.com/libssh2/libssh2.git
 | lz4             | 1.11.1     | 2026.11.10 | https://github.com/lz4/lz4.git
 | lzma(xz)        | 5.8.4      | 2026.09.09 | https://github.com/tukaani-project/xz.git
