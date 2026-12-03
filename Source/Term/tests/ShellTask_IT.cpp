@@ -4,6 +4,7 @@
 #include "AtomicHolder.h"
 
 #include <Base/CommonPaths.h>
+#include <Base/algo.h>
 #include <Base/dispatch_cpp.h>
 #include <Base/mach_time.h>
 #include <ShellTask.h>
@@ -1478,21 +1479,39 @@ TEST_CASE(PREFIX "WriteCommandAtIdlePrompt() reports a line it couldn't write")
         if( _state == TaskState::ProgramExternal )
             ++external;
     });
-    REQUIRE(shell.Launch(dir.directory));
-    REQUIRE(WaitIdlePromptToSettle(shell));
+    const auto with_stopped_shell = [&](const auto &_check) {
+        REQUIRE(shell.Launch(dir.directory));
+        REQUIRE(WaitIdlePromptToSettle(shell));
+        const pid_t pid = shell.ShellPID();
+        REQUIRE(pid > 0);
+        REQUIRE(kill(pid, SIGSTOP) == 0);
+        {
+            const auto resume = at_scope_end([pid] { kill(pid, SIGCONT); });
+            REQUIRE(WaitFor(
+                [pid] {
+                    proc_bsdinfo info{};
+                    constexpr int size = static_cast<int>(sizeof(info));
+                    return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_status == SSTOP;
+                },
+                5s));
+            _check();
+        }
+        shell.Terminate();
+    };
 
-    // Far more than the terminal's input queue takes at once: the write stops instead of blocking. Nothing counts as
-    // sent, and the state is back at Shell: only the start of a line was written, which waits at the prompt.
+    // With no consumer, the nonblocking write must stop before it reaches the newline. A partial line leaves Shell
+    // idle.
     const std::string huge = std::string(256uz * 1024, 'x') + "\n";
-    CHECK(shell.WriteCommandAtIdlePrompt(huge) == ShellTask::CommandResult::Failed);
-    CHECK(shell.State() == TaskState::Shell);
-    CHECK(external == 0);
-    shell.Terminate();
+    with_stopped_shell([&] {
+        CHECK(shell.WriteCommandAtIdlePrompt(huge) == ShellTask::CommandResult::Failed);
+        CHECK(shell.State() == TaskState::Shell);
+        CHECK(external == 0);
+    });
 
-    // If a part that was written ends a line, the shell runs it: the state stays ProgramExternal until its prompt.
-    REQUIRE(shell.Launch(dir.directory));
-    REQUIRE(WaitIdlePromptToSettle(shell));
-    CHECK(shell.WriteCommandAtIdlePrompt("true\n" + huge) == ShellTask::CommandResult::Failed);
-    CHECK(external == 1);
-    shell.Terminate();
+    // A partial write that queues a whole first line remains ProgramExternal until the shell reports its next prompt.
+    with_stopped_shell([&] {
+        CHECK(shell.WriteCommandAtIdlePrompt("true\n" + huge) == ShellTask::CommandResult::Failed);
+        CHECK(shell.State() == TaskState::ProgramExternal);
+        CHECK(external == 1);
+    });
 }
