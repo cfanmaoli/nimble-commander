@@ -13,4 +13,5 @@
 #include "ShellTask.cpp"
 #include "SingleTask.cpp"
 #include "Task.cpp"
+#include "Terminal.cpp"
 #include "TranslateMaps.cpp"

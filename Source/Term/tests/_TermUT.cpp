@@ -5,3 +5,4 @@
 #include "Parser2_UT.cpp"
 #include "Screen_UT.cpp"
 #include "ScreenBuffer_UT.cpp"
+#include "Terminal_UT.cpp"
