@@ -200,6 +200,9 @@ jobs:
         fi
         xcodebuild -version
     - uses: actions/checkout@v5
+      with:
+        # Include the base parent of the synthetic PR merge commit used for the build.
+        fetch-depth: 2
     - name: Install the test dependencies
       run: command -v xcpretty >/dev/null 2>&1 || gem install xcpretty
     - name: Cache the Homebrew downloads
@@ -215,6 +218,7 @@ jobs:
       env:
         CONFIGS: ${{ matrix.group.configs }}
         RUN_TIDY: ${{ matrix.group.run_tidy }}
+        CLANG_TIDY_BASE: ${{ github.event.pull_request.base.sha || '' }}
       run: |
         set -euo pipefail
         mkdir -p Scripts/ci-logs
@@ -229,8 +233,13 @@ jobs:
             cp Scripts/run_all_unit_tests.tmp/xcodebuild.log "Scripts/ci-logs/xcodebuild-${cfg}.log" || true
             echo "::endgroup::"
             echo "::group::clang-tidy"
-            export PATH="$(brew --prefix)/opt/llvm@${LLVM_VERSION}/bin:$PATH"
-            (cd Scripts && ./run_clang_tidy.sh --check --use-db run_all_unit_tests.tmp)
+            llvm_bin="$(brew --prefix)/opt/llvm@${LLVM_VERSION}/bin"
+            export PATH="$llvm_bin:$PATH"
+            tidy_args=()
+            if [ -n "$CLANG_TIDY_BASE" ]; then
+              tidy_args+=(--base "$CLANG_TIDY_BASE")
+            fi
+            (cd Scripts && ./run_clang_tidy.sh --check --use-db run_all_unit_tests.tmp "${tidy_args[@]}")
             rm -rf Scripts/run_all_unit_tests.tmp
             echo "::endgroup::"
           else

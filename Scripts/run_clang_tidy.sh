@@ -34,8 +34,9 @@ APPLY="${LLVM_BIN_DIR}/clang-apply-replacements"
 SCRIPTS_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 ROOT_DIR=$(cd "$SCRIPTS_DIR/.." && pwd)
 
-# Usage: run_clang_tidy.sh [--check] [--use-db <dir>] [--files <list>]
+# Usage: run_clang_tidy.sh [--check [--base <rev>]] [--use-db <dir>] [--files <list>]
 check_mode=0
+base_ref=""
 use_db=""
 files_list=""
 while [ $# -gt 0 ]; do
@@ -43,6 +44,10 @@ while [ $# -gt 0 ]; do
         --check)
             echo "Dry run - only checking the clang-tidy rules"
             check_mode=1
+            ;;
+        --base)
+            shift
+            base_ref="$1"
             ;;
         --use-db)
             shift
@@ -59,6 +64,11 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+if [ -n "$base_ref" ] && [ "$check_mode" -ne 1 ]; then
+    echo "--base requires --check." >&2
+    exit 1
+fi
 
 if [ -n "${use_db}" ]; then
     # Reuse the compilation database that run_all_unit_tests.sh has produced, instead of
@@ -108,6 +118,7 @@ sed -i '' 's/-ivfsstatcache[^"]*\.sdkstatcache//g' "${DB_DIR}/compile_commands.j
 # the command line itself and rejects anything unknown.
 python3 - "${DB_DIR}/compile_commands.json" <<'PYTHON'
 import json
+import os
 import re
 import sys
 
@@ -120,6 +131,8 @@ unwanted = [
 with open(path) as file:
     database = json.load(file)
 for entry in database:
+    # Xcode can spell a worktree under /tmp with a different prefix than pwd.
+    entry["file"] = os.path.realpath(os.path.join(entry["directory"], entry["file"]))
     command = entry["command"]
     for pattern in unwanted:
         command = re.sub(pattern, "", command)
@@ -190,7 +203,7 @@ if [ $check_mode -eq 1 ]; then
      -clang-tidy-binary ${TIDY} \
      -clang-apply-replacements-binary ${APPLY} \
      -j $(sysctl -n hw.activecpu) \
-     -use-color 1 \
+     -use-color 0 \
      "${ROOT_DIR}/Source/.*" 2>&1 | tee ${LOG_FILE}
 else
     echo "Running in fix mode. Fixes will be applied."
@@ -206,9 +219,43 @@ else
      "${ROOT_DIR}/Source/.*" 2>&1 | tee ${LOG_FILE}
 fi
 
-# Exit with non-zero if in check mode and any issues were found
+# Always analyze the full compilation database in CI so included headers are checked.
+# For a PR, block on warnings in files that it changes and keep all diagnostics in the log.
 if [ $check_mode -eq 1 ]; then
-    if grep -q "warning:" ${LOG_FILE} || grep -q "error:" ${LOG_FILE}; then
+    issues=0
+    if [ -n "$base_ref" ]; then
+        python3 - "$ROOT_DIR" "$base_ref" "$LOG_FILE" <<'PYTHON' || issues=$?
+import os
+import re
+import subprocess
+import sys
+
+root, base, log_file = sys.argv[1:]
+paths = subprocess.check_output(
+    ["git", "-C", root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--", "Source"]
+)
+changed = {os.path.realpath(os.path.join(root, os.fsdecode(path))) for path in paths.split(b"\0") if path}
+config_changed = os.path.join(root, "Source/.clang-tidy") in changed
+warning = re.compile(r"^(/.+):\d+:\d+: warning:")
+ignored = 0
+failed = False
+with open(log_file, encoding="utf-8", errors="replace") as log:
+    for line in log:
+        if "error:" in line:
+            failed = True
+        elif "warning:" in line:
+            match = warning.match(line)
+            if not config_changed and match and os.path.realpath(match[1]) not in changed:
+                ignored += 1
+            else:
+                failed = True
+print(f"clang-tidy reported {ignored} warnings outside the changed files.")
+sys.exit(int(failed))
+PYTHON
+    elif grep -Eq "warning:|error:" "$LOG_FILE"; then
+        issues=1
+    fi
+    if [ "$issues" -ne 0 ]; then
         echo "Clang-tidy check failed. Please run Scripts/run_clang_tidy.sh before submitting your code."
         exit 1
     else
