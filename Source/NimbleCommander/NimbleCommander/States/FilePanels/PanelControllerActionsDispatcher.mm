@@ -5,6 +5,7 @@
 #include <Utility/NSMenu+Hierarchical.h>
 #include "PanelController.h"
 #include "PanelView.h"
+#include <Panel/PanelData.h>
 #include "MainWindowFilePanelState.h"
 #include "Helpers/Pasteboard.h"
 #include "Actions/GoToFolder.h"
@@ -102,9 +103,18 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
         // For an ordinary folder, Space calculates its size and displays brief folder info in the opposite panel.
         if( [self showPreviewShouldCalculateFolderSize] ) {
             if( _handle ) {
-                [self OnCalculateSizes:self];
-                if( [m_PC.state quickLookOverlayForPanel:m_PC make:true] )
+                if( m_PC.data.Stats().selected_entries_amount > 0 ) {
+                    [self OnCalculateSizes:self];
+                    if( [m_PC.state quickLookOverlayForPanel:m_PC make:true] )
+                        [m_PC updateAttachedQuickLook];
+                }
+                else if( [m_PC.state quickLookOverlayForPanel:m_PC make:true] ) {
+                    [m_PC calculateSizeForPreviewedItem:m_PC.view.item debounce:false force:true];
                     [m_PC updateAttachedQuickLook];
+                }
+                else {
+                    [self OnCalculateSizes:self];
+                }
             }
             return view::BiddingPriority::High;
         }

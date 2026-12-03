@@ -1178,6 +1178,8 @@ std::expected<uint64_t, Error> NativeHost::CalculateDirectorySize(std::string_vi
     stat_queue.sync([] {});
     if( !result )
         return std::unexpected(result.error());
+    if( iscancelling || (_cancel_checker && _cancel_checker()) )
+        return std::unexpected(nc::Error{nc::Error::POSIX, ECANCELED});
 
     return size.load();
 }

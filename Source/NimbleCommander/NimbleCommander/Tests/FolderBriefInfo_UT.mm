@@ -6,6 +6,7 @@
 #include <VFS/Native.h>
 #include <VFS/VFSListingInput.h>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -262,4 +263,26 @@ TEST_CASE(PREFIX "CollectFolderDirectContents respects show_hidden and excludes 
     CHECK(with_hidden.preview_items[2].name == ".hidden_file");
     CHECK(with_hidden.preview_items[3].name == "uf_hidden.txt");
     CHECK(with_hidden.preview_items[4].name == "visible.txt");
+}
+
+TEST_CASE(PREFIX "NativeHost CalculateDirectorySize returns ECANCELED when cancelled mid-traversal")
+{
+    const ScopedTempDir tmp{"cancel_size"};
+    for( int i = 0; i < 8; ++i ) {
+        const auto dir = tmp.path / ("sub_" + std::to_string(i));
+        std::filesystem::create_directories(dir);
+        std::ofstream(dir / "payload.bin") << std::string(1024, 'x');
+    }
+
+    // Uncancelled calculation returns the full byte total.
+    const auto full = Env().host->CalculateDirectorySize(tmp.path.native(), {});
+    REQUIRE(full.has_value());
+    CHECK(*full == 8 * 1024);
+
+    // Cancelling after the first few checker polls must return ECANCELED rather than a partial size.
+    std::atomic_int checks{0};
+    const auto cancelled =
+        Env().host->CalculateDirectorySize(tmp.path.native(), [&] { return checks.fetch_add(1) >= 2; });
+    REQUIRE_FALSE(cancelled.has_value());
+    CHECK(cancelled.error() == nc::Error{nc::Error::POSIX, ECANCELED});
 }

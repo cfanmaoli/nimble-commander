@@ -17,6 +17,7 @@
 #include <filesystem>
 
 static const std::chrono::nanoseconds g_Delay = std::chrono::milliseconds{100};
+static const std::chrono::nanoseconds g_FolderContentsDebounceDelay = std::chrono::milliseconds{50};
 static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookHazardousExtensionsList";
 
 // static NSImage *CaptureViewHierarcy(NSView *_view)
@@ -174,6 +175,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     NCFolderBriefInfoView *m_FolderView;
     nc::panel::QuickLookVFSBridge *m_Bridge;
     nc::config::Config *m_Config;
+    __weak PanelController *m_FolderPanel;
     std::string m_FolderPath;
     VFSHostWeakPtr m_FolderHost;
     bool m_FolderShowHidden;
@@ -216,6 +218,10 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     if( self.superview == nil ) {
         m_Closed = true;
         ++m_FolderTicket;
+        if( PanelController *const panel = m_FolderPanel ) {
+            [panel cancelPreviewSizeCalculation];
+            m_FolderPanel = nil;
+        }
     }
 }
 
@@ -270,29 +276,39 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     [self ensureFolderView];
     m_QL.hidden = true;
     m_FolderView.hidden = false;
-
-    nc::panel::FolderBriefInfo info;
-    info.name = _item.Filename();
-    info.path = _item.Path();
-    if( _item.HasSymlink() )
-        info.symlink_target = _item.Symlink();
-    info.is_native = _item.Host()->IsNativeFS();
-    info.mtime = _item.MTime();
-    info.btime = _item.BTime();
-    info.mode = _item.UnixMode();
-    if( &_panel.data.Listing() == _item.Listing().get() ) {
-        const auto &vd = _panel.data.VolatileDataAtRawPosition(_item.Index());
-        if( vd.is_size_calculated() )
-            info.calculated_size = vd.size;
-    }
-    info.calculating_size = _panel.isCalculatingDirectorySizes;
-
-    [m_FolderView updateWithInfo:info];
+    m_FolderPanel = _panel;
 
     const std::string path = _item.Path();
     const VFSHostPtr &host = _item.Host();
     const bool show_hidden = _panel.data.HardFiltering().show_hidden;
-    if( path == m_FolderPath && host == m_FolderHost.lock() && show_hidden == m_FolderShowHidden )
+    const bool had_previous_folder = !m_FolderPath.empty();
+    const bool is_new_folder = (path != m_FolderPath || host != m_FolderHost.lock());
+
+    std::optional<uint64_t> calculated_size;
+    if( &_panel.data.Listing() == _item.Listing().get() ) {
+        const auto &vd = _panel.data.VolatileDataAtRawPosition(_item.Index());
+        if( vd.is_size_calculated() )
+            calculated_size = vd.size;
+    }
+
+    if( is_new_folder )
+        [_panel calculateSizeForPreviewedItem:_item debounce:had_previous_folder force:false];
+
+    nc::panel::FolderBriefInfo info;
+    info.name = _item.Filename();
+    info.path = path;
+    if( _item.HasSymlink() )
+        info.symlink_target = _item.Symlink();
+    info.is_native = host->IsNativeFS();
+    info.mtime = _item.MTime();
+    info.btime = _item.BTime();
+    info.mode = _item.UnixMode();
+    info.calculated_size = calculated_size;
+    info.calculating_size = [_panel isCalculatingSizeForItem:_item];
+
+    [m_FolderView updateWithInfo:info];
+
+    if( !is_new_folder && show_hidden == m_FolderShowHidden )
         return;
 
     m_FolderPath = path;
@@ -301,7 +317,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     const uint64_t ticket = ++m_FolderTicket;
     [m_FolderView updateWithLoadingContents];
 
-    dispatch_to_default([self, host, path, show_hidden, ticket] {
+    auto load_contents = [self, host, path, show_hidden, ticket] {
         if( m_Closed || ticket != m_FolderTicket )
             return;
 
@@ -316,7 +332,13 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
                 return;
             [m_FolderView updateWithDirectContents:contents];
         });
-    });
+    };
+
+    const dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+    if( is_new_folder && had_previous_folder )
+        dispatch_after(g_FolderContentsDebounceDelay, q, std::move(load_contents));
+    else
+        dispatch_async(q, std::move(load_contents));
 }
 
 - (void)previewVFSItem:(const nc::vfs::VFSPath &)_path forPanel:(PanelController *)_panel
@@ -339,6 +361,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
                 return;
             }
         }
+        [_panel cancelPreviewSizeCalculation];
     }
 
     ++m_FolderTicket;

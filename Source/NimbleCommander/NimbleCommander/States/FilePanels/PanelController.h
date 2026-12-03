@@ -187,6 +187,9 @@ using ContextMenuProvider =
 - (void)setSelectionForItemAtIndex:(int)_index selected:(bool)_selected;
 
 - (void)calculateSizesOfItems:(const std::vector<VFSListingItem> &)_items;
+- (void)calculateSizeForPreviewedItem:(const VFSListingItem &)_item debounce:(bool)_debounce force:(bool)_force;
+- (void)cancelPreviewSizeCalculation;
+- (bool)isCalculatingSizeForItem:(const VFSListingItem &)_item;
 
 /**
  * This is the main directory loading facility for an external code,

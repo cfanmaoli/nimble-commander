@@ -198,17 +198,23 @@ std::expected<uint64_t, Error> Host::CalculateDirectorySize(std::string_view _pa
 
         // Deliberately ignoring the potential errors
         std::ignore = IterateDirectoryListing(look_paths.front().native(), [&](const VFSDirEnt &_dirent) {
+            if( _cancel_checker && _cancel_checker() )
+                return false;
             std::filesystem::path full_path = look_paths.front() / _dirent.name;
             if( _dirent.type == VFSDirEnt::Dir )
                 look_paths.emplace(std::move(full_path));
             else {
-                if( const std::expected<VFSStat, Error> stat = Stat(full_path.native(), VFSFlags::F_NoFollow) )
+                if( const std::expected<VFSStat, Error> stat =
+                        Stat(full_path.native(), VFSFlags::F_NoFollow, _cancel_checker) )
                     total_size += stat->size;
             }
             return true;
         });
         look_paths.pop();
     }
+
+    if( _cancel_checker && _cancel_checker() )
+        return std::unexpected(nc::Error{nc::Error::POSIX, ECANCELED});
 
     return total_size;
 }

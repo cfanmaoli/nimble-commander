@@ -1105,6 +1105,8 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (void)closeAttachedUI:(PanelController *)_panel
 {
+    [_panel cancelPreviewSizeCalculation];
+
     if( [self isLeftController:_panel] )
         m_SplitView.rightOverlay = nil;
     else if( [self isRightController:_panel] )
