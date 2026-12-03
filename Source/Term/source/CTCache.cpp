@@ -1,8 +1,8 @@
-// Copyright (C) 2023-2024 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2023-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "CTCache.h"
 #include <Utility/FontExtras.h>
 #include <algorithm>
-#include <iostream>
+#include <cassert>
 #include <memory_resource>
 
 namespace nc::term {
@@ -12,7 +12,7 @@ static constexpr bool IsBoxDrawingCharacter(char32_t _ch) noexcept
     return _ch >= 0x2500 && _ch <= 0x257F;
 }
 
-CTCache::CTCache(base::CFPtr<CTFontRef> _font, const ExtendedCharRegistry &_reg) : m_Reg(_reg)
+CTCache::CTCache(base::CFPtr<CTFontRef> _font)
 {
     m_Fonts.push_back(std::move(_font));
     InitBasicLatinChars();
@@ -30,8 +30,8 @@ CTCache::CTCache(base::CFPtr<CTFontRef> _font, const ExtendedCharRegistry &_reg)
 void CTCache::InitBasicLatinChars()
 {
     for( size_t c = 0; c < m_BasicLatinChars.size(); ++c ) {
-        auto line = Build(static_cast<char32_t>(c));
-        m_BasicLatinChars[c] = Internalize(line);
+        auto line = base::CFPtr<CTLineRef>::adopt(Build(static_cast<char32_t>(c)));
+        m_BasicLatinChars[c] = line ? Internalize(line.get()) : DisplayChar{.kind = Kind::Empty, .index = 0};
     }
 }
 
@@ -79,28 +79,37 @@ CTCache::DisplayChar CTCache::GetChar(char32_t _code) noexcept
     if( const auto it = m_OtherChars.find(_code); it != m_OtherChars.end() )
         return it->second;
 
-    auto line = Build(_code);
-
-    auto dc = Internalize(line);
+    auto line = base::CFPtr<CTLineRef>::adopt(Build(_code));
+    const DisplayChar dc = line ? Internalize(line.get()) : DisplayChar{.kind = Kind::Empty, .index = 0};
     m_OtherChars.emplace(_code, dc);
-
     return dc;
 }
 
-CTLineRef CTCache::Build(char32_t _code)
+CTCache::DisplayChar CTCache::GetGrapheme(std::span<const uint32_t> _codepoints)
 {
-    base::CFPtr<CFStringRef> str;
-    if( ExtendedCharRegistry::IsBase(_code) ) {
-        uint16_t buf[2];
-        const size_t len = CFStringGetSurrogatePairForLongCharacter(_code, buf) ? 2 : 1;
-        str = base::CFPtr<CFStringRef>::adopt(CFStringCreateWithCharacters(nullptr, buf, len));
-    }
-    else {
-        str = m_Reg.Decode(_code);
-    }
+    if( _codepoints.empty() )
+        return {.kind = Kind::Empty, .index = 0};
+    if( _codepoints.size() == 1 )
+        return GetChar(static_cast<char32_t>(_codepoints[0]));
 
-    if( !str )
-        return {};
+    std::u32string key;
+    key.reserve(_codepoints.size());
+    for( const uint32_t cp : _codepoints )
+        key.push_back(static_cast<char32_t>(cp));
+
+    if( const auto it = m_Graphemes.find(key); it != m_Graphemes.end() )
+        return it->second;
+
+    auto line = base::CFPtr<CTLineRef>::adopt(BuildGrapheme(_codepoints));
+    const DisplayChar dc = line ? Internalize(line.get()) : DisplayChar{.kind = Kind::Empty, .index = 0};
+    m_Graphemes.emplace(std::move(key), dc);
+    return dc;
+}
+
+CTLineRef CTCache::BuildFromCFString(CFStringRef _str)
+{
+    if( !_str )
+        return nullptr;
 
     const void *keys[2] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName};
     const void *values[2] = {m_Fonts.front().get(), kCFBooleanTrue};
@@ -108,14 +117,41 @@ CTLineRef CTCache::Build(char32_t _code)
     const auto str_dict = base::CFPtr<CFDictionaryRef>::adopt(
         CFDictionaryCreate(nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
     if( !str_dict )
-        return {};
+        return nullptr;
 
     const auto str_attr =
-        base::CFPtr<CFAttributedStringRef>::adopt(CFAttributedStringCreate(nullptr, str.get(), str_dict.get()));
+        base::CFPtr<CFAttributedStringRef>::adopt(CFAttributedStringCreate(nullptr, _str, str_dict.get()));
     if( !str_attr )
-        return {};
+        return nullptr;
 
     return CTLineCreateWithAttributedString(str_attr.get());
+}
+
+CTLineRef CTCache::Build(char32_t _code)
+{
+    uint16_t buf[2];
+    const CFIndex len = CFStringGetSurrogatePairForLongCharacter(_code, buf) ? 2 : 1;
+    const auto str = base::CFPtr<CFStringRef>::adopt(CFStringCreateWithCharacters(nullptr, buf, len));
+    return BuildFromCFString(str.get());
+}
+
+CTLineRef CTCache::BuildGrapheme(std::span<const uint32_t> _codepoints)
+{
+    std::vector<uint16_t> utf16;
+    utf16.reserve(_codepoints.size() * 2);
+    for( const uint32_t cp : _codepoints ) {
+        uint16_t pair[2];
+        if( CFStringGetSurrogatePairForLongCharacter(cp, pair) ) {
+            utf16.push_back(pair[0]);
+            utf16.push_back(pair[1]);
+        }
+        else {
+            utf16.push_back(pair[0]);
+        }
+    }
+    const auto str = base::CFPtr<CFStringRef>::adopt(
+        CFStringCreateWithCharacters(nullptr, utf16.data(), static_cast<CFIndex>(utf16.size())));
+    return BuildFromCFString(str.get());
 }
 
 CTCache::DisplayChar CTCache::Internalize(CTLineRef _line)
@@ -191,6 +227,35 @@ void CTCache::DrawCharacter(char32_t _code, CGContextRef _ctx)
         assert(dc.index < m_Complexes.size());
         CTLineRef ct_line = m_Complexes[dc.index].get();
         assert(ct_line);
+        CTLineDraw(ct_line, _ctx);
+    }
+}
+
+void CTCache::DrawGrapheme(std::span<const uint32_t> _codepoints, CGPoint _position, CGContextRef _ctx)
+{
+    if( _codepoints.empty() )
+        return;
+    if( _codepoints.size() == 1 ) {
+        CGContextSetTextPosition(_ctx, _position.x, _position.y);
+        DrawCharacter(static_cast<char32_t>(_codepoints[0]), _ctx);
+        return;
+    }
+
+    const DisplayChar dc = GetGrapheme(_codepoints);
+    if( dc.kind == Kind::Single ) {
+        assert(dc.index < m_Singles.size());
+        const Single s = m_Singles[dc.index];
+        assert(s.font < m_Fonts.size());
+        CTFontRef font = m_Fonts[s.font].get();
+        CGContextSetTextPosition(_ctx, _position.x, _position.y);
+        const uint16_t glyph = s.glyph;
+        const CGPoint pos{.x = 0., .y = 0.};
+        CTFontDrawGlyphs(font, &glyph, &pos, 1, _ctx);
+    }
+    else if( dc.kind == Kind::Complex ) {
+        assert(dc.index < m_Complexes.size());
+        CTLineRef ct_line = m_Complexes[dc.index].get();
+        CGContextSetTextPosition(_ctx, _position.x, _position.y);
         CTLineDraw(ct_line, _ctx);
     }
 }
@@ -271,7 +336,7 @@ void CTCache::DrawCharacters(const char32_t *_codes, const CGPoint *_positions, 
         }
         glyphs_to_ct.push_back(simple_glyphs[idx].glyph);
         pos_to_ct.push_back(_positions[simple_glyphs[idx].idx]);
-        pos_to_ct.back().y = -pos_to_ct.back().y; // wtf is with the Y-coordinate?
+        pos_to_ct.back().y = -pos_to_ct.back().y; // flipped CGContext text matrix
         if( idx + 1 == simple_glyphs.size() ) {
             flush(m_Fonts[simple_glyphs[idx].font].get());
         }
@@ -286,7 +351,7 @@ void CTCache::DrawCharacters(const char32_t *_codes, const CGPoint *_positions, 
             }
             glyphs_to_ct.push_back(simple_box_glyphs[idx].glyph);
             pos_to_ct.push_back(_positions[simple_box_glyphs[idx].idx]);
-            pos_to_ct.back().y = -pos_to_ct.back().y; // wtf is with the Y-coordinate?
+            pos_to_ct.back().y = -pos_to_ct.back().y; // flipped CGContext text matrix
             if( idx + 1 == simple_box_glyphs.size() ) {
                 flush(m_Fonts[simple_box_glyphs[idx].font].get());
             }
@@ -313,10 +378,6 @@ uint16_t CTCache::FindOrInsert(CTFontRef _font)
     return static_cast<uint16_t>(m_Fonts.size() - 1);
 }
 
-CTCacheRegistry::CTCacheRegistry(const ExtendedCharRegistry &_reg) : m_Reg(_reg)
-{
-}
-
 std::shared_ptr<CTCache> CTCacheRegistry::CacheForFont(base::CFPtr<CTFontRef> _font)
 {
     // 1st pass - remove any outdated pointers, O(n)
@@ -329,7 +390,7 @@ std::shared_ptr<CTCache> CTCacheRegistry::CacheForFont(base::CFPtr<CTFontRef> _f
         return it->lock();
 
     // no luck - create a new one
-    auto cache = std::make_shared<CTCache>(_font, m_Reg);
+    auto cache = std::make_shared<CTCache>(_font);
     m_Caches.emplace_back(cache);
     return cache;
 }

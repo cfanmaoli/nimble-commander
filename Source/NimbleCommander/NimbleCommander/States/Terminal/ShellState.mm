@@ -9,14 +9,13 @@
 #include <Utility/ActionsShortcutsManager.h>
 #include <NimbleCommander/States/MainWindowController.h>
 #include <Term/ShellTask.h>
-#include <Term/Screen.h>
+#include <Term/Terminal.h>
 #include <Term/Log.h>
 #include <Term/View.h>
 #include <Term/ScrollView.h>
 #include <Term/InputTranslatorImpl.h>
-#include <Term/ParserImpl.h>
+#include <Term/Parser.h>
 #include <Term/Settings.h>
-#include <Term/InterpreterImpl.h>
 #include <Term/ChildrenTracker.h>
 #include "SettingsAdaptor.h"
 #include <NimbleCommander/States/FilePanels/Helpers/PanelCommandLine.h>
@@ -110,14 +109,11 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
     NCTermScrollView *m_TermScrollView;
     std::unique_ptr<ShellTask> m_Task;
     std::unique_ptr<InputTranslator> m_InputTranslator;
-    std::unique_ptr<Parser> m_Parser;
-    std::unique_ptr<Interpreter> m_Interpreter;
     NSLayoutConstraint *m_TopLayoutConstraint;
     nc::utility::NativeFSManager *m_NativeFSManager;
     const nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
     std::string m_InitalWD;
     std::string m_WindowTitle;
-    std::string m_IconTitle;
     std::unique_ptr<ChildrenTracker> m_ChildrenTracker;
     nc::panel::cmdline::TypedAtPrompt m_TypedAtPrompt;
     std::optional<PendingCommandLine> m_PendingCommandLine; // main queue only
@@ -169,50 +165,49 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
             task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
         });
 
-        ParserImpl::Params parser_params;
-        parser_params.error_log = [](std::string_view _error) { Log::Error("parsing error: {}", _error); };
-        m_Parser = std::make_unique<ParserImpl>(parser_params);
-
-        m_Interpreter = std::make_unique<InterpreterImpl>(m_TermScrollView.screen);
-        m_Interpreter->SetOuput([=](std::span<const std::byte> _bytes) {
+        auto &terminal = m_TermScrollView.terminal;
+        terminal.SetOnOutput([task_ptr](std::span<const std::byte> _bytes) {
             task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
         });
-        m_Interpreter->SetBell([] { NSBeep(); });
-        m_Interpreter->SetTitle([weak_self](const std::string &_title, Interpreter::TitleKind _kind) {
-            dispatch_to_main_queue([weak_self, _title, _kind] {
+        terminal.SetOnBell([] { dispatch_to_main_queue([] { NSBeep(); }); });
+        terminal.SetOnTitleChanged([weak_self](const std::string &_title) {
+            dispatch_to_main_queue([weak_self, _title] {
                 if( NCTermShellState *const me = weak_self ) {
-                    if( _kind == Interpreter::TitleKind::Icon )
-                        me->m_IconTitle = _title;
-                    if( _kind == Interpreter::TitleKind::Window )
-                        me->m_WindowTitle = _title;
+                    me->m_WindowTitle = _title;
                     [me updateTitle];
                 }
             });
         });
-        m_Interpreter->SetInputTranslator(m_InputTranslator.get());
-        m_Interpreter->SetShowCursorChanged([weak_self](bool _show) {
-            NCTermShellState *const me = weak_self;
-            me->m_TermScrollView.view.showCursor = _show;
+        terminal.SetOnRenderHoldChanged([weak_self](bool _held) {
+            if( !_held ) {
+                dispatch_to_main_queue([weak_self] {
+                    if( NCTermShellState *const me = weak_self ) {
+                        [me->m_TermScrollView.view.fpsDrawer invalidate];
+                        [me->m_TermScrollView.view adjustSizes:false];
+                    }
+                });
+            }
         });
-        m_Interpreter->SetCursorStyleChanged([weak_self](std::optional<CursorMode> _mode) {
-            NCTermShellState *const me = weak_self;
-            if( _mode )
-                me->m_TermScrollView.view.cursorMode = *_mode;
-            else
-                me->m_TermScrollView.view.cursorMode = me->m_TermScrollView.view.settings->CursorMode();
+        terminal.SetOnClipboardWrite([](std::string_view _text) {
+            std::string copy(_text);
+            dispatch_to_main_queue([copy = std::move(copy)] {
+                NSString *const str = [[NSString alloc] initWithBytes:copy.data()
+                                                               length:copy.size()
+                                                             encoding:NSUTF8StringEncoding];
+                if( str ) {
+                    NSPasteboard *const pb = NSPasteboard.generalPasteboard;
+                    [pb clearContents];
+                    [pb setString:str forType:NSPasteboardTypeString];
+                }
+            });
         });
-        m_Interpreter->SetRequstedMouseEventsChanged([weak_self](Interpreter::RequestedMouseEvents _events) {
-            NCTermShellState *const me = weak_self;
-            me->m_TermScrollView.view.mouseEvents = _events;
-        });
-        m_Interpreter->SetScreenResizeAllowed(false);
 
         [m_TermScrollView.view AttachToInputTranslator:m_InputTranslator.get()];
         m_TermScrollView.onScreenResized = [weak_self](int _sx, int _sy) {
-            NCTermShellState *const me = weak_self;
-            me->m_Interpreter->NotifyScreenResized();
-            me->m_Task->ResizeWindow(_sx, _sy);
-            [me updateTitle];
+            if( NCTermShellState *const me = weak_self ) {
+                me->m_Task->ResizeWindow(_sx, _sy);
+                [me updateTitle];
+            }
         };
 
         self.wantsLayer = true;
@@ -294,27 +289,27 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
 
         [strongself dumpRawInputIfRequired:_data];
 
-        auto cmds = strongself->m_Parser->Parse(_data);
-        if( cmds.empty() )
-            return;
-
-        dispatch_to_main_queue([=, cmds = std::move(cmds)] {
-            if( Log::Level() <= spdlog::level::debug )
-                nc::term::input::LogCommands(cmds);
-
-            if( const auto lock = strongself->m_TermScrollView.screen.AcquireLock() )
-                strongself->m_Interpreter->Interpret(cmds);
-            [strongself->m_TermScrollView.view.fpsDrawer invalidate];
-            [strongself->m_TermScrollView.view adjustSizes:false];
-        });
+        auto &term = strongself->m_TermScrollView.terminal;
+        term.Feed(_data);
+        if( !term.IsRenderHeld() ) {
+            dispatch_to_main_queue([weakself] {
+                if( NCTermShellState *const me = weakself ) {
+                    [me->m_TermScrollView.view.fpsDrawer invalidate];
+                    [me->m_TermScrollView.view adjustSizes:false];
+                }
+            });
+        }
     });
 
     m_Task->SetOnPwdPrompt([=]([[maybe_unused]] const std::string_view _cwd, [[maybe_unused]] bool _changed) {
         if( const auto strongself = weakself ) {
             strongself->m_TypedAtPrompt.Prompt();
-            strongself->m_IconTitle = "";
-            strongself->m_WindowTitle = "";
-            [strongself updateTitle];
+            dispatch_to_main_queue([weakself] {
+                if( NCTermShellState *const me = weakself ) {
+                    me->m_WindowTitle.clear();
+                    [me updateTitle];
+                }
+            });
         }
     });
 
@@ -326,7 +321,7 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
     // need right CWD here
     if( m_Task->State() == ShellTask::TaskState::Inactive || m_Task->State() == ShellTask::TaskState::Dead ) {
         ConfigureTerminalShell(*m_Task);
-        m_Task->ResizeWindow(m_TermScrollView.screen.Width(), m_TermScrollView.screen.Height());
+        m_Task->ResizeWindow(m_TermScrollView.terminal.Width(), m_TermScrollView.terminal.Height());
         m_TypedAtPrompt.Launched();
         m_Task->Launch(m_InitalWD.c_str());
     }
@@ -353,21 +348,13 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
 - (NSString *)buildTitle
 {
     // NB! may be called from a background thread
-    const auto sx = m_TermScrollView.screen.Width();
-    const auto sy = m_TermScrollView.screen.Height();
+    const auto sx = m_TermScrollView.terminal.Width();
+    const auto sy = m_TermScrollView.terminal.Height();
 
     std::string title;
 
-    if( !m_IconTitle.empty() || !m_WindowTitle.empty() ) {
-        if( !m_IconTitle.empty() && !m_WindowTitle.empty() && m_IconTitle != m_WindowTitle ) {
-            title = fmt::format("{} \u2015 {} \u2015 {}x{}", m_WindowTitle, m_IconTitle, sx, sy);
-        }
-        else if( !m_IconTitle.empty() ) {
-            title = fmt::format("{} \u2015 {}x{}", m_IconTitle, sx, sy);
-        }
-        else if( !m_WindowTitle.empty() ) {
-            title = fmt::format("{} \u2015 {}x{}", m_WindowTitle, sx, sy);
-        }
+    if( !m_WindowTitle.empty() ) {
+        title = fmt::format("{} \u2015 {}x{}", m_WindowTitle, sx, sy);
     }
     else {
         auto children = m_Task->ChildrenList();
