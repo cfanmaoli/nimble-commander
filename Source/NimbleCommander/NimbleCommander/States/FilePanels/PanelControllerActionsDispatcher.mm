@@ -99,10 +99,13 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
     }
 
     if( event_action_tag == tags.show_preview ) {
-        // A preview of a folder shows nothing useful, so the same key calculates its size instead.
+        // For an ordinary folder, Space calculates its size and displays brief folder info in the opposite panel.
         if( [self showPreviewShouldCalculateFolderSize] ) {
-            if( _handle )
+            if( _handle ) {
                 [self OnCalculateSizes:self];
+                if( [m_PC.state quickLookOverlayForPanel:m_PC make:true] )
+                    [m_PC updateAttachedQuickLook];
+            }
             return view::BiddingPriority::High;
         }
         if( _handle ) {

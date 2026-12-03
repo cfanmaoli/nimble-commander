@@ -146,6 +146,7 @@ using ContextMenuProvider =
 @property(nonatomic, readonly) bool isDoingBackgroundLoading;
 // True while a directory listing is being read or its streamed chunks still wait to be installed.
 @property(nonatomic, readonly) bool isLoadingListing;
+@property(nonatomic, readonly) bool isCalculatingDirectorySizes;
 
 - (instancetype)initWithView:(PanelView *)_panel_view
                      layouts:(std::shared_ptr<nc::panel::PanelViewLayoutsStorage>)_layouts

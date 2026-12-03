@@ -854,8 +854,50 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     return r;
 }
 
+- (id<NCPanelPreview>)quickLookOverlayForPanel:(PanelController *)_panel make:(bool)_make_if_absent
+{
+    if( [self isLeftController:_panel] )
+        if( const auto ql = nc::objc_cast<NCPanelQLOverlay>(m_SplitView.rightOverlay) )
+            return ql;
+
+    if( [self isRightController:_panel] )
+        if( const auto ql = nc::objc_cast<NCPanelQLOverlay>(m_SplitView.leftOverlay) )
+            return ql;
+
+    if( !_make_if_absent )
+        return nil;
+
+    if( self.terminalInOppositePanel )
+        return nil;
+
+    if( m_SplitView.anyCollapsed ) {
+        if( [self isLeftController:_panel] && m_SplitView.isRightCollapsed )
+            [m_SplitView expandRightView];
+        else if( [self isRightController:_panel] && m_SplitView.isLeftCollapsed )
+            [m_SplitView expandLeftView];
+    }
+
+    if( m_SplitView.anyCollapsed )
+        return nil;
+
+    const auto rc = NSMakeRect(0, 0, 100, 100);
+    const auto view = [[NCPanelQLOverlay alloc] initWithFrame:rc bridge:m_QLPanelAdaptor.bridge config:GlobalConfig()];
+
+    if( [self isLeftController:_panel] )
+        m_SplitView.rightOverlay = view;
+    else if( [self isRightController:_panel] )
+        m_SplitView.leftOverlay = view;
+    else
+        return nil;
+
+    return view;
+}
+
 - (id<NCPanelPreview>)quickLookForPanel:(PanelController *)_panel make:(bool)_make_if_absent
 {
+    if( const auto ql = [self quickLookOverlayForPanel:_panel make:false] )
+        return ql;
+
     if( ShowQuickLookAsFloatingPanel() ) {
         if( !_panel.isActive )
             return nil;
@@ -872,34 +914,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         return m_QLPanelAdaptor.owner == self ? m_QLPanelAdaptor : nil;
     }
     else {
-        if( [self isLeftController:_panel] )
-            if( const auto ql = nc::objc_cast<NCPanelQLOverlay>(m_SplitView.rightOverlay) )
-                return ql;
-
-        if( [self isRightController:_panel] )
-            if( const auto ql = nc::objc_cast<NCPanelQLOverlay>(m_SplitView.leftOverlay) )
-                return ql;
-
-        if( _make_if_absent ) {
-            if( m_SplitView.anyCollapsed || self.terminalInOppositePanel )
-                return nil;
-
-            const auto rc = NSMakeRect(0, 0, 100, 100);
-            const auto view = [[NCPanelQLOverlay alloc] initWithFrame:rc
-                                                               bridge:m_QLPanelAdaptor.bridge
-                                                               config:GlobalConfig()];
-
-            if( [self isLeftController:_panel] )
-                m_SplitView.rightOverlay = view;
-            else if( [self isRightController:_panel] )
-                m_SplitView.leftOverlay = view;
-            else
-                return nil;
-
-            return view;
-        }
-
-        return nil;
+        return [self quickLookOverlayForPanel:_panel make:_make_if_absent];
     }
 }
 

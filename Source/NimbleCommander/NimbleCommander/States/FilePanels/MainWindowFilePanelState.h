@@ -118,6 +118,7 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 @property(nonatomic, readonly) std::vector<std::tuple<std::string, VFSHostPtr>> filePanelsCurrentPaths;
 
 - (id<NCPanelPreview>)quickLookForPanel:(PanelController *)_panel make:(bool)_make_if_absent;
+- (id<NCPanelPreview>)quickLookOverlayForPanel:(PanelController *)_panel make:(bool)_make_if_absent;
 - (BriefSystemOverview *)briefSystemOverviewForPanel:(PanelController *)_panel make:(bool)_make_if_absent;
 
 /**

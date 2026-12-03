@@ -579,7 +579,14 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
                 [panel updateSpinningIndicator];
             });
         };
-        m_DirectorySizeCountingQ.SetOnChange(on_change);
+        m_DirectorySizeCountingQ.SetOnChange([=] {
+            dispatch_to_main_queue([=] {
+                PanelController *const panel = static_cast<PanelController *>(weakself);
+                [panel startPendingDirectoryLoadIfPossible];
+                [panel updateSpinningIndicator];
+                [panel updateAttachedQuickLook];
+            });
+        });
         m_DirectoryReLoadingQ.SetOnChange(on_change);
         m_DirectoryLoadingQ.SetOnChange(on_change);
 
@@ -1291,6 +1298,7 @@ namespace {
                 [m_View dataUpdated];
                 [m_View volatileDataChanged];
                 m_View.curpos = pers.RestoredCursorPosition();
+                [self updateAttachedQuickLook];
             }
         };
         dispatch_to_main_queue(std::move(commit_batch));
@@ -1311,6 +1319,12 @@ namespace {
     m_DirectorySizeCountingQ.Stop();
     m_DirectoryLoadingQ.Stop();
     m_DirectoryReLoadingQ.Stop();
+    [self updateAttachedQuickLook];
+}
+
+- (bool)isCalculatingDirectorySizes
+{
+    return !m_DirectorySizeCountingQ.Empty();
 }
 
 - (void)startPendingDirectoryLoadIfPossible

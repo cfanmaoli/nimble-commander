@@ -4387,6 +4387,227 @@
           }
         }
       }
+    },
+    "Size:" : {
+      "comment" : "Folder brief info size label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Size:"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大小："
+          }
+        }
+      }
+    },
+    "Contents:" : {
+      "comment" : "Folder brief info contents label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Contents:"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容："
+          }
+        }
+      }
+    },
+    "Modified:" : {
+      "comment" : "Folder brief info modified label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Modified:"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修改时间："
+          }
+        }
+      }
+    },
+    "Created:" : {
+      "comment" : "Folder brief info created label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Created:"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建时间："
+          }
+        }
+      }
+    },
+    "Permissions:" : {
+      "comment" : "Folder brief info permissions label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Permissions:"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限："
+          }
+        }
+      }
+    },
+    "Target:" : {
+      "comment" : "Folder brief info symlink target label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Target:"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目标："
+          }
+        }
+      }
+    },
+    "Items" : {
+      "comment" : "Folder brief info preview items section header",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Items"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "项目预览"
+          }
+        }
+      }
+    },
+    "Calculating…" : {
+      "comment" : "Folder brief info calculating size",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Calculating…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在计算…"
+          }
+        }
+      }
+    },
+    "Not calculated" : {
+      "comment" : "Folder brief info uncalculated size",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not calculated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未计算"
+          }
+        }
+      }
+    },
+    "Loading…" : {
+      "comment" : "Folder brief info loading contents",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Loading…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在加载…"
+          }
+        }
+      }
+    },
+    "Empty folder" : {
+      "comment" : "Folder brief info empty folder status",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Empty folder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "空文件夹"
+          }
+        }
+      }
+    },
+    "%zu items (%zu folders, %zu files)" : {
+      "comment" : "Folder brief info contents summary",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%zu items (%zu folders, %zu files)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%zu 个项目（%zu 个文件夹，%zu 个文件）"
+          }
+        }
+      }
+    },
+    "… and %zu more items" : {
+      "comment" : "Folder brief info truncated items footer",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "… and %zu more items"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "… 还有 %zu 个项目"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

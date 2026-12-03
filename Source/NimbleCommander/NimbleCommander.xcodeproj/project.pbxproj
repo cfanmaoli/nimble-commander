@@ -154,6 +154,9 @@
 		DA5C0000000000000000C008 /* NCCommandLineBar.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C007 /* NCCommandLineBar.mm */; };
 		DA5C0000000000000000C005 /* PanelCommandLine_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C004 /* PanelCommandLine_UT.mm */; };
 		DA5C0000000000000000C003 /* PanelCommandLine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C002 /* PanelCommandLine.cpp */; };
+		C0DE20261203000100000003 /* FolderBriefInfo.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261203000100000002 /* FolderBriefInfo.cpp */; };
+		C0DE20261203000100000006 /* FolderBriefInfoView.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261203000100000005 /* FolderBriefInfoView.mm */; };
+		C0DE20261203000100000008 /* FolderBriefInfo_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261203000100000007 /* FolderBriefInfo_UT.mm */; };
 		DAC0F04B0000000000000203 /* OpenWithPicker.mm in Sources */ = {isa = PBXBuildFile; fileRef = DAC0F04B0000000000000202 /* OpenWithPicker.mm */; };
 		DAC0F04B0000000000000303 /* FinderReveal.mm in Sources */ = {isa = PBXBuildFile; fileRef = DAC0F04B0000000000000302 /* FinderReveal.mm */; };
 		CF0A48572BDDA2CD00833160 /* ViewFile.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF5E9A371FCBC521005608F5 /* ViewFile.mm */; };
@@ -945,6 +948,11 @@
 		DA5C0000000000000000C004 /* PanelCommandLine_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelCommandLine_UT.mm; path = NimbleCommander/Tests/PanelCommandLine_UT.mm; sourceTree = SOURCE_ROOT; };
 		DA5C0000000000000000C002 /* PanelCommandLine.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = PanelCommandLine.cpp; path = NimbleCommander/States/FilePanels/Helpers/PanelCommandLine.cpp; sourceTree = SOURCE_ROOT; };
 		DA5C0000000000000000C001 /* PanelCommandLine.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PanelCommandLine.h; path = NimbleCommander/States/FilePanels/Helpers/PanelCommandLine.h; sourceTree = SOURCE_ROOT; };
+		C0DE20261203000100000001 /* FolderBriefInfo.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FolderBriefInfo.h; path = NimbleCommander/States/FilePanels/Helpers/FolderBriefInfo.h; sourceTree = SOURCE_ROOT; };
+		C0DE20261203000100000002 /* FolderBriefInfo.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = FolderBriefInfo.cpp; path = NimbleCommander/States/FilePanels/Helpers/FolderBriefInfo.cpp; sourceTree = SOURCE_ROOT; };
+		C0DE20261203000100000004 /* FolderBriefInfoView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FolderBriefInfoView.h; path = NimbleCommander/States/FilePanels/Views/FolderBriefInfoView.h; sourceTree = SOURCE_ROOT; };
+		C0DE20261203000100000005 /* FolderBriefInfoView.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FolderBriefInfoView.mm; path = NimbleCommander/States/FilePanels/Views/FolderBriefInfoView.mm; sourceTree = SOURCE_ROOT; };
+		C0DE20261203000100000007 /* FolderBriefInfo_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FolderBriefInfo_UT.mm; path = NimbleCommander/Tests/FolderBriefInfo_UT.mm; sourceTree = SOURCE_ROOT; };
 		DAC0F04B0000000000000201 /* OpenWithPicker.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = OpenWithPicker.h; path = NimbleCommander/States/FilePanels/Actions/OpenWithPicker.h; sourceTree = SOURCE_ROOT; };
 		DAC0F04B0000000000000202 /* OpenWithPicker.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = OpenWithPicker.mm; path = NimbleCommander/States/FilePanels/Actions/OpenWithPicker.mm; sourceTree = SOURCE_ROOT; };
 		DAC0F04B0000000000000301 /* FinderReveal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FinderReveal.h; path = NimbleCommander/States/FilePanels/FinderReveal.h; sourceTree = SOURCE_ROOT; };
@@ -1710,6 +1718,8 @@
 			children = (
 				CFDAC2D91DFD12EF0039A104 /* BriefSystemOverview.h */,
 				CFDAC2DA1DFD12EF0039A104 /* BriefSystemOverview.mm */,
+				C0DE20261203000100000004 /* FolderBriefInfoView.h */,
+				C0DE20261203000100000005 /* FolderBriefInfoView.mm */,
 				CF09394B1D196FB500D67AC6 /* ExternalToolParameterValueSheetController.h */,
 				CF0939541D1BC4DF00D67AC6 /* ExternalToolParameterValueSheetController.mm */,
 				CF45CA311D3E3AA70074F04C /* ExternalToolParameterValueSheetController.xib */,
@@ -1841,6 +1851,7 @@
 				CFA110000000000000000005 /* UpstreamSettingsImport_UT.mm */,
 				CFA120000000000000000010 /* ClosedPanelsHistoryImpl_UT.mm */,
 				DA5C0000000000000000C004 /* PanelCommandLine_UT.mm */,
+				C0DE20261203000100000007 /* FolderBriefInfo_UT.mm */,
 				CFA120000000000000000011 /* PanelHistory_UT.mm */,
 				DA5F1C0000000000000000B1 /* VFSInstanceManagerImpl_UT.mm */,
 				DA5C0000000000000000A001 /* WindowRestorationPolicy_UT.mm */,
@@ -2077,6 +2088,8 @@
 				CFB9F107201AEDB800FC65D8 /* ClosedPanelsHistoryImpl.cpp */,
 				DA5C0000000000000000C002 /* PanelCommandLine.cpp */,
 				DA5C0000000000000000C001 /* PanelCommandLine.h */,
+				C0DE20261203000100000001 /* FolderBriefInfo.h */,
+				C0DE20261203000100000002 /* FolderBriefInfo.cpp */,
 				CFB9F108201AEDB800FC65D8 /* ClosedPanelsHistoryImpl.h */,
 				CF2F434F1EAF37E800AA031A /* ConfigBackedNetworkConnectionsManager.h */,
 				CFDAC2AD1DFD096E0039A104 /* ConfigBackedNetworkConnectionsManager.mm */,
@@ -3297,6 +3310,8 @@
 				DA5C0000000000000000C00B /* MainWindowFilePanelState+CommandLineSupport.mm in Sources */,
 				DA5C0000000000000000C008 /* NCCommandLineBar.mm in Sources */,
 				DA5C0000000000000000C003 /* PanelCommandLine.cpp in Sources */,
+				C0DE20261203000100000003 /* FolderBriefInfo.cpp in Sources */,
+				C0DE20261203000100000006 /* FolderBriefInfoView.mm in Sources */,
 				DAC0F04B0000000000000203 /* OpenWithPicker.mm in Sources */,
 				DAC0F04B0000000000000303 /* FinderReveal.mm in Sources */,
 				CF0A481E2BDDA03100833160 /* PanelController+DataAccess.mm in Sources */,
@@ -3397,6 +3412,7 @@
 				CFA110000000000000000002 /* UpstreamSettingsImport_UT.mm in Sources */,
 				CFA120000000000000000020 /* ClosedPanelsHistoryImpl_UT.mm in Sources */,
 				DA5C0000000000000000C005 /* PanelCommandLine_UT.mm in Sources */,
+				C0DE20261203000100000008 /* FolderBriefInfo_UT.mm in Sources */,
 				CFA120000000000000000021 /* PanelHistory_UT.mm in Sources */,
 				DA5F1C0000000000000000A1 /* VFSInstanceManagerImpl_UT.mm in Sources */,
 				DA5C0000000000000000A002 /* WindowRestorationPolicy_UT.mm in Sources */,
