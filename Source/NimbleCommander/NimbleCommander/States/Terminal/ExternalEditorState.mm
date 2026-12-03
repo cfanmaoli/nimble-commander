@@ -143,9 +143,34 @@ using namespace nc::term;
     [self updateTitle];
 }
 
+- (void)dealloc
+{
+    [self teardownTerminal];
+}
+
+- (void)teardownTerminal
+{
+    if( m_Task )
+        m_Task->Terminate();
+    if( m_InputTranslator )
+        m_InputTranslator->SetOuput({});
+    if( m_TermScrollView ) {
+        auto &terminal = m_TermScrollView.terminal;
+        terminal.SetOnOutput({});
+        terminal.SetOnBell({});
+        terminal.SetOnTitleChanged({});
+        terminal.SetOnRenderHoldChanged({});
+    }
+}
+
 - (void)windowStateDidResign
 {
     m_TopLayoutConstraint.active = false;
+}
+
+- (void)windowStateWillClose
+{
+    [self teardownTerminal];
 }
 
 - (void)updateTitle

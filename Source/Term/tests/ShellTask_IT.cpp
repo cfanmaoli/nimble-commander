@@ -8,6 +8,7 @@
 #include <Base/dispatch_cpp.h>
 #include <Base/mach_time.h>
 #include <ShellTask.h>
+#include <SingleTask.h>
 #include <Terminal.h>
 #include <Utility/SystemInformation.h>
 #include <algorithm>
@@ -22,6 +23,7 @@
 #include <numeric>
 #include <sys/param.h>
 #include <sys/proc_info.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <unordered_map>
 
@@ -1514,4 +1516,28 @@ TEST_CASE(PREFIX "WriteCommandAtIdlePrompt() reports a line it couldn't write")
         CHECK(shell.State() == TaskState::ProgramExternal);
         CHECK(external == 1);
     });
+}
+
+TEST_CASE(PREFIX "SingleTask::Terminate drains reader while child awaits input")
+{
+    const TempTestDir dir;
+    const auto script_path = dir.directory / "wait_input.sh";
+    {
+        std::ofstream out(script_path);
+        out << "#!/bin/sh\nprintf 'READY\\n'\nread line\nprintf 'ECHO:%s\\n' \"$line\"\n";
+    }
+    REQUIRE(chmod(script_path.c_str(), 0755) == 0);
+
+    SingleTask task;
+    Terminal term(80, 24);
+    std::atomic<bool> child_died{false};
+    task.SetOnChildOutput(
+        [&](const void *_data, size_t _size) { term.Feed({static_cast<const std::byte *>(_data), _size}); });
+    task.SetOnChildDied([&] { child_died.store(true, std::memory_order_release); });
+
+    task.Launch("/bin/sh", script_path.c_str(), 80, 24);
+    REQUIRE(WaitFor([&] { return term.DumpActiveScreenAsASCII().contains("READY"); }, 5s));
+
+    task.Terminate();
+    CHECK_FALSE(child_died.load(std::memory_order_acquire));
 }

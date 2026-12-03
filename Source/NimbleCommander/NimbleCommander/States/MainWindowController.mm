@@ -249,6 +249,10 @@ static int CountMainWindows()
         if( [i respondsToSelector:@selector(windowStateWillClose)] )
             [i windowStateWillClose];
 
+    // A hidden terminal still owns a PTY. Drain its callbacks while the window retains it so
+    // neither the shell task nor its AppKit view can be destroyed on the shell's own queue.
+    [m_Terminal terminate];
+
     self.window.contentView = nil;
     [self.window makeFirstResponder:nil];
 

@@ -166,6 +166,24 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
     return self;
 }
 
+- (void)dealloc
+{
+    if( m_Task ) {
+        m_Task->SetOnChildOutput({});
+        m_Task->SetOnPwdPrompt({});
+        m_Task->SetOnStateChange({});
+        m_Task->Terminate();
+    }
+    if( m_InputTranslator )
+        m_InputTranslator->SetOuput({});
+    if( m_TermScrollView ) {
+        auto &terminal = m_TermScrollView.terminal;
+        terminal.SetOnOutput({});
+        terminal.SetOnBell({});
+        terminal.SetOnRenderHoldChanged({});
+    }
+}
+
 - (NSString *)hint
 {
     return m_HintLabel ? m_HintLabel.stringValue : nil;

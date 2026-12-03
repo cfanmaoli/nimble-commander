@@ -537,7 +537,21 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
 
 - (void)terminate
 {
+    dispatch_assert_main_queue();
+    m_Task->SetOnChildOutput({});
+    m_Task->SetOnPwdPrompt({});
+    m_Task->SetOnStateChange({});
     m_Task->Terminate();
+    if( m_InputTranslator )
+        m_InputTranslator->SetOuput({});
+    if( m_TermScrollView ) {
+        auto &terminal = m_TermScrollView.terminal;
+        terminal.SetOnOutput({});
+        terminal.SetOnBell({});
+        terminal.SetOnTitleChanged({});
+        terminal.SetOnRenderHoldChanged({});
+        terminal.SetOnClipboardWrite({});
+    }
 }
 
 - (std::string)cwd
