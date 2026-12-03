@@ -1,4 +1,6 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
+#include <Log.h>
+#include <Task.h>
 #include <Terminal.h>
 #include "Tests.h"
 
@@ -278,6 +280,27 @@ TEST_CASE(PREFIX "concurrent Feed and UpdateRenderState")
     CHECK(updates >= 0);
 
     ghostty_render_state_free(rs);
+}
+
+TEST_CASE(PREFIX "environment variables and FormatRawInput")
+{
+    struct TestTask : Task {
+        using Task::BuildEnv;
+    };
+    const auto env = TestTask::BuildEnv();
+    auto find_env = [&](std::string_view _key) -> std::string_view {
+        for( const auto &[k, v] : env )
+            if( k == _key )
+                return v;
+        return {};
+    };
+    CHECK(find_env("TERM") == "xterm-256color");
+    CHECK(find_env("COLORTERM") == "truecolor");
+    CHECK(find_env("TERM_PROGRAM") == "Nimble_Commander");
+
+    const std::string sample = "A\x1B\r\n\x7F";
+    const auto bytes = std::as_bytes(std::span<const char>(sample.data(), sample.size()));
+    CHECK(FormatRawInput(bytes) == "A\\x1B\\x0D\\x0A\\x7F");
 }
 
 } // namespace

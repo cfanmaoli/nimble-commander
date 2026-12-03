@@ -7,7 +7,7 @@
 #include <codecvt>
 
 using namespace nc::term;
-#define PREFIX "nc::term::Interpreter "
+#define PREFIX "nc::term::Terminal (vttest) "
 
 const static std::pair<std::string_view, std::string_view> g_SimpleCases[] = {
     // clang-format off

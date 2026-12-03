@@ -6,10 +6,8 @@
 #include <Base/CommonPaths.h>
 #include <Base/dispatch_cpp.h>
 #include <Base/mach_time.h>
-#include <InterpreterImpl.h>
-#include <ParserImpl.h>
-#include <Screen.h>
 #include <ShellTask.h>
+#include <Terminal.h>
 #include <Utility/SystemInformation.h>
 #include <algorithm>
 #include <atomic>
@@ -231,9 +229,7 @@ TEST_CASE(PREFIX "Inactive -> Shell -> ProgramExternal (vi) -> Shell -> Terminat
 TEST_CASE(PREFIX "Launch=>Exit via output (Bash)")
 {
     AtomicHolder<std::string> buffer_dump;
-    Screen screen(20, 3);
-    ParserImpl parser;
-    InterpreterImpl interpreter(screen);
+    Terminal terminal(20, 3);
 
     ShellTask shell;
     shell.ResizeWindow(20, 3);
@@ -260,13 +256,12 @@ TEST_CASE(PREFIX "Launch=>Exit via output (Bash)")
         shell.SetShellPath("/bin/tcsh");
     }
     const auto type = shell.GetShellType();
+    terminal.SetOnOutput([&](const std::span<const std::byte> _bytes) {
+        shell.WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+    });
     shell.SetOnChildOutput([&](const std::span<const std::byte> _data) {
-        if( auto cmds = parser.Parse(_data); !cmds.empty() ) {
-            if( const auto lock = screen.AcquireLock() ) {
-                interpreter.Interpret(cmds);
-                buffer_dump.store(screen.Buffer().DumpScreenAsANSI());
-            }
-        }
+        terminal.Feed(_data);
+        buffer_dump.store(terminal.DumpActiveScreenAsASCII());
     });
     REQUIRE(shell.Launch(CommonPaths::AppTemporaryDirectory()));
 
@@ -303,9 +298,7 @@ TEST_CASE(PREFIX "ChDir(), verify via output and cwd prompt (Bash)")
 
     AtomicHolder<std::string> buffer_dump;
     AtomicHolder<std::filesystem::path> cwd;
-    Screen screen(20, 5);
-    ParserImpl parser;
-    InterpreterImpl interpreter(screen);
+    Terminal terminal(20, 5);
 
     ShellTask shell;
     shell.ResizeWindow(20, 5);
@@ -332,13 +325,12 @@ TEST_CASE(PREFIX "ChDir(), verify via output and cwd prompt (Bash)")
         shell.SetShellPath("/bin/tcsh");
     }
     const auto type = shell.GetShellType();
+    terminal.SetOnOutput([&](const std::span<const std::byte> _bytes) {
+        shell.WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+    });
     shell.SetOnChildOutput([&](const std::span<const std::byte> _data) {
-        if( auto cmds = parser.Parse(_data); !cmds.empty() ) {
-            if( const auto lock = screen.AcquireLock() ) {
-                interpreter.Interpret(cmds);
-                buffer_dump.store(screen.Buffer().DumpScreenAsANSI());
-            }
-        }
+        terminal.Feed(_data);
+        buffer_dump.store(terminal.DumpActiveScreenAsASCII());
     });
     shell.SetOnPwdPrompt([&](const std::string_view _cwd, bool) { cwd.store(_cwd); });
     REQUIRE(shell.Launch(dir.directory));
@@ -610,9 +602,7 @@ TEST_CASE(PREFIX "Test vim interaction via output")
     std::filesystem::remove(dir.directory / ".vim_test.swp");
 
     AtomicHolder<std::string> buffer_dump;
-    Screen screen(40, 10);
-    ParserImpl parser;
-    InterpreterImpl interpreter(screen);
+    Terminal terminal(40, 10);
 
     ShellTask shell;
     shell.ResizeWindow(40, 10);
@@ -638,13 +628,12 @@ TEST_CASE(PREFIX "Test vim interaction via output")
     {
         shell.SetShellPath("/bin/tcsh");
     }
+    terminal.SetOnOutput([&](const std::span<const std::byte> _bytes) {
+        shell.WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+    });
     shell.SetOnChildOutput([&](const std::span<const std::byte> _data) {
-        if( auto cmds = parser.Parse(_data); !cmds.empty() ) {
-            if( const auto lock = screen.AcquireLock() ) {
-                interpreter.Interpret(cmds);
-                buffer_dump.store(screen.Buffer().DumpScreenAsANSI());
-            }
-        }
+        terminal.Feed(_data);
+        buffer_dump.store(terminal.DumpActiveScreenAsASCII());
     });
     REQUIRE(shell.Launch(dir.directory));
 
@@ -702,9 +691,7 @@ TEST_CASE(PREFIX "Test multiple shells in parallel via output")
     struct Context {
         AtomicHolder<std::string> buffer_dump;
         AtomicHolder<ShellTask::TaskState> shell_state;
-        Screen screen{20, 5};
-        ParserImpl parser;
-        InterpreterImpl interpreter{screen};
+        Terminal terminal{20, 5};
         ShellTask shell;
     };
     std::array<Context, number> shells;
@@ -745,13 +732,12 @@ TEST_CASE(PREFIX "Test multiple shells in parallel via output")
     }
     for( auto &ctx : shells ) {
         ctx.shell.ResizeWindow(20, 5);
+        ctx.terminal.SetOnOutput([&](const std::span<const std::byte> _bytes) {
+            ctx.shell.WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+        });
         ctx.shell.SetOnChildOutput([&](const std::span<const std::byte> _data) {
-            if( auto cmds = ctx.parser.Parse(_data); !cmds.empty() ) {
-                if( const auto lock = ctx.screen.AcquireLock() ) {
-                    ctx.interpreter.Interpret(cmds);
-                    ctx.buffer_dump.store(ctx.screen.Buffer().DumpScreenAsANSI());
-                }
-            }
+            ctx.terminal.Feed(_data);
+            ctx.buffer_dump.store(ctx.terminal.DumpActiveScreenAsASCII());
         });
         ctx.shell.SetOnStateChange([&](ShellTask::TaskState _new_state) { ctx.shell_state.store(_new_state); });
         REQUIRE(ctx.shell.Launch(dir.directory));
@@ -809,9 +795,7 @@ TEST_CASE(PREFIX "Test multiple shells in parallel via output")
 TEST_CASE(PREFIX "doesn't keep external cwd change commands in history")
 {
     AtomicHolder<std::string> buffer_dump;
-    Screen screen(20, 6);
-    ParserImpl parser;
-    InterpreterImpl interpreter(screen);
+    Terminal terminal(20, 6);
 
     ShellTask shell;
     shell.ResizeWindow(20, 6);
@@ -830,13 +814,12 @@ TEST_CASE(PREFIX "doesn't keep external cwd change commands in history")
         shell.AddCustomShellArgument("-f");
     }
     // [t]csh is out of equation - no such option exists (?)
+    terminal.SetOnOutput([&](const std::span<const std::byte> _bytes) {
+        shell.WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+    });
     shell.SetOnChildOutput([&](const std::span<const std::byte> _data) {
-        if( auto cmds = parser.Parse(_data); !cmds.empty() ) {
-            if( const auto lock = screen.AcquireLock() ) {
-                interpreter.Interpret(cmds);
-                buffer_dump.store(screen.Buffer().DumpScreenAsANSI());
-            }
-        }
+        terminal.Feed(_data);
+        buffer_dump.store(terminal.DumpActiveScreenAsASCII());
     });
     REQUIRE(shell.Launch("/bin"));
 

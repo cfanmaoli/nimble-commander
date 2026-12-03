@@ -1,5 +1,4 @@
 #include "ColorMap.mm"
-#include "ExtendedCharRegistry.mm"
 #include "FlippableHolder.mm"
 #include "InputTranslatorImpl.mm"
 #include "ScrollView.mm"

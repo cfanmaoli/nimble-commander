@@ -145,6 +145,7 @@ std::span<const std::pair<std::string, std::string>> Task::BuildEnv()
         }
 
         env.emplace_back("TERM", "xterm-256color");
+        env.emplace_back("COLORTERM", "truecolor");
         env.emplace_back("TERM_PROGRAM", "Nimble_Commander");
         return env;
     }();

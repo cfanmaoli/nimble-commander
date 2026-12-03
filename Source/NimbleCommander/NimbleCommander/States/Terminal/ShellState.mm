@@ -14,7 +14,6 @@
 #include <Term/View.h>
 #include <Term/ScrollView.h>
 #include <Term/InputTranslatorImpl.h>
-#include <Term/Parser.h>
 #include <Term/Settings.h>
 #include <Term/ChildrenTracker.h>
 #include "SettingsAdaptor.h"
@@ -581,10 +580,9 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
 {
     dispatch_assert_background_queue();
     if( Log::Level() <= spdlog::level::trace ) {
-        auto input = term::input::FormatRawInput(_bytes);
+        auto input = term::FormatRawInput(_bytes);
         dispatch_to_main_queue([input = std::move(input)] { Log::Trace("raw input: {}", input); });
     }
-    //    std::cerr <<  term::input::FormatRawInput(_bytes) << std::endl;
 }
 
 - (void)taskStateChanged:(ShellTask::TaskState)_new_state
