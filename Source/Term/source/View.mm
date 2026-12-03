@@ -235,6 +235,10 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     NSTrackingArea *m_MouseMovedTrackingArea;
     double m_ScrollWheelAccumulatorY;
     double m_ScrollWheelAccumulatorX;
+    NSMutableAttributedString *m_MarkedText;
+    NSRange m_MarkedSelectedRange;
+    bool m_KeyTextAccumulatorActive;
+    NSMutableArray<NSString *> *m_KeyTextAccumulator;
 }
 
 @synthesize fpsDrawer = m_FPS;
@@ -269,6 +273,10 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
         m_MouseMovedTrackingArea = nil;
         m_ScrollWheelAccumulatorY = 0.0;
         m_ScrollWheelAccumulatorX = 0.0;
+        m_MarkedText = [[NSMutableAttributedString alloc] init];
+        m_MarkedSelectedRange = NSMakeRange(0, 0);
+        m_KeyTextAccumulatorActive = false;
+        m_KeyTextAccumulator = [[NSMutableArray alloc] init];
 
         __weak NCTermView *weak_self = self;
         m_BlinkScheduler = utility::BlinkScheduler([weak_self] {
@@ -342,6 +350,10 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 - (BOOL)resignFirstResponder
 {
     m_IsFirstResponder = false;
+    if( m_MarkedText.length > 0 ) {
+        [self.inputContext discardMarkedText];
+        [self unmarkText];
+    }
     [self viewStatusDidChange];
     return YES;
 }
@@ -418,13 +430,88 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
 - (void)keyDown:(NSEvent *)event
 {
-    NSString *const character = [event charactersIgnoringModifiers];
-    if( [character length] == 1 && m_Terminal )
+    if( !m_InputTranslator )
+        return;
+
+    const bool had_marked_text = m_MarkedText.length > 0;
+    const NSEventModifierFlags mods = event.modifierFlags;
+    const bool bypass_ime =
+        !had_marked_text && ((mods & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) != 0);
+
+    if( bypass_ime ) {
+        if( m_Terminal )
+            m_Terminal->ClearSelection();
+        m_InputTranslator->ProcessKeyDown(event);
+        if( m_Terminal )
+            m_Terminal->ScrollViewportBottom();
+        [self scrollToBottom];
+        return;
+    }
+
+    [m_KeyTextAccumulator removeAllObjects];
+    m_KeyTextAccumulatorActive = true;
+    [self interpretKeyEvents:@[event]];
+    m_KeyTextAccumulatorActive = false;
+
+    // 1. IME is currently composing (preedit active) — keep waiting for commit and redraw preedit.
+    if( m_MarkedText.length > 0 ) {
+        if( m_Terminal ) {
+            m_Terminal->ClearSelection();
+            m_Terminal->ScrollViewportBottom();
+        }
+        [self scrollToBottom];
+        [self setNeedsDisplay:YES];
+        return;
+    }
+
+    // 2. IME committed text via insertText:replacementRange:.
+    if( m_KeyTextAccumulator.count > 0 ) {
+        if( m_Terminal )
+            m_Terminal->ClearSelection();
+
+        // When not finishing an IME composition and the committed string is a plain single ASCII
+        // character matching the event, let ProcessKeyDown handle it so Kitty keyboard protocol and
+        // key modifiers work seamlessly; otherwise emit the committed UTF-8 text directly (CJK,
+        // full-width punctuation, dead-key compositions, multi-char IME output).
+        bool use_key_encoder = false;
+        if( !had_marked_text && m_KeyTextAccumulator.count == 1 ) {
+            NSString *const text = m_KeyTextAccumulator[0];
+            if( text.length == 1 ) {
+                const unichar ch = [text characterAtIndex:0];
+                if( ch >= 0x20 && ch < 0x7F && [text isEqualToString:event.characters] )
+                    use_key_encoder = true;
+            }
+        }
+
+        if( use_key_encoder ) {
+            m_InputTranslator->ProcessKeyDown(event);
+        }
+        else {
+            for( NSString *text in m_KeyTextAccumulator )
+                m_InputTranslator->ProcessTextInput(text);
+        }
+
+        [m_KeyTextAccumulator removeAllObjects];
+        if( m_Terminal )
+            m_Terminal->ScrollViewportBottom();
+        [self scrollToBottom];
+        if( had_marked_text )
+            [self setNeedsDisplay:YES];
+        return;
+    }
+
+    // 3. IME canceled or cleared active preedit (e.g. Escape or Backspace on last preedit char).
+    if( had_marked_text ) {
+        [self setNeedsDisplay:YES];
+        return;
+    }
+
+    // 4. Non-text / control / navigation / function key (Enter, Tab, Arrows, F1-F12, Backspace, Escape).
+    NSString *const character = event.charactersIgnoringModifiers;
+    if( character.length == 1 && m_Terminal )
         m_Terminal->ClearSelection();
 
-    if( m_InputTranslator )
-        m_InputTranslator->ProcessKeyDown(event);
-
+    m_InputTranslator->ProcessKeyDown(event);
     if( m_Terminal )
         m_Terminal->ScrollViewportBottom();
     [self scrollToBottom];
@@ -432,8 +519,123 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
 - (void)keyUp:(NSEvent *)event
 {
+    if( m_MarkedText.length > 0 )
+        return;
     if( m_InputTranslator )
         m_InputTranslator->ProcessKeyUp(event);
+}
+
+#pragma mark - NSTextInputClient
+
+- (void)doCommandBySelector:(SEL) [[maybe_unused]] selector
+{
+    // Intentionally empty: unhandled navigation/control selectors fall back to ProcessKeyDown in keyDown:.
+}
+
+- (void)insertText:(id)string replacementRange:(NSRange) [[maybe_unused]] replacementRange
+{
+    NSString *const plain = [string isKindOfClass:NSAttributedString.class] ? [string string] : string;
+    [m_MarkedText.mutableString setString:@""];
+    m_MarkedSelectedRange = NSMakeRange(0, 0);
+
+    if( ![plain isKindOfClass:NSString.class] || plain.length == 0 ) {
+        [self setNeedsDisplay:YES];
+        return;
+    }
+
+    if( m_KeyTextAccumulatorActive ) {
+        [m_KeyTextAccumulator addObject:[plain copy]];
+        return;
+    }
+
+    // Out-of-band text insertion (e.g. macOS Emoji & Symbols picker, Dictation, IME candidate click).
+    if( m_Terminal )
+        m_Terminal->ClearSelection();
+    if( m_InputTranslator )
+        m_InputTranslator->ProcessTextInput(plain);
+    if( m_Terminal )
+        m_Terminal->ScrollViewportBottom();
+    [self scrollToBottom];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setMarkedText:(id)string
+        selectedRange:(NSRange)selectedRange
+     replacementRange:(NSRange) [[maybe_unused]] replacementRange
+{
+    if( [string isKindOfClass:NSAttributedString.class] )
+        [m_MarkedText setAttributedString:string];
+    else if( [string isKindOfClass:NSString.class] )
+        [m_MarkedText.mutableString setString:string];
+    else
+        [m_MarkedText.mutableString setString:@""];
+
+    m_MarkedSelectedRange = selectedRange;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)unmarkText
+{
+    if( m_MarkedText.length > 0 ) {
+        [m_MarkedText.mutableString setString:@""];
+        m_MarkedSelectedRange = NSMakeRange(0, 0);
+        [self setNeedsDisplay:YES];
+    }
+}
+
+- (NSRange)selectedRange
+{
+    if( m_MarkedText.length > 0 )
+        return m_MarkedSelectedRange;
+    return NSMakeRange(NSNotFound, 0);
+}
+
+- (NSRange)markedRange
+{
+    if( m_MarkedText.length > 0 )
+        return NSMakeRange(0, m_MarkedText.length);
+    return NSMakeRange(NSNotFound, 0);
+}
+
+- (BOOL)hasMarkedText
+{
+    return m_MarkedText.length > 0;
+}
+
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange) [[maybe_unused]] range
+                                                actualRange:(NSRangePointer) [[maybe_unused]] actualRange
+{
+    return nil;
+}
+
+- (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText
+{
+    return @[NSUnderlineStyleAttributeName, NSUnderlineColorAttributeName, NSMarkedClauseSegmentAttributeName];
+}
+
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange
+{
+    if( actualRange )
+        *actualRange = range;
+    if( !self.window || !m_Terminal )
+        return NSZeroRect;
+
+    const double font_width = m_FontCache->Width();
+    const double font_height = m_FontCache->Height();
+    const int cx = m_Terminal->CursorX();
+    const int cy = m_Terminal->CursorY();
+    const size_t scrollback = m_Terminal->ScrollbackRows();
+    const NSRect local_rect = NSMakeRect(static_cast<double>(cx) * font_width,
+                                         static_cast<double>(scrollback + static_cast<size_t>(cy)) * font_height,
+                                         font_width,
+                                         font_height);
+    const NSRect win_rect = [self convertRect:local_rect toView:nil];
+    return [self.window convertRectToScreen:win_rect];
+}
+
+- (NSUInteger)characterIndexForPoint:(NSPoint) [[maybe_unused]] point
+{
+    return 0;
 }
 
 - (NSSize)intrinsicContentSize
@@ -662,6 +864,39 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     }
 
     ghostty_render_state_clean(m_RenderState);
+
+    // Draw inline IME preedit (marked text) at the cursor position if active.
+    if( m_MarkedText.length > 0 ) {
+        const int cx = m_Terminal->CursorX();
+        const int cy = m_Terminal->CursorY();
+        const size_t scrollback = m_Terminal->ScrollbackRows();
+        NSColor *const fg_ns = [NSColor colorWithCGColor:default_fg];
+        NSMutableAttributedString *const preedit =
+            [[NSMutableAttributedString alloc] initWithString:m_MarkedText.string
+                                                   attributes:@{
+                                                       NSFontAttributeName: m_Font,
+                                                       NSForegroundColorAttributeName: fg_ns,
+                                                       NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
+                                                       NSUnderlineColorAttributeName: fg_ns,
+                                                   }];
+        if( m_MarkedSelectedRange.length > 0 && NSMaxRange(m_MarkedSelectedRange) <= preedit.length ) {
+            [preedit addAttribute:NSUnderlineStyleAttributeName
+                            value:@(NSUnderlineStyleThick)
+                            range:m_MarkedSelectedRange];
+        }
+
+        const NSSize sz = [preedit size];
+        const double preedit_w = std::max(font_width, std::ceil(sz.width));
+        double px = static_cast<double>(cx) * font_width;
+        const double max_x = std::max(0.0, self.bounds.size.width - preedit_w);
+        if( px > max_x )
+            px = max_x;
+        const double py = static_cast<double>(scrollback + static_cast<size_t>(cy)) * font_height;
+
+        CGContextSetFillColorWithColor(context, default_bg);
+        CGContextFillRect(context, CGRectMake(px, py, preedit_w, font_height));
+        [preedit drawAtPoint:NSMakePoint(px, py)];
+    }
 
     if( any_blinking_cells != m_HasVisibleBlinkingSpaces || cursor.blinking != m_TerminalCursorBlinking ) {
         m_HasVisibleBlinkingSpaces = any_blinking_cells;
@@ -901,13 +1136,6 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     }
 }
 
-- (NSRect)adjustScroll:(NSRect)proposedVisibleRect
-{
-    const auto font_height = m_FontCache->Height();
-    proposedVisibleRect.origin.y = floor((proposedVisibleRect.origin.y / font_height) + 0.5) * font_height;
-    return proposedVisibleRect;
-}
-
 - (std::pair<uint16_t, uint32_t>)projectScreenPoint:(NSPoint)_point
 {
     if( !m_Terminal )
@@ -1028,8 +1256,20 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
 - (void)scrollWheel:(NSEvent *)_event
 {
-    if( !m_Terminal || !m_InputTranslator )
+    if( [self handleTerminalScrollWheel:_event] )
         return;
+    [super scrollWheel:_event];
+}
+
+- (bool)handleTerminalScrollWheel:(NSEvent *)_event
+{
+    if( !m_Terminal || !m_InputTranslator )
+        return false;
+
+    const bool mouse_tracking = m_Terminal->HasMouseTracking();
+    const bool alt_scroll = !mouse_tracking && m_Terminal->IsAlternateScreen() && m_Terminal->AlternateScrollEnabled();
+    if( !mouse_tracking && !alt_scroll )
+        return false;
 
     int lines_y = 0;
     int lines_x = 0;
@@ -1052,7 +1292,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
             lines_x = _event.scrollingDeltaX > 0.0 ? 1 : -1;
     }
 
-    if( m_Terminal->HasMouseTracking() ) {
+    if( mouse_tracking ) {
         if( lines_y != 0 ) {
             const auto type =
                 lines_y > 0 ? InputTranslator::MouseEvent::WheelUp : InputTranslator::MouseEvent::WheelDown;
@@ -1067,12 +1307,12 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
             for( int i = 0; i < count; ++i )
                 [self passMouseEvent:_event withType:type];
         }
-        return;
+        return true;
     }
 
-    if( m_Terminal->IsAlternateScreen() && m_Terminal->AlternateScrollEnabled() && lines_y != 0 ) {
+    if( alt_scroll && lines_y != 0 )
         m_InputTranslator->ProcessAlternateScroll(lines_y);
-    }
+    return true;
 }
 
 - (void)handleSelectionWithTripleClick:(NSEvent *)event

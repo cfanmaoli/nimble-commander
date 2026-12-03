@@ -1,6 +1,7 @@
 // Copyright (C) 2020-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <InputTranslatorImpl.h>
 #include <Terminal.h>
+#include <View.h>
 #include <Carbon/Carbon.h>
 #include "Tests.h"
 
@@ -697,6 +698,92 @@ TEST_CASE(PREFIX "Terminal-attached modes: Kitty keyboard, wheel, SGR-Pixels, fo
         it.ProcessAlternateScroll(-1);
         CHECK(output == "\x1BOB");
     }
+}
+
+TEST_CASE(PREFIX "NCTermView NSTextInputClient IME composition and commit")
+{
+    Terminal term(80, 24);
+    std::string output;
+    InputTranslatorImpl it;
+    it.SetOuput([&output](std::span<const std::byte> _bytes) {
+        output.append(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+    });
+
+    NCTermView *const view = [[NCTermView alloc] initWithFrame:NSMakeRect(0, 0, 800, 480)];
+    [view AttachToTerminal:&term];
+    [view AttachToInputTranslator:&it];
+
+    REQUIRE([view conformsToProtocol:@protocol(NSTextInputClient)]);
+    CHECK(view.hasMarkedText == NO);
+    CHECK(view.markedRange.location == NSNotFound);
+
+    SECTION("Marked text composition and CJK commit")
+    {
+        [view setMarkedText:@"ni'hao" selectedRange:NSMakeRange(6, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        CHECK(view.hasMarkedText == YES);
+        CHECK(view.markedRange.location == 0);
+        CHECK(view.markedRange.length == 6);
+        CHECK(output.empty());
+
+        [view insertText:@"你好" replacementRange:NSMakeRange(NSNotFound, 0)];
+        CHECK(view.hasMarkedText == NO);
+        CHECK(view.markedRange.location == NSNotFound);
+        CHECK(output == "你好");
+    }
+
+    SECTION("Unmark cancels composition without sending output")
+    {
+        [view setMarkedText:@"zhong" selectedRange:NSMakeRange(5, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        CHECK(view.hasMarkedText == YES);
+        [view unmarkText];
+        CHECK(view.hasMarkedText == NO);
+        CHECK(output.empty());
+    }
+
+    SECTION("Attributed string insertText")
+    {
+        NSAttributedString *const attr = [[NSAttributedString alloc] initWithString:@"中文测试"];
+        [view insertText:attr replacementRange:NSMakeRange(NSNotFound, 0)];
+        CHECK(output == "中文测试");
+    }
+}
+
+TEST_CASE(PREFIX "NCTermView scroll wheel bubbles up in normal mode and captures in mouse/alt-scroll mode")
+{
+    Terminal term(80, 24);
+    std::string output;
+    InputTranslatorImpl it;
+    it.SetOuput([&output](std::span<const std::byte> _bytes) {
+        output.append(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+    });
+
+    NCTermView *const view = [[NCTermView alloc] initWithFrame:NSMakeRect(0, 0, 800, 480)];
+    [view AttachToTerminal:&term];
+    [view AttachToInputTranslator:&it];
+
+    CGEventRef cg_ev = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitLine, 1, 2);
+    REQUIRE(cg_ev != nullptr);
+    NSEvent *const wheel = [NSEvent eventWithCGEvent:cg_ev];
+    CFRelease(cg_ev);
+    REQUIRE(wheel != nil);
+
+    // Primary screen with no mouse tracking: must NOT consume the wheel event so NSScrollView scrolls
+    CHECK([view handleTerminalScrollWheel:wheel] == false);
+    CHECK(output.empty());
+
+    // Alternate screen with alternate scroll (Mode 1007): consumes and sends Up arrows
+    term.Feed("\x1B[?1049h\x1B[?1007h");
+    CHECK([view handleTerminalScrollWheel:wheel] == true);
+    CHECK(output == "\x1B[A\x1B[A");
+
+    // Mouse tracking enabled (SGR): consumes and sends two SGR wheel-up reports (button 64)
+    output.clear();
+    term.Feed("\x1B[?1000;1006h");
+    CHECK([view handleTerminalScrollWheel:wheel] == true);
+    const auto first = output.find("\x1B[<64;");
+    REQUIRE(first == 0);
+    const auto second = output.find("\x1B[<64;", 1);
+    CHECK(second != std::string::npos);
 }
 
 } // namespace InputTranslatorTest

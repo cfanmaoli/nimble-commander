@@ -12,6 +12,8 @@ enum class RunResult : unsigned char;
 
 @interface FilePanelOverlappedTerminal : NSView
 
+- (id)initWithFrame:(NSRect)frameRect attachToTop:(bool)_attach_to_top;
+
 - (double)bottomGapForLines:(int)_lines_amount;
 - (int)totalScreenLines;
 - (bool)runShell:(const std::string &)_initial_wd; // an empty path starts in the home directory

@@ -12,7 +12,7 @@ namespace nc::term {
 class Settings;
 }
 
-@interface NCTermView : NSView <ViewWithFPSLimitedDrawer>
+@interface NCTermView : NSView <ViewWithFPSLimitedDrawer, NSTextInputClient>
 
 @property(nonatomic, readonly) FPSLimitedDrawer *fpsDrawer;
 @property(nonatomic) bool reportsSizeByOccupiedContent;
@@ -50,6 +50,7 @@ class Settings;
 
 - (void)adjustSizes:(bool)_mandatory;
 - (void)scrollToBottom;
+- (bool)handleTerminalScrollWheel:(NSEvent *)_event;
 
 - (NSPoint)beginningOfScreenLine:(int)_line_number;
 

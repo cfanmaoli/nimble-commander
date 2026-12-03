@@ -174,15 +174,9 @@ static const NSEdgeInsets g_Insets = {.top = 2., .left = 5., .bottom = 2., .righ
 
 - (void)scrollWheel:(NSEvent *)theEvent
 {
-    if( m_Terminal && (m_Terminal->HasMouseTracking() ||
-                       (m_Terminal->IsAlternateScreen() && m_Terminal->AlternateScrollEnabled())) ) {
-        [m_View scrollWheel:theEvent];
+    if( [m_View handleTerminalScrollWheel:theEvent] )
         return;
-    }
-
-    NSRect scrollRect = [self documentVisibleRect];
-    scrollRect.origin.y += std::floor(theEvent.deltaY) * self.verticalLineScroll * (m_ViewHolder.isFlipped ? -1 : 1);
-    [static_cast<NSView *>(self.documentView) scrollRectToVisible:scrollRect];
+    [super scrollWheel:theEvent];
 }
 
 - (void)setScrollerStyle:(NSScrollerStyle)scrollerStyle

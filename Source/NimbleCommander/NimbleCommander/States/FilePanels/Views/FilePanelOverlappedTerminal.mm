@@ -75,6 +75,11 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
 
 - (id)initWithFrame:(NSRect)frameRect
 {
+    return [self initWithFrame:frameRect attachToTop:false];
+}
+
+- (id)initWithFrame:(NSRect)frameRect attachToTop:(bool)_attach_to_top
+{
     self = [super initWithFrame:frameRect];
     if( self ) {
         m_HasUserInputSincePrompt = false;
@@ -85,11 +90,11 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
         __weak FilePanelOverlappedTerminal *weak_self = self;
 
         m_TermScrollView = [[NCTermScrollView alloc] initWithFrame:self.bounds
-                                                       attachToTop:false
+                                                       attachToTop:_attach_to_top
                                                           settings:TerminalSettings()];
         m_TermScrollView.translatesAutoresizingMaskIntoConstraints = false;
-        m_TermScrollView.view.reportsSizeByOccupiedContent = true;
-        m_TermScrollView.overlapped = true;
+        m_TermScrollView.view.reportsSizeByOccupiedContent = !_attach_to_top;
+        m_TermScrollView.overlapped = !_attach_to_top;
         [self addSubview:m_TermScrollView];
         [self addConstraints:[NSLayoutConstraint
                                  constraintsWithVisualFormat:@"|-(==0)-[m_TermScrollView]-(==0)-|"

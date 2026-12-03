@@ -983,7 +983,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     const bool reuse = m_OppositePanelTerminal && m_OppositePanelTerminal.state != nc::term::ShellTask::TaskState::Dead;
     FilePanelOverlappedTerminal *const terminal =
         reuse ? m_OppositePanelTerminal
-              : [[FilePanelOverlappedTerminal alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+              : [[FilePanelOverlappedTerminal alloc] initWithFrame:NSMakeRect(0, 0, 100, 100) attachToTop:true];
 
     if( [self isLeftController:panel] )
         m_SplitView.rightOverlay = terminal;
