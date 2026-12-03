@@ -4,8 +4,12 @@
 #include "Tests.h"
 #include <Base/UnorderedUtil.h>
 #include <Base/algo.h>
-#include <Base/dispatch_cpp.h>
-#include <algorithm>
+#include <Utility/FSEventsFileUpdateImpl.h>
+#include <Utility/NativeFSManagerImpl.h>
+#include <cerrno>
+#include <crt_externs.h>
+#include <initializer_list>
+#include <spawn.h>
 #include <sys/wait.h>
 #include <fmt/core.h>
 #include <fstream>
@@ -16,66 +20,44 @@ using namespace nc::vfs;
 using namespace nc::vfs::native;
 #define PREFIX "VFSNative "
 
-static int Execute(const std::string &_command);
-static int Execute(const std::string &_binary, const std::vector<std::string> &_args);
-static bool RunMainLoopUntilExpectationOrTimeout(std::chrono::nanoseconds _timeout, std::function<bool()> _expectation);
-static bool WaitUntilNativeFSManSeesVolumeAtPath(const std::filesystem::path &volume_path,
-                                                 std::chrono::nanoseconds _time_limit);
+static int Hdiutil(std::initializer_list<std::string> _args);
 
-TEST_CASE(PREFIX "Reports case-insensitive on directory path")
+static void CheckCaseSensitivity(const std::string &_format, bool _case_sensitive)
 {
     const TestDir tmp_dir;
-    const auto dmg_path = tmp_dir.directory / "tmp_image.dmg";
-    const auto create_cmd = "/usr/bin/hdiutil create -size 1m -fs HFS+ -volname "
-                            "SomethingWickedThisWayComes12345 " +
-                            dmg_path.native();
-    const auto mount_cmd = "/usr/bin/hdiutil attach " + dmg_path.native();
-    const auto unmount_cmd = "/usr/bin/hdiutil detach /Volumes/SomethingWickedThisWayComes12345";
-    const std::filesystem::path volume_path = "/Volumes/SomethingWickedThisWayComes12345";
-    REQUIRE(Execute(create_cmd) == 0);
-    REQUIRE(Execute(mount_cmd) == 0);
-    const auto unmount = at_scope_end([&] { Execute(unmount_cmd); });
+    const auto fixture = std::filesystem::canonical(tmp_dir.directory);
+    const auto dmg_path = fixture / "tmp_image.dmg";
+    const auto volume_path = fixture / "volume";
+    REQUIRE(std::filesystem::create_directory(volume_path));
+    REQUIRE(Hdiutil({"create", "-quiet", "-size", "1m", "-fs", _format, dmg_path.native()}) == 0);
+    REQUIRE(Hdiutil({"attach", "-quiet", "-nobrowse", "-mountpoint", volume_path.native(), dmg_path.native()}) == 0);
+    const auto unmount = at_scope_end([&] { Hdiutil({"detach", "-quiet", volume_path.native()}); });
     REQUIRE(mkdir((volume_path / "Dir1").c_str(), 0755) == 0);
     REQUIRE(mkdir((volume_path / "Dir1/Dir2").c_str(), 0755) == 0);
     REQUIRE(close(creat((volume_path / "Dir1/Dir2/reg").c_str(), 0755)) == 0);
-    WaitUntilNativeFSManSeesVolumeAtPath(volume_path, std::chrono::seconds(5));
+    REQUIRE(std::filesystem::exists(volume_path / "Dir1/Dir2/REG") == !_case_sensitive);
 
-    const auto &vfs = *TestEnv().vfs_native;
-    CHECK(vfs.IsCaseSensitiveAtPath(volume_path.c_str()) == false);
-    CHECK(vfs.IsCaseSensitiveAtPath((volume_path / "Dir1").c_str()) == false);
-    CHECK(vfs.IsCaseSensitiveAtPath((volume_path / "Dir1/Dir2").c_str()) == false);
-    CHECK(vfs.IsCaseSensitiveAtPath((volume_path / "Dir1/Dir2/reg").c_str()) == false);
+    // Enumerate the attached volume directly. Workspace notifications can arrive after the test starts.
+    nc::utility::NativeFSManagerImpl volumes;
+    nc::utility::FSEventsFileUpdateImpl updates;
+    const NativeHost vfs{volumes, updates};
+    const auto volume = volumes.VolumeFromPath(volume_path.native());
+    REQUIRE(volume);
+    REQUIRE(volume->mounted_at_path == volume_path.native());
+    CHECK(vfs.IsCaseSensitiveAtPath(volume_path.c_str()) == _case_sensitive);
+    CHECK(vfs.IsCaseSensitiveAtPath((volume_path / "Dir1").c_str()) == _case_sensitive);
+    CHECK(vfs.IsCaseSensitiveAtPath((volume_path / "Dir1/Dir2").c_str()) == _case_sensitive);
+    CHECK(vfs.IsCaseSensitiveAtPath((volume_path / "Dir1/Dir2/reg").c_str()) == _case_sensitive);
+}
+
+TEST_CASE(PREFIX "Reports case-insensitive on directory path")
+{
+    CheckCaseSensitivity("HFS+", false);
 }
 
 TEST_CASE(PREFIX "Reports case-sensitive on directory path")
 {
-    const TestDir tmp_dir;
-    const auto dmg_path = tmp_dir.directory / "tmp_image.dmg";
-    const auto bin = "/usr/bin/hdiutil";
-    const auto create_args = std::vector<std::string>{"create",
-                                                      "-size",
-                                                      "1m",
-                                                      "-fs",
-                                                      "Case-sensitive HFS+",
-                                                      "-volname",
-                                                      "SomethingWickedThisWayComes12345",
-                                                      dmg_path};
-    const auto mount_cmd = "/usr/bin/hdiutil attach " + dmg_path.native();
-    const auto unmount_cmd = "/usr/bin/hdiutil detach /Volumes/SomethingWickedThisWayComes12345";
-    const std::filesystem::path volume_path = "/Volumes/SomethingWickedThisWayComes12345";
-    REQUIRE(Execute(bin, create_args) == 0);
-    REQUIRE(Execute(mount_cmd) == 0);
-    const auto unmount = at_scope_end([&] { Execute(unmount_cmd); });
-    REQUIRE(mkdir((volume_path / "Dir1").c_str(), 0755) == 0);
-    REQUIRE(mkdir((volume_path / "Dir1/Dir2").c_str(), 0755) == 0);
-    REQUIRE(close(creat((volume_path / "Dir1/Dir2/reg").c_str(), 0755)) == 0);
-    WaitUntilNativeFSManSeesVolumeAtPath(volume_path, std::chrono::seconds(5));
-
-    const auto &vfs = *TestEnv().vfs_native;
-    CHECK(vfs.IsCaseSensitiveAtPath(volume_path.c_str()) == true);
-    CHECK(vfs.IsCaseSensitiveAtPath((volume_path / "Dir1").c_str()) == true);
-    CHECK(vfs.IsCaseSensitiveAtPath((volume_path / "Dir1/Dir2").c_str()) == true);
-    CHECK(vfs.IsCaseSensitiveAtPath((volume_path / "Dir1/Dir2/reg").c_str()) == true);
+    CheckCaseSensitivity("Case-sensitive HFS+", true);
 }
 
 TEST_CASE(PREFIX "SetFlags")
@@ -252,52 +234,23 @@ TEST_CASE(PREFIX "Fetching")
     CHECK(to_visit.empty());
 }
 
-static int Execute(const std::string &_command)
+static int Hdiutil(std::initializer_list<std::string> _args)
 {
-    FILE *const pipe = ::popen(_command.c_str(), "r");
-    if( pipe == nullptr )
+    std::vector<std::string> arguments{"/usr/bin/hdiutil"};
+    arguments.insert(arguments.end(), _args.begin(), _args.end());
+    std::vector<char *> argv;
+    argv.reserve(arguments.size() + 1);
+    for( auto &arg : arguments )
+        argv.push_back(arg.data());
+    argv.push_back(nullptr);
+
+    pid_t pid;
+    if( posix_spawn(&pid, argv.front(), nullptr, nullptr, argv.data(), *_NSGetEnviron()) != 0 )
         return -1;
-    char buffer[1024];
-    while( std::fgets(buffer, sizeof buffer, pipe) != nullptr )
-        ;
-    const int status = ::pclose(pipe);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-}
-
-static int Execute(const std::string &_binary, const std::vector<std::string> &_args)
-{
-    std::string command = _binary;
-    for( const std::string &arg : _args ) {
-        command += " '";
-        command += arg; // test-controlled paths, no single quotes in them
-        command += '\'';
-    }
-    return Execute(command);
-}
-
-static bool RunMainLoopUntilExpectationOrTimeout(std::chrono::nanoseconds _timeout, std::function<bool()> _expectation)
-{
-    dispatch_assert_main_queue();
-    assert(_timeout.count() > 0);
-    assert(_expectation);
-    const auto start_tp = std::chrono::steady_clock::now();
-    const auto time_slice = 1. / 100.; // 10 ms;
-    while( true ) {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, time_slice, false);
-        if( std::chrono::steady_clock::now() - start_tp > _timeout )
-            return false;
-        if( _expectation() )
-            return true;
-    }
-}
-
-static bool WaitUntilNativeFSManSeesVolumeAtPath(const std::filesystem::path &volume_path,
-                                                 std::chrono::nanoseconds _time_limit)
-{
-    const auto predicate = [volume_path] {
-        auto volumes = TestEnv().native_fs_man->Volumes();
-        return std::ranges::any_of(volumes,
-                                   [volume_path](auto _fs_info) { return _fs_info->mounted_at_path == volume_path; });
-    };
-    return RunMainLoopUntilExpectationOrTimeout(_time_limit, predicate);
+    int status;
+    pid_t child;
+    do {
+        child = waitpid(pid, &status, 0);
+    } while( child < 0 && errno == EINTR );
+    return child == pid && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
