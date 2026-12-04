@@ -199,10 +199,6 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
 {
     PERFORM;
 }
-- (IBAction)OnCompareFolders:(id)sender
-{
-    PERFORM;
-}
 - (IBAction)OnCompareFoldersInDetail:(id)sender
 {
     PERFORM;

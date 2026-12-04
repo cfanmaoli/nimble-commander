@@ -1801,30 +1801,6 @@
         }
       }
     },
-    "CmF-mn-Itm.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Compare Folders\"; ObjectID = \"CmF-mn-Itm\";",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Compare Folders"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сравнить папки"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "比较文件夹"
-          }
-        }
-      }
-    },
     "db8-IO-kEa.title" : {
       "comment" : "Class = \"NSMenuItem\"; title = \"Open With\"; ObjectID = \"db8-IO-kEa\";",
       "extractionState" : "extracted_with_value",

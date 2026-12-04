@@ -288,12 +288,6 @@ DQ
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="CmF-sp-Sep"/>
-                            <menuItem title="Compare Folders" tag="12060" id="CmF-mn-Itm">
-                                <modifierMask key="keyEquivalentModifierMask"/>
-                                <connections>
-                                    <action selector="OnCompareFolders:" target="-1" id="CmF-mn-Act"/>
-                                </connections>
-                            </menuItem>
                             <menuItem title="Compare Folders in Detail…" tag="12070" id="CmD-mn-Itm">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>

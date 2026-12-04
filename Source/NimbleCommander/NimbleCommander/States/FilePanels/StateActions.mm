@@ -48,7 +48,6 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
     add(@selector(OnSyncTerminalInOppositePanelWithPanel:), new SyncTerminalInOppositePanelWithPanel);
     add(@selector(OnSyncPanels:), new SyncPanels);
     add(@selector(OnSwapPanels:), new SwapPanels);
-    add(@selector(OnCompareFolders:), new CompareFolders);
     add(@selector(OnCompareFoldersInDetail:), new CompareFoldersInDetail);
     add(@selector(OnFileCopyCommand:), new CopyTo{_global_config});
     add(@selector(OnFileCopyAsCommand:), new CopyAs{_global_config});
