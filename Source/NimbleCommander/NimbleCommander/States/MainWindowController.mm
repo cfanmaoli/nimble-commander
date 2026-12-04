@@ -8,6 +8,7 @@
 #include <VFS/Native.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include "Terminal/ShellState.h"
+#include <Term/Task.h>
 #include "FilePanels/Helpers/PanelCommandLine.h"
 #include "Terminal/ExternalEditorState.h"
 #include "InternalViewer/MainWindowInternalViewerState.h"
@@ -456,6 +457,23 @@ static int CountMainWindows()
 
 - (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd withParameters:(const char *)_params
 {
+    if( _filename == nullptr || _filename[0] == '\0' ) {
+        NSBeep();
+        return;
+    }
+    const std::string_view filename{_filename};
+    if( filename.contains('/') || !nc::term::Task::IsSafeForShellFeed(filename) ||
+        (_cwd != nullptr && !nc::term::Task::IsSafeForShellFeed(_cwd)) ||
+        (_params != nullptr && !nc::term::Task::IsSafeForShellFeed(_params)) ) {
+        NSBeep();
+        return;
+    }
+
+    if( m_Terminal != nil && m_Terminal.isShellAlive && m_Terminal.commandLineRefusal.has_value() ) {
+        NSBeep();
+        return;
+    }
+
     if( [self showIntegratedTerminal:_cwd ? std::string(_cwd) : std::string{}] )
         [m_Terminal execute:_filename at:_cwd parameters:_params];
 }
@@ -506,10 +524,27 @@ static int CountMainWindows()
 {
     dispatch_assert_main_queue();
 
+    if( _binary_path.empty() || !nc::term::Task::IsSafeForShellFeed(_binary_path.native()) ||
+        std::ranges::any_of(_params,
+                            [](const std::string &_arg) { return !nc::term::Task::IsSafeForShellFeed(_arg); }) ) {
+        NSBeep();
+        return;
+    }
+
+    if( m_Terminal != nil && m_Terminal.isShellAlive && m_Terminal.commandLineRefusal.has_value() ) {
+        NSBeep();
+        return;
+    }
+
     std::filesystem::path target_wd;
     if( PanelController *pc = m_PanelState.activePanelController )
         if( pc.isUniform && pc.vfs->IsNativeFS() )
             target_wd = pc.currentDirectoryPath;
+
+    if( !target_wd.empty() && !nc::term::Task::IsSafeForShellFeed(target_wd.native()) ) {
+        NSBeep();
+        return;
+    }
 
     if( [self showIntegratedTerminal:target_wd.native()] )
         [m_Terminal executeWithFullPath:_binary_path andArguments:_params at:target_wd];

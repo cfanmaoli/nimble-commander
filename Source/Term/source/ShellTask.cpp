@@ -959,6 +959,8 @@ void ShellTask::ChDir(const std::filesystem::path &_new_cwd)
         return;
 
     const auto requested_cwd = EnsureTrailingSlash(_new_cwd.generic_string());
+    if( !IsSafeForShellFeed(requested_cwd) )
+        return;
 
     {
         const auto lock = std::lock_guard{I->lock};
@@ -981,7 +983,7 @@ void ShellTask::ChDir(const std::filesystem::path &_new_cwd)
     std::string child_feed;
     // pass ctrl+C to shell to ensure that no previous user input (if any) will stay
     child_feed += '\003';
-    child_feed += " cd ";
+    child_feed += " cd -- ";
     // cd command don't like trailing slashes, so remove it
     child_feed += EscapeShellFeed(EnsureNoTrailingSlash(requested_cwd));
     child_feed += '\n';
@@ -1006,7 +1008,17 @@ void ShellTask::Execute(const char *_short_fn, const char *_at, const char *_par
     if( I->state != TaskState::Shell )
         return;
 
-    const std::string cmd = EscapeShellFeed(_short_fn);
+    if( _short_fn == nullptr || _short_fn[0] == '\0' )
+        return;
+    const std::string_view short_fn{_short_fn};
+    if( short_fn.contains('/') || !IsSafeForShellFeed(short_fn) )
+        return;
+    if( _at != nullptr && !IsSafeForShellFeed(_at) )
+        return;
+    if( _parameters != nullptr && !IsSafeForShellFeed(_parameters) )
+        return;
+
+    const std::string cmd = EscapeShellFeed(short_fn);
 
     // process cwd stuff if any
     std::optional<std::string> cwd;
@@ -1028,7 +1040,7 @@ void ShellTask::Execute(const char *_short_fn, const char *_at, const char *_par
 
     std::string input;
     if( cwd )
-        input = fmt::format("cd {}; ./{}{}{}\n",
+        input = fmt::format("cd -- {} && ./{}{}{}\n",
                             EscapeShellFeed(*cwd),
                             cmd,
                             _parameters != nullptr ? " " : "",
@@ -1048,6 +1060,15 @@ void ShellTask::ExecuteWithFullPath(const std::filesystem::path &_binary_path,
     if( I->state != TaskState::Shell )
         return;
 
+    if( _binary_path.empty() || !IsSafeForShellFeed(_binary_path.native()) )
+        return;
+    if( !_at.empty() && !IsSafeForShellFeed(_at.native()) )
+        return;
+    for( const auto &arg : _arguments ) {
+        if( !IsSafeForShellFeed(arg) )
+            return;
+    }
+
     std::optional<std::string> target_cwd;
     if( !_at.empty() ) {
         std::string dir = _at.native();
@@ -1059,9 +1080,9 @@ void ShellTask::ExecuteWithFullPath(const std::filesystem::path &_binary_path,
 
     std::string cmd;
     if( target_cwd ) {
-        cmd = "cd ";
+        cmd = "cd -- ";
         cmd += EscapeShellFeed(*target_cwd);
-        cmd += "; ";
+        cmd += " && ";
     }
     cmd += EscapeShellFeed(_binary_path.native());
     for( auto &arg : _arguments ) {

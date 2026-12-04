@@ -1,6 +1,15 @@
 // Copyright (C) 2026 The Das Commander contributors. Subject to GNU General Public License version 3.
 #include "Tests.h"
+#include <NimbleCommander/States/FilePanels/Actions/ExecuteInTerminal.h>
 #include <NimbleCommander/States/FilePanels/Helpers/PanelCommandLine.h>
+#include <Term/Task.h>
+#include <Utility/FSEventsFileUpdateImpl.h>
+#include <Utility/NativeFSManagerImpl.h>
+#include <VFS/Native.h>
+#include <fstream>
+#include <sys/stat.h>
+#include <sys/xattr.h>
+#include <unistd.h>
 
 #define PREFIX "nc::panel::cmdline "
 
@@ -511,6 +520,111 @@ TEST_CASE(PREFIX "TypedAtPrompt")
         t.Prompt();
         CHECK(!t.Any());
     }
+}
+
+TEST_CASE("Term Task::IsSafeForShellFeed and EscapeShellFeed block control and metacharacter injection")
+{
+    using nc::term::Task;
+
+    CHECK(Task::IsSafeForShellFeed("run.sh"));
+    CHECK(Task::IsSafeForShellFeed("/Users/me/My Folder/中文脚本.py"));
+    CHECK(Task::IsSafeForShellFeed("a*b?{c}~#=.sh"));
+
+    // Reject C0 controls (CR, LF, TAB, NUL, Ctrl-C, ESC), DEL, C1 controls, and Unicode line/paragraph separators.
+    CHECK_FALSE(Task::IsSafeForShellFeed("evil\nid.sh"));
+    CHECK_FALSE(Task::IsSafeForShellFeed("evil\rid.sh"));
+    CHECK_FALSE(Task::IsSafeForShellFeed("evil\tid.sh"));
+    CHECK_FALSE(Task::IsSafeForShellFeed(std::string_view{"evil\0id.sh", 10}));
+    CHECK_FALSE(Task::IsSafeForShellFeed("evil\x03id.sh"));
+    CHECK_FALSE(Task::IsSafeForShellFeed("evil\x1b[31m.sh"));
+    CHECK_FALSE(Task::IsSafeForShellFeed("evil\x7f.sh"));
+    CHECK_FALSE(Task::IsSafeForShellFeed("evil\xC2\x85id.sh"));
+    CHECK_FALSE(Task::IsSafeForShellFeed("evil\xE2\x80\xA8id.sh"));
+    CHECK_FALSE(Task::IsSafeForShellFeed("evil\xE2\x80\xA9id.sh"));
+
+    // EscapeShellFeed strips control sequences so it can never split lines or emit PTY controls.
+    CHECK(Task::EscapeShellFeed("a.sh\nrm -rf ~\r\x03\x1b") == "a.shrm\\ -rf\\ \\~");
+    CHECK(Task::EscapeShellFeed("x\xC2\x85y\xE2\x80\xA8z\xE2\x80\xA9w") == "xyzw");
+    // Escapes glob, brace, tilde, comment, assignment, and history expansion metacharacters.
+    CHECK(Task::EscapeShellFeed("a*b?c{d}e~f#g=h^i!j") == "a\\*b\\?c\\{d\\}e\\~f\\#g\\=h\\^i\\!j");
+}
+
+TEST_CASE("ExecuteInTerminal::HasQuarantineAttribute detects quarantined files and symlinks")
+{
+    using nc::panel::actions::HasQuarantineAttribute;
+
+    const TempTestDir tmp;
+    const std::filesystem::path script = tmp.directory / "tool";
+    {
+        std::ofstream out(script);
+        out << "#!/bin/sh\necho ok\n";
+    }
+    REQUIRE(chmod(script.c_str(), 0755) == 0);
+
+    CHECK_FALSE(HasQuarantineAttribute(script));
+
+    const std::string qval = "0081;65000000;Safari;";
+    REQUIRE(setxattr(script.c_str(), "com.apple.quarantine", qval.data(), qval.size(), 0, 0) == 0);
+    CHECK(HasQuarantineAttribute(script));
+
+    // Symlink pointing to a quarantined target must also be reported as quarantined.
+    const std::filesystem::path link_to_q = tmp.directory / "link_to_q";
+    REQUIRE(symlink(script.c_str(), link_to_q.c_str()) == 0);
+    CHECK(HasQuarantineAttribute(link_to_q));
+
+    // Removing quarantine from target clears both target and unquarantined symlink.
+    REQUIRE(removexattr(script.c_str(), "com.apple.quarantine", 0) == 0);
+    CHECK_FALSE(HasQuarantineAttribute(script));
+    CHECK_FALSE(HasQuarantineAttribute(link_to_q));
+
+    // A quarantined symlink pointing to a clean target must still be reported as quarantined.
+    REQUIRE(setxattr(link_to_q.c_str(), "com.apple.quarantine", qval.data(), qval.size(), 0, XATTR_NOFOLLOW) == 0);
+    CHECK(HasQuarantineAttribute(link_to_q));
+}
+
+TEST_CASE("ExecuteInTerminal::CanExecute enforces effective execute bit and safe paths")
+{
+    using nc::panel::actions::ExecuteInTerminal;
+
+    const TempTestDir tmp;
+    nc::utility::NativeFSManagerImpl fs_man;
+    nc::utility::FSEventsFileUpdateImpl fsevents;
+    const auto host = std::make_shared<nc::vfs::NativeHost>(fs_man, fsevents);
+
+    auto make_file = [](const std::filesystem::path &_p, mode_t _mode) {
+        std::ofstream out(_p);
+        out << "#!/bin/sh\n";
+        out.close();
+        REQUIRE(chmod(_p.c_str(), _mode) == 0);
+    };
+
+    const auto fetch_item = [&](const std::filesystem::path &_dir, const std::string &_name) {
+        const auto items = host->FetchFlexibleListingItems(_dir.native(), {1, _name}, nc::vfs::Flags::None);
+        REQUIRE(items.has_value());
+        REQUIRE(items->size() == 1);
+        return items->front();
+    };
+
+    make_file(tmp.directory / "exec_tool", 0755);
+    make_file(tmp.directory / "plain_file", 0644);
+    make_file(tmp.directory / "other_exec_only", 0001);
+    make_file(tmp.directory / "evil\ninject", 0755);
+    REQUIRE(mkdir((tmp.directory / "subdir").c_str(), 0755) == 0);
+
+    const std::filesystem::path bad_dir = tmp.directory / "dir\nbreak";
+    REQUIRE(mkdir(bad_dir.c_str(), 0755) == 0);
+    make_file(bad_dir / "exec_tool", 0755);
+
+    CHECK(ExecuteInTerminal::CanExecute(fetch_item(tmp.directory, "exec_tool")));
+    CHECK_FALSE(ExecuteInTerminal::CanExecute(fetch_item(tmp.directory, "plain_file")));
+    if( geteuid() != 0 )
+        CHECK_FALSE(ExecuteInTerminal::CanExecute(fetch_item(tmp.directory, "other_exec_only")));
+    CHECK_FALSE(ExecuteInTerminal::CanExecute(fetch_item(tmp.directory, "subdir")));
+    CHECK_FALSE(ExecuteInTerminal::CanExecute(fetch_item(tmp.directory, "evil\ninject")));
+    CHECK_FALSE(ExecuteInTerminal::CanExecute(fetch_item(bad_dir, "exec_tool")));
+
+    // Restore permissions on other_exec_only so TempTestDir cleanup removes it cleanly.
+    chmod((tmp.directory / "other_exec_only").c_str(), 0644);
 }
 
 #undef PREFIX

@@ -3620,6 +3620,24 @@
           }
         }
       }
+    },
+    "eXt-Tr-m01.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Execute in Terminal\"; ObjectID = \"eXt-Tr-m01\";",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Execute in Terminal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在终端中运行"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -4749,6 +4749,61 @@
           }
         }
       }
+    },
+    "Execute in Terminal" : {
+      "comment" : "Menu item title for executing a script in terminal",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在终端中运行"
+          }
+        }
+      }
+    },
+    "Execute “%@” in Terminal" : {
+      "comment" : "Execute a binary in terminal",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在终端中运行“%@”"
+          }
+        }
+      }
+    },
+    "“%@” is quarantined." : {
+      "comment" : "Quarantine warning title before running a script",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”带有系统隔离标记。"
+          }
+        }
+      }
+    },
+    "This file was downloaded from the internet or an external source. Running it in the built-in terminal bypasses Gatekeeper and inherits Nimble Commander-Fork’s disk permissions. Run only if you trust this file." : {
+      "comment" : "Quarantine warning explanation before running a script in terminal",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件来自互联网或外部来源。在内置终端中运行将绕过 Gatekeeper 检查，并继承 Nimble Commander-Fork 的磁盘访问权限。仅在您完全信任该文件时运行。"
+          }
+        }
+      }
+    },
+    "Run Anyway" : {
+      "comment" : "Confirm running a quarantined file in terminal",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然运行"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

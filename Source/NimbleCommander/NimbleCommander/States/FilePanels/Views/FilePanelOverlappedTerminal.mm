@@ -450,6 +450,11 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
     if( self.state != ShellTask::TaskState::Shell )
         return;
 
+    if( !Task::IsSafeForShellFeed(_input) ) {
+        NSBeep();
+        return;
+    }
+
     auto esc = Task::EscapeShellFeed(_input);
     if( !esc.empty() ) {
         esc += ' ';

@@ -1,7 +1,6 @@
-// Copyright (C) 2017-2024 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Enter.h"
 #include "GoToFolder.h"
-#include "ExecuteInTerminal.h"
 #include "OpenFile.h"
 #include "../PanelController.h"
 #include "../PanelView.h"
@@ -24,10 +23,6 @@ bool Enter::ValidateMenuItem(PanelController *_target, NSMenuItem *_item) const
         return m_GoIntoFolder.ValidateMenuItem(_target, _item);
     }
 
-    if( m_ExecuteInTerminal.Predicate(_target) ) {
-        return m_ExecuteInTerminal.ValidateMenuItem(_target, _item);
-    }
-
     return m_OpenFilesAction.ValidateMenuItem(_target, _item);
 }
 
@@ -35,11 +30,6 @@ void Enter::Perform(PanelController *_target, id _sender) const
 {
     if( m_GoIntoFolder.Predicate(_target) ) {
         m_GoIntoFolder.Perform(_target, _sender);
-        return;
-    }
-
-    if( m_ExecuteInTerminal.Predicate(_target) ) {
-        m_ExecuteInTerminal.Perform(_target, _sender);
         return;
     }
 

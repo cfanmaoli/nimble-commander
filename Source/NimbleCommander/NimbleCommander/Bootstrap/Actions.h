@@ -30,6 +30,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.file.open_with_submenu",                     11'160},
     {"menu.file.always_open_with_submenu",              11'170},
     {"menu.file.open",                                  11'020},
+    {"menu.file.execute_in_terminal",                   11'025},
     {"menu.file.reveal_in_opposite_panel",              11'021},
     {"menu.file.reveal_in_opposite_panel_tab",          11'024},
     {"menu.file.feed_filename_to_terminal",             11'022},
@@ -249,6 +250,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.file.open_with_submenu",                         ""        }, //
     {"menu.file.always_open_with_submenu",                  "⌥"       }, // alt
     {"menu.file.open",                                      "⇧\\r"    }, // shift+↵
+    {"menu.file.execute_in_terminal",                       ""        }, // explicit run in terminal
     {"menu.file.reveal_in_opposite_panel",                  "⌥\\r"    }, // alt+↵
     {"menu.file.reveal_in_opposite_panel_tab",              "⌥⌘\\r"   }, // alt+cmd+↵
     {"menu.file.calculate_sizes",                           "⇧⌥\\r"   }, // shift+alt+↵

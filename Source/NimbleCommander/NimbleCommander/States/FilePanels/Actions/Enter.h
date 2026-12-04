@@ -3,7 +3,6 @@
 
 #include "DefaultAction.h"
 #include "GoToFolder.h"
-#include "ExecuteInTerminal.h"
 
 namespace nc::panel::actions {
 
@@ -16,7 +15,6 @@ struct Enter final : PanelAction {
 private:
     const PanelAction &m_OpenFilesAction;
     GoIntoFolder m_GoIntoFolder;
-    ExecuteInTerminal m_ExecuteInTerminal;
 };
 
 } // namespace nc::panel::actions

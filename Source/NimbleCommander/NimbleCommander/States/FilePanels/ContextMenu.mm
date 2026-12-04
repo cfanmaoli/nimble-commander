@@ -6,6 +6,7 @@
 #include "Actions/CopyToPasteboard.h"
 #include "Actions/Delete.h"
 #include "Actions/Duplicate.h"
+#include "Actions/ExecuteInTerminal.h"
 #include "Actions/OpenFile.h"
 #include "NCPanelOpenWithMenuDelegate.h"
 #include "PanelController.h"
@@ -116,6 +117,17 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
         open_item.target = self;
         open_item.action = @selector(OnRegularOpen:);
         [self addItem:open_item];
+
+        if( m_Items.size() == 1 && actions::ExecuteInTerminal::CanExecute(m_Items.front()) ) {
+            NSMenuItem *const exec_item = [NSMenuItem new];
+            exec_item.title = NSLocalizedStringFromTable(
+                @"Execute in Terminal",
+                @"FilePanelsContextMenu",
+                "Menu item title for running an executable script or binary in the built-in terminal");
+            exec_item.target = self;
+            exec_item.action = @selector(OnExecuteInTerminal:);
+            [self addItem:exec_item];
+        }
     }
 
     //////////////////////////////////////////////////////////////////////
@@ -348,6 +360,12 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
 - (void)OnRegularOpen:(id)sender
 {
     m_OpenFileAction->Perform(m_Panel, sender);
+}
+
+- (void)OnExecuteInTerminal:(id) [[maybe_unused]] sender
+{
+    if( m_Items.size() == 1 )
+        actions::ExecuteInTerminal::PerformForItem(m_Items.front(), m_Panel);
 }
 
 - (void)OnRevealInFinder:(id) [[maybe_unused]] _sender

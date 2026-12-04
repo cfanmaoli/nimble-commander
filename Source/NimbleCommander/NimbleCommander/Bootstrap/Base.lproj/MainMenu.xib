@@ -136,6 +136,12 @@ DQ
                                     <action selector="onAlwaysOpenFileWith:" target="-1" id="Nk0-Ry-daQ"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Execute in Terminal" tag="11025" id="eXt-Tr-m01">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="onExecuteInTerminal:" target="-1" id="eXt-Tr-m02"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Reveal In Opposite Panel" tag="11021" id="jt1-bG-SNx">
                                 <string key="keyEquivalent" base64-UTF8="YES">
 DQ

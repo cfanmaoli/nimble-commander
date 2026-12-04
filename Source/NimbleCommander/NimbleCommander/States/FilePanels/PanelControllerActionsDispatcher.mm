@@ -270,6 +270,10 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
 {
     PERFORM;
 }
+- (IBAction)onExecuteInTerminal:(id)sender
+{
+    PERFORM;
+}
 - (IBAction)onOpenFileWithAppPicker:(id)sender
 {
     PERFORM;
