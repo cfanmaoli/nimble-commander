@@ -7,6 +7,10 @@ namespace nc::utility {
 class ActionsShortcutsManager;
 }
 
+namespace nc {
+class ThemesManager;
+}
+
 @class PanelView;
 
 @interface FilePanelMainSplitView : NSSplitView <NSSplitViewDelegate>
@@ -14,6 +18,9 @@ class ActionsShortcutsManager;
 - (id)initWithFrame:(NSRect)_frame NS_UNAVAILABLE;
 - (id)initWithFrame:(NSRect)_frame
     actionsShortcutsManager:(const nc::utility::ActionsShortcutsManager &)_actions_shortcuts_manager;
+- (id)initWithFrame:(NSRect)_frame
+    actionsShortcutsManager:(const nc::utility::ActionsShortcutsManager &)_actions_shortcuts_manager
+              themesManager:(nc::ThemesManager &)_themes_manager;
 
 - (void)swapViews;
 - (void)collapseLeftView;
@@ -21,6 +28,7 @@ class ActionsShortcutsManager;
 - (void)collapseRightView;
 - (void)expandRightView;
 
+@property(nonatomic, readonly) double splitRatio;
 @property(nonatomic, readonly) bool anyCollapsed;
 @property(nonatomic, readonly) bool isLeftCollapsed;
 @property(nonatomic, readonly) bool isRightCollapsed;
