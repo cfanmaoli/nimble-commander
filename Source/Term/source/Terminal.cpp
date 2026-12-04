@@ -9,8 +9,8 @@ namespace nc::term {
 
 namespace {
 
-constexpr const char *g_XtversionString = "Nimble Commander";
-constexpr const char *g_TerminfoName = "xterm-256color";
+constexpr std::string_view g_XtversionString = "Nimble Commander";
+constexpr std::string_view g_TerminfoName = "xterm-256color";
 
 void MapCursorMode(CursorMode _mode, GhosttyCursorStyle &_out_style, bool &_out_blink) noexcept
 {
@@ -51,9 +51,7 @@ bool CellIsOccupied(const GhosttyGridRef &_ref) noexcept
     if( ghostty_cell_get(cell, GHOSTTY_CELL_DATA_HAS_TEXT, &has_text) == GHOSTTY_SUCCESS && has_text )
         return true;
     uint32_t cp = 0;
-    if( ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &cp) == GHOSTTY_SUCCESS && cp != 0 )
-        return true;
-    return false;
+    return ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &cp) == GHOSTTY_SUCCESS && cp != 0;
 }
 
 } // namespace
@@ -98,8 +96,8 @@ Terminal::Terminal(uint16_t _cols, uint16_t _rows)
     ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK, &pull_scrollback);
 
     const GhosttyString terminfo_str{
-        .ptr = reinterpret_cast<const uint8_t *>(g_TerminfoName),
-        .len = std::strlen(g_TerminfoName),
+        .ptr = reinterpret_cast<const uint8_t *>(g_TerminfoName.data()),
+        .len = g_TerminfoName.size(),
     };
     ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, &terminfo_str);
 
@@ -220,7 +218,7 @@ void Terminal::SetCursorColor(GhosttyColorRgb _color)
 void Terminal::SetPalette(std::span<const GhosttyColorRgb, 256> _palette)
 {
     const std::lock_guard lock{m_Lock};
-    std::copy(_palette.begin(), _palette.end(), m_Palette.begin());
+    std::ranges::copy(_palette, m_Palette.begin());
     ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, m_Palette.data());
 }
 
@@ -437,7 +435,7 @@ std::string Terminal::Title() const
     const std::lock_guard lock{m_Lock};
     GhosttyString str{};
     if( ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_TITLE, &str) == GHOSTTY_SUCCESS && str.len > 0 )
-        return std::string(reinterpret_cast<const char *>(str.ptr), str.len);
+        return {reinterpret_cast<const char *>(str.ptr), str.len};
     return {};
 }
 
@@ -747,7 +745,7 @@ std::string Terminal::EncodeKeyEvent(GhosttyKeyEvent _event, GhosttyOptionAsAlt 
     size_t written = 0;
     const auto rc = ghostty_key_encoder_encode(m_KeyEncoder, _event, stack_buf.data(), stack_buf.size(), &written);
     if( rc == GHOSTTY_SUCCESS )
-        return std::string(reinterpret_cast<const char *>(stack_buf.data()), written);
+        return {reinterpret_cast<const char *>(stack_buf.data()), written};
     if( rc == GHOSTTY_OUT_OF_SPACE && written > 0 ) {
         std::string out(written, '\0');
         if( ghostty_key_encoder_encode(
@@ -776,7 +774,7 @@ std::string Terminal::EncodeMouseEvent(GhosttyMouseEvent _event,
     size_t written = 0;
     const auto rc = ghostty_mouse_encoder_encode(m_MouseEncoder, _event, stack_buf.data(), stack_buf.size(), &written);
     if( rc == GHOSTTY_SUCCESS )
-        return std::string(reinterpret_cast<const char *>(stack_buf.data()), written);
+        return {reinterpret_cast<const char *>(stack_buf.data()), written};
     if( rc == GHOSTTY_OUT_OF_SPACE && written > 0 ) {
         std::string out(written, '\0');
         if( ghostty_mouse_encoder_encode(
@@ -827,7 +825,7 @@ std::string Terminal::EncodeFocus(bool _focused) const
     size_t written = 0;
     const auto ev = _focused ? GHOSTTY_FOCUS_GAINED : GHOSTTY_FOCUS_LOST;
     if( ghostty_focus_encode(ev, buf.data(), buf.size(), &written) == GHOSTTY_SUCCESS && written > 0 )
-        return std::string(reinterpret_cast<const char *>(buf.data()), written);
+        return {reinterpret_cast<const char *>(buf.data()), written};
     return {};
 }
 
@@ -1030,7 +1028,7 @@ void Terminal::FlushEffects(PendingEffects &_effects)
         on_clipboard(*_effects.clipboard_write);
 }
 
-void Terminal::OnWritePty(GhosttyTerminal, void *_userdata, const uint8_t *_data, size_t _len)
+void Terminal::OnWritePty(GhosttyTerminal /*_term*/, void *_userdata, const uint8_t *_data, size_t _len)
 {
     if( !_userdata || !_data || _len == 0 )
         return;
@@ -1039,7 +1037,7 @@ void Terminal::OnWritePty(GhosttyTerminal, void *_userdata, const uint8_t *_data
     self->m_Pending.pty_writes.insert(self->m_Pending.pty_writes.end(), begin, begin + _len);
 }
 
-void Terminal::OnBell(GhosttyTerminal, void *_userdata)
+void Terminal::OnBell(GhosttyTerminal /*_term*/, void *_userdata)
 {
     if( !_userdata )
         return;
@@ -1059,7 +1057,7 @@ void Terminal::OnTitleChanged(GhosttyTerminal _term, void *_userdata)
     }
 }
 
-void Terminal::OnRenderHold(GhosttyTerminal, void *_userdata, bool _held)
+void Terminal::OnRenderHold(GhosttyTerminal /*_term*/, void *_userdata, bool _held)
 {
     if( !_userdata )
         return;
@@ -1068,7 +1066,7 @@ void Terminal::OnRenderHold(GhosttyTerminal, void *_userdata, bool _held)
     self->m_Pending.render_hold = _held;
 }
 
-void Terminal::OnReset(GhosttyTerminal, void *_userdata)
+void Terminal::OnReset(GhosttyTerminal /*_term*/, void *_userdata)
 {
     if( !_userdata )
         return;
@@ -1077,7 +1075,7 @@ void Terminal::OnReset(GhosttyTerminal, void *_userdata)
     self->m_Pending.title = std::string{};
 }
 
-bool Terminal::OnSize(GhosttyTerminal, void *_userdata, GhosttySizeReportSize *_out_size)
+bool Terminal::OnSize(GhosttyTerminal /*_term*/, void *_userdata, GhosttySizeReportSize *_out_size)
 {
     if( !_userdata || !_out_size )
         return false;
@@ -1089,15 +1087,15 @@ bool Terminal::OnSize(GhosttyTerminal, void *_userdata, GhosttySizeReportSize *_
     return true;
 }
 
-GhosttyString Terminal::OnXtversion(GhosttyTerminal, void *)
+GhosttyString Terminal::OnXtversion(GhosttyTerminal /*_term*/, void * /*_userdata*/)
 {
     return GhosttyString{
-        .ptr = reinterpret_cast<const uint8_t *>(g_XtversionString),
-        .len = std::strlen(g_XtversionString),
+        .ptr = reinterpret_cast<const uint8_t *>(g_XtversionString.data()),
+        .len = g_XtversionString.size(),
     };
 }
 
-bool Terminal::OnColorScheme(GhosttyTerminal, void *_userdata, GhosttyColorScheme *_out_scheme)
+bool Terminal::OnColorScheme(GhosttyTerminal /*_term*/, void *_userdata, GhosttyColorScheme *_out_scheme)
 {
     if( !_userdata || !_out_scheme )
         return false;
@@ -1106,7 +1104,7 @@ bool Terminal::OnColorScheme(GhosttyTerminal, void *_userdata, GhosttyColorSchem
     return true;
 }
 
-void Terminal::OnClipboardWrite(GhosttyTerminal, void *_userdata, const GhosttyClipboardWrite *_write)
+void Terminal::OnClipboardWrite(GhosttyTerminal /*_term*/, void *_userdata, const GhosttyClipboardWrite *_write)
 {
     if( !_userdata || !_write )
         return;

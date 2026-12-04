@@ -682,7 +682,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     if( doc_h <= content_h + 0.5 )
         return true;
     const auto vis = self.visibleRect;
-    return (vis.origin.y + vis.size.height) >= (doc_h - m_FontCache->Height() * 0.5);
+    return (vis.origin.y + vis.size.height) >= (doc_h - (m_FontCache->Height() * 0.5));
 }
 
 - (void)adjustSizes:(bool)_mandatory
@@ -787,8 +787,9 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     std::vector<uint32_t> row_graphemes_buf;
     row_cells_buf.reserve(rs_cols);
 
-    if( ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_RowIterator) ==
-        GHOSTTY_SUCCESS ) {
+    if( ghostty_render_state_get(m_RenderState,
+                                 GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
+                                 static_cast<void *>(&m_RowIterator)) == GHOSTTY_SUCCESS ) {
         while( ghostty_render_state_row_iterator_next(m_RowIterator) ) {
             int32_t vy = 0;
             ghostty_render_state_row_get(m_RowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &vy);
@@ -799,8 +800,9 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
             row_cells_buf.clear();
             row_graphemes_buf.clear();
 
-            if( ghostty_render_state_row_get(m_RowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &m_RowCells) !=
-                GHOSTTY_SUCCESS )
+            if( ghostty_render_state_row_get(m_RowIterator,
+                                             GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
+                                             static_cast<void *>(&m_RowCells)) != GHOSTTY_SUCCESS )
                 continue;
 
             while( ghostty_render_state_row_cells_next(m_RowCells) ) {
@@ -896,10 +898,8 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
         const NSSize sz = [preedit size];
         const double preedit_w = std::max(font_width, std::ceil(sz.width));
-        double px = static_cast<double>(cx) * font_width;
         const double max_x = std::max(0.0, self.bounds.size.width - preedit_w);
-        if( px > max_x )
-            px = max_x;
+        const double px = std::min(static_cast<double>(cx) * font_width, max_x);
         const double py = static_cast<double>(scrollback + static_cast<size_t>(cy)) * font_height;
 
         CGContextSetFillColorWithColor(context, default_bg);

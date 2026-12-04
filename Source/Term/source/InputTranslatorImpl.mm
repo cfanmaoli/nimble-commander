@@ -448,7 +448,7 @@ std::string EncodeStandaloneKey(GhosttyKeyEncoder _encoder, GhosttyKeyEvent _eve
     size_t written = 0;
     const auto rc = ghostty_key_encoder_encode(_encoder, _event, stack_buf.data(), stack_buf.size(), &written);
     if( rc == GHOSTTY_SUCCESS )
-        return std::string(reinterpret_cast<const char *>(stack_buf.data()), written);
+        return {reinterpret_cast<const char *>(stack_buf.data()), written};
     if( rc == GHOSTTY_OUT_OF_SPACE && written > 0 ) {
         std::string out(written, '\0');
         if( ghostty_key_encoder_encode(
@@ -466,7 +466,7 @@ std::string EncodeStandaloneMouse(GhosttyMouseEncoder _encoder, GhosttyMouseEven
     size_t written = 0;
     const auto rc = ghostty_mouse_encoder_encode(_encoder, _event, stack_buf.data(), stack_buf.size(), &written);
     if( rc == GHOSTTY_SUCCESS )
-        return std::string(reinterpret_cast<const char *>(stack_buf.data()), written);
+        return {reinterpret_cast<const char *>(stack_buf.data()), written};
     if( rc == GHOSTTY_OUT_OF_SPACE && written > 0 ) {
         std::string out(written, '\0');
         if( ghostty_mouse_encoder_encode(

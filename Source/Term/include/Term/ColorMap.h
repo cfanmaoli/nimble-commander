@@ -54,7 +54,7 @@ public:
     static GhosttyColorRgb ToGhosttyRgb(NSColor *_color) noexcept;
 
     // Builds a 256-color palette matching this ColorMap's ANSI 0..15 and standard 16..255.
-    std::array<GhosttyColorRgb, 256> BuildGhosttyPalette() const noexcept;
+    [[nodiscard]] std::array<GhosttyColorRgb, 256> BuildGhosttyPalette() const noexcept;
 
 private:
     static constexpr size_t MaxRGBCacheEntries = 4096;
