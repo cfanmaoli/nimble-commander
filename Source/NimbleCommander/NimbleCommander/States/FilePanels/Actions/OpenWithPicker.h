@@ -11,7 +11,7 @@ class FileOpener;
 
 namespace nc::panel::actions {
 
-// Opens the shared palette with application choices first.
+// Opens the shared command palette for this panel.
 struct OpenFilesWithAppPicker final : PanelAction {
     [[nodiscard]] bool Predicate(PanelController *_target) const override;
     void Perform(PanelController *_target, id _sender) const override;

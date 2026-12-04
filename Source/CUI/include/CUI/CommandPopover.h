@@ -52,6 +52,9 @@ enum class NCCommandPopoverAlignment : uint8_t {
 // Called after the popover is closed due to any reason.
 - (void)commandPopoverDidClose:(NCCommandPopover *_Nonnull)_popover;
 
+// Give the delegate first refusal on the popover window's key equivalents.
+- (bool)commandPopover:(NCCommandPopover *_Nonnull)_popover performKeyEquivalent:(NSEvent *_Nonnull)_event;
+
 // If implemented, the returned items are shown instead of the regular ones filtered by title. The delegate also
 // receives the empty search string when the user clears the search.
 - (NSArray<NCCommandPopoverItem *> *_Nonnull)commandPopover:(NCCommandPopover *_Nonnull)_popover
@@ -77,7 +80,13 @@ enum class NCCommandPopoverAlignment : uint8_t {
 // Re-filter the current query, keeping the selected item if it is still present.
 - (void)reloadSearchResults;
 
+// Return focus to the search field after an accessory control is used.
+- (void)focusSearchField;
+
 @property(nonatomic, nullable, weak) id<NCCommandPopoverDelegate> delegate;
+
+// An optional row between the search field and results. Set it before showing the popover.
+@property(nonatomic, nullable, strong) NSView *searchAccessoryView;
 
 // The minimum width of the titles column, useful when the items can change while searching. Zero by default.
 @property(nonatomic) double minimumTitleWidth;
@@ -99,5 +108,9 @@ enum class NCCommandPopoverAlignment : uint8_t {
 // selected. If turned off, the row under the pointer is selected on opening and the selection is cleared when the
 // pointer leaves the list.
 @property(nonatomic) bool hoverSelectsRowsOnlyOnMovement;
+
+// Whether the search field receives the initial focus instead of the list. False by default.
+// Search palettes should enable this to use AppKit's text editing, paste and input methods from the first keypress.
+@property(nonatomic) bool focusesSearchField;
 
 @end

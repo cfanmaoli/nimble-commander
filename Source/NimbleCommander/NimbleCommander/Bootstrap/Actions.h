@@ -120,6 +120,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
   /*{"menu.go.frequent.clear", NOT WIRED AT THE MOMENT  14'220},*/
     {"menu.go.restore_last_closed",                     14'290},
     {"menu.go.to_folder",                               14'110},
+    {"menu.go.go_to_palette",                           14'320},
     {"menu.go.connect.ftp",                             14'130},
     {"menu.go.connect.sftp",                            14'140},
     {"menu.go.connect.webdav",                          14'280},
@@ -165,6 +166,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.command.link_create_hard",                   15'200},
     {"menu.command.link_edit",                          15'210},
     {"menu.command.command_palette",                    15'250},
+    {"menu.command.panel_folder_palette",               15'251},
         
     {"menu.window.minimize",                            16'000},
     {"menu.window.fullscreen",                          16'010},
@@ -335,6 +337,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.go.processes_list",                              "⌥⌘p"     }, // alt+cmd+p
     {"menu.go.favorites.manage",                            "^⌘b"     }, // ctrl+cmd+b
     {"menu.go.to_folder",                                   "⇧⌘g"     }, // shift+cmd+g
+    {"menu.go.go_to_palette",                               "^⌘g"     }, // ctrl+cmd+g
     {"menu.go.restore_last_closed",                         "⇧⌘r"     }, // shift+cmd+R
     {"menu.go.connect.ftp",                                 ""        },
     {"menu.go.connect.sftp",                                ""        },
@@ -382,6 +385,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.command.link_edit",                              ""        },
     {"menu.command.open_xattr",                             "⌥⌘x"     }, // alt+cmd+x
     {"menu.command.command_palette",                        "⌘p"       }, // cmd+p
+    {"menu.command.panel_folder_palette",                   "^⌘p"      }, // ctrl+cmd+p
 
     {"menu.window.minimize",                                "⌘m"      }, // cmd+m
     {"menu.window.fullscreen",                              "^⌘f"     }, // ctrl+cmd+f

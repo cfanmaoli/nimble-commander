@@ -149,6 +149,11 @@
 		DA5C0B1E0000000000000003 /* CommandPalette.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B1E0000000000000002 /* CommandPalette.mm */; };
 		DA5C0B1E0000000000000006 /* ShowCommandPalette.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B1E0000000000000005 /* ShowCommandPalette.mm */; };
 		DA5C0B1E0000000000000008 /* CommandPalette_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B1E0000000000000007 /* CommandPalette_UT.mm */; };
+		DA5C0B2E0000000000000003 /* GoToPalette.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B2E0000000000000002 /* GoToPalette.mm */; };
+		DA5C0B2E0000000000000006 /* ShowGoToPalette.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B2E0000000000000005 /* ShowGoToPalette.mm */; };
+		DA5C0B2E0000000000000008 /* GoToPalette_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B2E0000000000000007 /* GoToPalette_UT.mm */; };
+		DA5C0B2E000000000000000A /* CommandPopoverInput_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B2E0000000000000009 /* CommandPopoverInput_UT.mm */; };
+		DA5C0B2E000000000000000C /* GoToPaletteNavigation_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B2E000000000000000B /* GoToPaletteNavigation_UT.mm */; };
 		DA5C0000000000000000C00E /* ShowCommandLine.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C00D /* ShowCommandLine.mm */; };
 		DA5C0000000000000000C00B /* MainWindowFilePanelState+CommandLineSupport.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C00A /* MainWindowFilePanelState+CommandLineSupport.mm */; };
 		DA5C0000000000000000C008 /* NCCommandLineBar.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C007 /* NCCommandLineBar.mm */; };
@@ -939,6 +944,13 @@
 		DA5C0B1E0000000000000004 /* ShowCommandPalette.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ShowCommandPalette.h; path = NimbleCommander/States/FilePanels/Actions/ShowCommandPalette.h; sourceTree = SOURCE_ROOT; };
 		DA5C0B1E0000000000000005 /* ShowCommandPalette.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ShowCommandPalette.mm; path = NimbleCommander/States/FilePanels/Actions/ShowCommandPalette.mm; sourceTree = SOURCE_ROOT; };
 		DA5C0B1E0000000000000007 /* CommandPalette_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = CommandPalette_UT.mm; path = NimbleCommander/Tests/CommandPalette_UT.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0B2E0000000000000001 /* GoToPalette.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = GoToPalette.h; path = NimbleCommander/States/FilePanels/GoToPalette.h; sourceTree = SOURCE_ROOT; };
+		DA5C0B2E0000000000000002 /* GoToPalette.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = GoToPalette.mm; path = NimbleCommander/States/FilePanels/GoToPalette.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0B2E0000000000000004 /* ShowGoToPalette.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ShowGoToPalette.h; path = NimbleCommander/States/FilePanels/Actions/ShowGoToPalette.h; sourceTree = SOURCE_ROOT; };
+		DA5C0B2E0000000000000005 /* ShowGoToPalette.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ShowGoToPalette.mm; path = NimbleCommander/States/FilePanels/Actions/ShowGoToPalette.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0B2E0000000000000007 /* GoToPalette_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = GoToPalette_UT.mm; path = NimbleCommander/Tests/GoToPalette_UT.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0B2E0000000000000009 /* CommandPopoverInput_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = CommandPopoverInput_UT.mm; path = NimbleCommander/Tests/CommandPopoverInput_UT.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0B2E000000000000000B /* GoToPaletteNavigation_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = GoToPaletteNavigation_UT.mm; path = NimbleCommander/Tests/GoToPaletteNavigation_UT.mm; sourceTree = SOURCE_ROOT; };
 		DA5C0000000000000000C00D /* ShowCommandLine.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ShowCommandLine.mm; path = NimbleCommander/States/FilePanels/Actions/ShowCommandLine.mm; sourceTree = SOURCE_ROOT; };
 		DA5C0000000000000000C00C /* ShowCommandLine.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ShowCommandLine.h; path = NimbleCommander/States/FilePanels/Actions/ShowCommandLine.h; sourceTree = SOURCE_ROOT; };
 		DA5C0000000000000000C00A /* MainWindowFilePanelState+CommandLineSupport.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "MainWindowFilePanelState+CommandLineSupport.mm"; path = "NimbleCommander/States/FilePanels/MainWindowFilePanelState+CommandLineSupport.mm"; sourceTree = SOURCE_ROOT; };
@@ -1570,6 +1582,8 @@
 				CFB2AB6D21573BE30009EB81 /* PanelViewHeaderThemeImpl.mm */,
 				DA5C0B1E0000000000000001 /* CommandPalette.h */,
 				DA5C0B1E0000000000000002 /* CommandPalette.mm */,
+				DA5C0B2E0000000000000001 /* GoToPalette.h */,
+				DA5C0B2E0000000000000002 /* GoToPalette.mm */,
 				DAC0F04B0000000000000301 /* FinderReveal.h */,
 				DAC0F04B0000000000000302 /* FinderReveal.mm */,
 				CF94CF9B1DD4A09A00EEA420 /* PanelViewImplementationProtocol.h */,
@@ -1840,6 +1854,9 @@
 				CF764D4E258785CC00D7ED17 /* PanelBriefViewFixedNumberLayoutEngine_UT.mm */,
 				CF764D562587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm */,
 				DA5C0B1E0000000000000007 /* CommandPalette_UT.mm */,
+				DA5C0B2E0000000000000007 /* GoToPalette_UT.mm */,
+				DA5C0B2E0000000000000009 /* CommandPopoverInput_UT.mm */,
+				DA5C0B2E000000000000000B /* GoToPaletteNavigation_UT.mm */,
 				CF5DE0C02584157B00604DEE /* Tests.h */,
 				CF5DE0C12584157B00604DEE /* Tests.cpp */,
 				CF67F1BE2954689000B92944 /* Theme_UT.mm */,
@@ -1965,6 +1982,8 @@
 				CFA0F1A22BDDAA00000000A2 /* ToggleFlatView.mm */,
 				DA5C0B1E0000000000000004 /* ShowCommandPalette.h */,
 				DA5C0B1E0000000000000005 /* ShowCommandPalette.mm */,
+				DA5C0B2E0000000000000004 /* ShowGoToPalette.h */,
+				DA5C0B2E0000000000000005 /* ShowGoToPalette.mm */,
 				DAC0F04B0000000000000201 /* OpenWithPicker.h */,
 				DAC0F04B0000000000000202 /* OpenWithPicker.mm */,
 				CF5E9A361FCBC521005608F5 /* ViewFile.h */,
@@ -3306,6 +3325,8 @@
 				DA5C0000000000000000B002 /* DeepCompareWindowController.mm in Sources */,
 				DA5C0B1E0000000000000003 /* CommandPalette.mm in Sources */,
 				DA5C0B1E0000000000000006 /* ShowCommandPalette.mm in Sources */,
+				DA5C0B2E0000000000000003 /* GoToPalette.mm in Sources */,
+				DA5C0B2E0000000000000006 /* ShowGoToPalette.mm in Sources */,
 				DA5C0000000000000000C00E /* ShowCommandLine.mm in Sources */,
 				DA5C0000000000000000C00B /* MainWindowFilePanelState+CommandLineSupport.mm in Sources */,
 				DA5C0000000000000000C008 /* NCCommandLineBar.mm in Sources */,
@@ -3408,6 +3429,9 @@
 				CFD2D27B28A03DC5003C18F9 /* ThemesManager_UT.mm in Sources */,
 				CF764D432587837200D7ED17 /* PanelBriefViewDynamicWidthLayoutEngine_UT.mm in Sources */,
 				DA5C0B1E0000000000000008 /* CommandPalette_UT.mm in Sources */,
+				DA5C0B2E0000000000000008 /* GoToPalette_UT.mm in Sources */,
+				DA5C0B2E000000000000000A /* CommandPopoverInput_UT.mm in Sources */,
+				DA5C0B2E000000000000000C /* GoToPaletteNavigation_UT.mm in Sources */,
 				CF764CE72587661300D7ED17 /* DragSender_UT.mm in Sources */,
 				CFA110000000000000000002 /* UpstreamSettingsImport_UT.mm in Sources */,
 				CFA120000000000000000020 /* ClosedPanelsHistoryImpl_UT.mm in Sources */,

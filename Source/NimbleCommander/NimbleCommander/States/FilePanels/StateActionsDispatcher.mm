@@ -303,6 +303,14 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
 {
     PERFORM;
 }
+- (IBAction)onShowPanelFolderPalette:(id)sender
+{
+    PERFORM;
+}
+- (IBAction)onShowGoToPalette:(id)sender
+{
+    PERFORM;
+}
 #undef PERFORM
 
 @end

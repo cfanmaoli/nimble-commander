@@ -14,12 +14,14 @@ static constexpr double g_ContentViewCornerRadius = 10.;
 
 @interface NCCommandPopover (Private)
 - (std::span<NCCommandPopoverItem *const>)commandItems;
+- (bool)performKeyEquivalent:(NSEvent *)_event;
 
 @property(nonatomic, readwrite) NSSize contentSize;
 
 @end
 
 @interface NCCommandPopoverWindow : NSWindow
+@property(nonatomic, weak) NCCommandPopover *popover;
 @end
 
 @interface NCCommandPopoverContentView : NSView
@@ -34,6 +36,7 @@ static constexpr double g_ContentViewCornerRadius = 10.;
 - (void)selectRowAndScrollToIt:(NSInteger)_row;
 - (void)moveSelectionBy:(long)_direction;
 - (void)updateFilteringPreservingSelection:(bool)_preserve_selection;
+- (void)focusSearchField;
 @property(readonly, nonatomic) bool numericHotkeysEnabled;
 @property(readonly, nonatomic) bool spaceTypesIntoSearch;
 // The maximum width of the popover, e.g. the width of the screen it's shown on. Zero means no limit.
@@ -300,11 +303,27 @@ static constexpr double g_ContentViewCornerRadius = 10.;
                                                               options:0
                                                               metrics:nil
                                                                 views:views]];
-    [v addConstraints:[NSLayoutConstraint
-                          constraintsWithVisualFormat:@"V:|-(6)-[m_LabelTextField]-(4)-[m_ScrollView(>=20)]-(4)-|"
-                                              options:0
-                                              metrics:nil
-                                                views:views]];
+    NSView *const accessory = m_Parent.searchAccessoryView;
+    if( accessory != nil ) {
+        accessory.translatesAutoresizingMaskIntoConstraints = false;
+        [v addSubview:accessory];
+        [NSLayoutConstraint activateConstraints:@[
+            [m_LabelTextField.topAnchor constraintEqualToAnchor:v.topAnchor constant:6.],
+            [accessory.topAnchor constraintEqualToAnchor:m_LabelTextField.bottomAnchor constant:4.],
+            [accessory.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:8.],
+            [accessory.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-8.],
+            [m_ScrollView.topAnchor constraintEqualToAnchor:accessory.bottomAnchor constant:4.],
+            [m_ScrollView.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-4.],
+            [m_ScrollView.heightAnchor constraintGreaterThanOrEqualToConstant:20.],
+        ]];
+    }
+    else {
+        [v addConstraints:[NSLayoutConstraint
+                              constraintsWithVisualFormat:@"V:|-(6)-[m_LabelTextField]-(4)-[m_ScrollView(>=20)]-(4)-|"
+                                                  options:0
+                                                  metrics:nil
+                                                    views:views]];
+    }
     [v addConstraint:[NSLayoutConstraint constraintWithItem:m_SearchIcon
                                                   attribute:NSLayoutAttributeCenterY
                                                   relatedBy:NSLayoutRelationEqual
@@ -322,7 +341,8 @@ static constexpr double g_ContentViewCornerRadius = 10.;
 
     [v addConstraint:[NSLayoutConstraint constraintWithItem:m_ScrollView
                                                   attribute:NSLayoutAttributeWidth
-                                                  relatedBy:NSLayoutRelationGreaterThanOrEqual
+                                                  relatedBy:accessory != nil ? NSLayoutRelationEqual
+                                                                             : NSLayoutRelationGreaterThanOrEqual
                                                      toItem:nil
                                                   attribute:NSLayoutAttributeNotAnAttribute
                                                  multiplier:1.
@@ -359,7 +379,10 @@ static constexpr double g_ContentViewCornerRadius = 10.;
 - (void)viewDidAppear
 {
     [super viewDidAppear];
-    [self.view.window makeFirstResponder:m_TableView];
+    if( m_Parent.focusesSearchField )
+        [self focusSearchField];
+    else
+        [self.view.window makeFirstResponder:m_TableView];
     [self updateScrollViewHeighConstraint];
     [self.view layout];
     m_Parent.contentSize = self.view.fittingSize;
@@ -781,7 +804,8 @@ static constexpr double g_ContentViewCornerRadius = 10.;
     if( keycode == kVK_Delete ) {
         NSString *str = m_LabelTextField.stringValue ? m_LabelTextField.stringValue : @"";
         if( str.length > 0 ) {
-            str = [str substringToIndex:str.length - 1];
+            const NSRange last = [str rangeOfComposedCharacterSequenceAtIndex:str.length - 1];
+            str = [str substringToIndex:last.location];
             m_LabelTextField.stringValue = str;
             [self updateFiltering];
             return true;
@@ -817,9 +841,10 @@ static constexpr double g_ContentViewCornerRadius = 10.;
     [self updateFiltering];
 }
 
-- (BOOL)control:(NSControl *)_control textView:(NSTextView *)_text_biew doCommandBySelector:(SEL)_sel
+- (BOOL)control:(NSControl *)_control textView:(NSTextView *)_text_view doCommandBySelector:(SEL)_sel
 {
-    if( _control != m_LabelTextField )
+    // Return, Escape and arrows belong to the input method while it is composing text.
+    if( _control != m_LabelTextField || _text_view.hasMarkedText )
         return false;
     if( _sel == @selector(cancelOperation:) ) {
         [m_Parent close];
@@ -871,6 +896,13 @@ static constexpr double g_ContentViewCornerRadius = 10.;
     if( first_selectable )
         [m_TableView scrollRowToVisible:0];
     [m_TableView scrollRowToVisible:_row];
+}
+
+- (void)focusSearchField
+{
+    NSWindow *const window = self.view.window;
+    if( m_LabelTextField.currentEditor == nil || window.firstResponder != m_LabelTextField.currentEditor )
+        [window makeFirstResponder:m_LabelTextField];
 }
 
 - (void)updateFiltering
@@ -1111,7 +1143,10 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
 @implementation NCCommandPopoverWindow {
     id m_GlobalEventMonitor;
     id m_LocalEventMonitor;
+    __weak NCCommandPopover *m_Popover;
 }
+
+@synthesize popover = m_Popover;
 
 - (instancetype)initWithContentRect:(NSRect)contentRect
 {
@@ -1160,6 +1195,11 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
     const NSPoint local = [self.contentView convertPoint:global fromView:nil];
     if( !NSPointInRect(local, self.contentView.bounds) )
         [self close];
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)_event
+{
+    return [m_Popover performKeyEquivalent:_event] || [super performKeyEquivalent:_event];
 }
 
 - (void)keyDown:(NSEvent *)_event
@@ -1218,19 +1258,23 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
     NCCommandPopoverWindow *m_Window;
     NSSize m_ContentSize;
     __weak id<NCCommandPopoverDelegate> m_Delegate;
+    NSView *m_SearchAccessoryView;
     double m_MinimumTitleWidth;
     size_t m_MaximumVisibleRows;
     bool m_AllowsNumericHotkeys;
     bool m_AllowsSpacesInSearch;
     bool m_HoverSelectsRowsOnlyOnMovement;
+    bool m_FocusesSearchField;
 }
 
 @synthesize delegate = m_Delegate;
+@synthesize searchAccessoryView = m_SearchAccessoryView;
 @synthesize minimumTitleWidth = m_MinimumTitleWidth;
 @synthesize maximumVisibleRows = m_MaximumVisibleRows;
 @synthesize allowsNumericHotkeys = m_AllowsNumericHotkeys;
 @synthesize allowsSpacesInSearch = m_AllowsSpacesInSearch;
 @synthesize hoverSelectsRowsOnlyOnMovement = m_HoverSelectsRowsOnlyOnMovement;
+@synthesize focusesSearchField = m_FocusesSearchField;
 
 - (instancetype _Nonnull)initWithTitle:(NSString *_Nonnull)_title
 {
@@ -1240,6 +1284,7 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
         m_AllowsNumericHotkeys = true;
         m_AllowsSpacesInSearch = false;
         m_HoverSelectsRowsOnlyOnMovement = false;
+        m_FocusesSearchField = false;
         m_Controller = [[NCCommandPopoverViewController alloc] initWithPopover:self andTitle:_title];
     }
     return self;
@@ -1295,6 +1340,7 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
     m_Window = [[NCCommandPopoverWindow alloc] initWithContentRect:NSMakeRect(x, y, sx, sy)];
     m_Window.contentView = view;
     m_Window.delegate = self;
+    m_Window.popover = self;
     [m_Window makeKeyAndOrderFront:nil];
 }
 
@@ -1308,10 +1354,23 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
     [m_Window close];
 }
 
+- (bool)performKeyEquivalent:(NSEvent *)_event
+{
+    id<NCCommandPopoverDelegate> delegate = m_Delegate;
+    return [delegate respondsToSelector:@selector(commandPopover:performKeyEquivalent:)] &&
+           [delegate commandPopover:self performKeyEquivalent:_event];
+}
+
 - (void)reloadSearchResults
 {
     if( m_Window )
         [m_Controller updateFilteringPreservingSelection:true];
+}
+
+- (void)focusSearchField
+{
+    if( m_Window )
+        [m_Controller focusSearchField];
 }
 
 - (void)windowDidResignKey:(NSNotification *)_notification

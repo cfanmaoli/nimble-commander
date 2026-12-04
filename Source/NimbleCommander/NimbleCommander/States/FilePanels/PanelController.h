@@ -107,6 +107,11 @@ struct DirectoryChangeRequest {
      * dispatch this callback to the main queue; callers may touch main-thread-only model state.
      */
     std::function<void(const std::expected<void, Error> &)> LoadingResultCallback = nullptr;
+
+    // Optional output for callbacks that must ignore superseded requests. GoToDirWithContext writes the actual
+    // navigation epoch on the main queue, including when a pending request is resubmitted. A callback can retain
+    // this token without retaining the request (which would form a cycle). Read it only on the main queue.
+    std::shared_ptr<uint64_t> LoadingResultEpoch;
 };
 
 using ContextMenuProvider =

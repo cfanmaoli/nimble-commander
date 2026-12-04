@@ -1,5 +1,6 @@
 // Copyright (C) 2026 The Das Commander contributors. Subject to GNU General Public License version 3.
 #include "ShowCommandPalette.h"
+#include "ShowGoToPalette.h"
 #include "../MainWindowFilePanelState.h"
 #include "../MainWindowFilePanelState+CommandLineSupport.h"
 #include "../FinderReveal.h"
@@ -10,7 +11,10 @@
 #include <Utility/ActionsShortcutsManager.h>
 #include <Utility/NSMenu+Hierarchical.h>
 #include <Utility/ObjCpp.h>
+#include <Utility/StringExtras.h>
 
+#include <algorithm>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -90,6 +94,25 @@ AppendSection(NSMutableArray<NCCommandPopoverItem *> *_items, NSString *_title, 
     [_items addObjectsFromArray:_rows];
 }
 
+static constexpr std::string_view g_PanelFolderAction = "menu.command.panel_folder_palette";
+
+static NCCommandPopoverItem *SearchMessage(NSString *_title)
+{
+    NCCommandPopoverItem *const item = [[NCCommandPopoverItem alloc] init];
+    item.title = _title;
+    item.enabled = false;
+    return item;
+}
+
+static NSURL *CurrentLocalFolder(PanelController *_panel)
+{
+    if( (!_panel.isUniform && !_panel.isFlatView) || !_panel.vfs || !_panel.vfs->IsNativeFS() )
+        return nil;
+    const auto path = _panel.currentDirectoryPath;
+    return path.empty() ? nil
+                        : [NSURL fileURLWithFileSystemRepresentation:path.c_str() isDirectory:YES relativeToURL:nil];
+}
+
 static NSString *const g_Locations = NSLocalizedString(@"Locations", "Quick actions section");
 static NSString *const g_OpenWith = NSLocalizedString(@"Open With", "Quick actions section");
 static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick actions section");
@@ -99,23 +122,34 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     __weak PanelController *m_Panel;
     std::shared_ptr<const std::vector<VFSListingItem>> m_Selection;
     FileOpener *m_FileOpener;
-    bool m_AppsFirst;
+    NCPaletteFolderSearch *m_FolderSearch;
+    NSURL *m_PanelFolder;
+    bool m_TargetsPanelFolder;
+    NSSegmentedControl *m_TargetControl;
+    NSTextField *m_TargetLabel;
+    NSArray<NCCommandPopoverItem *> *m_PanelFolderActions;
+    std::vector<Candidate> m_PanelFolderCandidates;
+    const nc::utility::ActionsShortcutsManager *m_ShortcutsManager;
     bool m_ApplicationsRequested;
     bool m_CanOpenWithApplication;
     bool m_Closed;
     actions::OpenWithApplicationsRequest m_RequestApplications;
     actions::OpenWithApplications m_Applications;
+    NSMutableDictionary<NSString *, NCCommandPopoverItem *> *m_ApplicationItems;
+    NSMutableDictionary<NSString *, NCCommandPopoverItem *> *m_PanelFolderApplicationItems;
     std::vector<MenuCommand> m_Commands;
     std::vector<Candidate> m_Candidates;
     std::u16string m_Query;
-    NSArray<NCCommandPopoverItem *> *m_Items;        // one per command, same indices
+    NSArray<NCCommandPopoverItem *> *m_Items;        // one per non-app candidate, same indices
     NSArray<NCCommandPopoverItem *> *m_InitialItems; // the list shown for an empty query, with section headers
     NCCommandPopover *m_Popover;
 }
 
 - (instancetype)initWithPanel:(PanelController *)_panel
                      commands:(std::vector<MenuCommand>)_commands
-                    appsFirst:(bool)_apps_first
+                 folderSearch:(NCPaletteFolderSearch *)_folder_search
+                  panelFolder:(NSURL *)_panel_folder
+           targetsPanelFolder:(bool)_targets_panel_folder
                    fileOpener:(FileOpener &)_file_opener
              shortcutsManager:(const nc::utility::ActionsShortcutsManager &)_shortcuts_manager
           requestApplications:(actions::OpenWithApplicationsRequest)_request_applications
@@ -127,9 +161,14 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
         m_Selection =
             std::make_shared<const std::vector<VFSListingItem>>(_panel.selectedEntriesOrFocusedEntryWithDotDot);
         m_FileOpener = &_file_opener;
-        m_AppsFirst = _apps_first;
+        m_FolderSearch = _folder_search;
+        m_PanelFolder = _panel_folder;
+        m_TargetsPanelFolder = _targets_panel_folder && m_PanelFolder != nil;
+        m_ShortcutsManager = &_shortcuts_manager;
         m_CanOpenWithApplication = actions::CanOpenWithApplication(*m_Selection);
         m_RequestApplications = [_request_applications copy];
+        m_ApplicationItems = [NSMutableDictionary dictionary];
+        m_PanelFolderApplicationItems = [NSMutableDictionary dictionary];
         m_Commands = std::move(_commands);
 
         NSMutableArray<NCCommandPopoverItem *> *const items = [NSMutableArray arrayWithCapacity:m_Commands.size() + 1];
@@ -160,11 +199,19 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
             m_Candidates.emplace_back(reveal.title, reveal.title, true, "reveal-in-finder");
             [items addObject:reveal];
         }
+        m_PanelFolderActions = [self makePanelFolderActions];
+        for( NCCommandPopoverItem *action in m_PanelFolderActions )
+            m_PanelFolderCandidates.emplace_back(action.title, action.title);
         m_Items = items;
 
         m_Popover = [[NCCommandPopover alloc]
-            initWithTitle:NSLocalizedString(@"Search commands, apps, and locations", "Quick actions search field")];
+            initWithTitle:NSLocalizedString(@"Search commands, apps, and folders", "Quick actions search field")];
         m_Popover.delegate = self;
+        if( m_PanelFolder != nil )
+            m_Popover.searchAccessoryView = [self makeTargetAccessory];
+        m_Popover.minimumTitleWidth = 480.;
+        m_Popover.focusesSearchField = true;
+        m_FolderSearch.popover = m_Popover;
         m_Popover.allowsNumericHotkeys = false;
         m_Popover.allowsSpacesInSearch = true;
         m_Popover.maximumVisibleRows = 18;
@@ -173,8 +220,6 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
 
         NSMutableArray<NCCommandPopoverItem *> *const initial_items = [NSMutableArray array];
         NSArray<NCCommandPopoverItem *> *const apps = [self suggestedApplicationItems];
-        if( m_AppsFirst )
-            AppendSection(initial_items, g_OpenWith, apps);
         const EmptyQueryOrder order = OrderForEmptyQuery(m_Candidates, g_RecentCommands);
         if( !order.recent.empty() ) {
             [initial_items addObject:[NCCommandPopoverItem
@@ -192,27 +237,179 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
             [group addObject:m_Items[idx]];
         }
         AppendSection(initial_items, g_Locations, locations);
-        if( !m_AppsFirst )
-            AppendSection(initial_items, g_OpenWith, apps);
+        AppendSection(initial_items, g_OpenWith, apps);
+        if( m_FolderSearch != nil )
+            [initial_items addObjectsFromArray:[m_FolderSearch itemsMatchingString:@""]];
         AppendSection(initial_items, g_CommandSection, commands);
         m_InitialItems = initial_items;
-        for( NCCommandPopoverItem *item in m_InitialItems )
-            [m_Popover addItem:item];
     }
     return self;
 }
 
-- (NCCommandPopoverItem *)applicationItem:(NSString *)_path name:(NSString *)_name
+- (NSView *)makeTargetAccessory
 {
+    const bool parent = m_Selection->size() == 1 && m_Selection->front().IsDotDot();
+    NSString *const selection_title = parent ? NSLocalizedString(@"Parent Folder", "Palette target")
+                                             : NSLocalizedString(@"Selection", "Palette target");
+    m_TargetControl = [NSSegmentedControl
+        segmentedControlWithLabels:@[selection_title, NSLocalizedString(@"Panel Folder", "Palette target")]
+                      trackingMode:NSSegmentSwitchTrackingSelectOne
+                            target:self
+                            action:@selector(onTargetChanged:)];
+    m_TargetControl.controlSize = NSControlSizeSmall;
+    [m_TargetControl setAccessibilityLabel:NSLocalizedString(@"Act on", "Palette target picker")];
+    [m_TargetControl setContentHuggingPriority:NSLayoutPriorityRequired
+                                forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_TargetControl setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    m_TargetLabel = [NSTextField labelWithString:@""];
+    m_TargetLabel.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    m_TargetLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [m_TargetLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                            forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    const auto shortcuts = m_ShortcutsManager->ShortcutsFromAction(g_PanelFolderAction);
+    NSString *const shortcut = shortcuts && !shortcuts->empty() ? shortcuts->front().PrettyString() : @"";
+    NSTextField *const hint = [NSTextField labelWithString:shortcut];
+    hint.textColor = NSColor.secondaryLabelColor;
+    hint.font = m_TargetLabel.font;
+    if( shortcut.length != 0 )
+        hint.toolTip = NSLocalizedString(@"Switch between the selection and panel folder", "Palette target shortcut");
+    [hint setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [hint setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    NSStackView *const accessory = [NSStackView stackViewWithViews:@[m_TargetControl, m_TargetLabel, hint]];
+    accessory.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    accessory.alignment = NSLayoutAttributeCenterY;
+    accessory.spacing = 8.;
+    [self updateTargetAccessory];
+    return accessory;
+}
+
+- (void)updateTargetAccessory
+{
+    m_TargetControl.selectedSegment = m_TargetsPanelFolder ? 1 : 0;
+    NSString *title;
+    NSString *path = nil;
+    if( m_TargetsPanelFolder ) {
+        path = m_PanelFolder.path;
+        title = m_PanelFolder.lastPathComponent ?: path;
+    }
+    else if( m_Selection->size() == 1 && m_Selection->front() ) {
+        const auto &item = m_Selection->front();
+        if( const auto parent = LocalParentForDotDot(item); !parent.empty() ) {
+            path = [NSString stringWithUTF8StdStringView:parent];
+            title = path.lastPathComponent;
+        }
+        else {
+            title = item.DisplayNameNS();
+        }
+    }
+    else if( m_Selection->empty() ) {
+        title = NSLocalizedString(@"No selection", "Empty palette target");
+    }
+    else {
+        title = [NSString stringWithFormat:NSLocalizedString(@"%lu selected", "Palette selection count"),
+                                           static_cast<unsigned long>(m_Selection->size())];
+    }
+    m_TargetLabel.stringValue = title ?: @"";
+    m_TargetLabel.toolTip = path;
+}
+
+- (void)switchTarget
+{
+    if( m_PanelFolder == nil ) {
+        NSBeep();
+        return;
+    }
+    m_TargetsPanelFolder = !m_TargetsPanelFolder;
+    [self updateTargetAccessory];
+    [m_Popover reloadSearchResults];
+}
+
+- (void)onTargetChanged:(NSSegmentedControl *)_sender
+{
+    if( (_sender.selectedSegment == 1) != m_TargetsPanelFolder )
+        [self switchTarget];
+    [m_Popover focusSearchField];
+}
+
+- (bool)commandPopover:(NCCommandPopover *) [[maybe_unused]] _popover performKeyEquivalent:(NSEvent *)_event
+{
+    using nc::utility::ActionShortcut;
+    const ActionShortcut::EventData event_data{_event};
+    const ActionShortcut shortcut{event_data};
+    ActionShortcut menu_shortcut = shortcut;
+    // The Settings recorder uses menu equivalents for the two delete keys.
+    if( shortcut.unicode == NSDeleteCharacter ) {
+        menu_shortcut.unicode = NSBackspaceCharacter;
+    }
+    else if( shortcut.unicode == NSDeleteFunctionKey ) {
+        menu_shortcut.unicode = 0x2326; // Erase to the Right
+    }
+    else if( _event.modifierFlags & NSEventModifierFlagShift ) {
+        // The menu shortcut recorder uses the unmodified key, e.g. Shift+1 is stored as '1', not '!'.
+        if( NSString *const characters = [_event charactersByApplyingModifiers:0]; characters.length == 1 ) {
+            auto unshifted_data = event_data;
+            unshifted_data.char_without_modifiers = [characters characterAtIndex:0];
+            menu_shortcut = ActionShortcut{unshifted_data};
+        }
+    }
+    const auto matches = [&](std::string_view _action) {
+        const auto shortcuts = m_ShortcutsManager->ShortcutsFromAction(_action);
+        return shortcuts && std::ranges::any_of(*shortcuts, [&](ActionShortcut _candidate) {
+                   return _candidate == shortcut || _candidate == menu_shortcut;
+               });
+    };
+    if( matches(g_PanelFolderAction) ) {
+        if( !_event.isARepeat )
+            [self switchTarget];
+        return true;
+    }
+    if( matches("menu.command.command_palette") || matches("menu.go.go_to_palette") ) {
+        if( !_event.isARepeat )
+            [self close];
+        return true;
+    }
+    return false;
+}
+
+- (NSArray<NCCommandPopoverItem *> *)makePanelFolderActions
+{
+    if( m_PanelFolder == nil )
+        return @[];
+    NCCommandPopoverItem *const finder = [[NCCommandPopoverItem alloc] init];
+    finder.title = NSLocalizedString(@"Open in Finder", "Open the displayed folder in Finder");
+    finder.toolTip = m_PanelFolder.path;
+    finder.target = self;
+    finder.action = @selector(onOpenPanelFolderInFinder:);
+
+    NCCommandPopoverItem *const copy = [[NCCommandPopoverItem alloc] init];
+    copy.title = NSLocalizedString(@"Copy Path", "Copy the displayed folder's path");
+    copy.toolTip = m_PanelFolder.path;
+    copy.target = self;
+    copy.action = @selector(onCopyPanelFolderPath:);
+    return @[finder, copy];
+}
+
+- (NCCommandPopoverItem *)applicationItem:(NSString *)_path name:(NSString *)_name forPanelFolder:(bool)_panel_folder
+{
+    auto *const cache = _panel_folder ? m_PanelFolderApplicationItems : m_ApplicationItems;
+    if( NCCommandPopoverItem *const cached = cache[_path] )
+        return cached;
+
     NCCommandPopoverItem *const item = [[NCCommandPopoverItem alloc] init];
     item.title = _name;
-    item.toolTip = _path;
+    item.toolTip = _panel_folder ? m_PanelFolder.path : _path;
     NSImage *const icon = [[NSWorkspace.sharedWorkspace iconForFile:_path] copy];
     icon.size = NSMakeSize(16, 16);
     item.image = icon;
     item.representedObject = _path;
     item.target = self;
-    item.action = @selector(onApplicationChosen:);
+    item.action = _panel_folder ? @selector(onPanelFolderApplicationChosen:) : @selector(onApplicationChosen:);
+    cache[_path] = item;
     return item;
 }
 
@@ -235,7 +432,9 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     }
     NSMutableArray<NCCommandPopoverItem *> *const items = [NSMutableArray array];
     for( NSString *path in paths )
-        [items addObject:[self applicationItem:path name:[NSFileManager.defaultManager displayNameAtPath:path]]];
+        [items addObject:[self applicationItem:path
+                                          name:[NSFileManager.defaultManager displayNameAtPath:path]
+                                forPanelFolder:false]];
     return items;
 }
 
@@ -243,13 +442,18 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
 {
     m_Applications = std::move(_applications);
     m_Candidates.reserve(m_Candidates.size() + m_Applications->size());
-    for( const auto &app : *m_Applications )
-        m_Candidates.emplace_back(app.name, app.name, true, ApplicationKey(app.path));
+    m_PanelFolderCandidates.reserve(m_PanelFolderCandidates.size() + m_Applications->size());
+    for( const auto &app : *m_Applications ) {
+        if( m_CanOpenWithApplication )
+            m_Candidates.emplace_back(app.name, app.name, true, ApplicationKey(app.path));
+        if( m_PanelFolder != nil )
+            m_PanelFolderCandidates.emplace_back(app.name, app.name);
+    }
 }
 
 - (void)requestApplicationsIfNeeded
 {
-    if( !m_CanOpenWithApplication || m_ApplicationsRequested )
+    if( m_ApplicationsRequested )
         return;
     m_ApplicationsRequested = true;
     __weak NCCommandPaletteController *weak_self = self;
@@ -258,7 +462,7 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
       if( palette == nil || palette->m_Closed )
           return;
       [palette useApplications:std::move(_applications)];
-      if( !palette->m_Query.empty() )
+      if( palette->m_TargetsPanelFolder || !palette->m_Query.empty() )
           [palette->m_Popover reloadSearchResults];
     });
     if( cached )
@@ -267,6 +471,8 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
 
 - (void)showRelativeToRect:(NSRect)_rect ofView:(NSView *)_view
 {
+    for( NCCommandPopoverItem *item in [self commandPopover:m_Popover itemsForSearchString:@""] )
+        [m_Popover addItem:item];
     [m_Popover showRelativeToRect:_rect ofView:_view alignment:NCCommandPopoverAlignment::Center];
 }
 
@@ -275,15 +481,56 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     [m_Popover close];
 }
 
+- (NSArray<NCCommandPopoverItem *> *)panelFolderItemsForQuery:(NSString *)_query
+{
+    [self requestApplicationsIfNeeded];
+    const auto matches = Rank(_query, m_PanelFolderCandidates);
+    NSMutableArray<NCCommandPopoverItem *> *const actions = [NSMutableArray array];
+    NSMutableArray<NCCommandPopoverItem *> *const apps = [NSMutableArray array];
+    constexpr NSUInteger max_apps = 15;
+    for( const size_t idx : matches ) {
+        if( idx < m_PanelFolderActions.count ) {
+            [actions addObject:m_PanelFolderActions[idx]];
+        }
+        else if( apps.count < max_apps ) {
+            const auto &app = (*m_Applications)[idx - m_PanelFolderActions.count];
+            [apps addObject:[self applicationItem:app.path name:app.name forPanelFolder:true]];
+        }
+    }
+    NSMutableArray<NCCommandPopoverItem *> *const items = [NSMutableArray array];
+    AppendSection(items, NSLocalizedString(@"Panel Folder Actions", "Quick actions section"), actions);
+    AppendSection(items, g_OpenWith, apps);
+    if( items.count == 0 ) {
+        [items
+            addObject:m_Applications
+                          ? SearchMessage(NSLocalizedString(@"No matches", "Empty command palette search"))
+                          : SearchMessage(NSLocalizedString(@"Searching applications…", "Pending application search"))];
+    }
+    return items;
+}
+
 - (NSArray<NCCommandPopoverItem *> *)commandPopover:(NCCommandPopover *) [[maybe_unused]] _popover
                                itemsForSearchString:(NSString *)_search
 {
+    if( m_TargetsPanelFolder ) {
+        [m_FolderSearch itemsMatchingString:@""];
+        m_Query.clear();
+        return [self panelFolderItemsForQuery:_search];
+    }
+
+    NSArray<NCCommandPopoverItem *> *const folders = [m_FolderSearch itemsMatchingString:_search];
+    if( m_FolderSearch != nil && go_to_palette::IsExplicitPath(_search.stringByTrimmingLeadingWhitespace) ) {
+        m_Query.clear();
+        return folders;
+    }
+
     // E.g. a typed space, show the same list as for an empty query, including the recently used commands.
     m_Query = FoldQuery(_search);
     if( m_Query.empty() )
         return m_InitialItems;
 
-    [self requestApplicationsIfNeeded];
+    if( m_CanOpenWithApplication )
+        [self requestApplicationsIfNeeded];
     const auto ranking = RankSearch(m_Query, m_Candidates, UsageHistory(), NSDate.date.timeIntervalSince1970);
     NSMutableArray<NCCommandPopoverItem *> *const items = [NSMutableArray array];
     NSMutableArray<NCCommandPopoverItem *> *const locations = [NSMutableArray array];
@@ -302,7 +549,7 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
             if( app_count >= max_apps )
                 continue;
             const auto &app = (*m_Applications)[idx - m_Items.count];
-            item = [self applicationItem:app.path name:app.name];
+            item = [self applicationItem:app.path name:app.name forPanelFolder:false];
             group = apps;
             ++app_count;
         }
@@ -313,18 +560,21 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
             [group addObject:item];
         }
     }
-    if( m_AppsFirst )
-        AppendSection(items, g_OpenWith, apps);
-    AppendSection(items, g_Locations, locations);
-    if( !m_AppsFirst )
-        AppendSection(items, g_OpenWith, apps);
     AppendSection(items, g_CommandSection, commands);
+    AppendSection(items, g_OpenWith, apps);
+    AppendSection(items, g_Locations, locations);
+    if( folders != nil )
+        [items addObjectsFromArray:folders];
+    if( items.count == 0 ) {
+        [items addObject:SearchMessage(NSLocalizedString(@"No matches", "Empty command palette search"))];
+    }
     return items;
 }
 
 - (void)commandPopoverDidClose:(NCCommandPopover *) [[maybe_unused]] _popover
 {
     m_Closed = true;
+    [m_FolderSearch cancelPendingSearch];
     // The popover is still in the middle of closing, keep it and this controller alive until it's done.
     NCCommandPaletteController *const keep_alive = self;
     if( g_CurrentPalette == self )
@@ -381,6 +631,53 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     }];
 }
 
+- (void)openPanelFolderInApplication:(NSURL *)_application
+{
+    NSURL *const folder = m_PanelFolder;
+    [self performWithPanel:^(PanelController *) {
+      if( folder == nil || _application == nil ) {
+          NSBeep();
+          return;
+      }
+      [NSWorkspace.sharedWorkspace openURLs:@[folder]
+                       withApplicationAtURL:_application
+                              configuration:NSWorkspaceOpenConfiguration.configuration
+                          completionHandler:^(NSRunningApplication *_app, NSError *) {
+                            if( _app == nil )
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                  NSBeep();
+                                });
+                          }];
+    }];
+}
+
+- (void)onOpenPanelFolderInFinder:(id) [[maybe_unused]] _sender
+{
+    [self openPanelFolderInApplication:[NSWorkspace.sharedWorkspace
+                                           URLForApplicationWithBundleIdentifier:@"com.apple.finder"]];
+}
+
+- (void)onCopyPanelFolderPath:(id) [[maybe_unused]] _sender
+{
+    NSString *const path = m_PanelFolder.path;
+    [self performWithPanel:^(PanelController *) {
+      if( path == nil ) {
+          NSBeep();
+          return;
+      }
+      NSPasteboard *const pasteboard = NSPasteboard.generalPasteboard;
+      [pasteboard clearContents];
+      if( ![pasteboard setString:path forType:NSPasteboardTypeString] )
+          NSBeep();
+    }];
+}
+
+- (void)onPanelFolderApplicationChosen:(NCCommandPopoverItem *)_sender
+{
+    NSString *const path = nc::objc_cast<NSString>(_sender.representedObject);
+    [self openPanelFolderInApplication:path == nil ? nil : [NSURL fileURLWithPath:path isDirectory:YES]];
+}
+
 - (void)performWithPanel:(void (^)(PanelController *))_action
 {
     NSWindow *const window = m_Window;
@@ -402,8 +699,11 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
 namespace nc::panel::actions {
 
 ShowCommandPalette::ShowCommandPalette(const nc::utility::ActionsShortcutsManager &_shortcuts_manager,
-                                       FileOpener &_file_opener)
-    : m_ShortcutsManager(_shortcuts_manager), m_FileOpener(_file_opener)
+                                       FileOpener &_file_opener,
+                                       NetworkConnectionsManager &_network_manager,
+                                       bool _targets_panel_folder)
+    : m_ShortcutsManager(_shortcuts_manager), m_FileOpener(_file_opener), m_NetworkManager(_network_manager),
+      m_TargetsPanelFolder(_targets_panel_folder)
 {
 }
 
@@ -412,13 +712,17 @@ bool ShowCommandPalette::Predicate(MainWindowFilePanelState *_target) const
     if( g_CurrentPalette != nil )
         return true; // the shortcut closes the palette, which is the key window now
     NSWindow *const window = _target.window;
-    return window != nil && window.isKeyWindow && window.attachedSheet == nil;
+    return window != nil && window.isKeyWindow && window.attachedSheet == nil &&
+           (!m_TargetsPanelFolder || CurrentLocalFolder(_target.commandLineTargetPanel) != nil);
 }
 
 void ShowCommandPalette::Perform(MainWindowFilePanelState *_target, id _sender) const
 {
     if( g_CurrentPalette != nil ) {
-        [g_CurrentPalette close];
+        if( m_TargetsPanelFolder )
+            [g_CurrentPalette switchTarget];
+        else
+            [g_CurrentPalette close];
         return;
     }
     if( !Predicate(_target) )
@@ -442,8 +746,11 @@ void ShowCommandPalette::Perform(MainWindowFilePanelState *_target, id _sender) 
             excluded_items.push_back(item);
     };
     // The Open With submenus are filled on the fly for the current selection, and the palette skips its own item.
-    for( const char *action :
-         {"menu.file.open_with_submenu", "menu.file.always_open_with_submenu", "menu.command.command_palette"} )
+    for( const std::string_view action : std::initializer_list<std::string_view>{"menu.file.open_with_submenu",
+                                                                                 "menu.file.always_open_with_submenu",
+                                                                                 "menu.command.command_palette",
+                                                                                 g_PanelFolderAction,
+                                                                                 "menu.go.go_to_palette"} )
         if( const auto tag = m_ShortcutsManager.TagFromAction(action) )
             exclude_tag(*tag);
     exclude_tag(g_DebugSubmenuTag);
@@ -454,7 +761,16 @@ void ShowCommandPalette::Perform(MainWindowFilePanelState *_target, id _sender) 
             .excluded_menus = excluded_menus, .excluded_items = excluded_items, .validate = true,
             .location_action = @selector(OnGoToFavoriteLocation:)
         });
-    if( commands.empty() ) {
+    NCPaletteFolderSearch *folder_search = nil;
+    if( _target.favoriteLocationsStorage ) {
+        auto snapshot = go_to_palette::Collect(*_target.favoriteLocationsStorage, panel.history);
+        folder_search = [[NCPaletteFolderSearch alloc] initWithState:_target
+                                                               panel:panel
+                                                            snapshot:std::move(snapshot)
+                                                      networkManager:m_NetworkManager];
+        std::erase_if(commands, [](const MenuCommand &_command) { return IsLocation(_command.item); });
+    }
+    if( commands.empty() && folder_search == nil ) {
         NSBeep();
         return;
     }
@@ -462,7 +778,9 @@ void ShowCommandPalette::Perform(MainWindowFilePanelState *_target, id _sender) 
     NCCommandPaletteController *const palette = [[NCCommandPaletteController alloc]
               initWithPanel:panel
                    commands:std::move(commands)
-                  appsFirst:from_panel != nil
+               folderSearch:folder_search
+                panelFolder:CurrentLocalFolder(panel)
+         targetsPanelFolder:m_TargetsPanelFolder
                  fileOpener:m_FileOpener
            shortcutsManager:m_ShortcutsManager
         requestApplications:^OpenWithApplications(OpenWithApplicationsCompletion _completion) {

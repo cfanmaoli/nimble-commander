@@ -2227,7 +2227,9 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         return {};
     }
 
-    m_NavigationEpoch.fetch_add(1);
+    const uint64_t epoch = m_NavigationEpoch.fetch_add(1) + 1;
+    if( _request->LoadingResultEpoch )
+        *_request->LoadingResultEpoch = epoch;
     if( _request->RequestedDirectory.empty() || _request->RequestedDirectory.front() != '/' ||
         _request->VFS == nullptr )
         return std::unexpected(Error{Error::POSIX, EINVAL});

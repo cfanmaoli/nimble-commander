@@ -5,6 +5,7 @@
 #include <Panel/PanelData.h>
 #include <Utility/PathManip.h>
 #include <Base/dispatch_cpp.h>
+#include <cerrno>
 
 namespace nc::panel::actions {
 
@@ -21,21 +22,28 @@ void AsyncVFSPromiseRestorer::Restore(const nc::core::VFSInstanceManager::Promis
                  promise = _promise,
                  success = std::move(_success_handler),
                  failure = std::move(_failure_handler)](const std::function<bool()> &_is_cancelled) {
+        if( _is_cancelled && _is_cancelled() )
+            return;
         VFSHostPtr host;
         try {
 
             host = manager.RetrieveVFS(promise, _is_cancelled);
 
         } catch( ErrorException &ex ) {
-            if( failure != nullptr )
+            if( failure != nullptr && !(_is_cancelled && _is_cancelled()) )
                 failure(ex.error());
+            return;
         }
 
-        if( host != nullptr ) {
-            if( success != nullptr ) {
-                success(host);
-            }
+        if( _is_cancelled && _is_cancelled() )
+            return;
+        if( !host ) {
+            if( failure != nullptr )
+                failure(Error{Error::POSIX, EIO});
+            return;
         }
+        if( success != nullptr )
+            success(host);
     };
 
     [m_Panel commitCancelableLoadingTask:std::move(task)];
@@ -56,21 +64,28 @@ void AsyncPersistentLocationRestorer::Restore(const nc::panel::PersistentLocatio
                  &netmgr = m_NetConnManager,
                  location = _location,
                  success = std::move(_success_handler),
-                 failure = std::move(_failure_handler)]([[maybe_unused]] const std::function<bool()> &_is_cancelled) {
+                 failure = std::move(_failure_handler)](const std::function<bool()> &_is_cancelled) {
+        if( _is_cancelled && _is_cancelled() )
+            return;
         PanelDataPersistency persistency(netmgr);
         const std::expected<VFSHostPtr, Error> exp_host = persistency.CreateVFSFromLocation(location, manager);
 
+        // Restoration itself may not be interruptible; don't deliver its result after cancellation.
+        if( _is_cancelled && _is_cancelled() )
+            return;
         if( !exp_host ) {
             if( failure != nullptr )
                 failure(exp_host.error());
             return;
         }
 
-        if( exp_host && *exp_host != nullptr ) {
-            if( success != nullptr ) {
-                success(*exp_host);
-            }
+        if( !*exp_host ) {
+            if( failure != nullptr )
+                failure(Error{Error::POSIX, EIO});
+            return;
         }
+        if( success != nullptr )
+            success(*exp_host);
     };
 
     [m_Panel commitCancelableLoadingTask:std::move(task)];

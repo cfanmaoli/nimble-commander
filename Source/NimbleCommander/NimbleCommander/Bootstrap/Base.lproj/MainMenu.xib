@@ -756,6 +756,12 @@ DQ
                                     <action selector="OnGoToFolder:" target="-1" id="O9K-29-SEO"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Command Palette..." tag="14320" id="GtP-pl-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="onShowGoToPalette:" target="-1" id="GtP-pl-Act"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Connect To" id="R1g-do-NyV">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <menu key="submenu" title="Connect To" id="vG4-7z-hXO">
@@ -808,6 +814,12 @@ DQ
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
                                     <action selector="onShowCommandPalette:" target="-1" id="CmP-pl-Act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Command Palette for Panel Folder..." tag="15251" id="CmP-pf-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="onShowPanelFolderPalette:" target="-1" id="CmP-pf-Act"/>
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="CmP-pl-Sep"/>

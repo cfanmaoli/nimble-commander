@@ -638,7 +638,7 @@ static NSString *ComposeVerboseNonMenuActionTitle(const std::string &_action)
         {"panel.focus_left_panel", NSLocalizedString(@"File Panels ▶ Focus Left Panel", "")},
         {"panel.focus_right_panel", NSLocalizedString(@"File Panels ▶ Focus Right Panel", "")},
         {"panel.show_context_menu", NSLocalizedString(@"File Panels ▶ Show Context Menu", "")},
-        {"panel.open_with_palette", NSLocalizedString(@"File Panels ▶ Open With Palette", "")},
+        {"panel.open_with_palette", NSLocalizedString(@"File Panels ▶ Command Palette", "")},
         {"viewer.toggle_text", NSLocalizedString(@"Viewer ▶ Toggle Text", "")},
         {"viewer.toggle_hex", NSLocalizedString(@"Viewer ▶ Toggle Hex", "")},
         {"viewer.toggle_preview", NSLocalizedString(@"Viewer ▶ Toggle Preview", "")},
