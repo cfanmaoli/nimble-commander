@@ -198,6 +198,10 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     }
 }
 
+constexpr uint8_t g_MouseButtonLeftBit = 1U << 0;
+constexpr uint8_t g_MouseButtonRightBit = 1U << 1;
+constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
+
 } // namespace
 
 @implementation NCTermView {
@@ -239,6 +243,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     NSRange m_MarkedSelectedRange;
     bool m_KeyTextAccumulatorActive;
     NSMutableArray<NSString *> *m_KeyTextAccumulator;
+    uint8_t m_ForwardedMouseButtons;
 }
 
 @synthesize fpsDrawer = m_FPS;
@@ -268,6 +273,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
         m_CursorShouldBlink = false;
         m_TerminalCursorBlinking = true;
         m_HasVisibleBlinkingSpaces = false;
+        m_ForwardedMouseButtons = 0;
         m_SettingsNotificationTicket = 0;
         m_DefaultCursorMode = CursorMode::BlinkingBlock;
         m_MouseMovedTrackingArea = nil;
@@ -350,6 +356,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 - (BOOL)resignFirstResponder
 {
     m_IsFirstResponder = false;
+    m_ForwardedMouseButtons = 0;
     if( m_MarkedText.length > 0 ) {
         [self.inputContext discardMarkedText];
         [self unmarkText];
@@ -383,6 +390,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 - (void)AttachToTerminal:(nc::term::Terminal *)_terminal
 {
     m_Terminal = _terminal;
+    m_ForwardedMouseButtons = 0;
     if( m_InputTranslator )
         m_InputTranslator->AttachToTerminal(m_Terminal);
     [self syncThemeToTerminal];
@@ -968,11 +976,12 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
     const bool filled_block_cursor = _cursor && is_wnd_active && m_IsFirstResponder && cursor_blink_on &&
                                      _cursor->visual_style == GHOSTTY_CURSOR_STYLE_BLOCK;
     const int filled_cursor_col = filled_block_cursor ? static_cast<int>(_cursor->viewport_x) : -1;
+    bool wide_cursor = false;
 
     if( _cursor ) {
         const int cx_idx = static_cast<int>(_cursor->viewport_x);
         const double cx = static_cast<double>(cx_idx) * width;
-        const bool wide_cursor =
+        wide_cursor =
             cx_idx >= 0 && cx_idx < num_cols && _cells[static_cast<size_t>(cx_idx)].wide == GHOSTTY_CELL_WIDE_WIDE;
         const double cursor_w = wide_cursor ? (width * 2.0) : width;
         [self drawCursor:NSMakeRect(cx, origin_y, cursor_w, height)
@@ -981,6 +990,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
                  context:_context
                 rsColors:_rs_colors];
     }
+    const int filled_cursor_end = filled_block_cursor ? (filled_cursor_col + (wide_cursor ? 2 : 1)) : -1;
 
     // 4. Glyphs & decorations batched by matching style
     const bool blink_visible = m_BlinkScheduler.Visible();
@@ -1000,7 +1010,8 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
         const bool strikethrough = (attr.style.flags & GHOSTTY_STYLE_FLAG_STRIKETHROUGH) != 0;
         const bool overline = (attr.style.flags & GHOSTTY_STYLE_FLAG_OVERLINE) != 0;
         const int underline_style = GHOSTTY_STYLE_UNDERLINE(attr.style);
-        const bool on_filled_block_cursor = (filled_cursor_col >= 0 && _first == filled_cursor_col);
+        const bool on_filled_block_cursor =
+            (filled_cursor_col >= 0 && _first >= filled_cursor_col && _first < filled_cursor_end);
 
         // Resolve foreground color (invert to cell background under a filled block cursor for legibility)
         CGColorRef fg_color = nullptr;
@@ -1106,8 +1117,8 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
         }
     };
 
-    const auto is_cursor_cell = [filled_cursor_col](int _x) noexcept {
-        return filled_cursor_col >= 0 && _x == filled_cursor_col;
+    const auto is_cursor_cell = [filled_cursor_col, filled_cursor_end](int _x) noexcept {
+        return filled_cursor_col >= 0 && _x >= filled_cursor_col && _x < filled_cursor_end;
     };
     for( int x = 0, start = 0; x < num_cols; ++x ) {
         if( is_cursor_cell(x) != is_cursor_cell(start) ||
@@ -1213,6 +1224,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 - (void)mouseDown:(NSEvent *)_event
 {
     if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
+        m_ForwardedMouseButtons |= g_MouseButtonLeftBit;
         [self passMouseEvent:_event];
         return;
     }
@@ -1227,7 +1239,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
 - (void)mouseDragged:(NSEvent *)_event
 {
-    if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
+    if( (m_ForwardedMouseButtons & g_MouseButtonLeftBit) != 0 && m_Terminal && m_Terminal->HasMouseTracking() ) {
         [self passMouseEvent:_event];
         return;
     }
@@ -1235,8 +1247,10 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
 - (void)mouseUp:(NSEvent *)_event
 {
-    if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
-        [self passMouseEvent:_event];
+    if( (m_ForwardedMouseButtons & g_MouseButtonLeftBit) != 0 ) {
+        m_ForwardedMouseButtons &= static_cast<uint8_t>(~g_MouseButtonLeftBit);
+        if( m_Terminal && m_Terminal->HasMouseTracking() )
+            [self passMouseEvent:_event];
         return;
     }
 }
@@ -1244,6 +1258,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 - (void)rightMouseDown:(NSEvent *)_event
 {
     if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
+        m_ForwardedMouseButtons |= g_MouseButtonRightBit;
         [self passMouseEvent:_event];
         return;
     }
@@ -1251,7 +1266,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
 - (void)rightMouseDragged:(NSEvent *)_event
 {
-    if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
+    if( (m_ForwardedMouseButtons & g_MouseButtonRightBit) != 0 && m_Terminal && m_Terminal->HasMouseTracking() ) {
         [self passMouseEvent:_event];
         return;
     }
@@ -1259,8 +1274,10 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
 - (void)rightMouseUp:(NSEvent *)_event
 {
-    if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
-        [self passMouseEvent:_event];
+    if( (m_ForwardedMouseButtons & g_MouseButtonRightBit) != 0 ) {
+        m_ForwardedMouseButtons &= static_cast<uint8_t>(~g_MouseButtonRightBit);
+        if( m_Terminal && m_Terminal->HasMouseTracking() )
+            [self passMouseEvent:_event];
         return;
     }
 }
@@ -1268,6 +1285,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 - (void)otherMouseDown:(NSEvent *)_event
 {
     if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
+        m_ForwardedMouseButtons |= g_MouseButtonOtherBit;
         [self passMouseEvent:_event];
         return;
     }
@@ -1275,7 +1293,7 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
 - (void)otherMouseDragged:(NSEvent *)_event
 {
-    if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
+    if( (m_ForwardedMouseButtons & g_MouseButtonOtherBit) != 0 && m_Terminal && m_Terminal->HasMouseTracking() ) {
         [self passMouseEvent:_event];
         return;
     }
@@ -1283,8 +1301,10 @@ constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventT
 
 - (void)otherMouseUp:(NSEvent *)_event
 {
-    if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
-        [self passMouseEvent:_event];
+    if( (m_ForwardedMouseButtons & g_MouseButtonOtherBit) != 0 ) {
+        m_ForwardedMouseButtons &= static_cast<uint8_t>(~g_MouseButtonOtherBit);
+        if( m_Terminal && m_Terminal->HasMouseTracking() )
+            [self passMouseEvent:_event];
         return;
     }
 }

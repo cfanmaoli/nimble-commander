@@ -107,33 +107,34 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
 
         m_Task = std::make_unique<ShellTask>();
 
-        auto task_ptr = m_Task.get();
-
         // input translator
         m_InputTranslator = std::make_unique<InputTranslatorImpl>();
-        m_InputTranslator->SetOuput([weak_self, task_ptr](std::span<const std::byte> _bytes) {
-            if( FilePanelOverlappedTerminal *const me = weak_self ) {
-                if( !_bytes.empty() ) {
-                    if( _bytes.size() == 1 && _bytes[0] == std::byte{0x03} &&
-                        task_ptr->State() == ShellTask::TaskState::Shell ) {
-                        me->m_HasUserInputSincePrompt.store(false, std::memory_order_release);
-                    }
-                    else {
-                        me->m_HasUserInputSincePrompt.store(true, std::memory_order_release);
-                    }
-                    // Text typed at the prompt would become a part of a command from the command line.
-                    me->m_TypedAtPrompt.Typed(
-                        std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()),
-                        task_ptr->State() == ShellTask::TaskState::Shell,
-                        _bytes.size() != 1 || _bytes[0] != std::byte{0x03} || task_ptr->IsAtIdlePrompt());
+        m_InputTranslator->SetOuput([weak_self](std::span<const std::byte> _bytes) {
+            FilePanelOverlappedTerminal *const me = weak_self;
+            if( me == nil || !me->m_Task )
+                return;
+            if( !_bytes.empty() ) {
+                if( _bytes.size() == 1 && _bytes[0] == std::byte{0x03} &&
+                    me->m_Task->State() == ShellTask::TaskState::Shell ) {
+                    me->m_HasUserInputSincePrompt.store(false, std::memory_order_release);
                 }
+                else {
+                    me->m_HasUserInputSincePrompt.store(true, std::memory_order_release);
+                }
+                // Text typed at the prompt would become a part of a command from the command line.
+                me->m_TypedAtPrompt.Typed(
+                    std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()),
+                    me->m_Task->State() == ShellTask::TaskState::Shell,
+                    _bytes.size() != 1 || _bytes[0] != std::byte{0x03} || me->m_Task->IsAtIdlePrompt());
             }
-            task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+            me->m_Task->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
         });
 
         auto &terminal = m_TermScrollView.terminal;
-        terminal.SetOnOutput([task_ptr](std::span<const std::byte> _bytes) {
-            task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+        terminal.SetOnOutput([weak_self](std::span<const std::byte> _bytes) {
+            if( FilePanelOverlappedTerminal *const me = weak_self; me != nil && me->m_Task )
+                me->m_Task->WriteChildInput(
+                    std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
         });
         terminal.SetOnBell([] { dispatch_to_main_queue([] { NSBeep(); }); });
         terminal.SetOnRenderHoldChanged([weak_self](bool _held) {
@@ -168,6 +169,17 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
 
 - (void)dealloc
 {
+    [self teardownTerminal];
+}
+
+- (void)terminate
+{
+    dispatch_assert_main_queue();
+    [self teardownTerminal];
+}
+
+- (void)teardownTerminal
+{
     if( m_Task ) {
         m_Task->SetOnChildOutput({});
         m_Task->SetOnPwdPrompt({});
@@ -177,11 +189,17 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
     if( m_InputTranslator )
         m_InputTranslator->SetOuput({});
     if( m_TermScrollView ) {
+        [m_TermScrollView.view AttachToInputTranslator:nullptr];
+        m_TermScrollView.onScreenResized = nil;
         auto &terminal = m_TermScrollView.terminal;
         terminal.SetOnOutput({});
         terminal.SetOnBell({});
         terminal.SetOnRenderHoldChanged({});
     }
+    m_OnShellCWDChanged = {};
+    m_OnLongTaskStarted = {};
+    m_OnLongTaskFinished = {};
+    m_OnShellDied = {};
 }
 
 - (NSString *)hint
@@ -264,32 +282,37 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
     m_TypedAtPrompt.Prompt();
     const bool was_chdir = m_ExpectingChDirPrompt.exchange(false, std::memory_order_acq_rel);
 
-    dispatch_to_main_queue_after(g_BashPromptInputDelay, [=] {
-        if( !m_HasUserInputSincePrompt.load(std::memory_order_acquire) )
-            [self guessWhereCommandLineIs];
+    __weak FilePanelOverlappedTerminal *weak_self = self;
+    dispatch_to_main_queue_after(g_BashPromptInputDelay, [weak_self] {
+        if( FilePanelOverlappedTerminal *const me = weak_self )
+            if( !me->m_HasUserInputSincePrompt.load(std::memory_order_acquire) )
+                [me guessWhereCommandLineIs];
     });
 
     if( was_chdir ) {
-        dispatch_to_main_queue([=] {
-            if( !m_PendingChDir.empty() && self.isShellVirgin ) {
-                auto next = std::move(m_PendingChDir);
-                m_PendingChDir.clear();
-                [self changeWorkingDirectory:next];
+        dispatch_to_main_queue([weak_self] {
+            if( FilePanelOverlappedTerminal *const me = weak_self ) {
+                if( !me->m_PendingChDir.empty() && me.isShellVirgin ) {
+                    auto next = std::move(me->m_PendingChDir);
+                    me->m_PendingChDir.clear();
+                    [me changeWorkingDirectory:next];
+                }
             }
         });
     }
     else if( _changed ) {
-        dispatch_to_main_queue([=] {
-            if( m_OnShellCWDChanged )
-                m_OnShellCWDChanged();
+        dispatch_to_main_queue([weak_self] {
+            if( FilePanelOverlappedTerminal *const me = weak_self )
+                if( me->m_OnShellCWDChanged )
+                    me->m_OnShellCWDChanged();
         });
     }
 }
 
 - (void)onTaskStateChanged:(ShellTask::TaskState)_state
 {
+    __weak FilePanelOverlappedTerminal *weak_self = self;
     if( _state == ShellTask::TaskState::Dead ) {
-        __weak FilePanelOverlappedTerminal *weak_self = self;
         dispatch_to_main_queue([weak_self] {
             FilePanelOverlappedTerminal *const me = weak_self;
             if( me && me->m_OnShellDied )
@@ -297,16 +320,22 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
         });
     }
     if( _state == ShellTask::TaskState::ProgramInternal || _state == ShellTask::TaskState::ProgramExternal ) {
-        dispatch_to_main_queue_after(g_TaskStartInputDelay, [=] {
-            const int task_pid = m_Task->ShellChildPID();
+        dispatch_to_main_queue_after(g_TaskStartInputDelay, [weak_self] {
+            FilePanelOverlappedTerminal *const me = weak_self;
+            if( me == nil )
+                return;
+            const int task_pid = me->m_Task->ShellChildPID();
             if( task_pid >= 0 )
-                dispatch_to_main_queue_after(g_LongProcessDelay, [=] {
-                    if( (m_Task->State() == ShellTask::TaskState::ProgramInternal ||
-                         m_Task->State() == ShellTask::TaskState::ProgramExternal) &&
-                        m_Task->ShellChildPID() == task_pid ) {
-                        m_RunningLongTask = true;
-                        if( m_OnLongTaskStarted )
-                            m_OnLongTaskStarted();
+                dispatch_to_main_queue_after(g_LongProcessDelay, [weak_self, task_pid] {
+                    FilePanelOverlappedTerminal *const strong = weak_self;
+                    if( strong == nil )
+                        return;
+                    if( (strong->m_Task->State() == ShellTask::TaskState::ProgramInternal ||
+                         strong->m_Task->State() == ShellTask::TaskState::ProgramExternal) &&
+                        strong->m_Task->ShellChildPID() == task_pid ) {
+                        strong->m_RunningLongTask = true;
+                        if( strong->m_OnLongTaskStarted )
+                            strong->m_OnLongTaskStarted();
                     }
                 });
         });
@@ -314,9 +343,10 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
     else {
         if( m_RunningLongTask ) {
             m_RunningLongTask = false;
-            dispatch_to_main_queue([=] {
-                if( m_OnLongTaskFinished )
-                    m_OnLongTaskFinished();
+            dispatch_to_main_queue([weak_self] {
+                if( FilePanelOverlappedTerminal *const me = weak_self )
+                    if( me->m_OnLongTaskFinished )
+                        me->m_OnLongTaskFinished();
             });
         }
     }

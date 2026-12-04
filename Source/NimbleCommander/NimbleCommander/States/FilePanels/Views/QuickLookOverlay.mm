@@ -180,8 +180,8 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     VFSHostWeakPtr m_FolderHost;
     unsigned long m_FolderDataGeneration;
     bool m_FolderShowHidden;
-    std::atomic_ullong m_FolderTicket;
-    std::atomic_bool m_Closed;
+    std::shared_ptr<std::atomic_ullong> m_FolderTicket;
+    std::shared_ptr<std::atomic_bool> m_Closed;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect
@@ -194,8 +194,8 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         m_Config = &_config;
         m_FolderDataGeneration = 0;
         m_FolderShowHidden = true;
-        m_FolderTicket = 0;
-        m_Closed = false;
+        m_FolderTicket = std::make_shared<std::atomic_ullong>(0);
+        m_Closed = std::make_shared<std::atomic_bool>(false);
         [self createQLView];
     }
     return self;
@@ -209,8 +209,8 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 
 - (void)dealloc
 {
-    m_Closed = true;
-    ++m_FolderTicket;
+    m_Closed->store(true, std::memory_order_release);
+    m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
@@ -218,8 +218,8 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 {
     [super viewDidMoveToSuperview];
     if( self.superview == nil ) {
-        m_Closed = true;
-        ++m_FolderTicket;
+        m_Closed->store(true, std::memory_order_release);
+        m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
         if( PanelController *const panel = m_FolderPanel ) {
             [panel cancelPreviewSizeCalculation];
             m_FolderPanel = nil;
@@ -319,23 +319,29 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     m_FolderHost = host;
     m_FolderDataGeneration = data_generation;
     m_FolderShowHidden = show_hidden;
-    const uint64_t ticket = ++m_FolderTicket;
+    const uint64_t ticket = m_FolderTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
     [m_FolderView updateWithLoadingContents];
 
-    auto load_contents = [self, host, path, show_hidden, ticket] {
-        if( m_Closed || ticket != m_FolderTicket )
+    __weak NCPanelQLOverlay *weak_self = self;
+    const auto closed = m_Closed;
+    const auto ticket_ref = m_FolderTicket;
+    auto load_contents = [weak_self, closed, ticket_ref, host, path, show_hidden, ticket] {
+        const auto is_cancelled = [&] {
+            return closed->load(std::memory_order_acquire) || ticket != ticket_ref->load(std::memory_order_acquire);
+        };
+        if( is_cancelled() )
             return;
 
-        auto contents = nc::panel::CollectFolderDirectContents(
-            *host, path, show_hidden, 15, [self, ticket] { return m_Closed || ticket != m_FolderTicket; });
+        auto contents = nc::panel::CollectFolderDirectContents(*host, path, show_hidden, 15, is_cancelled);
 
-        if( m_Closed || ticket != m_FolderTicket )
+        if( is_cancelled() )
             return;
 
-        dispatch_to_main_queue([self, ticket, contents = std::move(contents)] {
-            if( m_Closed || ticket != m_FolderTicket )
+        dispatch_to_main_queue([weak_self, closed, ticket_ref, ticket, contents = std::move(contents)] {
+            if( closed->load(std::memory_order_acquire) || ticket != ticket_ref->load(std::memory_order_acquire) )
                 return;
-            [m_FolderView updateWithDirectContents:contents];
+            if( NCPanelQLOverlay *const me = weak_self )
+                [me->m_FolderView updateWithDirectContents:contents];
         });
     };
 
@@ -350,7 +356,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 {
     dispatch_assert_main_queue();
 
-    if( m_Closed || !_path )
+    if( m_Closed->load(std::memory_order_acquire) || !_path )
         return;
 
     if( _panel != nil ) {
@@ -369,7 +375,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         [_panel cancelPreviewSizeCalculation];
     }
 
-    ++m_FolderTicket;
+    m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
     m_FolderPath.clear();
     m_FolderHost.reset();
     if( m_FolderView )

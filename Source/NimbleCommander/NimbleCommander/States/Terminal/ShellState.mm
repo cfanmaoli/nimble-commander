@@ -145,28 +145,32 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
                                                                        views:views]];
 
         m_Task = std::make_unique<ShellTask>();
-        auto task_ptr = m_Task.get();
 
         m_InputTranslator = std::make_unique<InputTranslatorImpl>();
-        m_InputTranslator->SetOuput([weak_self, task_ptr](std::span<const std::byte> _bytes) {
-            if( NCTermShellState *const me = weak_self; me != nil && !_bytes.empty() ) {
+        m_InputTranslator->SetOuput([weak_self](std::span<const std::byte> _bytes) {
+            NCTermShellState *const me = weak_self;
+            if( me == nil || !me->m_Task )
+                return;
+            if( !_bytes.empty() ) {
                 // Text typed at the prompt would become a part of a command line typed from the panels.
                 me->m_TypedAtPrompt.Typed(
                     std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()),
-                    task_ptr->State() == ShellTask::TaskState::Shell,
-                    _bytes.size() != 1 || _bytes[0] != std::byte{0x03} || task_ptr->IsAtIdlePrompt());
+                    me->m_Task->State() == ShellTask::TaskState::Shell,
+                    _bytes.size() != 1 || _bytes[0] != std::byte{0x03} || me->m_Task->IsAtIdlePrompt());
                 // The user takes over: a command line from the panels waiting for the first prompt is given up.
                 dispatch_or_run_in_main_queue([weak_self] {
                     if( NCTermShellState *const strong = weak_self )
                         [strong finishPendingCommandLine:RunResult::TextAtPrompt];
                 });
             }
-            task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+            me->m_Task->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
         });
 
         auto &terminal = m_TermScrollView.terminal;
-        terminal.SetOnOutput([task_ptr](std::span<const std::byte> _bytes) {
-            task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+        terminal.SetOnOutput([weak_self](std::span<const std::byte> _bytes) {
+            if( NCTermShellState *const me = weak_self; me != nil && me->m_Task )
+                me->m_Task->WriteChildInput(
+                    std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
         });
         terminal.SetOnBell([] { dispatch_to_main_queue([] { NSBeep(); }); });
         terminal.SetOnTitleChanged([weak_self](const std::string &_title) {
@@ -222,6 +226,7 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
 - (void)dealloc
 {
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+    [self teardownTerminal];
 }
 
 - (BOOL)canDrawSubviewsIntoLayer
@@ -538,13 +543,22 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
 - (void)terminate
 {
     dispatch_assert_main_queue();
-    m_Task->SetOnChildOutput({});
-    m_Task->SetOnPwdPrompt({});
-    m_Task->SetOnStateChange({});
-    m_Task->Terminate();
+    [self teardownTerminal];
+}
+
+- (void)teardownTerminal
+{
+    if( m_Task ) {
+        m_Task->SetOnChildOutput({});
+        m_Task->SetOnPwdPrompt({});
+        m_Task->SetOnStateChange({});
+        m_Task->Terminate();
+    }
     if( m_InputTranslator )
         m_InputTranslator->SetOuput({});
     if( m_TermScrollView ) {
+        [m_TermScrollView.view AttachToInputTranslator:nullptr];
+        m_TermScrollView.onScreenResized = nil;
         auto &terminal = m_TermScrollView.terminal;
         terminal.SetOnOutput({});
         terminal.SetOnBell({});

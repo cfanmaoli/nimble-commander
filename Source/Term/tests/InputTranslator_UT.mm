@@ -786,6 +786,52 @@ TEST_CASE(PREFIX "NCTermView scroll wheel bubbles up in normal mode and captures
     CHECK(second != std::string::npos);
 }
 
+TEST_CASE(PREFIX "NCTermView mouse tracking keeps press/release balanced when Option changes mid-drag")
+{
+    Terminal term(80, 24);
+    std::string output;
+    InputTranslatorImpl it;
+    it.SetOuput([&output](std::span<const std::byte> _bytes) {
+        output.append(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+    });
+
+    NCTermView *const view = [[NCTermView alloc] initWithFrame:NSMakeRect(0, 0, 800, 480)];
+    [view AttachToTerminal:&term];
+    [view AttachToInputTranslator:&it];
+
+    // Enable SGR mouse button-event tracking (modes 1002 + 1006)
+    term.Feed("\x1B[?1002;1006h");
+
+    const auto make_mouse = [](NSEventType _type, NSEventModifierFlags _mods) {
+        return [NSEvent mouseEventWithType:_type
+                                  location:NSMakePoint(40, 40)
+                             modifierFlags:_mods
+                                 timestamp:0
+                              windowNumber:0
+                                   context:nil
+                               eventNumber:1
+                                clickCount:1
+                                  pressure:1.0f];
+    };
+
+    // Press left without Option -> forwarded; pressing Option before release must STILL forward release
+    [view mouseDown:make_mouse(NSEventTypeLeftMouseDown, 0)];
+    REQUIRE(output.find("\x1B[<0;") == 0);
+    REQUIRE(output.find('M') != std::string::npos);
+
+    output.clear();
+    [view mouseUp:make_mouse(NSEventTypeLeftMouseUp, NSEventModifierFlagOption)];
+    CHECK(output.find("\x1B[<") != std::string::npos);
+    CHECK(output.find('m') != std::string::npos);
+
+    // Press right WITH Option -> bypassed; releasing Option before rightMouseUp must NOT emit orphan release
+    output.clear();
+    [view rightMouseDown:make_mouse(NSEventTypeRightMouseDown, NSEventModifierFlagOption)];
+    CHECK(output.empty());
+    [view rightMouseUp:make_mouse(NSEventTypeRightMouseUp, 0)];
+    CHECK(output.empty());
+}
+
 } // namespace InputTranslatorTest
 
 #undef PREFIX

@@ -53,16 +53,17 @@ using namespace nc::term;
         __weak NCTermExternalEditorState *weak_self = self;
 
         m_Task = std::make_unique<SingleTask>();
-        auto task_raw_ptr = m_Task.get();
 
         m_InputTranslator = std::make_unique<InputTranslatorImpl>();
-        m_InputTranslator->SetOuput([=](std::span<const std::byte> _bytes) {
-            task_raw_ptr->WriteChildInput(static_cast<const void *>(_bytes.data()), _bytes.size());
+        m_InputTranslator->SetOuput([weak_self](std::span<const std::byte> _bytes) {
+            if( NCTermExternalEditorState *const me = weak_self; me != nil && me->m_Task )
+                me->m_Task->WriteChildInput(static_cast<const void *>(_bytes.data()), _bytes.size());
         });
 
         auto &terminal = m_TermScrollView.terminal;
-        terminal.SetOnOutput([task_raw_ptr](std::span<const std::byte> _bytes) {
-            task_raw_ptr->WriteChildInput(static_cast<const void *>(_bytes.data()), _bytes.size());
+        terminal.SetOnOutput([weak_self](std::span<const std::byte> _bytes) {
+            if( NCTermExternalEditorState *const me = weak_self; me != nil && me->m_Task )
+                me->m_Task->WriteChildInput(static_cast<const void *>(_bytes.data()), _bytes.size());
         });
         terminal.SetOnBell([] { dispatch_to_main_queue([] { NSBeep(); }); });
         terminal.SetOnTitleChanged([weak_self](const std::string &_title) {
@@ -155,6 +156,8 @@ using namespace nc::term;
     if( m_InputTranslator )
         m_InputTranslator->SetOuput({});
     if( m_TermScrollView ) {
+        [m_TermScrollView.view AttachToInputTranslator:nullptr];
+        m_TermScrollView.onScreenResized = nil;
         auto &terminal = m_TermScrollView.terminal;
         terminal.SetOnOutput({});
         terminal.SetOnBell({});
@@ -166,6 +169,7 @@ using namespace nc::term;
 - (void)windowStateDidResign
 {
     m_TopLayoutConstraint.active = false;
+    [self teardownTerminal];
 }
 
 - (void)windowStateWillClose

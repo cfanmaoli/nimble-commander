@@ -22,6 +22,7 @@ enum class RunResult : unsigned char;
 - (void)changeWorkingDirectory:(const std::string &)_new_dir;
 - (void)feedShellWithInput:(const std::string &)_input;
 - (void)commitShell;
+- (void)terminate;
 
 /**
  * Why a command line typed by the user can't run now: the shell is not waiting at its prompt (a program runs, the
