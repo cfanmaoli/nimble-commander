@@ -3297,17 +3297,6 @@
         }
       }
     },
-    "File Panels ▶ Open With Palette" : {
-      "comment" : "Hotkeys preferences action name",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件面板 ▶ 打开方式面板"
-          }
-        }
-      }
-    },
     "First changed item: %@" : {
       "comment" : "Deep folder comparison error detail",
       "localizations" : {
@@ -3790,17 +3779,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "相同"
-          }
-        }
-      }
-    },
-    "Search commands, apps, and locations" : {
-      "comment" : "Command palette search placeholder",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜索命令、应用与位置"
           }
         }
       }
@@ -4549,6 +4527,247 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "… 还有 %zu 个项目"
+          }
+        }
+      }
+    },
+    "Panel History" : {
+      "comment" : "Go To palette section",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "面板历史"
+          }
+        }
+      }
+    },
+    "Indexed Folders" : {
+      "comment" : "Go To palette section",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已索引文件夹"
+          }
+        }
+      }
+    },
+    "Invalid folder path" : {
+      "comment" : "Go To palette path error",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无效的文件夹路径"
+          }
+        }
+      }
+    },
+    "Go to folder" : {
+      "comment" : "Go To palette path action",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前往文件夹"
+          }
+        }
+      }
+    },
+    "Search is too long; use fewer characters" : {
+      "comment" : "Go To palette search limit",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索内容过长，请减少字符数"
+          }
+        }
+      }
+    },
+    "Known Folders" : {
+      "comment" : "Palette section",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已知文件夹"
+          }
+        }
+      }
+    },
+    "Searching Spotlight…" : {
+      "comment" : "Go To palette search in progress",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在通过 Spotlight 搜索…"
+          }
+        }
+      }
+    },
+    "Spotlight search is unavailable. You can type a folder path." : {
+      "comment" : "Go To palette search error",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight 搜索不可用，可直接输入文件夹路径。"
+          }
+        }
+      }
+    },
+    "Search commands, apps, and folders" : {
+      "comment" : "Quick actions search field",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索命令、应用和文件夹"
+          }
+        }
+      }
+    },
+    "Parent Folder" : {
+      "comment" : "Palette target",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上级文件夹"
+          }
+        }
+      }
+    },
+    "Selection" : {
+      "comment" : "Palette target",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选中项"
+          }
+        }
+      }
+    },
+    "Panel Folder" : {
+      "comment" : "Palette target",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "面板文件夹"
+          }
+        }
+      }
+    },
+    "Act on" : {
+      "comment" : "Palette target picker",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作对象"
+          }
+        }
+      }
+    },
+    "Switch between the selection and panel folder" : {
+      "comment" : "Palette target shortcut",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在选中项与面板文件夹之间切换"
+          }
+        }
+      }
+    },
+    "No selection" : {
+      "comment" : "Empty palette target",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未选中项目"
+          }
+        }
+      }
+    },
+    "%lu selected" : {
+      "comment" : "Palette selection count",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已选 %lu 项"
+          }
+        }
+      }
+    },
+    "Open in Finder" : {
+      "comment" : "Open the displayed folder in Finder",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在访达中打开"
+          }
+        }
+      }
+    },
+    "Copy Path" : {
+      "comment" : "Copy the displayed folder's path",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制路径"
+          }
+        }
+      }
+    },
+    "Panel Folder Actions" : {
+      "comment" : "Quick actions section",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "面板文件夹操作"
+          }
+        }
+      }
+    },
+    "No matches" : {
+      "comment" : "Empty command palette search",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无匹配项"
+          }
+        }
+      }
+    },
+    "Searching applications…" : {
+      "comment" : "Pending application search",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在搜索应用…"
+          }
+        }
+      }
+    },
+    "File Panels ▶ Command Palette" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件面板 ▶ 命令面板"
           }
         }
       }

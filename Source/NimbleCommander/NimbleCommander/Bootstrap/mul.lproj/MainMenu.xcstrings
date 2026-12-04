@@ -3602,6 +3602,42 @@
           }
         }
       }
+    },
+    "GtP-pl-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Command Palette...\"; ObjectID = \"GtP-pl-Itm\";",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Command Palette..."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板…"
+          }
+        }
+      }
+    },
+    "CmP-pf-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Command Palette for Panel Folder...\"; ObjectID = \"CmP-pf-Itm\";",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Command Palette for Panel Folder..."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前面板文件夹命令面板…"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
