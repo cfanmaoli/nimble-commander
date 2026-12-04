@@ -2296,28 +2296,6 @@
         }
       }
     },
-    "Toggle Dual-Pane Mode" : {
-      "comment" : "Menu item title for switching to dual-pane mode",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切换到双窗格模式"
-          }
-        }
-      }
-    },
-    "Toggle Single-Pane Mode" : {
-      "comment" : "Menu item title for switching to single-pane mode",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切换到单窗格模式"
-          }
-        }
-      }
-    },
     "Tool #%u" : {
       "localizations" : {
         "zh-Hans" : {

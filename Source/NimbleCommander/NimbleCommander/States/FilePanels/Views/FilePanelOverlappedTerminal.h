@@ -1,6 +1,7 @@
 // Copyright (C) 2015-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include "../PanelOverlay.h"
 #include <Term/ShellTask.h>
 #include <Term/View.h>
 #include <Term/ScrollView.h>
@@ -10,7 +11,7 @@ namespace nc::panel::cmdline {
 enum class RunResult : unsigned char;
 }
 
-@interface FilePanelOverlappedTerminal : NSView
+@interface FilePanelOverlappedTerminal : NSView <NCPanelOverlay>
 
 - (id)initWithFrame:(NSRect)frameRect attachToTop:(bool)_attach_to_top;
 

@@ -5,9 +5,9 @@
 
 namespace nc::panel::actions {
 
-bool ShowSystemOverview::Predicate(PanelController *_target) const
+bool ShowSystemOverview::Predicate(PanelController * /*_target*/) const
 {
-    return !_target.state.anyPanelCollapsed;
+    return true;
 }
 
 void ShowSystemOverview::Perform(PanelController *_target, id /*_sender*/) const

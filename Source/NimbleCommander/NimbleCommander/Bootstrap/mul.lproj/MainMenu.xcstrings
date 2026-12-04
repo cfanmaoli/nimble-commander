@@ -307,24 +307,6 @@
         }
       }
     },
-    "8SF-LE-kDv.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Switch Dual/Single Pane\"; ObjectID = \"8SF-LE-kDv\";",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Switch Dual/Single Pane"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切换双窗格/单窗格"
-          }
-        }
-      }
-    },
     "9db-hP-IrI.title" : {
       "comment" : "Class = \"NSMenuItem\"; title = \"Applications\"; ObjectID = \"9db-hP-IrI\";",
       "extractionState" : "extracted_with_value",

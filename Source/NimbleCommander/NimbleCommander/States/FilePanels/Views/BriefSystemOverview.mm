@@ -691,4 +691,29 @@ static NSTextField *CreateStockTF()
     [self updateControls];
 }
 
+- (NSString *)overlayIdentifier
+{
+    return NCPanelOverlayIdentifierSystemOverview;
+}
+
+- (NSView *)overlayView
+{
+    return self;
+}
+
+- (bool)overlayAcceptsFocus
+{
+    return false;
+}
+
+- (NCPanelOverlayTabSwitchPolicy)overlayTabSwitchPolicy
+{
+    return NCPanelOverlayTabSwitchDismiss;
+}
+
+- (bool)overlayProtectsSlotFromTransientOverlays
+{
+    return false;
+}
+
 @end

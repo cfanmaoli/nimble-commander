@@ -29,8 +29,8 @@ void ShowTerminal::Perform(MainWindowFilePanelState *_target, [[maybe_unused]] i
 
 bool ShowTerminalInOppositePanel::Predicate(MainWindowFilePanelState *_target) const
 {
-    // A terminal can always be closed, but it can be opened only while both panels are shown.
-    return _target.terminalInOppositePanel != nil || (!_target.isPanelsSplitViewHidden && !_target.anyPanelCollapsed);
+    // A terminal can always be closed, but it can be opened only while the file panels split view is shown.
+    return _target.terminalInOppositePanel != nil || !_target.isPanelsSplitViewHidden;
 }
 
 bool ShowTerminalInOppositePanel::ValidateMenuItem(MainWindowFilePanelState *_target, NSMenuItem *_item) const

@@ -22,7 +22,7 @@ bool SyncPanels::Predicate(MainWindowFilePanelState *_target) const
     if( !act_pc )
         return false;
 
-    if( _target.splitView.anyCollapsedOrOverlayed )
+    if( _target.splitView.anyOverlayed )
         return false;
 
     return true;
@@ -30,7 +30,7 @@ bool SyncPanels::Predicate(MainWindowFilePanelState *_target) const
 
 void SyncPanels::Perform(MainWindowFilePanelState *_target, id /*_sender*/) const
 {
-    if( _target.splitView.anyCollapsedOrOverlayed )
+    if( _target.splitView.anyOverlayed )
         return;
 
     const auto current = _target.activePanelController;
@@ -54,7 +54,7 @@ void SyncPanels::Perform(MainWindowFilePanelState *_target, id /*_sender*/) cons
 
 bool SwapPanels::Predicate(MainWindowFilePanelState *_target) const
 {
-    return _target.isPanelActive && !_target.splitView.anyCollapsedOrOverlayed;
+    return _target.isPanelActive && !_target.splitView.anyOverlayed;
 }
 
 void SwapPanels::Perform(MainWindowFilePanelState *_target, id /*_sender*/) const
@@ -64,7 +64,7 @@ void SwapPanels::Perform(MainWindowFilePanelState *_target, id /*_sender*/) cons
 
 bool CompareFoldersInDetail::Predicate(MainWindowFilePanelState *_target) const
 {
-    if( _target.splitView.anyCollapsedOrOverlayed )
+    if( _target.splitView.anyOverlayed )
         return false;
     const auto left = _target.leftPanelController;
     const auto right = _target.rightPanelController;

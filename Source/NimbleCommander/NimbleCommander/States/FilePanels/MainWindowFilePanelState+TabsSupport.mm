@@ -6,6 +6,7 @@
 #include "PanelView.h"
 #include "PanelController.h"
 #include "Views/FilePanelMainSplitView.h"
+#include "PanelOverlay.h"
 #include "FilesDraggingSource.h"
 #include "PanelHistory.h"
 #include <Panel/PanelData.h>
@@ -29,8 +30,14 @@ using namespace nc::panel;
 {
     if( const auto panel_view = nc::objc_cast<PanelView>(tabViewItem.view) ) {
         [self.window makeFirstResponder:panel_view];
-        m_SplitView.leftOverlay = nil;
-        m_SplitView.rightOverlay = nil;
+        if( PanelController *const pc = nc::objc_cast<PanelController>(panel_view.delegate) ) {
+            const auto side = [self isLeftController:pc] ? NCPanelOverlaySideLeft : NCPanelOverlaySideRight;
+            [m_OverlayHost handleTabSwitchToPanel:pc onSide:side];
+            [self synchronizeTerminalInOppositePanelWithPanel:pc];
+        }
+        else {
+            [m_OverlayHost dismissActiveOverlay];
+        }
     }
 }
 
@@ -40,8 +47,14 @@ using namespace nc::panel;
         if( panel_view.active )
             return;
         [self.window makeFirstResponder:panel_view];
-        m_SplitView.leftOverlay = nil;
-        m_SplitView.rightOverlay = nil;
+        if( PanelController *const pc = nc::objc_cast<PanelController>(panel_view.delegate) ) {
+            const auto side = [self isLeftController:pc] ? NCPanelOverlaySideLeft : NCPanelOverlaySideRight;
+            [m_OverlayHost handleTabSwitchToPanel:pc onSide:side];
+            [self synchronizeTerminalInOppositePanelWithPanel:pc];
+        }
+        else {
+            [m_OverlayHost dismissActiveOverlay];
+        }
     }
 }
 

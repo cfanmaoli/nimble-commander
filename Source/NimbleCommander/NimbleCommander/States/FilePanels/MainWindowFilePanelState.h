@@ -30,6 +30,7 @@ class Model;
 @class PanelController;
 @class BriefSystemOverview;
 @class FilePanelMainSplitView;
+@class NCPanelOverlayHost;
 @class FilePanelOverlappedTerminal;
 @class MainWindowFilePanelsStateToolbarDelegate;
 @class ColoredSeparatorLine;
@@ -46,12 +47,11 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
     std::vector<PanelController *> m_LeftPanelControllers;
     std::vector<PanelController *> m_RightPanelControllers;
     __weak PanelController *m_LastFocusedPanelController;
-    // The session of the terminal shown in place of the inactive panel - kept while the terminal is hidden.
-    FilePanelOverlappedTerminal *m_OppositePanelTerminal;
 
     AttachedResponder *m_AttachedResponder;
 
     FilePanelMainSplitView *m_SplitView;
+    NCPanelOverlayHost *m_OverlayHost;
     NSLayoutConstraint *m_MainSplitViewBottomConstraint;
 
     std::unique_ptr<MainWindowFilePanelState_OverlappedTerminalSupport> m_OverlappedTerminal;
@@ -83,6 +83,7 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 
 @property(nonatomic, readonly) NCMainWindowController *mainWindowController;
 @property(nonatomic, readonly) FilePanelMainSplitView *splitView;
+@property(nonatomic, readonly) NCPanelOverlayHost *overlayHost;
 @property(nonatomic, readonly) nc::ops::Pool &operationsPool;
 @property(nonatomic, readonly) bool isPanelActive;
 @property(nonatomic, readonly) bool goToForcesPanelActivation;
@@ -138,6 +139,16 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 - (void)toggleTerminalInOppositePanel;
 
 /**
+ * True when the active opposite-panel overlay accepts keyboard focus (e.g. terminal, collector, tree).
+ */
+@property(nonatomic, readonly) bool hasFocusableOppositeOverlay;
+
+/**
+ * Moves focus between a focusable opposite-panel overlay and its owner panel.
+ */
+- (void)switchFocusBetweenOppositeOverlayAndPanel;
+
+/**
  * Moves the focus from the terminal shown in place of the inactive panel to the panel next to it and vice versa.
  */
 - (void)switchFocusBetweenTerminalInOppositePanelAndPanel;
@@ -147,6 +158,7 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
  * discarding anything typed in the terminal. Returns false if it's not possible, e.g. while a program is running.
  */
 - (bool)syncTerminalInOppositePanelWithPanel;
+- (void)synchronizeTerminalInOppositePanelWithPanel:(PanelController *)_pc;
 
 - (void)requestTerminalExecution:(const std::string &)_filename at:(const std::string &)_cwd;
 - (void)closeAttachedUI:(PanelController *)_panel;
@@ -204,8 +216,6 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
  * Panels split view may be hidden to fully show overlapped terminal contents
  */
 @property(nonatomic, readonly) bool isPanelsSplitViewHidden;
-
-@property(nonatomic, readonly) bool anyPanelCollapsed;
 
 @property(nonatomic, readonly) bool bothPanelsAreVisible;
 

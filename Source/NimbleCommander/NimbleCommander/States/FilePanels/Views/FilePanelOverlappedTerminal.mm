@@ -576,4 +576,39 @@ static nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noe
     return false;
 }
 
+- (NSString *)overlayIdentifier
+{
+    return NCPanelOverlayIdentifierTerminal;
+}
+
+- (NSView *)overlayView
+{
+    return self;
+}
+
+- (bool)overlayAcceptsFocus
+{
+    return true;
+}
+
+- (NCPanelOverlayTabSwitchPolicy)overlayTabSwitchPolicy
+{
+    return NCPanelOverlayTabSwitchFollowOwner;
+}
+
+- (bool)overlayProtectsSlotFromTransientOverlays
+{
+    return true;
+}
+
+- (void)focusOverlay
+{
+    [self focusTerminal];
+}
+
+- (void)teardownOverlay
+{
+    [self terminate];
+}
+
 @end

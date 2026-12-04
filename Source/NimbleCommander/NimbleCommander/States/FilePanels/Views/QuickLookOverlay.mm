@@ -426,4 +426,29 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     self.needsDisplay = true;
 }
 
+- (NSString *)overlayIdentifier
+{
+    return NCPanelOverlayIdentifierQuickLook;
+}
+
+- (NSView *)overlayView
+{
+    return self;
+}
+
+- (bool)overlayAcceptsFocus
+{
+    return false;
+}
+
+- (NCPanelOverlayTabSwitchPolicy)overlayTabSwitchPolicy
+{
+    return NCPanelOverlayTabSwitchDismiss;
+}
+
+- (bool)overlayProtectsSlotFromTransientOverlays
+{
+    return false;
+}
+
 @end

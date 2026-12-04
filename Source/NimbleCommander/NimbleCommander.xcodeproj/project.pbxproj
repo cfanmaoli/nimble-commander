@@ -142,7 +142,6 @@
 		CF0A48512BDDA2B500833160 /* SyncPanels.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF20DF4A1FC693440074ABB8 /* SyncPanels.mm */; };
 		CF0A48522BDDA2B900833160 /* TabsManagement.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF27408D1E594C46000D4365 /* TabsManagement.mm */; };
 		CF0A48532BDDA2BE00833160 /* ToggleLayout.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF0260D11E9F10060025B50F /* ToggleLayout.mm */; };
-		CF0A48552BDDA2C400833160 /* ToggleSingleOrDualMode.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF197C421FB81ACA009F6C59 /* ToggleSingleOrDualMode.mm */; };
 		CF0A48562BDDA2C800833160 /* ToggleSort.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF0139AE1E99DAC100E44F2D /* ToggleSort.mm */; };
 		CFA0F1A32BDDAA00000000A3 /* ToggleFlatView.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA0F1A22BDDAA00000000A2 /* ToggleFlatView.mm */; };
 		DA5C0000000000000000B002 /* DeepCompareWindowController.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000B001 /* DeepCompareWindowController.mm */; };
@@ -163,6 +162,7 @@
 		C0DE20261203000100000006 /* FolderBriefInfoView.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261203000100000005 /* FolderBriefInfoView.mm */; };
 		C0DE20261203000100000008 /* FolderBriefInfo_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261203000100000007 /* FolderBriefInfo_UT.mm */; };
 		C0DE20261204000100000002 /* FilePanelMainSplitView_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261204000100000001 /* FilePanelMainSplitView_UT.mm */; };
+		C0DE20261205000100000003 /* PanelOverlay.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261205000100000002 /* PanelOverlay.mm */; };
 		DAC0F04B0000000000000203 /* OpenWithPicker.mm in Sources */ = {isa = PBXBuildFile; fileRef = DAC0F04B0000000000000202 /* OpenWithPicker.mm */; };
 		DAC0F04B0000000000000303 /* FinderReveal.mm in Sources */ = {isa = PBXBuildFile; fileRef = DAC0F04B0000000000000302 /* FinderReveal.mm */; };
 		CF0A48572BDDA2CD00833160 /* ViewFile.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF5E9A371FCBC521005608F5 /* ViewFile.mm */; };
@@ -953,6 +953,8 @@
 		DA5C0B2E0000000000000009 /* CommandPopoverInput_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = CommandPopoverInput_UT.mm; path = NimbleCommander/Tests/CommandPopoverInput_UT.mm; sourceTree = SOURCE_ROOT; };
 		DA5C0B2E000000000000000B /* GoToPaletteNavigation_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = GoToPaletteNavigation_UT.mm; path = NimbleCommander/Tests/GoToPaletteNavigation_UT.mm; sourceTree = SOURCE_ROOT; };
 		C0DE20261204000100000001 /* FilePanelMainSplitView_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FilePanelMainSplitView_UT.mm; path = NimbleCommander/Tests/FilePanelMainSplitView_UT.mm; sourceTree = SOURCE_ROOT; };
+		C0DE20261205000100000001 /* PanelOverlay.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PanelOverlay.h; path = NimbleCommander/States/FilePanels/PanelOverlay.h; sourceTree = SOURCE_ROOT; };
+		C0DE20261205000100000002 /* PanelOverlay.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelOverlay.mm; path = NimbleCommander/States/FilePanels/PanelOverlay.mm; sourceTree = SOURCE_ROOT; };
 		DA5C0000000000000000C00D /* ShowCommandLine.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ShowCommandLine.mm; path = NimbleCommander/States/FilePanels/Actions/ShowCommandLine.mm; sourceTree = SOURCE_ROOT; };
 		DA5C0000000000000000C00C /* ShowCommandLine.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ShowCommandLine.h; path = NimbleCommander/States/FilePanels/Actions/ShowCommandLine.h; sourceTree = SOURCE_ROOT; };
 		DA5C0000000000000000C00A /* MainWindowFilePanelState+CommandLineSupport.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "MainWindowFilePanelState+CommandLineSupport.mm"; path = "NimbleCommander/States/FilePanels/MainWindowFilePanelState+CommandLineSupport.mm"; sourceTree = SOURCE_ROOT; };
@@ -1003,8 +1005,6 @@
 		CF12580D2CB5C1B4003906C6 /* PreferencesWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PreferencesWindow.swift; path = NimbleCommander/Preferences/PreferencesWindow.swift; sourceTree = "<group>"; };
 		CF15D0811E8E1E7A00FEAA04 /* OpenWithExternalEditor.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = OpenWithExternalEditor.h; path = NimbleCommander/States/FilePanels/Actions/OpenWithExternalEditor.h; sourceTree = SOURCE_ROOT; };
 		CF15D0821E8E1E7A00FEAA04 /* OpenWithExternalEditor.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = OpenWithExternalEditor.mm; path = NimbleCommander/States/FilePanels/Actions/OpenWithExternalEditor.mm; sourceTree = SOURCE_ROOT; };
-		CF197C411FB81ACA009F6C59 /* ToggleSingleOrDualMode.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ToggleSingleOrDualMode.h; path = NimbleCommander/States/FilePanels/Actions/ToggleSingleOrDualMode.h; sourceTree = SOURCE_ROOT; };
-		CF197C421FB81ACA009F6C59 /* ToggleSingleOrDualMode.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ToggleSingleOrDualMode.mm; path = NimbleCommander/States/FilePanels/Actions/ToggleSingleOrDualMode.mm; sourceTree = SOURCE_ROOT; };
 		CF197C441FB834B7009F6C59 /* ShowTabs.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ShowTabs.h; path = NimbleCommander/States/FilePanels/Actions/ShowTabs.h; sourceTree = SOURCE_ROOT; };
 		CF197C451FB834B7009F6C59 /* ShowTabs.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ShowTabs.mm; path = NimbleCommander/States/FilePanels/Actions/ShowTabs.mm; sourceTree = SOURCE_ROOT; };
 		CF197C471FB92E80009F6C59 /* CopyFile.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = CopyFile.h; path = NimbleCommander/States/FilePanels/Actions/CopyFile.h; sourceTree = SOURCE_ROOT; };
@@ -1586,6 +1586,8 @@
 				DA5C0B1E0000000000000002 /* CommandPalette.mm */,
 				DA5C0B2E0000000000000001 /* GoToPalette.h */,
 				DA5C0B2E0000000000000002 /* GoToPalette.mm */,
+				C0DE20261205000100000001 /* PanelOverlay.h */,
+				C0DE20261205000100000002 /* PanelOverlay.mm */,
 				DAC0F04B0000000000000301 /* FinderReveal.h */,
 				DAC0F04B0000000000000302 /* FinderReveal.mm */,
 				CF94CF9B1DD4A09A00EEA420 /* PanelViewImplementationProtocol.h */,
@@ -1977,8 +1979,6 @@
 				CF27408D1E594C46000D4365 /* TabsManagement.mm */,
 				CF0260D01E9F10060025B50F /* ToggleLayout.h */,
 				CF0260D11E9F10060025B50F /* ToggleLayout.mm */,
-				CF197C411FB81ACA009F6C59 /* ToggleSingleOrDualMode.h */,
-				CF197C421FB81ACA009F6C59 /* ToggleSingleOrDualMode.mm */,
 				CF0139AD1E99DAC100E44F2D /* ToggleSort.h */,
 				CF0139AE1E99DAC100E44F2D /* ToggleSort.mm */,
 				CFA0F1A12BDDAA00000000A1 /* ToggleFlatView.h */,
@@ -3219,7 +3219,6 @@
 				CF0A483D2BDDA1C000833160 /* Helpers.mm in Sources */,
 				CF0A48582BDDA39600833160 /* Layout.cpp in Sources */,
 				CF0A48082BDD9F7400833160 /* PreferencesWindowPanelsTabOperationsConcurrencySheet.mm in Sources */,
-				CF0A48552BDDA2C400833160 /* ToggleSingleOrDualMode.mm in Sources */,
 				CF0A48882BDDA58500833160 /* FavoritesImpl.cpp in Sources */,
 				CF0A48612BDDA3CE00833160 /* Layout.cpp in Sources */,
 				CF0A480C2BDD9F8800833160 /* PreferencesWindowThemesTabAutomaticSwitchingSheet.mm in Sources */,
@@ -3330,6 +3329,7 @@
 				DA5C0B1E0000000000000006 /* ShowCommandPalette.mm in Sources */,
 				DA5C0B2E0000000000000003 /* GoToPalette.mm in Sources */,
 				DA5C0B2E0000000000000006 /* ShowGoToPalette.mm in Sources */,
+				C0DE20261205000100000003 /* PanelOverlay.mm in Sources */,
 				DA5C0000000000000000C00E /* ShowCommandLine.mm in Sources */,
 				DA5C0000000000000000C00B /* MainWindowFilePanelState+CommandLineSupport.mm in Sources */,
 				DA5C0000000000000000C008 /* NCCommandLineBar.mm in Sources */,

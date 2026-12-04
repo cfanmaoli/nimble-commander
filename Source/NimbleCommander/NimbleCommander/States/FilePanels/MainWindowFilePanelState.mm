@@ -22,6 +22,7 @@
 #include "Favorites.h"
 #include "Views/QuickLookOverlay.h"
 #include "Views/FilePanelMainSplitView.h"
+#include "PanelOverlay.h"
 #include "Views/BriefSystemOverview.h"
 #include "Views/FilePanelOverlappedTerminal.h"
 #include <NimbleCommander/States/Terminal/ShellState.h>
@@ -81,6 +82,7 @@ static NSString *TitleForData(const data::Model *_data);
 @implementation MainWindowFilePanelState
 
 @synthesize splitView = m_SplitView;
+@synthesize overlayHost = m_OverlayHost;
 @synthesize closedPanelsHistory = m_ClosedPanelsHistory;
 @synthesize favoriteLocationsStorage = m_FavoriteLocationsStorage;
 @synthesize filePanelsToolsbar;
@@ -273,6 +275,7 @@ static NSString *TitleForData(const data::Model *_data);
     m_SplitView = [[FilePanelMainSplitView alloc] initWithFrame:NSRect()
                                         actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
     m_SplitView.translatesAutoresizingMaskIntoConstraints = NO;
+    m_OverlayHost = [[NCPanelOverlayHost alloc] initWithSplitView:m_SplitView];
     [m_SplitView.leftTabbedHolder addPanel:m_LeftPanelControllers.front().view];
     [m_SplitView.rightTabbedHolder addPanel:m_RightPanelControllers.front().view];
     m_SplitView.leftTabbedHolder.tabBar.delegate = self;
@@ -493,11 +496,13 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
 
 - (void)changeFocusedSide
 {
-    if( m_SplitView.anyCollapsedOrOverlayed ) {
-        // Tab moves the focus from the panel into the terminal shown next to it.
-        if( const auto terminal = self.terminalInOppositePanel;
-            terminal && self.activePanelController == self.panelOwningTerminalInOppositePanel )
-            [terminal focusTerminal];
+    if( m_SplitView.anyOverlayed ) {
+        // Tab moves focus from the owner panel into a focusable opposite-panel overlay (e.g. terminal, collector,
+        // tree).
+        if( id<NCPanelOverlay> overlay = m_OverlayHost.activeOverlay;
+            overlay != nil && overlay.overlayAcceptsFocus && self.activePanelController == m_OverlayHost.ownerPanel &&
+            [overlay respondsToSelector:@selector(focusOverlay)] )
+            [overlay focusOverlay];
         return;
     }
     if( auto cur = self.activePanelController ) {
@@ -753,6 +758,7 @@ static const std::string &SessionTag()
         [self updateTitle];
         [self synchronizeOverlappedTerminalWithPanel:_panel];
         [self synchronizeTerminalInOppositePanelWithPanel:_panel];
+        [m_OverlayHost notifyOwnerDidChangeDirectory:_panel];
     }
 
     [self updateTabNameForController:_panel];
@@ -802,7 +808,7 @@ static const std::string &SessionTag()
     [self saveOverlappedTerminalSettings];
     if( m_OverlappedTerminal )
         [m_OverlappedTerminal->terminal terminate];
-    [m_OppositePanelTerminal terminate];
+    [m_OverlayHost teardownAllOverlays];
 
     for( auto pc : m_LeftPanelControllers )
         [self panelWillBeClosed:pc];
@@ -859,38 +865,23 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (id<NCPanelPreview>)quickLookOverlayForPanel:(PanelController *)_panel make:(bool)_make_if_absent
 {
-    if( [self isLeftController:_panel] )
-        if( const auto ql = nc::objc_cast<NCPanelQLOverlay>(m_SplitView.rightOverlay) )
-            return ql;
+    const bool is_left = [self isLeftController:_panel];
+    const bool is_right = !is_left && [self isRightController:_panel];
+    if( !is_left && !is_right )
+        return nil;
 
-    if( [self isRightController:_panel] )
-        if( const auto ql = nc::objc_cast<NCPanelQLOverlay>(m_SplitView.leftOverlay) )
-            return ql;
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+    if( const auto ql =
+            nc::objc_cast<NCPanelQLOverlay>([m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierQuickLook]);
+        ql != nil && m_OverlayHost.overlaySide == side )
+        return ql;
 
     if( !_make_if_absent )
         return nil;
 
-    if( self.terminalInOppositePanel )
-        return nil;
-
-    if( m_SplitView.anyCollapsed ) {
-        if( [self isLeftController:_panel] && m_SplitView.isRightCollapsed )
-            [m_SplitView expandRightView];
-        else if( [self isRightController:_panel] && m_SplitView.isLeftCollapsed )
-            [m_SplitView expandLeftView];
-    }
-
-    if( m_SplitView.anyCollapsed )
-        return nil;
-
     const auto rc = NSMakeRect(0, 0, 100, 100);
     const auto view = [[NCPanelQLOverlay alloc] initWithFrame:rc bridge:m_QLPanelAdaptor.bridge config:GlobalConfig()];
-
-    if( [self isLeftController:_panel] )
-        m_SplitView.rightOverlay = view;
-    else if( [self isRightController:_panel] )
-        m_SplitView.leftOverlay = view;
-    else
+    if( ![m_OverlayHost showOverlay:view onSide:side owner:_panel transient:true] )
         return nil;
 
     return view;
@@ -923,49 +914,40 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (BriefSystemOverview *)briefSystemOverviewForPanel:(PanelController *)_panel make:(bool)_make_if_absent
 {
-    if( [self isLeftController:_panel] )
-        if( const auto bso = nc::objc_cast<BriefSystemOverview>(m_SplitView.rightOverlay) )
-            return bso;
+    const bool is_left = [self isLeftController:_panel];
+    const bool is_right = !is_left && [self isRightController:_panel];
+    if( !is_left && !is_right )
+        return nil;
 
-    if( [self isRightController:_panel] )
-        if( const auto bso = nc::objc_cast<BriefSystemOverview>(m_SplitView.leftOverlay) )
-            return bso;
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+    if( const auto bso = nc::objc_cast<BriefSystemOverview>(
+            [m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierSystemOverview]);
+        bso != nil && m_OverlayHost.overlaySide == side )
+        return bso;
 
-    if( _make_if_absent ) {
-        if( m_SplitView.anyCollapsed || self.terminalInOppositePanel )
-            return nil;
+    if( !_make_if_absent )
+        return nil;
 
-        const auto rc = NSMakeRect(0, 0, 100, 100);
-        const auto view = [[BriefSystemOverview alloc] initWithFrame:rc];
+    const auto rc = NSMakeRect(0, 0, 100, 100);
+    const auto view = [[BriefSystemOverview alloc] initWithFrame:rc];
+    if( ![m_OverlayHost showOverlay:view onSide:side owner:_panel transient:true] )
+        return nil;
 
-        if( [self isLeftController:_panel] )
-            m_SplitView.rightOverlay = view;
-        else if( [self isRightController:_panel] )
-            m_SplitView.leftOverlay = view;
-        else
-            return nil;
-
-        return view;
-    }
-
-    return nil;
+    return view;
 }
 
 - (FilePanelOverlappedTerminal *)terminalInOppositePanel
 {
-    if( const auto terminal = nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.leftOverlay) )
-        return terminal;
-    return nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.rightOverlay);
+    return nc::objc_cast<FilePanelOverlappedTerminal>(
+        [m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierTerminal]);
 }
 
 // The panel on the other side of the terminal shown in place of the inactive panel - the terminal follows it.
 - (PanelController *)panelOwningTerminalInOppositePanel
 {
-    if( nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.rightOverlay) )
-        return self.leftPanelController;
-    if( nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.leftOverlay) )
-        return self.rightPanelController;
-    return nil;
+    if( self.terminalInOppositePanel == nil )
+        return nil;
+    return m_OverlayHost.overlaySide == NCPanelOverlaySideRight ? self.leftPanelController : self.rightPanelController;
 }
 
 - (void)toggleTerminalInOppositePanel
@@ -977,22 +959,26 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
     PanelController *const panel =
         self.activePanelController ? self.activePanelController : m_LastFocusedPanelController;
-    if( panel == nil || m_SplitView.anyCollapsed ) {
+    if( panel == nil ) {
         NSBeep();
         return;
     }
 
+    const bool is_left = [self isLeftController:panel];
+    const bool is_right = !is_left && [self isRightController:panel];
+    if( !is_left && !is_right )
+        return;
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+
     // Reuse the session that was hidden before, so that whatever runs in it keeps running.
-    const bool reuse = m_OppositePanelTerminal && m_OppositePanelTerminal.state != nc::term::ShellTask::TaskState::Dead;
+    FilePanelOverlappedTerminal *const cached = nc::objc_cast<FilePanelOverlappedTerminal>(
+        [m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal]);
+    const bool reuse = cached != nil && cached.state != nc::term::ShellTask::TaskState::Dead;
     FilePanelOverlappedTerminal *const terminal =
-        reuse ? m_OppositePanelTerminal
+        reuse ? cached
               : [[FilePanelOverlappedTerminal alloc] initWithFrame:NSMakeRect(0, 0, 100, 100) attachToTop:true];
 
-    if( [self isLeftController:panel] )
-        m_SplitView.rightOverlay = terminal;
-    else if( [self isRightController:panel] )
-        m_SplitView.leftOverlay = terminal;
-    else
+    if( ![m_OverlayHost showOverlay:terminal onSide:side owner:panel transient:false] )
         return;
 
     terminal.hint = [self hintForTerminalInOppositePanel];
@@ -1001,20 +987,22 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         [self synchronizeTerminalInOppositePanelWithPanel:panel];
     }
     else {
-        [m_OppositePanelTerminal terminate];
-        m_OppositePanelTerminal = terminal;
+        [cached terminate];
+        [m_OverlayHost setCachedOverlay:terminal forIdentifier:NCPanelOverlayIdentifierTerminal];
         __weak MainWindowFilePanelState *weak_self = self;
         __weak FilePanelOverlappedTerminal *weak_terminal = terminal;
         terminal.onShellDied = [weak_self, weak_terminal] {
             // The user has ended the shell, e.g. with "exit" - forget the session and bring the panel back.
             MainWindowFilePanelState *const me = weak_self;
             FilePanelOverlappedTerminal *const dead_terminal = weak_terminal;
-            if( me == nil || dead_terminal == nil || me->m_OppositePanelTerminal != dead_terminal )
+            if( me == nil || dead_terminal == nil )
+                return;
+            if( [me->m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal] != dead_terminal )
                 return;
             if( me.terminalInOppositePanel == dead_terminal )
                 [me closeTerminalInOppositePanel];
             [dead_terminal terminate];
-            me->m_OppositePanelTerminal = nil;
+            [me->m_OverlayHost removeCachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal];
         };
 
         // An empty path makes the shell start in the home directory, e.g. when the panel shows an archive.
@@ -1023,7 +1011,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
             working_directory = panel.currentDirectoryPath;
         if( ![terminal runShell:working_directory] ) {
             [self closeTerminalInOppositePanel];
-            m_OppositePanelTerminal = nil;
+            [m_OverlayHost removeCachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal];
             nc::term::ReportTerminalLaunchFailure(self.window, terminal.hasSupportedShell);
             return;
         }
@@ -1073,25 +1061,36 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     return true;
 }
 
+- (bool)hasFocusableOppositeOverlay
+{
+    return m_OverlayHost.hasFocusableOverlay;
+}
+
+- (void)switchFocusBetweenOppositeOverlayAndPanel
+{
+    const id<NCPanelOverlay> overlay = m_OverlayHost.activeOverlay;
+    if( overlay == nil || !overlay.overlayAcceptsFocus )
+        return;
+    if( self.isPanelActive ) {
+        if( [overlay respondsToSelector:@selector(focusOverlay)] )
+            [overlay focusOverlay];
+    }
+    else if( PanelController *const panel = m_OverlayHost.ownerPanel ) {
+        [self ActivatePanelByController:panel];
+    }
+}
+
 - (void)switchFocusBetweenTerminalInOppositePanelAndPanel
 {
-    FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
-    if( terminal == nil )
-        return;
-    if( self.isPanelActive )
-        [terminal focusTerminal];
-    else if( PanelController *const panel = self.panelOwningTerminalInOppositePanel )
-        [self ActivatePanelByController:panel];
+    if( self.terminalInOppositePanel != nil )
+        [self switchFocusBetweenOppositeOverlayAndPanel];
 }
 
 // Hides the terminal, its session keeps running in the background until it's shown again.
 - (void)closeTerminalInOppositePanel
 {
     PanelController *const owner = self.panelOwningTerminalInOppositePanel;
-    if( nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.rightOverlay) )
-        m_SplitView.rightOverlay = nil;
-    if( nc::objc_cast<FilePanelOverlappedTerminal>(m_SplitView.leftOverlay) )
-        m_SplitView.leftOverlay = nil;
+    [m_OverlayHost dismissOverlayIfIdentifier:NCPanelOverlayIdentifierTerminal];
     if( owner )
         [self ActivatePanelByController:owner];
 }
@@ -1111,11 +1110,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 - (void)closeAttachedUI:(PanelController *)_panel
 {
     [_panel cancelPreviewSizeCalculation];
-
-    if( [self isLeftController:_panel] )
-        m_SplitView.rightOverlay = nil;
-    else if( [self isRightController:_panel] )
-        m_SplitView.leftOverlay = nil;
+    [m_OverlayHost dismissTransientOverlayForOwner:_panel];
 
     if( QLPreviewPanel.sharedPreviewPanelExists && QLPreviewPanel.sharedPreviewPanel.isVisible )
         [QLPreviewPanel.sharedPreviewPanel orderOut:nil];
@@ -1153,14 +1148,9 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     return m_SplitView.hidden;
 }
 
-- (bool)anyPanelCollapsed
-{
-    return m_SplitView.anyCollapsed;
-}
-
 - (bool)bothPanelsAreVisible
 {
-    return !m_SplitView.hidden && !m_SplitView.anyCollapsedOrOverlayed;
+    return !m_SplitView.hidden && !m_SplitView.anyOverlayed;
 }
 
 - (void)requestTerminalExecution:(const std::string &)_filename at:(const std::string &)_cwd
@@ -1185,18 +1175,10 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (void)revealPanel:(PanelController *)panel
 {
-    if( [self isRightController:panel] ) {
-        if( m_SplitView.isRightCollapsed )
-            [m_SplitView expandRightView];
-        m_SplitView.rightOverlay = nil; // may cause bad situations with weak pointers inside panel controller here
-    }
-    else if( [self isLeftController:panel] ) {
-
-        if( m_SplitView.isLeftCollapsed )
-            [m_SplitView expandLeftView];
-
-        m_SplitView.leftOverlay = nil; // may cause bad situations with weak pointers inside panel controller here
-    }
+    if( [self isRightController:panel] )
+        [m_OverlayHost dismissOverlayOnSide:NCPanelOverlaySideRight];
+    else if( [self isLeftController:panel] )
+        [m_OverlayHost dismissOverlayOnSide:NCPanelOverlaySideLeft];
 }
 
 - (void)panelWillBeClosed:(PanelController *)_pc
@@ -1224,7 +1206,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (void)swapPanels
 {
-    if( m_SplitView.anyCollapsedOrOverlayed )
+    if( m_SplitView.anyOverlayed )
         return;
 
     swap(m_LeftPanelControllers, m_RightPanelControllers);
