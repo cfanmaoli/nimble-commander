@@ -73,6 +73,7 @@ public:
 
     // Configure scrollback byte limit (default 10 MiB).
     void SetScrollbackMaxBytes(size_t _max_bytes);
+    void SetResizePullScrollback(bool _pull);
 
     // Theme & appearance synchronization with libghostty-vt (also used to answer OSC 4/10/11/12 queries).
     void SetForegroundColor(GhosttyColorRgb _color);

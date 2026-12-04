@@ -303,4 +303,30 @@ TEST_CASE(PREFIX "environment variables and FormatRawInput")
     CHECK(FormatRawInput(bytes) == "A\\x1B\\x0D\\x0A\\x7F");
 }
 
+TEST_CASE(PREFIX "default alternate scroll and resize pull-scrollback")
+{
+    Terminal term(20, 4);
+    CHECK(term.AlternateScrollEnabled() == true);
+
+    for( int i = 0; i < 8; ++i )
+        term.Feed("L" + std::to_string(i) + "\r\n");
+
+    const size_t sb_before = term.ScrollbackRows();
+    REQUIRE(sb_before > 0);
+
+    // Growing height with RESIZE_PULL_SCROLLBACK enabled pulls history rows back onto the active screen.
+    term.Resize(20, 8);
+    CHECK(term.ScrollbackRows() < sb_before);
+
+    // Disabling pull-scrollback keeps scrollback rows unchanged when growing height.
+    Terminal no_pull(20, 4);
+    no_pull.SetResizePullScrollback(false);
+    for( int i = 0; i < 8; ++i )
+        no_pull.Feed("L" + std::to_string(i) + "\r\n");
+    const size_t sb_no_pull_before = no_pull.ScrollbackRows();
+    REQUIRE(sb_no_pull_before > 0);
+    no_pull.Resize(20, 8);
+    CHECK(no_pull.ScrollbackRows() == sb_no_pull_before);
+}
+
 } // namespace

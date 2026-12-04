@@ -86,9 +86,16 @@ Terminal::Terminal(uint16_t _cols, uint16_t _rows)
     const uint64_t zero_img_limit = 0;
     ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &zero_img_limit);
 
-    // Enable Unicode grapheme cluster mode (mode 2027) by default for proper ZWJ emoji & combining characters
+    // Enable Unicode grapheme cluster mode (mode 2027) and alternate-screen scroll (mode 1007) by default
     GhosttyTerminalModeConfig grapheme_mode{.mode = GHOSTTY_MODE_GRAPHEME_CLUSTER, .value = true};
     ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &grapheme_mode);
+
+    GhosttyTerminalModeConfig alt_scroll_mode{.mode = GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL, .value = true};
+    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &alt_scroll_mode);
+
+    // Pull scrollback rows back into the active screen when the terminal grows taller
+    const bool pull_scrollback = true;
+    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK, &pull_scrollback);
 
     const GhosttyString terminfo_str{
         .ptr = reinterpret_cast<const uint8_t *>(g_TerminfoName),
@@ -184,6 +191,12 @@ void Terminal::SetScrollbackMaxBytes(size_t _max_bytes)
 {
     const std::lock_guard lock{m_Lock};
     ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &_max_bytes);
+}
+
+void Terminal::SetResizePullScrollback(bool _pull)
+{
+    const std::lock_guard lock{m_Lock};
+    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK, &_pull);
 }
 
 void Terminal::SetForegroundColor(GhosttyColorRgb _color)
