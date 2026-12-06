@@ -1,4 +1,5 @@
 // Copyright (C) 2020-2026 Michael Kazakov. Subject to GNU General Public License version 3.
+#include <ColorMap.h>
 #include <InputTranslatorImpl.h>
 #include <Terminal.h>
 #include <View.h>
@@ -830,6 +831,36 @@ TEST_CASE(PREFIX "NCTermView mouse tracking keeps press/release balanced when Op
     CHECK(output.empty());
     [view rightMouseUp:make_mouse(NSEventTypeRightMouseUp, 0)];
     CHECK(output.empty());
+}
+
+TEST_CASE("nc::term::ColorMap GetRGBColor keeps pointers valid past 4096 colors until TrimRGBCacheIfNeeded")
+{
+    ColorMap cmap;
+    CGColorRef first = cmap.GetRGBColor(GhosttyColorRgb{.r = 1, .g = 2, .b = 3}, false);
+    REQUIRE(first != nullptr);
+
+    // Insert 4200 distinct colors in the same frame; `first` must remain valid and not be freed mid-frame.
+    for( uint32_t i = 0; i < 4200; ++i ) {
+        const GhosttyColorRgb rgb{
+            .r = static_cast<uint8_t>((i >> 8) & 0xFF),
+            .g = static_cast<uint8_t>(i & 0xFF),
+            .b = static_cast<uint8_t>((i * 7) & 0xFF),
+        };
+        REQUIRE(cmap.GetRGBColor(rgb, false) != nullptr);
+    }
+
+    // Dereferencing `first` via CoreGraphics must still yield the exact original sRGB components.
+    const CGFloat *comps = CGColorGetComponents(first);
+    REQUIRE(comps != nullptr);
+    CHECK(comps[0] == Catch::Approx(1.0 / 255.0));
+    CHECK(comps[1] == Catch::Approx(2.0 / 255.0));
+    CHECK(comps[2] == Catch::Approx(3.0 / 255.0));
+
+    // Between frames, TrimRGBCacheIfNeeded() safely clears the oversized cache and subsequent lookups work.
+    cmap.TrimRGBCacheIfNeeded();
+    CGColorRef after_trim = cmap.GetRGBColor(GhosttyColorRgb{.r = 1, .g = 2, .b = 3}, false);
+    REQUIRE(after_trim != nullptr);
+    CHECK(CGColorGetComponents(after_trim)[0] == Catch::Approx(1.0 / 255.0));
 }
 
 } // namespace InputTranslatorTest

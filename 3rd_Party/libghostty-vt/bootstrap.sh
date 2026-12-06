@@ -34,8 +34,25 @@ cp -R "${MACOS_SLICE}/Headers/ghostty" ./include/
 lipo -thin arm64 "${MACOS_SLICE}/libghostty-vt.a" -output ./lib/libghostty-vt.a
 strip -S ./lib/libghostty-vt.a
 
-# Verify deployment target matches macOS 13.0
+# Localize Zig's bundled ___ubsan_* handlers so they never shadow Clang's UBSAN runtime in UBSAN builds.
+OBJ_TMP="${TMP_DIR}/objs"
+mkdir -p "${OBJ_TMP}"
+(
+    cd "${OBJ_TMP}"
+    ar x "${CUR_DIR}/lib/libghostty-vt.a"
+    chmod 644 *.o
+    for obj in *.o; do
+        if nm -m "${obj}" | grep -q 'private external .*___ubsan_'; then
+            ld -r -arch arm64 -unexported_symbol '___ubsan_*' "${obj}" -o "${obj}.localized"
+            mv "${obj}.localized" "${obj}"
+        fi
+    done
+    libtool -static -o "${CUR_DIR}/lib/libghostty-vt.a" *.o
+)
+
+# Verify deployment target matches macOS 13.0 and no ubsan symbols remain external
 otool -l ./lib/libghostty-vt.a | grep -q "minos 13.0"
+! nm -m ./lib/libghostty-vt.a | grep -q 'private external .*___ubsan_'
 
 rm -rf "${TMP_DIR}"
 

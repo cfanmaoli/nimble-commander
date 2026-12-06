@@ -81,6 +81,7 @@ enum NCPanelOverlayTabSwitchPolicy : uint8_t {
 @property(nonatomic, readonly) PanelController *ownerPanel;
 @property(nonatomic, readonly) bool hasActiveOverlay;
 @property(nonatomic, readonly) bool hasFocusableOverlay;
+@property(nonatomic, readonly) bool allowsTransientOverlay;
 
 - (id<NCPanelOverlay>)overlayWithIdentifier:(NSString *)_identifier;
 

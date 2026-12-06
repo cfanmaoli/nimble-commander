@@ -178,6 +178,7 @@ static constexpr double g_DefaultSplitRatio = 0.5;
 - (void)splitView:(NSSplitView *) [[maybe_unused]] _split_view
     resizeSubviewsWithOldSize:(NSSize) [[maybe_unused]] _old_size
 {
+    m_PendingUserDividerMove = false;
     [self layoutSubviewsForCurrentRatio];
 }
 

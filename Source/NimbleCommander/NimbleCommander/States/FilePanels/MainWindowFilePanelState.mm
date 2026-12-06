@@ -876,7 +876,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         ql != nil && m_OverlayHost.overlaySide == side )
         return ql;
 
-    if( !_make_if_absent )
+    if( !_make_if_absent || !m_OverlayHost.allowsTransientOverlay )
         return nil;
 
     const auto rc = NSMakeRect(0, 0, 100, 100);
@@ -925,7 +925,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         bso != nil && m_OverlayHost.overlaySide == side )
         return bso;
 
-    if( !_make_if_absent )
+    if( !_make_if_absent || !m_OverlayHost.allowsTransientOverlay )
         return nil;
 
     const auto rc = NSMakeRect(0, 0, 100, 100);

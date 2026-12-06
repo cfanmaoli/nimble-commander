@@ -767,6 +767,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( !m_Terminal->UpdateRenderState(m_RenderState) )
         return;
 
+    m_Colors.TrimRGBCacheIfNeeded();
+
     auto rs_colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
     const bool has_rs_colors =
         ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_COLORS, &rs_colors) == GHOSTTY_SUCCESS;
@@ -846,15 +848,22 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
                         m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &glen);
                     if( glen > 1 ) {
                         info.grapheme_offset = static_cast<uint32_t>(row_graphemes_buf.size());
-                        info.grapheme_len = glen;
                         row_graphemes_buf.resize(info.grapheme_offset + glen);
                         GhosttyCodepointBuffer gbuf{
                             .ptr = row_graphemes_buf.data() + info.grapheme_offset,
                             .cap = glen,
                             .len = 0,
                         };
-                        ghostty_render_state_row_cells_get(
-                            m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &gbuf);
+                        if( ghostty_render_state_row_cells_get(m_RowCells,
+                                                               GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
+                                                               &gbuf) == GHOSTTY_SUCCESS &&
+                            gbuf.len > 0 ) {
+                            info.grapheme_len = static_cast<uint32_t>(gbuf.len);
+                            row_graphemes_buf.resize(info.grapheme_offset + info.grapheme_len);
+                        }
+                        else {
+                            row_graphemes_buf.resize(info.grapheme_offset);
+                        }
                     }
                 }
 
@@ -1409,7 +1418,7 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     const auto [start_col, start_row] = [self projectScreenPoint:first_loc];
     bool dragged = false;
 
-    while( event.type != NSEventTypeLeftMouseUp ) {
+    while( event != nil && event.type != NSEventTypeLeftMouseUp && self.window != nil && m_Terminal != nullptr ) {
         const NSPoint curr_loc = [self convertPoint:event.locationInWindow fromView:nil];
         const auto [curr_col, curr_row] = [self projectScreenPoint:curr_loc];
         const bool is_rect = !bypassed_mouse_tracking && (event.modifierFlags & NSEventModifierFlagOption) != 0;
@@ -1423,7 +1432,7 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         event = [self.window nextEventMatchingMask:(NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp)];
     }
 
-    if( !dragged ) {
+    if( !dragged && m_Terminal != nullptr ) {
         m_Terminal->ClearSelection();
         [self setNeedsDisplay:YES];
     }
@@ -1734,8 +1743,10 @@ ANSI_COLOR(ansiColorF, setAnsiColorF, 15);
     evt.screen_height = static_cast<uint32_t>(m_Terminal->Height()) * evt.cell_height;
     const double max_x = evt.screen_width > 0 ? static_cast<double>(evt.screen_width - 1) : 0.0;
     const double max_y = evt.screen_height > 0 ? static_cast<double>(evt.screen_height - 1) : 0.0;
-    evt.x = static_cast<float>(std::clamp(location_px.x, 0.0, max_x));
-    evt.y = static_cast<float>(std::clamp(location_px.y - viewport_top_px, 0.0, max_y));
+    const double scaled_x = location_px.x * (static_cast<double>(evt.cell_width) / cell_w);
+    const double scaled_y = (location_px.y - viewport_top_px) * (static_cast<double>(evt.cell_height) / cell_h);
+    evt.x = static_cast<float>(std::clamp(scaled_x, 0.0, max_x));
+    evt.y = static_cast<float>(std::clamp(scaled_y, 0.0, max_y));
     evt.type = _type;
     evt.shift = flags.is_shift();
     evt.alt = flags.is_option();

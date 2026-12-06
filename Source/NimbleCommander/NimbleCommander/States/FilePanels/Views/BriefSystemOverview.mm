@@ -716,4 +716,16 @@ static NSTextField *CreateStockTF()
     return false;
 }
 
+- (void)overlayDidDetach
+{
+    [m_UpdateTimer invalidate];
+    m_UpdateTimer = nil;
+}
+
+- (void)teardownOverlay
+{
+    [m_UpdateTimer invalidate];
+    m_UpdateTimer = nil;
+}
+
 @end

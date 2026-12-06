@@ -732,17 +732,6 @@
         }
       }
     },
-    "Execute “%@”" : {
-      "comment" : "Execute a binary",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "执行“%@”"
-          }
-        }
-      }
-    },
     "Failed to access the dragged item:" : {
       "comment" : "Showing error when failed to access the dragged items",
       "localizations" : {

@@ -622,7 +622,8 @@ void InputTranslatorImpl::ProcessKeyUp(NSEvent *_event)
 
 void InputTranslatorImpl::ProcessKeyEvent(NSEvent *_event, GhosttyKeyAction _action)
 {
-    assert(m_Output);
+    if( !m_Output )
+        return;
     assert(_event);
 
     const NSEventModifierFlags flags = _event.modifierFlags;
@@ -753,7 +754,8 @@ void InputTranslatorImpl::ProcessTextInput(NSString *_str)
 
 void InputTranslatorImpl::ProcessMouseEvent(MouseEvent _event)
 {
-    assert(m_Output);
+    if( !m_Output )
+        return;
 
     const float clamped_x = static_cast<float>(std::max<int>(0, _event.x));
     const float clamped_y = static_cast<float>(std::max<int>(0, _event.y));
@@ -777,7 +779,8 @@ void InputTranslatorImpl::ProcessMouseEvent(MouseEvent _event)
 
 void InputTranslatorImpl::ProcessPixelMouseEvent(PixelMouseEvent _event)
 {
-    assert(m_Output);
+    if( !m_Output )
+        return;
 
     GhosttyMouseEvent ev = nullptr;
     if( ghostty_mouse_event_new(nullptr, &ev) != GHOSTTY_SUCCESS || !ev )

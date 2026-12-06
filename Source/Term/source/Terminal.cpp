@@ -1032,9 +1032,12 @@ void Terminal::OnWritePty(GhosttyTerminal /*_term*/, void *_userdata, const uint
 {
     if( !_userdata || !_data || _len == 0 )
         return;
-    auto *self = static_cast<Terminal *>(_userdata);
-    const auto *begin = reinterpret_cast<const std::byte *>(_data);
-    self->m_Pending.pty_writes.insert(self->m_Pending.pty_writes.end(), begin, begin + _len);
+    try {
+        auto *self = static_cast<Terminal *>(_userdata);
+        const auto *begin = reinterpret_cast<const std::byte *>(_data);
+        self->m_Pending.pty_writes.insert(self->m_Pending.pty_writes.end(), begin, begin + _len);
+    } catch( ... ) {
+    }
 }
 
 void Terminal::OnBell(GhosttyTerminal /*_term*/, void *_userdata)
@@ -1049,11 +1052,15 @@ void Terminal::OnTitleChanged(GhosttyTerminal _term, void *_userdata)
 {
     if( !_userdata )
         return;
-    auto *self = static_cast<Terminal *>(_userdata);
-    GhosttyString str{};
-    if( ghostty_terminal_get(_term, GHOSTTY_TERMINAL_DATA_TITLE, &str) == GHOSTTY_SUCCESS ) {
-        self->m_Pending.title =
-            str.len > 0 ? std::string(reinterpret_cast<const char *>(str.ptr), str.len) : std::string{};
+    try {
+        auto *self = static_cast<Terminal *>(_userdata);
+        GhosttyString str{};
+        if( ghostty_terminal_get(_term, GHOSTTY_TERMINAL_DATA_TITLE, &str) == GHOSTTY_SUCCESS ) {
+            self->m_Pending.title = (str.ptr != nullptr && str.len > 0)
+                                        ? std::string(reinterpret_cast<const char *>(str.ptr), str.len)
+                                        : std::string{};
+        }
+    } catch( ... ) {
     }
 }
 
@@ -1070,9 +1077,12 @@ void Terminal::OnReset(GhosttyTerminal /*_term*/, void *_userdata)
 {
     if( !_userdata )
         return;
-    auto *self = static_cast<Terminal *>(_userdata);
-    self->m_Pending.reset = true;
-    self->m_Pending.title = std::string{};
+    try {
+        auto *self = static_cast<Terminal *>(_userdata);
+        self->m_Pending.reset = true;
+        self->m_Pending.title = std::string{};
+    } catch( ... ) {
+    }
 }
 
 bool Terminal::OnSize(GhosttyTerminal /*_term*/, void *_userdata, GhosttySizeReportSize *_out_size)
@@ -1108,32 +1118,42 @@ void Terminal::OnClipboardWrite(GhosttyTerminal /*_term*/, void *_userdata, cons
 {
     if( !_userdata || !_write )
         return;
-    auto *self = static_cast<Terminal *>(_userdata);
     auto reply = GHOSTTY_INIT_SIZED(GhosttyClipboardWriteReply);
-
-    if( !self->m_OnClipboardWrite ) {
-        reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
-        if( _write->reply )
-            _write->reply(_write, &reply);
-        return;
-    }
-
-    if( _write->contents_len == 0 ) {
-        self->m_Pending.clipboard_write = std::string{};
-        reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS;
-    }
-    else {
-        bool found_text = false;
-        for( size_t i = 0; i < _write->contents_len; ++i ) {
-            const auto &c = _write->contents[i];
-            const std::string_view mime(reinterpret_cast<const char *>(c.mime.ptr), c.mime.len);
-            if( mime.starts_with("text/plain") || mime.empty() ) {
-                self->m_Pending.clipboard_write = std::string(reinterpret_cast<const char *>(c.data.ptr), c.data.len);
-                found_text = true;
-                break;
-            }
+    reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
+    try {
+        auto *self = static_cast<Terminal *>(_userdata);
+        if( !self->m_OnClipboardWrite ) {
+            if( _write->reply )
+                _write->reply(_write, &reply);
+            return;
         }
-        reply.result = found_text ? GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS : GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
+
+        if( _write->contents_len == 0 || _write->contents == nullptr ) {
+            self->m_Pending.clipboard_write = std::string{};
+            reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS;
+        }
+        else {
+            bool found_text = false;
+            for( size_t i = 0; i < _write->contents_len; ++i ) {
+                const auto &c = _write->contents[i];
+                const std::string_view mime =
+                    (c.mime.ptr != nullptr && c.mime.len > 0)
+                        ? std::string_view(reinterpret_cast<const char *>(c.mime.ptr), c.mime.len)
+                        : std::string_view{};
+                if( mime.starts_with("text/plain") || mime.empty() ) {
+                    self->m_Pending.clipboard_write =
+                        (c.data.ptr != nullptr && c.data.len > 0)
+                            ? std::string(reinterpret_cast<const char *>(c.data.ptr), c.data.len)
+                            : std::string{};
+                    found_text = true;
+                    break;
+                }
+            }
+            reply.result =
+                found_text ? GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS : GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
+        }
+    } catch( ... ) {
+        reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
     }
     if( _write->reply )
         _write->reply(_write, &reply);

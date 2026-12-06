@@ -94,6 +94,7 @@ static const NSEdgeInsets g_Insets = {.top = 2., .left = 5., .bottom = 2., .righ
 
 - (void)dealloc
 {
+    [m_View AttachToTerminal:nullptr];
     if( m_Settings )
         m_Settings->StopChangesObserving(m_SettingsNotificationTicket);
     [NSNotificationCenter.defaultCenter removeObserver:self];

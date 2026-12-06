@@ -62,6 +62,11 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
     return m_ActiveOverlay != nil && m_ActiveOverlay.overlayAcceptsFocus;
 }
 
+- (bool)allowsTransientOverlay
+{
+    return m_ActiveOverlay == nil || !ProtectsSlotFromTransient(m_ActiveOverlay);
+}
+
 - (id<NCPanelOverlay>)overlayWithIdentifier:(NSString *)_identifier
 {
     if( m_ActiveOverlay != nil && _identifier != nil &&
@@ -130,7 +135,9 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
         if( [_overlay respondsToSelector:@selector(overlayDefaultWidthFraction)] )
             frac = _overlay.overlayDefaultWidthFraction;
         const double default_left_ratio = (_side == NCPanelOverlaySideLeft) ? frac : (1.0 - frac);
-        [split_view setActiveRatioKey:ratio_key defaultRatio:default_left_ratio];
+        NSString *const scoped_key =
+            [NSString stringWithFormat:@"%@:%s", ratio_key, _side == NCPanelOverlaySideLeft ? "L" : "R"];
+        [split_view setActiveRatioKey:scoped_key defaultRatio:default_left_ratio];
     }
     else {
         [split_view setActiveRatioKey:@"" defaultRatio:0.5];

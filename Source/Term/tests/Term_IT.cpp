@@ -2273,7 +2273,7 @@ TEST_CASE(PREFIX "vttest(3) - Test of character sets")
     const auto result = screen.DumpActiveScreenAsUTF32();
     for( size_t row = 0; row < 24; ++row ) {
         const auto lhs = ToUTF8(result.substr(row * 80, 80));
-        const auto rhs = ToUTF8(std::u32string(expectation + row * 80, 80));
+        const auto rhs = ToUTF8(std::u32string(expectation + (row * 80), 80));
         INFO("row " << row);
         CHECK(lhs == rhs);
     }

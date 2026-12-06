@@ -103,9 +103,6 @@ CGColorRef ColorMap::GetRGBColor(GhosttyColorRgb _rgb, bool _faint) noexcept
     if( const auto it = m_RGBCache.find(key); it != m_RGBCache.end() )
         return it->second.get();
 
-    if( m_RGBCache.size() >= MaxRGBCacheEntries )
-        m_RGBCache.clear();
-
     const CGFloat alpha = _faint ? g_FaintColorAlpha : 1.0;
     auto color = base::CFPtr<CGColorRef>::adopt(CGColorCreateSRGB(static_cast<CGFloat>(_rgb.r) / 255.0,
                                                                   static_cast<CGFloat>(_rgb.g) / 255.0,
@@ -114,6 +111,12 @@ CGColorRef ColorMap::GetRGBColor(GhosttyColorRgb _rgb, bool _faint) noexcept
     CGColorRef raw = color.get();
     m_RGBCache.emplace(key, std::move(color));
     return raw;
+}
+
+void ColorMap::TrimRGBCacheIfNeeded() noexcept
+{
+    if( m_RGBCache.size() >= MaxRGBCacheEntries )
+        m_RGBCache.clear();
 }
 
 void ColorMap::SetANSIColor(uint8_t _color_idx, NSColor *_color)

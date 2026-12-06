@@ -47,8 +47,12 @@ public:
     CGColorRef GetFaintColor(uint8_t _color_idx) noexcept;
 
     // Provides a cached 24-bit TrueColor CGColorRef (normal or faint).
-    // Returns a non-owned reference valid until the next ClearRGBCache/destruction.
+    // Returns a non-owned reference valid until the next TrimRGBCacheIfNeeded()/destruction.
     CGColorRef GetRGBColor(GhosttyColorRgb _rgb, bool _faint = false) noexcept;
+
+    // Clears the TrueColor cache when it exceeds MaxRGBCacheEntries.
+    // Must only be called between frames, when no CGColorRef returned by GetRGBColor() is live.
+    void TrimRGBCacheIfNeeded() noexcept;
 
     // Extracts an sRGB GhosttyColorRgb from an NSColor.
     static GhosttyColorRgb ToGhosttyRgb(NSColor *_color) noexcept;

@@ -314,6 +314,7 @@ TEST_CASE(PREFIX "NCPanelOverlayHost enforces slot protection, tab policy, indep
         CHECK(RightWidth(split) == 280.);
 
         // Transient overlay must NOT clobber a protected persistent overlay.
+        CHECK(!host.allowsTransientOverlay);
         CHECK(![host showOverlay:preview onSide:NCPanelOverlaySideRight owner:nil transient:true]);
         CHECK(host.activeOverlay == tree);
 
@@ -332,11 +333,17 @@ TEST_CASE(PREFIX "NCPanelOverlayHost enforces slot protection, tab policy, indep
         // Dismissing tree restores the exact 40/60 dual-pane ratio.
         [host dismissActiveOverlay];
         CHECK(!host.hasActiveOverlay);
+        CHECK(host.allowsTransientOverlay);
         CHECK(split.splitRatio == Catch::Approx(0.4));
         CHECK(LeftWidth(split) == 400.);
         CHECK(RightWidth(split) == 600.);
 
-        // Re-opening tree restores its remembered 65/35 ratio!
+        // Opening tree on the LEFT side uses its default 28% width on the left (not 65% from the right side!).
+        CHECK([host showOverlay:tree onSide:NCPanelOverlaySideLeft owner:nil transient:false]);
+        CHECK(split.splitRatio == Catch::Approx(0.28));
+        CHECK(LeftWidth(split) == 280.);
+
+        // Re-opening tree on the RIGHT side restores its remembered 65/35 ratio!
         CHECK([host showOverlay:tree onSide:NCPanelOverlaySideRight owner:nil transient:false]);
         CHECK(split.splitRatio == Catch::Approx(0.65));
         CHECK(LeftWidth(split) == 650.);
