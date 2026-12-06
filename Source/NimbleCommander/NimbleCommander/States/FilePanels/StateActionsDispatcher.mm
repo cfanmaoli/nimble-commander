@@ -199,7 +199,27 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
 {
     PERFORM;
 }
+- (IBAction)OnCompareFoldersInDetail:(id)sender
+{
+    PERFORM;
+}
 - (IBAction)OnShowTerminal:(id)sender
+{
+    PERFORM;
+}
+- (IBAction)OnShowTerminalInOppositePanel:(id)sender
+{
+    PERFORM;
+}
+- (IBAction)OnSyncTerminalInOppositePanelWithPanel:(id)sender
+{
+    PERFORM;
+}
+- (IBAction)OnShowCommandLine:(id)sender
+{
+    PERFORM;
+}
+- (IBAction)OnFocusCommandLine:(id)sender
 {
     PERFORM;
 }
@@ -216,10 +236,6 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
     PERFORM;
 }
 - (IBAction)OnFileNewTab:(id)sender
-{
-    PERFORM;
-}
-- (IBAction)onSwitchDualSinglePaneMode:(id)sender
 {
     PERFORM;
 }
@@ -276,6 +292,18 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
     PERFORM;
 }
 - (IBAction)onFocusRightPanel:(id)sender
+{
+    PERFORM;
+}
+- (IBAction)onShowCommandPalette:(id)sender
+{
+    PERFORM;
+}
+- (IBAction)onShowPanelFolderPalette:(id)sender
+{
+    PERFORM;
+}
+- (IBAction)onShowGoToPalette:(id)sender
 {
     PERFORM;
 }

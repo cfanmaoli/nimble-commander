@@ -28,14 +28,18 @@ using StateActionsMap = ankerl::unordered_dense::map<SEL, std::unique_ptr<const 
 
 - (IBAction)OnSwapPanels:(id)sender;
 - (IBAction)OnSyncPanels:(id)sender;
+- (IBAction)OnCompareFoldersInDetail:(id)sender;
 - (IBAction)onFocusLeftPanel:(id)sender;
 - (IBAction)onFocusRightPanel:(id)sender;
 - (IBAction)OnShowTerminal:(id)sender;
+- (IBAction)OnShowTerminalInOppositePanel:(id)sender;
+- (IBAction)OnSyncTerminalInOppositePanelWithPanel:(id)sender;
+- (IBAction)OnShowCommandLine:(id)sender;
+- (IBAction)OnFocusCommandLine:(id)sender;
 - (IBAction)performClose:(id)sender;
 - (IBAction)OnFileCloseWindow:(id)sender;
 - (IBAction)onFileCloseOtherTabs:(id)sender;
 - (IBAction)OnFileNewTab:(id)sender;
-- (IBAction)onSwitchDualSinglePaneMode:(id)sender;
 - (IBAction)onLeftPanelGoToButtonAction:(id)sender;
 - (IBAction)onRightPanelGoToButtonAction:(id)sender;
 - (IBAction)OnWindowShowPreviousTab:(id)sender;
@@ -52,5 +56,8 @@ using StateActionsMap = ankerl::unordered_dense::map<SEL, std::unique_ptr<const 
 - (IBAction)OnViewPanelsPositionMoveDown:(id)sender;
 - (IBAction)OnViewPanelsPositionShowHidePanels:(id)sender;
 - (IBAction)OnViewPanelsPositionFocusOverlappedTerminal:(id)sender;
+- (IBAction)onShowCommandPalette:(id)sender;
+- (IBAction)onShowPanelFolderPalette:(id)sender;
+- (IBAction)onShowGoToPalette:(id)sender;
 
 @end

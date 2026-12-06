@@ -7,7 +7,7 @@ class FTPHost;
 
 namespace ftp {
 struct CURLInstance;
-struct Entry;
+struct Entry; // NOLINT(bugprone-forward-declaration-namespace)
 struct Directory;
 class ReadBuffer;
 class WriteBuffer;

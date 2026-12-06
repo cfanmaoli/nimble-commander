@@ -24,6 +24,7 @@
 #include "PanelView.h"
 #include "DragReceiver.h"
 #include "ContextMenu.h"
+#include "FinderReveal.h"
 #include <Panel/PanelDataExternalEntryKey.h>
 #include "PanelDataPersistency.h"
 #include <NimbleCommander/Core/VFSInstanceManager.h>
@@ -49,6 +50,7 @@
 #include <Base/mach_time.h>
 
 #include <algorithm>
+#include <array>
 #include <span>
 #include <vector>
 
@@ -58,6 +60,7 @@ using namespace nc::panel;
 using namespace std::literals;
 
 static constexpr size_t g_MaxSizeCalculationCommitBatches = 40;
+static constexpr std::chrono::nanoseconds g_PreviewSizeDebounceDelay = std::chrono::milliseconds{150};
 static constexpr std::chrono::nanoseconds g_FilesystemHintTriggerDelay = std::chrono::milliseconds{500}; // 0.5s
 
 static const auto g_ConfigShowDotDotEntry = "filePanel.general.showDotDotEntry";
@@ -475,6 +478,12 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
     nc::base::SerialQueue m_DirectoryLoadingQ;
     nc::base::SerialQueue m_DirectoryReLoadingQ;
 
+    // per-request cancellable folder size calculation for QuickLook/Brief Info preview browsing
+    uint64_t m_PreviewSizeTicket;
+    std::shared_ptr<std::atomic_bool> m_PreviewSizeCancel;
+    std::string m_PreviewSizePath;
+    VFSHostWeakPtr m_PreviewSizeHost;
+
     // Navigation or a listing-restore task requested while another one is still streaming. The
     // current load is stopped and only the newest pending operation is started once the loading
     // queue becomes dry.
@@ -564,6 +573,7 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
         m_StreamingLoadId = 0;
         m_PendingStreamingInstalls = 0;
         m_NavigationEpoch = 0;
+        m_PreviewSizeTicket = 0;
         m_IsAnythingWorksInBackground = false;
         m_PendingRefreshScheduled = false;
         m_FlatTruncationReported = false;
@@ -578,7 +588,14 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
                 [panel updateSpinningIndicator];
             });
         };
-        m_DirectorySizeCountingQ.SetOnChange(on_change);
+        m_DirectorySizeCountingQ.SetOnChange([=] {
+            dispatch_to_main_queue([=] {
+                PanelController *const panel = static_cast<PanelController *>(weakself);
+                [panel startPendingDirectoryLoadIfPossible];
+                [panel updateSpinningIndicator];
+                [panel updateAttachedQuickLook];
+            });
+        });
         m_DirectoryReLoadingQ.SetOnChange(on_change);
         m_DirectoryLoadingQ.SetOnChange(on_change);
 
@@ -617,6 +634,10 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
 
 - (void)dealloc
 {
+    if( m_PreviewSizeCancel ) {
+        m_PreviewSizeCancel->store(true, std::memory_order_relaxed);
+        m_PreviewSizeCancel.reset();
+    }
     // we need to manually set data to nullptr, since PanelView can be destroyed a bit later due
     // to other strong pointers. in that case view will contain a dangling pointer, which can lead
     // to a crash.
@@ -721,6 +742,7 @@ namespace {
 
         m_View.curpos = pers.RestoredCursorPosition();
         [m_View dataUpdated];
+        [self updateAttachedQuickLook];
         [self markRestorableStateAsInvalid];
     }
 }
@@ -1290,6 +1312,7 @@ namespace {
                 [m_View dataUpdated];
                 [m_View volatileDataChanged];
                 m_View.curpos = pers.RestoredCursorPosition();
+                [self updateAttachedQuickLook];
             }
         };
         dispatch_to_main_queue(std::move(commit_batch));
@@ -1310,6 +1333,123 @@ namespace {
     m_DirectorySizeCountingQ.Stop();
     m_DirectoryLoadingQ.Stop();
     m_DirectoryReLoadingQ.Stop();
+    [self cancelPreviewSizeCalculation];
+    [self updateAttachedQuickLook];
+}
+
+- (bool)isCalculatingDirectorySizes
+{
+    return !m_DirectorySizeCountingQ.Empty();
+}
+
+- (bool)isCalculatingSizeForItem:(const VFSListingItem &)_item
+{
+    dispatch_assert_main_queue();
+    if( !_item )
+        return false;
+    if( m_PreviewSizeCancel && !m_PreviewSizeCancel->load(std::memory_order_relaxed) &&
+        _item.Path() == m_PreviewSizePath && _item.Host() == m_PreviewSizeHost.lock() )
+        return true;
+    return !m_DirectorySizeCountingQ.Empty();
+}
+
+- (void)cancelPreviewSizeCalculation
+{
+    dispatch_assert_main_queue();
+    ++m_PreviewSizeTicket;
+    if( m_PreviewSizeCancel ) {
+        m_PreviewSizeCancel->store(true, std::memory_order_relaxed);
+        m_PreviewSizeCancel.reset();
+    }
+    m_PreviewSizePath.clear();
+    m_PreviewSizeHost.reset();
+}
+
+- (void)applyCalculatedSize:(uint64_t)_size forItem:(const VFSListingItem &)_item
+{
+    dispatch_assert_main_queue();
+
+    const auto pers = CursorBackup{m_View.curpos, m_Data};
+
+    size_t num_set = 0;
+    const std::array<uint64_t, 1> sizes = {_size};
+    if( &m_Data.Listing() == _item.Listing().get() ) {
+        const std::array<unsigned, 1> raw_indices = {_item.Index()};
+        num_set = m_Data.SetCalculatedSizesForDirectories(raw_indices, sizes);
+    }
+    else {
+        const std::array<std::string_view, 1> filenames = {std::string_view{_item.Filename()}};
+        const std::array<std::string_view, 1> directories = {std::string_view{_item.Directory()}};
+        num_set = m_Data.SetCalculatedSizesForDirectories(filenames, directories, sizes);
+    }
+    if( num_set != 0 ) {
+        [m_View dataUpdated];
+        [m_View volatileDataChanged];
+        m_View.curpos = pers.RestoredCursorPosition();
+    }
+    [self updateAttachedQuickLook];
+}
+
+- (void)calculateSizeForPreviewedItem:(const VFSListingItem &)_item debounce:(bool)_debounce force:(bool)_force
+{
+    dispatch_assert_main_queue();
+
+    if( !_item || !_item.IsDir() || _item.IsDotDot() ) {
+        [self cancelPreviewSizeCalculation];
+        return;
+    }
+
+    const std::string path = _item.Path();
+    const VFSHostPtr &host = _item.Host();
+    if( !_force && m_PreviewSizeCancel && !m_PreviewSizeCancel->load(std::memory_order_relaxed) &&
+        path == m_PreviewSizePath && host == m_PreviewSizeHost.lock() ) {
+        return;
+    }
+
+    if( !_force && &m_Data.Listing() == _item.Listing().get() &&
+        m_Data.VolatileDataAtRawPosition(_item.Index()).is_size_calculated() ) {
+        [self cancelPreviewSizeCalculation];
+        return;
+    }
+
+    [self cancelPreviewSizeCalculation];
+
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    m_PreviewSizeCancel = cancel;
+    m_PreviewSizePath = path;
+    m_PreviewSizeHost = host;
+    const uint64_t ticket = ++m_PreviewSizeTicket;
+
+    __weak PanelController *weakself = self;
+    auto work = [weakself, item = _item, path, host, ticket, cancel] {
+        if( cancel->load(std::memory_order_relaxed) )
+            return;
+
+        const std::expected<uint64_t, Error> result =
+            host->CalculateDirectorySize(path, [cancel] { return cancel->load(std::memory_order_relaxed); });
+
+        if( cancel->load(std::memory_order_relaxed) )
+            return;
+
+        dispatch_to_main_queue([weakself, item, ticket, cancel, result] {
+            PanelController *const pc = weakself;
+            if( pc == nil || ticket != pc->m_PreviewSizeTicket || cancel->load(std::memory_order_relaxed) )
+                return;
+            pc->m_PreviewSizeCancel.reset();
+            pc->m_PreviewSizePath.clear();
+            pc->m_PreviewSizeHost.reset();
+            if( result )
+                [pc applyCalculatedSize:*result forItem:item];
+            else
+                [pc updateAttachedQuickLook];
+        });
+    };
+
+    const dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+    if( _debounce )
+        dispatch_after(g_PreviewSizeDebounceDelay, q, std::move(work));
+    else
+        dispatch_async(q, std::move(work));
 }
 
 - (void)startPendingDirectoryLoadIfPossible
@@ -1467,13 +1607,13 @@ namespace {
     dispatch_assert_main_queue();
 
     const auto clicked_item = m_Data.EntryAtSortPosition(_sort_pos);
-    if( !clicked_item || clicked_item.IsDotDot() )
+    if( !clicked_item || (clicked_item.IsDotDot() && nc::panel::LocalParentForDotDot(clicked_item).empty()) )
         return nil;
 
     const auto clicked_item_vd = m_Data.VolatileDataAtSortPosition(_sort_pos);
 
     std::vector<VFSListingItem> vfs_items;
-    if( !clicked_item_vd.is_selected() )
+    if( clicked_item.IsDotDot() || !clicked_item_vd.is_selected() )
         vfs_items.emplace_back(clicked_item); // only clicked item
     else
         vfs_items = m_Data.SelectedEntriesSorted(); // all selected items
@@ -1943,6 +2083,7 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                     if( m_StreamingLoadId.load() != stream_id )
                         return;
                     const auto perf_begin = std::chrono::steady_clock::now();
+                    [self cancelPreviewSizeCalculation];
                     [self setListingIncomplete:false];
                     [m_View savePathState];
                     m_FlatView = false;
@@ -2086,7 +2227,9 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         return {};
     }
 
-    m_NavigationEpoch.fetch_add(1);
+    const uint64_t epoch = m_NavigationEpoch.fetch_add(1) + 1;
+    if( _request->LoadingResultEpoch )
+        *_request->LoadingResultEpoch = epoch;
     if( _request->RequestedDirectory.empty() || _request->RequestedDirectory.front() != '/' ||
         _request->VFS == nullptr )
         return std::unexpected(Error{Error::POSIX, EINVAL});
@@ -2094,6 +2237,9 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
     assert(_request != nullptr);
     assert(_request->VFS != nullptr);
     Log::Debug("[PanelController GoToDirWithContext] was called with {}", *_request);
+
+    if( nc::dispatch_is_main_queue() )
+        [self cancelPreviewSizeCalculation];
 
     // The sort order and the filters are owned by the model, which is main-thread-only - take a
     // snapshot of them here so that the heavy part of the load can run on a background queue.

@@ -107,6 +107,11 @@ struct DirectoryChangeRequest {
      * dispatch this callback to the main queue; callers may touch main-thread-only model state.
      */
     std::function<void(const std::expected<void, Error> &)> LoadingResultCallback = nullptr;
+
+    // Optional output for callbacks that must ignore superseded requests. GoToDirWithContext writes the actual
+    // navigation epoch on the main queue, including when a pending request is resubmitted. A callback can retain
+    // this token without retaining the request (which would form a cycle). Read it only on the main queue.
+    std::shared_ptr<uint64_t> LoadingResultEpoch;
 };
 
 using ContextMenuProvider =
@@ -144,6 +149,7 @@ using ContextMenuProvider =
 @property(nonatomic, readonly) nc::panel::PanelViewLayoutsStorage &layoutStorage;
 @property(nonatomic, readonly) nc::core::VFSInstanceManager &vfsInstanceManager;
 @property(nonatomic, readonly) bool isDoingBackgroundLoading;
+@property(nonatomic, readonly) bool isCalculatingDirectorySizes;
 
 - (instancetype)initWithView:(PanelView *)_panel_view
                      layouts:(std::shared_ptr<nc::panel::PanelViewLayoutsStorage>)_layouts
@@ -184,6 +190,9 @@ using ContextMenuProvider =
 - (void)setSelectionForItemAtIndex:(int)_index selected:(bool)_selected;
 
 - (void)calculateSizesOfItems:(const std::vector<VFSListingItem> &)_items;
+- (void)calculateSizeForPreviewedItem:(const VFSListingItem &)_item debounce:(bool)_debounce force:(bool)_force;
+- (void)cancelPreviewSizeCalculation;
+- (bool)isCalculatingSizeForItem:(const VFSListingItem &)_item;
 
 /**
  * This is the main directory loading facility for an external code,

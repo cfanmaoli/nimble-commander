@@ -307,24 +307,6 @@
         }
       }
     },
-    "8SF-LE-kDv.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Switch Dual/Single Pane\"; ObjectID = \"8SF-LE-kDv\";",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Switch Dual/Single Pane"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切换双窗格/单窗格"
-          }
-        }
-      }
-    },
     "9db-hP-IrI.title" : {
       "comment" : "Class = \"NSMenuItem\"; title = \"Applications\"; ObjectID = \"9db-hP-IrI\";",
       "extractionState" : "extracted_with_value",
@@ -3055,6 +3037,54 @@
         }
       }
     },
+    "TOp-pn-Trm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Show Terminal in Opposite Panel\"; ObjectID = \"TOp-pn-Trm\";",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show Terminal in Opposite Panel"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать терминал в соседней панели"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在另一面板中显示终端"
+          }
+        }
+      }
+    },
+    "TSy-nc-Trm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Sync Terminal Folder with Panel\"; ObjectID = \"TSy-nc-Trm\";",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync Terminal Folder with Panel"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Синхронизировать папку терминала с панелью"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将终端文件夹与面板同步"
+          }
+        }
+      }
+    },
     "Uht-NR-INk.title" : {
       "comment" : "Class = \"NSMenuItem\"; title = \"History\"; ObjectID = \"Uht-NR-INk\";",
       "extractionState" : "extracted_with_value",
@@ -3483,6 +3513,128 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "查找下一个"
+          }
+        }
+      }
+    },
+    "CmD-mn-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Compare Folders in Detail…\"; ObjectID = \"CmD-mn-Itm\";",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Compare Folders in Detail…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "详细比较文件夹…"
+          }
+        }
+      }
+    },
+    "CLn-sh-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Show/Hide Command Line\"; ObjectID = \"CLn-sh-Itm\";",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show/Hide Command Line"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示/隐藏命令行"
+          }
+        }
+      }
+    },
+    "CLn-fc-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Focus Command Line\"; ObjectID = \"CLn-fc-Itm\";",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Focus Command Line"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦命令行"
+          }
+        }
+      }
+    },
+    "CmP-pl-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Command Palette...\"; ObjectID = \"CmP-pl-Itm\";",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Command Palette..."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板…"
+          }
+        }
+      }
+    },
+    "GtP-pl-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Command Palette...\"; ObjectID = \"GtP-pl-Itm\";",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Command Palette..."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板…"
+          }
+        }
+      }
+    },
+    "CmP-pf-Itm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Command Palette for Panel Folder...\"; ObjectID = \"CmP-pf-Itm\";",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Command Palette for Panel Folder..."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前面板文件夹命令面板…"
+          }
+        }
+      }
+    },
+    "eXt-Tr-m01.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Execute in Terminal\"; ObjectID = \"eXt-Tr-m01\";",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Execute in Terminal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在终端中运行"
           }
         }
       }

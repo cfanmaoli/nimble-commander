@@ -2,10 +2,7 @@
 #include "ExternalEditorState.h"
 #include "../../../NimbleCommander/States/MainWindowController.h"
 #include <Term/SingleTask.h>
-#include <Term/Screen.h>
-#include <Term/InterpreterImpl.h>
-#include <Term/Parser.h>
-#include <Term/ParserImpl.h>
+#include <Term/Terminal.h>
 #include <Term/View.h>
 #include <Term/ScrollView.h>
 #include <Term/InputTranslatorImpl.h>
@@ -18,9 +15,7 @@ using namespace nc::term;
 
 @implementation NCTermExternalEditorState {
     std::unique_ptr<SingleTask> m_Task;
-    std::unique_ptr<Parser> m_Parser;
     std::unique_ptr<InputTranslator> m_InputTranslator;
-    std::unique_ptr<Interpreter> m_Interpreter;
     NCTermScrollView *m_TermScrollView;
     std::filesystem::path m_BinaryPath;
     std::string m_Params;
@@ -58,59 +53,56 @@ using namespace nc::term;
         __weak NCTermExternalEditorState *weak_self = self;
 
         m_Task = std::make_unique<SingleTask>();
-        auto task_raw_ptr = m_Task.get();
 
         m_InputTranslator = std::make_unique<InputTranslatorImpl>();
-        m_InputTranslator->SetOuput([=](std::span<const std::byte> _bytes) {
-            task_raw_ptr->WriteChildInput(static_cast<const void *>(_bytes.data()), _bytes.size());
+        m_InputTranslator->SetOuput([weak_self](std::span<const std::byte> _bytes) {
+            if( NCTermExternalEditorState *const me = weak_self; me != nil && me->m_Task )
+                me->m_Task->WriteChildInput(static_cast<const void *>(_bytes.data()), _bytes.size());
         });
 
-        ParserImpl::Params parser_params;
-        parser_params.error_log = [](std::string_view _error) { std::cerr << _error << '\n'; };
-        m_Parser = std::make_unique<ParserImpl>(parser_params);
-
-        m_Interpreter = std::make_unique<InterpreterImpl>(m_TermScrollView.screen);
-        m_Interpreter->SetOuput([=](std::span<const std::byte> _bytes) {
-            task_raw_ptr->WriteChildInput(static_cast<const void *>(_bytes.data()), _bytes.size());
+        auto &terminal = m_TermScrollView.terminal;
+        terminal.SetOnOutput([weak_self](std::span<const std::byte> _bytes) {
+            if( NCTermExternalEditorState *const me = weak_self; me != nil && me->m_Task )
+                me->m_Task->WriteChildInput(static_cast<const void *>(_bytes.data()), _bytes.size());
         });
-        m_Interpreter->SetBell([] { NSBeep(); });
-        m_Interpreter->SetTitle([weak_self](const std::string &_title, Interpreter::TitleKind) {
+        terminal.SetOnBell([] { dispatch_to_main_queue([] { NSBeep(); }); });
+        terminal.SetOnTitleChanged([weak_self](const std::string &_title) {
             dispatch_to_main_queue([weak_self, _title] {
-                NCTermExternalEditorState *const me = weak_self;
-                me->m_Title = _title;
-                [me updateTitle];
+                if( NCTermExternalEditorState *const me = weak_self ) {
+                    me->m_Title = _title;
+                    [me updateTitle];
+                }
             });
         });
-        m_Interpreter->SetInputTranslator(m_InputTranslator.get());
-        m_Interpreter->SetShowCursorChanged([weak_self](bool _show) {
-            NCTermExternalEditorState *const me = weak_self;
-            me->m_TermScrollView.view.showCursor = _show;
+        terminal.SetOnRenderHoldChanged([weak_self](bool _held) {
+            if( !_held ) {
+                dispatch_to_main_queue([weak_self] {
+                    if( NCTermExternalEditorState *const me = weak_self ) {
+                        [me->m_TermScrollView.view.fpsDrawer invalidate];
+                        [me->m_TermScrollView.view adjustSizes:false];
+                    }
+                });
+            }
         });
-        m_Interpreter->SetRequstedMouseEventsChanged([weak_self](Interpreter::RequestedMouseEvents _events) {
-            NCTermExternalEditorState *const me = weak_self;
-            me->m_TermScrollView.view.mouseEvents = _events;
-        });
-        m_Interpreter->SetScreenResizeAllowed(false);
 
         [m_TermScrollView.view AttachToInputTranslator:m_InputTranslator.get()];
         m_TermScrollView.onScreenResized = [weak_self](int _sx, int _sy) {
-            NCTermExternalEditorState *const me = weak_self;
-            me->m_Interpreter->NotifyScreenResized();
-            me->m_Task->ResizeWindow(_sx, _sy);
+            if( NCTermExternalEditorState *const me = weak_self )
+                me->m_Task->ResizeWindow(_sx, _sy);
         };
 
-        m_Task->SetOnChildOutput([=](const void *_d, int _sz) {
-            if( const auto strongself = weak_self ) {
-                const auto cmds =
-                    strongself->m_Parser->Parse({static_cast<const std::byte *>(_d), static_cast<size_t>(_sz)});
-                if( cmds.empty() )
-                    return;
-                dispatch_to_main_queue([=] {
-                    if( const auto lock = strongself->m_TermScrollView.screen.AcquireLock() )
-                        strongself->m_Interpreter->Interpret(cmds);
-                    [strongself->m_TermScrollView.view.fpsDrawer invalidate];
-                    [strongself->m_TermScrollView.view adjustSizes:false];
-                });
+        m_Task->SetOnChildOutput([weak_self](const void *_d, size_t _sz) {
+            if( NCTermExternalEditorState *const strongself = weak_self ) {
+                auto &term = strongself->m_TermScrollView.terminal;
+                term.Feed({static_cast<const std::byte *>(_d), _sz});
+                if( !term.IsRenderHeld() ) {
+                    dispatch_to_main_queue([weak_self] {
+                        if( NCTermExternalEditorState *const me = weak_self ) {
+                            [me->m_TermScrollView.view.fpsDrawer invalidate];
+                            [me->m_TermScrollView.view adjustSizes:false];
+                        }
+                    });
+                }
             }
         });
         m_Task->SetOnChildDied([weak_self] {
@@ -146,15 +138,43 @@ using namespace nc::term;
     [self layoutSubtreeIfNeeded];
 
     m_Task->Launch(
-        m_BinaryPath.c_str(), m_Params.c_str(), m_TermScrollView.screen.Width(), m_TermScrollView.screen.Height());
+        m_BinaryPath.c_str(), m_Params.c_str(), m_TermScrollView.terminal.Width(), m_TermScrollView.terminal.Height());
 
     [self.window makeFirstResponder:m_TermScrollView.view];
     [self updateTitle];
 }
 
+- (void)dealloc
+{
+    [self teardownTerminal];
+}
+
+- (void)teardownTerminal
+{
+    if( m_Task )
+        m_Task->Terminate();
+    if( m_InputTranslator )
+        m_InputTranslator->SetOuput({});
+    if( m_TermScrollView ) {
+        [m_TermScrollView.view AttachToInputTranslator:nullptr];
+        m_TermScrollView.onScreenResized = nil;
+        auto &terminal = m_TermScrollView.terminal;
+        terminal.SetOnOutput({});
+        terminal.SetOnBell({});
+        terminal.SetOnTitleChanged({});
+        terminal.SetOnRenderHoldChanged({});
+    }
+}
+
 - (void)windowStateDidResign
 {
     m_TopLayoutConstraint.active = false;
+    [self teardownTerminal];
+}
+
+- (void)windowStateWillClose
+{
+    [self teardownTerminal];
 }
 
 - (void)updateTitle

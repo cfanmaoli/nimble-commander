@@ -19,6 +19,10 @@ public:
 
     void SetOnChildOutput(std::function<void(const void *_d, size_t _sz)> _callback);
 
+    // Returns false if _feed contains ASCII/C1 control characters (including CR, LF, TAB, NUL, ESC)
+    // or Unicode line/paragraph separators that cannot be transported safely through interactive PTY input.
+    static bool IsSafeForShellFeed(std::string_view _feed) noexcept;
+
     static std::string EscapeShellFeed(std::string_view _feed);
 
     // TODO: pwd

@@ -9,18 +9,18 @@
 #include <Utility/ActionsShortcutsManager.h>
 #include <NimbleCommander/States/MainWindowController.h>
 #include <Term/ShellTask.h>
-#include <Term/Screen.h>
+#include <Term/Terminal.h>
 #include <Term/Log.h>
 #include <Term/View.h>
 #include <Term/ScrollView.h>
 #include <Term/InputTranslatorImpl.h>
-#include <Term/ParserImpl.h>
 #include <Term/Settings.h>
-#include <Term/InterpreterImpl.h>
 #include <Term/ChildrenTracker.h>
 #include "SettingsAdaptor.h"
+#include <NimbleCommander/States/FilePanels/Helpers/PanelCommandLine.h>
 #include <Base/dispatch_cpp.h>
 #include <Utility/StringExtras.h>
+#include <chrono>
 #include <fmt/core.h>
 
 using namespace nc;
@@ -58,19 +58,64 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
         [alert runModal];
 }
 
+// How long a command line from the panels waits for a shell that has just been started to show its first prompt.
+static constexpr auto g_CommandLineStartTimeout = std::chrono::seconds(10);
+static constexpr auto g_CommandLinePollPeriod = std::chrono::milliseconds(50);
+
+using nc::panel::cmdline::RunResult;
+
+namespace {
+
+// A command line from the panels that waits for the shell's first prompt.
+struct PendingCommandLine {
+    std::string command;
+    std::string cwd;
+    std::function<void(RunResult)> completion;
+    std::chrono::steady_clock::time_point deadline;
+};
+
+nc::panel::cmdline::ShellKind ShellKindOf(ShellTask::ShellType _type) noexcept
+{
+    switch( _type ) {
+        case ShellTask::ShellType::Bash:
+            return nc::panel::cmdline::ShellKind::Bash;
+        case ShellTask::ShellType::ZSH:
+            return nc::panel::cmdline::ShellKind::ZSH;
+        case ShellTask::ShellType::TCSH:
+            return nc::panel::cmdline::ShellKind::TCSH;
+        case ShellTask::ShellType::Unknown:
+            return nc::panel::cmdline::ShellKind::Unknown;
+    }
+    return nc::panel::cmdline::ShellKind::Unknown;
+}
+
+RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
+{
+    switch( _result ) {
+        case ShellTask::CommandResult::Sent:
+            return RunResult::Sent;
+        case ShellTask::CommandResult::Busy:
+            return RunResult::Busy;
+        case ShellTask::CommandResult::Failed:
+            return RunResult::NotReady;
+    }
+    return RunResult::NotReady;
+}
+
+} // namespace
+
 @implementation NCTermShellState {
     NCTermScrollView *m_TermScrollView;
     std::unique_ptr<ShellTask> m_Task;
     std::unique_ptr<InputTranslator> m_InputTranslator;
-    std::unique_ptr<Parser> m_Parser;
-    std::unique_ptr<Interpreter> m_Interpreter;
     NSLayoutConstraint *m_TopLayoutConstraint;
     nc::utility::NativeFSManager *m_NativeFSManager;
     const nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
     std::string m_InitalWD;
     std::string m_WindowTitle;
-    std::string m_IconTitle;
     std::unique_ptr<ChildrenTracker> m_ChildrenTracker;
+    nc::panel::cmdline::TypedAtPrompt m_TypedAtPrompt;
+    std::optional<PendingCommandLine> m_PendingCommandLine; // main queue only
 }
 
 - (id)initWithFrame:(NSRect)frameRect
@@ -100,57 +145,72 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
                                                                        views:views]];
 
         m_Task = std::make_unique<ShellTask>();
-        auto task_ptr = m_Task.get();
 
         m_InputTranslator = std::make_unique<InputTranslatorImpl>();
-        m_InputTranslator->SetOuput([task_ptr](std::span<const std::byte> _bytes) {
-            task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+        m_InputTranslator->SetOuput([weak_self](std::span<const std::byte> _bytes) {
+            NCTermShellState *const me = weak_self;
+            if( me == nil || !me->m_Task )
+                return;
+            if( !_bytes.empty() ) {
+                // Text typed at the prompt would become a part of a command line typed from the panels.
+                me->m_TypedAtPrompt.Typed(
+                    std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()),
+                    me->m_Task->State() == ShellTask::TaskState::Shell,
+                    _bytes.size() != 1 || _bytes[0] != std::byte{0x03} || me->m_Task->IsAtIdlePrompt());
+                // The user takes over: a command line from the panels waiting for the first prompt is given up.
+                dispatch_or_run_in_main_queue([weak_self] {
+                    if( NCTermShellState *const strong = weak_self )
+                        [strong finishPendingCommandLine:RunResult::TextAtPrompt];
+                });
+            }
+            me->m_Task->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
         });
 
-        ParserImpl::Params parser_params;
-        parser_params.error_log = [](std::string_view _error) { Log::Error("parsing error: {}", _error); };
-        m_Parser = std::make_unique<ParserImpl>(parser_params);
-
-        m_Interpreter = std::make_unique<InterpreterImpl>(m_TermScrollView.screen);
-        m_Interpreter->SetOuput([=](std::span<const std::byte> _bytes) {
-            task_ptr->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+        auto &terminal = m_TermScrollView.terminal;
+        terminal.SetOnOutput([weak_self](std::span<const std::byte> _bytes) {
+            if( NCTermShellState *const me = weak_self; me != nil && me->m_Task )
+                me->m_Task->WriteChildInput(
+                    std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
         });
-        m_Interpreter->SetBell([] { NSBeep(); });
-        m_Interpreter->SetTitle([weak_self](const std::string &_title, Interpreter::TitleKind _kind) {
-            dispatch_to_main_queue([weak_self, _title, _kind] {
+        terminal.SetOnBell([] { dispatch_to_main_queue([] { NSBeep(); }); });
+        terminal.SetOnTitleChanged([weak_self](const std::string &_title) {
+            dispatch_to_main_queue([weak_self, _title] {
                 if( NCTermShellState *const me = weak_self ) {
-                    if( _kind == Interpreter::TitleKind::Icon )
-                        me->m_IconTitle = _title;
-                    if( _kind == Interpreter::TitleKind::Window )
-                        me->m_WindowTitle = _title;
+                    me->m_WindowTitle = _title;
                     [me updateTitle];
                 }
             });
         });
-        m_Interpreter->SetInputTranslator(m_InputTranslator.get());
-        m_Interpreter->SetShowCursorChanged([weak_self](bool _show) {
-            NCTermShellState *const me = weak_self;
-            me->m_TermScrollView.view.showCursor = _show;
+        terminal.SetOnRenderHoldChanged([weak_self](bool _held) {
+            if( !_held ) {
+                dispatch_to_main_queue([weak_self] {
+                    if( NCTermShellState *const me = weak_self ) {
+                        [me->m_TermScrollView.view.fpsDrawer invalidate];
+                        [me->m_TermScrollView.view adjustSizes:false];
+                    }
+                });
+            }
         });
-        m_Interpreter->SetCursorStyleChanged([weak_self](std::optional<CursorMode> _mode) {
-            NCTermShellState *const me = weak_self;
-            if( _mode )
-                me->m_TermScrollView.view.cursorMode = *_mode;
-            else
-                me->m_TermScrollView.view.cursorMode = me->m_TermScrollView.view.settings->CursorMode();
+        terminal.SetOnClipboardWrite([](std::string_view _text) {
+            std::string copy(_text);
+            dispatch_to_main_queue([copy = std::move(copy)] {
+                NSString *const str = [[NSString alloc] initWithBytes:copy.data()
+                                                               length:copy.size()
+                                                             encoding:NSUTF8StringEncoding];
+                if( str ) {
+                    NSPasteboard *const pb = NSPasteboard.generalPasteboard;
+                    [pb clearContents];
+                    [pb setString:str forType:NSPasteboardTypeString];
+                }
+            });
         });
-        m_Interpreter->SetRequstedMouseEventsChanged([weak_self](Interpreter::RequestedMouseEvents _events) {
-            NCTermShellState *const me = weak_self;
-            me->m_TermScrollView.view.mouseEvents = _events;
-        });
-        m_Interpreter->SetScreenResizeAllowed(false);
 
         [m_TermScrollView.view AttachToInputTranslator:m_InputTranslator.get()];
         m_TermScrollView.onScreenResized = [weak_self](int _sx, int _sy) {
-            NCTermShellState *const me = weak_self;
-            me->m_Interpreter->NotifyScreenResized();
-            me->m_Task->ResizeWindow(_sx, _sy);
-            [me updateTitle];
+            if( NCTermShellState *const me = weak_self ) {
+                me->m_Task->ResizeWindow(_sx, _sy);
+                [me updateTitle];
+            }
         };
 
         self.wantsLayer = true;
@@ -166,6 +226,7 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
 - (void)dealloc
 {
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+    [self teardownTerminal];
 }
 
 - (BOOL)canDrawSubviewsIntoLayer
@@ -232,38 +293,43 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
 
         [strongself dumpRawInputIfRequired:_data];
 
-        auto cmds = strongself->m_Parser->Parse(_data);
-        if( cmds.empty() )
-            return;
-
-        dispatch_to_main_queue([=, cmds = std::move(cmds)] {
-            if( Log::Level() <= spdlog::level::debug )
-                nc::term::input::LogCommands(cmds);
-
-            if( const auto lock = strongself->m_TermScrollView.screen.AcquireLock() )
-                strongself->m_Interpreter->Interpret(cmds);
-            [strongself->m_TermScrollView.view.fpsDrawer invalidate];
-            [strongself->m_TermScrollView.view adjustSizes:false];
-        });
+        auto &term = strongself->m_TermScrollView.terminal;
+        term.Feed(_data);
+        if( !term.IsRenderHeld() ) {
+            dispatch_to_main_queue([weakself] {
+                if( NCTermShellState *const me = weakself ) {
+                    [me->m_TermScrollView.view.fpsDrawer invalidate];
+                    [me->m_TermScrollView.view adjustSizes:false];
+                }
+            });
+        }
     });
 
     m_Task->SetOnPwdPrompt([=]([[maybe_unused]] const std::string_view _cwd, [[maybe_unused]] bool _changed) {
         if( const auto strongself = weakself ) {
-            strongself->m_IconTitle = "";
-            strongself->m_WindowTitle = "";
-            [strongself updateTitle];
+            strongself->m_TypedAtPrompt.Prompt();
+            dispatch_to_main_queue([weakself] {
+                if( NCTermShellState *const me = weakself ) {
+                    me->m_WindowTitle.clear();
+                    [me updateTitle];
+                }
+            });
         }
     });
 
-    m_Task->SetOnStateChange([=](ShellTask::TaskState _new_state) {
+    __weak NCMainWindowController *weak_controller = static_cast<NCMainWindowController *>(self.window.delegate);
+    m_Task->SetOnStateChange([weakself, weak_controller](ShellTask::TaskState _new_state) {
         if( const auto strongself = weakself )
             [strongself taskStateChanged:_new_state];
+        if( _new_state == ShellTask::TaskState::Dead )
+            dispatch_to_main_queue([weakself, weak_controller] { [weak_controller terminalShellDidExit:weakself]; });
     });
 
     // need right CWD here
     if( m_Task->State() == ShellTask::TaskState::Inactive || m_Task->State() == ShellTask::TaskState::Dead ) {
         ConfigureTerminalShell(*m_Task);
-        m_Task->ResizeWindow(m_TermScrollView.screen.Width(), m_TermScrollView.screen.Height());
+        m_Task->ResizeWindow(m_TermScrollView.terminal.Width(), m_TermScrollView.terminal.Height());
+        m_TypedAtPrompt.Launched();
         m_Task->Launch(m_InitalWD.c_str());
     }
 
@@ -273,29 +339,29 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
     [m_TermScrollView.view scrollToBottom];
 }
 
+- (void)windowStateWillClose
+{
+    // Closing the window is no failure to report.
+    [self finishPendingCommandLine:RunResult::WindowClosed];
+}
+
 - (void)windowStateDidResign
 {
     m_TopLayoutConstraint.active = false;
+    // A hidden terminal never gets a command line typed into it.
+    [self finishPendingCommandLine:RunResult::NotReady];
 }
 
 - (NSString *)buildTitle
 {
     // NB! may be called from a background thread
-    const auto sx = m_TermScrollView.screen.Width();
-    const auto sy = m_TermScrollView.screen.Height();
+    const auto sx = m_TermScrollView.terminal.Width();
+    const auto sy = m_TermScrollView.terminal.Height();
 
     std::string title;
 
-    if( !m_IconTitle.empty() || !m_WindowTitle.empty() ) {
-        if( !m_IconTitle.empty() && !m_WindowTitle.empty() && m_IconTitle != m_WindowTitle ) {
-            title = fmt::format("{} \u2015 {} \u2015 {}x{}", m_WindowTitle, m_IconTitle, sx, sy);
-        }
-        else if( !m_IconTitle.empty() ) {
-            title = fmt::format("{} \u2015 {}x{}", m_IconTitle, sx, sy);
-        }
-        else if( !m_WindowTitle.empty() ) {
-            title = fmt::format("{} \u2015 {}x{}", m_WindowTitle, sx, sy);
-        }
+    if( !m_WindowTitle.empty() ) {
+        title = fmt::format("{} \u2015 {}x{}", m_WindowTitle, sx, sy);
     }
     else {
         auto children = m_Task->ChildrenList();
@@ -344,6 +410,96 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
     m_Task->ExecuteWithFullPath(_binary_path, _params, _cwd);
 }
 
+- (bool)isShellAlive
+{
+    const auto state = m_Task->State();
+    return state != ShellTask::TaskState::Inactive && state != ShellTask::TaskState::Dead;
+}
+
+- (bool)canLaunchShell
+{
+    if( !self.isShellAlive )
+        ConfigureTerminalShell(*m_Task);
+    return m_Task->GetShellType() != ShellTask::ShellType::Unknown;
+}
+
+- (std::optional<RunResult>)commandLineRefusal
+{
+    if( !m_Task->IsAtIdlePrompt() )
+        return RunResult::Busy;
+    // Any key since the prompt counts, also one that leaves the screen as it was, e.g. Escape in a vi-mode editor.
+    if( m_TypedAtPrompt.Any() )
+        return RunResult::TextAtPrompt;
+    return std::nullopt;
+}
+
+- (RunResult)runCommandLine:(const std::string &)_command at:(const std::string &)_cwd
+{
+    dispatch_assert_main_queue();
+    // The cheap checks first: this runs every few milliseconds while a new shell starts.
+    if( const std::optional<RunResult> refusal = self.commandLineRefusal )
+        return *refusal;
+    const auto input = nc::panel::cmdline::ComposeShellInput(
+        _command, _cwd, m_Task->IsCurrentWD(_cwd), ShellKindOf(m_Task->GetShellType()));
+    if( !input )
+        return input.error();
+    // Checked once more together with writing, so that nothing can change in between.
+    const ShellTask::CommandResult result = m_Task->WriteCommandAtIdlePrompt(*input);
+    if( result == ShellTask::CommandResult::Failed )
+        m_TypedAtPrompt.WriteFailed();
+    return RunResultOf(result);
+}
+
+- (void)runCommandLineWhenReady:(const std::string &)_command
+                             at:(const std::string &)_cwd
+                     completion:(std::function<void(RunResult)>)_completion
+{
+    dispatch_assert_main_queue();
+    if( m_PendingCommandLine ) {
+        if( _completion )
+            _completion(RunResult::Busy);
+        return;
+    }
+    m_PendingCommandLine = PendingCommandLine{.command = _command,
+                                              .cwd = _cwd,
+                                              .completion = std::move(_completion),
+                                              .deadline = std::chrono::steady_clock::now() + g_CommandLineStartTimeout};
+    [self checkPendingCommandLine];
+}
+
+// Runs the pending command line once the shell waits at its prompt, polling until then.
+- (void)checkPendingCommandLine
+{
+    if( !m_PendingCommandLine )
+        return;
+    if( !self.isShellAlive || std::chrono::steady_clock::now() >= m_PendingCommandLine->deadline ) {
+        [self finishPendingCommandLine:RunResult::NotReady];
+        return;
+    }
+    const RunResult result = [self runCommandLine:m_PendingCommandLine->command at:m_PendingCommandLine->cwd];
+    if( result != RunResult::Busy ) {
+        // Sent, or refused for good, e.g. because something was typed before the first prompt.
+        [self finishPendingCommandLine:result];
+        return;
+    }
+    __weak NCTermShellState *weak_self = self;
+    dispatch_to_main_queue_after(g_CommandLinePollPeriod, [weak_self] {
+        if( NCTermShellState *const me = weak_self )
+            [me checkPendingCommandLine];
+    });
+}
+
+- (void)finishPendingCommandLine:(RunResult)_result
+{
+    dispatch_assert_main_queue();
+    if( !m_PendingCommandLine )
+        return;
+    auto completion = std::move(m_PendingCommandLine->completion);
+    m_PendingCommandLine.reset();
+    if( completion )
+        completion(_result);
+}
+
 - (bool)windowStateShouldClose:(NCMainWindowController *)sender
 {
     if( m_Task->State() == ShellTask::TaskState::Dead || m_Task->State() == ShellTask::TaskState::Inactive ||
@@ -384,22 +540,32 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
     return state == ShellTask::TaskState::ProgramExternal || state == ShellTask::TaskState::ProgramInternal;
 }
 
-- (bool)isShellAlive
-{
-    const auto state = m_Task->State();
-    return state != ShellTask::TaskState::Inactive && state != ShellTask::TaskState::Dead;
-}
-
-- (bool)canLaunchShell
-{
-    if( !self.isShellAlive )
-        ConfigureTerminalShell(*m_Task);
-    return m_Task->GetShellType() != ShellTask::ShellType::Unknown;
-}
-
 - (void)terminate
 {
-    m_Task->Terminate();
+    dispatch_assert_main_queue();
+    [self teardownTerminal];
+}
+
+- (void)teardownTerminal
+{
+    if( m_Task ) {
+        m_Task->SetOnChildOutput({});
+        m_Task->SetOnPwdPrompt({});
+        m_Task->SetOnStateChange({});
+        m_Task->Terminate();
+    }
+    if( m_InputTranslator )
+        m_InputTranslator->SetOuput({});
+    if( m_TermScrollView ) {
+        [m_TermScrollView.view AttachToInputTranslator:nullptr];
+        m_TermScrollView.onScreenResized = nil;
+        auto &terminal = m_TermScrollView.terminal;
+        terminal.SetOnOutput({});
+        terminal.SetOnBell({});
+        terminal.SetOnTitleChanged({});
+        terminal.SetOnRenderHoldChanged({});
+        terminal.SetOnClipboardWrite({});
+    }
 }
 
 - (std::string)cwd
@@ -445,10 +611,9 @@ void nc::term::ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_sh
 {
     dispatch_assert_background_queue();
     if( Log::Level() <= spdlog::level::trace ) {
-        auto input = term::input::FormatRawInput(_bytes);
+        auto input = term::FormatRawInput(_bytes);
         dispatch_to_main_queue([input = std::move(input)] { Log::Trace("raw input: {}", input); });
     }
-    //    std::cerr <<  term::input::FormatRawInput(_bytes) << std::endl;
 }
 
 - (void)taskStateChanged:(ShellTask::TaskState)_new_state

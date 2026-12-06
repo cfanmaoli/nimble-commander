@@ -1,10 +1,12 @@
 // Copyright (C) 2023-2026 Michael Kazakov. Subject to GNU General Public License version 3.
+#pragma once
 
-#include "ExtendedCharRegistry.h"
 #include <CoreText/CoreText.h>
 #include <Base/CFPtr.h>
 #include <ankerl/unordered_dense.h>
 #include <array>
+#include <span>
+#include <string>
 
 namespace nc::term {
 
@@ -13,9 +15,9 @@ namespace nc::term {
 class CTCache
 {
 public:
-    CTCache(base::CFPtr<CTFontRef> _font, const ExtendedCharRegistry &_reg);
+    explicit CTCache(base::CFPtr<CTFontRef> _font);
 
-    // Returns a base font for this cache, no refcnt changes is made
+    // Returns a base font for this cache, no refcnt change is made
     [[nodiscard]] CTFontRef GetBaseFont() const noexcept;
 
     // Size of the base font
@@ -24,7 +26,7 @@ public:
     // Glyph height of the base font
     [[nodiscard]] double Height() const noexcept;
 
-    // Glyph height of the base font, rounded
+    // Glyph width of the base font, rounded
     [[nodiscard]] double Width() const noexcept;
 
     // Ascent of the base font
@@ -36,20 +38,21 @@ public:
     // Leading of the base font
     [[nodiscard]] double Leading() const noexcept;
 
-    // Draw a single character with semanantics following CTLineDraw.
+    // Draw a single character with semantics following CTLineDraw.
     // Use CGContextSetTextPosition to set up a start position.
-    // Leaves '_ctx' in unspecified state (?).
     void DrawCharacter(char32_t _code, CGContextRef _ctx);
 
-    // Draws a batchs of characters with semanantics following CTLineDraw.
+    // Draws a batch of single-codepoint characters with semantics following CTLineDraw.
     // Sets coordinates automatically, _positions are relative to (0, 0).
-    // Leaves '_ctx' in unspecified state (?).
     void DrawCharacters(const char32_t *_codes, const CGPoint *_positions, size_t _count, CGContextRef _ctx);
+
+    // Draws a multi-codepoint grapheme cluster at _position.
+    void DrawGrapheme(std::span<const uint32_t> _codepoints, CGPoint _position, CGContextRef _ctx);
 
 private:
     enum class Kind : uint8_t {
         Single = 0,  // A simple single glyph, stored in m_Singles
-        Complex = 1, // A complext CTLine, stored in m_Complexes
+        Complex = 1, // A complex CTLine, stored in m_Complexes
         Empty = 2,   // Nothing to draw
     };
 
@@ -68,14 +71,17 @@ private:
     DisplayChar Internalize(CTLineRef _line);
 
     DisplayChar GetChar(char32_t _code) noexcept;
+    DisplayChar GetGrapheme(std::span<const uint32_t> _codepoints);
 
     CTLineRef Build(char32_t _code);
+    CTLineRef BuildGrapheme(std::span<const uint32_t> _codepoints);
+    CTLineRef BuildFromCFString(CFStringRef _str);
 
     uint16_t FindOrInsert(CTFontRef _font);
 
-    const ExtendedCharRegistry &m_Reg;
-    std::array<DisplayChar, 128> m_BasicLatinChars;                   // [0..127], contiguous
-    ankerl::unordered_dense::map<char32_t, DisplayChar> m_OtherChars; // [128..inf], sparse
+    std::array<DisplayChar, 128> m_BasicLatinChars;                        // [0..127], contiguous
+    ankerl::unordered_dense::map<char32_t, DisplayChar> m_OtherChars;      // [128..inf], sparse
+    ankerl::unordered_dense::map<std::u32string, DisplayChar> m_Graphemes; // multi-codepoint clusters
 
     std::vector<base::CFPtr<CTFontRef>> m_Fonts; // 0 - the base font
     std::vector<Single> m_Singles;
@@ -91,17 +97,15 @@ private:
 class CTCacheRegistry
 {
 public:
-    CTCacheRegistry(const ExtendedCharRegistry &_reg);
+    CTCacheRegistry() = default;
 
-    // Either returns an existing cache which was made for this font or creates a new one, memories and return that.
-    // The registry doesn't expand the lifetime of the caches - if all the users of a particular cache release their
+    // Either returns an existing cache which was made for this font or creates a new one, memorizes and returns that.
+    // The registry doesn't extend the lifetime of the caches - if all the users of a particular cache release their
     // references, it will be removed.
     std::shared_ptr<CTCache> CacheForFont(base::CFPtr<CTFontRef> _font);
 
 private:
-    const ExtendedCharRegistry &m_Reg;
     std::vector<std::weak_ptr<CTCache>> m_Caches;
-    //    std::shared_ptr<CTCache>
 };
 
 } // namespace nc::term

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Task.h"
+#include <Base/DispatchGroup.h>
 
 namespace nc::term {
 
@@ -16,6 +17,7 @@ public:
      */
     void Launch(const char *_full_binary_path, const char *_params, int _sx, int _sy);
 
+    void Terminate();
     inline void SetOnChildDied(std::function<void()> _new_handler);
     void WriteChildInput(const void *_d, size_t _sz);
 
@@ -27,16 +29,18 @@ private:
     void CleanUp();
     void ReadChildOutput();
     std::function<void()> m_OnChildDied;
-    volatile int m_MasterFD = -1;
-    volatile int m_TaskPID = -1;
+    int m_MasterFD = -1;
+    int m_TaskPID = -1;
     int m_TermSX = 0;
     int m_TermSY = 0;
     mutable std::mutex m_MasterLock;
     std::string m_TaskBinaryName;
+    base::DispatchGroup m_Reader;
 };
 
 inline void SingleTask::SetOnChildDied(std::function<void()> _new_handler)
 {
+    const std::lock_guard lock(m_MasterLock);
     m_OnChildDied = std::move(_new_handler);
 };
 

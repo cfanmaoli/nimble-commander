@@ -1,5 +1,9 @@
-// Copyright (C) 2020-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2020-2026 Michael Kazakov. Subject to GNU General Public License version 3.
+#include <ColorMap.h>
 #include <InputTranslatorImpl.h>
+#include <Terminal.h>
+#include <View.h>
+#include <Carbon/Carbon.h>
 #include "Tests.h"
 
 #define PREFIX "nc::term::InputTranslatorImpl "
@@ -36,10 +40,11 @@ TEST_CASE(PREFIX "Mouse reporting: X10")
     }
     SECTION("LB up, (0,0)")
     {
+        // X10 mode (DECSET 9) is press-only per xterm spec
         event.type = MouseEvent::LUp;
         event.x = 0;
         event.y = 0;
-        expect("\x1B[M#!!");
+        expect("");
     }
     SECTION("MB down, (0,0)")
     {
@@ -69,9 +74,10 @@ TEST_CASE(PREFIX "Mouse reporting: X10")
     }
     SECTION("Limits: 223, 223")
     {
+        // X10 coordinate byte overflows past 222 (222 + 33 = 255) and is dropped per spec
         event.x = 223;
         event.y = 223;
-        expect("\x1B[M \xFF\xFF");
+        expect("");
     }
 }
 
@@ -153,9 +159,10 @@ TEST_CASE(PREFIX "Mouse reporting: Normal")
     }
     SECTION("Limits: 223, 223")
     {
+        // X10 coordinate byte overflows past 222 (222 + 33 = 255) and is dropped per spec
         event.x = 223;
         event.y = 223;
-        expect("\x1B[M \xFF\xFF");
+        expect("");
     }
     SECTION("Shift")
     {
@@ -276,9 +283,10 @@ TEST_CASE(PREFIX "Mouse reporting: UTF8")
     }
     SECTION("Limits: 2015, 2015")
     {
+        // UTF-8 mode encodes 2015 + 33 = U+0800 (\xE0\xA0\x80)
         event.x = 2015;
         event.y = 2015;
-        expect("\x1B[M \xDF\xBF\xDF\xBF");
+        expect("\x1B[M \xE0\xA0\x80\xE0\xA0\x80");
     }
     SECTION("Shift")
     {
@@ -438,6 +446,421 @@ TEST_CASE(PREFIX "Pasting")
         it.ProcessPaste("Hello");
         CHECK(output == "\x1B[200~Hello\x1B[201~");
     }
+    SECTION("Unbracketed newline converted to CR and ESC sanitized")
+    {
+        it.SetBracketedPaste(false);
+        it.ProcessPaste("a\nb\x1B[201~");
+        CHECK(output == "a\rb [201~");
+    }
+    SECTION("Bracketed ESC injection sanitized")
+    {
+        it.SetBracketedPaste(true);
+        it.ProcessPaste("safe\x1B[201~evil");
+        CHECK(output == "\x1B[200~safe [201~evil\x1B[201~");
+    }
+}
+
+namespace {
+
+NSEvent *MakeKeyEvent(NSEventType _type,
+                      unsigned short _keycode,
+                      NSString *_chars,
+                      NSString *_chars_ignoring,
+                      NSEventModifierFlags _mods = 0,
+                      BOOL _repeat = NO)
+{
+    return [NSEvent keyEventWithType:_type
+                            location:NSZeroPoint
+                       modifierFlags:_mods
+                           timestamp:0
+                        windowNumber:0
+                             context:nil
+                          characters:_chars
+         charactersIgnoringModifiers:_chars_ignoring
+                           isARepeat:_repeat
+                             keyCode:_keycode];
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "Keyboard encoding via NSEvent")
+{
+    std::string output;
+    InputTranslatorImpl it;
+    it.SetOuput([&output](std::span<const std::byte> _bytes) {
+        output.assign(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+    });
+
+    SECTION("Plain letter")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_A, @"a", @"a"));
+        CHECK(output == "a");
+    }
+    SECTION("Shifted letter")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_A, @"A", @"A", NSEventModifierFlagShift));
+        CHECK(output == "A");
+    }
+    SECTION("Ctrl+C")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_C, @"\x03", @"c", NSEventModifierFlagControl));
+        CHECK(output == "\x03");
+    }
+    SECTION("Ctrl+Space")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Space, @" ", @" ", NSEventModifierFlagControl));
+        CHECK(output == std::string("\0", 1));
+    }
+    SECTION("Ctrl+I and Ctrl+M in legacy mode send Tab and CR")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_I, @"\t", @"i", NSEventModifierFlagControl));
+        CHECK(output == "\t");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_M, @"\r", @"m", NSEventModifierFlagControl));
+        CHECK(output == "\r");
+    }
+    SECTION("Ctrl+punctuation ([, \\, ], ^, _)")
+    {
+        it.ProcessKeyDown(
+            MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_LeftBracket, @"\x1B", @"[", NSEventModifierFlagControl));
+        CHECK(output == "\x1B");
+
+        it.ProcessKeyDown(
+            MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_Backslash, @"\x1C", @"\\", NSEventModifierFlagControl));
+        CHECK(output == "\x1C");
+
+        it.ProcessKeyDown(
+            MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_RightBracket, @"\x1D", @"]", NSEventModifierFlagControl));
+        CHECK(output == "\x1D");
+
+        it.ProcessKeyDown(MakeKeyEvent(
+            NSEventTypeKeyDown, kVK_ANSI_6, @"\x1E", @"^", NSEventModifierFlagControl | NSEventModifierFlagShift));
+        CHECK(output == "\x1E");
+
+        it.ProcessKeyDown(MakeKeyEvent(
+            NSEventTypeKeyDown, kVK_ANSI_Minus, @"\x1F", @"_", NSEventModifierFlagControl | NSEventModifierFlagShift));
+        CHECK(output == "\x1F");
+    }
+    SECTION("Arrows normal and application cursor keys")
+    {
+        auto *up = MakeKeyEvent(NSEventTypeKeyDown, kVK_UpArrow, @"\uF700", @"\uF700");
+        it.ProcessKeyDown(up);
+        CHECK(output == "\x1B[A");
+
+        it.SetApplicationCursorKeys(true);
+        it.ProcessKeyDown(up);
+        CHECK(output == "\x1BOA");
+    }
+    SECTION("Modified arrows")
+    {
+        auto *shift_up = MakeKeyEvent(NSEventTypeKeyDown, kVK_UpArrow, @"\uF700", @"\uF700", NSEventModifierFlagShift);
+        it.ProcessKeyDown(shift_up);
+        CHECK(output == "\x1B[1;2A");
+
+        auto *ctrl_right =
+            MakeKeyEvent(NSEventTypeKeyDown, kVK_RightArrow, @"\uF703", @"\uF703", NSEventModifierFlagControl);
+        it.ProcessKeyDown(ctrl_right);
+        CHECK(output == "\x1B[1;5C");
+    }
+    SECTION("Tab and Shift+Tab")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Tab, @"\t", @"\t"));
+        CHECK(output == "\t");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Tab, @"\x19", @"\t", NSEventModifierFlagShift));
+        CHECK(output == "\x1B[Z");
+    }
+    SECTION("Function keys F1-F12 and nav keys")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_F1, @"\uF704", @"\uF704"));
+        CHECK(output == "\x1BOP");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_F5, @"\uF708", @"\uF708"));
+        CHECK(output == "\x1B[15~");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_F12, @"\uF70F", @"\uF70F"));
+        CHECK(output == "\x1B[24~");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Home, @"\uF729", @"\uF729"));
+        CHECK(output == "\x1B[H");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_End, @"\uF72B", @"\uF72B"));
+        CHECK(output == "\x1B[F");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ForwardDelete, @"\uF728", @"\uF728"));
+        CHECK(output == "\x1B[3~");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Delete, @"\x7F", @"\x7F"));
+        CHECK(output == "\x7F");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Return, @"\r", @"\r"));
+        CHECK(output == "\r");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Escape, @"\x1B", @"\x1B"));
+        CHECK(output == "\x1B");
+    }
+    SECTION("Option key types macOS character by default")
+    {
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_A, @"å", @"a", NSEventModifierFlagOption));
+        CHECK(output == "å");
+    }
+    SECTION("KeyUp produces nothing in legacy mode")
+    {
+        output = "sentinel";
+        it.ProcessKeyUp(MakeKeyEvent(NSEventTypeKeyUp, kVK_ANSI_A, @"a", @"a"));
+        CHECK(output == "sentinel");
+    }
+}
+
+TEST_CASE(PREFIX "Terminal-attached modes: Kitty keyboard, wheel, SGR-Pixels, focus, alternate scroll")
+{
+    Terminal term(80, 24);
+    std::string output;
+    InputTranslatorImpl it;
+    it.SetOuput([&output](std::span<const std::byte> _bytes) {
+        output.assign(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+    });
+    it.AttachToTerminal(&term);
+
+    SECTION("Kitty keyboard protocol disambiguate + release events")
+    {
+        // Enable disambiguate (1) + report events (2) = 3
+        term.Feed("\x1B[>3u");
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Escape, @"\x1B", @"\x1B"));
+        CHECK(output == "\x1B[27u");
+
+        it.ProcessKeyUp(MakeKeyEvent(NSEventTypeKeyUp, kVK_Escape, @"\x1B", @"\x1B"));
+        CHECK(output == "\x1B[27;1:3u");
+
+        // In Kitty mode, Ctrl+[ and Ctrl+I send disambiguated CSI-u sequences
+        it.ProcessKeyDown(
+            MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_LeftBracket, @"\x1B", @"[", NSEventModifierFlagControl));
+        CHECK(output == "\x1B[91;5u");
+
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_I, @"\t", @"i", NSEventModifierFlagControl));
+        CHECK(output == "\x1B[105;5u");
+    }
+    SECTION("Mouse wheel in SGR mode")
+    {
+        term.Feed("\x1B[?1000;1006h");
+        MouseEvent ev;
+        ev.x = 5;
+        ev.y = 3;
+        ev.type = MouseEvent::WheelUp;
+        it.ProcessMouseEvent(ev);
+        CHECK(output == "\x1B[<64;6;4M");
+
+        ev.type = MouseEvent::WheelDown;
+        it.ProcessMouseEvent(ev);
+        CHECK(output == "\x1B[<65;6;4M");
+    }
+    SECTION("SGR-Pixels mode (1016)")
+    {
+        term.Feed("\x1B[?1000;1016h");
+        InputTranslator::PixelMouseEvent px;
+        px.x = 123.f;
+        px.y = 45.f;
+        px.cell_width = 10;
+        px.cell_height = 20;
+        px.screen_width = 800;
+        px.screen_height = 480;
+        px.type = MouseEvent::LDown;
+        it.ProcessPixelMouseEvent(px);
+        CHECK(output == "\x1B[<0;123;45M");
+    }
+    SECTION("Focus reporting mode (1004)")
+    {
+        output.clear();
+        it.ProcessFocus(true);
+        CHECK(output.empty());
+
+        term.Feed("\x1B[?1004h");
+        it.ProcessFocus(true);
+        CHECK(output == "\x1B[I");
+
+        it.ProcessFocus(false);
+        CHECK(output == "\x1B[O");
+    }
+    SECTION("Alternate scroll mode (1007)")
+    {
+        term.Feed("\x1B[?1007h");
+        output.clear();
+        // On primary screen: does nothing
+        it.ProcessAlternateScroll(2);
+        CHECK(output.empty());
+
+        // Enter alternate screen
+        term.Feed("\x1B[?1049h");
+        it.ProcessAlternateScroll(2);
+        CHECK(output == "\x1B[A\x1B[A");
+
+        // Enable DECCKM
+        term.Feed("\x1B[?1h");
+        it.ProcessAlternateScroll(-1);
+        CHECK(output == "\x1BOB");
+    }
+}
+
+TEST_CASE(PREFIX "NCTermView NSTextInputClient IME composition and commit")
+{
+    Terminal term(80, 24);
+    std::string output;
+    InputTranslatorImpl it;
+    it.SetOuput([&output](std::span<const std::byte> _bytes) {
+        output.append(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+    });
+
+    NCTermView *const view = [[NCTermView alloc] initWithFrame:NSMakeRect(0, 0, 800, 480)];
+    [view AttachToTerminal:&term];
+    [view AttachToInputTranslator:&it];
+
+    REQUIRE([view conformsToProtocol:@protocol(NSTextInputClient)]);
+    CHECK(view.hasMarkedText == NO);
+    CHECK(view.markedRange.location == NSNotFound);
+
+    SECTION("Marked text composition and CJK commit")
+    {
+        [view setMarkedText:@"ni'hao" selectedRange:NSMakeRange(6, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        CHECK(view.hasMarkedText == YES);
+        CHECK(view.markedRange.location == 0);
+        CHECK(view.markedRange.length == 6);
+        CHECK(output.empty());
+
+        [view insertText:@"你好" replacementRange:NSMakeRange(NSNotFound, 0)];
+        CHECK(view.hasMarkedText == NO);
+        CHECK(view.markedRange.location == NSNotFound);
+        CHECK(output == "你好");
+    }
+
+    SECTION("Unmark cancels composition without sending output")
+    {
+        [view setMarkedText:@"zhong" selectedRange:NSMakeRange(5, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        CHECK(view.hasMarkedText == YES);
+        [view unmarkText];
+        CHECK(view.hasMarkedText == NO);
+        CHECK(output.empty());
+    }
+
+    SECTION("Attributed string insertText")
+    {
+        NSAttributedString *const attr = [[NSAttributedString alloc] initWithString:@"中文测试"];
+        [view insertText:attr replacementRange:NSMakeRange(NSNotFound, 0)];
+        CHECK(output == "中文测试");
+    }
+}
+
+TEST_CASE(PREFIX "NCTermView scroll wheel bubbles up in normal mode and captures in mouse/alt-scroll mode")
+{
+    Terminal term(80, 24);
+    std::string output;
+    InputTranslatorImpl it;
+    it.SetOuput([&output](std::span<const std::byte> _bytes) {
+        output.append(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+    });
+
+    NCTermView *const view = [[NCTermView alloc] initWithFrame:NSMakeRect(0, 0, 800, 480)];
+    [view AttachToTerminal:&term];
+    [view AttachToInputTranslator:&it];
+
+    CGEventRef cg_ev = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitLine, 1, 2);
+    REQUIRE(cg_ev != nullptr);
+    NSEvent *const wheel = [NSEvent eventWithCGEvent:cg_ev];
+    CFRelease(cg_ev);
+    REQUIRE(wheel != nil);
+
+    // Primary screen with no mouse tracking: must NOT consume the wheel event so NSScrollView scrolls
+    CHECK([view handleTerminalScrollWheel:wheel] == false);
+    CHECK(output.empty());
+
+    // Alternate screen with alternate scroll (Mode 1007): consumes and sends Up arrows
+    term.Feed("\x1B[?1049h\x1B[?1007h");
+    CHECK([view handleTerminalScrollWheel:wheel] == true);
+    CHECK(output == "\x1B[A\x1B[A");
+
+    // Mouse tracking enabled (SGR): consumes and sends two SGR wheel-up reports (button 64)
+    output.clear();
+    term.Feed("\x1B[?1000;1006h");
+    CHECK([view handleTerminalScrollWheel:wheel] == true);
+    const auto first = output.find("\x1B[<64;");
+    REQUIRE(first == 0);
+    const auto second = output.find("\x1B[<64;", 1);
+    CHECK(second != std::string::npos);
+}
+
+TEST_CASE(PREFIX "NCTermView mouse tracking keeps press/release balanced when Option changes mid-drag")
+{
+    Terminal term(80, 24);
+    std::string output;
+    InputTranslatorImpl it;
+    it.SetOuput([&output](std::span<const std::byte> _bytes) {
+        output.append(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+    });
+
+    NCTermView *const view = [[NCTermView alloc] initWithFrame:NSMakeRect(0, 0, 800, 480)];
+    [view AttachToTerminal:&term];
+    [view AttachToInputTranslator:&it];
+
+    // Enable SGR mouse button-event tracking (modes 1002 + 1006)
+    term.Feed("\x1B[?1002;1006h");
+
+    const auto make_mouse = [](NSEventType _type, NSEventModifierFlags _mods) {
+        return [NSEvent mouseEventWithType:_type
+                                  location:NSMakePoint(40, 40)
+                             modifierFlags:_mods
+                                 timestamp:0
+                              windowNumber:0
+                                   context:nil
+                               eventNumber:1
+                                clickCount:1
+                                  pressure:1.0f];
+    };
+
+    // Press left without Option -> forwarded; pressing Option before release must STILL forward release
+    [view mouseDown:make_mouse(NSEventTypeLeftMouseDown, 0)];
+    REQUIRE(output.find("\x1B[<0;") == 0);
+    REQUIRE(output.find('M') != std::string::npos);
+
+    output.clear();
+    [view mouseUp:make_mouse(NSEventTypeLeftMouseUp, NSEventModifierFlagOption)];
+    CHECK(output.find("\x1B[<") != std::string::npos);
+    CHECK(output.find('m') != std::string::npos);
+
+    // Press right WITH Option -> bypassed; releasing Option before rightMouseUp must NOT emit orphan release
+    output.clear();
+    [view rightMouseDown:make_mouse(NSEventTypeRightMouseDown, NSEventModifierFlagOption)];
+    CHECK(output.empty());
+    [view rightMouseUp:make_mouse(NSEventTypeRightMouseUp, 0)];
+    CHECK(output.empty());
+}
+
+TEST_CASE("nc::term::ColorMap GetRGBColor keeps pointers valid past 4096 colors until TrimRGBCacheIfNeeded")
+{
+    ColorMap cmap;
+    CGColorRef first = cmap.GetRGBColor(GhosttyColorRgb{.r = 1, .g = 2, .b = 3}, false);
+    REQUIRE(first != nullptr);
+
+    // Insert 4200 distinct colors in the same frame; `first` must remain valid and not be freed mid-frame.
+    for( uint32_t i = 0; i < 4200; ++i ) {
+        const GhosttyColorRgb rgb{
+            .r = static_cast<uint8_t>((i >> 8) & 0xFF),
+            .g = static_cast<uint8_t>(i & 0xFF),
+            .b = static_cast<uint8_t>((i * 7) & 0xFF),
+        };
+        REQUIRE(cmap.GetRGBColor(rgb, false) != nullptr);
+    }
+
+    // Dereferencing `first` via CoreGraphics must still yield the exact original sRGB components.
+    const CGFloat *comps = CGColorGetComponents(first);
+    REQUIRE(comps != nullptr);
+    CHECK(comps[0] == Catch::Approx(1.0 / 255.0));
+    CHECK(comps[1] == Catch::Approx(2.0 / 255.0));
+    CHECK(comps[2] == Catch::Approx(3.0 / 255.0));
+
+    // Between frames, TrimRGBCacheIfNeeded() safely clears the oversized cache and subsequent lookups work.
+    cmap.TrimRGBCacheIfNeeded();
+    CGColorRef after_trim = cmap.GetRGBColor(GhosttyColorRgb{.r = 1, .g = 2, .b = 3}, false);
+    REQUIRE(after_trim != nullptr);
+    CHECK(CGColorGetComponents(after_trim)[0] == Catch::Approx(1.0 / 255.0));
 }
 
 } // namespace InputTranslatorTest

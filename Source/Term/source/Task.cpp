@@ -145,6 +145,7 @@ std::span<const std::pair<std::string, std::string>> Task::BuildEnv()
         }
 
         env.emplace_back("TERM", "xterm-256color");
+        env.emplace_back("COLORTERM", "truecolor");
         env.emplace_back("TERM_PROGRAM", "Nimble_Commander");
         return env;
     }();
@@ -178,14 +179,49 @@ unsigned Task::ReadInputAsMuchAsAvailable(int _fd, void *_buf, unsigned _buf_sz,
     return already_read;
 }
 
+static size_t UnsafeControlSequenceLength(std::string_view _s, size_t _pos) noexcept
+{
+    const auto b0 = static_cast<unsigned char>(_s[_pos]);
+    if( b0 < 0x20 || b0 == 0x7F )
+        return 1;
+    // UTF-8 C1 controls U+0080..U+009F (0xC2 0x80..0x9F)
+    if( b0 == 0xC2 && _pos + 1 < _s.size() ) {
+        const auto b1 = static_cast<unsigned char>(_s[_pos + 1]);
+        if( b1 >= 0x80 && b1 <= 0x9F )
+            return 2;
+    }
+    // UTF-8 Line Separator U+2028 and Paragraph Separator U+2029 (0xE2 0x80 0xA8..0xA9)
+    if( b0 == 0xE2 && _pos + 2 < _s.size() ) {
+        const auto b1 = static_cast<unsigned char>(_s[_pos + 1]);
+        const auto b2 = static_cast<unsigned char>(_s[_pos + 2]);
+        if( b1 == 0x80 && (b2 == 0xA8 || b2 == 0xA9) )
+            return 3;
+    }
+    return 0;
+}
+
+bool Task::IsSafeForShellFeed(std::string_view _feed) noexcept
+{
+    for( size_t i = 0; i < _feed.size(); ++i ) {
+        if( UnsafeControlSequenceLength(_feed, i) != 0 )
+            return false;
+    }
+    return true;
+}
+
 std::string Task::EscapeShellFeed(std::string_view _feed)
 {
-    static const char to_esc[] = {
-        '|', '&', ';', '<', '>', '(', ')', '$', '\'', '\\', '\"', '`', ' ', '\t', '!', '[', ']'};
+    static constexpr char to_esc[] = {'|', '&', ';', '<', '>', '(', ')', '$', '\'', '\\', '\"', '`',
+                                      ' ', '!', '[', ']', '*', '?', '{', '}', '~',  '#',  '=',  '^'};
     std::string result;
     result.reserve(_feed.length());
-    for( auto c : _feed ) {
-        if( std::ranges::any_of(to_esc, [=](auto e) { return c == e; }) )
+    for( size_t i = 0; i < _feed.size(); ) {
+        if( const size_t skip = UnsafeControlSequenceLength(_feed, i); skip != 0 ) {
+            i += skip;
+            continue;
+        }
+        const char c = _feed[i++];
+        if( std::ranges::any_of(to_esc, [c](char e) { return c == e; }) )
             result += '\\';
         result += c;
     }

@@ -13,6 +13,8 @@ class spinlock
 
 public:
     void lock() noexcept;
+    // Takes the lock if it is free; never waits. True if it was taken.
+    bool try_lock() noexcept;
     void unlock() noexcept;
 };
 

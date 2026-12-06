@@ -184,6 +184,11 @@
             "maxFPS": 60,
   
             "bottomGapForOverlappedTerminal": 0,
+
+            /**
+             * Show the command line below the panels.
+             */
+            "showCommandLine": true,
             
             /**
              * Separator between filenames/filepaths for copying in pasteboard.
@@ -194,6 +199,12 @@
              * Automatically deselect items after they were processed by a file operation.
              */
             "deselectItemsAfterFileOperations": true,
+
+            /**
+             * True if pressing the preview key (Space by default) on a folder calculates its size instead of
+             * showing a preview. Packages like applications are still previewed.
+             */
+            "spaceCalculatesFolderSize": true,
             
             /**
              * When opening a file from a VFS, NC will have to copy it into a temporary location first.
@@ -536,7 +547,13 @@
          * 1 - Underline,
          * 2 - Vertical bar
          */
-        "cursorMode": 0
+        "cursorMode": 0,
+
+        /**
+         * True if the terminal shown in place of the inactive panel should follow the panel next to it to other
+         * folders. Its folder can be synchronized manually with "Sync Terminal Folder with Panel" either way.
+         */
+        "oppositePanelFollowsFolder": true
     },
 
     /**

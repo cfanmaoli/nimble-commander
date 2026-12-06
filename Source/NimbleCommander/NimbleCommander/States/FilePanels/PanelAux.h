@@ -1,6 +1,7 @@
 // Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <VFS/VFS.h>
 #include <Operations/CopyingOptions.h>
+#include <span>
 #include <string_view>
 
 @class PanelController;

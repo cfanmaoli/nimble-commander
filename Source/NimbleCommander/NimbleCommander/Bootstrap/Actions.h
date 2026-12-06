@@ -30,6 +30,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.file.open_with_submenu",                     11'160},
     {"menu.file.always_open_with_submenu",              11'170},
     {"menu.file.open",                                  11'020},
+    {"menu.file.execute_in_terminal",                   11'025},
     {"menu.file.reveal_in_opposite_panel",              11'021},
     {"menu.file.reveal_in_opposite_panel_tab",          11'024},
     {"menu.file.feed_filename_to_terminal",             11'022},
@@ -54,8 +55,8 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.edit.select_all",                            12'020},
     {"menu.edit.deselect_all",                          12'030},
     {"menu.edit.invert_selection",                      12'040},
+    {"menu.edit.compare_folders_in_detail",             12'070},
 
-    {"menu.view.switch_dual_single_mode",               13'260},
     {"menu.view.swap_panels",                           13'020},
     {"menu.view.sync_panels",                           13'030},
     {"menu.view.refresh",                               13'040},
@@ -88,6 +89,10 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.view.flat_view",                             13'181},
     {"menu.view.show_toolbar",                          13'180},
     {"menu.view.show_terminal",                         13'190},
+    {"menu.view.show_terminal_in_opposite_panel",       13'195},
+    {"menu.view.sync_terminal_with_panel",              13'196},
+    {"menu.view.show_command_line",                     13'197},
+    {"menu.view.focus_command_line",                    13'198},
     {"menu.view.panels_position.move_up",               13'200},
     {"menu.view.panels_position.move_down",             13'210},
     {"menu.view.panels_position.move_left",             13'220},
@@ -115,6 +120,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
   /*{"menu.go.frequent.clear", NOT WIRED AT THE MOMENT  14'220},*/
     {"menu.go.restore_last_closed",                     14'290},
     {"menu.go.to_folder",                               14'110},
+    {"menu.go.go_to_palette",                           14'320},
     {"menu.go.connect.ftp",                             14'130},
     {"menu.go.connect.sftp",                            14'140},
     {"menu.go.connect.webdav",                          14'280},
@@ -159,6 +165,8 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.command.link_create_soft",                   15'190},
     {"menu.command.link_create_hard",                   15'200},
     {"menu.command.link_edit",                          15'210},
+    {"menu.command.command_palette",                    15'250},
+    {"menu.command.panel_folder_palette",               15'251},
         
     {"menu.window.minimize",                            16'000},
     {"menu.window.fullscreen",                          16'010},
@@ -209,6 +217,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"panel.focus_left_panel",                          100'170},
     {"panel.focus_right_panel",                         100'171},
     {"panel.show_context_menu",                         100'180},
+    {"panel.open_with_palette",                         100'190},
         
     {"viewer.toggle_text",                              101'000},
     {"viewer.toggle_hex",                               101'001},
@@ -241,6 +250,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.file.open_with_submenu",                         ""        }, //
     {"menu.file.always_open_with_submenu",                  "⌥"       }, // alt
     {"menu.file.open",                                      "⇧\\r"    }, // shift+↵
+    {"menu.file.execute_in_terminal",                       ""        }, // explicit run in terminal
     {"menu.file.reveal_in_opposite_panel",                  "⌥\\r"    }, // alt+↵
     {"menu.file.reveal_in_opposite_panel_tab",              "⌥⌘\\r"   }, // alt+cmd+↵
     {"menu.file.calculate_sizes",                           "⇧⌥\\r"   }, // shift+alt+↵
@@ -257,7 +267,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.file.find_next",                                 "⌘g"      }, // cmd+g
     {"menu.file.find_with_spotlight",                       "⌥⌘f"     }, // alt+cmd+f
     {"menu.file.page_setup",                                "⇧⌘p"     }, // shift+cmd+p
-    {"menu.file.print",                                     "⌘p"      }, // cmd+p
+    {"menu.file.print",                                     ""        }, // legacy action, no menu item
 
     {"menu.edit.copy",                                      "⌘c"      }, // cmd+c
     {"menu.edit.paste",                                     "⌘v"      }, // cmd+v
@@ -265,8 +275,8 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.edit.select_all",                                "⌘a"      }, // cmd+a
     {"menu.edit.deselect_all",                              "⌥⌘a"     }, // alt+cmd+a
     {"menu.edit.invert_selection",                          "^⌘a"     }, // ctrl+cmd+a
+    {"menu.edit.compare_folders_in_detail",                 "⇧⌥\uF705"}, // shift+alt+F2
 
-    {"menu.view.switch_dual_single_mode",                   "⇧⌘p"     }, // shift+cmd+p
     {"menu.view.swap_panels",                               "⌘u"      }, // cmd+u
     {"menu.view.sync_panels",                               "⌥⌘u"     }, // alt+cmd+u
     {"menu.view.refresh",                                   "⌘r"      }, // cmd+r
@@ -304,7 +314,11 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.view.show_tabs",                                 "⇧⌘t"     }, // shift+cmd+t
     {"menu.view.flat_view",                                 "⌥⌘b"     }, // alt+cmd+b
     {"menu.view.show_toolbar",                              "⌥⌘t"     }, // alt+cmd+t
-    {"menu.view.show_terminal",                             "⌥⌘o"     }, // alt+cmd+o
+    {"menu.view.show_terminal",                             "⇧⌥⌘o"    }, // shift+alt+cmd+o
+    {"menu.view.show_terminal_in_opposite_panel",           "⌥⌘o"     }, // alt+cmd+o
+    {"menu.view.sync_terminal_with_panel",                  "⌥⌘s"     }, // alt+cmd+s
+    {"menu.view.show_command_line",                         ""        },
+    {"menu.view.focus_command_line",                        "^⌘l"     }, // ctrl+cmd+l
     
     {"menu.go.back",                                        "⌘["      }, // cmd+[
     {"menu.go.forward",                                     "⌘]"      }, // cmd+]
@@ -323,6 +337,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.go.processes_list",                              "⌥⌘p"     }, // alt+cmd+p
     {"menu.go.favorites.manage",                            "^⌘b"     }, // ctrl+cmd+b
     {"menu.go.to_folder",                                   "⇧⌘g"     }, // shift+cmd+g
+    {"menu.go.go_to_palette",                               "^⌘g"     }, // ctrl+cmd+g
     {"menu.go.restore_last_closed",                         "⇧⌘r"     }, // shift+cmd+R
     {"menu.go.connect.ftp",                                 ""        },
     {"menu.go.connect.sftp",                                ""        },
@@ -369,6 +384,8 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.command.link_create_hard",                       ""        },
     {"menu.command.link_edit",                              ""        },
     {"menu.command.open_xattr",                             "⌥⌘x"     }, // alt+cmd+x
+    {"menu.command.command_palette",                        "⌘p"       }, // cmd+p
+    {"menu.command.panel_folder_palette",                   "^⌘p"      }, // ctrl+cmd+p
 
     {"menu.window.minimize",                                "⌘m"      }, // cmd+m
     {"menu.window.fullscreen",                              "^⌘f"     }, // ctrl+cmd+f
@@ -412,6 +429,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"panel.focus_left_panel",                              "⇧⌘\uF702"}, // shift+cmd+left
     {"panel.focus_right_panel",                             "⇧⌘\uF703"}, // shift+cmd+right
     {"panel.show_context_menu",                             "^\\r"    }, // ctrl+↵
+    {"panel.open_with_palette",                             "\x1b"     }, // escape
     
     {"viewer.toggle_text",                                  "⌘1"      }, // cmd+1
     {"viewer.toggle_hex",                                   "⌘2"      }, // cmd+2

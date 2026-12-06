@@ -23,6 +23,7 @@
 #include <iostream>
 #include <libproc.h>
 #include <memory_resource>
+#include <optional>
 #include <queue>
 #include <sys/ioctl.h>
 #include <sys/select.h>
@@ -30,6 +31,7 @@
 #include <sys/sysctl.h>
 #include <termios.h>
 #include <unistd.h>
+#include <vector>
 
 namespace nc::term {
 
@@ -221,6 +223,7 @@ struct ShellTask::Impl {
     int suppressed_mismatches = 0;
     std::string requested_cwd;
     std::string cwd;
+    uint64_t prompts_seen = 0; // pwd prompts since the launch
 
     // accessible from main thread only (presumably)
     int term_sx = 80;
@@ -248,6 +251,13 @@ struct ShellTask::Impl {
     void DoCalloutOnChildOutput(const void *_d, size_t _sz);
     void DoOnPwdPromptCallout(std::string_view _cwd, bool _changed) const;
     void SetState(TaskState _new_state);
+    // See ShellTask::IsAtIdlePrompt(); the lock must be held.
+    [[nodiscard]] bool IsIdleLocked() const;
+    // Writes all of _data to master_fd without blocking, retrying on EINTR. Returns the number of bytes written, or
+    // nothing if another thread is writing to master_fd: it doesn't wait for it either.
+    std::optional<size_t> TryWriteWithoutBlocking(std::string_view _data);
+    // Tells on_state_changed about a state set without SetState(); the lock must not be held.
+    void DoOnStateChangedCallout(TaskState _new_state) const;
     void CleanUp();
     void DoCleanUp();
 };
@@ -285,7 +295,10 @@ bool ShellTask::Launch(const std::filesystem::path &_work_dir)
 {
     using namespace std::literals;
 
-    // TODO: write integration tests for double Launch
+    // Dead is published before asynchronous PTY cleanup finishes. A caller reopening a terminal
+    // in that interval must drain the old I/O sources before a new launch can reuse the task.
+    if( I->state == TaskState::Dead )
+        I->CleanUp();
     if( I->state != TaskState::Inactive )
         throw std::logic_error("ShellTask::Launch called when the object is not pristine");
 
@@ -673,6 +686,7 @@ void ShellTask::Impl::ProcessPwdPrompt(const void *_d, int _sz)
 
         current_cwd = cwd;
         cwd = new_cwd;
+        ++prompts_seen;
 
         if( current_cwd != cwd ) {
             current_cwd = cwd;
@@ -725,6 +739,47 @@ void ShellTask::Impl::DoOnPwdPromptCallout(std::string_view _cwd, bool _changed)
         (*on_pwd)(_cwd, _changed);
 }
 
+// Return, Ctrl+J, or Ctrl+C, which discards the line at a prompt: the shell no longer waits for more of the line.
+static bool ContainsLineEnd(std::string_view _data) noexcept
+{
+    return std::ranges::any_of(_data, [](char _c) { return _c == '\r' || _c == '\n' || _c == '\x03'; });
+}
+
+std::optional<size_t> ShellTask::Impl::TryWriteWithoutBlocking(std::string_view _data)
+{
+    if( !master_write_lock.try_lock() )
+        return std::nullopt;
+    const auto write_lock = std::lock_guard{master_write_lock, std::adopt_lock};
+    const int flags = fcntl(master_fd, F_GETFL);
+    if( flags < 0 )
+        return 0;
+    if( (flags & O_NONBLOCK) == 0 && fcntl(master_fd, F_SETFL, flags | O_NONBLOCK) != 0 )
+        return 0;
+    size_t written = 0;
+    while( written < _data.size() ) {
+        const ssize_t rc = write(master_fd, _data.data() + written, _data.size() - written);
+        if( rc > 0 )
+            written += static_cast<size_t>(rc);
+        else if( rc < 0 && errno == EINTR )
+            continue;
+        else
+            break; // e.g. EAGAIN: the terminal's input queue is full
+    }
+    if( (flags & O_NONBLOCK) == 0 )
+        fcntl(master_fd, F_SETFL, flags);
+    return written;
+}
+
+void ShellTask::Impl::DoOnStateChangedCallout(TaskState _new_state) const
+{
+    callback_lock.lock();
+    const auto callback = on_state_changed;
+    callback_lock.unlock();
+
+    if( callback && *callback )
+        (*callback)(_new_state);
+}
+
 void ShellTask::WriteChildInput(std::string_view _data)
 {
     if( I->state == TaskState::Inactive || I->state == TaskState::Dead )
@@ -743,6 +798,46 @@ void ShellTask::WriteChildInput(std::string_view _data)
         const auto lock = std::lock_guard{I->lock};
         I->SetState(TaskState::ProgramInternal);
     }
+}
+
+ShellTask::CommandResult ShellTask::WriteCommandAtIdlePrompt(std::string_view _line)
+{
+    if( _line.empty() || _line.back() != '\n' )
+        return CommandResult::Failed; // only whole lines
+
+    CommandResult result = CommandResult::Failed;
+    bool state_changed = false;
+    {
+        // Checking and writing under one lock: ProcessPwdPrompt() can't change the state in between. The write
+        // neither blocks nor waits for another writer (see TryWriteWithoutBlocking()), so holding the lock can't keep
+        // the shell's prompt hook or another thread waiting for it.
+        const auto lock = std::lock_guard{I->lock};
+        if( !I->IsIdleLocked() )
+            return CommandResult::Busy;
+
+        // Set before writing, so that the prompt of a fast command can't arrive before it. The observer is told once
+        // the outcome is known and the lock is released.
+        I->state = TaskState::ProgramExternal;
+        const std::optional<size_t> written = I->TryWriteWithoutBlocking(_line);
+        if( !written ) {
+            I->state = TaskState::Shell;
+            return CommandResult::Busy; // another thread is writing to the terminal
+        }
+        if( *written == _line.size() ) {
+            result = CommandResult::Sent;
+            state_changed = true;
+        }
+        else {
+            Log::Warn("failed to write a command line, {} of {} bytes written", *written, _line.size());
+            if( ContainsLineEnd(_line.substr(0, *written)) )
+                state_changed = true; // the shell got a line and is busy with it until its next prompt
+            else
+                I->state = TaskState::Shell; // nothing written, or only the start of a line that waits at the prompt
+        }
+    }
+    if( state_changed )
+        I->DoOnStateChangedCallout(TaskState::ProgramExternal);
+    return result;
 }
 
 void ShellTask::Impl::CleanUp()
@@ -820,6 +915,7 @@ void ShellTask::Impl::DoCleanUp()
     suppressed_mismatches = 0;
     requested_cwd = "";
     cwd = "";
+    prompts_seen = 0;
 
     SetState(TaskState::Inactive);
 }
@@ -863,6 +959,8 @@ void ShellTask::ChDir(const std::filesystem::path &_new_cwd)
         return;
 
     const auto requested_cwd = EnsureTrailingSlash(_new_cwd.generic_string());
+    if( !IsSafeForShellFeed(requested_cwd) )
+        return;
 
     {
         const auto lock = std::lock_guard{I->lock};
@@ -885,7 +983,7 @@ void ShellTask::ChDir(const std::filesystem::path &_new_cwd)
     std::string child_feed;
     // pass ctrl+C to shell to ensure that no previous user input (if any) will stay
     child_feed += '\003';
-    child_feed += " cd ";
+    child_feed += " cd -- ";
     // cd command don't like trailing slashes, so remove it
     child_feed += EscapeShellFeed(EnsureNoTrailingSlash(requested_cwd));
     child_feed += '\n';
@@ -894,10 +992,15 @@ void ShellTask::ChDir(const std::filesystem::path &_new_cwd)
     WriteChildInput(child_feed);
 }
 
-bool ShellTask::IsCurrentWD(const std::string_view _what) const noexcept
+bool ShellTask::IsCurrentWD(const std::string_view _what) const
 {
-    const auto lock = std::lock_guard{I->lock};
-    return PathsEquivalent(I->cwd, _what);
+    // Compared without the lock: comparing the folders does file I/O, which may take long, e.g. on a stalled volume.
+    std::string cwd;
+    {
+        const auto lock = std::lock_guard{I->lock};
+        cwd = I->cwd;
+    }
+    return PathsEquivalent(cwd, _what);
 }
 
 void ShellTask::Execute(const char *_short_fn, const char *_at, const char *_parameters)
@@ -905,7 +1008,17 @@ void ShellTask::Execute(const char *_short_fn, const char *_at, const char *_par
     if( I->state != TaskState::Shell )
         return;
 
-    const std::string cmd = EscapeShellFeed(_short_fn);
+    if( _short_fn == nullptr || _short_fn[0] == '\0' )
+        return;
+    const std::string_view short_fn{_short_fn};
+    if( short_fn.contains('/') || !IsSafeForShellFeed(short_fn) )
+        return;
+    if( _at != nullptr && !IsSafeForShellFeed(_at) )
+        return;
+    if( _parameters != nullptr && !IsSafeForShellFeed(_parameters) )
+        return;
+
+    const std::string cmd = EscapeShellFeed(short_fn);
 
     // process cwd stuff if any
     std::optional<std::string> cwd;
@@ -927,7 +1040,7 @@ void ShellTask::Execute(const char *_short_fn, const char *_at, const char *_par
 
     std::string input;
     if( cwd )
-        input = fmt::format("cd {}; ./{}{}{}\n",
+        input = fmt::format("cd -- {} && ./{}{}{}\n",
                             EscapeShellFeed(*cwd),
                             cmd,
                             _parameters != nullptr ? " " : "",
@@ -947,6 +1060,15 @@ void ShellTask::ExecuteWithFullPath(const std::filesystem::path &_binary_path,
     if( I->state != TaskState::Shell )
         return;
 
+    if( _binary_path.empty() || !IsSafeForShellFeed(_binary_path.native()) )
+        return;
+    if( !_at.empty() && !IsSafeForShellFeed(_at.native()) )
+        return;
+    for( const auto &arg : _arguments ) {
+        if( !IsSafeForShellFeed(arg) )
+            return;
+    }
+
     std::optional<std::string> target_cwd;
     if( !_at.empty() ) {
         std::string dir = _at.native();
@@ -958,9 +1080,9 @@ void ShellTask::ExecuteWithFullPath(const std::filesystem::path &_binary_path,
 
     std::string cmd;
     if( target_cwd ) {
-        cmd = "cd ";
+        cmd = "cd -- ";
         cmd += EscapeShellFeed(*target_cwd);
-        cmd += "; ";
+        cmd += " && ";
     }
     cmd += EscapeShellFeed(_binary_path.native());
     for( auto &arg : _arguments ) {
@@ -1040,6 +1162,54 @@ std::vector<std::string> ShellTask::ChildrenList() const
 
     free(proc_list);
     return result;
+}
+
+// True if a live process other than _except belongs to the process group _pgid. Zombies are skipped: they have ended
+// and can't read from the terminal. Nothing if the system can't tell.
+static std::optional<bool> HasOtherLiveProcessInGroup(pid_t _pgid, pid_t _except)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PGRP, _pgid};
+    for( int attempt = 0; attempt != 4; ++attempt ) {
+        size_t size = 0;
+        if( sysctl(mib, 4, nullptr, &size, nullptr, 0) != 0 )
+            return std::nullopt;
+        // Room for a few more processes that may start meanwhile.
+        std::vector<kinfo_proc> procs((size / sizeof(kinfo_proc)) + 4);
+        size = procs.size() * sizeof(kinfo_proc);
+        if( sysctl(mib, 4, procs.data(), &size, nullptr, 0) != 0 ) {
+            if( errno == ENOMEM )
+                continue; // the group has grown in between
+            return std::nullopt;
+        }
+        procs.resize(size / sizeof(kinfo_proc));
+        return std::ranges::any_of(procs, [_except](const kinfo_proc &_proc) {
+            return _proc.kp_proc.p_pid != _except && _proc.kp_proc.p_stat != SZOMB;
+        });
+    }
+    return std::nullopt;
+}
+
+bool ShellTask::Impl::IsIdleLocked() const
+{
+    if( state != TaskState::Shell || prompts_seen == 0 || temporary_suppressed || !requested_cwd.empty() ||
+        master_fd < 0 || shell_pid <= 0 )
+        return false;
+    const pid_t pid = shell_pid;
+    const pid_t pgid = getpgid(pid);
+    if( pgid < 0 )
+        return false;
+    if( tcgetpgrp(master_fd) != pgid )
+        return false; // a job runs in the foreground, or the terminal can't tell
+    // E.g. a command substitution, or a program started by a key binding of the line editor.
+    const std::optional<bool> others = HasOtherLiveProcessInGroup(pgid, pid);
+    return others.has_value() && !*others;
+}
+
+bool ShellTask::IsAtIdlePrompt() const
+{
+    // master_fd is closed under this lock when the shell is cleaned up.
+    const auto lock = std::lock_guard{I->lock};
+    return I->IsIdleLocked();
 }
 
 int ShellTask::ShellPID() const

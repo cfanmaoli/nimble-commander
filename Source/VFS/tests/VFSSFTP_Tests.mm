@@ -2,11 +2,20 @@
 #include "Tests.h"
 #include "TestEnv.h"
 #include <VFS/NetSFTP.h>
+#include "../source/NetSFTP/OpenSSHSession.h"
 #include <Base/dispatch_cpp.h>
 #include <Base/DispatchGroup.h>
 #include <Base/WriteAtomically.h>
+#include <Base/algo.h>
 #include <set>
 #include <dirent.h>
+#include <csignal>
+#include <fstream>
+#include <iostream>
+#include <random>
+#include <sys/stat.h>
+#include <thread>
+#include <libproc.h>
 
 using namespace nc;
 using namespace nc::vfs;
@@ -173,7 +182,8 @@ static const std::string_view g_Alpine_RootED25519 = g_Alpine_User4ED25519;
 
 static std::shared_ptr<SFTPHost> hostForAlpine_User1_Pwd()
 {
-    return std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User1, g_Alpine_User1Passwd, "", g_Alpine_Port);
+    return std::make_shared<SFTPHost>(
+        g_Alpine_Address, g_Alpine_User1, g_Alpine_User1Passwd, "", g_Alpine_Port, "", SFTPEngine::LibSSH2);
 }
 
 static std::shared_ptr<SFTPHost> hostForAlpine_User2_RSA()
@@ -182,7 +192,8 @@ static std::shared_ptr<SFTPHost> hostForAlpine_User2_RSA()
     const auto path = td.directory / "key";
     REQUIRE(nc::base::WriteAtomically(
         path, {reinterpret_cast<const std::byte *>(g_Alpine_User2RSA.data()), g_Alpine_User2RSA.length()}));
-    return std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User2, "", path, g_Alpine_Port);
+    return std::make_shared<SFTPHost>(
+        g_Alpine_Address, g_Alpine_User2, "", path, g_Alpine_Port, "", SFTPEngine::LibSSH2);
 }
 
 static std::shared_ptr<SFTPHost> hostForAlpine_User3_ECDSA()
@@ -191,7 +202,8 @@ static std::shared_ptr<SFTPHost> hostForAlpine_User3_ECDSA()
     const auto path = td.directory / "key";
     REQUIRE(nc::base::WriteAtomically(
         path, {reinterpret_cast<const std::byte *>(g_Alpine_User3ECDSA.data()), g_Alpine_User3ECDSA.length()}));
-    return std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User3, "", path, g_Alpine_Port);
+    return std::make_shared<SFTPHost>(
+        g_Alpine_Address, g_Alpine_User3, "", path, g_Alpine_Port, "", SFTPEngine::LibSSH2);
 }
 
 static std::shared_ptr<SFTPHost> hostForAlpine_User4_ED25519()
@@ -200,12 +212,14 @@ static std::shared_ptr<SFTPHost> hostForAlpine_User4_ED25519()
     const auto path = td.directory / "key";
     REQUIRE(nc::base::WriteAtomically(
         path, {reinterpret_cast<const std::byte *>(g_Alpine_User4ED25519.data()), g_Alpine_User4ED25519.length()}));
-    return std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User4, "", path, g_Alpine_Port);
+    return std::make_shared<SFTPHost>(
+        g_Alpine_Address, g_Alpine_User4, "", path, g_Alpine_Port, "", SFTPEngine::LibSSH2);
 }
 
 static std::shared_ptr<SFTPHost> hostForAlpine_User6_Passwd()
 {
-    return std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User6, g_Alpine_User6Passwd, "", g_Alpine_Port);
+    return std::make_shared<SFTPHost>(
+        g_Alpine_Address, g_Alpine_User6, g_Alpine_User6Passwd, "", g_Alpine_Port, "", SFTPEngine::LibSSH2);
 }
 
 static std::shared_ptr<SFTPHost> hostForAlpine_User7_RSA_Passwd()
@@ -214,7 +228,8 @@ static std::shared_ptr<SFTPHost> hostForAlpine_User7_RSA_Passwd()
     const auto path = td.directory / "key";
     REQUIRE(nc::base::WriteAtomically(
         path, {reinterpret_cast<const std::byte *>(g_Alpine_User7RSA.data()), g_Alpine_User7RSA.length()}));
-    return std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User7, g_Alpine_User7Passwd, path, g_Alpine_Port);
+    return std::make_shared<SFTPHost>(
+        g_Alpine_Address, g_Alpine_User7, g_Alpine_User7Passwd, path, g_Alpine_Port, "", SFTPEngine::LibSSH2);
 }
 
 static std::shared_ptr<SFTPHost> hostForAlpine_User8_ECDSA_Passwd()
@@ -223,7 +238,8 @@ static std::shared_ptr<SFTPHost> hostForAlpine_User8_ECDSA_Passwd()
     const auto path = td.directory / "key";
     REQUIRE(nc::base::WriteAtomically(
         path, {reinterpret_cast<const std::byte *>(g_Alpine_User8ECDSA.data()), g_Alpine_User8ECDSA.length()}));
-    return std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User8, g_Alpine_User8Passwd, path, g_Alpine_Port);
+    return std::make_shared<SFTPHost>(
+        g_Alpine_Address, g_Alpine_User8, g_Alpine_User8Passwd, path, g_Alpine_Port, "", SFTPEngine::LibSSH2);
 }
 
 static std::shared_ptr<SFTPHost> hostForAlpine_User9_ED25519_Passwd()
@@ -232,7 +248,8 @@ static std::shared_ptr<SFTPHost> hostForAlpine_User9_ED25519_Passwd()
     const auto path = td.directory / "key";
     REQUIRE(nc::base::WriteAtomically(
         path, {reinterpret_cast<const std::byte *>(g_Alpine_User9ED25519.data()), g_Alpine_User9ED25519.length()}));
-    return std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User9, g_Alpine_User9Passwd, path, g_Alpine_Port);
+    return std::make_shared<SFTPHost>(
+        g_Alpine_Address, g_Alpine_User9, g_Alpine_User9Passwd, path, g_Alpine_Port, "", SFTPEngine::LibSSH2);
 }
 
 static std::shared_ptr<SFTPHost> hostForAlpine_Root_ED25519()
@@ -241,14 +258,18 @@ static std::shared_ptr<SFTPHost> hostForAlpine_Root_ED25519()
     const auto path = td.directory / "key";
     REQUIRE(nc::base::WriteAtomically(
         path, {reinterpret_cast<const std::byte *>(g_Alpine_RootED25519.data()), g_Alpine_RootED25519.length()}));
-    return std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_root, "", path, g_Alpine_Port);
+    return std::make_shared<SFTPHost>(
+        g_Alpine_Address, g_Alpine_root, "", path, g_Alpine_Port, "", SFTPEngine::LibSSH2);
 }
 
 static void TestAlpineLayoutWithHost(SFTPHost &_host)
 {
     // Check the Junction Path of this host
-    CHECK(_host.JunctionPath() == std::string_view(g_Alpine_Address));
-    CHECK(_host.MakePathVerbose("/Blah/") == "sftp://"s + _host.User() + "@" + g_Alpine_Address + "/Blah/");
+    CHECK(_host.JunctionPath() == _host.ServerUrl());
+    if( _host.User().empty() )
+        CHECK(_host.MakePathVerbose("/Blah/") == "sftp://"s + _host.ServerUrl() + "/Blah/");
+    else
+        CHECK(_host.MakePathVerbose("/Blah/") == "sftp://"s + _host.User() + "@" + _host.ServerUrl() + "/Blah/");
 
     // Get the listing of a root directory
     VFSListingPtr root_listing = _host.FetchDirectoryListing("/", 0).value();
@@ -536,18 +557,931 @@ TEST_CASE(PREFIX "Invalid auth", "[docker]")
         passwdrsa, {reinterpret_cast<const std::byte *>(g_Alpine_User7RSA.data()), g_Alpine_User7RSA.length()}));
 
     // invalid user
-    CHECK_THROWS_AS(std::make_shared<SFTPHost>(g_Alpine_Address, "Somebody", "Hello, World!", "", g_Alpine_Port),
+    CHECK_THROWS_AS(std::make_shared<SFTPHost>(
+                        g_Alpine_Address, "Somebody", "Hello, World!", "", g_Alpine_Port, "", SFTPEngine::LibSSH2),
                     ErrorException);
 
     // invalid password
-    CHECK_THROWS_AS(std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User1, "Hello, World!", "", g_Alpine_Port),
+    CHECK_THROWS_AS(std::make_shared<SFTPHost>(
+                        g_Alpine_Address, g_Alpine_User1, "Hello, World!", "", g_Alpine_Port, "", SFTPEngine::LibSSH2),
                     ErrorException);
 
     // wrong key type for user (RSA key presented to an ECDSA-keyed user)
-    CHECK_THROWS_AS(std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User3, "", rsa, g_Alpine_Port),
-                    ErrorException);
+    CHECK_THROWS_AS(
+        std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User3, "", rsa, g_Alpine_Port, "", SFTPEngine::LibSSH2),
+        ErrorException);
 
     // invalid password for a key
-    CHECK_THROWS_AS(std::make_shared<SFTPHost>(g_Alpine_Address, g_Alpine_User7, "Blah", passwdrsa, g_Alpine_Port),
+    CHECK_THROWS_AS(std::make_shared<SFTPHost>(
+                        g_Alpine_Address, g_Alpine_User7, "Blah", passwdrsa, g_Alpine_Port, "", SFTPEngine::LibSSH2),
                     ErrorException);
+}
+
+//==================================================================================================
+// The OpenSSH engine. Every test runs the system ssh with a temporary configuration (-F), a temporary
+// known_hosts file and no agent, so neither the user's ~/.ssh nor their agent are involved.
+
+namespace {
+
+struct OpenSSHEnv {
+    TestDir dir;
+    std::filesystem::path config;
+    std::filesystem::path known_hosts;
+
+    OpenSSHEnv()
+    {
+        config = dir.directory / "ssh_config";
+        known_hosts = dir.directory / "known_hosts";
+        WriteKey("user2_rsa", g_Alpine_User2RSA);
+        WriteKey("user3_ecdsa", g_Alpine_User3ECDSA);
+        WriteKey("user4_ed25519", g_Alpine_User4ED25519);
+        WriteKey("user9_ed25519", g_Alpine_User9ED25519);
+        {
+            const std::ofstream empty{known_hosts};
+        }
+        std::ofstream cfg{config};
+        cfg << "Host nc-alias\n"
+            << "    HostName " << g_Alpine_Address << "\n"
+            << "    Port " << g_Alpine_Port << "\n"
+            << "    User " << g_Alpine_User4 << "\n"
+            << "    IdentityFile " << Key("user4_ed25519") << "\n"
+            << "Host nc-alias-root\n"
+            << "    HostName " << g_Alpine_Address << "\n"
+            << "    Port " << g_Alpine_Port << "\n"
+            << "    User root\n"
+            << "    IdentityFile " << Key("user4_ed25519") << "\n"
+            << "Host *\n"
+            << "    StrictHostKeyChecking accept-new\n"
+            << "    IdentitiesOnly yes\n"
+            << "    IdentityAgent none\n"
+            << "    GlobalKnownHostsFile /dev/null\n"
+            << "    UserKnownHostsFile " << known_hosts.native() << "\n"
+            << "    LogLevel ERROR\n";
+    }
+
+    [[nodiscard]] std::string Key(const char *_name) const { return (dir.directory / _name).native(); }
+
+    void WriteKey(const char *_name, std::string_view _key) const
+    {
+        const auto path = dir.directory / _name;
+        REQUIRE(nc::base::WriteAtomically(path, {reinterpret_cast<const std::byte *>(_key.data()), _key.length()}));
+        REQUIRE(chmod(path.c_str(), 0600) == 0);
+    }
+
+    [[nodiscard]] std::vector<std::string> Arguments() const { return {"-F", config.native()}; }
+
+    [[nodiscard]] SFTPHostOptions Options(std::string _server) const
+    {
+        SFTPHostOptions options;
+        options.server = std::move(_server);
+        options.engine = SFTPEngine::OpenSSH;
+        options.ssh_arguments = Arguments();
+        return options;
+    }
+
+    // user4 through the alias
+    [[nodiscard]] std::shared_ptr<SFTPHost> Host() const { return std::make_shared<SFTPHost>(Options("nc-alias")); }
+
+    [[nodiscard]] sftp::OpenSSHSession::Params SessionParams() const
+    {
+        sftp::OpenSSHSession::Params params;
+        params.destination = "nc-alias";
+        params.extra_arguments = Arguments();
+        return params;
+    }
+};
+
+std::vector<std::byte> RandomBytes(size_t _size, unsigned _seed)
+{
+    std::mt19937 gen(_seed);
+    std::vector<std::byte> bytes(_size);
+    for( auto &b : bytes )
+        b = static_cast<std::byte>(gen() & 0xFF);
+    return bytes;
+}
+
+bool WaitUntilProcessIsGone(pid_t _pid)
+{
+    for( int i = 0; i < 500; ++i ) {
+        if( kill(_pid, 0) != 0 && errno == ESRCH )
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "OpenSSH: a Host alias from the ssh config resolves", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+    CHECK(host->Engine() == SFTPEngine::OpenSSH);
+    CHECK(host->HomeDir() == "/home/user4");
+    CHECK(host->JunctionPath() == std::string_view("nc-alias"));
+    TestAlpineLayoutWithHost(*host);
+}
+
+TEST_CASE(PREFIX "OpenSSH: explicit user, port and key override the config", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.user = g_Alpine_User2;
+    options.port = g_Alpine_Port;
+    options.keypath = env.Key("user2_rsa");
+    const auto host = std::make_shared<SFTPHost>(options);
+    CHECK(host->HomeDir() == "/home/user2");
+    TestAlpineLayoutWithHost(*host);
+}
+
+TEST_CASE(PREFIX "OpenSSH: stat and lstat", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+
+    const std::expected<VFSStat, Error> st = host->Stat("/etc/nc_sftp_test", 0);
+    REQUIRE(st);
+    CHECK(st->size == 16);
+    CHECK(S_ISREG(st->mode));
+    CHECK(st->meaning.mtime);
+
+    const std::expected<VFSStat, Error> lst = host->Stat("/etc/os-release", VFSFlags::F_NoFollow);
+    REQUIRE(lst);
+    CHECK(S_ISLNK(lst->mode));
+
+    const std::expected<VFSStat, Error> fst = host->Stat("/etc/os-release", 0);
+    REQUIRE(fst);
+    CHECK(S_ISREG(fst->mode));
+}
+
+TEST_CASE(PREFIX "OpenSSH: write and read back a file larger than the pipelining window", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+    const std::string path = "/home/user4/big.bin";
+    constexpr size_t size = (sftp::OpenSSHSession::MaxBytesInFlight * 2) + 12'345;
+    const std::vector<std::byte> data = RandomBytes(size, 42);
+
+    SECTION("in one call")
+    {
+        const VFSFilePtr file = host->CreateFile(path).value();
+        REQUIRE(file->Open(VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_Truncate | S_IRUSR | S_IWUSR));
+        REQUIRE(file->Write(data.data(), data.size()) == data.size());
+        REQUIRE(file->Close());
+    }
+    SECTION("in odd pieces")
+    {
+        const VFSFilePtr file = host->CreateFile(path).value();
+        REQUIRE(file->Open(VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_Truncate | S_IRUSR | S_IWUSR));
+        for( size_t off = 0; off < size; ) {
+            const size_t chunk = std::min<size_t>(1'000'003, size - off);
+            REQUIRE(file->Write(data.data() + off, chunk) == chunk);
+            off += chunk;
+        }
+        REQUIRE(file->Close());
+    }
+
+    CHECK(host->Stat(path, 0).value().size == size);
+
+    {
+        const VFSFilePtr file = host->CreateFile(path).value();
+        REQUIRE(file->Open(VFSFlags::OF_Read));
+        CHECK(file->Size() == size);
+        std::vector<std::byte> back(size);
+        size_t total = 0;
+        while( total < size ) {
+            const std::expected<size_t, Error> rc = file->Read(back.data() + total, size - total);
+            REQUIRE(rc);
+            if( *rc == 0 )
+                break;
+            total += *rc;
+        }
+        CHECK(total == size);
+        CHECK(back == data);
+        CHECK(file->Read(back.data(), 100) == 0); // EOF
+    }
+    {
+        // random access in odd steps
+        const VFSFilePtr file = host->CreateFile(path).value();
+        REQUIRE(file->Open(VFSFlags::OF_Read));
+        const uint64_t offset = 5'000'017;
+        REQUIRE(file->Seek(offset, VFSFile::Seek_Set) == offset);
+        std::vector<std::byte> back(77'777);
+        REQUIRE(file->Read(back.data(), back.size()) == back.size());
+        CHECK(std::equal(back.begin(), back.end(), data.begin() + offset));
+    }
+
+    REQUIRE(host->Unlink(path));
+}
+
+TEST_CASE(PREFIX "OpenSSH: rename, also over an existing file", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+    const auto write = [&](const std::string &_path, std::string_view _content) {
+        const VFSFilePtr file = host->CreateFile(_path).value();
+        REQUIRE(file->Open(VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_Truncate | S_IRUSR | S_IWUSR));
+        REQUIRE(file->Write(_content.data(), _content.size()) == _content.size());
+        REQUIRE(file->Close());
+    };
+    write("/home/user4/a.txt", "AAA");
+    write("/home/user4/c.txt", "CCCCC");
+
+    REQUIRE(host->Rename("/home/user4/a.txt", "/home/user4/b.txt"));
+    CHECK(!host->Exists("/home/user4/a.txt"));
+    CHECK(host->Stat("/home/user4/b.txt", 0).value().size == 3);
+
+    REQUIRE(host->Rename("/home/user4/b.txt", "/home/user4/c.txt"));
+    CHECK(!host->Exists("/home/user4/b.txt"));
+    CHECK(host->Stat("/home/user4/c.txt", 0).value().size == 3);
+
+    REQUIRE(host->Unlink("/home/user4/c.txt"));
+}
+
+TEST_CASE(PREFIX "OpenSSH: rename over an existing file without posix-rename", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto write = [](SFTPHost &_host, const std::string &_path, std::string_view _content) {
+        const VFSFilePtr file = _host.CreateFile(_path).value();
+        REQUIRE(file->Open(VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_Truncate | S_IRUSR | S_IWUSR));
+        REQUIRE(file->Write(_content.data(), _content.size()) == _content.size());
+        REQUIRE(file->Close());
+    };
+
+    // the session level: the server offers posix-rename, which replaces the target atomically
+    {
+        auto session = sftp::OpenSSHSession::Connect(env.SessionParams());
+        REQUIRE(session);
+        CHECK((*session)->ServerVersion().HasExtension("posix-rename@openssh.com"));
+        const auto host = env.Host();
+        write(*host, "/home/user4/pr-a.txt", "AAA");
+        write(*host, "/home/user4/pr-b.txt", "BBBBB");
+        CHECK(!(*session)->Rename("/home/user4/pr-a.txt", "/home/user4/pr-b.txt")); // plain SFTP refuses
+        REQUIRE((*session)->RenameReplacing("/home/user4/pr-a.txt", "/home/user4/pr-b.txt"));
+        CHECK(host->Stat("/home/user4/pr-b.txt", 0).value().size == 3);
+        CHECK(!host->Exists("/home/user4/pr-a.txt"));
+        REQUIRE(host->Unlink("/home/user4/pr-b.txt"));
+    }
+
+    // a server without it: the host falls back to "rm + mv"
+    SFTPHostOptions options = env.Options("nc-alias");
+    options.ignored_extensions = {"posix-rename@openssh.com"};
+    const auto host = std::make_shared<SFTPHost>(options);
+    {
+        auto conn = host->GetConnection();
+        REQUIRE(conn);
+        CHECK((*conn)->RenameReplacing("/home/user4/x", "/home/user4/y").error() ==
+              Error{sftp::ErrorDomain, sftp::Errors::fx_op_unsupported});
+        host->ReturnConnection(std::move(*conn));
+    }
+    write(*host, "/home/user4/fb-a.txt", "AAA");
+    write(*host, "/home/user4/fb-c.txt", "CCCCC");
+    REQUIRE(host->Rename("/home/user4/fb-a.txt", "/home/user4/fb-c.txt"));
+    CHECK(!host->Exists("/home/user4/fb-a.txt"));
+    CHECK(host->Stat("/home/user4/fb-c.txt", 0).value().size == 3);
+    REQUIRE(host->Unlink("/home/user4/fb-c.txt"));
+}
+
+TEST_CASE(PREFIX "OpenSSH: directories", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+    REQUIRE(host->CreateDirectory("/home/user4/dir", 0755));
+    CHECK(host->IsDirectory("/home/user4/dir", 0));
+    CHECK((host->Stat("/home/user4/dir", 0).value().mode & 0777) == 0755);
+    REQUIRE(host->CreateDirectory("/home/user4/dir/sub", 0700));
+
+    const std::expected<void, Error> not_empty = host->RemoveDirectory("/home/user4/dir");
+    REQUIRE(!not_empty);
+    CHECK(not_empty.error().Domain() == sftp::ErrorDomain);
+
+    const auto listing = host->FetchDirectoryListing("/home/user4/dir", VFSFlags::F_NoDotDot).value();
+    REQUIRE(listing->Count() == 1);
+    CHECK(listing->Filename(0) == "sub");
+    CHECK(listing->IsDir(0));
+
+    REQUIRE(host->RemoveDirectory("/home/user4/dir/sub"));
+    REQUIRE(host->RemoveDirectory("/home/user4/dir"));
+    CHECK(!host->Exists("/home/user4/dir"));
+}
+
+TEST_CASE(PREFIX "OpenSSH: symlinks", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+    REQUIRE(host->CreateSymlink("/home/user4/lnk", "/etc/nc_sftp_test"));
+    CHECK(host->ReadSymlink("/home/user4/lnk") == "/etc/nc_sftp_test");
+    CHECK(S_ISLNK(host->Stat("/home/user4/lnk", VFSFlags::F_NoFollow).value().mode));
+
+    const auto listing = host->FetchDirectoryListing("/home/user4", VFSFlags::F_NoDotDot).value();
+    bool found = false;
+    for( unsigned i = 0; i < listing->Count(); ++i )
+        if( listing->Filename(i) == "lnk" ) {
+            found = true;
+            CHECK(listing->IsSymlink(i));
+            CHECK(listing->Symlink(i) == "/etc/nc_sftp_test");
+            CHECK(listing->Size(i) == 16); // the size of the target
+        }
+    CHECK(found);
+    REQUIRE(host->Unlink("/home/user4/lnk"));
+}
+
+TEST_CASE(PREFIX "OpenSSH: permissions and times", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+    const auto path = "/home/user4/attrs";
+    REQUIRE(easy::VFSEasyCreateEmptyFile(path, host));
+
+    REQUIRE(host->SetPermissions(path, 0640));
+    CHECK((host->Stat(path, 0).value().mode & 07777) == 0640);
+
+    REQUIRE(host->SetTimes(path, std::nullopt, 1'000'000'000, std::nullopt, 1'100'000'000));
+    const VFSStat st = host->Stat(path, 0).value();
+    CHECK(st.mtime.tv_sec == 1'000'000'000);
+    CHECK(st.atime.tv_sec == 1'100'000'000);
+
+    REQUIRE(host->SetTimes(path, std::nullopt, 1'200'000'000, std::nullopt, std::nullopt));
+    CHECK(host->Stat(path, 0).value().mtime.tv_sec == 1'200'000'000);
+    CHECK(host->Stat(path, 0).value().atime.tv_sec == 1'100'000'000);
+
+    REQUIRE(host->Unlink(path));
+}
+
+TEST_CASE(PREFIX "OpenSSH: chown", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = std::make_shared<SFTPHost>(env.Options("nc-alias-root"));
+    const auto path = "/root/chowntest";
+    REQUIRE(easy::VFSEasyCreateEmptyFile(path, host));
+    REQUIRE(host->SetOwnership(path, 1003, 1001));
+    const VFSStat st = host->Stat(path, 0).value();
+    CHECK(st.uid == 1003);
+    CHECK(st.gid == 1001);
+    REQUIRE(host->Unlink(path));
+}
+
+TEST_CASE(PREFIX "OpenSSH: errors are mapped", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+
+    const auto missing = host->Stat("/home/user4/does-not-exist", 0);
+    REQUIRE(!missing);
+    CHECK(missing.error() == Error{sftp::ErrorDomain, sftp::Errors::fx_no_such_file});
+
+    const VFSFilePtr file = host->CreateFile("/root/forbidden").value();
+    const auto denied = file->Open(VFSFlags::OF_Write | VFSFlags::OF_Create | S_IRUSR | S_IWUSR);
+    REQUIRE(!denied);
+    CHECK(denied.error() == Error{sftp::ErrorDomain, sftp::Errors::fx_permission_denied});
+
+    const auto listing = host->FetchDirectoryListing("/root", 0);
+    REQUIRE(!listing);
+    CHECK(listing.error() == Error{sftp::ErrorDomain, sftp::Errors::fx_permission_denied});
+
+    // errors don't kill the sessions
+    CHECK(host->Stat("/etc/nc_sftp_test", 0));
+}
+
+TEST_CASE(PREFIX "OpenSSH: connection failures carry the ssh diagnostics", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto connect = [&](SFTPHostOptions _options) -> Error {
+        try {
+            std::ignore = std::make_shared<SFTPHost>(_options);
+        } catch( const ErrorException &e ) {
+            return e.error();
+        }
+        FAIL("connected unexpectedly");
+        return Error{Error::POSIX, 0};
+    };
+
+    SECTION("wrong key")
+    {
+        SFTPHostOptions options = env.Options(g_Alpine_Address);
+        options.user = g_Alpine_User3;
+        options.port = g_Alpine_Port;
+        options.keypath = env.Key("user2_rsa");
+        const Error e = connect(options);
+        CHECK(e == Error{sftp::ErrorDomain, sftp::Errors::authentication_failed});
+        CHECK(e.LocalizedFailureReason().contains("Permission denied"));
+    }
+    SECTION("refused connection")
+    {
+        // name resolution failures are covered by the unit tests: looking up a missing name can take
+        // arbitrarily long depending on the DNS setup of the machine
+        SFTPHostOptions options = env.Options(g_Alpine_Address);
+        options.port = 1;
+        const Error e = connect(options);
+        CHECK(e == Error{sftp::ErrorDomain, sftp::Errors::connect_failed});
+        CHECK(e.LocalizedFailureReason().contains("Connection refused"));
+    }
+    SECTION("host key mismatch")
+    {
+        // a foreign key for the test server
+        std::ofstream{env.known_hosts}
+            << "[" << g_Alpine_Address << "]:" << g_Alpine_Port
+            << " ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEVyr5jry9GdvxXO5IySySIWmJbyglBLfrxaorba+wfE\n";
+        const Error e = connect(env.Options("nc-alias"));
+        CHECK(e == Error{sftp::ErrorDomain, sftp::Errors::host_key_verification_failed});
+    }
+    SECTION("an option starting with a dash is not accepted as a destination")
+    {
+        const Error e = connect(env.Options("-oProxyCommand=false"));
+        CHECK(e.Domain() == sftp::ErrorDomain);
+    }
+}
+
+TEST_CASE(PREFIX "OpenSSH: remote commands for accounts and disk space", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+    const std::expected<std::vector<VFSUser>, Error> users = host->FetchUsers();
+    REQUIRE(users);
+    CHECK(std::ranges::any_of(*users, [](const VFSUser &_u) { return _u.name == "user4" && _u.uid == 1003; }));
+    const std::expected<std::vector<VFSGroup>, Error> groups = host->FetchGroups();
+    REQUIRE(groups);
+    CHECK(std::ranges::any_of(*groups, [](const VFSGroup &_g) { return _g.name == "wheel" && _g.gid == 10; }));
+
+    const std::expected<VFSStatFS, Error> statfs = host->StatFS("/home/user4");
+    REQUIRE(statfs);
+    CHECK(statfs->total_bytes > 0);
+    CHECK(statfs->avail_bytes <= statfs->total_bytes);
+}
+
+TEST_CASE(PREFIX "OpenSSH: concurrent operations use separate sessions", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+    std::atomic_int ok = 0;
+    const nc::base::DispatchGroup grp;
+    for( int i = 0; i < 16; ++i )
+        grp.Run([&] {
+            if( host->Stat("/bin/sh", 0) )
+                ++ok;
+        });
+    grp.Wait();
+    CHECK(ok == 16);
+}
+
+TEST_CASE(PREFIX "OpenSSH: cancellation kills the session and the process is reaped", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    auto session = sftp::OpenSSHSession::Connect(env.SessionParams());
+    REQUIRE(session);
+    const pid_t pid = (*session)->ProcessID();
+    REQUIRE(pid > 0);
+    REQUIRE((*session)->Stat("/etc/nc_sftp_test", true));
+
+    const VFSCancelChecker cancel = [] { return true; };
+    {
+        const sftp::CancelScope scope(**session, cancel);
+        const auto rc = (*session)->Stat("/etc/nc_sftp_test", true);
+        REQUIRE(!rc);
+        CHECK(rc.error() == Error{Error::POSIX, ECANCELED});
+    }
+    CHECK(!(*session)->Alive());
+    session->reset();
+    CHECK(WaitUntilProcessIsGone(pid));
+
+    // connecting can be cancelled as well
+    const auto cancelled_connect = sftp::OpenSSHSession::Connect(env.SessionParams(), cancel);
+    REQUIRE(!cancelled_connect);
+    CHECK(cancelled_connect.error() == Error{Error::POSIX, ECANCELED});
+
+    // the host keeps working after a cancelled listing
+    const auto host = env.Host();
+    const auto listing = host->FetchDirectoryListing("/usr/bin", 0, cancel);
+    REQUIRE(!listing);
+    CHECK(listing.error() == Error{Error::POSIX, ECANCELED});
+    CHECK(host->FetchDirectoryListing("/usr/bin", 0));
+}
+
+TEST_CASE(PREFIX "OpenSSH: a dead ssh process is reported, not crashed on", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    auto session = sftp::OpenSSHSession::Connect(env.SessionParams());
+    REQUIRE(session);
+    const pid_t pid = (*session)->ProcessID();
+    REQUIRE(kill(pid, SIGKILL) == 0);
+
+    // writing into the closed pipe must neither raise SIGPIPE nor hang
+    std::vector<std::byte> data(1024uz * 1024);
+    const auto handle = (*session)->Open("/home/user4/never", sftp::OpenFlags::Write | sftp::OpenFlags::Create, 0600);
+    REQUIRE(!handle);
+    CHECK(handle.error() == Error{sftp::ErrorDomain, sftp::Errors::ssh_exited});
+    CHECK(!(*session)->Alive());
+    session->reset();
+    CHECK(WaitUntilProcessIsGone(pid));
+}
+
+TEST_CASE(PREFIX "OpenSSH: an unresponsive server times out", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    sftp::OpenSSHSession::Params params = env.SessionParams();
+    params.timeout = std::chrono::milliseconds(1500);
+    auto session = sftp::OpenSSHSession::Connect(params);
+    REQUIRE(session);
+    const pid_t pid = (*session)->ProcessID();
+    REQUIRE(kill(pid, SIGSTOP) == 0); // ssh stops moving data
+    const auto rc = (*session)->Stat("/etc/nc_sftp_test", true);
+    kill(pid, SIGCONT);
+    REQUIRE(!rc);
+    CHECK(rc.error() == Error{sftp::ErrorDomain, sftp::Errors::ssh_timeout});
+    session->reset();
+    CHECK(WaitUntilProcessIsGone(pid));
+}
+
+TEST_CASE(PREFIX "OpenSSH: a running shared connection is used", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto socket = env.dir.directory / "cm";
+    const std::string ssh = "/usr/bin/ssh -F '" + env.config.native() + "' -o ControlPath='" + socket.native() + "' ";
+    // a master started outside, e.g. by the user's own ssh with ControlMaster/ControlPersist
+    REQUIRE(std::system((ssh + "-o ControlMaster=yes -o ControlPersist=60 -fN nc-alias").c_str()) == 0);
+    const auto stop_master =
+        at_scope_end([&] { std::ignore = std::system((ssh + "-O exit nc-alias 2>/dev/null").c_str()); });
+    REQUIRE(std::filesystem::exists(socket));
+
+    // New logins are impossible now as the only key is gone, so everything below goes through the master.
+    std::filesystem::remove(env.Key("user4_ed25519"));
+    SFTPHostOptions options = env.Options("nc-alias");
+    options.ssh_arguments.insert(options.ssh_arguments.end(), {"-o", "ControlPath=" + socket.native()});
+    const auto host = std::make_shared<SFTPHost>(options);
+    std::vector<VFSFilePtr> files;
+    for( int i = 0; i < 3; ++i ) { // keep sessions busy so that new ones are spawned
+        files.push_back(host->CreateFile("/etc/nc_sftp_test").value());
+        REQUIRE(files.back()->Open(VFSFlags::OF_Read));
+    }
+    CHECK(host->FetchUsers());
+}
+
+TEST_CASE(PREFIX "OpenSSH: a pooled session whose ssh died is replaced", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+    REQUIRE(host->Stat("/etc/nc_sftp_test", 0)); // a session is now idle in the pool
+
+    // kill every ssh started by this test process, like a server dropping idle connections
+    std::vector<pid_t> children(256);
+    const int bytes = proc_listpids(PROC_PPID_ONLY,
+                                    static_cast<uint32_t>(getpid()),
+                                    children.data(),
+                                    static_cast<int>(children.size() * sizeof(pid_t)));
+    REQUIRE(bytes > 0);
+    children.resize(static_cast<size_t>(bytes) / sizeof(pid_t));
+    int killed = 0;
+    for( const pid_t pid : children ) {
+        char path[PROC_PIDPATHINFO_MAXSIZE] = {};
+        if( pid > 0 && proc_pidpath(pid, path, sizeof(path)) > 0 && std::string_view(path) == "/usr/bin/ssh" ) {
+            kill(pid, SIGKILL);
+            ++killed;
+        }
+    }
+    REQUIRE(killed > 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100)); // let the kernel close the pipes
+
+    // the dead session is not handed out again: the next operation just works
+    CHECK(host->Stat("/etc/nc_sftp_test", 0));
+}
+
+//==================================================================================================
+// The OpenSSH engine: passwords, passphrases and questions through SSH_ASKPASS
+
+namespace {
+
+// Installs an interactive askpass handler for the duration of a test.
+struct ScopedAskpassHandler {
+    std::mutex lock;
+    std::vector<sftp::AskpassRequest> requests;
+    explicit ScopedAskpassHandler(std::function<std::optional<std::string>(const sftp::AskpassRequest &)> _f)
+    {
+        sftp::SetInteractiveAskpassHandler([this, f = std::move(_f)](const sftp::AskpassRequest &_r) {
+            {
+                const auto guard = std::lock_guard{lock};
+                requests.push_back(_r);
+            }
+            return f(_r);
+        });
+    }
+    ~ScopedAskpassHandler() { sftp::SetInteractiveAskpassHandler(nullptr); }
+    size_t Count()
+    {
+        const auto guard = std::lock_guard{lock};
+        return requests.size();
+    }
+};
+
+// Connections started on the main thread never show prompts, so interactive cases connect from elsewhere.
+std::expected<std::shared_ptr<SFTPHost>, Error> ConnectOffMainThread(const SFTPHostOptions &_options)
+{
+    std::expected<std::shared_ptr<SFTPHost>, Error> result = std::unexpected(Error{Error::POSIX, EINVAL});
+    std::thread([&] {
+        try {
+            result = std::make_shared<SFTPHost>(_options);
+        } catch( const ErrorException &e ) {
+            result = std::unexpected(e.error());
+        }
+    }).join();
+    return result;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "OpenSSH: the stored password is used", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.port = g_Alpine_Port;
+    options.user = g_Alpine_User1;
+    options.passwd = g_Alpine_User1Passwd;
+    const auto host = std::make_shared<SFTPHost>(options);
+    CHECK(host->HomeDir() == "/home/user1");
+    TestAlpineLayoutWithHost(*host);
+}
+
+TEST_CASE(PREFIX "OpenSSH: password for an SFTP-only account", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.port = g_Alpine_Port;
+    options.user = g_Alpine_User6;
+    options.passwd = g_Alpine_User6Passwd;
+    const auto host = std::make_shared<SFTPHost>(options);
+    CHECK(host->HomeDir() == "/home/user6");
+    TestAlpineLayoutWithHost(*host);
+}
+
+TEST_CASE(PREFIX "OpenSSH: the stored passphrase unlocks a protected key", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.port = g_Alpine_Port;
+    options.user = g_Alpine_User9;
+    options.keypath = env.Key("user9_ed25519");
+    options.passwd = g_Alpine_User9Passwd;
+    const auto host = std::make_shared<SFTPHost>(options);
+    CHECK(host->HomeDir() == "/home/user9");
+}
+
+TEST_CASE(PREFIX "OpenSSH: a key passphrase is never sent as a password", "[docker][openssh]")
+{
+    // user7's key file is not accepted for user2's key, so ssh falls back to password authentication.
+    // The stored secret is user7's account password, which would let it in if it were (wrongly) used.
+    const OpenSSHEnv env;
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.port = g_Alpine_Port;
+    options.user = g_Alpine_User7;
+    options.keypath = env.Key("user2_rsa");
+    options.passwd = "_key_auth_only_7!";
+    const auto host = ConnectOffMainThread(options);
+    REQUIRE(!host);
+    CHECK(host.error() == Error{sftp::ErrorDomain, sftp::Errors::authentication_failed});
+}
+
+TEST_CASE(PREFIX "OpenSSH: a wrong password fails instead of hanging", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.port = g_Alpine_Port;
+    options.user = g_Alpine_User1;
+    options.passwd = "wrong password";
+    const auto started = std::chrono::steady_clock::now();
+    const auto host = ConnectOffMainThread(options); // no interactive handler is installed
+    REQUIRE(!host);
+    CHECK(host.error() == Error{sftp::ErrorDomain, sftp::Errors::authentication_failed});
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(30));
+}
+
+TEST_CASE(PREFIX "OpenSSH: the user is asked when nothing is stored", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    ScopedAskpassHandler handler([](const sftp::AskpassRequest &_r) -> std::optional<std::string> {
+        if( sftp::ClassifyPrompt(_r.prompt).category == sftp::PromptCategory::Password )
+            return g_Alpine_User1Passwd;
+        return std::nullopt;
+    });
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.port = g_Alpine_Port;
+    options.user = g_Alpine_User1;
+    const auto host = ConnectOffMainThread(options);
+    REQUIRE(host);
+    CHECK((*host)->HomeDir() == "/home/user1");
+    REQUIRE(handler.Count() == 1);
+    CHECK(handler.requests[0].prompt.contains("password"));
+    CHECK(handler.requests[0].destination == g_Alpine_Address);
+    CHECK(handler.requests[0].attempt == 1);
+
+    // further ssh processes (here: remote commands) reuse the typed answer instead of asking again
+    std::thread([&] { CHECK((*host)->FetchUsers()); }).join();
+    CHECK(handler.Count() == 1);
+}
+
+TEST_CASE(PREFIX "OpenSSH: nobody is asked for connections started on the main thread", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    ScopedAskpassHandler handler([](const sftp::AskpassRequest &) { return std::optional<std::string>{"x"}; });
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.port = g_Alpine_Port;
+    options.user = g_Alpine_User1;
+    REQUIRE(pthread_main_np() != 0);
+    CHECK_THROWS_AS(std::make_shared<SFTPHost>(options), ErrorException);
+    CHECK(handler.Count() == 0);
+}
+
+TEST_CASE(PREFIX "OpenSSH: a connection without prompts never asks", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    ScopedAskpassHandler handler([](const sftp::AskpassRequest &) { return std::optional<std::string>{"x"}; });
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.port = g_Alpine_Port;
+    options.user = g_Alpine_User1;
+    options.interactive = false;
+    CHECK(!ConnectOffMainThread(options));
+    CHECK(handler.Count() == 0);
+
+    options.passwd = g_Alpine_User1Passwd; // the stored password still works
+    CHECK(ConnectOffMainThread(options));
+    CHECK(handler.Count() == 0);
+}
+
+TEST_CASE(PREFIX "OpenSSH: a cancelled OS detection is tried again", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    const auto host = env.Host();
+    const auto cancelled = host->FetchUsers([] { return true; });
+    REQUIRE(!cancelled);
+    CHECK(cancelled.error() == Error{Error::POSIX, ECANCELED});
+    const auto users = host->FetchUsers();
+    REQUIRE(users);
+    CHECK(!users->empty());
+}
+
+TEST_CASE(PREFIX "OpenSSH: an unknown host key is confirmed by the user", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    SFTPHostOptions options = env.Options("nc-alias");
+    // a command line option wins over the "accept-new" of the test configuration
+    options.ssh_arguments.insert(options.ssh_arguments.end(), {"-o", "StrictHostKeyChecking=ask"});
+
+    SECTION("accepted")
+    {
+        ScopedAskpassHandler handler([](const sftp::AskpassRequest &_r) -> std::optional<std::string> {
+            return sftp::ClassifyPrompt(_r.prompt).category == sftp::PromptCategory::HostKey
+                       ? std::optional<std::string>{"yes"}
+                       : std::nullopt;
+        });
+        const auto host = ConnectOffMainThread(options);
+        REQUIRE(host);
+        REQUIRE(handler.Count() == 1);
+        CHECK(handler.requests[0].prompt.contains("fingerprint"));
+        CHECK(std::filesystem::file_size(env.known_hosts) > 0);
+    }
+    SECTION("declined")
+    {
+        ScopedAskpassHandler handler([](const sftp::AskpassRequest &) { return std::optional<std::string>{"no"}; });
+        const auto host = ConnectOffMainThread(options);
+        REQUIRE(!host);
+        CHECK(host.error() == Error{sftp::ErrorDomain, sftp::Errors::host_key_verification_failed});
+        CHECK(std::filesystem::file_size(env.known_hosts) == 0);
+    }
+}
+
+TEST_CASE(PREFIX "OpenSSH: a ProxyJump hop never gets the stored password", "[docker][openssh]")
+{
+    // The hop is the same password-only account, so its ssh asks exactly what the destination's one asks.
+    const OpenSSHEnv env;
+    {
+        std::ofstream cfg{env.config, std::ios::app};
+        cfg << "Host nc-hop\n"
+            << "    HostName " << g_Alpine_Address << "\n"
+            << "    Port " << g_Alpine_Port << "\n"
+            << "    User " << g_Alpine_User1 << "\n";
+    }
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.port = g_Alpine_Port;
+    options.user = g_Alpine_User1;
+    options.passwd = g_Alpine_User1Passwd;
+    // like ProxyJump, but through a remote command: the test server doesn't allow TCP forwarding
+    options.ssh_arguments.insert(
+        options.ssh_arguments.end(),
+        {"-o", "ProxyCommand=/usr/bin/ssh -F " + env.config.native() + " nc-hop nc 127.0.0.1 22"});
+
+    SECTION("the user is asked for the hop")
+    {
+        ScopedAskpassHandler handler([](const sftp::AskpassRequest &) -> std::optional<std::string> {
+            return g_Alpine_User1Passwd; // the user types the hop's password
+        });
+        const auto host = ConnectOffMainThread(options);
+        if( !host )
+            FAIL(host.error().Description());
+        CHECK((*host)->HomeDir() == "/home/user1");
+        REQUIRE(handler.Count() == 1);
+        CHECK(handler.requests[0].prompt.contains("password"));
+        CHECK(!handler.requests[0].from_destination);
+        CHECK(handler.requests[0].attempt == 1);
+    }
+    SECTION("nobody to ask: the hop fails")
+    {
+        const auto host = ConnectOffMainThread(options);
+        CHECK(!host);
+    }
+}
+
+TEST_CASE(PREFIX "OpenSSH: cancelling a connection closes its open question", "[docker][openssh]")
+{
+    const OpenSSHEnv env;
+    std::atomic_bool asking = false;
+    std::atomic_bool saw_abandoned = false;
+    ScopedAskpassHandler handler([&](const sftp::AskpassRequest &_r) -> std::optional<std::string> {
+        asking = true;
+        // a dialog that waits for the user, who never answers
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+        while( !_r.IsAbandoned() && std::chrono::steady_clock::now() < deadline )
+            std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        saw_abandoned = _r.IsAbandoned();
+        return std::nullopt;
+    });
+    SFTPHostOptions options = env.Options(g_Alpine_Address);
+    options.port = g_Alpine_Port;
+    options.user = g_Alpine_User1;
+
+    std::atomic_bool cancel = false;
+    std::expected<std::shared_ptr<SFTPHost>, Error> result = std::unexpected(Error{Error::POSIX, EINVAL});
+    std::thread connecting([&] {
+        try {
+            result = std::make_shared<SFTPHost>(options, [&] { return cancel.load(); });
+        } catch( const ErrorException &e ) {
+            result = std::unexpected(e.error());
+        }
+    });
+    for( int i = 0; i < 1000 && !asking; ++i )
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    REQUIRE(asking);
+    const auto cancelled_at = std::chrono::steady_clock::now();
+    cancel = true;
+    connecting.join();
+    CHECK(std::chrono::steady_clock::now() - cancelled_at < std::chrono::seconds{5});
+    REQUIRE(!result);
+    CHECK(result.error() == Error{Error::POSIX, ECANCELED});
+    for( int i = 0; i < 500 && !saw_abandoned; ++i )
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    CHECK(saw_abandoned);
+}
+
+//==================================================================================================
+// Throughput of both engines, run explicitly with: VFSIT "[sftp-perf]"
+// Writes and reads back a 100 MB file with 2 MB buffers, the buffer size of the copying operation.
+
+TEST_CASE("SFTP throughput of the engines", "[.][docker][sftp-perf]")
+{
+    const OpenSSHEnv env;
+    constexpr size_t size = 100uz * 1024 * 1024;
+    constexpr size_t buffer = 2uz * 1024 * 1024;
+    const std::vector<std::byte> data = RandomBytes(size, 7);
+    std::vector<std::byte> back(size);
+
+    const auto measure = [&](const char *_name, const std::shared_ptr<SFTPHost> &_host) {
+        const std::string path = _host->HomeDir() + "/perf.bin";
+        for( int round = 0; round < 3; ++round ) {
+            const auto t0 = std::chrono::steady_clock::now();
+            {
+                const VFSFilePtr file = _host->CreateFile(path).value();
+                REQUIRE(
+                    file->Open(VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_Truncate | S_IRUSR | S_IWUSR));
+                for( size_t off = 0; off < size; ) {
+                    const auto rc = file->Write(data.data() + off, std::min(buffer, size - off));
+                    REQUIRE(rc);
+                    REQUIRE(*rc > 0);
+                    off += *rc;
+                }
+                REQUIRE(file->Close());
+            }
+            const auto t1 = std::chrono::steady_clock::now();
+            {
+                const VFSFilePtr file = _host->CreateFile(path).value();
+                REQUIRE(file->Open(VFSFlags::OF_Read));
+                size_t off = 0;
+                while( off < size ) {
+                    const auto rc = file->Read(back.data() + off, std::min(buffer, size - off));
+                    REQUIRE(rc);
+                    if( *rc == 0 )
+                        break;
+                    off += *rc;
+                }
+                REQUIRE(off == size);
+            }
+            const auto t2 = std::chrono::steady_clock::now();
+            CHECK(back == data);
+            const auto mbps = [&](auto _d) { return 100.0 / std::chrono::duration<double>(_d).count(); };
+            std::cout << _name << " round " << round << ": write " << mbps(t1 - t0) << " MB/s, read " << mbps(t2 - t1)
+                      << " MB/s\n";
+        }
+        REQUIRE(_host->Unlink(path));
+    };
+
+    const auto libssh2 = std::make_shared<SFTPHost>(
+        g_Alpine_Address, g_Alpine_User4, "", env.Key("user4_ed25519"), g_Alpine_Port, "", SFTPEngine::LibSSH2);
+    measure("libssh2", libssh2);
+    measure("OpenSSH", env.Host());
 }

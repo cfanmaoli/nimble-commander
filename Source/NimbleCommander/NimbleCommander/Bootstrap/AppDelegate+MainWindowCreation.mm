@@ -96,7 +96,9 @@ static bool RestoreFilePanelStateFromLastOpenedWindow(MainWindowFilePanelState *
                                                                                     *self.networkConnectionsManager,
                                                                                     self.temporaryFileStorage,
                                                                                     self.nativeFSManager,
-                                                                                    self.tagsStorage);
+                                                                                    self.tagsStorage,
+                                                                                    self.actionsShortcutsManager,
+                                                                                    self.fileOpener);
     return actions_map;
 }
 

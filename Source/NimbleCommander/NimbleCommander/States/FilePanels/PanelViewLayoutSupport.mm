@@ -331,6 +331,7 @@ using namespace nc::panel;
     bool m_IsDirty;
     PanelViewLayoutsStorage *m_Storage;
     PanelViewLayoutsStorage::ObservationTicket m_Ticket;
+    __weak NSMenu *m_Menu;
 }
 
 - (id)initWithStorage:(PanelViewLayoutsStorage &)_storage
@@ -344,27 +345,47 @@ using namespace nc::panel;
     return self;
 }
 
+- (void)attachToMenu:(NSMenu *)_menu
+{
+    m_Menu = _menu;
+    _menu.delegate = self;
+    m_IsDirty = true;
+    [self updateTitlesIfNeeded:_menu];
+}
+
 - (void)layoutsHaveChanged
 {
-    m_IsDirty = true;
+    // The titles are kept up to date even while the menu is not shown, as they are read without opening the menu,
+    // e.g. by the command palette.
+    dispatch_or_run_in_main_queue([self] {
+        self->m_IsDirty = true;
+        if( NSMenu *const menu = self->m_Menu )
+            [self updateTitlesIfNeeded:menu];
+    });
+}
+
+- (void)updateTitlesIfNeeded:(NSMenu *)_menu
+{
+    if( !m_IsDirty || _menu == nil )
+        return;
+    int index = 0;
+    for( NSMenuItem *item in _menu.itemArray ) {
+        // A missing layout gets the fallback name too, its item is disabled (see ToggleLayout::Predicate())
+        const auto l = m_Storage->GetLayout(index);
+        item.title =
+            (l && !l->name.empty())
+                ? [NSString stringWithUTF8StdString:l->name]
+                : [NSString stringWithFormat:NSLocalizedString(@"Layout #%d", "Fallback name for an unnamed layout"),
+                                             index + 1];
+        index++;
+    }
+    m_IsDirty = false;
 }
 
 - (void)menuNeedsUpdate:(NSMenu *)menu
 {
-    if( m_IsDirty && (menu.propertiesToUpdate & NSMenuPropertyItemTitle) ) {
-        int index = 0;
-        for( NSMenuItem *item in menu.itemArray ) {
-            if( auto l = m_Storage->GetLayout(index) ) {
-                item.title = l->name.empty()
-                                 ? [NSString stringWithFormat:NSLocalizedString(@"Layout #%d",
-                                                                                "Fallback name for an unnamed layout"),
-                                                              index + 1]
-                                 : [NSString stringWithUTF8StdString:l->name];
-            }
-            index++;
-        }
-        m_IsDirty = false;
-    }
+    if( menu.propertiesToUpdate & NSMenuPropertyItemTitle )
+        [self updateTitlesIfNeeded:menu];
 }
 
 @end

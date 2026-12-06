@@ -1,20 +1,31 @@
-// Copyright (C) 2017 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
-#include <libssh2.h>
 #include "OSType.h"
+#include <Base/Error.h>
+#include <expected>
+#include <string_view>
 
 namespace nc::vfs::sftp {
+
+class Session;
 
 class OSDetector
 {
 public:
-    OSDetector(LIBSSH2_SESSION *_session);
+    OSDetector(Session &_session);
 
+    // Unknown if the OS couldn't be detected for whatever reason.
     OSType Detect();
 
+    // Unknown for an OS that isn't recognized, an error if the command couldn't be run.
+    std::expected<OSType, Error> TryDetect();
+
+    // Maps the output of "uname -s" to the OS type.
+    static OSType FromUname(std::string_view _uname_output) noexcept;
+
 private:
-    LIBSSH2_SESSION *m_Session;
+    Session &m_Session;
 };
 
 } // namespace nc::vfs::sftp

@@ -1,27 +1,24 @@
-// Copyright (C) 2013-2023 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
 #include <Utility/FPSLimitedDrawer.h>
 #include <Utility/FontCache.h>
 
-#include "Screen.h"
+#include "Terminal.h"
 #include "CursorMode.h"
 #include "InputTranslator.h"
-#include "Interpreter.h"
 
 namespace nc::term {
 class Settings;
 }
 
-@interface NCTermView : NSView <ViewWithFPSLimitedDrawer>
+@interface NCTermView : NSView <ViewWithFPSLimitedDrawer, NSTextInputClient>
 
 @property(nonatomic, readonly) FPSLimitedDrawer *fpsDrawer;
 @property(nonatomic) bool reportsSizeByOccupiedContent;
 @property(nonatomic) bool allowCursorBlinking;
-@property(nonatomic) bool showCursor;
 @property(nonatomic, readonly) double charWidth;
 @property(nonatomic, readonly) double charHeight;
-@property(nonatomic) nc::term::Interpreter::RequestedMouseEvents mouseEvents;
 @property(nonatomic) NSFont *font;
 @property(nonatomic) NSColor *foregroundColor;
 @property(nonatomic) NSColor *boldForegroundColor;
@@ -48,11 +45,12 @@ class Settings;
 
 @property(nonatomic) std::shared_ptr<nc::term::Settings> settings;
 
-- (void)AttachToScreen:(nc::term::Screen *)_scr;
+- (void)AttachToTerminal:(nc::term::Terminal *)_terminal;
 - (void)AttachToInputTranslator:(nc::term::InputTranslator *)_input_translator;
 
-- (void)adjustSizes:(bool)_mandatory; // implicitly calls scrollToBottom when full height changes
+- (void)adjustSizes:(bool)_mandatory;
 - (void)scrollToBottom;
+- (bool)handleTerminalScrollWheel:(NSEvent *)_event;
 
 - (NSPoint)beginningOfScreenLine:(int)_line_number;
 

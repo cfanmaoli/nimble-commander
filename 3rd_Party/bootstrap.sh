@@ -29,3 +29,4 @@ set -e
 ./Catch2/bootstrap.sh
 ./rapidjson/bootstrap.sh
 ./magic_enum/bootstrap.sh
+./libghostty-vt/bootstrap.sh

@@ -17,7 +17,7 @@ bool RevealInOppositePanel::Predicate(MainWindowFilePanelState *_target) const
     if( !pc.view.item )
         return false;
 
-    if( _target.splitView.anyCollapsedOrOverlayed )
+    if( _target.splitView.anyOverlayed )
         return false;
 
     return true;
@@ -62,7 +62,7 @@ bool RevealInOppositePanelTab::Predicate(MainWindowFilePanelState *_target) cons
     if( !pc.view.item )
         return false;
 
-    if( _target.splitView.anyCollapsedOrOverlayed )
+    if( _target.splitView.anyOverlayed )
         return false;
 
     return true;

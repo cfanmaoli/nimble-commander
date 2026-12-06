@@ -235,11 +235,11 @@ jobs:
             echo "::group::clang-tidy"
             llvm_bin="$(brew --prefix)/opt/llvm@${LLVM_VERSION}/bin"
             export PATH="$llvm_bin:$PATH"
-            tidy_args=()
             if [ -n "$CLANG_TIDY_BASE" ]; then
-              tidy_args+=(--base "$CLANG_TIDY_BASE")
+              (cd Scripts && ./run_clang_tidy.sh --check --use-db run_all_unit_tests.tmp --base "$CLANG_TIDY_BASE")
+            else
+              (cd Scripts && ./run_clang_tidy.sh --check --use-db run_all_unit_tests.tmp)
             fi
-            (cd Scripts && ./run_clang_tidy.sh --check --use-db run_all_unit_tests.tmp "${tidy_args[@]}")
             rm -rf Scripts/run_all_unit_tests.tmp
             echo "::endgroup::"
           else

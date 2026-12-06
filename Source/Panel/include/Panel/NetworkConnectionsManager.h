@@ -35,6 +35,30 @@ public:
      */
     static std::string TitleForConnection(const Connection &_conn);
 
+    /**
+     * True when an SFTP connection runs over the built-in SSH client (libssh2): chosen for the connection, or
+     * forced because a sandboxed process can't run /usr/bin/ssh with the user's ~/.ssh.
+     */
+    static bool UsesBuiltinSSH(const SFTP &_conn, bool _sandboxed) noexcept;
+    static bool UsesBuiltinSSH(const SFTP &_conn) noexcept; // for the current process
+
+    /**
+     * Returns false for connections that can ask for a password on their own when it's needed, e.g. SFTP
+     * through the system OpenSSH, which can also authenticate via the agent or keys from the ssh config.
+     */
+    static bool NeedsPasswordBeforeConnecting(const Connection &_conn, bool _sandboxed);
+    static bool NeedsPasswordBeforeConnecting(const Connection &_conn); // for the current process
+
+    /**
+     * False for an empty password of a connection that doesn't need one up front: there's nothing worth
+     * writing to the Keychain then.
+     */
+    static bool ShouldSavePassword(const Connection &_conn, const std::string &_password);
+    static bool ShouldUpdateEditedPassword(const Connection &_previous,
+                                           const std::string &_previous_password,
+                                           const Connection &_edited,
+                                           const std::string &_edited_password);
+
     [[nodiscard]] virtual std::optional<Connection> ConnectionByUUID(const nc::base::UUID &_uuid) const = 0;
     [[nodiscard]] virtual std::optional<Connection> ConnectionForVFS(const VFSHost &_vfs) const = 0;
 
@@ -149,10 +173,11 @@ public:
 class NetworkConnectionsManager::SFTP : public NetworkConnectionsManager::BaseConnection
 {
 public:
-    std::string user;
-    std::string host;
-    std::string keypath;
-    long port;
+    std::string user;         // empty: let the ssh config decide
+    std::string host;         // a host name, an address or an alias from the ssh config
+    std::string keypath;      // empty: let the ssh config and the agent decide
+    long port = 0;            // 0: let the ssh config decide (22 for the built-in SSH)
+    bool builtin_ssh = false; // use the built-in libssh2 client (legacy) instead of the system OpenSSH
     bool operator==(const SFTP &_rhs) const noexcept;
 };
 

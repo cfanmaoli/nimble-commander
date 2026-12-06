@@ -2,6 +2,7 @@
 #pragma once
 
 #include <VFS/VFS.h>
+#include <string_view>
 #include "DefaultAction.h"
 
 @class NCPanelOpenWithMenuDelegate;
@@ -39,6 +40,12 @@ struct OpenFilesWithDefaultHandler final : PanelAction {
 private:
     FileOpener &m_FileOpener;
 };
+
+bool HasOpenablePanelItem(PanelController *_target);
+void OpenPanelItems(const std::vector<VFSListingItem> &_items,
+                    PanelController *_target,
+                    FileOpener &_file_opener,
+                    std::string_view _with_app_at_path = {});
 
 namespace context {
 

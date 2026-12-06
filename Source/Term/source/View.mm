@@ -1,4 +1,4 @@
-// Copyright (C) 2013-2023 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "View.h"
 #include <Utility/HexadecimalColor.h>
 #include <Utility/FontCache.h>
@@ -8,7 +8,7 @@
 #include <Utility/NSEventModifierFlagsHolder.h>
 #include <Base/algo.h>
 #include "OrthodoxMonospace.h"
-#include "Screen.h"
+#include "Terminal.h"
 #include "Settings.h"
 #include "CTCache.h"
 #include "ColorMap.h"
@@ -16,33 +16,211 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <iostream>
+#include <cstring>
 #include <memory_resource>
+#include <vector>
 
 using namespace nc;
 using namespace nc::term;
 
-using SelPoint = term::ScreenPoint;
+[[clang::no_destroy]] static CTCacheRegistry g_CacheRegistry;
 
-[[clang::no_destroy]] static CTCacheRegistry
-    g_CacheRegistry(ExtendedCharRegistry::SharedInstance()); // TODO: evil, refactor!
+namespace {
+
+struct LazyLineRectFiller {
+    LazyLineRectFiller(CGContextRef _ctx, double _origin_x, double _origin_y, double _cell_width, double _cell_height)
+        : origin_x(_origin_x), origin_y(_origin_y), cell_width(_cell_width), cell_height(_cell_height), ctx(_ctx)
+    {
+    }
+
+    ~LazyLineRectFiller() { flush(); }
+
+    void draw(CGColorRef _clr, int _x_pos)
+    {
+        if( clr == nullptr ) {
+            clr = _clr;
+            start = end = _x_pos;
+        }
+        else if( clr != _clr || end + 1 != _x_pos ) {
+            flush();
+            clr = _clr;
+            start = end = _x_pos;
+        }
+        else {
+            end = _x_pos;
+        }
+    }
+
+    void flush()
+    {
+        if( clr ) {
+            CGContextSetFillColorWithColor(ctx, clr);
+            const auto rc =
+                CGRectMake(origin_x + (start * cell_width), origin_y, (end - start + 1) * cell_width, cell_height);
+            CGContextFillRect(ctx, rc);
+            clr = nullptr;
+        }
+    }
+
+private:
+    CGColorRef clr = nullptr;
+    int start = 0;
+    int end = 0;
+    double origin_x;
+    double origin_y;
+    double cell_width;
+    double cell_height;
+    CGContextRef ctx;
+};
+
+struct CellRenderInfo {
+    uint32_t codepoint = 0;
+    uint32_t grapheme_len = 0;
+    uint32_t grapheme_offset = 0;
+    GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+    GhosttyStyle style{};
+    GhosttyColorRgb bg_rgb{};
+    GhosttyColorRgb fg_rgb{};
+    bool has_bg = false;
+    bool has_fg = false;
+    bool has_text = false;
+};
+
+bool SameRunStyle(const CellRenderInfo &_a, const CellRenderInfo &_b) noexcept
+{
+    if( _a.has_fg != _b.has_fg )
+        return false;
+    if( _a.has_fg && (_a.fg_rgb.r != _b.fg_rgb.r || _a.fg_rgb.g != _b.fg_rgb.g || _a.fg_rgb.b != _b.fg_rgb.b) )
+        return false;
+    if( _a.has_bg != _b.has_bg )
+        return false;
+    if( _a.has_bg && (_a.bg_rgb.r != _b.bg_rgb.r || _a.bg_rgb.g != _b.bg_rgb.g || _a.bg_rgb.b != _b.bg_rgb.b) )
+        return false;
+    return std::memcmp(&_a.style, &_b.style, sizeof(GhosttyStyle)) == 0;
+}
+
+void DrawUnderline(CGContextRef _ctx,
+                   int _underline_style,
+                   CGColorRef _color,
+                   double _x,
+                   double _y_bottom,
+                   double _width)
+{
+    if( _underline_style == GHOSTTY_SGR_UNDERLINE_NONE || _width <= 0.0 )
+        return;
+
+    CGContextSaveGState(_ctx);
+    switch( _underline_style ) {
+        case GHOSTTY_SGR_UNDERLINE_SINGLE: {
+            CGContextSetFillColorWithColor(_ctx, _color);
+            CGContextFillRect(_ctx, CGRectMake(_x, _y_bottom - 1.5, _width, 1.0));
+            break;
+        }
+        case GHOSTTY_SGR_UNDERLINE_DOUBLE: {
+            CGContextSetFillColorWithColor(_ctx, _color);
+            CGContextFillRect(_ctx, CGRectMake(_x, _y_bottom - 3.0, _width, 1.0));
+            CGContextFillRect(_ctx, CGRectMake(_x, _y_bottom - 1.0, _width, 1.0));
+            break;
+        }
+        case GHOSTTY_SGR_UNDERLINE_CURLY: {
+            CGContextSetStrokeColorWithColor(_ctx, _color);
+            CGContextSetLineWidth(_ctx, 1.0);
+            CGContextSetShouldAntialias(_ctx, true);
+            const double wave_w = 4.0;
+            const double amp = 1.2;
+            const double cy = _y_bottom - 1.5;
+            CGContextBeginPath(_ctx);
+            CGContextMoveToPoint(_ctx, _x, cy);
+            for( double dx = 0.0; dx < _width; dx += wave_w ) {
+                const double seg = std::min(wave_w, _width - dx);
+                CGContextAddQuadCurveToPoint(_ctx, _x + dx + (seg * 0.25), cy - amp, _x + dx + (seg * 0.5), cy);
+                if( seg > wave_w * 0.5 ) {
+                    CGContextAddQuadCurveToPoint(_ctx, _x + dx + (seg * 0.75), cy + amp, _x + dx + seg, cy);
+                }
+            }
+            CGContextStrokePath(_ctx);
+            break;
+        }
+        case GHOSTTY_SGR_UNDERLINE_DOTTED: {
+            CGContextSetStrokeColorWithColor(_ctx, _color);
+            CGContextSetLineWidth(_ctx, 1.0);
+            const CGFloat dash[2] = {1.5, 2.0};
+            CGContextSetLineDash(_ctx, 0.0, dash, 2);
+            CGContextBeginPath(_ctx);
+            CGContextMoveToPoint(_ctx, _x, _y_bottom - 1.0);
+            CGContextAddLineToPoint(_ctx, _x + _width, _y_bottom - 1.0);
+            CGContextStrokePath(_ctx);
+            break;
+        }
+        case GHOSTTY_SGR_UNDERLINE_DASHED: {
+            CGContextSetStrokeColorWithColor(_ctx, _color);
+            CGContextSetLineWidth(_ctx, 1.0);
+            const CGFloat dash[2] = {4.0, 2.5};
+            CGContextSetLineDash(_ctx, 0.0, dash, 2);
+            CGContextBeginPath(_ctx);
+            CGContextMoveToPoint(_ctx, _x, _y_bottom - 1.0);
+            CGContextAddLineToPoint(_ctx, _x + _width, _y_bottom - 1.0);
+            CGContextStrokePath(_ctx);
+            break;
+        }
+        default:
+            break;
+    }
+    CGContextRestoreGState(_ctx);
+}
+
+constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventType _type) noexcept
+{
+    using MouseEvent = InputTranslator::MouseEvent;
+    switch( _type ) {
+        case NSEventTypeLeftMouseDown:
+            return MouseEvent::LDown;
+        case NSEventTypeLeftMouseDragged:
+            return MouseEvent::LDrag;
+        case NSEventTypeLeftMouseUp:
+            return MouseEvent::LUp;
+        case NSEventTypeOtherMouseDown:
+            return MouseEvent::MDown;
+        case NSEventTypeOtherMouseDragged:
+            return MouseEvent::MDrag;
+        case NSEventTypeOtherMouseUp:
+            return MouseEvent::MUp;
+        case NSEventTypeRightMouseDown:
+            return MouseEvent::RDown;
+        case NSEventTypeRightMouseDragged:
+            return MouseEvent::RDrag;
+        case NSEventTypeRightMouseUp:
+            return MouseEvent::RUp;
+        case NSEventTypeMouseMoved:
+            return MouseEvent::Motion;
+        default:
+            return MouseEvent::LDown;
+    }
+}
+
+constexpr uint8_t g_MouseButtonLeftBit = 1U << 0;
+constexpr uint8_t g_MouseButtonRightBit = 1U << 1;
+constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
+
+} // namespace
 
 @implementation NCTermView {
-    Screen *m_Screen;
+    Terminal *m_Terminal;
     InputTranslator *m_InputTranslator;
 
+    GhosttyRenderState m_RenderState;
+    GhosttyRenderStateRowIterator m_RowIterator;
+    GhosttyRenderStateRowCells m_RowCells;
+
     int m_LastScreenFullHeight;
-    bool m_HasSelection;
     bool m_ReportsSizeByOccupiedContent;
-    bool m_ShowCursor;
     bool m_IsFirstResponder;
+    bool m_IsFocused;
     bool m_AllowCursorBlinking;
     bool m_CursorShouldBlink;
+    bool m_TerminalCursorBlinking;
     bool m_HasVisibleBlinkingSpaces;
-    TermViewCursor m_CursorType;
-    SelPoint m_SelStart;
-    SelPoint m_SelEnd;
-    Interpreter::RequestedMouseEvents m_MouseEvents;
+    CursorMode m_DefaultCursorMode;
 
     FPSLimitedDrawer *m_FPS;
     NSSize m_IntrinsicSize;
@@ -58,7 +236,14 @@ using SelPoint = term::ScreenPoint;
     ColorMap m_Colors;
     std::shared_ptr<Settings> m_Settings;
     int m_SettingsNotificationTicket;
-    SelPoint m_LastMouseCell;
+    NSTrackingArea *m_MouseMovedTrackingArea;
+    double m_ScrollWheelAccumulatorY;
+    double m_ScrollWheelAccumulatorX;
+    NSMutableAttributedString *m_MarkedText;
+    NSRange m_MarkedSelectedRange;
+    bool m_KeyTextAccumulatorActive;
+    NSMutableArray<NSString *> *m_KeyTextAccumulator;
+    uint8_t m_ForwardedMouseButtons;
 }
 
 @synthesize fpsDrawer = m_FPS;
@@ -68,14 +253,36 @@ using SelPoint = term::ScreenPoint;
 {
     self = [super initWithFrame:frame];
     if( self ) {
+        m_Terminal = nullptr;
+        m_InputTranslator = nullptr;
+        m_RenderState = nullptr;
+        m_RowIterator = nullptr;
+        m_RowCells = nullptr;
+
+        ghostty_render_state_new(nullptr, &m_RenderState);
+        ghostty_render_state_row_iterator_new(nullptr, &m_RowIterator);
+        ghostty_render_state_row_cells_new(nullptr, &m_RowCells);
+        if( m_RenderState ) {
+            const GhosttyRenderStateOverscan overscan{.above = 1, .below = 1};
+            ghostty_render_state_set(m_RenderState, GHOSTTY_RENDER_STATE_OPT_OVERSCAN, &overscan);
+        }
+
         m_AllowCursorBlinking = true;
         m_IsFirstResponder = false;
+        m_IsFocused = false;
         m_CursorShouldBlink = false;
+        m_TerminalCursorBlinking = true;
         m_HasVisibleBlinkingSpaces = false;
+        m_ForwardedMouseButtons = 0;
         m_SettingsNotificationTicket = 0;
-        m_CursorType = TermViewCursor::BlinkingBlock;
-        m_MouseEvents = Interpreter::RequestedMouseEvents::None;
-        m_LastMouseCell = {0, 0};
+        m_DefaultCursorMode = CursorMode::BlinkingBlock;
+        m_MouseMovedTrackingArea = nil;
+        m_ScrollWheelAccumulatorY = 0.0;
+        m_ScrollWheelAccumulatorX = 0.0;
+        m_MarkedText = [[NSMutableAttributedString alloc] init];
+        m_MarkedSelectedRange = NSMakeRange(0, 0);
+        m_KeyTextAccumulatorActive = false;
+        m_KeyTextAccumulator = [[NSMutableArray alloc] init];
 
         __weak NCTermView *weak_self = self;
         m_BlinkScheduler = utility::BlinkScheduler([weak_self] {
@@ -84,9 +291,7 @@ using SelPoint = term::ScreenPoint;
             }
         });
         m_LastScreenFullHeight = 0;
-        m_HasSelection = false;
         m_ReportsSizeByOccupiedContent = false;
-        m_ShowCursor = true;
         m_FPS = [[FPSLimitedDrawer alloc] initWithView:self];
         m_FPS.fps = 60;
         m_IntrinsicSize = NSMakeSize(NSViewNoIntrinsicMetric, frame.size.height);
@@ -95,9 +300,21 @@ using SelPoint = term::ScreenPoint;
     return self;
 }
 
+- (void)dealloc
+{
+    if( m_Settings )
+        m_Settings->StopChangesObserving(m_SettingsNotificationTicket);
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    if( m_RowCells )
+        ghostty_render_state_row_cells_free(m_RowCells);
+    if( m_RowIterator )
+        ghostty_render_state_row_iterator_free(m_RowIterator);
+    if( m_RenderState )
+        ghostty_render_state_free(m_RenderState);
+}
+
 - (void)viewWillMoveToWindow:(NSWindow *)_wnd
 {
-    //    NSLog(@"%@ viewWillMoveToWindow: %@", self, _wnd);
     static const auto notify = NSNotificationCenter.defaultCenter;
     if( self.window ) {
         [notify removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
@@ -133,14 +350,19 @@ using SelPoint = term::ScreenPoint;
 {
     m_IsFirstResponder = true;
     [self viewStatusDidChange];
-    return true;
+    return YES;
 }
 
 - (BOOL)resignFirstResponder
 {
     m_IsFirstResponder = false;
+    m_ForwardedMouseButtons = 0;
+    if( m_MarkedText.length > 0 ) {
+        [self.inputContext discardMarkedText];
+        [self unmarkText];
+    }
     [self viewStatusDidChange];
-    return true;
+    return YES;
 }
 
 - (BOOL)isOpaque
@@ -148,14 +370,58 @@ using SelPoint = term::ScreenPoint;
     return YES;
 }
 
-- (void)AttachToScreen:(term::Screen *)_scr
+- (void)syncThemeToTerminal
 {
-    m_Screen = _scr;
+    if( !m_Terminal )
+        return;
+
+    const auto fg = ColorMap::ToGhosttyRgb(self.foregroundColor);
+    const auto bg = ColorMap::ToGhosttyRgb(self.backgroundColor);
+    const auto cur = ColorMap::ToGhosttyRgb(self.cursorColor);
+    m_Terminal->SetForegroundColor(fg);
+    m_Terminal->SetBackgroundColor(bg);
+    m_Terminal->SetCursorColor(cur);
+    const auto palette = m_Colors.BuildGhosttyPalette();
+    m_Terminal->SetPalette(palette);
+    m_Terminal->SetDarkColorScheme(ghostty_color_perceived_luminance(&bg) <= 0.5);
+    m_Terminal->SetDefaultCursorMode(m_DefaultCursorMode);
+}
+
+- (void)AttachToTerminal:(nc::term::Terminal *)_terminal
+{
+    m_Terminal = _terminal;
+    m_ForwardedMouseButtons = 0;
+    if( m_InputTranslator )
+        m_InputTranslator->AttachToTerminal(m_Terminal);
+    [self syncThemeToTerminal];
 }
 
 - (void)AttachToInputTranslator:(nc::term::InputTranslator *)_input_translator
 {
     m_InputTranslator = _input_translator;
+    if( m_InputTranslator )
+        m_InputTranslator->AttachToTerminal(m_Terminal);
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_MouseMovedTrackingArea ) {
+        [self removeTrackingArea:m_MouseMovedTrackingArea];
+        m_MouseMovedTrackingArea = nil;
+    }
+    const NSTrackingAreaOptions opts =
+        NSTrackingMouseMoved | NSTrackingCursorUpdate | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
+    m_MouseMovedTrackingArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:opts owner:self userInfo:nil];
+    [self addTrackingArea:m_MouseMovedTrackingArea];
+}
+
+- (void)cursorUpdate:(NSEvent *)_event
+{
+    if( [self shouldForwardMouseToTerminalForEvent:_event] )
+        [NSCursor.arrowCursor set];
+    else
+        [NSCursor.IBeamCursor set];
 }
 
 - (void)setAllowCursorBlinking:(bool)allowCursorBlinking
@@ -167,16 +433,6 @@ using SelPoint = term::ScreenPoint;
 - (bool)allowCursorBlinking
 {
     return m_AllowCursorBlinking;
-}
-
-- (void)setShowCursor:(bool)showCursor
-{
-    m_ShowCursor = showCursor;
-}
-
-- (bool)showCursor
-{
-    return m_ShowCursor;
 }
 
 - (double)charWidth
@@ -191,12 +447,212 @@ using SelPoint = term::ScreenPoint;
 
 - (void)keyDown:(NSEvent *)event
 {
-    NSString *const character = [event charactersIgnoringModifiers];
-    if( [character length] == 1 )
-        m_HasSelection = false;
+    if( !m_InputTranslator )
+        return;
+
+    const bool had_marked_text = m_MarkedText.length > 0;
+    const NSEventModifierFlags mods = event.modifierFlags;
+    const bool bypass_ime =
+        !had_marked_text && ((mods & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) != 0);
+
+    if( bypass_ime ) {
+        if( m_Terminal )
+            m_Terminal->ClearSelection();
+        m_InputTranslator->ProcessKeyDown(event);
+        if( m_Terminal )
+            m_Terminal->ScrollViewportBottom();
+        [self scrollToBottom];
+        return;
+    }
+
+    [m_KeyTextAccumulator removeAllObjects];
+    m_KeyTextAccumulatorActive = true;
+    [self interpretKeyEvents:@[event]];
+    m_KeyTextAccumulatorActive = false;
+
+    // 1. IME is currently composing (preedit active) — keep waiting for commit and redraw preedit.
+    if( m_MarkedText.length > 0 ) {
+        if( m_Terminal ) {
+            m_Terminal->ClearSelection();
+            m_Terminal->ScrollViewportBottom();
+        }
+        [self scrollToBottom];
+        [self setNeedsDisplay:YES];
+        return;
+    }
+
+    // 2. IME committed text via insertText:replacementRange:.
+    if( m_KeyTextAccumulator.count > 0 ) {
+        if( m_Terminal )
+            m_Terminal->ClearSelection();
+
+        // When not finishing an IME composition and the committed string is a plain single ASCII
+        // character matching the event, let ProcessKeyDown handle it so Kitty keyboard protocol and
+        // key modifiers work seamlessly; otherwise emit the committed UTF-8 text directly (CJK,
+        // full-width punctuation, dead-key compositions, multi-char IME output).
+        bool use_key_encoder = false;
+        if( !had_marked_text && m_KeyTextAccumulator.count == 1 ) {
+            NSString *const text = m_KeyTextAccumulator[0];
+            if( text.length == 1 ) {
+                const unichar ch = [text characterAtIndex:0];
+                if( ch >= 0x20 && ch < 0x7F && [text isEqualToString:event.characters] )
+                    use_key_encoder = true;
+            }
+        }
+
+        if( use_key_encoder ) {
+            m_InputTranslator->ProcessKeyDown(event);
+        }
+        else {
+            for( NSString *text in m_KeyTextAccumulator )
+                m_InputTranslator->ProcessTextInput(text);
+        }
+
+        [m_KeyTextAccumulator removeAllObjects];
+        if( m_Terminal )
+            m_Terminal->ScrollViewportBottom();
+        [self scrollToBottom];
+        if( had_marked_text )
+            [self setNeedsDisplay:YES];
+        return;
+    }
+
+    // 3. IME canceled or cleared active preedit (e.g. Escape or Backspace on last preedit char).
+    if( had_marked_text ) {
+        [self setNeedsDisplay:YES];
+        return;
+    }
+
+    // 4. Non-text / control / navigation / function key (Enter, Tab, Arrows, F1-F12, Backspace, Escape).
+    NSString *const character = event.charactersIgnoringModifiers;
+    if( character.length == 1 && m_Terminal )
+        m_Terminal->ClearSelection();
 
     m_InputTranslator->ProcessKeyDown(event);
+    if( m_Terminal )
+        m_Terminal->ScrollViewportBottom();
     [self scrollToBottom];
+}
+
+- (void)keyUp:(NSEvent *)event
+{
+    if( m_MarkedText.length > 0 )
+        return;
+    if( m_InputTranslator )
+        m_InputTranslator->ProcessKeyUp(event);
+}
+
+#pragma mark - NSTextInputClient
+
+- (void)doCommandBySelector:(SEL) [[maybe_unused]] selector
+{
+    // Intentionally empty: unhandled navigation/control selectors fall back to ProcessKeyDown in keyDown:.
+}
+
+- (void)insertText:(id)string replacementRange:(NSRange) [[maybe_unused]] replacementRange
+{
+    NSString *const plain = [string isKindOfClass:NSAttributedString.class] ? [string string] : string;
+    [m_MarkedText.mutableString setString:@""];
+    m_MarkedSelectedRange = NSMakeRange(0, 0);
+
+    if( ![plain isKindOfClass:NSString.class] || plain.length == 0 ) {
+        [self setNeedsDisplay:YES];
+        return;
+    }
+
+    if( m_KeyTextAccumulatorActive ) {
+        [m_KeyTextAccumulator addObject:[plain copy]];
+        return;
+    }
+
+    // Out-of-band text insertion (e.g. macOS Emoji & Symbols picker, Dictation, IME candidate click).
+    if( m_Terminal )
+        m_Terminal->ClearSelection();
+    if( m_InputTranslator )
+        m_InputTranslator->ProcessTextInput(plain);
+    if( m_Terminal )
+        m_Terminal->ScrollViewportBottom();
+    [self scrollToBottom];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setMarkedText:(id)string
+        selectedRange:(NSRange)selectedRange
+     replacementRange:(NSRange) [[maybe_unused]] replacementRange
+{
+    if( [string isKindOfClass:NSAttributedString.class] )
+        [m_MarkedText setAttributedString:string];
+    else if( [string isKindOfClass:NSString.class] )
+        [m_MarkedText.mutableString setString:string];
+    else
+        [m_MarkedText.mutableString setString:@""];
+
+    m_MarkedSelectedRange = selectedRange;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)unmarkText
+{
+    if( m_MarkedText.length > 0 ) {
+        [m_MarkedText.mutableString setString:@""];
+        m_MarkedSelectedRange = NSMakeRange(0, 0);
+        [self setNeedsDisplay:YES];
+    }
+}
+
+- (NSRange)selectedRange
+{
+    if( m_MarkedText.length > 0 )
+        return m_MarkedSelectedRange;
+    return NSMakeRange(NSNotFound, 0);
+}
+
+- (NSRange)markedRange
+{
+    if( m_MarkedText.length > 0 )
+        return NSMakeRange(0, m_MarkedText.length);
+    return NSMakeRange(NSNotFound, 0);
+}
+
+- (BOOL)hasMarkedText
+{
+    return m_MarkedText.length > 0;
+}
+
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange) [[maybe_unused]] range
+                                                actualRange:(NSRangePointer) [[maybe_unused]] actualRange
+{
+    return nil;
+}
+
+- (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText
+{
+    return @[NSUnderlineStyleAttributeName, NSUnderlineColorAttributeName, NSMarkedClauseSegmentAttributeName];
+}
+
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange
+{
+    if( actualRange )
+        *actualRange = range;
+    if( !self.window || !m_Terminal )
+        return NSZeroRect;
+
+    const double font_width = m_FontCache->Width();
+    const double font_height = m_FontCache->Height();
+    const int cx = m_Terminal->CursorX();
+    const int cy = m_Terminal->CursorY();
+    const size_t scrollback = m_Terminal->ScrollbackRows();
+    const NSRect local_rect = NSMakeRect(static_cast<double>(cx) * font_width,
+                                         static_cast<double>(scrollback + static_cast<size_t>(cy)) * font_height,
+                                         font_width,
+                                         font_height);
+    const NSRect win_rect = [self convertRect:local_rect toView:nil];
+    return [self.window convertRectToScreen:win_rect];
+}
+
+- (NSUInteger)characterIndexForPoint:(NSPoint) [[maybe_unused]] point
+{
+    return 0;
 }
 
 - (NSSize)intrinsicContentSize
@@ -206,21 +662,40 @@ using SelPoint = term::ScreenPoint;
 
 - (int)fullScreenLinesHeight
 {
+    if( !m_Terminal )
+        return 0;
+
+    const auto scrollback = static_cast<int>(m_Terminal->ScrollbackRows());
     if( !m_ReportsSizeByOccupiedContent ) {
-        return m_Screen->Height() + m_Screen->Buffer().BackScreenLines();
+        return m_Terminal->Height() + scrollback;
     }
     else {
         int onscreen = 0;
-        if( auto occupied = m_Screen->Buffer().OccupiedOnScreenLines() )
+        if( const auto occupied = m_Terminal->OccupiedOnScreenLines() )
             onscreen = occupied->second;
-        if( m_Screen->CursorY() >= onscreen )
-            onscreen = m_Screen->CursorY() + 1;
-        return m_Screen->Buffer().BackScreenLines() + onscreen;
+        const int cy = m_Terminal->CursorY();
+        if( cy >= onscreen )
+            onscreen = cy + 1;
+        return scrollback + onscreen;
     }
+}
+
+- (bool)isScrolledToBottom
+{
+    auto *const scrollview = self.enclosingScrollView;
+    if( !scrollview )
+        return true;
+    const auto content_h = scrollview.contentSize.height;
+    const auto doc_h = self.frame.size.height;
+    if( doc_h <= content_h + 0.5 )
+        return true;
+    const auto vis = self.visibleRect;
+    return (vis.origin.y + vis.size.height) >= (doc_h - (m_FontCache->Height() * 0.5));
 }
 
 - (void)adjustSizes:(bool)_mandatory
 {
+    const bool was_at_bottom = _mandatory || [self isScrolledToBottom];
     const int full_lines_height = self.fullScreenLinesHeight;
     if( full_lines_height == m_LastScreenFullHeight && !_mandatory )
         return;
@@ -230,18 +705,19 @@ using SelPoint = term::ScreenPoint;
     m_IntrinsicSize = NSMakeSize(NSViewNoIntrinsicMetric, full_lines_height_px);
     [self invalidateIntrinsicContentSize];
     [self.enclosingScrollView.contentView layoutSubtreeIfNeeded];
-    [self scrollToBottom];
+    if( was_at_bottom )
+        [self scrollToBottom];
 }
 
 - (void)scrollToBottom
 {
-    auto scrollview = self.enclosingScrollView;
-    auto clipview = scrollview.contentView;
+    auto *const scrollview = self.enclosingScrollView;
+    auto *const clipview = scrollview.contentView;
 
-    auto h1 = self.frame.size.height;
-    auto h2 = scrollview.contentSize.height;
+    const auto h1 = self.frame.size.height;
+    const auto h2 = scrollview.contentSize.height;
     if( h1 > h2 ) {
-        auto p =
+        const auto p =
             NSMakePoint(0, self.superview.isFlipped ? (self.frame.size.height - scrollview.contentSize.height) : 0);
         [clipview scrollToPoint:p];
         [scrollview reflectScrolledClipView:clipview];
@@ -252,317 +728,512 @@ using SelPoint = term::ScreenPoint;
 {
     [super drawRect:dirtyRect];
 
-    // Drawing code here.
     CGContextRef context = NSGraphicsContext.currentContext.CGContext;
     CGContextSaveGState(context);
     auto restore_gstate = at_scope_end([=] { CGContextRestoreGState(context); });
-    CGContextSetFillColorWithColor(context, m_Colors.GetSpecialColor(ColorMap::Special::Background));
-    CGContextFillRect(context, NSRectToCGRect(self.bounds));
 
-    if( !m_Screen )
+    const bool reverse_video = m_Terminal ? m_Terminal->VideoReverse() : false;
+    CGColorRef default_bg =
+        m_Colors.GetSpecialColor(reverse_video ? ColorMap::Special::Foreground : ColorMap::Special::Background);
+    CGColorRef default_fg =
+        m_Colors.GetSpecialColor(reverse_video ? ColorMap::Special::Background : ColorMap::Special::Foreground);
+
+    CGContextSetFillColorWithColor(context, default_bg);
+    CGContextFillRect(context, NSRectToCGRect(dirtyRect));
+
+    if( !m_Terminal || !m_RenderState || !m_RowIterator || !m_RowCells )
         return;
 
-    // that's outright stupid, need to be more clever with such scans
-    [self scanForBlinkingCharacters];
+    const double font_height = m_FontCache->Height();
+    const double font_width = m_FontCache->Width();
+    if( font_height <= 0.0 || font_width <= 0.0 )
+        return;
 
-    const auto font_height = m_FontCache->Height();
-    const auto line_start = static_cast<int>(std::floor(dirtyRect.origin.y / font_height));
-    const auto line_end = static_cast<int>(std::ceil((dirtyRect.origin.y + dirtyRect.size.height) / font_height));
+    // Sync libghostty-vt viewport with NSScrollView's visible top row
+    auto sb = m_Terminal->GetScrollbar();
+    const uint64_t bsl = sb.total > sb.len ? (sb.total - sb.len) : 0;
+    const int64_t desired_row = std::clamp<int64_t>(
+        static_cast<int64_t>(std::floor(self.visibleRect.origin.y / font_height)), 0, static_cast<int64_t>(bsl));
+    if( static_cast<uint64_t>(desired_row) >= bsl ) {
+        if( !sb.viewport_active )
+            m_Terminal->ScrollViewportBottom();
+    }
+    else if( static_cast<uint64_t>(desired_row) != sb.offset ) {
+        m_Terminal->ScrollViewportRow(static_cast<size_t>(desired_row));
+    }
+    sb = m_Terminal->GetScrollbar();
+    const int64_t viewport_offset = static_cast<int64_t>(sb.offset);
 
-    auto lock = m_Screen->AcquireLock();
+    if( !m_Terminal->UpdateRenderState(m_RenderState) )
+        return;
+
+    m_Colors.TrimRGBCacheIfNeeded();
+
+    auto rs_colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+    const bool has_rs_colors =
+        ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_COLORS, &rs_colors) == GHOSTTY_SUCCESS;
+    if( has_rs_colors ) {
+        default_bg = m_Colors.GetRGBColor(reverse_video ? rs_colors.foreground : rs_colors.background, false);
+        default_fg = m_Colors.GetRGBColor(reverse_video ? rs_colors.background : rs_colors.foreground, false);
+        CGContextSetFillColorWithColor(context, default_bg);
+        CGContextFillRect(context, NSRectToCGRect(dirtyRect));
+    }
+
+    auto cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+    ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
+
+    uint16_t rs_cols = 0;
+    ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_COLS, &rs_cols);
+
+    const int64_t line_start = static_cast<int64_t>(std::floor(dirtyRect.origin.y / font_height));
+    const int64_t line_end =
+        static_cast<int64_t>(std::ceil((dirtyRect.origin.y + dirtyRect.size.height) / font_height));
 
     SetParamsForUserReadableText(context);
     CGContextSetShouldSmoothFonts(context, true);
 
-    for( int i = line_start, bsl = m_Screen->Buffer().BackScreenLines(); i < line_end; ++i ) {
-        if( i < bsl ) { // scrollback
-            if( auto line = m_Screen->Buffer().LineFromNo(i - bsl); !line.empty() )
-                [self DrawLine:line at_y:i sel_y:i - bsl context:context cursor_at:-1];
-        }
-        else { // real screen
-            if( auto line = m_Screen->Buffer().LineFromNo(i - bsl); !line.empty() )
-                [self DrawLine:line
-                          at_y:i
-                         sel_y:i - bsl
+    bool any_blinking_cells = false;
+    std::vector<CellRenderInfo> row_cells_buf;
+    std::vector<uint32_t> row_graphemes_buf;
+    row_cells_buf.reserve(rs_cols);
+
+    if( ghostty_render_state_get(m_RenderState,
+                                 GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
+                                 static_cast<void *>(&m_RowIterator)) == GHOSTTY_SUCCESS ) {
+        while( ghostty_render_state_row_iterator_next(m_RowIterator) ) {
+            int32_t vy = 0;
+            ghostty_render_state_row_get(m_RowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &vy);
+            const int64_t abs_y = viewport_offset + static_cast<int64_t>(vy);
+            if( abs_y < line_start || abs_y >= line_end )
+                continue;
+
+            row_cells_buf.clear();
+            row_graphemes_buf.clear();
+
+            if( ghostty_render_state_row_get(m_RowIterator,
+                                             GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
+                                             static_cast<void *>(&m_RowCells)) != GHOSTTY_SUCCESS )
+                continue;
+
+            while( ghostty_render_state_row_cells_next(m_RowCells) ) {
+                CellRenderInfo info{};
+                GhosttyCell raw_cell = 0;
+                ghostty_render_state_row_cells_get(m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw_cell);
+                ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_WIDE, &info.wide);
+                ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_HAS_TEXT, &info.has_text);
+                ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_CODEPOINT, &info.codepoint);
+
+                bool has_styling = false;
+                ghostty_render_state_row_cells_get(
+                    m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &has_styling);
+                if( has_styling ) {
+                    ghostty_render_state_row_cells_get(
+                        m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &info.style);
+                    if( info.style.flags & GHOSTTY_STYLE_FLAG_BLINK )
+                        any_blinking_cells = true;
+                }
+
+                if( ghostty_render_state_row_cells_get(
+                        m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &info.bg_rgb) == GHOSTTY_SUCCESS ) {
+                    info.has_bg = true;
+                }
+                if( ghostty_render_state_row_cells_get(
+                        m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &info.fg_rgb) == GHOSTTY_SUCCESS ) {
+                    info.has_fg = true;
+                }
+
+                if( info.has_text ) {
+                    uint32_t glen = 0;
+                    ghostty_render_state_row_cells_get(
+                        m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &glen);
+                    if( glen > 1 ) {
+                        info.grapheme_offset = static_cast<uint32_t>(row_graphemes_buf.size());
+                        row_graphemes_buf.resize(info.grapheme_offset + glen);
+                        GhosttyCodepointBuffer gbuf{
+                            .ptr = row_graphemes_buf.data() + info.grapheme_offset,
+                            .cap = glen,
+                            .len = 0,
+                        };
+                        if( ghostty_render_state_row_cells_get(m_RowCells,
+                                                               GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
+                                                               &gbuf) == GHOSTTY_SUCCESS &&
+                            gbuf.len > 0 ) {
+                            info.grapheme_len = static_cast<uint32_t>(gbuf.len);
+                            row_graphemes_buf.resize(info.grapheme_offset + info.grapheme_len);
+                        }
+                        else {
+                            row_graphemes_buf.resize(info.grapheme_offset);
+                        }
+                    }
+                }
+
+                row_cells_buf.push_back(info);
+            }
+
+            auto row_sel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
+            const bool has_row_sel =
+                ghostty_render_state_row_get(m_RowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &row_sel) ==
+                GHOSTTY_SUCCESS;
+
+            const bool cursor_on_row =
+                cursor.visible && cursor.viewport_has_value && (static_cast<int32_t>(cursor.viewport_y) == vy);
+
+            [self drawRowCells:row_cells_buf
+                     graphemes:row_graphemes_buf
+                           atY:abs_y
                        context:context
-                     cursor_at:(m_Screen->CursorY() != i - bsl) ? -1 : m_Screen->CursorX()];
+                     defaultBg:default_bg
+                     defaultFg:default_fg
+                  reverseVideo:reverse_video
+                      rsColors:has_rs_colors ? &rs_colors : nullptr
+                     selection:has_row_sel ? &row_sel : nullptr
+                        cursor:cursor_on_row ? &cursor : nullptr];
         }
+    }
+
+    ghostty_render_state_clean(m_RenderState);
+
+    // Draw inline IME preedit (marked text) at the cursor position if active.
+    if( m_MarkedText.length > 0 ) {
+        const int cx = m_Terminal->CursorX();
+        const int cy = m_Terminal->CursorY();
+        const size_t scrollback = m_Terminal->ScrollbackRows();
+        NSColor *const fg_ns = [NSColor colorWithCGColor:default_fg];
+        NSMutableAttributedString *const preedit =
+            [[NSMutableAttributedString alloc] initWithString:m_MarkedText.string
+                                                   attributes:@{
+                                                       NSFontAttributeName: m_Font,
+                                                       NSForegroundColorAttributeName: fg_ns,
+                                                       NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
+                                                       NSUnderlineColorAttributeName: fg_ns,
+                                                   }];
+        if( m_MarkedSelectedRange.length > 0 && NSMaxRange(m_MarkedSelectedRange) <= preedit.length ) {
+            [preedit addAttribute:NSUnderlineStyleAttributeName
+                            value:@(NSUnderlineStyleThick)
+                            range:m_MarkedSelectedRange];
+        }
+
+        const NSSize sz = [preedit size];
+        const double preedit_w = std::max(font_width, std::ceil(sz.width));
+        const double max_x = std::max(0.0, self.bounds.size.width - preedit_w);
+        const double px = std::min(static_cast<double>(cx) * font_width, max_x);
+        const double py = static_cast<double>(scrollback + static_cast<size_t>(cy)) * font_height;
+
+        CGContextSetFillColorWithColor(context, default_bg);
+        CGContextFillRect(context, CGRectMake(px, py, preedit_w, font_height));
+        [preedit drawAtPoint:NSMakePoint(px, py)];
+    }
+
+    if( any_blinking_cells != m_HasVisibleBlinkingSpaces || cursor.blinking != m_TerminalCursorBlinking ) {
+        m_HasVisibleBlinkingSpaces = any_blinking_cells;
+        m_TerminalCursorBlinking = cursor.blinking;
+        [self updateBlinkSheduling];
     }
 }
 
-namespace {
-
-struct LazyLineRectFiller {
-    LazyLineRectFiller(CGContextRef _ctx, double _origin_x, double _origin_y, double _cell_width, double _cell_height)
-        : origin_x(_origin_x), origin_y(_origin_y), cell_width(_cell_width), cell_height(_cell_height), ctx(_ctx)
-    {
-    }
-
-    ~LazyLineRectFiller() { flush(); }
-
-    void draw(CGColorRef _clr, int _x_pos)
-    {
-        if( clr == nullptr ) {
-            clr = _clr;
-            start = end = _x_pos;
-        }
-        else {
-            if( clr != _clr || end + 1 != _x_pos ) {
-                flush();
-                clr = _clr;
-                start = end = _x_pos;
-            }
-            else {
-                end = _x_pos;
-            }
-        }
-    }
-
-    void flush()
-    {
-        if( clr ) {
-            CGContextSetFillColorWithColor(ctx, clr);
-            const auto rc =
-                CGRectMake(origin_x + (start * cell_width), origin_y, (end - start + 1) * cell_width, cell_height);
-            CGContextFillRect(ctx, rc);
-            clr = nullptr;
-        }
-    }
-
-private:
-    CGColorRef clr = nullptr;
-    int start, end;
-    double origin_x, origin_y, cell_width, cell_height;
-    CGContextRef ctx;
-};
-
-} // namespace
-
-static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
-- (void)DrawLine:(std::span<const term::ScreenBuffer::Space>)_line
-            at_y:(int)_y
-           sel_y:(int)_sel_y
-         context:(CGContextRef)_context
-       cursor_at:(int)_cur_x
+- (void)drawRowCells:(std::span<const CellRenderInfo>)_cells
+           graphemes:(std::span<const uint32_t>)_graphemes
+                 atY:(int64_t)_abs_y
+             context:(CGContextRef)_context
+           defaultBg:(CGColorRef)_default_bg
+           defaultFg:(CGColorRef)_default_fg
+        reverseVideo:(bool)_reverse_video
+            rsColors:(const GhosttyRenderStateColors *)_rs_colors
+           selection:(const GhosttyRenderStateRowSelection *)_selection
+              cursor:(const GhosttyRenderStateCursor *)_cursor
 {
     const double width = m_FontCache->Width();
     const double height = m_FontCache->Height();
     const double descent = m_FontCache->Descent();
+    const double origin_y = static_cast<double>(_abs_y) * height;
+    const int num_cols = static_cast<int>(_cells.size());
 
-    // fill the line background
+    // 1. Cell backgrounds
     {
-        LazyLineRectFiller filler(_context, 0., _y * height, width, height);
-        const auto bg = m_Colors.GetSpecialColor(ColorMap::Special::Background);
-        for( int x = 0; auto char_space : _line ) {
-            const auto fg_fill_color = [&] {
-                if( char_space.reverse )
-                    return char_space.customfg ? m_Colors.GetColor(char_space.foreground.c)
-                                               : m_Colors.GetSpecialColor(ColorMap::Special::Foreground);
-                else if( char_space.custombg )
-                    return m_Colors.GetColor(char_space.background.c);
+        LazyLineRectFiller filler(_context, 0., origin_y, width, height);
+        for( int x = 0; x < num_cols; ++x ) {
+            const auto &cell = _cells[static_cast<size_t>(x)];
+            const bool inverse = (cell.style.flags & GHOSTTY_STYLE_FLAG_INVERSE) != 0;
+            CGColorRef bg_color = _default_bg;
+            if( inverse ) {
+                if( cell.has_fg )
+                    bg_color = m_Colors.GetRGBColor(cell.fg_rgb, false);
                 else
-                    return m_Colors.GetSpecialColor(ColorMap::Special::Background);
-            }();
-
-            if( fg_fill_color != bg ) {
-                filler.draw(fg_fill_color, x);
+                    bg_color = _default_fg;
             }
-            ++x;
+            else if( cell.has_bg ) {
+                bg_color = m_Colors.GetRGBColor(cell.bg_rgb, false);
+            }
+
+            if( bg_color != _default_bg )
+                filler.draw(bg_color, x);
         }
     }
 
-    // draw selection if it's here
-    if( m_HasSelection ) {
-        CGRect rc = {.origin = {.x = -1, .y = -1}, .size = {.width = 0, .height = 0}};
-        if( m_SelStart.y == m_SelEnd.y && m_SelStart.y == _sel_y )
-            rc = CGRectMake(m_SelStart.x * width, _y * height, (m_SelEnd.x - m_SelStart.x) * width, height);
-        else if( _sel_y < m_SelEnd.y && _sel_y > m_SelStart.y )
-            rc = CGRectMake(0, _y * height, self.frame.size.width, height);
-        else if( _sel_y == m_SelStart.y )
-            rc = CGRectMake(m_SelStart.x * width, _y * height, self.frame.size.width - (m_SelStart.x * width), height);
-        else if( _sel_y == m_SelEnd.y )
-            rc = CGRectMake(0, _y * height, m_SelEnd.x * width, height);
-
-        if( rc.origin.x >= 0 ) {
-            CGContextSetFillColorWithColor(_context, m_Colors.GetSpecialColor(ColorMap::Special::Selection));
-            CGContextFillRect(_context, rc);
-        }
+    // 2. Selection highlight
+    if( _selection && _selection->end_x >= _selection->start_x ) {
+        const double sx = static_cast<double>(_selection->start_x) * width;
+        const double sw = static_cast<double>(_selection->end_x - _selection->start_x + 1) * width;
+        CGContextSetFillColorWithColor(_context, m_Colors.GetSpecialColor(ColorMap::Special::Selection));
+        CGContextFillRect(_context, CGRectMake(sx, origin_y, sw, height));
     }
 
-    // draw cursor if it's here
-    if( _cur_x >= 0 )
-        [self drawCursor:NSMakeRect(_cur_x * width, _y * height, width, height) context:_context];
+    // 3. Cursor
+    const bool is_wnd_active = self.window.isKeyWindow;
+    const bool cursor_blink_on =
+        _cursor && (!(_cursor->blinking && m_AllowCursorBlinking) || m_BlinkScheduler.Visible());
+    const bool filled_block_cursor = _cursor && is_wnd_active && m_IsFirstResponder && cursor_blink_on &&
+                                     _cursor->visual_style == GHOSTTY_CURSOR_STYLE_BLOCK;
+    const int filled_cursor_col = filled_block_cursor ? static_cast<int>(_cursor->viewport_x) : -1;
+    bool wide_cursor = false;
 
-    // draw glyphs
+    if( _cursor ) {
+        const int cx_idx = static_cast<int>(_cursor->viewport_x);
+        const double cx = static_cast<double>(cx_idx) * width;
+        wide_cursor =
+            cx_idx >= 0 && cx_idx < num_cols && _cells[static_cast<size_t>(cx_idx)].wide == GHOSTTY_CELL_WIDE_WIDE;
+        const double cursor_w = wide_cursor ? (width * 2.0) : width;
+        [self drawCursor:NSMakeRect(cx, origin_y, cursor_w, height)
+                   style:_cursor->visual_style
+                blinking:_cursor->blinking
+                 context:_context
+                rsColors:_rs_colors];
+    }
+    const int filled_cursor_end = filled_block_cursor ? (filled_cursor_col + (wide_cursor ? 2 : 1)) : -1;
+
+    // 4. Glyphs & decorations batched by matching style
     const bool blink_visible = m_BlinkScheduler.Visible();
     CGContextSetShouldAntialias(_context, true);
 
-    auto draw_characters = [&](int _first, int _last) {
-        const ScreenBuffer::Space attr = _line[_first];
-        if( attr.invisible )
-            return;
-        if( attr.blink && !blink_visible )
+    auto draw_run = [&](int _first, int _last) {
+        const auto &attr = _cells[static_cast<size_t>(_first)];
+        const bool invisible = (attr.style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) != 0;
+        const bool blink = (attr.style.flags & GHOSTTY_STYLE_FLAG_BLINK) != 0;
+        if( invisible || (blink && !blink_visible) )
             return;
 
-        // gather all char codes and their coordinates from the run
+        const bool bold = (attr.style.flags & GHOSTTY_STYLE_FLAG_BOLD) != 0;
+        const bool italic = (attr.style.flags & GHOSTTY_STYLE_FLAG_ITALIC) != 0;
+        const bool faint = (attr.style.flags & GHOSTTY_STYLE_FLAG_FAINT) != 0;
+        const bool inverse = (attr.style.flags & GHOSTTY_STYLE_FLAG_INVERSE) != 0;
+        const bool strikethrough = (attr.style.flags & GHOSTTY_STYLE_FLAG_STRIKETHROUGH) != 0;
+        const bool overline = (attr.style.flags & GHOSTTY_STYLE_FLAG_OVERLINE) != 0;
+        const int underline_style = GHOSTTY_STYLE_UNDERLINE(attr.style);
+        const bool on_filled_block_cursor =
+            (filled_cursor_col >= 0 && _first >= filled_cursor_col && _first < filled_cursor_end);
+
+        // Resolve foreground color (invert to cell background under a filled block cursor for legibility)
+        CGColorRef fg_color = nullptr;
+        if( on_filled_block_cursor ) {
+            if( inverse ) {
+                fg_color = attr.has_fg ? m_Colors.GetRGBColor(attr.fg_rgb, false) : _default_fg;
+            }
+            else if( attr.has_bg ) {
+                fg_color = m_Colors.GetRGBColor(attr.bg_rgb, false);
+            }
+            else {
+                fg_color = _default_bg;
+            }
+        }
+        else if( inverse ) {
+            if( attr.has_bg )
+                fg_color = m_Colors.GetRGBColor(attr.bg_rgb, faint);
+            else
+                fg_color = _default_bg;
+        }
+        else if( attr.has_fg ) {
+            fg_color = m_Colors.GetRGBColor(attr.fg_rgb, faint);
+        }
+        else if( bold && !_reverse_video ) {
+            fg_color = faint ? m_Colors.GetSpecialFaintColor(ColorMap::Special::BoldForeground)
+                             : m_Colors.GetSpecialColor(ColorMap::Special::BoldForeground);
+        }
+        else if( faint ) {
+            fg_color = m_Colors.GetSpecialFaintColor(_reverse_video ? ColorMap::Special::Background
+                                                                    : ColorMap::Special::Foreground);
+        }
+        else {
+            fg_color = _default_fg;
+        }
+
+        CGContextSetFillColorWithColor(_context, fg_color);
+
+        CTCache &font = [&]() -> CTCache & {
+            if( bold )
+                return italic ? *m_BoldItalicFontCache : *m_BoldFontCache;
+            else
+                return italic ? *m_ItalicFontCache : *m_FontCache;
+        }();
+
         std::array<char, 8192> mem_buffer;
         std::pmr::monotonic_buffer_resource mem_resource(mem_buffer.data(), mem_buffer.size());
         std::pmr::vector<char32_t> codes(&mem_resource);
         std::pmr::vector<CGPoint> positions(&mem_resource);
+
+        const double baseline_y = origin_y + height - descent;
         for( int x = _first; x < _last; ++x ) {
-            const ScreenBuffer::Space cs = _line[x];
-            const bool draw_glyph = cs.l != 0 && cs.l != 32 && cs.l != Screen::MultiCellGlyph;
-            if( !draw_glyph )
+            const auto &cell = _cells[static_cast<size_t>(x)];
+            if( !cell.has_text || cell.wide == GHOSTTY_CELL_WIDE_SPACER_TAIL ||
+                cell.wide == GHOSTTY_CELL_WIDE_SPACER_HEAD )
                 continue;
-            const double rx = x * width;
-            const double ry = (_y * height) + height - descent;
-            codes.push_back(cs.l);
-            positions.push_back({.x = rx, .y = ry});
-        }
 
-        // pick the cells' foreground color
-        CGColorRef c = nullptr;
-        if( attr.reverse ) {
-            if( attr.custombg )
-                c = m_Colors.GetColor(attr.background.c);
-            else
-                c = m_Colors.GetSpecialColor(ColorMap::Special::Background);
-        }
-        else {
-            if( attr.customfg ) {
-                if( attr.faint )
-                    c = m_Colors.GetFaintColor(attr.foreground.c);
-                else
-                    c = m_Colors.GetColor(attr.foreground.c);
+            const double rx = static_cast<double>(x) * width;
+            if( cell.grapheme_len > 1 ) {
+                // Flush pending single-codepoint batch to preserve draw order
+                if( !codes.empty() ) {
+                    font.DrawCharacters(codes.data(), positions.data(), codes.size(), _context);
+                    codes.clear();
+                    positions.clear();
+                }
+                const auto cluster = _graphemes.subspan(cell.grapheme_offset, cell.grapheme_len);
+                font.DrawGrapheme(cluster, CGPoint{.x = rx, .y = baseline_y}, _context);
             }
-            else {
-                if( attr.bold )
-                    c = m_Colors.GetSpecialColor(ColorMap::Special::BoldForeground);
-                else
-                    c = m_Colors.GetSpecialColor(ColorMap::Special::Foreground);
+            else if( cell.codepoint != 0 && cell.codepoint != 32 ) {
+                codes.push_back(static_cast<char32_t>(cell.codepoint));
+                positions.push_back(CGPoint{.x = rx, .y = baseline_y});
             }
         }
-        CGContextSetFillColorWithColor(_context, c);
 
-        // pick the cells' effective font
-        CTCache &font = [&]() -> CTCache & {
-            if( attr.bold )
-                return attr.italic ? *m_BoldItalicFontCache : *m_BoldFontCache;
-            else
-                return attr.italic ? *m_ItalicFontCache : *m_FontCache;
-        }();
+        if( !codes.empty() )
+            font.DrawCharacters(codes.data(), positions.data(), codes.size(), _context);
 
-        // Now draw the characters
-        font.DrawCharacters(codes.data(), positions.data(), codes.size(), _context);
+        const double run_x = static_cast<double>(_first) * width;
+        const double run_w = static_cast<double>(_last - _first) * width;
 
-        if( attr.underline ) {
-            CGRect rc;
-            rc.origin.x = _first * width;
-            rc.origin.y = (_y * height) + height - 1; /* NEED A REAL UNDERLINE POSITION HERE !!! */
-            rc.size.width = (_last - _first) * width;
-            rc.size.height = 1.;
-            CGContextFillRect(_context, rc);
+        if( underline_style != GHOSTTY_SGR_UNDERLINE_NONE ) {
+            CGColorRef ul_color = fg_color;
+            if( attr.style.underline_color.tag == GHOSTTY_STYLE_COLOR_RGB ) {
+                ul_color = m_Colors.GetRGBColor(attr.style.underline_color.value.rgb, faint);
+            }
+            else if( attr.style.underline_color.tag == GHOSTTY_STYLE_COLOR_PALETTE ) {
+                const uint8_t idx = attr.style.underline_color.value.palette;
+                if( _rs_colors )
+                    ul_color = m_Colors.GetRGBColor(_rs_colors->palette[idx], faint);
+                else
+                    ul_color = faint ? m_Colors.GetFaintColor(idx) : m_Colors.GetColor(idx);
+            }
+            DrawUnderline(_context, underline_style, ul_color, run_x, origin_y + height, run_w);
         }
 
-        if( attr.crossed ) {
-            CGRect rc;
-            rc.origin.x = _first * width;
-            rc.origin.y = (_y * height) + (height / 2.); /* NEED A REAL CROSS POSITION HERE !!! */
-            rc.size.width = (_last - _first) * width;
-            rc.size.height = 1;
-            CGContextFillRect(_context, rc);
+        if( strikethrough ) {
+            CGContextSetFillColorWithColor(_context, fg_color);
+            CGContextFillRect(_context, CGRectMake(run_x, origin_y + (height / 2.0), run_w, 1.0));
+        }
+
+        if( overline ) {
+            CGContextSetFillColorWithColor(_context, fg_color);
+            CGContextFillRect(_context, CGRectMake(run_x, origin_y, run_w, 1.0));
         }
     };
 
-    // scan the line to gather spans of characters with same attributes and draw them in batches
-    for( int x = 0, start = 0; x < static_cast<int>(_line.size()); ++x ) {
-        if( !_line[x].HaveSameAttributes(_line[start]) ) {
-            // this char space have different attributes than previous - draw the previous run
-            draw_characters(start, x);
+    const auto is_cursor_cell = [filled_cursor_col, filled_cursor_end](int _x) noexcept {
+        return filled_cursor_col >= 0 && _x >= filled_cursor_col && _x < filled_cursor_end;
+    };
+    for( int x = 0, start = 0; x < num_cols; ++x ) {
+        if( is_cursor_cell(x) != is_cursor_cell(start) ||
+            !SameRunStyle(_cells[static_cast<size_t>(x)], _cells[static_cast<size_t>(start)]) ) {
+            draw_run(start, x);
             start = x;
         }
-        if( x + 1 == static_cast<int>(_line.size()) ) {
-            // this is the last char space in this liine - draw what's left
-            draw_characters(start, x + 1);
-        }
+        if( x + 1 == num_cols )
+            draw_run(start, x + 1);
     }
 }
 
-- (void)drawCursor:(NSRect)_char_rect context:(CGContextRef)_context
+- (void)drawCursor:(NSRect)_char_rect
+             style:(GhosttyCursorStyle)_style
+          blinking:(bool)_blinking
+           context:(CGContextRef)_context
+          rsColors:(const GhosttyRenderStateColors *)_rs_colors
 {
-    if( !m_ShowCursor )
-        return;
+    CGColorRef cur_color = m_Colors.GetSpecialColor(ColorMap::Special::Cursor);
+    if( _rs_colors && _rs_colors->cursor_has_value )
+        cur_color = m_Colors.GetRGBColor(_rs_colors->cursor, false);
 
     const bool is_wnd_active = self.window.isKeyWindow;
-
     if( is_wnd_active && m_IsFirstResponder ) {
-        if( m_BlinkScheduler.Visible() ) {
-            CGContextSetFillColorWithColor(_context, m_Colors.GetSpecialColor(ColorMap::Special::Cursor));
-            switch( m_CursorType ) {
-                case CursorMode::BlinkingBlock:
-                case CursorMode::SteadyBlock:
+        const bool blink_on = !(_blinking && m_AllowCursorBlinking) || m_BlinkScheduler.Visible();
+        if( blink_on ) {
+            CGContextSetFillColorWithColor(_context, cur_color);
+            switch( _style ) {
+                case GHOSTTY_CURSOR_STYLE_BLOCK:
                     CGContextFillRect(_context, NSRectToCGRect(_char_rect));
                     break;
-
-                case CursorMode::BlinkingUnderline:
-                case CursorMode::SteadyUnderline:
+                case GHOSTTY_CURSOR_STYLE_UNDERLINE:
                     CGContextFillRect(_context,
                                       CGRectMake(_char_rect.origin.x,
-                                                 _char_rect.origin.y + _char_rect.size.height - 2,
+                                                 _char_rect.origin.y + _char_rect.size.height - 2.0,
                                                  _char_rect.size.width,
-                                                 2));
+                                                 2.0));
                     break;
-
-                case CursorMode::BlinkingBar:
-                case CursorMode::SteadyBar:
-                    CGContextFillRect(_context,
-                                      CGRectMake(_char_rect.origin.x, _char_rect.origin.y, 1., _char_rect.size.height));
+                case GHOSTTY_CURSOR_STYLE_BAR:
+                    CGContextFillRect(
+                        _context, CGRectMake(_char_rect.origin.x, _char_rect.origin.y, 1.5, _char_rect.size.height));
+                    break;
+                case GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW:
+                default:
+                    CGContextSetStrokeColorWithColor(_context, cur_color);
+                    CGContextSetLineWidth(_context, 1.0);
+                    CGContextSetShouldAntialias(_context, false);
+                    _char_rect.origin.y += 1.0;
+                    _char_rect.size.height -= 1.0;
+                    CGContextStrokeRect(_context, NSRectToCGRect(_char_rect));
                     break;
             }
         }
     }
     else {
-        CGContextSetStrokeColorWithColor(_context, m_Colors.GetSpecialColor(ColorMap::Special::Cursor));
-        CGContextSetLineWidth(_context, 1);
+        CGContextSetStrokeColorWithColor(_context, cur_color);
+        CGContextSetLineWidth(_context, 1.0);
         CGContextSetShouldAntialias(_context, false);
-        _char_rect.origin.y += 1;
-        _char_rect.size.height -= 1;
+        _char_rect.origin.y += 1.0;
+        _char_rect.size.height -= 1.0;
         CGContextStrokeRect(_context, NSRectToCGRect(_char_rect));
     }
 }
 
-- (NSRect)adjustScroll:(NSRect)proposedVisibleRect
+- (std::pair<uint16_t, uint32_t>)projectScreenPoint:(NSPoint)_point
 {
-    const auto font_height = m_FontCache->Height();
-    proposedVisibleRect.origin.y = floor((proposedVisibleRect.origin.y / font_height) + 0.5) * font_height;
-    return proposedVisibleRect;
+    if( !m_Terminal )
+        return {0, 0};
+
+    const auto cols = std::max(1, m_Terminal->Width());
+    const auto total = std::max<size_t>(1, m_Terminal->TotalRows());
+
+    const auto y_pos = std::max<CGFloat>(_point.y, 0.0);
+    const auto x_pos = std::max<CGFloat>(_point.x, 0.0);
+
+    const auto row = std::clamp<int64_t>(
+        static_cast<int64_t>(std::floor(y_pos / m_FontCache->Height())), 0, static_cast<int64_t>(total - 1));
+    const auto col = std::clamp<int>(static_cast<int>(std::floor(x_pos / m_FontCache->Width())), 0, cols - 1);
+    return {static_cast<uint16_t>(col), static_cast<uint32_t>(row)};
 }
 
-/**
- * return predicted character position regarding current font setup
- * y values [0...+y should be treated as rows in real terminal screen
- * y values -y...0) should be treated as rows in backscroll. y=-1 mean the closes to real screen row
- * x values are trivial - float x position divided by font's width
- * returned points may not correlate with real lines' lengths or scroll sizes, so they need to be
- * treated carefully
- */
-- (SelPoint)projectPoint:(NSPoint)_point
+- (std::pair<uint16_t, uint16_t>)projectViewportPoint:(NSPoint)_point
 {
-    auto y_pos = _point.y;
-    y_pos = std::max<CGFloat>(y_pos, 0);
+    if( !m_Terminal )
+        return {0, 0};
 
-    const int line_predict =
-        static_cast<int>(std::floor(y_pos / m_FontCache->Height()) - m_Screen->Buffer().BackScreenLines());
+    const auto [col, abs_row] = [self projectScreenPoint:_point];
+    const auto sb = m_Terminal->GetScrollbar();
+    const auto rows = std::max<uint64_t>(1, sb.len);
+    const int64_t rel = static_cast<int64_t>(abs_row) - static_cast<int64_t>(sb.offset);
+    const auto vp_row = static_cast<uint16_t>(std::clamp<int64_t>(rel, 0, static_cast<int64_t>(rows - 1)));
+    return {col, vp_row};
+}
 
-    auto x_pos = _point.x;
-    x_pos = std::max<CGFloat>(x_pos, 0);
-    const int col_predict = static_cast<int>(std::floor(x_pos / m_FontCache->Width()));
-    return SelPoint{col_predict, line_predict};
+- (bool)shouldForwardMouseToTerminalForEvent:(NSEvent *)_event
+{
+    if( !m_Terminal || !m_Terminal->HasMouseTracking() )
+        return false;
+    // Holding Option temporarily bypasses terminal mouse reporting for local text selection.
+    return (_event.modifierFlags & NSEventModifierFlagOption) == 0;
 }
 
 - (void)mouseDown:(NSEvent *)_event
 {
-    if( m_MouseEvents != Interpreter::RequestedMouseEvents::None ) {
+    if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
+        m_ForwardedMouseButtons |= g_MouseButtonLeftBit;
         [self passMouseEvent:_event];
         return;
     }
@@ -577,7 +1248,7 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 
 - (void)mouseDragged:(NSEvent *)_event
 {
-    if( m_MouseEvents != Interpreter::RequestedMouseEvents::None ) {
+    if( (m_ForwardedMouseButtons & g_MouseButtonLeftBit) != 0 && m_Terminal && m_Terminal->HasMouseTracking() ) {
         [self passMouseEvent:_event];
         return;
     }
@@ -585,15 +1256,18 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 
 - (void)mouseUp:(NSEvent *)_event
 {
-    if( m_MouseEvents != Interpreter::RequestedMouseEvents::None ) {
-        [self passMouseEvent:_event];
+    if( (m_ForwardedMouseButtons & g_MouseButtonLeftBit) != 0 ) {
+        m_ForwardedMouseButtons &= static_cast<uint8_t>(~g_MouseButtonLeftBit);
+        if( m_Terminal && m_Terminal->HasMouseTracking() )
+            [self passMouseEvent:_event];
         return;
     }
 }
 
 - (void)rightMouseDown:(NSEvent *)_event
 {
-    if( m_MouseEvents != Interpreter::RequestedMouseEvents::None ) {
+    if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
+        m_ForwardedMouseButtons |= g_MouseButtonRightBit;
         [self passMouseEvent:_event];
         return;
     }
@@ -601,7 +1275,7 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 
 - (void)rightMouseDragged:(NSEvent *)_event
 {
-    if( m_MouseEvents != Interpreter::RequestedMouseEvents::None ) {
+    if( (m_ForwardedMouseButtons & g_MouseButtonRightBit) != 0 && m_Terminal && m_Terminal->HasMouseTracking() ) {
         [self passMouseEvent:_event];
         return;
     }
@@ -609,15 +1283,18 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 
 - (void)rightMouseUp:(NSEvent *)_event
 {
-    if( m_MouseEvents != Interpreter::RequestedMouseEvents::None ) {
-        [self passMouseEvent:_event];
+    if( (m_ForwardedMouseButtons & g_MouseButtonRightBit) != 0 ) {
+        m_ForwardedMouseButtons &= static_cast<uint8_t>(~g_MouseButtonRightBit);
+        if( m_Terminal && m_Terminal->HasMouseTracking() )
+            [self passMouseEvent:_event];
         return;
     }
 }
 
 - (void)otherMouseDown:(NSEvent *)_event
 {
-    if( m_MouseEvents != Interpreter::RequestedMouseEvents::None ) {
+    if( [self shouldForwardMouseToTerminalForEvent:_event] ) {
+        m_ForwardedMouseButtons |= g_MouseButtonOtherBit;
         [self passMouseEvent:_event];
         return;
     }
@@ -625,7 +1302,7 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 
 - (void)otherMouseDragged:(NSEvent *)_event
 {
-    if( m_MouseEvents != Interpreter::RequestedMouseEvents::None ) {
+    if( (m_ForwardedMouseButtons & g_MouseButtonOtherBit) != 0 && m_Terminal && m_Terminal->HasMouseTracking() ) {
         [self passMouseEvent:_event];
         return;
     }
@@ -633,148 +1310,162 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 
 - (void)otherMouseUp:(NSEvent *)_event
 {
-    if( m_MouseEvents != Interpreter::RequestedMouseEvents::None ) {
+    if( (m_ForwardedMouseButtons & g_MouseButtonOtherBit) != 0 ) {
+        m_ForwardedMouseButtons &= static_cast<uint8_t>(~g_MouseButtonOtherBit);
+        if( m_Terminal && m_Terminal->HasMouseTracking() )
+            [self passMouseEvent:_event];
+        return;
+    }
+}
+
+- (void)mouseMoved:(NSEvent *)_event
+{
+    if( [self shouldForwardMouseToTerminalForEvent:_event] && m_Terminal->GetMode(GHOSTTY_MODE_MOUSE_EVENT_ANY) ) {
         [self passMouseEvent:_event];
         return;
     }
+    [super mouseMoved:_event];
+}
+
+- (void)scrollWheel:(NSEvent *)_event
+{
+    if( [self handleTerminalScrollWheel:_event] )
+        return;
+    [super scrollWheel:_event];
+}
+
+- (bool)handleTerminalScrollWheel:(NSEvent *)_event
+{
+    if( !m_Terminal || !m_InputTranslator )
+        return false;
+
+    const bool mouse_tracking = m_Terminal->HasMouseTracking();
+    const bool alt_scroll = !mouse_tracking && m_Terminal->IsAlternateScreen() && m_Terminal->AlternateScrollEnabled();
+    if( !mouse_tracking && !alt_scroll )
+        return false;
+
+    int lines_y = 0;
+    int lines_x = 0;
+    if( _event.hasPreciseScrollingDeltas ) {
+        const double line_h = std::max(1.0, m_FontCache->Height());
+        const double char_w = std::max(1.0, m_FontCache->Width());
+        m_ScrollWheelAccumulatorY += _event.scrollingDeltaY;
+        m_ScrollWheelAccumulatorX += _event.scrollingDeltaX;
+        lines_y = static_cast<int>(std::trunc(m_ScrollWheelAccumulatorY / line_h));
+        lines_x = static_cast<int>(std::trunc(m_ScrollWheelAccumulatorX / char_w));
+        m_ScrollWheelAccumulatorY -= static_cast<double>(lines_y) * line_h;
+        m_ScrollWheelAccumulatorX -= static_cast<double>(lines_x) * char_w;
+    }
+    else {
+        lines_y = static_cast<int>(std::lround(_event.scrollingDeltaY));
+        lines_x = static_cast<int>(std::lround(_event.scrollingDeltaX));
+        if( lines_y == 0 && _event.scrollingDeltaY != 0.0 )
+            lines_y = _event.scrollingDeltaY > 0.0 ? 1 : -1;
+        if( lines_x == 0 && _event.scrollingDeltaX != 0.0 )
+            lines_x = _event.scrollingDeltaX > 0.0 ? 1 : -1;
+    }
+
+    if( mouse_tracking ) {
+        if( lines_y != 0 ) {
+            const auto type =
+                lines_y > 0 ? InputTranslator::MouseEvent::WheelUp : InputTranslator::MouseEvent::WheelDown;
+            const int count = std::min(std::abs(lines_y), 32);
+            for( int i = 0; i < count; ++i )
+                [self passMouseEvent:_event withType:type];
+        }
+        if( lines_x != 0 ) {
+            const auto type =
+                lines_x > 0 ? InputTranslator::MouseEvent::WheelLeft : InputTranslator::MouseEvent::WheelRight;
+            const int count = std::min(std::abs(lines_x), 32);
+            for( int i = 0; i < count; ++i )
+                [self passMouseEvent:_event withType:type];
+        }
+        return true;
+    }
+
+    if( alt_scroll && lines_y != 0 )
+        m_InputTranslator->ProcessAlternateScroll(lines_y);
+    return true;
 }
 
 - (void)handleSelectionWithTripleClick:(NSEvent *)event
 {
-    NSPoint click_location = [self convertPoint:event.locationInWindow fromView:nil];
-    SelPoint position = [self projectPoint:click_location];
-    auto lock = m_Screen->AcquireLock();
-    if( !m_Screen->Buffer().LineFromNo(position.y).empty() ) {
-        m_HasSelection = true;
-        m_SelStart = ScreenPoint(0, position.y);
-        m_SelEnd = ScreenPoint(m_Screen->Buffer().Width(), position.y);
-        while( m_Screen->Buffer().LineWrapped(m_SelStart.y - 1) )
-            m_SelStart.y--;
-        while( m_Screen->Buffer().LineWrapped(m_SelEnd.y) )
-            m_SelEnd.y++;
-    }
-    else {
-        m_HasSelection = false;
-        m_SelStart = m_SelEnd = {0, 0};
-    }
-    [self setNeedsDisplay];
+    if( !m_Terminal )
+        return;
+    const NSPoint click_location = [self convertPoint:event.locationInWindow fromView:nil];
+    const auto [col, vp_row] = [self projectViewportPoint:click_location];
+    m_Terminal->SelectLineAtViewport(col, vp_row);
+    [self setNeedsDisplay:YES];
 }
 
 - (void)handleSelectionWithDoubleClick:(NSEvent *)event
 {
-    NSPoint click_location = [self convertPoint:event.locationInWindow fromView:nil];
-    SelPoint position = [self projectPoint:click_location];
-    auto lock = m_Screen->AcquireLock();
-    auto data =
-        m_Screen->Buffer().DumpUTF16StringWithLayout(SelPoint(0, position.y - 1), SelPoint(1024, position.y + 1));
-    auto &utf16 = data.first;
-    auto &layout = data.second;
-
-    if( utf16.empty() )
+    if( !m_Terminal )
         return;
-
-    NSString *string = [[NSString alloc] initWithBytesNoCopy:static_cast<void *>(utf16.data())
-                                                      length:utf16.size() * sizeof(uint16_t)
-                                                    encoding:NSUTF16LittleEndianStringEncoding
-                                                freeWhenDone:false];
-    if( !string )
-        return;
-
-    std::optional<std::pair<SelPoint, SelPoint>> search_result;
-    [string enumerateSubstringsInRange:NSMakeRange(0, string.length)
-                               options:NSStringEnumerationByWords | NSStringEnumerationSubstringNotRequired
-                            usingBlock:[&](NSString *, NSRange wordRange, NSRange, BOOL *stop) {
-                                if( wordRange.location < layout.size() ) {
-                                    const auto begin = layout[wordRange.location];
-                                    if( position >= begin ) {
-                                        const auto end = wordRange.location + wordRange.length < layout.size()
-                                                             ? layout[wordRange.location + wordRange.length]
-                                                             : layout.back();
-                                        if( position < end ) {
-                                            search_result = std::make_pair(begin, end);
-                                            *stop = true;
-                                        }
-                                    }
-                                    else
-                                        *stop = YES;
-                                }
-                                else
-                                    *stop = YES;
-                            }];
-
-    if( search_result ) {
-        m_SelStart = search_result->first;
-        m_SelEnd = search_result->second;
-    }
-    else {
-        m_SelStart = position;
-        m_SelEnd = SelPoint(position.x + 1, position.y);
-    }
-    [self setNeedsDisplay];
+    const NSPoint click_location = [self convertPoint:event.locationInWindow fromView:nil];
+    const auto [col, vp_row] = [self projectViewportPoint:click_location];
+    m_Terminal->SelectWordAtViewport(col, vp_row);
+    [self setNeedsDisplay:YES];
 }
 
 - (void)handleSelectionWithMouseDragging:(NSEvent *)event
 {
-    // TODO: not a precise selection modification. look at viewer, it has better implementation.
+    if( !m_Terminal )
+        return;
 
-    bool modifying_existing_selection = ([event modifierFlags] & NSEventModifierFlagShift) != 0;
-    NSPoint first_loc = [self convertPoint:[event locationInWindow] fromView:nil];
+    const bool bypassed_mouse_tracking = m_Terminal->HasMouseTracking();
+    const NSPoint first_loc = [self convertPoint:event.locationInWindow fromView:nil];
+    const auto [start_col, start_row] = [self projectScreenPoint:first_loc];
+    bool dragged = false;
 
-    while( [event type] != NSEventTypeLeftMouseUp ) {
-        NSPoint curr_loc = [self convertPoint:[event locationInWindow] fromView:nil];
+    while( event != nil && event.type != NSEventTypeLeftMouseUp && self.window != nil && m_Terminal != nullptr ) {
+        const NSPoint curr_loc = [self convertPoint:event.locationInWindow fromView:nil];
+        const auto [curr_col, curr_row] = [self projectScreenPoint:curr_loc];
+        const bool is_rect = !bypassed_mouse_tracking && (event.modifierFlags & NSEventModifierFlagOption) != 0;
 
-        SelPoint start = [self projectPoint:first_loc];
-        SelPoint end = [self projectPoint:curr_loc];
-
-        if( start > end )
-            std::swap(start, end);
-
-        if( modifying_existing_selection && m_HasSelection ) {
-            if( end > m_SelStart ) {
-                m_SelEnd = end;
-                [self setNeedsDisplay];
-            }
-            else if( end < m_SelStart ) {
-                m_SelStart = end;
-                [self setNeedsDisplay];
-            }
-        }
-        else if( !m_HasSelection || m_SelEnd != end || m_SelStart != start ) {
-            m_HasSelection = true;
-            m_SelStart = start;
-            m_SelEnd = end;
-            [self setNeedsDisplay];
+        if( dragged || curr_col != start_col || curr_row != start_row ) {
+            dragged = true;
+            m_Terminal->SelectRangeScreen(start_col, start_row, curr_col, curr_row, is_rect);
+            [self setNeedsDisplay:YES];
         }
 
         event = [self.window nextEventMatchingMask:(NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp)];
+    }
+
+    if( !dragged && m_Terminal != nullptr ) {
+        m_Terminal->ClearSelection();
+        [self setNeedsDisplay:YES];
     }
 }
 
 - (void)copy:(id) [[maybe_unused]] _sender
 {
-    if( !m_HasSelection )
+    if( !m_Terminal || !m_Terminal->HasSelection() )
         return;
 
-    if( m_SelStart == m_SelEnd )
+    const std::string utf8 = m_Terminal->CopySelectionText();
+    if( utf8.empty() )
         return;
 
-    auto lock = m_Screen->AcquireLock();
-    const std::vector<uint16_t> unichars = m_Screen->Buffer().DumpUnicodeString(m_SelStart, m_SelEnd);
-    NSString *result = [[NSString alloc] initWithCharacters:unichars.data() length:unichars.size()];
-    NSPasteboard *pasteBoard = NSPasteboard.generalPasteboard;
+    NSString *const result = [[NSString alloc] initWithBytes:utf8.data()
+                                                      length:utf8.size()
+                                                    encoding:NSUTF8StringEncoding];
+    if( !result )
+        return;
+    NSPasteboard *const pasteBoard = NSPasteboard.generalPasteboard;
     [pasteBoard clearContents];
     [pasteBoard setString:result forType:NSPasteboardTypeString];
 }
 
 - (IBAction)paste:(id) [[maybe_unused]] _sender
 {
-    NSPasteboard *paste_board = [NSPasteboard generalPasteboard];
-    NSString *best_type = [paste_board availableTypeFromArray:[NSArray arrayWithObject:NSPasteboardTypeString]];
+    NSPasteboard *const paste_board = [NSPasteboard generalPasteboard];
+    NSString *const best_type = [paste_board availableTypeFromArray:@[NSPasteboardTypeString]];
     if( !best_type )
         return;
 
-    NSString *text = [paste_board stringForType:NSPasteboardTypeString];
-    if( !text )
+    NSString *const text = [paste_board stringForType:NSPasteboardTypeString];
+    if( !text || !m_InputTranslator )
         return;
 
     if( const char *utf8 = text.UTF8String )
@@ -783,18 +1474,18 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 
 - (void)selectAll:(id) [[maybe_unused]] _sender
 {
-    m_HasSelection = true;
-    m_SelStart.y = -m_Screen->Buffer().BackScreenLines();
-    m_SelStart.x = 0;
-    m_SelEnd.y = m_Screen->Height() - 1;
-    m_SelEnd.x = m_Screen->Width();
-    [self setNeedsDisplay];
+    if( !m_Terminal )
+        return;
+    m_Terminal->SelectAll();
+    [self setNeedsDisplay:YES];
 }
 
 - (void)deselectAll:(id) [[maybe_unused]] _sender
 {
-    m_HasSelection = false;
-    [self setNeedsDisplay];
+    if( !m_Terminal )
+        return;
+    m_Terminal->ClearSelection();
+    [self setNeedsDisplay:YES];
 }
 
 - (void)loadSettings
@@ -824,6 +1515,7 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
     self.ansiColorF = m_Settings->AnsiColorF();
     m_FPS.fps = m_Settings->MaxFPS();
     self.cursorMode = m_Settings->CursorMode();
+    [self syncThemeToTerminal];
 }
 
 - (std::shared_ptr<nc::term::Settings>)settings
@@ -851,15 +1543,18 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 
 - (nc::term::CursorMode)cursorMode
 {
-    return m_CursorType;
+    return m_DefaultCursorMode;
 }
 
 - (void)setCursorMode:(nc::term::CursorMode)cursorMode
 {
-    if( m_CursorType != cursorMode ) {
-        m_CursorType = cursorMode;
+    if( m_DefaultCursorMode != cursorMode ) {
+        m_DefaultCursorMode = cursorMode;
+        if( m_Terminal )
+            m_Terminal->SetDefaultCursorMode(cursorMode);
+        m_TerminalCursorBlinking = !IsSteady(cursorMode);
         [self updateBlinkSheduling];
-        self.needsDisplay = true;
+        self.needsDisplay = YES;
     }
 }
 
@@ -881,7 +1576,7 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
         m_BoldFontCache = creg.CacheForFont(base::CFPtr<CTFontRef>((__bridge CTFontRef)m_BoldFont));
         m_ItalicFontCache = creg.CacheForFont(base::CFPtr<CTFontRef>((__bridge CTFontRef)m_ItalicFont));
         m_BoldItalicFontCache = creg.CacheForFont(base::CFPtr<CTFontRef>((__bridge CTFontRef)m_BoldItalicFont));
-        self.needsDisplay = true;
+        self.needsDisplay = YES;
     }
 }
 
@@ -894,7 +1589,9 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 {
     if( ![foregroundColor isEqualTo:self.foregroundColor] ) {
         m_Colors.SetSpecialColor(ColorMap::Special::Foreground, foregroundColor);
-        self.needsDisplay = true;
+        if( m_Terminal )
+            m_Terminal->SetForegroundColor(ColorMap::ToGhosttyRgb(foregroundColor));
+        self.needsDisplay = YES;
     }
 }
 
@@ -907,7 +1604,7 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 {
     if( ![boldForegroundColor isEqualTo:self.boldForegroundColor] ) {
         m_Colors.SetSpecialColor(ColorMap::Special::BoldForeground, boldForegroundColor);
-        self.needsDisplay = true;
+        self.needsDisplay = YES;
     }
 }
 
@@ -920,7 +1617,12 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 {
     if( ![backgroundColor isEqualTo:self.backgroundColor] ) {
         m_Colors.SetSpecialColor(ColorMap::Special::Background, backgroundColor);
-        self.needsDisplay = true;
+        if( m_Terminal ) {
+            const auto bg = ColorMap::ToGhosttyRgb(backgroundColor);
+            m_Terminal->SetBackgroundColor(bg);
+            m_Terminal->SetDarkColorScheme(ghostty_color_perceived_luminance(&bg) <= 0.5);
+        }
+        self.needsDisplay = YES;
     }
 }
 
@@ -933,7 +1635,7 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 {
     if( ![selectionColor isEqualTo:self.selectionColor] ) {
         m_Colors.SetSpecialColor(ColorMap::Special::Selection, selectionColor);
-        self.needsDisplay = true;
+        self.needsDisplay = YES;
     }
 }
 
@@ -946,7 +1648,9 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
 {
     if( ![cursorColor isEqualTo:self.cursorColor] ) {
         m_Colors.SetSpecialColor(ColorMap::Special::Cursor, cursorColor);
-        self.needsDisplay = true;
+        if( m_Terminal )
+            m_Terminal->SetCursorColor(ColorMap::ToGhosttyRgb(cursorColor));
+        self.needsDisplay = YES;
     }
 }
 
@@ -960,7 +1664,9 @@ static const auto g_ClearCGColor = NSColor.clearColor.CGColor;
     {                                                                                                                  \
         if( ![color isEqualTo:self.getter] ) {                                                                         \
             m_Colors.SetANSIColor(index, color);                                                                       \
-            self.needsDisplay = true;                                                                                  \
+            if( m_Terminal )                                                                                           \
+                m_Terminal->SetAnsiColor(index, ColorMap::ToGhosttyRgb(color));                                        \
+            self.needsDisplay = YES;                                                                                   \
         }                                                                                                              \
     }
 // NOLINTEND(bugprone-macro-parentheses)
@@ -995,190 +1701,57 @@ ANSI_COLOR(ansiColorF, setAnsiColorF, 15);
 {
     const auto wnd = self.window;
     const bool is_wnd_active = wnd.isKeyWindow;
-    m_CursorShouldBlink = is_wnd_active && m_IsFirstResponder;
+    const bool focused = is_wnd_active && m_IsFirstResponder;
+    if( m_IsFocused != focused ) {
+        m_IsFocused = focused;
+        if( m_InputTranslator )
+            m_InputTranslator->ProcessFocus(focused);
+    }
+    m_CursorShouldBlink = focused;
     [self updateBlinkSheduling];
-    self.needsDisplay = true;
+    self.needsDisplay = YES;
 }
 
 - (void)updateBlinkSheduling
 {
-    const bool cursor_blink = m_AllowCursorBlinking && m_CursorShouldBlink && !IsSteady(m_CursorType);
+    const bool cursor_blink = m_AllowCursorBlinking && m_CursorShouldBlink && m_TerminalCursorBlinking;
     const bool spaces_blink = m_HasVisibleBlinkingSpaces;
     m_BlinkScheduler.Enable(cursor_blink || spaces_blink);
 }
 
-- (void)scanForBlinkingCharacters
-{
-    const bool has = [self visibleLinesHaveBlinkingCharacters];
-    if( has != m_HasVisibleBlinkingSpaces ) {
-        m_HasVisibleBlinkingSpaces = has;
-        [self updateBlinkSheduling];
-    }
-}
-
-static constexpr bool LineHasBlinkingCharacters(std::span<const ScreenBuffer::Space> _range) noexcept
-{
-    return std::ranges::any_of(_range, [](const auto &space) { return space.blink; });
-}
-
-- (bool)visibleLinesHaveBlinkingCharacters
-{
-    const auto &buffer = m_Screen->Buffer();
-    const auto rect = self.visibleRect;
-    const auto font_height = m_FontCache->Height();
-    const auto line_start = static_cast<int>(std::floor(rect.origin.y / font_height));
-    const auto line_end = static_cast<int>(std::ceil((rect.origin.y + rect.size.height) / font_height));
-
-    auto lock = m_Screen->AcquireLock(); // WTF??
-    const auto bsl = static_cast<int>(buffer.BackScreenLines());
-    for( int line_index = line_start; line_index != line_end; ++line_index ) {
-        if( LineHasBlinkingCharacters(buffer.LineFromNo(line_index - bsl)) )
-            return true;
-    }
-    return false;
-}
-
-- (void)setMouseEvents:(Interpreter::RequestedMouseEvents)_mouseEvents
-{
-    if( _mouseEvents == m_MouseEvents )
-        return;
-    m_MouseEvents = _mouseEvents;
-}
-
-- (Interpreter::RequestedMouseEvents)mouseEvents
-{
-    return m_MouseEvents;
-}
-
-static constexpr InputTranslator::MouseEvent::Type NSEventTypeToMouseEventType(NSEventType _type) noexcept
-{
-    using MouseEvent = InputTranslator::MouseEvent;
-    switch( _type ) {
-        case NSEventTypeLeftMouseDown:
-            return MouseEvent::LDown;
-        case NSEventTypeLeftMouseDragged:
-            return MouseEvent::LDrag;
-        case NSEventTypeLeftMouseUp:
-            return MouseEvent::LUp;
-        case NSEventTypeOtherMouseDown:
-            return MouseEvent::MDown;
-        case NSEventTypeOtherMouseDragged:
-            return MouseEvent::MDrag;
-        case NSEventTypeOtherMouseUp:
-            return MouseEvent::MUp;
-        case NSEventTypeRightMouseDown:
-            return MouseEvent::RDown;
-        case NSEventTypeRightMouseDragged:
-            return MouseEvent::RDrag;
-        case NSEventTypeRightMouseUp:
-            return MouseEvent::RUp;
-        default:
-            return MouseEvent::LDown;
-    }
-}
-
 - (void)passMouseEvent:(NSEvent *)_event
 {
-    constexpr auto has = [](const auto &_container, const auto &_value) -> bool {
-        return std::find(std::begin(_container), std::end(_container), _value) != std::end(_container);
-    };
+    [self passMouseEvent:_event withType:NSEventTypeToMouseEventType(_event.type)];
+}
 
-    const NSEventType type = _event.type;
+- (void)passMouseEvent:(NSEvent *)_event withType:(InputTranslator::MouseEvent::Type)_type
+{
+    if( !m_Terminal || !m_InputTranslator )
+        return;
+
     const utility::NSEventModifierFlagsHolder flags = _event.modifierFlags;
     const NSPoint location_px = [self convertPoint:_event.locationInWindow fromView:nil];
-    const SelPoint location_cell = [self projectPoint:location_px];
-    const bool location_cell_changed = location_cell == m_LastMouseCell;
-    m_LastMouseCell = location_cell;
+    const auto sb = m_Terminal->GetScrollbar();
+    const double cell_w = std::max(1.0, m_FontCache->Width());
+    const double cell_h = std::max(1.0, m_FontCache->Height());
+    const double viewport_top_px = static_cast<double>(sb.offset) * cell_h;
 
-    if( m_MouseEvents == Interpreter::RequestedMouseEvents::X10 ) {
-        constexpr std::array<NSEventType, 3> types = {
-            NSEventTypeLeftMouseDown, NSEventTypeRightMouseDown, NSEventTypeOtherMouseDown};
-        if( !has(types, type) )
-            return;
-
-        InputTranslator::MouseEvent evt;
-        evt.type = NSEventTypeToMouseEventType(type);
-        evt.x = static_cast<short>(location_cell.x);
-        evt.y = static_cast<short>(location_cell.y);
-        m_InputTranslator->ProcessMouseEvent(evt);
-    }
-    else if( m_MouseEvents == Interpreter::RequestedMouseEvents::Normal ) {
-        constexpr std::array<NSEventType, 8> types = {NSEventTypeLeftMouseDown,
-                                                      NSEventTypeLeftMouseUp,
-                                                      NSEventTypeOtherMouseDown,
-                                                      NSEventTypeOtherMouseUp,
-                                                      NSEventTypeRightMouseDown,
-                                                      NSEventTypeRightMouseUp};
-
-        if( !has(types, type) )
-            return;
-
-        InputTranslator::MouseEvent evt;
-        evt.type = NSEventTypeToMouseEventType(type);
-        evt.x = static_cast<short>(location_cell.x);
-        evt.y = static_cast<short>(location_cell.y);
-        evt.shift = flags.is_shift();
-        evt.alt = flags.is_option();
-        evt.control = flags.is_control();
-        m_InputTranslator->ProcessMouseEvent(evt);
-    }
-    else if( m_MouseEvents == Interpreter::RequestedMouseEvents::ButtonTracking ) {
-        constexpr std::array<NSEventType, 9> types = {NSEventTypeLeftMouseDown,
-                                                      NSEventTypeLeftMouseDragged,
-                                                      NSEventTypeLeftMouseUp,
-                                                      NSEventTypeOtherMouseDown,
-                                                      NSEventTypeOtherMouseDragged,
-                                                      NSEventTypeOtherMouseUp,
-                                                      NSEventTypeRightMouseDown,
-                                                      NSEventTypeRightMouseDragged,
-                                                      NSEventTypeRightMouseUp};
-        constexpr std::array<NSEventType, 3> movement_types = {
-            NSEventTypeLeftMouseDragged, NSEventTypeOtherMouseDragged, NSEventTypeRightMouseDragged};
-
-        if( !has(types, type) )
-            return;
-
-        if( !location_cell_changed && has(movement_types, type) )
-            return;
-
-        InputTranslator::MouseEvent evt;
-        evt.type = NSEventTypeToMouseEventType(type);
-        evt.x = static_cast<short>(location_cell.x);
-        evt.y = static_cast<short>(location_cell.y);
-        evt.shift = flags.is_shift();
-        evt.alt = flags.is_option();
-        evt.control = flags.is_control();
-        m_InputTranslator->ProcessMouseEvent(evt);
-    }
-    else if( m_MouseEvents == Interpreter::RequestedMouseEvents::Any ) {
-        constexpr std::array<NSEventType, 9> types = {NSEventTypeLeftMouseDown,
-                                                      NSEventTypeLeftMouseDragged,
-                                                      NSEventTypeLeftMouseUp,
-                                                      NSEventTypeOtherMouseDown,
-                                                      NSEventTypeOtherMouseDragged,
-                                                      NSEventTypeOtherMouseUp,
-                                                      NSEventTypeRightMouseDown,
-                                                      NSEventTypeRightMouseDragged,
-                                                      NSEventTypeRightMouseUp};
-        constexpr std::array<NSEventType, 3> movement_types = {
-            NSEventTypeLeftMouseDragged, NSEventTypeOtherMouseDragged, NSEventTypeRightMouseDragged};
-        // plus moved?
-
-        if( !has(types, type) )
-            return;
-
-        if( !location_cell_changed && has(movement_types, type) )
-            return;
-
-        InputTranslator::MouseEvent evt;
-        evt.type = NSEventTypeToMouseEventType(type);
-        evt.x = static_cast<short>(location_cell.x);
-        evt.y = static_cast<short>(location_cell.y);
-        evt.shift = flags.is_shift();
-        evt.alt = flags.is_option();
-        evt.control = flags.is_control();
-        m_InputTranslator->ProcessMouseEvent(evt);
-    }
+    InputTranslator::PixelMouseEvent evt;
+    evt.cell_width = static_cast<uint32_t>(std::max(1L, std::lround(cell_w)));
+    evt.cell_height = static_cast<uint32_t>(std::max(1L, std::lround(cell_h)));
+    evt.screen_width = static_cast<uint32_t>(m_Terminal->Width()) * evt.cell_width;
+    evt.screen_height = static_cast<uint32_t>(m_Terminal->Height()) * evt.cell_height;
+    const double max_x = evt.screen_width > 0 ? static_cast<double>(evt.screen_width - 1) : 0.0;
+    const double max_y = evt.screen_height > 0 ? static_cast<double>(evt.screen_height - 1) : 0.0;
+    const double scaled_x = location_px.x * (static_cast<double>(evt.cell_width) / cell_w);
+    const double scaled_y = (location_px.y - viewport_top_px) * (static_cast<double>(evt.cell_height) / cell_h);
+    evt.x = static_cast<float>(std::clamp(scaled_x, 0.0, max_x));
+    evt.y = static_cast<float>(std::clamp(scaled_y, 0.0, max_y));
+    evt.type = _type;
+    evt.shift = flags.is_shift();
+    evt.alt = flags.is_option();
+    evt.control = flags.is_control();
+    m_InputTranslator->ProcessPixelMouseEvent(evt);
 }
 
 @end

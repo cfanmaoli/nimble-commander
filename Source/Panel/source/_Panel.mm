@@ -1,4 +1,5 @@
 #include "CursorBackup.mm"
+#include "DeepFolderComparison.mm"
 #include "ExternalTools.mm"
 #include "Internal.mm"
 #include "NetworkConnectionsManager.mm"

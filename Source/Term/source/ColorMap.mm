@@ -1,6 +1,9 @@
-// Copyright (C) 2023 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2023-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ColorMap.h"
 #include <Utility/HexadecimalColor.h>
+#include <algorithm>
+#include <cassert>
+#include <cmath>
 
 namespace nc::term {
 
@@ -69,6 +72,10 @@ ColorMap::ColorMap()
     m_Special[static_cast<size_t>(Special::Background)] = base::CFPtr<CGColorRef>(colors[0]);
     m_Special[static_cast<size_t>(Special::Selection)] = base::CFPtr<CGColorRef>(colors[15]);
     m_Special[static_cast<size_t>(Special::Cursor)] = base::CFPtr<CGColorRef>(colors[8]);
+    for( size_t i = 0; i < m_Special.size(); ++i ) {
+        m_FaintSpecial[i] =
+            base::CFPtr<CGColorRef>::adopt(CGColorCreateCopyWithAlpha(m_Special[i].get(), g_FaintColorAlpha));
+    }
 }
 
 ColorMap::~ColorMap() = default;
@@ -89,6 +96,29 @@ CGColorRef ColorMap::GetFaintColor(uint8_t _color) noexcept
         return BuiltInFaintColors()[_color];
 }
 
+CGColorRef ColorMap::GetRGBColor(GhosttyColorRgb _rgb, bool _faint) noexcept
+{
+    const uint32_t key = (static_cast<uint32_t>(_faint ? 1u : 0u) << 24) | (static_cast<uint32_t>(_rgb.r) << 16) |
+                         (static_cast<uint32_t>(_rgb.g) << 8) | static_cast<uint32_t>(_rgb.b);
+    if( const auto it = m_RGBCache.find(key); it != m_RGBCache.end() )
+        return it->second.get();
+
+    const CGFloat alpha = _faint ? g_FaintColorAlpha : 1.0;
+    auto color = base::CFPtr<CGColorRef>::adopt(CGColorCreateSRGB(static_cast<CGFloat>(_rgb.r) / 255.0,
+                                                                  static_cast<CGFloat>(_rgb.g) / 255.0,
+                                                                  static_cast<CGFloat>(_rgb.b) / 255.0,
+                                                                  alpha));
+    CGColorRef raw = color.get();
+    m_RGBCache.emplace(key, std::move(color));
+    return raw;
+}
+
+void ColorMap::TrimRGBCacheIfNeeded() noexcept
+{
+    if( m_RGBCache.size() >= MaxRGBCacheEntries )
+        m_RGBCache.clear();
+}
+
 void ColorMap::SetANSIColor(uint8_t _color_idx, NSColor *_color)
 {
     assert(_color != nil);
@@ -102,13 +132,51 @@ void ColorMap::SetSpecialColor(Special _color_type, NSColor *_color)
 {
     assert(static_cast<size_t>(_color_type) < m_Special.size());
     assert(_color != nil);
-    m_Special[static_cast<size_t>(_color_type)] = base::CFPtr<CGColorRef>::adopt(CGColorCreateCopy(_color.CGColor));
+    const auto idx = static_cast<size_t>(_color_type);
+    m_Special[idx] = base::CFPtr<CGColorRef>::adopt(CGColorCreateCopy(_color.CGColor));
+    m_FaintSpecial[idx] =
+        base::CFPtr<CGColorRef>::adopt(CGColorCreateCopyWithAlpha(m_Special[idx].get(), g_FaintColorAlpha));
 }
 
 CGColorRef ColorMap::GetSpecialColor(Special _color_type) noexcept
 {
     assert(static_cast<size_t>(_color_type) < m_Special.size());
     return m_Special[static_cast<size_t>(_color_type)].get();
+}
+
+CGColorRef ColorMap::GetSpecialFaintColor(Special _color_type) noexcept
+{
+    assert(static_cast<size_t>(_color_type) < m_FaintSpecial.size());
+    return m_FaintSpecial[static_cast<size_t>(_color_type)].get();
+}
+
+GhosttyColorRgb ColorMap::ToGhosttyRgb(NSColor *_color) noexcept
+{
+    if( !_color )
+        return {.r = 0, .g = 0, .b = 0};
+    NSColor *const srgb = [_color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if( !srgb )
+        return {.r = 0, .g = 0, .b = 0};
+    const auto to_u8 = [](CGFloat v) noexcept -> uint8_t {
+        return static_cast<uint8_t>(std::clamp(std::lround(v * 255.0), 0L, 255L));
+    };
+    return {
+        .r = to_u8(srgb.redComponent),
+        .g = to_u8(srgb.greenComponent),
+        .b = to_u8(srgb.blueComponent),
+    };
+}
+
+std::array<GhosttyColorRgb, 256> ColorMap::BuildGhosttyPalette() const noexcept
+{
+    std::array<GhosttyColorRgb, 256> palette{};
+    ghostty_color_palette_default(palette.data());
+    for( uint8_t i = 0; i < 16; ++i ) {
+        CGColorRef cg = m_ANSI[i] ? m_ANSI[i].get() : BuiltInColors()[i];
+        if( NSColor *ns = [NSColor colorWithCGColor:cg] )
+            palette[i] = ToGhosttyRgb(ns);
+    }
+    return palette;
 }
 
 } // namespace nc::term

@@ -2,12 +2,15 @@
 #include "ShowSystemOverview.h"
 #include "../PanelController.h"
 #include "../MainWindowFilePanelState.h"
+#include "../PanelOverlay.h"
 
 namespace nc::panel::actions {
 
 bool ShowSystemOverview::Predicate(PanelController *_target) const
 {
-    return !_target.state.anyPanelCollapsed;
+    NCPanelOverlayHost *const host = _target.state.overlayHost;
+    return host == nil || host.allowsTransientOverlay ||
+           [host overlayWithIdentifier:NCPanelOverlayIdentifierSystemOverview] != nil;
 }
 
 void ShowSystemOverview::Perform(PanelController *_target, id /*_sender*/) const

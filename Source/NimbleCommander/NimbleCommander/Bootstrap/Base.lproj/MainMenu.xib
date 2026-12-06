@@ -136,6 +136,12 @@ DQ
                                     <action selector="onAlwaysOpenFileWith:" target="-1" id="Nk0-Ry-daQ"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Execute in Terminal" tag="11025" id="eXt-Tr-m01">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="onExecuteInTerminal:" target="-1" id="eXt-Tr-m02"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Reveal In Opposite Panel" tag="11021" id="jt1-bG-SNx">
                                 <string key="keyEquivalent" base64-UTF8="YES">
 DQ
@@ -287,18 +293,19 @@ DQ
                                     <action selector="OnMenuInvertSelection:" target="-1" id="PXn-k3-eK1"/>
                                 </connections>
                             </menuItem>
+                            <menuItem isSeparatorItem="YES" id="CmF-sp-Sep"/>
+                            <menuItem title="Compare Folders in Detail…" tag="12070" id="CmD-mn-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="OnCompareFoldersInDetail:" target="-1" id="CmD-mn-Act"/>
+                                </connections>
+                            </menuItem>
                         </items>
                     </menu>
                 </menuItem>
                 <menuItem title="View" id="295">
                     <menu key="submenu" title="View" id="296">
                         <items>
-                            <menuItem title="Switch Dual/Single Pane" tag="13260" id="8SF-LE-kDv">
-                                <modifierMask key="keyEquivalentModifierMask"/>
-                                <connections>
-                                    <action selector="onSwitchDualSinglePaneMode:" target="-1" id="91Y-wg-brq"/>
-                                </connections>
-                            </menuItem>
                             <menuItem title="Swap Panels" tag="13020" keyEquivalent="u" id="782">
                                 <connections>
                                     <action selector="OnSwapPanels:" target="-1" id="784"/>
@@ -532,10 +539,34 @@ DQ
                                     <action selector="OnShowToolbar:" target="-1" id="R1D-yh-leB"/>
                                 </connections>
                             </menuItem>
-                            <menuItem title="Show/Hide Terminal" tag="13190" keyEquivalent="o" id="wOP-H6-qux">
+                            <menuItem title="Show/Hide Terminal" tag="13190" keyEquivalent="O" id="wOP-H6-qux">
                                 <modifierMask key="keyEquivalentModifierMask" option="YES" command="YES"/>
                                 <connections>
                                     <action selector="OnShowTerminal:" target="-1" id="8m7-vW-0pQ"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Show Terminal in Opposite Panel" tag="13195" keyEquivalent="o" id="TOp-pn-Trm">
+                                <modifierMask key="keyEquivalentModifierMask" option="YES" command="YES"/>
+                                <connections>
+                                    <action selector="OnShowTerminalInOppositePanel:" target="-1" id="TOp-pn-Act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Sync Terminal Folder with Panel" tag="13196" keyEquivalent="s" id="TSy-nc-Trm">
+                                <modifierMask key="keyEquivalentModifierMask" option="YES" command="YES"/>
+                                <connections>
+                                    <action selector="OnSyncTerminalInOppositePanelWithPanel:" target="-1" id="TSy-nc-Act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Show/Hide Command Line" tag="13197" id="CLn-sh-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="OnShowCommandLine:" target="-1" id="CLn-sh-Act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Focus Command Line" tag="13198" keyEquivalent="l" id="CLn-fc-Itm">
+                                <modifierMask key="keyEquivalentModifierMask" control="YES" command="YES"/>
+                                <connections>
+                                    <action selector="OnFocusCommandLine:" target="-1" id="CLn-fc-Act"/>
                                 </connections>
                             </menuItem>
                         </items>
@@ -725,6 +756,12 @@ DQ
                                     <action selector="OnGoToFolder:" target="-1" id="O9K-29-SEO"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Command Palette..." tag="14320" id="GtP-pl-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="onShowGoToPalette:" target="-1" id="GtP-pl-Act"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Connect To" id="R1g-do-NyV">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <menu key="submenu" title="Connect To" id="vG4-7z-hXO">
@@ -773,6 +810,19 @@ DQ
                 <menuItem title="Command" id="789">
                     <menu key="submenu" title="Command" id="790">
                         <items>
+                            <menuItem title="Command Palette..." tag="15250" id="CmP-pl-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="onShowCommandPalette:" target="-1" id="CmP-pl-Act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Command Palette for Panel Folder..." tag="15251" id="CmP-pf-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="onShowPanelFolderPalette:" target="-1" id="CmP-pf-Act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="CmP-pl-Sep"/>
                             <menuItem title="Brief System Overview" tag="15000" keyEquivalent="l" id="6qA-GV-cmZ">
                                 <connections>
                                     <action selector="OnBriefSystemOverviewCommand:" target="-1" id="zCw-xj-KAA"/>

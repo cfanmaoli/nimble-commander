@@ -325,7 +325,7 @@ static NCAppDelegate *g_Me = nil;
     };
 
     static auto layouts_delegate = [[PanelViewLayoutsMenuDelegate alloc] initWithStorage:*self.panelLayouts];
-    item_for_action("menu.view.toggle_layout_1").menu.delegate = layouts_delegate;
+    [layouts_delegate attachToMenu:item_for_action("menu.view.toggle_layout_1").menu];
 
     auto manage_fav_item = item_for_action("menu.go.favorites.manage");
     static auto favorites_delegate =

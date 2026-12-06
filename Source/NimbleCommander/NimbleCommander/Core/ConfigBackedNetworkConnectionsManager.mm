@@ -9,6 +9,7 @@
 #include <Utility/NativeFSManager.h>
 #include <VFS/NetFTP.h>
 #include <VFS/NetSFTP.h>
+#include "SFTPConnectionOptions.h"
 #include <VFS/NetWebDAV.h>
 #include <Config/RapidJSON.h>
 #include <NimbleCommander/GeneralUI/AskForPasswordWindowController.h>
@@ -16,6 +17,7 @@
 #include <Base/dispatch_cpp.h>
 
 #include <algorithm>
+#include <future>
 
 using namespace nc;
 using namespace std::literals;
@@ -73,6 +75,7 @@ static config::Value ConnectionToJSONObject(NetworkConnectionsManager::Connectio
         o.AddMember("host", value(c.host.c_str(), alloc), alloc);
         o.AddMember("keypath", value(c.keypath.c_str(), alloc), alloc);
         o.AddMember("port", value(static_cast<int>(c.port)), alloc);
+        o.AddMember("engine", value(c.builtin_ssh ? "libssh2" : "openssh", alloc), alloc);
         return o;
     }
     if( _c.IsType<NetworkConnectionsManager::LANShare>() ) {
@@ -155,6 +158,8 @@ static std::optional<NetworkConnectionsManager::Connection> JSONObjectToConnecti
         c.host = _object["host"].GetString();
         c.keypath = _object["keypath"].GetString();
         c.port = _object["port"].GetInt();
+        // connections saved before the OpenSSH engine have no "engine" and move to OpenSSH
+        c.builtin_ssh = has_string("engine") && std::string_view{_object["engine"].GetString()} == "libssh2";
 
         return NetworkConnectionsManager::Connection(std::move(c));
     }
@@ -404,8 +409,11 @@ std::vector<NetworkConnectionsManager::Connection> ConfigBackedNetworkConnection
 
 bool ConfigBackedNetworkConnectionsManager::SetPassword(const Connection &_conn, const std::string &_password)
 {
-    return KeychainServices::SetPassword(
-        KeychainWhereFromConnection(_conn), KeychainAccountFromConnection(_conn), _password);
+    const auto where = KeychainWhereFromConnection(_conn);
+    const auto account = KeychainAccountFromConnection(_conn);
+    if( !ShouldSavePassword(_conn, _password) )
+        return KeychainServices::ErasePassword(where, account);
+    return KeychainServices::SetPassword(where, account, _password);
 }
 
 bool ConfigBackedNetworkConnectionsManager::GetPassword(const Connection &_conn, std::string &_password)
@@ -435,7 +443,7 @@ ConfigBackedNetworkConnectionsManager::ConnectionForVFS(const VFSHost &_vfs) con
         pred = [sftp](const Connection &i) {
             if( auto p = i.Cast<SFTP>() )
                 return p->host == sftp->ServerUrl() && p->user == sftp->User() && p->keypath == sftp->Keypath() &&
-                       p->port == sftp->Port();
+                       p->port == sftp->Port() && p->builtin_ssh == (sftp->Engine() == vfs::SFTPEngine::LibSSH2);
             return false;
         };
     else if( auto webdav = dynamic_cast<const vfs::WebDAVHost *>(&_vfs) )
@@ -456,12 +464,77 @@ ConfigBackedNetworkConnectionsManager::ConnectionForVFS(const VFSHost &_vfs) con
     return std::nullopt;
 }
 
+struct ConfigBackedNetworkConnectionsManager::PendingSFTPOpen {
+    SFTP connection;
+    std::string password;
+    std::promise<VFSHostPtr> result;
+    std::shared_future<VFSHostPtr> future = result.get_future();
+
+    ~PendingSFTPOpen()
+    {
+        volatile char *bytes = password.data();
+        for( size_t i = 0; i < password.size(); ++i )
+            bytes[i] = 0;
+    }
+};
+
+VFSHostPtr ConfigBackedNetworkConnectionsManager::CreateSFTPHost(const SFTP &_connection,
+                                                                 const std::string &_password,
+                                                                 bool _allow_password_ui)
+{
+    return std::make_shared<vfs::SFTPHost>(
+        core::SFTPHostOptionsForConnection(_connection, _password, _allow_password_ui));
+}
+
+VFSHostPtr ConfigBackedNetworkConnectionsManager::OpenSFTP(const SFTP &_connection,
+                                                           const std::string &_password,
+                                                           bool _allow_password_ui)
+{
+    // Restored tabs can open the same saved connection at once. Share the in-progress host creation
+    // for matching settings and credentials. A main-thread caller must never wait for an SSH prompt.
+    if( !_allow_password_ui || dispatch_is_main_queue() || UsesBuiltinSSH(_connection) )
+        return CreateSFTPHost(_connection, _password, _allow_password_ui);
+
+    std::shared_future<VFSHostPtr> existing;
+    std::shared_ptr<PendingSFTPOpen> pending;
+    {
+        const auto lock = std::lock_guard{m_PendingSFTPOpensLock};
+        const auto it = std::ranges::find_if(m_PendingSFTPOpens, [&](const auto &_open) {
+            return _open->connection == _connection && _open->password == _password;
+        });
+        if( it != m_PendingSFTPOpens.end() ) {
+            existing = (*it)->future;
+        }
+        else {
+            pending = std::make_shared<PendingSFTPOpen>();
+            pending->connection = _connection;
+            pending->password = _password;
+            m_PendingSFTPOpens.push_back(pending);
+        }
+    }
+    if( existing.valid() )
+        return existing.get();
+
+    const auto remove = at_scope_end([&] {
+        const auto lock = std::lock_guard{m_PendingSFTPOpensLock};
+        std::erase(m_PendingSFTPOpens, pending);
+    });
+    try {
+        auto host = CreateSFTPHost(_connection, _password, _allow_password_ui);
+        pending->result.set_value(host);
+        return host;
+    } catch( ... ) {
+        pending->result.set_exception(std::current_exception());
+        throw;
+    }
+}
+
 VFSHostPtr ConfigBackedNetworkConnectionsManager::SpawnHostFromConnection(const Connection &_connection,
                                                                           bool _allow_password_ui)
 {
     std::string passwd;
     bool shoud_save_passwd = false;
-    if( !GetPassword(_connection, passwd) ) {
+    if( !GetPassword(_connection, passwd) && NetworkConnectionsManager::NeedsPasswordBeforeConnecting(_connection) ) {
         if( !_allow_password_ui || !AskForPassword(_connection, passwd) )
             return nullptr;
         shoud_save_passwd = true;
@@ -471,7 +544,7 @@ VFSHostPtr ConfigBackedNetworkConnectionsManager::SpawnHostFromConnection(const 
     if( auto ftp = _connection.Cast<FTP>() )
         host = std::make_shared<vfs::FTPHost>(ftp->host, ftp->user, passwd, ftp->path, ftp->port, ftp->active);
     else if( auto sftp = _connection.Cast<SFTP>() )
-        host = std::make_shared<vfs::SFTPHost>(sftp->host, sftp->user, passwd, sftp->keypath, sftp->port);
+        host = OpenSFTP(*sftp, passwd, _allow_password_ui);
     else if( auto w = _connection.Cast<WebDAV>() )
         host = std::make_shared<vfs::WebDAVHost>(w->host, w->user, passwd, w->path, w->https, w->port);
 
@@ -528,9 +601,20 @@ void ConfigBackedNetworkConnectionsManager::NetFSCallback(int _status, void *_re
     }
 }
 
+// Removes leading and trailing slashes from a share name, i.e. "/video/" -> "video".
+static std::string_view TrimShareSlashes(std::string_view _share) noexcept
+{
+    while( !_share.empty() && _share.front() == '/' )
+        _share.remove_prefix(1);
+    while( !_share.empty() && _share.back() == '/' )
+        _share.remove_suffix(1);
+    return _share;
+}
+
 static NSURL *CookURLForLANShare(const NetworkConnectionsManager::LANShare &_share)
 {
-    const auto url_string = PrefixForShareProtocol(_share.proto) + "://" + _share.host + "/" + _share.share;
+    const auto url_string =
+        PrefixForShareProtocol(_share.proto) + "://" + _share.host + "/" + std::string(TrimShareSlashes(_share.share));
     const auto cocoa_url_string = [NSString stringWithUTF8StdString:url_string];
     if( !cocoa_url_string )
         return nil;
@@ -628,9 +712,18 @@ GetMountedRemoteFilesystems(const nc::utility::NativeFSManager &_native_fs_man)
     return remotes;
 }
 
+// Strips an optional ":port" suffix from a "host[:port]" string.
+static std::string_view HostWithoutPort(std::string_view _host) noexcept
+{
+    const auto pos = _host.find(':');
+    return pos == std::string_view::npos ? _host : _host.substr(0, pos);
+}
+
 static bool MatchVolumeWithShare(const nc::utility::NativeFileSystemInfo &_volume,
                                  const NetworkConnectionsManager::LANShare &_share)
 {
+    const std::string share_host{HostWithoutPort(_share.host)};
+    const std::string share_name{TrimShareSlashes(_share.share)};
     [[clang::no_destroy]] static const auto smb = "smbfs"s;
     [[clang::no_destroy]] static const auto afp = "afpfs"s;
     [[clang::no_destroy]] static const auto nfs = "nfs"s;
@@ -641,8 +734,8 @@ static bool MatchVolumeWithShare(const nc::utility::NativeFileSystemInfo &_volum
         std::string host;
         std::string share;
         if( TearDownSMBOrAFPMountName(_volume.mounted_from_name, user, host, share) ) {
-            const auto same_host = strcasecmp(host.c_str(), _share.host.c_str()) == 0;
-            const auto same_share = strcasecmp(share.c_str(), _share.share.c_str()) == 0;
+            const auto same_host = strcasecmp(host.c_str(), share_host.c_str()) == 0;
+            const auto same_share = strcasecmp(share.c_str(), share_name.c_str()) == 0;
             const auto same_user = (strcasecmp(user.c_str(), _share.user.c_str()) == 0) ||
                                    (_share.user.empty() && user == "GUEST") || (_share.user.empty() && user == "guest");
             return same_host && same_share && same_user;
@@ -652,8 +745,8 @@ static bool MatchVolumeWithShare(const nc::utility::NativeFileSystemInfo &_volum
         std::string host;
         std::string share;
         if( TearDownNFSMountName(_volume.mounted_from_name, host, share) ) {
-            const auto same_host = strcasecmp(host.c_str(), _share.host.c_str()) == 0;
-            const auto same_share = strcasecmp(share.c_str(), _share.share.c_str()) == 0;
+            const auto same_host = strcasecmp(host.c_str(), share_host.c_str()) == 0;
+            const auto same_share = strcasecmp(share.c_str(), share_name.c_str()) == 0;
             return same_host && same_share;
         }
     }

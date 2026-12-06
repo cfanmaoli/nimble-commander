@@ -396,6 +396,23 @@
           }
         }
       }
+    },
+    "dcB-cL-cel.title" : {
+      "comment" : "Class = \"NSButtonCell\"; title = \"Use built-in SSH (legacy)\"; ObjectID = \"dcB-cL-cel\";",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Use built-in SSH (legacy)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用内置 SSH（旧版）"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

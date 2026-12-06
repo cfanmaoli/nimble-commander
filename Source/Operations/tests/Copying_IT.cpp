@@ -104,6 +104,28 @@ TEST_CASE(PREFIX "a VFS read preference cannot exceed the copy buffer")
           0);
 }
 
+TEST_CASE(PREFIX "start preflight stops a copy if the destination appeared while it was waiting")
+{
+    const TempTestDir source;
+    const TempTestDir destination;
+    const auto source_file = source.directory / "file";
+    const auto target_file = destination.directory / "file";
+    REQUIRE(Save(source_file, MakeNoise(1234)));
+    const auto host = TestEnv().vfs_native;
+    auto items = FetchItems(source.directory.native(), {"file"}, *host);
+    REQUIRE(items.size() == 1);
+    CopyingOptions opts;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
+    Copying copy(std::move(items), destination.directory.native() + "/", host, opts);
+    copy.SetPreflight(
+        [target_file](const VFSCancelChecker & /*_cancel_checker*/) { return !std::filesystem::exists(target_file); });
+    REQUIRE(Save(target_file, MakeNoise(4321)));
+    copy.Start();
+    copy.Wait();
+    CHECK(copy.State() == OperationState::Stopped);
+    CHECK(std::filesystem::file_size(target_file) == 4321);
+}
+
 TEST_CASE(PREFIX "Verify that /Applications/ and temp dir are on the same fs")
 {
     const std::string target_dir = "/Applications/";

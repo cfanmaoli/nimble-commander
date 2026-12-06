@@ -1,4 +1,4 @@
-// Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "VFSInit.h"
 #include <VFS/Native.h>
 #include <VFS/ArcLA.h>
@@ -11,6 +11,7 @@
 #include <VFS/RarHelper.h>
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/Config.h>
+#include <NimbleCommander/Core/SFTPAskpassPrompt.h>
 
 namespace nc::bootstrap {
 
@@ -33,6 +34,7 @@ void RegisterAvailableVFS()
     VFSFactory::Instance().RegisterVFS(std::move(native_meta));
     VFSFactory::Instance().RegisterVFS(vfs::PSHost::Meta());
     VFSFactory::Instance().RegisterVFS(vfs::SFTPHost::Meta());
+    core::InstallSFTPAskpassPrompt();
     VFSFactory::Instance().RegisterVFS(vfs::FTPHost::Meta());
     VFSFactory::Instance().RegisterVFS(vfs::ArchiveHost::Meta());
     VFSFactory::Instance().RegisterVFS(vfs::ArchiveRawHost::Meta());

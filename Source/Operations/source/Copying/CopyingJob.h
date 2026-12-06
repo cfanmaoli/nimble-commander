@@ -40,6 +40,7 @@ public:
     const std::vector<VFSListingItem> &SourceItems() const noexcept;
     const std::string &DestinationPath() const noexcept;
     const CopyingOptions &Options() const noexcept;
+    void SetPreflight(std::function<bool(const VFSCancelChecker &)> _preflight);
 
 private:
     using ChecksumVerification = CopyingOptions::ChecksumVerification;
@@ -207,6 +208,7 @@ private:
     bool m_IsSingleDirectoryCaseRenaming = false;
     enum Stage m_Stage = Stage::Default;
 
+    std::function<bool(const VFSCancelChecker &)> m_Preflight;
     CopyingOptions m_Options;
 };
 

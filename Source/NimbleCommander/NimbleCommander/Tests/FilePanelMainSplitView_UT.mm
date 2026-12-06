@@ -1,0 +1,362 @@
+// Copyright (C) 2026 Nimble Commander-Fork contributors. Subject to GNU General Public License version 3.
+#include "Tests.h"
+#include <Config/ConfigImpl.h>
+#include <Config/NonPersistentOverwritesStorage.h>
+#include <NimbleCommander/Core/ActionsShortcutsManager.h>
+#include <NimbleCommander/Core/Theming/ThemesManager.h>
+#include <NimbleCommander/States/FilePanels/PanelOverlay.h>
+#include <NimbleCommander/States/FilePanels/Views/FilePanelMainSplitView.h>
+#include <cmath>
+#include <utility>
+
+#define PREFIX "FilePanelMainSplitView "
+
+@interface FilePanelMainSplitView (UnitTestActions)
+- (IBAction)OnViewPanelsPositionMoveLeft:(id)sender;
+- (IBAction)OnViewPanelsPositionMoveRight:(id)sender;
+@end
+
+@interface NCTestPanelOverlay : NSObject <NCPanelOverlay>
+@property(nonatomic, strong) NSString *overlayIdentifier;
+@property(nonatomic, strong) NSView *overlayView;
+@property(nonatomic) bool overlayAcceptsFocus;
+@property(nonatomic) NCPanelOverlayTabSwitchPolicy overlayTabSwitchPolicy;
+@property(nonatomic) bool overlayProtectsSlotFromTransientOverlays;
+@property(nonatomic, strong) NSString *overlaySplitRatioKey;
+@property(nonatomic) double overlayDefaultWidthFraction;
+@property(nonatomic) int attachCount;
+@property(nonatomic) int ownerChangeCount;
+@property(nonatomic) int detachCount;
+@property(nonatomic) int directoryChangeCount;
+@property(nonatomic) int selectionChangeCount;
+@property(nonatomic) int teardownCount;
+@end
+
+@implementation NCTestPanelOverlay
+
+@synthesize overlayIdentifier;
+@synthesize overlayView;
+@synthesize overlayAcceptsFocus;
+@synthesize overlayTabSwitchPolicy;
+@synthesize overlayProtectsSlotFromTransientOverlays;
+@synthesize overlaySplitRatioKey;
+@synthesize overlayDefaultWidthFraction;
+@synthesize attachCount;
+@synthesize ownerChangeCount;
+@synthesize detachCount;
+@synthesize directoryChangeCount;
+@synthesize selectionChangeCount;
+@synthesize teardownCount;
+
+- (instancetype)initWithIdentifier:(NSString *)_identifier
+{
+    self = [super init];
+    if( self ) {
+        self.overlayIdentifier = _identifier;
+        self.overlayView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        self.overlayDefaultWidthFraction = 0.5;
+    }
+    return self;
+}
+
+- (void)overlayDidAttachToOwner:(PanelController *) [[maybe_unused]] _owner
+                         onSide:(NCPanelOverlaySide) [[maybe_unused]] _side
+{
+    ++self.attachCount;
+}
+
+- (void)overlayDidChangeOwner:(PanelController *) [[maybe_unused]] _new_owner
+{
+    ++self.ownerChangeCount;
+}
+
+- (void)overlayDidDetach
+{
+    ++self.detachCount;
+}
+
+- (void)overlayOwnerDidChangeDirectory:(PanelController *) [[maybe_unused]] _owner
+{
+    ++self.directoryChangeCount;
+}
+
+- (void)overlayOwnerDidChangeSelection:(PanelController *) [[maybe_unused]] _owner
+{
+    ++self.selectionChangeCount;
+}
+
+- (void)teardownOverlay
+{
+    ++self.teardownCount;
+}
+
+@end
+
+namespace {
+
+constexpr auto g_ConfigJSON = R"({
+    "hotkeyOverrides_v1": {},
+    "current": "test",
+    "themes": {
+        "themes_v1": [
+            {"themeName": "test"}
+        ]
+    }
+})";
+
+constexpr std::pair<const char *, int> g_Actions[] = {
+    {"menu.view.panels_position.move_left", 13'180},
+    {"menu.view.panels_position.move_right", 13'190},
+};
+
+constexpr std::pair<const char *, const char *> g_Shortcuts[] = {
+    {"menu.view.panels_position.move_left", ""},
+    {"menu.view.panels_position.move_right", ""},
+};
+
+struct SplitViewFixture {
+    nc::config::ConfigImpl config{g_ConfigJSON, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
+    nc::core::ActionsShortcutsManager shortcuts{g_Actions, g_Shortcuts, config};
+    nc::ThemesManager themes{config, "current", "themes"};
+
+    FilePanelMainSplitView *Make(NSRect _frame)
+    {
+        return [[FilePanelMainSplitView alloc] initWithFrame:_frame
+                                     actionsShortcutsManager:shortcuts
+                                               themesManager:themes];
+    }
+};
+
+double LeftWidth(FilePanelMainSplitView *_split)
+{
+    return _split.subviews[0].frame.size.width;
+}
+
+double RightWidth(FilePanelMainSplitView *_split)
+{
+    return _split.subviews[1].frame.size.width;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "Maintains exact 50/50 split without drift across repeated odd/even resizes")
+{
+    SplitViewFixture f;
+    @autoreleasepool {
+        FilePanelMainSplitView *const split = f.Make(NSMakeRect(0, 0, 1001, 600));
+        REQUIRE(LeftWidth(split) == 500.);
+        REQUIRE(RightWidth(split) == 500.);
+        REQUIRE(split.splitRatio == Catch::Approx(0.5));
+
+        for( int w = 1001; w <= 1120; ++w ) {
+            [split setFrameSize:NSMakeSize(w, 600)];
+            CHECK(std::abs(LeftWidth(split) - RightWidth(split)) <= 1.);
+            CHECK(LeftWidth(split) + split.dividerThickness + RightWidth(split) == static_cast<double>(w));
+            CHECK(split.subviews[1].frame.origin.x == LeftWidth(split) + split.dividerThickness);
+            CHECK(std::floor(LeftWidth(split)) == LeftWidth(split));
+        }
+        for( int w = 1120; w >= 720; w -= 3 ) {
+            [split setFrameSize:NSMakeSize(w, 600)];
+            CHECK(std::abs(LeftWidth(split) - RightWidth(split)) <= 1.);
+            CHECK(LeftWidth(split) + split.dividerThickness + RightWidth(split) == static_cast<double>(w));
+        }
+
+        [split setFrameSize:NSMakeSize(1001, 600)];
+        CHECK(LeftWidth(split) == 500.);
+        CHECK(RightWidth(split) == 500.);
+        CHECK(split.splitRatio == Catch::Approx(0.5));
+    }
+}
+
+TEST_CASE(PREFIX "Preserves custom split ratio inside an Auto Layout window and recovers after min-width clamping")
+{
+    SplitViewFixture f;
+    @autoreleasepool {
+        NSWindow *const window =
+            [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1001, 600)
+                                        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                          backing:NSBackingStoreBuffered
+                                            defer:NO];
+        window.releasedWhenClosed = NO;
+        FilePanelMainSplitView *const split = f.Make(NSZeroRect);
+        split.translatesAutoresizingMaskIntoConstraints = NO;
+        [window.contentView addSubview:split];
+        [NSLayoutConstraint activateConstraints:@[
+            [split.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor],
+            [split.trailingAnchor constraintEqualToAnchor:window.contentView.trailingAnchor],
+            [split.topAnchor constraintEqualToAnchor:window.contentView.topAnchor],
+            [split.bottomAnchor constraintEqualToAnchor:window.contentView.bottomAnchor],
+        ]];
+        [window layoutIfNeeded];
+
+        REQUIRE(LeftWidth(split) == 500.);
+        REQUIRE(RightWidth(split) == 500.);
+
+        // User moves divider to 30% (300 of 1000 available points).
+        [split setPosition:300. ofDividerAtIndex:0];
+        [window layoutIfNeeded];
+        REQUIRE(LeftWidth(split) == 300.);
+        REQUIRE(RightWidth(split) == 700.);
+        REQUIRE(split.splitRatio == Catch::Approx(0.3));
+
+        // Resizing the real NSWindow must preserve the 30/70 ratio and never snap back to 50/50.
+        for( const double w : {1201., 1202., 851., 1401., 900., 1001.} ) {
+            [window setContentSize:NSMakeSize(w, 600)];
+            [window layoutIfNeeded];
+            const double available = w - split.dividerThickness;
+            CHECK(LeftWidth(split) == std::round(available * 0.3));
+            CHECK(RightWidth(split) == available - LeftWidth(split));
+            CHECK(split.splitRatio == Catch::Approx(0.3));
+        }
+
+        // Shrink narrow enough to hit g_MinPanelWidth (120 pt) on the left panel.
+        [window setContentSize:NSMakeSize(261., 600)];
+        [window layoutIfNeeded];
+        CHECK(LeftWidth(split) == 120.);
+        CHECK(RightWidth(split) == 140.);
+        CHECK(split.splitRatio == Catch::Approx(0.3));
+
+        // Widening back must restore the exact 30/70 split.
+        [window setContentSize:NSMakeSize(1001., 600)];
+        [window layoutIfNeeded];
+        CHECK(LeftWidth(split) == 300.);
+        CHECK(RightWidth(split) == 700.);
+        [split removeFromSuperview];
+        [window close];
+    }
+}
+
+TEST_CASE(PREFIX "Dual-pane only: refuses collapsing and clamps keyboard movement at minimum width")
+{
+    SplitViewFixture f;
+    @autoreleasepool {
+        FilePanelMainSplitView *const split = f.Make(NSMakeRect(0, 0, 401, 600));
+        CHECK([split splitView:split canCollapseSubview:split.subviews[0]] == NO);
+        CHECK([split splitView:split canCollapseSubview:split.subviews[1]] == NO);
+
+        // Repeatedly move divider left; it must clamp at 120 pt and never collapse.
+        for( int i = 0; i < 20; ++i )
+            [split OnViewPanelsPositionMoveLeft:nil];
+        CHECK(LeftWidth(split) == 120.);
+        CHECK(RightWidth(split) == 280.);
+        CHECK(!split.subviews[0].hidden);
+        CHECK(split.splitRatio == Catch::Approx(120. / 400.));
+
+        // Repeatedly move divider right; it must clamp right panel at 120 pt and never collapse.
+        for( int i = 0; i < 40; ++i )
+            [split OnViewPanelsPositionMoveRight:nil];
+        CHECK(LeftWidth(split) == 280.);
+        CHECK(RightWidth(split) == 120.);
+        CHECK(!split.subviews[1].hidden);
+        CHECK(split.splitRatio == Catch::Approx(280. / 400.));
+    }
+}
+
+TEST_CASE(PREFIX "Snapping divider to center restores exact 0.5 ratio even on odd widths")
+{
+    SplitViewFixture f;
+    @autoreleasepool {
+        FilePanelMainSplitView *const split = f.Make(NSMakeRect(0, 0, 1002, 600));
+        [split setPosition:300. ofDividerAtIndex:0];
+        REQUIRE(split.splitRatio == Catch::Approx(300. / 1001.));
+
+        [split setPosition:505. ofDividerAtIndex:0];
+        CHECK(split.splitRatio == Catch::Approx(0.5));
+
+        [split setFrameSize:NSMakeSize(1001., 600)];
+        CHECK(LeftWidth(split) == 500.);
+        CHECK(RightWidth(split) == 500.);
+    }
+}
+
+TEST_CASE(PREFIX "NCPanelOverlayHost enforces slot protection, tab policy, independent ratios, and teardown")
+{
+    SplitViewFixture f;
+    @autoreleasepool {
+        FilePanelMainSplitView *const split = f.Make(NSMakeRect(0, 0, 1001, 600));
+        NCPanelOverlayHost *const host = [[NCPanelOverlayHost alloc] initWithSplitView:split];
+
+        // Customize dual-pane split to 40/60.
+        [split setPosition:400. ofDividerAtIndex:0];
+        REQUIRE(split.splitRatio == Catch::Approx(0.4));
+
+        // 1. Transient overlay (QuickLook-like) shares dual-pane ratio and dismisses on tab switch.
+        NCTestPanelOverlay *const preview = [[NCTestPanelOverlay alloc] initWithIdentifier:@"preview"];
+        preview.overlayAcceptsFocus = false;
+        preview.overlayTabSwitchPolicy = NCPanelOverlayTabSwitchDismiss;
+        preview.overlayProtectsSlotFromTransientOverlays = false;
+
+        CHECK([host showOverlay:preview onSide:NCPanelOverlaySideRight owner:nil transient:true]);
+        CHECK(host.hasActiveOverlay);
+        CHECK(!host.hasFocusableOverlay);
+        CHECK(split.isRightOverlayed);
+        CHECK(split.splitRatio == Catch::Approx(0.4));
+        CHECK(preview.attachCount == 1);
+
+        [host handleTabSwitchToPanel:nil onSide:NCPanelOverlaySideLeft];
+        CHECK(!host.hasActiveOverlay);
+        CHECK(!split.anyOverlayed);
+        CHECK(preview.detachCount == 1);
+
+        // 2. Persistent overlay with independent split ratio (e.g. Directory Tree at 28% on right -> left 72%).
+        NCTestPanelOverlay *const tree = [[NCTestPanelOverlay alloc] initWithIdentifier:@"directory_tree"];
+        tree.overlayAcceptsFocus = true;
+        tree.overlayTabSwitchPolicy = NCPanelOverlayTabSwitchFollowOwner;
+        tree.overlayProtectsSlotFromTransientOverlays = true;
+        tree.overlaySplitRatioKey = @"directory_tree";
+        tree.overlayDefaultWidthFraction = 0.28;
+        [host setCachedOverlay:tree forIdentifier:@"directory_tree"];
+
+        CHECK([host showOverlay:tree onSide:NCPanelOverlaySideRight owner:nil transient:false]);
+        CHECK(host.hasFocusableOverlay);
+        CHECK(split.splitRatio == Catch::Approx(0.72));
+        CHECK(LeftWidth(split) == 720.);
+        CHECK(RightWidth(split) == 280.);
+
+        // Transient overlay must NOT clobber a protected persistent overlay.
+        CHECK(!host.allowsTransientOverlay);
+        CHECK(![host showOverlay:preview onSide:NCPanelOverlaySideRight owner:nil transient:true]);
+        CHECK(host.activeOverlay == tree);
+
+        // User widens tree to 35% (left 65%).
+        [split setPosition:650. ofDividerAtIndex:0];
+        CHECK(split.splitRatio == Catch::Approx(0.65));
+
+        // dismissTransientOverlayForOwner must leave protected persistent overlay alone.
+        [host dismissTransientOverlayForOwner:nil];
+        CHECK(host.activeOverlay == tree);
+
+        // Owner-side tab switch must keep FollowOwner overlay open.
+        [host handleTabSwitchToPanel:nil onSide:NCPanelOverlaySideLeft];
+        CHECK(host.activeOverlay == tree);
+
+        // Dismissing tree restores the exact 40/60 dual-pane ratio.
+        [host dismissActiveOverlay];
+        CHECK(!host.hasActiveOverlay);
+        CHECK(host.allowsTransientOverlay);
+        CHECK(split.splitRatio == Catch::Approx(0.4));
+        CHECK(LeftWidth(split) == 400.);
+        CHECK(RightWidth(split) == 600.);
+
+        // Opening tree on the LEFT side uses its default 28% width on the left (not 65% from the right side!).
+        CHECK([host showOverlay:tree onSide:NCPanelOverlaySideLeft owner:nil transient:false]);
+        CHECK(split.splitRatio == Catch::Approx(0.28));
+        CHECK(LeftWidth(split) == 280.);
+
+        // Re-opening tree on the RIGHT side restores its remembered 65/35 ratio!
+        CHECK([host showOverlay:tree onSide:NCPanelOverlaySideRight owner:nil transient:false]);
+        CHECK(split.splitRatio == Catch::Approx(0.65));
+        CHECK(LeftWidth(split) == 650.);
+
+        // 3. Cached hidden overlay + active overlay are both torn down cleanly on teardownAllOverlays.
+        NCTestPanelOverlay *const collector = [[NCTestPanelOverlay alloc] initWithIdentifier:@"collector"];
+        [host setCachedOverlay:collector forIdentifier:@"collector"];
+        [host teardownAllOverlays];
+        CHECK(!host.hasActiveOverlay);
+        CHECK(!split.anyOverlayed);
+        CHECK(tree.teardownCount == 1);
+        CHECK(collector.teardownCount == 1);
+    }
+}
+
+#undef PREFIX

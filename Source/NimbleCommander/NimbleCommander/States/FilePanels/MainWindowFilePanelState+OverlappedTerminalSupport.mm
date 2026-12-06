@@ -1,5 +1,6 @@
 // Copyright (C) 2015-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "MainWindowFilePanelState+OverlappedTerminalSupport.h"
+#include "MainWindowFilePanelState+CommandLineSupport.h"
 #include <Utility/NativeFSManager.h>
 #include <VFS/Native.h>
 #include "Views/FilePanelOverlappedTerminal.h"
@@ -12,6 +13,8 @@
 #include "PanelHistory.h"
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Bootstrap/NativeVFSHostInstance.h>
+#include <Term/Task.h>
+#include <filesystem>
 
 using namespace nc::panel;
 using namespace nc::term;
@@ -36,6 +39,14 @@ static const auto g_ConfigGapPath = "filePanel.general.bottomGapForOverlappedTer
         else
             [self ActivatePanelByController:self.leftPanelController];
     }
+}
+
+// The command line is hidden together with the panels; the panel it works on keeps the focus.
+- (void)moveFocusOutOfCommandLine
+{
+    if( self.isCommandLineFocused )
+        if( PanelController *const panel = self.commandLineTargetPanel )
+            [self ActivatePanelByController:panel];
 }
 
 - (bool)isOverlappedTerminalRunning
@@ -161,9 +172,12 @@ static const auto g_ConfigGapPath = "filePanel.general.bottomGapForOverlappedTer
 
 - (void)hidePanelsSplitView
 {
+    // The focus leaves the command line first, so that a terminal started now opens in the active panel's folder.
+    [self moveFocusOutOfCommandLine];
     if( ![self activateOverlappedTerminal:true] )
         return;
     m_SplitView.hidden = true;
+    [self updateCommandLineVisibility];
     [self updateOverlappedTerminalVisibility];
     [self moveFocusToOverlappedTerminal];
 }
@@ -171,6 +185,7 @@ static const auto g_ConfigGapPath = "filePanel.general.bottomGapForOverlappedTer
 - (void)showPanelsSplitView
 {
     m_SplitView.hidden = false;
+    [self updateCommandLineVisibility];
     [self updateOverlappedTerminalVisibility];
     [self moveFocusBackToPanels];
 }
@@ -211,6 +226,12 @@ static const auto g_ConfigGapPath = "filePanel.general.bottomGapForOverlappedTer
 
 - (void)handleCtrlAltTab
 {
+    // Switch between a terminal shown in place of the inactive panel and the panel next to it.
+    if( self.terminalInOppositePanel ) {
+        [self switchFocusBetweenTerminalInOppositePanelAndPanel];
+        return;
+    }
+
     if( !self.overlappedTerminalVisible )
         return;
 
@@ -268,17 +289,27 @@ static const auto g_ConfigGapPath = "filePanel.general.bottomGapForOverlappedTer
     }
 }
 
-- (bool)executeInOverlappedTerminalIfPossible:(const std::string &)_filename
-                                           at:(const std::string &) [[maybe_unused]] _path
+- (bool)executeInOverlappedTerminalIfPossible:(const std::string &)_filename at:(const std::string &)_path
 {
-    if( self.overlappedTerminalVisible && m_OverlappedTerminal->terminal.state == ShellTask::TaskState::Shell &&
-        m_OverlappedTerminal->terminal.isShellVirgin ) {
-        // assumes that _filename is eligible to execute in terminal (should be check by PanelController before)
-        [m_OverlappedTerminal->terminal feedShellWithInput:"./"s + _filename];
-        [m_OverlappedTerminal->terminal commitShell];
-        return true;
-    }
-    return false;
+    if( !self.overlappedTerminalVisible || m_OverlappedTerminal->terminal.state != ShellTask::TaskState::Shell ||
+        !m_OverlappedTerminal->terminal.isShellVirgin || m_OverlappedTerminal->terminal.isChDirInProgress )
+        return false;
+
+    if( _filename.empty() || _filename.contains('/') || !Task::IsSafeForShellFeed(_filename) )
+        return false;
+
+    const std::string term_cwd = m_OverlappedTerminal->terminal.cwd;
+    if( term_cwd.empty() || _path.empty() )
+        return false;
+
+    std::error_code ec;
+    if( !std::filesystem::equivalent(term_cwd, _path, ec) || ec )
+        return false;
+
+    // assumes that _filename is eligible to execute in terminal (checked by caller)
+    [m_OverlappedTerminal->terminal feedShellWithInput:"./"s + _filename];
+    [m_OverlappedTerminal->terminal commitShell];
+    return true;
 }
 
 - (bool)isAnythingRunningInOverlappedTerminal

@@ -88,9 +88,19 @@ enum CopyingJob::Stage CopyingJob::Stage() const noexcept
     return m_Stage;
 }
 
+void CopyingJob::SetPreflight(std::function<bool(const VFSCancelChecker &)> _preflight)
+{
+    m_Preflight = std::move(_preflight);
+}
+
 void CopyingJob::Perform()
 {
     SetStage(Stage::Preparing);
+
+    if( m_Preflight && (!m_Preflight([this] { return IsStopped(); }) || IsStopped()) ) {
+        Stop();
+        return;
+    }
 
     bool need_to_build = false;
     const auto composition_type = AnalyzeInitialDestination(m_DestinationPath, need_to_build);

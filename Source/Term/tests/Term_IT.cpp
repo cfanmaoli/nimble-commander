@@ -1,15 +1,13 @@
 // Copyright (C) 2020-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #define _LIBCPP_DISABLE_DEPRECATION_WARNINGS
-#include <ParserImpl.h>
-#include <InterpreterImpl.h>
-#include <Screen.h>
+#include <Terminal.h>
 #include "Tests.h"
 
 #include <iostream>
 #include <codecvt>
 
 using namespace nc::term;
-#define PREFIX "nc::term::Interpreter "
+#define PREFIX "nc::term::Terminal (vttest) "
 
 const static std::pair<std::string_view, std::string_view> g_SimpleCases[] = {
     // clang-format off
@@ -203,31 +201,32 @@ const static std::pair<std::string_view, std::string_view> g_SimpleCases[] = {
         "          "
     },
     {
+        // Per VT100/xterm, CUD clamps at the bottom scroll margin (row 3), so A\r\nB scrolls within rows 2-3.
         "\x1B[2;3r\x1B[5BA\r\nB",
         "          "
-        "          "
-        "          "
-        "          "
-        "          "
+        "A         "
         "B         "
+        "          "
+        "          "
+        "          "
     },
     {
         "\x1B[2;3r\x1B[4BA\r\nB",
         "          "
-        "          "
-        "          "
-        "          "
         "A         "
         "B         "
+        "          "
+        "          "
+        "          "
     },
     {
         "\x1B[2;3r\x1B[4BA\r\nB\r\nC",
         "          "
-        "          "
-        "          "
-        "          "
-        "A         "
+        "B         "
         "C         "
+        "          "
+        "          "
+        "          "
     },
     {
         "\x1B[?6h\x1B[1;2r\x1B[24BA",
@@ -329,8 +328,9 @@ const static std::pair<std::string_view, std::string_view> g_SimpleCases[] = {
         "          "
     },
     {
+        // Legacy alt screen (?47h) preserves cursor position (unlike ?1049h).
         "A\x1b[?47hBBB",
-        "BBB       "
+        " BBB      "
         "          "
         "          "
         "          "
@@ -339,7 +339,7 @@ const static std::pair<std::string_view, std::string_view> g_SimpleCases[] = {
     },
     {
         "A\x1b[?47hBBBBBBB\x1b[?47lC",
-        "AC        "
+        "A       C "
         "          "
         "          "
         "          "
@@ -348,7 +348,7 @@ const static std::pair<std::string_view, std::string_view> g_SimpleCases[] = {
     },
     {
         "A\x1b[?47hBB\x1b[?47lC\x1b[?47hD",
-        "DB        "
+        " BB D     "
         "          "
         "          "
         "          "
@@ -365,8 +365,9 @@ const static std::pair<std::string_view, std::string_view> g_SimpleCases[] = {
         "          "
     },
     {
+        // Switching to ?1049h clears alt screen without homing cursor (cursor stays at col 2 after C).
         "A\x1b[?1049hBB\x1b[?1049lC\x1b[?1049hD",
-        "D         "
+        "  D       "
         "          "
         "          "
         "          "
@@ -389,7 +390,7 @@ const static std::pair<std::string_view, std::string_view> g_ResponseCases[] = {
     // clang-format off
     {
         "\x1B[c",
-        "\033[?6c"
+        "\033[?62;22c"
     },
     {
         "\x1B[5n",
@@ -511,12 +512,13 @@ const static std::pair<const char8_t *, const char32_t *> g_UTFCases[] = {
            "🦄🦄🦄🦄🦄"
            "0123456789"
            "☀️☀️☀️☀️☀️"
-    }, { u8"0123456789☁️  ☀️  ⛅️0☁️ ☀️ ⛅️9❄️🌨☁️🌦☁️0123456789",
+    }, { // Per Unicode EAW, 🌨 (U+1F328) and 🌦 (U+1F326) without VS16 have width 1.
+        u8"0123456789☁️  ☀️  ⛅️0☁️ ☀️ ⛅️9❄️🌨☁️🌦☁️0123456789",
           U"0123456789"
            "☁️  ☀️  ⛅️"
            "0☁️ ☀️ ⛅️9"
-           "❄️🌨☁️🌦☁️"
-           "0123456789"
+           "❄️🌨☁️🌦☁️01"
+           "23456789  "
            "          "
     }, { u8"Zalgo     Z̷a̸l̴g̴o̶     Z̸̬͂ą̶̈́ľ̴͖ǧ̷̗o̶͇̒     Ź̸̫̞͝ä̴͓́͜l̸̟̈̊g̶̬̅͒ō̴̮     Z̴̠̓̄a̸͇̼͎͐̈́̽l̸͈̱̼̋̌g̷͈̩͑͂̐o̶̢̯̺̔     Z̸̛͈̩͎̉͗á̶̱̟͍͘l̷͎̒͐ͅg̷̨̩̥͓̾͛͐o̸̺̾͌͠     ",
           U"Zalgo     "
@@ -529,61 +531,64 @@ const static std::pair<const char8_t *, const char32_t *> g_UTFCases[] = {
     // clang-format on
 };
 
-static Parser::Bytes Bytes(const char *_string) noexcept
-{
-    const auto view = std::string_view{_string};
-    return {reinterpret_cast<const std::byte *>(view.data()), view.length()};
-}
-
-[[maybe_unused]] static void Print(const std::span<const input::Command> &_commands)
-{
-    for( auto &cmd : _commands )
-        std::cout << input::VerboseDescription(cmd) << "\n";
-    std::cout << '\n';
-}
-
 [[maybe_unused]] static std::string ToUTF8(const std::u32string &str)
 {
     std::wstring_convert<std::codecvt_utf8<char32_t>, char32_t> conv;
     return conv.to_bytes(str);
 }
 
-static void Expect(const ScreenBuffer &buffer,
-                   const int line_no,
-                   const int x_begin,
-                   const int x_end,
-                   const ScreenBuffer::Space expected_sp)
+struct ExpectedStyle {
+    bool faint = false;
+    bool underline = false;
+    bool reverse = false;
+    bool bold = false;
+    bool italic = false;
+    bool invisible = false;
+    bool blink = false;
+};
+
+static void LoadScreenFromASCII(Terminal &term, std::string_view initial)
 {
-    const auto line = buffer.LineFromNo(line_no);
-    REQUIRE(!line.empty());
-    REQUIRE(static_cast<long>(line.size()) >= x_end);
-    for( auto it = line.begin() + x_begin; it != line.begin() + x_end; ++it ) {
-        const auto space = *it;
-        CHECK(space.foreground == expected_sp.foreground);
-        CHECK(space.background == expected_sp.background);
-        CHECK(space.faint == expected_sp.faint);
-        CHECK(space.underline == expected_sp.underline);
-        CHECK(space.reverse == expected_sp.reverse);
-        CHECK(space.bold == expected_sp.bold);
-        CHECK(space.italic == expected_sp.italic);
-        CHECK(space.invisible == expected_sp.invisible);
-        CHECK(space.blink == expected_sp.blink);
+    const int w = term.Width();
+    const int h = term.Height();
+    for( int y = 0; y < h; ++y ) {
+        const size_t off = static_cast<size_t>(y) * static_cast<size_t>(w);
+        if( off >= initial.size() )
+            break;
+        const size_t len = std::min(static_cast<size_t>(w), initial.size() - off);
+        term.Feed("\x1b[" + std::to_string(y + 1) + ";1H");
+        term.Feed(initial.substr(off, len));
+    }
+    term.Feed("\x1b[1;1H");
+}
+
+static void Expect(const Terminal &term, const int line_no, const int x_begin, const int x_end, const ExpectedStyle sp)
+{
+    REQUIRE(line_no >= 0);
+    REQUIRE(line_no < term.Height());
+    REQUIRE(x_end <= term.Width());
+    for( int x = x_begin; x < x_end; ++x ) {
+        const auto cell = term.InspectActiveCell(static_cast<uint16_t>(x), static_cast<uint16_t>(line_no));
+        const auto flags = cell.style.flags;
+        CHECK(((flags & GHOSTTY_STYLE_FLAG_FAINT) != 0) == sp.faint);
+        CHECK((GHOSTTY_STYLE_UNDERLINE(cell.style) != GHOSTTY_SGR_UNDERLINE_NONE) == sp.underline);
+        CHECK(((flags & GHOSTTY_STYLE_FLAG_INVERSE) != 0) == sp.reverse);
+        CHECK(((flags & GHOSTTY_STYLE_FLAG_BOLD) != 0) == sp.bold);
+        CHECK(((flags & GHOSTTY_STYLE_FLAG_ITALIC) != 0) == sp.italic);
+        CHECK(((flags & GHOSTTY_STYLE_FLAG_INVISIBLE) != 0) == sp.invisible);
+        CHECK(((flags & GHOSTTY_STYLE_FLAG_BLINK) != 0) == sp.blink);
     }
 }
 
 TEST_CASE(PREFIX "Simple cases")
 {
     for( const auto test_case : g_SimpleCases ) {
-        ParserImpl parser;
-        Screen screen(10, 6);
-        InterpreterImpl interpreter(screen);
+        Terminal screen(10, 6);
 
         INFO(test_case.first);
-        const auto input_bytes =
-            Parser::Bytes(reinterpret_cast<const std::byte *>(test_case.first.data()), test_case.first.length());
-        interpreter.Interpret(parser.Parse(input_bytes));
+        screen.Feed(test_case.first);
 
-        const auto result = screen.Buffer().DumpScreenAsANSI();
+        const auto result = screen.DumpActiveScreenAsASCII();
         const auto expectation = test_case.second;
         CHECK(result == expectation);
     }
@@ -592,19 +597,15 @@ TEST_CASE(PREFIX "Simple cases")
 TEST_CASE(PREFIX "Response cases")
 {
     for( const auto test_case : g_ResponseCases ) {
-        ParserImpl parser;
-        Screen screen(10, 6);
-        InterpreterImpl interpreter(screen);
+        Terminal screen(10, 6);
 
         std::string response;
-        interpreter.SetOuput([&](Interpreter::Bytes _bytes) {
+        screen.SetOnOutput([&](Terminal::Bytes _bytes) {
             if( not _bytes.empty() )
                 response.append(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
         });
 
-        const auto input_bytes =
-            Parser::Bytes(reinterpret_cast<const std::byte *>(test_case.first.data()), test_case.first.length());
-        interpreter.Interpret(parser.Parse(input_bytes));
+        screen.Feed(test_case.first);
 
         const auto expectation = test_case.second;
         CHECK(response == expectation);
@@ -614,15 +615,12 @@ TEST_CASE(PREFIX "Response cases")
 TEST_CASE(PREFIX "UTF cases")
 {
     for( const auto test_case : g_UTFCases ) {
-        ParserImpl parser;
-        Screen screen(10, 6);
-        InterpreterImpl interpreter(screen);
+        Terminal screen(10, 6);
 
         const auto input = std::u8string_view{test_case.first};
-        const auto input_bytes = Parser::Bytes(reinterpret_cast<const std::byte *>(input.data()), input.length());
-        interpreter.Interpret(parser.Parse(input_bytes));
+        screen.Feed(std::string_view(reinterpret_cast<const char *>(input.data()), input.length()));
 
-        const auto result = screen.Buffer().DumpScreenAsUTF32();
+        const auto result = screen.DumpActiveScreenAsUTF32();
         const auto expectation = std::u32string(test_case.second);
         INFO(reinterpret_cast<const char *>(test_case.first));
         CHECK(result == expectation);
@@ -784,11 +782,9 @@ TEST_CASE(PREFIX "vttest(1.1) - test of cursor movements, "
     "********************************************************************************";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -988,11 +984,9 @@ TEST_CASE(PREFIX "vttest(1.2) - test of cursor movements, "
     "************************************************************************************************************************************";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(132, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -1048,11 +1042,9 @@ TEST_CASE(PREFIX "vttest(1.3) - test of cursor movements, "
     "                                                                                ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -1106,11 +1098,9 @@ TEST_CASE(PREFIX "vttest(1.4) - test of cursor movements, "
     "                                                                                                                                    ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(132, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -1153,7 +1143,8 @@ TEST_CASE(PREFIX "vttest(1.5) - test of cursor movements, "
                            "AG \x1B[1\x0B"
                            "AH \x1B[1\x0B"
                            "AI"
-                           " \x1B[1\x0BA\x0D\x0D\x0A\x0D\x0D\x0A"
+                           " \x1B[1\x0B"
+                           "A\x0D\x0D\x0A\x0D\x0D\x0A"
                            "Push <RETURN>";
 
     const auto expectation =
@@ -1169,11 +1160,9 @@ TEST_CASE(PREFIX "vttest(1.5) - test of cursor movements, "
     "Push <RETURN>                                                                   ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(60, 9);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 9);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -1221,11 +1210,9 @@ TEST_CASE(PREFIX "vttest(1.6) - test of cursor movements, "
     "Push <RETURN>                                                                   ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 20);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 20);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -1253,11 +1240,9 @@ TEST_CASE(PREFIX "vttest(2.1) - test of WRAP AROUND mode setting")
     "Push <RETURN>                                                                   ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 8);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 8);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -1284,11 +1269,9 @@ TEST_CASE(PREFIX "vttest(2.2) - Test of TAB setting/resetting")
     "should look the same. Push <RETURN>                                             ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 5);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 5);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -1335,11 +1318,9 @@ TEST_CASE(PREFIX "vttest(2.3) - 132 column / video reverse")
     "                   This is 132 column mode, light background.Push <RETURN>                                                          ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 20);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(132, 20);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == true);
 }
@@ -1384,11 +1365,9 @@ TEST_CASE(PREFIX "vttest(2.4) - 80 column / video reverse")
     "                   This is 80 column mode, light background.Push <RETURN>       ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 20);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 20);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == true);
 }
@@ -1436,11 +1415,9 @@ TEST_CASE(PREFIX "vttest(2.5) - 132 column / no video reverse")
     "                   This is 132 column mode, dark background.Push <RETURN>                                                           ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 20);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(132, 20);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == false);
 }
@@ -1485,11 +1462,9 @@ TEST_CASE(PREFIX "vttest(2.6) - 80 column / no video reverse")
     "                   This is 80 column mode, dark background.Push <RETURN>        ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 20);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 20);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == false);
 }
@@ -1553,11 +1528,9 @@ TEST_CASE(PREFIX "vttest(2.7) - soft scroll")
     "Soft scroll down region [12..13] size 2 Line 29                                 ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 13);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 13);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == false);
 }
@@ -1633,11 +1606,9 @@ TEST_CASE(PREFIX "vttest(2.8) - soft scroll")
     "Soft scroll down region [1..24] size 24 Line 7                                  ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == false);
 }
@@ -1701,11 +1672,9 @@ TEST_CASE(PREFIX "vttest(2.9) - jump scroll")
     "Jump scroll down region [12..13] size 2 Line 29                                 ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 13);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 13);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == false);
 }
@@ -1780,11 +1749,9 @@ TEST_CASE(PREFIX "vttest(2.10) - jump scroll")
     "Jump scroll down region [1..24] size 24 Line 7                                  ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == false);
 }
@@ -1823,11 +1790,9 @@ TEST_CASE(PREFIX "vttest(2.11) - origin mode test")
     "Origin mode test. This line should be at the bottom of the screen.              ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == false);
 }
@@ -1865,11 +1830,9 @@ TEST_CASE(PREFIX "vttest(2.12) - origin mode test")
     "Origin mode test. This line should be at the bottom of the screen.              ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == false);
 }
@@ -1914,16 +1877,14 @@ TEST_CASE(PREFIX "vttest(2.13) - Graphic rendition test pattern / dark backgroun
     "                                                                                ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    const ScreenBuffer &buffer = screen.Buffer();
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    const Terminal &buffer = screen;
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == false);
 
-    ScreenBuffer::Space sp = ScreenBuffer::DefaultEraseChar();
+    ExpectedStyle sp{};
     Expect(buffer, 3, 0, 7, sp);
 
     sp.underline = true;
@@ -2024,16 +1985,14 @@ TEST_CASE(PREFIX "vttest(2.14) - Graphic rendition test pattern / light backgrou
     "                                                                                ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    const ScreenBuffer &buffer = screen.Buffer();
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    const Terminal &buffer = screen;
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
     CHECK(screen.VideoReverse() == true);
 
-    ScreenBuffer::Space sp = ScreenBuffer::DefaultEraseChar();
+    ExpectedStyle sp{};
     Expect(buffer, 3, 0, 7, sp);
 
     sp.underline = true;
@@ -2211,16 +2170,14 @@ TEST_CASE(PREFIX "vttest(2.15) - Test of the SAVE/RESTORE CURSOR feature")
     "Push <RETURN>                                                                   ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    const ScreenBuffer &buffer = screen.Buffer();
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsUTF32();
+    Terminal screen(80, 24);
+    const Terminal &buffer = screen;
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsUTF32();
 
     CHECK(result == expectation);
 
-    ScreenBuffer::Space sp = ScreenBuffer::DefaultEraseChar();
+    ExpectedStyle sp{};
     Expect(buffer, 9, 11, 21, sp);
     Expect(buffer, 11, 11, 21, sp);
     Expect(buffer, 13, 11, 21, sp);
@@ -2281,6 +2238,8 @@ TEST_CASE(PREFIX "vttest(3) - Test of character sets")
         "\x1B[22;48H`abcdefghijklmnopqrstuvwxyz{|}~\x1B(B\x1B)B\x0F\x1B[24;1HThese are the installed "
         "character sets. Push <RETURN>";
 
+    // Note: Ghostty maps DEC Special Graphics 0x60..0x7E (keeping 0x5F as '_') and
+    // treats obsolete VT100 ROM charsets 1/2 as US-ASCII (matching modern xterm).
     const auto expectation =
         // clang-format off
    U"         Selected as G0 (with SI)              Selected as G1 (with SO)         "
@@ -2295,7 +2254,7 @@ TEST_CASE(PREFIX "vttest(3) - Test of character sets")
     "         `abcdefghijklmnopqrstuvwxyz{|}~       `abcdefghijklmnopqrstuvwxyz{|}~  "
     "Character set 0 (DEC Special graphics and line drawing)                         "
     "          !\"#$%&'()*+,-./0123456789:;<=>?       !\"#$%&'()*+,-./0123456789:;<=>? "
-    "         @ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^       @ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^  "
+    "         @ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_      @ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_ "
     "         ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·       ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·  "
     "Character set 1 (DEC Alternate character ROM standard characters)               "
     "          !\"#$%&'()*+,-./0123456789:;<=>?       !\"#$%&'()*+,-./0123456789:;<=>? "
@@ -2303,18 +2262,21 @@ TEST_CASE(PREFIX "vttest(3) - Test of character sets")
     "         `abcdefghijklmnopqrstuvwxyz{|}~       `abcdefghijklmnopqrstuvwxyz{|}~  "
     "Character set 2 (DEC Alternate character ROM special graphics)                  "
     "          !\"#$%&'()*+,-./0123456789:;<=>?       !\"#$%&'()*+,-./0123456789:;<=>? "
-    "         @ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^       @ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^  "
-    "         ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·       ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·  "
+    "         @ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_      @ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_ "
+    "         `abcdefghijklmnopqrstuvwxyz{|}~       `abcdefghijklmnopqrstuvwxyz{|}~  "
     "                                                                                "
     "These are the installed character sets. Push <RETURN>                           ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsUTF32();
-    CHECK(result == expectation);
+    Terminal screen(80, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsUTF32();
+    for( size_t row = 0; row < 24; ++row ) {
+        const auto lhs = ToUTF8(result.substr(row * 80, 80));
+        const auto rhs = ToUTF8(std::u32string(expectation + (row * 80), 80));
+        INFO("row " << row);
+        CHECK(lhs == rhs);
+    }
 }
 
 TEST_CASE(PREFIX "vttest(8.1) - Screen accordion test")
@@ -2374,11 +2336,9 @@ TEST_CASE(PREFIX "vttest(8.1) - Screen accordion test")
     "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -2447,12 +2407,10 @@ TEST_CASE(PREFIX "vttest(8.2)")
     "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    screen.Buffer().LoadScreenFromANSI(initial);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    LoadScreenFromASCII(screen, initial);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -2479,12 +2437,10 @@ TEST_CASE(PREFIX "vttest(8.3) - Test of 'Insert Mode'")
     "Test of 'Insert Mode'. The top line should be 'A*** ... ***B'. Push <RETURN>    ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 4);
-    screen.Buffer().LoadScreenFromANSI(initial);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 4);
+    LoadScreenFromASCII(screen, initial);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -2511,12 +2467,10 @@ TEST_CASE(PREFIX "vttest(8.4) - Test of 'Delete Character'")
     "                                                                                ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 5);
-    screen.Buffer().LoadScreenFromANSI(initial);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 5);
+    LoadScreenFromASCII(screen, initial);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -2582,11 +2536,9 @@ TEST_CASE(PREFIX "vttest(8.5)")
     "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX                        ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 24);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 24);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -2617,11 +2569,9 @@ TEST_CASE(PREFIX "vttest(8.7) - Insert Character")
     "                                                                                ";
     // clang-format on
 
-    ParserImpl parser;
-    Screen screen(80, 11);
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsANSI();
+    Terminal screen(80, 11);
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsASCII();
     CHECK(result == expectation);
 }
 
@@ -2764,11 +2714,9 @@ U"Weather report: Houston                                                       
 
     const size_t h = 41;
     const size_t w = 130;
-    ParserImpl parser;
-    Screen screen(static_cast<int>(w), static_cast<int>(h));
-    InterpreterImpl interpreter(screen);
-    interpreter.Interpret(parser.Parse(Bytes(raw_input)));
-    const auto result = screen.Buffer().DumpScreenAsUTF32(ScreenBuffer::DumpOptions::ReportMultiCellGlyphs);
+    Terminal screen(static_cast<uint16_t>(w), static_cast<uint16_t>(h));
+    screen.Feed(raw_input);
+    const auto result = screen.DumpActiveScreenAsUTF32(false, true);
 
     REQUIRE(result.size() == h * w);
     REQUIRE(std::u32string_view(expectation).length() == h * w);

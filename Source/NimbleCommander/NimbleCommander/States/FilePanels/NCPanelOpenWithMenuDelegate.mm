@@ -1,11 +1,12 @@
 // Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "NCPanelOpenWithMenuDelegate.h"
+#include "Actions/OpenFile.h"
+#include "FinderReveal.h"
 #include <NimbleCommander/Core/LaunchServices.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/UTI.h>
 #include <Utility/VersionCompare.h>
 #include <VFS/VFS.h>
-#include "PanelAux.h"
 #include "PanelController.h"
 #include <Base/SerialQueue.h>
 #include <ankerl/unordered_dense.h>
@@ -53,8 +54,12 @@ FetchResult FetchHandlers(const std::vector<VFSListingItem> &_items, const UTIDB
 {
     std::vector<LauchServicesHandlers> per_item_handlers;
     per_item_handlers.reserve(_items.size());
-    for( auto &i : _items )
-        per_item_handlers.emplace_back(i, _db);
+    for( const auto &item : _items ) {
+        if( !item.IsDotDot() )
+            per_item_handlers.emplace_back(item, _db);
+        else if( const auto parent = LocalParentForDotDot(item); !parent.empty() )
+            per_item_handlers.emplace_back(parent, *item.Host(), _db);
+    }
 
     LauchServicesHandlers items_handlers{per_item_handlers};
 
@@ -129,9 +134,10 @@ FetchResult FetchHandlers(const std::vector<VFSListingItem> &_items, const UTIDB
     if( !m_FetchQueue.Empty() )
         return;
 
-    auto source_items = m_ContextItems.empty() && self.target != nil
-                            ? std::make_shared<std::vector<VFSListingItem>>(self.target.selectedEntriesOrFocusedEntry)
-                            : std::make_shared<std::vector<VFSListingItem>>(m_ContextItems);
+    auto source_items =
+        m_ContextItems.empty() && self.target != nil
+            ? std::make_shared<std::vector<VFSListingItem>>(self.target.selectedEntriesOrFocusedEntryWithDotDot)
+            : std::make_shared<std::vector<VFSListingItem>>(m_ContextItems);
 
     m_FetchQueue.Run([source_items, self] {
         const auto f = std::make_shared<FetchResult>(FetchHandlers(*source_items, *m_UTIDB));
@@ -314,23 +320,10 @@ static void ShowOpenPanel(NSOpenPanel *_panel, NSWindow *_window, std::function<
 
 - (void)openItemsWithHandler:(const LaunchServiceHandler &)_handler
 {
-    const auto &source_items =
-        m_ContextItems.empty() && self.target != nil ? self.target.selectedEntriesOrFocusedEntry : m_ContextItems;
-
-    if( source_items.size() > 1 ) {
-        const auto same_host =
-            std::ranges::all_of(source_items, [&](const auto &i) { return i.Host() == source_items.front().Host(); });
-        if( same_host ) {
-            std::vector<std::string> items;
-            items.reserve(source_items.size());
-            for( auto &i : source_items )
-                items.emplace_back(i.Path());
-            m_FileOpener->Open(items, source_items.front().Host(), self.target, _handler.Path());
-        }
-    }
-    else if( source_items.size() == 1 ) {
-        m_FileOpener->Open(source_items.front().Path(), source_items.front().Host(), self.target, _handler.Path());
-    }
+    const auto &source_items = m_ContextItems.empty() && self.target != nil
+                                   ? self.target.selectedEntriesOrFocusedEntryWithDotDot
+                                   : m_ContextItems;
+    actions::OpenPanelItems(source_items, self.target, *m_FileOpener, _handler.Path());
 }
 
 @end

@@ -17,15 +17,6 @@ void ShowQuickLook::Perform(PanelController *_target, [[maybe_unused]] id _sende
 {
     const auto state = _target.state;
 
-    if( !ShowQuickLookAsFloatingPanel() ) {
-        if( state.anyPanelCollapsed ) {
-            if( [state isLeftController:_target] )
-                [state.splitView expandRightView];
-            else if( [state isRightController:_target] )
-                [state.splitView expandLeftView];
-        }
-    }
-
     if( [state quickLookForPanel:_target make:false] ) {
         [state closeAttachedUI:_target];
     }

@@ -5,6 +5,7 @@
 #include <Config/RapidJSON.h>
 #include <NimbleCommander/Core/ConfigBackedNetworkConnectionsManager.h>
 #include <Utility/NativeFSManager.h>
+#include <future>
 
 #define PREFIX "ConfigBackedNetworkConnectionsManager "
 
@@ -226,4 +227,169 @@ TEST_CASE(PREFIX "rapid destruction after mutations does not use-after-free")
         mgr.RemoveConnection(c);
     }
     CHECK(config.Get("connections").IsArray());
+}
+
+TEST_CASE(PREFIX "SFTP connections saved before the engine choice use OpenSSH")
+{
+    const auto old_json = R"({
+        "connections": [
+            { "type": "sftp", "title": "Old", "uuid": "33333333-3333-3333-3333-333333333333",
+              "user": "joe", "host": "example.com", "keypath": "/Users/joe/.ssh/id_rsa", "port": 22 },
+            { "type": "sftp", "title": "Legacy", "uuid": "44444444-4444-4444-4444-444444444444",
+              "user": "joe", "host": "example.com", "keypath": "", "port": 22, "engine": "libssh2" },
+            { "type": "sftp", "title": "Unknown engine", "uuid": "55555555-5555-5555-5555-555555555555",
+              "user": "", "host": "alias", "keypath": "", "port": 0, "engine": "something-new" }
+        ],
+        "mostRecentlyUsed": []
+    })";
+    ConfigImpl config{old_json, std::make_shared<NonPersistentOverwritesStorage>("")};
+    StubNativeFSManager fs_man;
+    ConfigBackedNetworkConnectionsManager mgr{config, fs_man};
+
+    const auto old = mgr.ConnectionByUUID(*UUID::FromString("33333333-3333-3333-3333-333333333333"));
+    REQUIRE(old);
+    REQUIRE(old->IsType<NetworkConnectionsManager::SFTP>());
+    CHECK(old->Get<NetworkConnectionsManager::SFTP>().builtin_ssh == false);
+    CHECK(old->Get<NetworkConnectionsManager::SFTP>().port == 22);
+
+    const auto legacy = mgr.ConnectionByUUID(*UUID::FromString("44444444-4444-4444-4444-444444444444"));
+    REQUIRE(legacy);
+    CHECK(legacy->Get<NetworkConnectionsManager::SFTP>().builtin_ssh == true);
+
+    const auto unknown = mgr.ConnectionByUUID(*UUID::FromString("55555555-5555-5555-5555-555555555555"));
+    REQUIRE(unknown);
+    CHECK(unknown->Get<NetworkConnectionsManager::SFTP>().builtin_ssh == false);
+}
+
+TEST_CASE(PREFIX "SFTP engine and optional fields round-trip through Config")
+{
+    ConfigImpl config{g_EmptyNetworkConfigJSON, std::make_shared<NonPersistentOverwritesStorage>("")};
+    StubNativeFSManager fs_man;
+
+    NetworkConnectionsManager::SFTP alias;
+    alias.uuid = NetworkConnectionsManager::MakeUUID();
+    alias.title = "Alias";
+    alias.host = "my-alias"; // user, key and port are left to the ssh config
+    const NetworkConnectionsManager::Connection alias_conn{alias};
+
+    auto legacy = alias;
+    legacy.uuid = NetworkConnectionsManager::MakeUUID();
+    legacy.builtin_ssh = true;
+    legacy.user = "joe";
+    legacy.port = 22;
+    const NetworkConnectionsManager::Connection legacy_conn{legacy};
+
+    {
+        ConfigBackedNetworkConnectionsManager writer{config, fs_man};
+        writer.InsertConnection(alias_conn);
+        writer.InsertConnection(legacy_conn);
+    }
+    ConfigBackedNetworkConnectionsManager reader{config, fs_man};
+    CHECK(reader.ConnectionByUUID(alias.uuid) == alias_conn);
+    CHECK(reader.ConnectionByUUID(legacy.uuid) == legacy_conn);
+    CHECK(reader.ConnectionByUUID(alias.uuid) != reader.ConnectionByUUID(legacy.uuid));
+
+    CHECK(NetworkConnectionsManager::MakeConnectionPath(alias_conn) == "sftp://my-alias");
+    CHECK(NetworkConnectionsManager::MakeConnectionPath(legacy_conn) == "sftp://joe@my-alias");
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(alias_conn) == false);
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(legacy_conn) == true);
+}
+
+TEST_CASE(PREFIX "a sandboxed process always uses the built-in SSH and needs the password up front")
+{
+    NetworkConnectionsManager::SFTP sftp;
+    sftp.host = "my-alias";
+    const NetworkConnectionsManager::Connection openssh{sftp};
+    CHECK(!NetworkConnectionsManager::UsesBuiltinSSH(sftp, false));
+    CHECK(NetworkConnectionsManager::UsesBuiltinSSH(sftp, true));
+    CHECK(!NetworkConnectionsManager::NeedsPasswordBeforeConnecting(openssh, false));
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(openssh, true));
+
+    sftp.builtin_ssh = true;
+    const NetworkConnectionsManager::Connection builtin{sftp};
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(builtin, false));
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(builtin, true));
+
+    NetworkConnectionsManager::FTP ftp;
+    CHECK(NetworkConnectionsManager::NeedsPasswordBeforeConnecting(NetworkConnectionsManager::Connection{ftp}, false));
+}
+
+TEST_CASE(PREFIX "an empty password is saved only for connections that need one")
+{
+    NetworkConnectionsManager::SFTP sftp;
+    sftp.host = "my-alias";
+    const NetworkConnectionsManager::Connection openssh{sftp};
+    CHECK(!NetworkConnectionsManager::ShouldSavePassword(openssh, ""));
+    CHECK(NetworkConnectionsManager::ShouldSavePassword(openssh, "pw"));
+
+    sftp.builtin_ssh = true;
+    CHECK(NetworkConnectionsManager::ShouldSavePassword(NetworkConnectionsManager::Connection{sftp}, ""));
+    NetworkConnectionsManager::FTP ftp;
+    CHECK(NetworkConnectionsManager::ShouldSavePassword(NetworkConnectionsManager::Connection{ftp}, ""));
+}
+
+TEST_CASE(PREFIX "editing an OpenSSH connection only clears the same Keychain target")
+{
+    NetworkConnectionsManager::SFTP sftp;
+    sftp.host = "old-host";
+    sftp.user = "user";
+    const NetworkConnectionsManager::Connection previous{sftp};
+    CHECK(NetworkConnectionsManager::ShouldUpdateEditedPassword(previous, "pw", previous, ""));
+    CHECK_FALSE(NetworkConnectionsManager::ShouldUpdateEditedPassword(previous, "", previous, ""));
+
+    sftp.title = "Renamed";
+    CHECK(NetworkConnectionsManager::ShouldUpdateEditedPassword(
+        previous, "pw", NetworkConnectionsManager::Connection{sftp}, ""));
+    sftp.host = "new-host";
+    const NetworkConnectionsManager::Connection changed_host{sftp};
+    CHECK_FALSE(NetworkConnectionsManager::ShouldUpdateEditedPassword(previous, "pw", changed_host, ""));
+    CHECK(NetworkConnectionsManager::ShouldUpdateEditedPassword(previous, "pw", changed_host, "new-pw"));
+}
+
+TEST_CASE(PREFIX "simultaneous OpenSSH restores share a single host creation")
+{
+    using namespace std::chrono_literals;
+    struct Manager final : ConfigBackedNetworkConnectionsManager {
+        using ConfigBackedNetworkConnectionsManager::ConfigBackedNetworkConnectionsManager;
+        std::promise<void> started;
+        std::promise<void> second_read;
+        std::promise<void> finish;
+        std::shared_future<void> ready = finish.get_future();
+        std::atomic_int opens{0};
+        std::atomic_int reads{0};
+
+        bool GetPassword(const Connection & /*_conn*/, std::string &_password) override
+        {
+            _password = "test-password";
+            if( ++reads == 2 )
+                second_read.set_value();
+            return true;
+        }
+
+        VFSHostPtr
+        CreateSFTPHost(const SFTP & /*_sftp*/, const std::string & /*_passwd*/, bool /*_interactive*/) override
+        {
+            if( ++opens == 1 )
+                started.set_value();
+            ready.wait_for(5s);
+            return std::make_shared<VFSHost>("", nullptr, "restored-sftp-test");
+        }
+    };
+
+    ConfigImpl config{g_EmptyNetworkConfigJSON, std::make_shared<NonPersistentOverwritesStorage>("")};
+    StubNativeFSManager fs_man;
+    Manager mgr{config, fs_man};
+    const auto connection = MakeSFTP("Shared", "test-alias");
+    auto first = std::async(std::launch::async, [&] { return mgr.SpawnHostFromConnection(connection); });
+    REQUIRE(mgr.started.get_future().wait_for(5s) == std::future_status::ready);
+    auto second = std::async(std::launch::async, [&] { return mgr.SpawnHostFromConnection(connection); });
+    const auto read = mgr.second_read.get_future().wait_for(5s);
+    const auto waiting = second.wait_for(100ms);
+    mgr.finish.set_value();
+    REQUIRE(read == std::future_status::ready);
+    CHECK(waiting == std::future_status::timeout);
+    CHECK(first.get() == second.get());
+    CHECK(mgr.opens == 1);
+    CHECK(mgr.SpawnHostFromConnection(connection));
+    CHECK(mgr.opens == 2); // completed opens hold no cached credentials
 }

@@ -22,8 +22,10 @@
 #include "Favorites.h"
 #include "Views/QuickLookOverlay.h"
 #include "Views/FilePanelMainSplitView.h"
+#include "PanelOverlay.h"
 #include "Views/BriefSystemOverview.h"
 #include "Views/FilePanelOverlappedTerminal.h"
+#include <NimbleCommander/States/Terminal/ShellState.h>
 #include <Panel/PanelData.h>
 #include "PanelView.h"
 #include <Operations/Pool.h>
@@ -36,6 +38,7 @@
 #include "PanelHistory.h"
 #include "MainWindowFilePanelState+OverlappedTerminalSupport.h"
 #include "MainWindowFilePanelState+TabsSupport.h"
+#include "MainWindowFilePanelState+CommandLineSupport.h"
 #include "ToolsMenuDelegate.h"
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
@@ -52,6 +55,7 @@ static const auto g_ConfigInitialLeftPath = "filePanel.general.initialLeftPanelP
 static const auto g_ConfigInitialRightPath = "filePanel.general.initialRightPanelPath";
 static const auto g_ConfigGeneralShowTabs = "general.showTabs";
 static const auto g_ConfigRouteKeyboardInputIntoTerminal = "filePanel.general.routeKeyboardInputIntoTerminal";
+static const auto g_ConfigOppositePanelTerminalFollowsFolder = "terminal.oppositePanelFollowsFolder";
 static const auto g_ResorationPanelsKey = "panels_v1";
 static const auto g_ResorationUIKey = "uiState";
 static const auto g_ResorationUISelectedLeftTab = "selectedLeftTab";
@@ -78,6 +82,7 @@ static NSString *TitleForData(const data::Model *_data);
 @implementation MainWindowFilePanelState
 
 @synthesize splitView = m_SplitView;
+@synthesize overlayHost = m_OverlayHost;
 @synthesize closedPanelsHistory = m_ClosedPanelsHistory;
 @synthesize favoriteLocationsStorage = m_FavoriteLocationsStorage;
 @synthesize filePanelsToolsbar;
@@ -270,6 +275,7 @@ static NSString *TitleForData(const data::Model *_data);
     m_SplitView = [[FilePanelMainSplitView alloc] initWithFrame:NSRect()
                                         actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
     m_SplitView.translatesAutoresizingMaskIntoConstraints = NO;
+    m_OverlayHost = [[NCPanelOverlayHost alloc] initWithSplitView:m_SplitView];
     [m_SplitView.leftTabbedHolder addPanel:m_LeftPanelControllers.front().view];
     [m_SplitView.rightTabbedHolder addPanel:m_RightPanelControllers.front().view];
     m_SplitView.leftTabbedHolder.tabBar.delegate = self;
@@ -280,6 +286,8 @@ static NSString *TitleForData(const data::Model *_data);
     m_SeparatorLine.translatesAutoresizingMaskIntoConstraints = NO;
     m_SeparatorLine.borderColor = nc::CurrentTheme().FilePanelsGeneralTopSeparatorColor();
     [self addSubview:m_SeparatorLine];
+
+    NCCommandLineBar *const command_line = [self createCommandLineBar];
 
     m_ToolbarDelegate =
         [[MainWindowFilePanelsStateToolbarDelegate alloc] initWithToolsStorage:NCAppDelegate.me.externalTools
@@ -295,11 +303,12 @@ static NSString *TitleForData(const data::Model *_data);
                                                                      options:0
                                                                      metrics:nil
                                                                        views:views]];
+    // The panels end above the command line, which sits at the bottom.
     m_MainSplitViewBottomConstraint = [NSLayoutConstraint constraintWithItem:m_SplitView
                                                                    attribute:NSLayoutAttributeBottom
                                                                    relatedBy:NSLayoutRelationEqual
-                                                                      toItem:self
-                                                                   attribute:NSLayoutAttributeBottom
+                                                                      toItem:command_line
+                                                                   attribute:NSLayoutAttributeTop
                                                                   multiplier:1
                                                                     constant:0];
     m_MainSplitViewBottomConstraint.priority = NSLayoutPriorityDragThatCannotResizeWindow;
@@ -311,12 +320,12 @@ static NSString *TitleForData(const data::Model *_data);
         [self addSubview:m_OverlappedTerminal->terminal positioned:NSWindowBelow relativeTo:nil];
 
         auto terminal = m_OverlappedTerminal->terminal;
-        views = NSDictionaryOfVariableBindings(terminal, m_SeparatorLine);
-        [self
-            addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[m_SeparatorLine]-(0)-[terminal]-(==0)-|"
-                                                                   options:0
-                                                                   metrics:nil
-                                                                     views:views]];
+        views = NSDictionaryOfVariableBindings(terminal, m_SeparatorLine, command_line);
+        [self addConstraints:[NSLayoutConstraint
+                                 constraintsWithVisualFormat:@"V:[m_SeparatorLine]-(0)-[terminal]-(==0)-[command_line]"
+                                                     options:0
+                                                     metrics:nil
+                                                       views:views]];
         [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-(0)-[terminal]-(0)-|"
                                                                      options:0
                                                                      metrics:nil
@@ -361,6 +370,7 @@ static NSString *TitleForData(const data::Model *_data);
     }
 
     [self updateTitle];
+    [self updateCommandLinePrompt];
 }
 
 - (void)layout
@@ -377,9 +387,15 @@ static NSString *TitleForData(const data::Model *_data);
 {
     if( _wnd == nil ) {
         m_LastResponder = nil;
-        if( auto resp = nc::objc_cast<NSView>(self.window.firstResponder) )
+        if( self.isCommandLineFocused ) {
+            // The command line's field editor can't be restored later, the panel it works on can.
+            if( PanelController *const panel = self.commandLineTargetPanel )
+                m_LastResponder = panel.view;
+        }
+        else if( auto resp = nc::objc_cast<NSView>(self.window.firstResponder) ) {
             if( [resp isDescendantOf:self] )
                 m_LastResponder = resp;
+        }
     }
 }
 
@@ -480,8 +496,15 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
 
 - (void)changeFocusedSide
 {
-    if( m_SplitView.anyCollapsedOrOverlayed )
+    if( m_SplitView.anyOverlayed ) {
+        // Tab moves focus from the owner panel into a focusable opposite-panel overlay (e.g. terminal, collector,
+        // tree).
+        if( id<NCPanelOverlay> overlay = m_OverlayHost.activeOverlay;
+            overlay != nil && overlay.overlayAcceptsFocus && self.activePanelController == m_OverlayHost.ownerPanel &&
+            [overlay respondsToSelector:@selector(focusOverlay)] )
+            [overlay focusOverlay];
         return;
+    }
     if( auto cur = self.activePanelController ) {
         if( [self isLeftController:cur] )
             [self.window makeFirstResponder:m_SplitView.rightTabbedHolder.current];
@@ -522,7 +545,11 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
 {
     [self updateTitle];
     m_LastFocusedPanelController = controller;
-    [self synchronizeOverlappedTerminalWithPanel:controller];
+    if( !m_SkipTerminalFolderSync ) {
+        [self synchronizeOverlappedTerminalWithPanel:controller];
+        [self synchronizeTerminalInOppositePanelWithPanel:controller];
+    }
+    [self updateCommandLinePrompt];
     [self markRestorableStateAsInvalid];
 }
 
@@ -730,9 +757,15 @@ static const std::string &SessionTag()
     if( _panel == self.activePanelController ) {
         [self updateTitle];
         [self synchronizeOverlappedTerminalWithPanel:_panel];
+        [self synchronizeTerminalInOppositePanelWithPanel:_panel];
+        [m_OverlayHost notifyOwnerDidChangeDirectory:_panel];
     }
 
     [self updateTabNameForController:_panel];
+
+    // The command line works on the last active panel also while it has the focus itself.
+    if( _panel == self.commandLineTargetPanel )
+        [self updateCommandLinePrompt];
 
     if( _panel.isUniform ) {
         if( m_FavoriteLocationsStorage )
@@ -747,9 +780,14 @@ static const std::string &SessionTag()
                                                selector:@selector(windowDidResize)
                                                    name:NSWindowDidResizeNotification
                                                  object:self.window];
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(windowDidBecomeKey)
+                                                   name:NSWindowDidBecomeKeyNotification
+                                                 object:self.window];
     }
     else {
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResizeNotification object:nil];
+        [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
     }
 }
 
@@ -758,9 +796,19 @@ static const std::string &SessionTag()
     [self updateTitle];
 }
 
+- (void)windowDidBecomeKey
+{
+    // The shortcuts might have been changed in the preferences meanwhile.
+    if( FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel )
+        terminal.hint = [self hintForTerminalInOppositePanel];
+}
+
 - (void)windowStateWillClose
 {
     [self saveOverlappedTerminalSettings];
+    if( m_OverlappedTerminal )
+        [m_OverlappedTerminal->terminal terminate];
+    [m_OverlayHost teardownAllOverlays];
 
     for( auto pc : m_LeftPanelControllers )
         [self panelWillBeClosed:pc];
@@ -815,8 +863,35 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     return r;
 }
 
+- (id<NCPanelPreview>)quickLookOverlayForPanel:(PanelController *)_panel make:(bool)_make_if_absent
+{
+    const bool is_left = [self isLeftController:_panel];
+    const bool is_right = !is_left && [self isRightController:_panel];
+    if( !is_left && !is_right )
+        return nil;
+
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+    if( const auto ql =
+            nc::objc_cast<NCPanelQLOverlay>([m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierQuickLook]);
+        ql != nil && m_OverlayHost.overlaySide == side )
+        return ql;
+
+    if( !_make_if_absent || !m_OverlayHost.allowsTransientOverlay )
+        return nil;
+
+    const auto rc = NSMakeRect(0, 0, 100, 100);
+    const auto view = [[NCPanelQLOverlay alloc] initWithFrame:rc bridge:m_QLPanelAdaptor.bridge config:GlobalConfig()];
+    if( ![m_OverlayHost showOverlay:view onSide:side owner:_panel transient:true] )
+        return nil;
+
+    return view;
+}
+
 - (id<NCPanelPreview>)quickLookForPanel:(PanelController *)_panel make:(bool)_make_if_absent
 {
+    if( const auto ql = [self quickLookOverlayForPanel:_panel make:false] )
+        return ql;
+
     if( ShowQuickLookAsFloatingPanel() ) {
         if( !_panel.isActive )
             return nil;
@@ -833,73 +908,209 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         return m_QLPanelAdaptor.owner == self ? m_QLPanelAdaptor : nil;
     }
     else {
-        if( [self isLeftController:_panel] )
-            if( const auto ql = nc::objc_cast<NCPanelQLOverlay>(m_SplitView.rightOverlay) )
-                return ql;
-
-        if( [self isRightController:_panel] )
-            if( const auto ql = nc::objc_cast<NCPanelQLOverlay>(m_SplitView.leftOverlay) )
-                return ql;
-
-        if( _make_if_absent ) {
-            if( m_SplitView.anyCollapsed )
-                return nil;
-
-            const auto rc = NSMakeRect(0, 0, 100, 100);
-            const auto view = [[NCPanelQLOverlay alloc] initWithFrame:rc
-                                                               bridge:m_QLPanelAdaptor.bridge
-                                                               config:GlobalConfig()];
-
-            if( [self isLeftController:_panel] )
-                m_SplitView.rightOverlay = view;
-            else if( [self isRightController:_panel] )
-                m_SplitView.leftOverlay = view;
-            else
-                return nil;
-
-            return view;
-        }
-
-        return nil;
+        return [self quickLookOverlayForPanel:_panel make:_make_if_absent];
     }
 }
 
 - (BriefSystemOverview *)briefSystemOverviewForPanel:(PanelController *)_panel make:(bool)_make_if_absent
 {
-    if( [self isLeftController:_panel] )
-        if( const auto bso = nc::objc_cast<BriefSystemOverview>(m_SplitView.rightOverlay) )
-            return bso;
+    const bool is_left = [self isLeftController:_panel];
+    const bool is_right = !is_left && [self isRightController:_panel];
+    if( !is_left && !is_right )
+        return nil;
 
-    if( [self isRightController:_panel] )
-        if( const auto bso = nc::objc_cast<BriefSystemOverview>(m_SplitView.leftOverlay) )
-            return bso;
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+    if( const auto bso = nc::objc_cast<BriefSystemOverview>(
+            [m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierSystemOverview]);
+        bso != nil && m_OverlayHost.overlaySide == side )
+        return bso;
 
-    if( _make_if_absent ) {
-        if( m_SplitView.anyCollapsed )
-            return nil;
+    if( !_make_if_absent || !m_OverlayHost.allowsTransientOverlay )
+        return nil;
 
-        const auto rc = NSMakeRect(0, 0, 100, 100);
-        const auto view = [[BriefSystemOverview alloc] initWithFrame:rc];
+    const auto rc = NSMakeRect(0, 0, 100, 100);
+    const auto view = [[BriefSystemOverview alloc] initWithFrame:rc];
+    if( ![m_OverlayHost showOverlay:view onSide:side owner:_panel transient:true] )
+        return nil;
 
-        if( [self isLeftController:_panel] )
-            m_SplitView.rightOverlay = view;
-        else if( [self isRightController:_panel] )
-            m_SplitView.leftOverlay = view;
-        else
-            return nil;
+    return view;
+}
 
-        return view;
+- (FilePanelOverlappedTerminal *)terminalInOppositePanel
+{
+    return nc::objc_cast<FilePanelOverlappedTerminal>(
+        [m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierTerminal]);
+}
+
+// The panel on the other side of the terminal shown in place of the inactive panel - the terminal follows it.
+- (PanelController *)panelOwningTerminalInOppositePanel
+{
+    if( self.terminalInOppositePanel == nil )
+        return nil;
+    return m_OverlayHost.overlaySide == NCPanelOverlaySideRight ? self.leftPanelController : self.rightPanelController;
+}
+
+- (void)toggleTerminalInOppositePanel
+{
+    if( self.terminalInOppositePanel ) {
+        [self closeTerminalInOppositePanel];
+        return;
     }
 
-    return nil;
+    PanelController *const panel =
+        self.activePanelController ? self.activePanelController : m_LastFocusedPanelController;
+    if( panel == nil ) {
+        NSBeep();
+        return;
+    }
+
+    const bool is_left = [self isLeftController:panel];
+    const bool is_right = !is_left && [self isRightController:panel];
+    if( !is_left && !is_right )
+        return;
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+
+    // Reuse the session that was hidden before, so that whatever runs in it keeps running.
+    FilePanelOverlappedTerminal *const cached = nc::objc_cast<FilePanelOverlappedTerminal>(
+        [m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal]);
+    const bool reuse = cached != nil && cached.state != nc::term::ShellTask::TaskState::Dead;
+    FilePanelOverlappedTerminal *const terminal =
+        reuse ? cached
+              : [[FilePanelOverlappedTerminal alloc] initWithFrame:NSMakeRect(0, 0, 100, 100) attachToTop:true];
+
+    if( ![m_OverlayHost showOverlay:terminal onSide:side owner:panel transient:false] )
+        return;
+
+    terminal.hint = [self hintForTerminalInOppositePanel];
+
+    if( reuse ) {
+        [self synchronizeTerminalInOppositePanelWithPanel:panel];
+    }
+    else {
+        [cached terminate];
+        [m_OverlayHost setCachedOverlay:terminal forIdentifier:NCPanelOverlayIdentifierTerminal];
+        __weak MainWindowFilePanelState *weak_self = self;
+        __weak FilePanelOverlappedTerminal *weak_terminal = terminal;
+        terminal.onShellDied = [weak_self, weak_terminal] {
+            // The user has ended the shell, e.g. with "exit" - forget the session and bring the panel back.
+            MainWindowFilePanelState *const me = weak_self;
+            FilePanelOverlappedTerminal *const dead_terminal = weak_terminal;
+            if( me == nil || dead_terminal == nil )
+                return;
+            if( [me->m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal] != dead_terminal )
+                return;
+            if( me.terminalInOppositePanel == dead_terminal )
+                [me closeTerminalInOppositePanel];
+            [dead_terminal terminate];
+            [me->m_OverlayHost removeCachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal];
+        };
+
+        // An empty path makes the shell start in the home directory, e.g. when the panel shows an archive.
+        std::string working_directory;
+        if( panel.isUniform && panel.vfs->IsNativeFS() )
+            working_directory = panel.currentDirectoryPath;
+        if( ![terminal runShell:working_directory] ) {
+            [self closeTerminalInOppositePanel];
+            [m_OverlayHost removeCachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal];
+            nc::term::ReportTerminalLaunchFailure(self.window, terminal.hasSupportedShell);
+            return;
+        }
+    }
+    [terminal focusTerminal];
+}
+
+// Tells the user how to move between the terminal and the panel, built from the currently assigned shortcuts.
+- (NSString *)hintForTerminalInOppositePanel
+{
+    const auto &shortcuts_manager = NCAppDelegate.me.actionsShortcutsManager;
+    const auto shortcut = [&](std::string_view _action) -> NSString * {
+        if( const auto shortcuts = shortcuts_manager.ShortcutsFromAction(_action) )
+            for( const auto &sc : *shortcuts )
+                if( static_cast<bool>(sc) )
+                    return sc.PrettyString();
+        return nil;
+    };
+
+    NSString *const switch_focus =
+        NSLocalizedString(@"Switch between terminal and panel", "Hint below the terminal in the opposite panel");
+    NSString *const hide = NSLocalizedString(@"Hide terminal", "Hint below the terminal in the opposite panel");
+    NSString *const sync = NSLocalizedString(@"Sync folder", "Hint below the terminal in the opposite panel");
+    NSString *const end_session =
+        NSLocalizedString(@"exit - end session", "Hint below the terminal in the opposite panel");
+
+    NSMutableArray<NSString *> *const parts = [NSMutableArray array];
+    if( NSString *const sc = shortcut("menu.window.show_next_tab") )
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", sc, switch_focus]];
+    if( NSString *const sc = shortcut("menu.view.sync_terminal_with_panel") )
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", sc, sync]];
+    if( NSString *const sc = shortcut("menu.view.show_terminal_in_opposite_panel") )
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", sc, hide]];
+    [parts addObject:end_session];
+    return [parts componentsJoinedByString:@"   ·   "];
+}
+
+- (bool)syncTerminalInOppositePanelWithPanel
+{
+    FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
+    PanelController *const panel = self.panelOwningTerminalInOppositePanel;
+    if( terminal == nil || panel == nil || terminal.state != nc::term::ShellTask::TaskState::Shell )
+        return false;
+    if( !panel.isUniform || !panel.vfs->IsNativeFS() )
+        return false;
+    [terminal changeWorkingDirectory:panel.currentDirectoryPath];
+    return true;
+}
+
+- (bool)hasFocusableOppositeOverlay
+{
+    return m_OverlayHost.hasFocusableOverlay;
+}
+
+- (void)switchFocusBetweenOppositeOverlayAndPanel
+{
+    const id<NCPanelOverlay> overlay = m_OverlayHost.activeOverlay;
+    if( overlay == nil || !overlay.overlayAcceptsFocus )
+        return;
+    if( self.isPanelActive ) {
+        if( [overlay respondsToSelector:@selector(focusOverlay)] )
+            [overlay focusOverlay];
+    }
+    else if( PanelController *const panel = m_OverlayHost.ownerPanel ) {
+        [self ActivatePanelByController:panel];
+    }
+}
+
+- (void)switchFocusBetweenTerminalInOppositePanelAndPanel
+{
+    if( self.terminalInOppositePanel != nil )
+        [self switchFocusBetweenOppositeOverlayAndPanel];
+}
+
+// Hides the terminal, its session keeps running in the background until it's shown again.
+- (void)closeTerminalInOppositePanel
+{
+    PanelController *const owner = self.panelOwningTerminalInOppositePanel;
+    [m_OverlayHost dismissOverlayIfIdentifier:NCPanelOverlayIdentifierTerminal];
+    if( owner )
+        [self ActivatePanelByController:owner];
+}
+
+// Makes the terminal follow its panel to another directory, unless something is running or typed in the terminal.
+- (void)synchronizeTerminalInOppositePanelWithPanel:(PanelController *)_pc
+{
+    FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
+    if( terminal == nil || _pc != self.panelOwningTerminalInOppositePanel )
+        return;
+    if( !GlobalConfig().GetBool(g_ConfigOppositePanelTerminalFollowsFolder) )
+        return;
+    if( _pc.isUniform && _pc.vfs->IsNativeFS() && terminal.isShellVirgin )
+        [terminal changeWorkingDirectory:_pc.currentDirectoryPath];
 }
 
 - (void)closeAttachedUI:(PanelController *)_panel
 {
-    if( [self isLeftController:_panel] )
-        m_SplitView.rightOverlay = nil;
-    else if( [self isRightController:_panel] )
-        m_SplitView.leftOverlay = nil;
+    [_panel cancelPreviewSizeCalculation];
+    [m_OverlayHost dismissTransientOverlayForOwner:_panel];
 
     if( QLPreviewPanel.sharedPreviewPanelExists && QLPreviewPanel.sharedPreviewPanel.isVisible )
         [QLPreviewPanel.sharedPreviewPanel orderOut:nil];
@@ -937,14 +1148,9 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     return m_SplitView.hidden;
 }
 
-- (bool)anyPanelCollapsed
-{
-    return m_SplitView.anyCollapsed;
-}
-
 - (bool)bothPanelsAreVisible
 {
-    return !m_SplitView.hidden && !m_SplitView.anyCollapsedOrOverlayed;
+    return !m_SplitView.hidden && !m_SplitView.anyOverlayed;
 }
 
 - (void)requestTerminalExecution:(const std::string &)_filename at:(const std::string &)_cwd
@@ -969,18 +1175,10 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (void)revealPanel:(PanelController *)panel
 {
-    if( [self isRightController:panel] ) {
-        if( m_SplitView.isRightCollapsed )
-            [m_SplitView expandRightView];
-        m_SplitView.rightOverlay = nil; // may cause bad situations with weak pointers inside panel controller here
-    }
-    else if( [self isLeftController:panel] ) {
-
-        if( m_SplitView.isLeftCollapsed )
-            [m_SplitView expandLeftView];
-
-        m_SplitView.leftOverlay = nil; // may cause bad situations with weak pointers inside panel controller here
-    }
+    if( [self isRightController:panel] )
+        [m_OverlayHost dismissOverlayOnSide:NCPanelOverlaySideRight];
+    else if( [self isLeftController:panel] )
+        [m_OverlayHost dismissOverlayOnSide:NCPanelOverlaySideLeft];
 }
 
 - (void)panelWillBeClosed:(PanelController *)_pc
@@ -1008,7 +1206,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (void)swapPanels
 {
-    if( m_SplitView.anyCollapsedOrOverlayed )
+    if( m_SplitView.anyOverlayed )
         return;
 
     swap(m_LeftPanelControllers, m_RightPanelControllers);
@@ -1090,6 +1288,10 @@ static bool RouteKeyboardInputIntoTerminal()
 - (BOOL)performKeyEquivalent:(NSEvent *)theEvent
 {
     if( self.activePanelController.view.isFieldEditorActive )
+        return [super performKeyEquivalent:theEvent];
+
+    // Keys like Shift+Cmd+Left select text in the command line instead of switching panels.
+    if( self.isCommandLineFocused )
         return [super performKeyEquivalent:theEvent];
 
     if( m_AttachedResponder && [m_AttachedResponder performKeyEquivalent:theEvent] )

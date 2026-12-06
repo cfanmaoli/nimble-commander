@@ -1,9 +1,6 @@
-// Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "OSDetector.h"
-
-// libssh2 is full of macros with C-style casts, hence disabling here
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
+#include "Session.h"
 
 namespace nc::vfs::sftp {
 
@@ -14,43 +11,34 @@ static const auto g_FreeBSD = "FreeBSD";
 static const auto g_OpenBSD = "OpenBSD";
 static const auto g_NetBSD = "NetBSD";
 
-OSDetector::OSDetector(LIBSSH2_SESSION *_session) : m_Session(_session)
+OSDetector::OSDetector(Session &_session) : m_Session(_session)
 {
 }
 
 OSType OSDetector::Detect()
 {
-    LIBSSH2_CHANNEL *channel = libssh2_channel_open_session(m_Session);
-    if( channel == nullptr )
-        return OSType::Unknown;
+    return TryDetect().value_or(OSType::Unknown);
+}
 
-    int rc = libssh2_channel_exec(channel, "uname -s");
-    if( rc < 0 ) {
-        libssh2_channel_close(channel);
-        libssh2_channel_free(channel);
-        return OSType::Unknown;
-    }
+std::expected<OSType, Error> OSDetector::TryDetect()
+{
+    const std::expected<std::string, Error> output = m_Session.Execute("uname -s");
+    if( !output )
+        return std::unexpected(output.error());
+    return FromUname(*output);
+}
 
-    char buffer[512];
-    rc = (int)libssh2_channel_read(channel, buffer, sizeof(buffer));
-    libssh2_channel_close(channel);
-    libssh2_channel_free(channel);
-
-    if( rc <= 0 )
-        return OSType::Unknown;
-    buffer[rc - 1] = 0;
-
-    const auto eq = [&](const char *s) { return strcmp(buffer, s) == 0; };
-    if( eq(g_Linux) )
+OSType OSDetector::FromUname(std::string_view _uname_output) noexcept
+{
+    // the last character is a newline
+    const std::string_view name = _uname_output.substr(0, _uname_output.empty() ? 0 : _uname_output.size() - 1);
+    if( name == g_Linux )
         return OSType::Linux;
-    if( eq(g_MacOSX) )
+    if( name == g_MacOSX )
         return OSType::MacOSX;
-    if( eq(g_DragonFlyBSD) || eq(g_FreeBSD) || eq(g_OpenBSD) || eq(g_NetBSD) )
+    if( name == g_DragonFlyBSD || name == g_FreeBSD || name == g_OpenBSD || name == g_NetBSD )
         return OSType::xBSD;
-
     return OSType::Unknown;
 }
 
 } // namespace nc::vfs::sftp
-
-#pragma clang diagnostic pop

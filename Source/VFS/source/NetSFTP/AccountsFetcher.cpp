@@ -1,16 +1,13 @@
-// Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "AccountsFetcher.h"
+#include "Session.h"
 #include <Base/algo.h>
 #include <algorithm>
 #include <unordered_map>
 
-// libssh2 has macros with C-style casts
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 namespace nc::vfs::sftp {
 
-AccountsFetcher::AccountsFetcher(LIBSSH2_SESSION *_session, OSType _os_type) : m_Session(_session), m_OSType(_os_type)
+AccountsFetcher::AccountsFetcher(Session &_session, OSType _os_type) : m_Session(_session), m_OSType(_os_type)
 {
 }
 
@@ -181,34 +178,10 @@ std::expected<std::vector<VFSGroup>, Error> AccountsFetcher::GetGroupsViaOpenDir
 
 std::optional<std::string> AccountsFetcher::Execute(const std::string &_command)
 {
-    LIBSSH2_CHANNEL *channel = libssh2_channel_open_session(m_Session);
-    if( channel == nullptr )
+    std::expected<std::string, Error> output = m_Session.Execute(_command);
+    if( !output )
         return std::nullopt;
-
-    int rc = libssh2_channel_exec(channel, _command.c_str());
-    if( rc < 0 ) {
-        libssh2_channel_close(channel);
-        libssh2_channel_free(channel);
-        return std::nullopt;
-    }
-
-    std::string response;
-
-    char buffer[4096];
-    while( (rc = (int)libssh2_channel_read(channel, buffer, sizeof(buffer) - 1)) > 0 ) {
-        buffer[rc] = 0;
-        response += buffer;
-    }
-
-    libssh2_channel_close(channel);
-    libssh2_channel_free(channel);
-
-    if( rc < 0 )
-        return std::nullopt;
-
-    return std::move(response);
+    return std::move(*output);
 }
 
 } // namespace nc::vfs::sftp
-
-#pragma clang diagnostic pop

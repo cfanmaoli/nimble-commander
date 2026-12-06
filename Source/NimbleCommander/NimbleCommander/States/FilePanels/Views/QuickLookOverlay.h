@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../PanelPreview.h"
+#include "../PanelOverlay.h"
 #include <Config/Config.h>
 #include <Cocoa/Cocoa.h>
 
@@ -9,7 +10,7 @@ namespace nc::panel {
 class QuickLookVFSBridge;
 }
 
-@interface NCPanelQLOverlay : NSView <NCPanelPreview>
+@interface NCPanelQLOverlay : NSView <NCPanelPreview, NCPanelOverlay>
 
 - (instancetype)initWithFrame:(NSRect)frameRect
                        bridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge

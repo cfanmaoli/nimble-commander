@@ -1,17 +1,36 @@
-// Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2014-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
 #include <VFS/Host.h>
 #include <mutex>
-
-using LIBSSH2_SFTP = struct _LIBSSH2_SFTP;
-using LIBSSH2_SESSION = struct _LIBSSH2_SESSION;
-using LIBSSH2_USERAUTH_KBDINT_PROMPT = struct _LIBSSH2_USERAUTH_KBDINT_PROMPT;
-using LIBSSH2_USERAUTH_KBDINT_RESPONSE = struct _LIBSSH2_USERAUTH_KBDINT_RESPONSE;
+#include <netinet/in.h>
 
 #include "OSType.h"
+#include "Session.h"
+#include "OpenSSHSession.h"
+#include "Askpass.h"
 
 namespace nc::vfs {
+
+// The implementation of the SSH transport underneath SFTP.
+enum class SFTPEngine : uint8_t {
+    OpenSSH = 0, // the system's /usr/bin/ssh with the user's configuration, the default
+    LibSSH2 = 1  // the built-in libssh2 client (legacy), to be removed
+};
+
+struct SFTPHostOptions {
+    std::string server;  // a host name, an address or (with OpenSSH) an alias from the ssh config
+    std::string user;    // optional with OpenSSH
+    std::string passwd;  // a password, or a key passphrase when keypath is set
+    std::string keypath; // optional, full path to a private key
+    long port = 0;       // 0 means the default: 22 for libssh2, the ssh config for OpenSSH
+    std::string home;    // optional initial directory, mandatory for sftp-only servers with libssh2
+    SFTPEngine engine = SFTPEngine::OpenSSH;
+    // false: ssh may use the stored password or passphrase only, the user is never asked (OpenSSH)
+    bool interactive = true;
+    std::vector<std::string> ssh_arguments;      // extra arguments for ssh, used by the tests only, never persisted
+    std::vector<std::string> ignored_extensions; // server extensions treated as absent, used by the tests only
+};
 
 class SFTPHost final : public Host
 {
@@ -29,10 +48,15 @@ public:
              const std::string &_passwd,  // when keypath is empty passwd is password for auth, otherwise it's a
                                           // keyphrase for decrypting private key
              const std::string &_keypath, // full path to private key
-             long _port = 22,
-             const std::string &_home = "");
+             long _port = 0,
+             const std::string &_home = "",
+             SFTPEngine _engine = SFTPEngine::OpenSSH);
 
-    SFTPHost(const VFSConfiguration &_config); // should be of type VFSNetSFTPHostConfiguration
+    // _cancel_checker can stop the connection while it's being set up.
+    explicit SFTPHost(const SFTPHostOptions &_options, const VFSCancelChecker &_cancel_checker = {});
+
+    // should be of type VFSNetSFTPHostConfiguration
+    SFTPHost(const VFSConfiguration &_config, const VFSCancelChecker &_cancel_checker = {});
 
     const std::string &HomeDir() const; // no guarantees about trailing slash
 
@@ -43,6 +67,11 @@ public:
     const std::string &Keypath() const noexcept;
 
     long Port() const noexcept;
+
+    SFTPEngine Engine() const noexcept;
+
+    // The engine actually in use: OpenSSH unless the legacy one was chosen or the process is sandboxed.
+    bool UsesOpenSSH() const noexcept;
 
     // core VFSHost methods
     bool IsWritable() const override;
@@ -103,19 +132,11 @@ public:
     std::expected<std::vector<VFSGroup>, Error> FetchGroups(const VFSCancelChecker &_cancel_checker = {}) override;
 
     // internal stuff
-    struct Connection {
-        ~Connection();
-        [[nodiscard]] bool Alive() const;
-        LIBSSH2_SFTP *sftp = nullptr;
-        LIBSSH2_SESSION *ssh = nullptr;
-        int socket = -1;
-    };
+    // Takes a session from the pool or spawns a new one; spawning can be cancelled.
+    std::expected<std::unique_ptr<sftp::Session>, Error> GetConnection(const VFSCancelChecker &_cancel_checker = {});
 
-    static Error ErrorForConnection(Connection &_conn);
-
-    std::expected<std::unique_ptr<Connection>, Error> GetConnection();
-
-    void ReturnConnection(std::unique_ptr<Connection> _t);
+    // Returns a session into the pool, dead sessions are discarded.
+    void ReturnConnection(std::unique_ptr<sftp::Session> _t);
 
     std::shared_ptr<const SFTPHost> SharedPtr() const
     {
@@ -127,29 +148,25 @@ public:
 private:
     struct AutoConnectionReturn;
 
-    static void SpawnSSH2_KbdCallback(const char *name,
-                                      int name_len,
-                                      const char *instruction,
-                                      int instruction_len,
-                                      int num_prompts,
-                                      const LIBSSH2_USERAUTH_KBDINT_PROMPT *prompts,
-                                      LIBSSH2_USERAUTH_KBDINT_RESPONSE *responses,
-                                      void **abstract);
-    std::expected<void, Error> DoInit();
-    std::expected<std::unique_ptr<Connection>, Error> SpawnSSH2();
-    static std::expected<void, Error> SpawnSFTP(Connection &_t);
-    static bool ServerHasReversedSymlinkParameters(LIBSSH2_SESSION *_session);
+    std::expected<void, Error> DoInit(const VFSCancelChecker &_cancel_checker);
+    std::expected<std::unique_ptr<sftp::Session>, Error> SpawnSession(const VFSCancelChecker &_cancel_checker = {});
 
-    in_addr_t InetAddr() const;
     const class SFTPHostConfiguration &Config() const;
+    sftp::OpenSSHSession::Params OpenSSHParams() const;
+    // A failed detection, e.g. a cancelled one, isn't remembered.
+    std::expected<sftp::OSType, Error> DetectedOSType(sftp::Session &_session);
 
-    std::vector<std::unique_ptr<Connection>> m_Connections;
+    std::vector<std::unique_ptr<sftp::Session>> m_Connections;
     std::mutex m_ConnectionsLock;
     VFSConfiguration m_Config;
     std::string m_HomeDir;
     in_addr_t m_HostAddr = 0;
-    bool m_ReversedSymlinkParameters = false;
+    std::shared_ptr<sftp::AskpassResponder> m_Askpass;
+    std::mutex m_OSTypeLock;
     sftp::OSType m_OSType = sftp::OSType::Unknown;
+    bool m_OSTypeDetected = false;
+    std::optional<std::vector<VFSUser>> m_CachedUsers;   // OpenSSH only, guarded by m_OSTypeLock
+    std::optional<std::vector<VFSGroup>> m_CachedGroups; // OpenSSH only, guarded by m_OSTypeLock
 };
 
 } // namespace nc::vfs

@@ -1,10 +1,11 @@
-// Copyright (C) 2015-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2015-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Utility/FontCache.h>
 #include "View.h"
-#include "Screen.h"
+#include "Terminal.h"
 #include "Settings.h"
 #include "ScrollView.h"
 #include "FlippableHolder.h"
+#include <algorithm>
 #include <cmath>
 
 using namespace nc;
@@ -15,7 +16,7 @@ static const NSEdgeInsets g_Insets = {.top = 2., .left = 5., .bottom = 2., .righ
 @implementation NCTermScrollView {
     NCTermView *m_View;
     NCTermFlippableHolder *m_ViewHolder;
-    std::unique_ptr<term::Screen> m_Screen;
+    std::unique_ptr<term::Terminal> m_Terminal;
     std::shared_ptr<nc::term::Settings> m_Settings;
     std::function<void(int sx, int sy)> m_OnScreenResized;
     int m_SettingsNotificationTicket;
@@ -54,10 +55,15 @@ static const NSEdgeInsets g_Insets = {.top = 2., .left = 5., .bottom = 2., .righ
         self.backgroundColor = m_Settings->BackgroundColor();
         self.verticalLineScroll = m_View.charHeight;
 
-        m_Screen = std::make_unique<term::Screen>(floor(rc.size.width / m_View.charWidth),
-                                                  floor(rc.size.height / m_View.charHeight));
+        const auto init_cols = static_cast<uint16_t>(std::max(1.0, std::floor(rc.size.width / m_View.charWidth)));
+        const auto init_rows = static_cast<uint16_t>(std::max(1.0, std::floor(rc.size.height / m_View.charHeight)));
+        m_Terminal = std::make_unique<term::Terminal>(init_cols, init_rows);
+        m_Terminal->Resize(init_cols,
+                           init_rows,
+                           static_cast<uint32_t>(std::lround(m_View.charWidth)),
+                           static_cast<uint32_t>(std::lround(m_View.charHeight)));
 
-        [m_View AttachToScreen:m_Screen.get()];
+        [m_View AttachToTerminal:m_Terminal.get()];
 
         [self addConstraints:[NSLayoutConstraint
                                  constraintsWithVisualFormat:@"H:|-0-[m_ViewHolder(>=100)]-0-|"
@@ -88,6 +94,9 @@ static const NSEdgeInsets g_Insets = {.top = 2., .left = 5., .bottom = 2., .righ
 
 - (void)dealloc
 {
+    [m_View AttachToTerminal:nullptr];
+    if( m_Settings )
+        m_Settings->StopChangesObserving(m_SettingsNotificationTicket);
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
@@ -115,18 +124,20 @@ static const NSEdgeInsets g_Insets = {.top = 2., .left = 5., .bottom = 2., .righ
     }
 }
 
-- (term::Screen &)screen
+- (term::Terminal &)terminal
 {
-    assert(m_Screen);
-    return *m_Screen;
+    assert(m_Terminal);
+    return *m_Terminal;
 }
 
 - (void)onSettingsChanged
 {
     self.contentView.backgroundColor = m_Settings->BackgroundColor();
     self.backgroundColor = m_Settings->BackgroundColor();
+    self.hasVerticalScroller = !m_Settings->HideScrollbar();
     if( m_View.font != m_Settings->Font() ) {
         m_View.font = m_Settings->Font();
+        self.verticalLineScroll = m_View.charHeight;
         [self frameDidChange]; // handle with care - it will cause geometry recalculating
     }
 }
@@ -140,19 +151,19 @@ static const NSEdgeInsets g_Insets = {.top = 2., .left = 5., .bottom = 2., .righ
 
 - (void)frameDidChange
 {
-    if( m_Screen == nullptr )
+    if( m_Terminal == nullptr )
         return;
 
     const auto full_size = self.contentView.frame.size;
 
-    const int sy = static_cast<int>(std::floor(full_size.height / m_View.charHeight));
-    const int sx = static_cast<int>(std::floor(full_size.width / m_View.charWidth));
+    const int sy = std::max(1, static_cast<int>(std::floor(full_size.height / m_View.charHeight)));
+    const int sx = std::max(1, static_cast<int>(std::floor(full_size.width / m_View.charWidth)));
 
-    if( sx != m_Screen->Width() || sy != m_Screen->Height() ) {
-        {
-            auto lock = m_Screen->AcquireLock();
-            m_Screen->ResizeScreen(sx, sy);
-        }
+    if( sx != m_Terminal->Width() || sy != m_Terminal->Height() ) {
+        m_Terminal->Resize(static_cast<uint16_t>(sx),
+                           static_cast<uint16_t>(sy),
+                           static_cast<uint32_t>(std::lround(m_View.charWidth)),
+                           static_cast<uint32_t>(std::lround(m_View.charHeight)));
 
         if( m_OnScreenResized )
             m_OnScreenResized(sx, sy);
@@ -164,11 +175,9 @@ static const NSEdgeInsets g_Insets = {.top = 2., .left = 5., .bottom = 2., .righ
 
 - (void)scrollWheel:(NSEvent *)theEvent
 {
-    // is this code necessary?
-    NSRect scrollRect;
-    scrollRect = [self documentVisibleRect];
-    scrollRect.origin.y += std::floor(theEvent.deltaY) * self.verticalLineScroll * (m_ViewHolder.isFlipped ? -1 : 1);
-    [static_cast<NSView *>(self.documentView) scrollRectToVisible:scrollRect];
+    if( [m_View handleTerminalScrollWheel:theEvent] )
+        return;
+    [super scrollWheel:theEvent];
 }
 
 - (void)setScrollerStyle:(NSScrollerStyle)scrollerStyle
