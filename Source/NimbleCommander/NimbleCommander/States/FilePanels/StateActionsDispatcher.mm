@@ -4,7 +4,7 @@
 #include <Utility/ActionsShortcutsManager.h>
 #include <NimbleCommander/Core/Alert.h>
 #include "MainWindowFilePanelState.h"
-#include "MainWindowFilePanelState+OverlappedTerminalSupport.h"
+#include "Views/FilePanelOverlappedTerminal.h"
 #include "PanelController.h"
 #include "PanelView.h"
 #include <iostream>
@@ -42,6 +42,12 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
     if( m_FS.activePanelController.view.isFieldEditorActive )
         return false;
 
+    if( item.action == @selector(OnFileFeedFilenameToTerminal:) ||
+        item.action == @selector(OnFileFeedFilenamesToTerminal:) ) {
+        return hasTerminal && m_FS.terminalInOppositePanel != nil &&
+               m_FS.terminalInOppositePanel.state == nc::term::ShellTask::TaskState::Shell;
+    }
+
     try {
         if( const auto action = ActionBySel(item.action, *m_AM) )
             return action->ValidateMenuItem(m_FS, item);
@@ -75,18 +81,12 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
     struct Tags {
         int FocusLeft = -1;
         int FocusRight = -1;
-        int MoveUp = -1;
-        int MoveDown = -1;
-        int Show = -1;
         int FocusTerminal = -1;
     };
     static const Tags tags = [&] {
         Tags t;
         t.FocusLeft = m_ActionsShortcutsManager->TagFromAction("panel.focus_left_panel").value();
         t.FocusRight = m_ActionsShortcutsManager->TagFromAction("panel.focus_right_panel").value();
-        t.MoveUp = m_ActionsShortcutsManager->TagFromAction("menu.view.panels_position.move_up").value();
-        t.MoveDown = m_ActionsShortcutsManager->TagFromAction("menu.view.panels_position.move_down").value();
-        t.Show = m_ActionsShortcutsManager->TagFromAction("menu.view.panels_position.showpanels").value();
         t.FocusTerminal = m_ActionsShortcutsManager->TagFromAction("menu.view.panels_position.focusterminal").value();
         return t;
     }();
@@ -127,23 +127,7 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
         return true;
     }
 
-    // overlapped terminal stuff
     if( hasTerminal ) {
-        if( event_action_tag == tags.MoveUp ) {
-            [self executeBySelectorIfValidOrBeep:@selector(OnViewPanelsPositionMoveUp:) withSender:self];
-            return true;
-        }
-
-        if( event_action_tag == tags.MoveDown ) {
-            [self executeBySelectorIfValidOrBeep:@selector(OnViewPanelsPositionMoveDown:) withSender:self];
-            return true;
-        }
-
-        if( event_action_tag == tags.Show ) {
-            [self executeBySelectorIfValidOrBeep:@selector(OnViewPanelsPositionShowHidePanels:) withSender:self];
-            return true;
-        }
-
         if( event_action_tag == tags.FocusTerminal ) {
             [self executeBySelectorIfValidOrBeep:@selector(OnViewPanelsPositionFocusOverlappedTerminal:)
                                       withSender:self];
@@ -165,29 +149,17 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
 
 - (IBAction)OnFileFeedFilenameToTerminal:(id) [[maybe_unused]] _sender
 {
-    [m_FS feedOverlappedTerminalWithCurrentFilename];
+    [m_FS feedTerminalWithCurrentFilename];
 }
 
 - (IBAction)OnFileFeedFilenamesToTerminal:(id) [[maybe_unused]] _sender
 {
-    [m_FS feedOverlappedTerminalWithFilenamesMenu];
+    [m_FS feedTerminalWithFilenamesMenu];
 }
 
 #define PERFORM Perform(_cmd, *m_AM, m_FS, sender)
 
 - (IBAction)OnViewPanelsPositionFocusOverlappedTerminal:(id)sender
-{
-    PERFORM;
-}
-- (IBAction)OnViewPanelsPositionMoveUp:(id)sender
-{
-    PERFORM;
-}
-- (IBAction)OnViewPanelsPositionMoveDown:(id)sender
-{
-    PERFORM;
-}
-- (IBAction)OnViewPanelsPositionShowHidePanels:(id)sender
 {
     PERFORM;
 }
@@ -203,23 +175,11 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
 {
     PERFORM;
 }
-- (IBAction)OnShowTerminal:(id)sender
-{
-    PERFORM;
-}
 - (IBAction)OnShowTerminalInOppositePanel:(id)sender
 {
     PERFORM;
 }
 - (IBAction)OnSyncTerminalInOppositePanelWithPanel:(id)sender
-{
-    PERFORM;
-}
-- (IBAction)OnShowCommandLine:(id)sender
-{
-    PERFORM;
-}
-- (IBAction)OnFocusCommandLine:(id)sender
 {
     PERFORM;
 }

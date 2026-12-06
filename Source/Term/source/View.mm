@@ -213,7 +213,6 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     GhosttyRenderStateRowCells m_RowCells;
 
     int m_LastScreenFullHeight;
-    bool m_ReportsSizeByOccupiedContent;
     bool m_IsFirstResponder;
     bool m_IsFocused;
     bool m_AllowCursorBlinking;
@@ -247,7 +246,6 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 }
 
 @synthesize fpsDrawer = m_FPS;
-@synthesize reportsSizeByOccupiedContent = m_ReportsSizeByOccupiedContent;
 
 - (id)initWithFrame:(NSRect)frame
 {
@@ -291,7 +289,6 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
             }
         });
         m_LastScreenFullHeight = 0;
-        m_ReportsSizeByOccupiedContent = false;
         m_FPS = [[FPSLimitedDrawer alloc] initWithView:self];
         m_FPS.fps = 60;
         m_IntrinsicSize = NSMakeSize(NSViewNoIntrinsicMetric, frame.size.height);
@@ -665,19 +662,7 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( !m_Terminal )
         return 0;
 
-    const auto scrollback = static_cast<int>(m_Terminal->ScrollbackRows());
-    if( !m_ReportsSizeByOccupiedContent ) {
-        return m_Terminal->Height() + scrollback;
-    }
-    else {
-        int onscreen = 0;
-        if( const auto occupied = m_Terminal->OccupiedOnScreenLines() )
-            onscreen = occupied->second;
-        const int cy = m_Terminal->CursorY();
-        if( cy >= onscreen )
-            onscreen = cy + 1;
-        return scrollback + onscreen;
-    }
+    return m_Terminal->Height() + static_cast<int>(m_Terminal->ScrollbackRows());
 }
 
 - (bool)isScrolledToBottom
@@ -1691,13 +1676,6 @@ ANSI_COLOR(ansiColorE, setAnsiColorE, 14);
 ANSI_COLOR(ansiColorF, setAnsiColorF, 15);
 
 #undef ANSI_COLOR
-
-- (NSPoint)beginningOfScreenLine:(int)_line_number
-{
-    if( _line_number <= 0 )
-        return NSMakePoint(0., 0.);
-    return NSMakePoint(0., _line_number * m_FontCache->Height());
-}
 
 - (void)viewStatusDidChange
 {

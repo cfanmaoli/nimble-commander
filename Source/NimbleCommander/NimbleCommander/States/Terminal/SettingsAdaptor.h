@@ -3,10 +3,19 @@
 
 #include <memory>
 
+#ifdef __OBJC__
+@class NSWindow;
+#endif
+
 namespace nc::term {
 
 class Settings;
+class ShellTask;
 
 std::shared_ptr<Settings> TerminalSettings();
+void ConfigureTerminalShell(ShellTask &_shell);
+#ifdef __OBJC__
+void ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_shell);
+#endif
 
 } // namespace nc::term

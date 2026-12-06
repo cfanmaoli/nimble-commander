@@ -217,16 +217,6 @@
                                             <binding destination="-3" name="value" keyPath="self.delegate.config.filePanel.general.allowDraggingIntoFolders" id="Bve-gD-t0x"/>
                                         </connections>
                                     </button>
-                                    <button translatesAutoresizingMaskIntoConstraints="NO" id="dyN-tf-vzT">
-                                        <rect key="frame" x="292" y="54" width="330" height="16"/>
-                                        <buttonCell key="cell" type="check" title="Redirect keyboard input to the overlapped terminal" bezelStyle="regularSquare" imagePosition="left" state="on" inset="2" id="8nl-FW-wYu">
-                                            <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
-                                            <font key="font" metaFont="system"/>
-                                        </buttonCell>
-                                        <connections>
-                                            <binding destination="-3" name="value" keyPath="self.delegate.config.filePanel.general.routeKeyboardInputIntoTerminal" id="XoV-z4-d8q"/>
-                                        </connections>
-                                    </button>
                                     <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="I8B-uu-hYO">
                                         <rect key="frame" x="290" y="112" width="155" height="16"/>
                                         <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" sendsActionOnEndEditing="YES" alignment="right" title="Minimum operation time:" id="zxV-6L-N0W">
@@ -303,7 +293,6 @@
                                     <constraint firstItem="ZdQ-lR-XN2" firstAttribute="top" secondItem="22" secondAttribute="top" constant="20" symbolic="YES" id="ATf-HT-dH1"/>
                                     <constraint firstItem="ebH-ed-TXz" firstAttribute="baseline" secondItem="VQQ-O6-dIM" secondAttribute="baseline" id="B5J-g7-icW"/>
                                     <constraint firstItem="gE9-bs-3HL" firstAttribute="leading" secondItem="ZdQ-lR-XN2" secondAttribute="trailing" constant="8" symbolic="YES" id="BBI-kV-sgn"/>
-                                    <constraint firstItem="dyN-tf-vzT" firstAttribute="leading" secondItem="bG0-HE-nN2" secondAttribute="leading" id="DU7-SE-zDX"/>
                                     <constraint firstItem="HA6-nD-n3C" firstAttribute="baseline" secondItem="I8B-uu-hYO" secondAttribute="baseline" id="ELR-rd-kXh"/>
                                     <constraint firstItem="naE-Zr-UF7" firstAttribute="top" secondItem="8Dv-Ox-hiC" secondAttribute="bottom" constant="4" id="FTL-2k-eoc"/>
                                     <constraint firstItem="sYM-UF-55G" firstAttribute="leading" secondItem="4Ba-iq-Pby" secondAttribute="trailing" constant="6" id="Gou-jE-LnQ"/>
@@ -317,7 +306,6 @@
                                     <constraint firstItem="I8B-uu-hYO" firstAttribute="leading" secondItem="6PT-MM-wRI" secondAttribute="leading" id="O2I-Wp-AJs"/>
                                     <constraint firstItem="6PT-MM-wRI" firstAttribute="top" secondItem="pKI-Xq-eKI" secondAttribute="bottom" constant="16" id="PnE-Tz-dZ6"/>
                                     <constraint firstItem="ebH-ed-TXz" firstAttribute="top" secondItem="naE-Zr-UF7" secondAttribute="bottom" constant="16" id="RXx-hA-OtO"/>
-                                    <constraint firstItem="dyN-tf-vzT" firstAttribute="top" secondItem="bG0-HE-nN2" secondAttribute="bottom" constant="6" id="Rjs-NU-zQ4"/>
                                     <constraint firstItem="4Ba-iq-Pby" firstAttribute="leading" secondItem="rBd-jv-fCu" secondAttribute="trailing" constant="8" symbolic="YES" id="Ruo-gn-xkT"/>
                                     <constraint firstItem="HA6-nD-n3C" firstAttribute="top" secondItem="6PT-MM-wRI" secondAttribute="bottom" constant="6" id="Tkm-mr-iTd"/>
                                     <constraint firstItem="4Ba-iq-Pby" firstAttribute="leading" secondItem="ebH-ed-TXz" secondAttribute="leading" id="Y3c-eu-PIK"/>
@@ -332,8 +320,8 @@
                                     <constraint firstItem="bG0-HE-nN2" firstAttribute="top" secondItem="HA6-nD-n3C" secondAttribute="bottom" constant="16" id="iDx-Bt-4Ye"/>
                                     <constraint firstItem="gE9-bs-3HL" firstAttribute="leading" secondItem="22" secondAttribute="centerX" multiplier="0.8" id="kP2-l4-Ypb"/>
                                     <constraint firstItem="pKI-Xq-eKI" firstAttribute="leading" secondItem="4Ba-iq-Pby" secondAttribute="leading" id="mQw-O8-GiO"/>
-                                    <constraint firstItem="760" firstAttribute="top" secondItem="dyN-tf-vzT" secondAttribute="bottom" constant="6" id="nGE-U8-qOA"/>
-                                    <constraint firstItem="760" firstAttribute="leading" secondItem="dyN-tf-vzT" secondAttribute="leading" id="r16-lX-uQn"/>
+                                    <constraint firstItem="760" firstAttribute="top" secondItem="bG0-HE-nN2" secondAttribute="bottom" constant="6" id="nGE-U8-qOA"/>
+                                    <constraint firstItem="760" firstAttribute="leading" secondItem="bG0-HE-nN2" secondAttribute="leading" id="r16-lX-uQn"/>
                                     <constraint firstItem="VCU-zZ-nw0" firstAttribute="leading" secondItem="760" secondAttribute="leading" id="shP-94-Gf1"/>
                                     <constraint firstItem="8Dv-Ox-hiC" firstAttribute="top" secondItem="gE9-bs-3HL" secondAttribute="bottom" constant="6" id="wra-QR-7tm"/>
                                     <constraint firstItem="8Dv-Ox-hiC" firstAttribute="leading" secondItem="ctP-zl-GEx" secondAttribute="trailing" constant="8" symbolic="YES" id="x6T-Ps-Qg8"/>

@@ -2,7 +2,6 @@
 #include "ShowCommandPalette.h"
 #include "ShowGoToPalette.h"
 #include "../MainWindowFilePanelState.h"
-#include "../MainWindowFilePanelState+CommandLineSupport.h"
 #include "../FinderReveal.h"
 #include "../PanelController.h"
 #include "../PanelController+DataAccess.h"
@@ -713,7 +712,7 @@ bool ShowCommandPalette::Predicate(MainWindowFilePanelState *_target) const
         return true; // the shortcut closes the palette, which is the key window now
     NSWindow *const window = _target.window;
     return window != nil && window.isKeyWindow && window.attachedSheet == nil &&
-           (!m_TargetsPanelFolder || CurrentLocalFolder(_target.commandLineTargetPanel) != nil);
+           (!m_TargetsPanelFolder || CurrentLocalFolder(_target.targetPanelController) != nil);
 }
 
 void ShowCommandPalette::Perform(MainWindowFilePanelState *_target, id _sender) const
@@ -729,7 +728,7 @@ void ShowCommandPalette::Perform(MainWindowFilePanelState *_target, id _sender) 
         return;
 
     PanelController *const from_panel = nc::objc_cast<PanelController>(_sender);
-    PanelController *const panel = from_panel ?: _target.commandLineTargetPanel;
+    PanelController *const panel = from_panel ?: _target.targetPanelController;
     NSMenu *const main_menu = NSApp.mainMenu;
     if( panel == nil || panel.view.window != _target.window || main_menu == nil )
         return;

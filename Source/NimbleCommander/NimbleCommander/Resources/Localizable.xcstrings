@@ -1239,13 +1239,13 @@
         }
       }
     },
-    "Focus Overlapped Terminal" : {
-      "comment" : "Menu item for focusing an overlapped terminal",
+    "Focus Terminal" : {
+      "comment" : "Menu item for focusing the terminal",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "聚焦重叠的终端"
+            "value" : "聚焦终端"
           }
         }
       }

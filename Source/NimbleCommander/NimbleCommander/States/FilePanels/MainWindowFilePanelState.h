@@ -2,6 +2,8 @@
 #pragma once
 
 #include <VFS/VFS.h>
+#include <filesystem>
+#include <span>
 #include <Panel/UI/PanelTabBarView.h>
 #include "../MainWindowStateProtocol.h"
 #include <Config/Config.h>
@@ -36,9 +38,6 @@ class Model;
 @class ColoredSeparatorLine;
 @class NCPanelQLPanelAdaptor;
 @class NCCommandPopover;
-@class NCCommandLineBar;
-
-struct MainWindowFilePanelState_OverlappedTerminalSupport;
 
 @interface MainWindowFilePanelState : NSView <NCMainWindowState, NCPanelViewKeystrokeSink, NCPanelTabBarViewDelegate> {
 #pragma clang diagnostic push
@@ -52,22 +51,11 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 
     FilePanelMainSplitView *m_SplitView;
     NCPanelOverlayHost *m_OverlayHost;
-    NSLayoutConstraint *m_MainSplitViewBottomConstraint;
-
-    std::unique_ptr<MainWindowFilePanelState_OverlappedTerminalSupport> m_OverlappedTerminal;
 
     ColoredSeparatorLine *m_SeparatorLine;
     MainWindowFilePanelsStateToolbarDelegate *m_ToolbarDelegate;
     __weak NSResponder *m_LastResponder;
     NCCommandPopover *m_CommandPopover;
-
-    // The command line below the panels, see MainWindowFilePanelState+CommandLineSupport.
-    NCCommandLineBar *m_CommandLineBar;
-    NSLayoutConstraint *m_CommandLineBarHeight;
-    uint64_t m_CommandLineRequest;
-    // Set while the focus goes back to the panel after a command was typed into a terminal next to the panels: that
-    // terminal must not be sent to the panel's folder then, which could undo or hide what the command does.
-    bool m_SkipTerminalFolderSync;
 
     bool m_ShowTabs;
 
@@ -160,7 +148,14 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 - (bool)syncTerminalInOppositePanelWithPanel;
 - (void)synchronizeTerminalInOppositePanelWithPanel:(PanelController *)_pc;
 
+@property(nonatomic, readonly) bool isAnythingRunningInTerminal;
+- (void)terminateTerminal;
+- (void)feedTerminalWithCurrentFilename;
+- (void)feedTerminalWithFilenamesMenu;
+
 - (void)requestTerminalExecution:(const std::string &)_filename at:(const std::string &)_cwd;
+- (void)requestTerminalExecutionWithFullPath:(const std::filesystem::path &)_binary_path
+                                andArguments:(std::span<const std::string>)_params;
 - (void)closeAttachedUI:(PanelController *)_panel;
 
 - (nc::config::Value)encodeRestorableState;
@@ -175,6 +170,10 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
  * Return currently active file panel if any.
  */
 @property(nonatomic, readonly) PanelController *activePanelController;
+/**
+ * Return the active file panel, falling back to the last focused panel (e.g. while an overlay or palette has focus).
+ */
+@property(nonatomic, readonly) PanelController *targetPanelController;
 @property(nonatomic, readonly) const nc::panel::data::Model *activePanelData; // based on .ActivePanelController
 @property(nonatomic, readonly) PanelView *activePanelView;                    // based on .ActivePanelController
 
@@ -212,11 +211,6 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
  */
 - (bool)isRightController:(PanelController *)_controller;
 
-/**
- * Panels split view may be hidden to fully show overlapped terminal contents
- */
-@property(nonatomic, readonly) bool isPanelsSplitViewHidden;
-
 @property(nonatomic, readonly) bool bothPanelsAreVisible;
 
 /**
@@ -227,8 +221,6 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 @end
 
 @interface MainWindowFilePanelState ()
-
-- (void)updateBottomConstraint;
 
 - (void)addNewControllerOnLeftPane:(PanelController *)_pc;
 - (void)addNewControllerOnRightPane:(PanelController *)_pc;

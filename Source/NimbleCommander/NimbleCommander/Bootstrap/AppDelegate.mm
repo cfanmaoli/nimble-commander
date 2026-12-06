@@ -54,7 +54,6 @@
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <NimbleCommander/Core/VFSInstanceManagerImpl.h>
-#include <NimbleCommander/States/Terminal/ShellState.h>
 #include <NimbleCommander/States/MainWindow.h>
 #include <NimbleCommander/States/MainWindowController.h>
 #include <NimbleCommander/States/FilePanels/MainWindowFilePanelState.h>
@@ -381,11 +380,10 @@ static NCAppDelegate *g_Me = nil;
     };
     // one-way items hiding
     if( nc::base::AmISandboxed() ) {
-        hide("menu.view.show_terminal");
-        hide("menu.view.panels_position.move_up");
-        hide("menu.view.panels_position.move_down");
-        hide("menu.view.panels_position.showpanels");
+        hide("menu.view.show_terminal_in_opposite_panel");
+        hide("menu.view.sync_terminal_with_panel");
         hide("menu.view.panels_position.focusterminal");
+        hide("menu.file.execute_in_terminal");
         hide("menu.file.feed_filename_to_terminal");
         hide("menu.file.feed_filenames_to_terminal");
         hide("menu.nimble_commander.toggle_admin_mode");
@@ -538,7 +536,7 @@ static NCAppDelegate *g_Me = nil;
     bool has_running_ops = false;
     auto controllers = self.mainWindowControllers;
     for( const auto &wincont : controllers )
-        if( !wincont.operationsPool.Empty() || (wincont.terminalState && wincont.terminalState.isAnythingRunning) ) {
+        if( !wincont.operationsPool.Empty() || wincont.filePanelsState.isAnythingRunningInTerminal ) {
             has_running_ops = true;
             break;
         }
@@ -549,7 +547,7 @@ static NCAppDelegate *g_Me = nil;
 
         for( const auto &wincont : controllers ) {
             wincont.operationsPool.StopAndWaitForShutdown();
-            [wincont.terminalState terminate];
+            [wincont.filePanelsState terminateTerminal];
         }
     }
 

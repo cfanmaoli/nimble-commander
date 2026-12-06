@@ -20,7 +20,5 @@ class Settings;
 @property(nonatomic, readonly) NSEdgeInsets viewInsets;
 @property(nonatomic, readwrite) NSCursor *customCursor;
 @property(nonatomic, readwrite) std::function<void(int sx, int sy)> onScreenResized;
-@property(nonatomic, readwrite) bool overlapped;
-@property(nonatomic, readwrite) double nonOverlappedHeight;
 
 @end

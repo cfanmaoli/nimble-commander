@@ -95,8 +95,7 @@ void ExecuteExternalTool::RunExtTool(std::shared_ptr<Payload> _payload)
             return;
         const auto path = _payload->exec.ExecutablePath();
         const auto args = _payload->exec.BuildArguments();
-        if( const auto ctrl = objc_cast<NCMainWindowController>(_payload->target.window.delegate) )
-            [ctrl requestTerminalExecutionWithFullPath:path andArguments:args];
+        [_payload->target requestTerminalExecutionWithFullPath:path andArguments:args];
     }
     else if( startup_mode == ExternalTool::StartupMode::RunDeatached ) {
         const std::expected<pid_t, std::string> result = _payload->exec.StartDetached();
