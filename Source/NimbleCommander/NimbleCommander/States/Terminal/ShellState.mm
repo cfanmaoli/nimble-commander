@@ -336,7 +336,7 @@ RunResult RunResultOf(ShellTask::CommandResult _result) noexcept
     [self.window makeFirstResponder:m_TermScrollView.view];
     [self updateTitle];
     [m_TermScrollView tile];
-    [m_TermScrollView.view scrollToBottom];
+    [m_TermScrollView.view adjustSizes:true];
 }
 
 - (void)windowStateWillClose

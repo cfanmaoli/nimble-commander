@@ -1,6 +1,8 @@
 // Copyright (C) 2020-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <ColorMap.h>
 #include <InputTranslatorImpl.h>
+#include <ScrollView.h>
+#include <Settings.h>
 #include <Terminal.h>
 #include <View.h>
 #include <Carbon/Carbon.h>
@@ -861,6 +863,105 @@ TEST_CASE("nc::term::ColorMap GetRGBColor keeps pointers valid past 4096 colors 
     CGColorRef after_trim = cmap.GetRGBColor(GhosttyColorRgb{.r = 1, .g = 2, .b = 3}, false);
     REQUIRE(after_trim != nullptr);
     CHECK(CGColorGetComponents(after_trim)[0] == Catch::Approx(1.0 / 255.0));
+}
+
+namespace {
+
+class MutableTestSettings final : public Settings
+{
+public:
+    explicit MutableTestSettings(NSFont *_font) : m_Font(_font) {}
+
+    void SetFont(NSFont *_font)
+    {
+        m_Font = _font;
+        for( const auto &[_, cb] : m_Observers )
+            cb();
+    }
+
+    [[nodiscard]] NSFont *Font() const override { return m_Font; }
+    [[nodiscard]] NSColor *ForegroundColor() const override { return NSColor.whiteColor; }
+    [[nodiscard]] NSColor *BoldForegroundColor() const override { return NSColor.whiteColor; }
+    [[nodiscard]] NSColor *BackgroundColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *SelectionColor() const override { return NSColor.selectedTextBackgroundColor; }
+    [[nodiscard]] NSColor *CursorColor() const override { return NSColor.whiteColor; }
+    [[nodiscard]] NSColor *AnsiColor0() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *AnsiColor1() const override { return NSColor.redColor; }
+    [[nodiscard]] NSColor *AnsiColor2() const override { return NSColor.greenColor; }
+    [[nodiscard]] NSColor *AnsiColor3() const override { return NSColor.yellowColor; }
+    [[nodiscard]] NSColor *AnsiColor4() const override { return NSColor.blueColor; }
+    [[nodiscard]] NSColor *AnsiColor5() const override { return NSColor.magentaColor; }
+    [[nodiscard]] NSColor *AnsiColor6() const override { return NSColor.cyanColor; }
+    [[nodiscard]] NSColor *AnsiColor7() const override { return NSColor.whiteColor; }
+    [[nodiscard]] NSColor *AnsiColor8() const override { return NSColor.darkGrayColor; }
+    [[nodiscard]] NSColor *AnsiColor9() const override { return NSColor.redColor; }
+    [[nodiscard]] NSColor *AnsiColorA() const override { return NSColor.greenColor; }
+    [[nodiscard]] NSColor *AnsiColorB() const override { return NSColor.yellowColor; }
+    [[nodiscard]] NSColor *AnsiColorC() const override { return NSColor.blueColor; }
+    [[nodiscard]] NSColor *AnsiColorD() const override { return NSColor.magentaColor; }
+    [[nodiscard]] NSColor *AnsiColorE() const override { return NSColor.cyanColor; }
+    [[nodiscard]] NSColor *AnsiColorF() const override { return NSColor.whiteColor; }
+    [[nodiscard]] int MaxFPS() const override { return 60; }
+    [[nodiscard]] enum CursorMode CursorMode() const override { return nc::term::CursorMode::BlinkingBlock; }
+    [[nodiscard]] bool HideScrollbar() const override { return false; }
+
+    int StartChangesObserving(std::function<void()> _callback) override
+    {
+        const int ticket = ++m_NextTicket;
+        m_Observers.emplace_back(ticket, std::move(_callback));
+        return ticket;
+    }
+
+    void StopChangesObserving(int _ticket) override
+    {
+        std::erase_if(m_Observers, [_ticket](const auto &_entry) { return _entry.first == _ticket; });
+    }
+
+private:
+    NSFont *m_Font;
+    int m_NextTicket = 0;
+    std::vector<std::pair<int, std::function<void()>>> m_Observers;
+};
+
+} // namespace
+
+TEST_CASE("nc::term::NCTermScrollView aligns terminal grid with tiled clipView across resizes and font changes")
+{
+    @autoreleasepool {
+        NSFont *const small_font = [NSFont fontWithName:@"Menlo-Regular" size:13.0]
+                                       ?: [NSFont monospacedSystemFontOfSize:13.0 weight:NSFontWeightRegular];
+        NSFont *const large_font = [NSFont fontWithName:@"Menlo-Regular" size:18.0]
+                                       ?: [NSFont monospacedSystemFontOfSize:18.0 weight:NSFontWeightRegular];
+        const auto settings = std::make_shared<MutableTestSettings>(small_font);
+
+        NCTermScrollView *const sv = [[NCTermScrollView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)
+                                                                 attachToTop:true
+                                                                    settings:settings];
+        const double small_h = sv.view.charHeight;
+        REQUIRE(small_h > 0.0);
+
+        // Choose a scroll-view height that fits 40 rows BEFORE g_Insets (top+bottom=4) but only 39 rows AFTER g_Insets.
+        const CGFloat tricky_height = (40.0 * small_h) + 2.0;
+        [sv setFrameSize:NSMakeSize(800.0, tricky_height)];
+
+        CHECK(sv.terminal.Height() == 39);
+        CHECK(sv.contentView.bounds.size.height == Catch::Approx(39.0 * small_h));
+        CHECK(sv.view.frame.size.height == Catch::Approx(39.0 * small_h));
+        CHECK(sv.contentView.bounds.origin.y == Catch::Approx(0.0));
+
+        // Now switch to a taller font live: NCTermScrollView must detect the metric change even though
+        // NCTermView's settings observer fires first, and must keep the top line unclipped at origin.y == 0.
+        settings->SetFont(large_font);
+        const double large_h = sv.view.charHeight;
+        REQUIRE(large_h > small_h);
+
+        const int expected_large_rows = static_cast<int>(std::floor((tricky_height - 4.0) / large_h));
+        CHECK(sv.verticalLineScroll == Catch::Approx(large_h));
+        CHECK(sv.terminal.Height() == expected_large_rows);
+        CHECK(sv.contentView.bounds.size.height == Catch::Approx(expected_large_rows * large_h));
+        CHECK(sv.view.frame.size.height == Catch::Approx(expected_large_rows * large_h));
+        CHECK(sv.contentView.bounds.origin.y == Catch::Approx(0.0));
+    }
 }
 
 } // namespace InputTranslatorTest

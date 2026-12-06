@@ -683,9 +683,10 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 - (bool)isScrolledToBottom
 {
     auto *const scrollview = self.enclosingScrollView;
-    if( !scrollview )
+    auto *const clipview = scrollview.contentView;
+    if( !scrollview || !clipview )
         return true;
-    const auto content_h = scrollview.contentSize.height;
+    const auto content_h = clipview.bounds.size.height;
     const auto doc_h = self.frame.size.height;
     if( doc_h <= content_h + 0.5 )
         return true;
@@ -713,13 +714,14 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 {
     auto *const scrollview = self.enclosingScrollView;
     auto *const clipview = scrollview.contentView;
+    if( !scrollview || !clipview )
+        return;
 
     const auto h1 = self.frame.size.height;
-    const auto h2 = scrollview.contentSize.height;
-    if( h1 > h2 ) {
-        const auto p =
-            NSMakePoint(0, self.superview.isFlipped ? (self.frame.size.height - scrollview.contentSize.height) : 0);
-        [clipview scrollToPoint:p];
+    const auto h2 = clipview.bounds.size.height;
+    const CGFloat target_y = (h1 > h2 && self.superview.isFlipped) ? (h1 - h2) : 0.0;
+    if( std::abs(clipview.bounds.origin.y - target_y) > 0.01 ) {
+        [clipview scrollToPoint:NSMakePoint(0, target_y)];
         [scrollview reflectScrolledClipView:clipview];
     }
 }
