@@ -88,16 +88,10 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.view.show_tabs",                             13'179},
     {"menu.view.flat_view",                             13'181},
     {"menu.view.show_toolbar",                          13'180},
-    {"menu.view.show_terminal",                         13'190},
     {"menu.view.show_terminal_in_opposite_panel",       13'195},
     {"menu.view.sync_terminal_with_panel",              13'196},
-    {"menu.view.show_command_line",                     13'197},
-    {"menu.view.focus_command_line",                    13'198},
-    {"menu.view.panels_position.move_up",               13'200},
-    {"menu.view.panels_position.move_down",             13'210},
     {"menu.view.panels_position.move_left",             13'220},
     {"menu.view.panels_position.move_right",            13'230},
-    {"menu.view.panels_position.showpanels",            13'240},
     {"menu.view.panels_position.focusterminal",         13'250},
     
     {"menu.go.back",                                    14'000},
@@ -305,20 +299,14 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.view.sorting_natural",                           ""        },
     {"menu.view.sorting_case_insens",                       ""        },
     {"menu.view.sorting_case_sens",                         ""        },
-    {"menu.view.panels_position.move_up",                   "^⌥\uF700"}, // ctrl+alt+↑
-    {"menu.view.panels_position.move_down",                 "^⌥\uF701"}, // ctrl+alt+↓
     {"menu.view.panels_position.move_left",                 "^⌥\uF702"}, // ctrl+alt+←
     {"menu.view.panels_position.move_right",                "^⌥\uF703"}, // ctrl+alt+→
-    {"menu.view.panels_position.showpanels",                "^⌥o"     }, // ctrl+alt+o
     {"menu.view.panels_position.focusterminal",             "^⌥\t"    }, // ctrl+alt+⇥
     {"menu.view.show_tabs",                                 "⇧⌘t"     }, // shift+cmd+t
     {"menu.view.flat_view",                                 "⌥⌘b"     }, // alt+cmd+b
     {"menu.view.show_toolbar",                              "⌥⌘t"     }, // alt+cmd+t
-    {"menu.view.show_terminal",                             "⇧⌥⌘o"    }, // shift+alt+cmd+o
     {"menu.view.show_terminal_in_opposite_panel",           "⌥⌘o"     }, // alt+cmd+o
     {"menu.view.sync_terminal_with_panel",                  "⌥⌘s"     }, // alt+cmd+s
-    {"menu.view.show_command_line",                         ""        },
-    {"menu.view.focus_command_line",                        "^⌘l"     }, // ctrl+cmd+l
     
     {"menu.go.back",                                        "⌘["      }, // cmd+[
     {"menu.go.forward",                                     "⌘]"      }, // cmd+]

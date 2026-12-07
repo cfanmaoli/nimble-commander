@@ -167,7 +167,7 @@ bool DrainMainQueue()
 @property(nonatomic, strong) NCGoToPaletteUTWindow *window;
 @property(nonatomic, strong) NCGoToPaletteUTPanel *activePanelController;
 @property(nonatomic, strong) NCGoToPaletteUTPanel *lastFocusedPanel;
-- (NCGoToPaletteUTPanel *)commandLineTargetPanel;
+- (NCGoToPaletteUTPanel *)targetPanelController;
 @property(nonatomic) bool containsPanel;
 - (bool)isLeftController:(PanelController *)_panel;
 - (bool)isRightController:(PanelController *)_panel;
@@ -179,14 +179,14 @@ bool DrainMainQueue()
 @synthesize lastFocusedPanel;
 @synthesize containsPanel;
 
-- (NCGoToPaletteUTPanel *)commandLineTargetPanel
+- (NCGoToPaletteUTPanel *)targetPanelController
 {
     return self.activePanelController ?: self.lastFocusedPanel;
 }
 
 - (bool)isLeftController:(PanelController *)_panel
 {
-    return self.containsPanel && static_cast<id>(_panel) == self.commandLineTargetPanel;
+    return self.containsPanel && static_cast<id>(_panel) == self.targetPanelController;
 }
 - (bool)isRightController:(PanelController *) [[maybe_unused]] _panel
 {

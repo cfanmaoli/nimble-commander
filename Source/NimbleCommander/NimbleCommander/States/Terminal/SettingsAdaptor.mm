@@ -1,6 +1,8 @@
 // Copyright (C) 2017-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "SettingsAdaptor.h"
 #include <Term/Settings.h>
+#include <Term/ShellTask.h>
+#include <Cocoa/Cocoa.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
@@ -103,6 +105,37 @@ std::shared_ptr<Settings> TerminalSettings()
 {
     [[clang::no_destroy]] static const auto settings = std::make_shared<SettingsImpl>();
     return settings;
+}
+
+void ConfigureTerminalShell(ShellTask &_shell)
+{
+    static const auto use_default = "terminal.useDefaultLoginShell";
+    static const auto custom_path = "terminal.customShellPath";
+    if( _shell.State() == ShellTask::TaskState::Dead )
+        _shell.Terminate();
+    const auto &config = GlobalConfig();
+    if( !config.GetBool(use_default) && config.Has(custom_path) )
+        _shell.SetShellPath(config.GetString(custom_path));
+    else
+        _shell.SetShellPath(ShellTask::DefaultShellPath());
+}
+
+void ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_shell)
+{
+    NSAlert *const alert = [[NSAlert alloc] init];
+    alert.messageText =
+        NSLocalizedString(@"Nimble Commander-Fork couldn’t start the terminal", "Terminal startup error");
+    alert.informativeText =
+        _supported_shell ? NSLocalizedString(@"Check the shell path in Nimble Commander-Fork Settings → Terminal.",
+                                             "Invalid terminal shell path")
+                         : NSLocalizedString(@"In Nimble Commander-Fork Settings → Terminal, set Command (complete "
+                                             @"path) to /bin/zsh or choose bash or tcsh.",
+                                             "Unsupported terminal shell");
+    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
+    if( _window )
+        [alert beginSheetModalForWindow:_window completionHandler:nil];
+    else
+        [alert runModal];
 }
 
 } // namespace nc::term

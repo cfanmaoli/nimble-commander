@@ -6,10 +6,8 @@
 #include "Actions/CopyFile.h"
 #include "Actions/RevealInOppositePanel.h"
 #include "Actions/ShowTerminal.h"
-#include "Actions/ShowCommandLine.h"
 #include "Actions/SyncPanels.h"
 #include "Actions/ExecuteExternalTool.h"
-#include "Actions/ChangePanelsPosition.h"
 #include "Actions/FocusOverlappedTerminal.h"
 #include "Actions/FocusPanel.h"
 #include "Actions/ShowCommandPalette.h"
@@ -39,9 +37,6 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
     add(@selector(OnWindowShowPreviousTab:), new ShowPreviousTab);
     add(@selector(OnWindowShowNextTab:), new ShowNextTab);
     add(@selector(OnShowTabs:), new ShowTabs);
-    add(@selector(OnShowTerminal:), new ShowTerminal);
-    add(@selector(OnShowCommandLine:), new ShowCommandLine);
-    add(@selector(OnFocusCommandLine:), new FocusCommandLine);
     add(@selector(OnShowTerminalInOppositePanel:), new ShowTerminalInOppositePanel);
     add(@selector(OnSyncTerminalInOppositePanelWithPanel:), new SyncTerminalInOppositePanelWithPanel);
     add(@selector(OnSyncPanels:), new SyncPanels);
@@ -54,9 +49,6 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
     add(@selector(OnFileOpenInOppositePanel:), new RevealInOppositePanel);
     add(@selector(OnFileOpenInNewOppositePanelTab:), new RevealInOppositePanelTab);
     add(@selector(onExecuteExternalTool:), new ExecuteExternalTool{_temp_file_storage});
-    add(@selector(OnViewPanelsPositionMoveUp:), new MovePanelsUp);
-    add(@selector(OnViewPanelsPositionMoveDown:), new MovePanelsDown);
-    add(@selector(OnViewPanelsPositionShowHidePanels:), new ShowHidePanels);
     add(@selector(OnViewPanelsPositionFocusOverlappedTerminal:), new FocusOverlappedTerminal);
     add(@selector(onFocusLeftPanel:), new FocusLeftPanel);
     add(@selector(onFocusRightPanel:), new FocusRightPanel);

@@ -3,7 +3,6 @@
 #include "Helpers.h"
 #include "../GoToPalette.h"
 #include "../MainWindowFilePanelState.h"
-#include "../MainWindowFilePanelState+CommandLineSupport.h"
 #include "../PanelController.h"
 #include "../PanelView.h"
 #include <Base/CommonPaths.h>
@@ -36,7 +35,7 @@ struct Target {
         NSWindow *const w = window;
         return s != nil && p != nil && w != nil && s.window == w && w.isVisible && w.isKeyWindow &&
                w.attachedSheet == nil && ([s isLeftController:p] || [s isRightController:p]) &&
-               s.commandLineTargetPanel == p && !p.view.isFieldEditorActive && p.navigationEpoch == epoch;
+               s.targetPanelController == p && !p.view.isFieldEditorActive && p.navigationEpoch == epoch;
     }
 };
 

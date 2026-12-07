@@ -175,21 +175,12 @@
              * 3 - 2,48 MB
              */
             "selectionSizeFormat": 0,
-  
-            "routeKeyboardInputIntoTerminal": false,
-            
+
             /**
              * Limit maximum rate of views redrawing, zero is no limit
              */
             "maxFPS": 60,
-  
-            "bottomGapForOverlappedTerminal": 0,
 
-            /**
-             * Show the command line below the panels.
-             */
-            "showCommandLine": true,
-            
             /**
              * Separator between filenames/filepaths for copying in pasteboard.
              */

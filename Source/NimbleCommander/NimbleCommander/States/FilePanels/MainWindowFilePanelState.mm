@@ -25,7 +25,8 @@
 #include "PanelOverlay.h"
 #include "Views/BriefSystemOverview.h"
 #include "Views/FilePanelOverlappedTerminal.h"
-#include <NimbleCommander/States/Terminal/ShellState.h>
+#include <NimbleCommander/States/Terminal/SettingsAdaptor.h>
+#include <Term/Task.h>
 #include <Panel/PanelData.h>
 #include "PanelView.h"
 #include <Operations/Pool.h>
@@ -36,13 +37,12 @@
 #include "PanelControllerPersistency.h"
 #include "Helpers/ClosedPanelsHistory.h"
 #include "PanelHistory.h"
-#include "MainWindowFilePanelState+OverlappedTerminalSupport.h"
 #include "MainWindowFilePanelState+TabsSupport.h"
-#include "MainWindowFilePanelState+CommandLineSupport.h"
 #include "ToolsMenuDelegate.h"
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
 #include <Base/dispatch_cpp.h>
+#include <algorithm>
 #include <chrono>
 #include <Base/debug.h>
 
@@ -54,7 +54,6 @@ static const auto g_ConfigGoToActivation = "filePanel.general.goToButtonForcesPa
 static const auto g_ConfigInitialLeftPath = "filePanel.general.initialLeftPanelPath";
 static const auto g_ConfigInitialRightPath = "filePanel.general.initialRightPanelPath";
 static const auto g_ConfigGeneralShowTabs = "general.showTabs";
-static const auto g_ConfigRouteKeyboardInputIntoTerminal = "filePanel.general.routeKeyboardInputIntoTerminal";
 static const auto g_ConfigOppositePanelTerminalFollowsFolder = "terminal.oppositePanelFollowsFolder";
 static const auto g_ResorationPanelsKey = "panels_v1";
 static const auto g_ResorationUIKey = "uiState";
@@ -100,7 +99,6 @@ static NSString *TitleForData(const data::Model *_data);
         m_ControllerStateJSONDecoder = &_controller_json_decoder;
         m_ClosedPanelsHistory = nullptr;
         m_OperationsPool = _pool.shared_from_this();
-        m_OverlappedTerminal = std::make_unique<MainWindowFilePanelState_OverlappedTerminalSupport>();
         m_ShowTabs = GlobalConfig().GetBool(g_ConfigGeneralShowTabs);
         m_QLPanelAdaptor = _ql_panel_adaptor;
 
@@ -113,7 +111,6 @@ static NSString *TitleForData(const data::Model *_data);
         [self CreateControls];
 
         [self updateTabBarsVisibility];
-        [self loadOverlappedTerminalSettingsAndRunIfNecessary];
 
         [self setupNotificationsCallbacks];
     }
@@ -287,15 +284,13 @@ static NSString *TitleForData(const data::Model *_data);
     m_SeparatorLine.borderColor = nc::CurrentTheme().FilePanelsGeneralTopSeparatorColor();
     [self addSubview:m_SeparatorLine];
 
-    NCCommandLineBar *const command_line = [self createCommandLineBar];
-
     m_ToolbarDelegate =
         [[MainWindowFilePanelsStateToolbarDelegate alloc] initWithToolsStorage:NCAppDelegate.me.externalTools
                                                        actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager
                                                              andOperationsPool:self.operationsPool];
 
     auto views = NSDictionaryOfVariableBindings(m_SeparatorLine, m_SplitView);
-    auto contraints = {@"V:|-(==0@250)-[m_SeparatorLine(==1)]-(==0)-[m_SplitView(>=150@500)]",
+    auto contraints = {@"V:|-(==0@250)-[m_SeparatorLine(==1)]-(==0)-[m_SplitView(>=150@500)]-(==0)-|",
                        @"|-(0)-[m_SplitView]-(0)-|",
                        @"|-(==0)-[m_SeparatorLine]-(==0)-|"};
     for( auto vis_fmt : contraints )
@@ -303,49 +298,6 @@ static NSString *TitleForData(const data::Model *_data);
                                                                      options:0
                                                                      metrics:nil
                                                                        views:views]];
-    // The panels end above the command line, which sits at the bottom.
-    m_MainSplitViewBottomConstraint = [NSLayoutConstraint constraintWithItem:m_SplitView
-                                                                   attribute:NSLayoutAttributeBottom
-                                                                   relatedBy:NSLayoutRelationEqual
-                                                                      toItem:command_line
-                                                                   attribute:NSLayoutAttributeTop
-                                                                  multiplier:1
-                                                                    constant:0];
-    m_MainSplitViewBottomConstraint.priority = NSLayoutPriorityDragThatCannotResizeWindow;
-    [self addConstraint:m_MainSplitViewBottomConstraint];
-
-    if( !nc::base::AmISandboxed() ) {
-        m_OverlappedTerminal->terminal = [[FilePanelOverlappedTerminal alloc] initWithFrame:self.bounds];
-        m_OverlappedTerminal->terminal.translatesAutoresizingMaskIntoConstraints = false;
-        [self addSubview:m_OverlappedTerminal->terminal positioned:NSWindowBelow relativeTo:nil];
-
-        auto terminal = m_OverlappedTerminal->terminal;
-        views = NSDictionaryOfVariableBindings(terminal, m_SeparatorLine, command_line);
-        [self addConstraints:[NSLayoutConstraint
-                                 constraintsWithVisualFormat:@"V:[m_SeparatorLine]-(0)-[terminal]-(==0)-[command_line]"
-                                                     options:0
-                                                     metrics:nil
-                                                       views:views]];
-        [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-(0)-[terminal]-(0)-|"
-                                                                     options:0
-                                                                     metrics:nil
-                                                                       views:views]];
-    }
-    else {
-        /* Fixing bugs in NSISEngine, kinda */
-        NSView *dummy = [[NSView alloc] initWithFrame:self.bounds];
-        dummy.translatesAutoresizingMaskIntoConstraints = false;
-        [self addSubview:dummy positioned:NSWindowBelow relativeTo:nil];
-        views = NSDictionaryOfVariableBindings(dummy);
-        [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-(==1)-[dummy(>=100)]-(==0)-|"
-                                                                     options:0
-                                                                     metrics:nil
-                                                                       views:views]];
-        [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-(0)-[dummy(>=100)]-(0)-|"
-                                                                     options:0
-                                                                     metrics:nil
-                                                                       views:views]];
-    }
 }
 
 - (void)windowStateDidBecomeAssigned
@@ -370,29 +322,13 @@ static NSString *TitleForData(const data::Model *_data);
     }
 
     [self updateTitle];
-    [self updateCommandLinePrompt];
-}
-
-- (void)layout
-{
-    [super layout];
-    if( m_OverlappedTerminal->terminal ) {
-        [m_OverlappedTerminal->terminal layout];
-        [self updateBottomConstraint];
-        [super layout];
-    }
 }
 
 - (void)viewWillMoveToWindow:(NSWindow *)_wnd
 {
     if( _wnd == nil ) {
         m_LastResponder = nil;
-        if( self.isCommandLineFocused ) {
-            // The command line's field editor can't be restored later, the panel it works on can.
-            if( PanelController *const panel = self.commandLineTargetPanel )
-                m_LastResponder = panel.view;
-        }
-        else if( auto resp = nc::objc_cast<NSView>(self.window.firstResponder) ) {
+        if( auto resp = nc::objc_cast<NSView>(self.window.firstResponder) ) {
             if( [resp isDescendantOf:self] )
                 m_LastResponder = resp;
         }
@@ -545,12 +481,18 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
 {
     [self updateTitle];
     m_LastFocusedPanelController = controller;
-    if( !m_SkipTerminalFolderSync ) {
-        [self synchronizeOverlappedTerminalWithPanel:controller];
-        [self synchronizeTerminalInOppositePanelWithPanel:controller];
-    }
-    [self updateCommandLinePrompt];
+    [self synchronizeTerminalInOppositePanelWithPanel:controller];
     [self markRestorableStateAsInvalid];
+}
+
+- (PanelController *)targetPanelController
+{
+    if( PanelController *const active = self.activePanelController )
+        return active;
+    PanelController *const last = m_LastFocusedPanelController;
+    if( last != nil && (last == self.leftPanelController || last == self.rightPanelController) )
+        return last;
+    return self.leftPanelController;
 }
 
 - (void)updateTitle
@@ -756,16 +698,11 @@ static const std::string &SessionTag()
 
     if( _panel == self.activePanelController ) {
         [self updateTitle];
-        [self synchronizeOverlappedTerminalWithPanel:_panel];
         [self synchronizeTerminalInOppositePanelWithPanel:_panel];
         [m_OverlayHost notifyOwnerDidChangeDirectory:_panel];
     }
 
     [self updateTabNameForController:_panel];
-
-    // The command line works on the last active panel also while it has the focus itself.
-    if( _panel == self.commandLineTargetPanel )
-        [self updateCommandLinePrompt];
 
     if( _panel.isUniform ) {
         if( m_FavoriteLocationsStorage )
@@ -805,9 +742,6 @@ static const std::string &SessionTag()
 
 - (void)windowStateWillClose
 {
-    [self saveOverlappedTerminalSettings];
-    if( m_OverlappedTerminal )
-        [m_OverlappedTerminal->terminal terminate];
     [m_OverlayHost teardownAllOverlays];
 
     for( auto pc : m_LeftPanelControllers )
@@ -835,13 +769,14 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 - (bool)windowStateShouldClose:(NCMainWindowController *) [[maybe_unused]] _sender
 {
     const auto ops_pool_nonempty = !self.operationsPool.Empty();
-    const auto overlapped_term_busy = self.isAnythingRunningInOverlappedTerminal;
-    if( ops_pool_nonempty || overlapped_term_busy ) {
+    const auto term_busy = self.isAnythingRunningInTerminal;
+    if( ops_pool_nonempty || term_busy ) {
         auto ops_stop_callback = [=](NSModalResponse result) {
             if( result != NSAlertFirstButtonReturn )
                 return;
             dispatch_to_main_queue([=] {
                 self.operationsPool.StopAndWaitForShutdown();
+                [self terminateTerminal];
                 // reroute request again to trigger consequent checks
                 [self.window performClose:nil];
             });
@@ -950,24 +885,42 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     return m_OverlayHost.overlaySide == NCPanelOverlaySideRight ? self.leftPanelController : self.rightPanelController;
 }
 
-- (void)toggleTerminalInOppositePanel
+- (FilePanelOverlappedTerminal *)cachedOrActiveTerminal
 {
-    if( self.terminalInOppositePanel ) {
-        [self closeTerminalInOppositePanel];
-        return;
-    }
+    if( FilePanelOverlappedTerminal *const active = self.terminalInOppositePanel )
+        return active;
+    return nc::objc_cast<FilePanelOverlappedTerminal>(
+        [m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal]);
+}
 
-    PanelController *const panel =
-        self.activePanelController ? self.activePanelController : m_LastFocusedPanelController;
-    if( panel == nil ) {
-        NSBeep();
-        return;
-    }
+- (bool)isAnythingRunningInTerminal
+{
+    FilePanelOverlappedTerminal *const terminal = self.cachedOrActiveTerminal;
+    return terminal != nil && terminal.isAnythingRunning;
+}
 
-    const bool is_left = [self isLeftController:panel];
-    const bool is_right = !is_left && [self isRightController:panel];
+- (void)terminateTerminal
+{
+    FilePanelOverlappedTerminal *const terminal = self.cachedOrActiveTerminal;
+    [m_OverlayHost dismissOverlayIfIdentifier:NCPanelOverlayIdentifierTerminal];
+    [m_OverlayHost removeCachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal];
+    [terminal terminate];
+}
+
+- (FilePanelOverlappedTerminal *)openOrReuseTerminalInOppositePanelForPanel:(PanelController *)_panel
+                                                           initialDirectory:(const std::string &)_initial_wd
+                                                                 syncFolder:(bool)_sync_folder
+                                                              newlyLaunched:(bool *)_newly_launched
+{
+    if( _newly_launched )
+        *_newly_launched = false;
+    if( _panel == nil || nc::base::AmISandboxed() )
+        return nil;
+
+    const bool is_left = [self isLeftController:_panel];
+    const bool is_right = !is_left && [self isRightController:_panel];
     if( !is_left && !is_right )
-        return;
+        return nil;
     const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
 
     // Reuse the session that was hidden before, so that whatever runs in it keeps running.
@@ -975,16 +928,16 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         [m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal]);
     const bool reuse = cached != nil && cached.state != nc::term::ShellTask::TaskState::Dead;
     FilePanelOverlappedTerminal *const terminal =
-        reuse ? cached
-              : [[FilePanelOverlappedTerminal alloc] initWithFrame:NSMakeRect(0, 0, 100, 100) attachToTop:true];
+        reuse ? cached : [[FilePanelOverlappedTerminal alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
 
-    if( ![m_OverlayHost showOverlay:terminal onSide:side owner:panel transient:false] )
-        return;
+    if( ![m_OverlayHost showOverlay:terminal onSide:side owner:_panel transient:false] )
+        return nil;
 
     terminal.hint = [self hintForTerminalInOppositePanel];
 
     if( reuse ) {
-        [self synchronizeTerminalInOppositePanelWithPanel:panel];
+        if( _sync_folder )
+            [self synchronizeTerminalInOppositePanelWithPanel:_panel];
     }
     else {
         [cached terminate];
@@ -1005,18 +958,42 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
             [me->m_OverlayHost removeCachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal];
         };
 
-        // An empty path makes the shell start in the home directory, e.g. when the panel shows an archive.
-        std::string working_directory;
-        if( panel.isUniform && panel.vfs->IsNativeFS() )
-            working_directory = panel.currentDirectoryPath;
-        if( ![terminal runShell:working_directory] ) {
+        if( ![terminal runShell:_initial_wd] ) {
             [self closeTerminalInOppositePanel];
             [m_OverlayHost removeCachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal];
             nc::term::ReportTerminalLaunchFailure(self.window, terminal.hasSupportedShell);
-            return;
+            return nil;
         }
+        if( _newly_launched )
+            *_newly_launched = true;
     }
-    [terminal focusTerminal];
+    return terminal;
+}
+
+- (void)toggleTerminalInOppositePanel
+{
+    if( self.terminalInOppositePanel ) {
+        [self closeTerminalInOppositePanel];
+        return;
+    }
+
+    PanelController *const panel = self.targetPanelController;
+    if( panel == nil ) {
+        NSBeep();
+        return;
+    }
+
+    // An empty path makes the shell start in the home directory, e.g. when the panel shows an archive.
+    std::string working_directory;
+    if( panel.isUniform && panel.vfs->IsNativeFS() )
+        working_directory = panel.currentDirectoryPath;
+
+    FilePanelOverlappedTerminal *const terminal = [self openOrReuseTerminalInOppositePanelForPanel:panel
+                                                                                  initialDirectory:working_directory
+                                                                                        syncFolder:true
+                                                                                     newlyLaunched:nullptr];
+    if( terminal )
+        [terminal focusTerminal];
 }
 
 // Tells the user how to move between the terminal and the panel, built from the currently assigned shortcuts.
@@ -1132,33 +1109,144 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     [self setNeedsDisplay:true];
 }
 
-- (void)updateBottomConstraint
+- (void)feedTerminalWithCurrentFilename
 {
-    if( m_OverlappedTerminal->terminal == nullptr )
+    FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
+    if( terminal == nil || terminal.state != nc::term::ShellTask::TaskState::Shell )
         return;
 
-    const double gap = [m_OverlappedTerminal->terminal bottomGapForLines:m_OverlappedTerminal->bottom_gap];
-    m_MainSplitViewBottomConstraint.constant = -gap;
-
-    [self updateOverlappedTerminalVisibility];
+    PanelController *const pc = self.panelOwningTerminalInOppositePanel ?: self.targetPanelController;
+    if( pc && pc.vfs->IsNativeFS() )
+        if( auto entry = pc.view.item ) {
+            if( IsEligbleToTryToExecuteInConsole(entry) && terminal.isShellVirgin )
+                [terminal feedShellWithInput:"./"s + std::string{entry.Filename()}];
+            else
+                [terminal feedShellWithInput:std::string{entry.Filename()}];
+        }
 }
 
-- (bool)isPanelsSplitViewHidden
+- (void)feedTerminalWithFilenamesMenu
 {
-    return m_SplitView.hidden;
+    FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
+    if( terminal == nil || terminal.state != nc::term::ShellTask::TaskState::Shell )
+        return;
+
+    PanelController *const cpc = self.panelOwningTerminalInOppositePanel ?: self.targetPanelController;
+    if( cpc ) {
+        auto opc = cpc == self.leftPanelController ? self.rightPanelController : self.leftPanelController;
+
+        std::vector<std::string> strings;
+        auto add = [&](const std::string &_s) {
+            if( !_s.empty() )
+                strings.emplace_back(_s);
+        };
+
+        if( cpc.vfs->IsNativeFS() ) {
+            add(cpc.currentFocusedEntryFilename);
+            add(cpc.currentFocusedEntryPath);
+        }
+        if( opc.vfs->IsNativeFS() ) {
+            add(opc.currentFocusedEntryFilename);
+            add(opc.currentFocusedEntryPath);
+        }
+
+        if( !strings.empty() )
+            [terminal runPasteMenu:strings];
+    }
 }
 
 - (bool)bothPanelsAreVisible
 {
-    return !m_SplitView.hidden && !m_SplitView.anyOverlayed;
+    return !m_SplitView.anyOverlayed;
 }
 
 - (void)requestTerminalExecution:(const std::string &)_filename at:(const std::string &)_cwd
 {
-    if( ![self executeInOverlappedTerminalIfPossible:_filename at:_cwd] ) {
-        const auto ctrl = static_cast<NCMainWindowController *>(self.window.delegate);
-        [ctrl requestTerminalExecution:_filename.c_str() at:_cwd.c_str()];
+    if( nc::base::AmISandboxed() || _filename.empty() || _filename.contains('/') ||
+        !nc::term::Task::IsSafeForShellFeed(_filename) ||
+        (!_cwd.empty() && !nc::term::Task::IsSafeForShellFeed(_cwd)) ) {
+        NSBeep();
+        return;
     }
+
+    FilePanelOverlappedTerminal *const existing = self.cachedOrActiveTerminal;
+    const bool existing_alive = existing != nil && existing.state != nc::term::ShellTask::TaskState::Dead;
+    if( existing_alive && !existing.isReadyForCommandExecution ) {
+        NSBeep();
+        return;
+    }
+
+    PanelController *const panel = self.targetPanelController;
+    if( panel == nil ) {
+        NSBeep();
+        return;
+    }
+
+    bool newly_launched = false;
+    FilePanelOverlappedTerminal *const terminal = [self openOrReuseTerminalInOppositePanelForPanel:panel
+                                                                                  initialDirectory:_cwd
+                                                                                        syncFolder:false
+                                                                                     newlyLaunched:&newly_launched];
+    if( terminal == nil )
+        return;
+
+    if( !newly_launched && !terminal.isReadyForCommandExecution ) {
+        NSBeep();
+        return;
+    }
+
+    [terminal execute:_filename.c_str() at:_cwd.empty() ? nullptr : _cwd.c_str() parameters:nullptr];
+    [terminal focusTerminal];
+}
+
+- (void)requestTerminalExecutionWithFullPath:(const std::filesystem::path &)_binary_path
+                                andArguments:(std::span<const std::string>)_params
+{
+    if( nc::base::AmISandboxed() || _binary_path.empty() ||
+        !nc::term::Task::IsSafeForShellFeed(_binary_path.native()) ||
+        std::ranges::any_of(_params,
+                            [](const std::string &_arg) { return !nc::term::Task::IsSafeForShellFeed(_arg); }) ) {
+        NSBeep();
+        return;
+    }
+
+    FilePanelOverlappedTerminal *const existing = self.cachedOrActiveTerminal;
+    const bool existing_alive = existing != nil && existing.state != nc::term::ShellTask::TaskState::Dead;
+    if( existing_alive && !existing.isReadyForCommandExecution ) {
+        NSBeep();
+        return;
+    }
+
+    PanelController *const panel = self.targetPanelController;
+    if( panel == nil ) {
+        NSBeep();
+        return;
+    }
+
+    std::filesystem::path target_wd;
+    if( panel.isUniform && panel.vfs->IsNativeFS() )
+        target_wd = panel.currentDirectoryPath;
+
+    if( !target_wd.empty() && !nc::term::Task::IsSafeForShellFeed(target_wd.native()) ) {
+        NSBeep();
+        return;
+    }
+
+    bool newly_launched = false;
+    FilePanelOverlappedTerminal *const terminal = [self openOrReuseTerminalInOppositePanelForPanel:panel
+                                                                                  initialDirectory:target_wd.native()
+                                                                                        syncFolder:false
+                                                                                     newlyLaunched:&newly_launched];
+    if( terminal == nil )
+        return;
+
+    if( !newly_launched && !terminal.isReadyForCommandExecution ) {
+        NSBeep();
+        return;
+    }
+
+    [terminal executeWithFullPath:_binary_path andArguments:_params at:target_wd];
+    [terminal focusTerminal];
 }
 
 - (void)addNewControllerOnLeftPane:(PanelController *)_pc
@@ -1238,15 +1326,6 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     [_pc.view addKeystrokeSink:self];
 }
 
-static bool RouteKeyboardInputIntoTerminal()
-{
-    static bool route = GlobalConfig().GetBool(g_ConfigRouteKeyboardInputIntoTerminal);
-    [[clang::no_destroy]] static const auto observe_ticket =
-        GlobalConfig().Observe(g_ConfigRouteKeyboardInputIntoTerminal,
-                               [] { route = GlobalConfig().GetBool(g_ConfigRouteKeyboardInputIntoTerminal); });
-    return route;
-}
-
 - (int)bidForHandlingKeyDown:(NSEvent *)_event forPanelView:(PanelView *) [[maybe_unused]] _panel_view
 {
     const auto character = _event.charactersIgnoringModifiers;
@@ -1256,12 +1335,6 @@ static bool RouteKeyboardInputIntoTerminal()
 
     if( unicode == NSTabCharacter ) {
         return nc::panel::view::BiddingPriority::High;
-    }
-
-    if( RouteKeyboardInputIntoTerminal() ) {
-        const auto terminal_bid = [self bidForHandlingRoutedIntoOTKeyDown:_event];
-        if( terminal_bid > nc::panel::view::BiddingPriority::Skip )
-            return terminal_bid;
     }
 
     return nc::panel::view::BiddingPriority::Skip;
@@ -1278,20 +1351,11 @@ static bool RouteKeyboardInputIntoTerminal()
         [self changeFocusedSide];
         return;
     }
-
-    if( RouteKeyboardInputIntoTerminal() ) {
-        [self handleRoutedIntoOTKeyDown:_event];
-        return;
-    }
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent *)theEvent
 {
     if( self.activePanelController.view.isFieldEditorActive )
-        return [super performKeyEquivalent:theEvent];
-
-    // Keys like Shift+Cmd+Left select text in the command line instead of switching panels.
-    if( self.isCommandLineFocused )
         return [super performKeyEquivalent:theEvent];
 
     if( m_AttachedResponder && [m_AttachedResponder performKeyEquivalent:theEvent] )

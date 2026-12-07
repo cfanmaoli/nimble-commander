@@ -84,7 +84,6 @@
 		CF0A48162BDDA00600833160 /* ListingPromise.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CF2083ED1FEFAAA00014D6AD /* ListingPromise.cpp */; };
 		CF0A48172BDDA00C00833160 /* MainWindowFilePanelsStateToolbarDelegate.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFD6DD241D79181C006B94C2 /* MainWindowFilePanelsStateToolbarDelegate.mm */; };
 		CF0A48182BDDA01200833160 /* MainWindowFilePanelState.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2631DFBF20F0039A104 /* MainWindowFilePanelState.mm */; };
-		CF0A48192BDDA01800833160 /* MainWindowFilePanelState+OverlappedTerminalSupport.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2691DFBF20F0039A104 /* MainWindowFilePanelState+OverlappedTerminalSupport.mm */; };
 		CF0A481A2BDDA01D00833160 /* MainWindowFilePanelState+TabsSupport.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC26B1DFBF20F0039A104 /* MainWindowFilePanelState+TabsSupport.mm */; };
 		CF0A481B2BDDA02200833160 /* NCPanelOpenWithMenuDelegate.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF9F4AD21ECA8E7900E0AF82 /* NCPanelOpenWithMenuDelegate.mm */; };
 		CF0A481C2BDDA02800833160 /* PanelAux.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2C01DFD0DE40039A104 /* PanelAux.mm */; };
@@ -153,11 +152,6 @@
 		DA5C0B2E0000000000000008 /* GoToPalette_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B2E0000000000000007 /* GoToPalette_UT.mm */; };
 		DA5C0B2E000000000000000A /* CommandPopoverInput_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B2E0000000000000009 /* CommandPopoverInput_UT.mm */; };
 		DA5C0B2E000000000000000C /* GoToPaletteNavigation_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0B2E000000000000000B /* GoToPaletteNavigation_UT.mm */; };
-		DA5C0000000000000000C00E /* ShowCommandLine.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C00D /* ShowCommandLine.mm */; };
-		DA5C0000000000000000C00B /* MainWindowFilePanelState+CommandLineSupport.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C00A /* MainWindowFilePanelState+CommandLineSupport.mm */; };
-		DA5C0000000000000000C008 /* NCCommandLineBar.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C007 /* NCCommandLineBar.mm */; };
-		DA5C0000000000000000C005 /* PanelCommandLine_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C004 /* PanelCommandLine_UT.mm */; };
-		DA5C0000000000000000C003 /* PanelCommandLine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000C002 /* PanelCommandLine.cpp */; };
 		C0DE20261203000100000003 /* FolderBriefInfo.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261203000100000002 /* FolderBriefInfo.cpp */; };
 		C0DE20261203000100000006 /* FolderBriefInfoView.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261203000100000005 /* FolderBriefInfoView.mm */; };
 		C0DE20261203000100000008 /* FolderBriefInfo_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261203000100000007 /* FolderBriefInfo_UT.mm */; };
@@ -218,7 +212,6 @@
 		CF0A488C2BDDA5A000833160 /* ToolsMenuDelegate.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2A81DFD093E0039A104 /* ToolsMenuDelegate.mm */; };
 		CF0A488D2BDDA5A400833160 /* SettingsAdaptor.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF41351F1F890709007429B6 /* SettingsAdaptor.mm */; };
 		CF0A488E2BDDA5A900833160 /* ExternalEditorState.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2781DFBF9260039A104 /* ExternalEditorState.mm */; };
-		CF0A488F2BDDA5AD00833160 /* ShellState.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC27A1DFBF9260039A104 /* ShellState.mm */; };
 		CF0A48912BDDA64A00833160 /* SparkleShim.m in Sources */ = {isa = PBXBuildFile; fileRef = CF0B78D925739F61003061D0 /* SparkleShim.m */; };
 		CF0B78F225739F61003061D0 /* SparkleShim.m in Sources */ = {isa = PBXBuildFile; fileRef = CF0B78D925739F61003061D0 /* SparkleShim.m */; };
 		CF0B78F325739F61003061D0 /* SparkleShim.m in Sources */ = {isa = PBXBuildFile; fileRef = CF0B78D925739F61003061D0 /* SparkleShim.m */; };
@@ -421,8 +414,6 @@
 		CFDAC2331DFBDE2B0039A104 /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2321DFBDE2B0039A104 /* main.cpp */; };
 		CFDF44A01D2B990A0062F7AD /* Media.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CFDF449F1D2B990A0062F7AD /* Media.xcassets */; };
 		CFDF44A11D2B990A0062F7AD /* Media.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CFDF449F1D2B990A0062F7AD /* Media.xcassets */; };
-		CFEADD48259CF60D009ECA14 /* ChangePanelsPosition.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFEADD2E259CF60D009ECA14 /* ChangePanelsPosition.mm */; };
-		CFEADD49259CF60D009ECA14 /* ChangePanelsPosition.h in Headers */ = {isa = PBXBuildFile; fileRef = CFEADD47259CF60D009ECA14 /* ChangePanelsPosition.h */; };
 		CFEADD54259D01AD009ECA14 /* FocusOverlappedTerminal.h in Headers */ = {isa = PBXBuildFile; fileRef = CFEADD52259D01AD009ECA14 /* FocusOverlappedTerminal.h */; };
 		CFEADD55259D01AD009ECA14 /* FocusOverlappedTerminal.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFEADD53259D01AD009ECA14 /* FocusOverlappedTerminal.mm */; };
 		CFF8353E2DC8D1B400CED300 /* PanelGalleryView.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFF8353D2DC8D1B400CED300 /* PanelGalleryView.mm */; };
@@ -955,15 +946,6 @@
 		C0DE20261204000100000001 /* FilePanelMainSplitView_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FilePanelMainSplitView_UT.mm; path = NimbleCommander/Tests/FilePanelMainSplitView_UT.mm; sourceTree = SOURCE_ROOT; };
 		C0DE20261205000100000001 /* PanelOverlay.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PanelOverlay.h; path = NimbleCommander/States/FilePanels/PanelOverlay.h; sourceTree = SOURCE_ROOT; };
 		C0DE20261205000100000002 /* PanelOverlay.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelOverlay.mm; path = NimbleCommander/States/FilePanels/PanelOverlay.mm; sourceTree = SOURCE_ROOT; };
-		DA5C0000000000000000C00D /* ShowCommandLine.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ShowCommandLine.mm; path = NimbleCommander/States/FilePanels/Actions/ShowCommandLine.mm; sourceTree = SOURCE_ROOT; };
-		DA5C0000000000000000C00C /* ShowCommandLine.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ShowCommandLine.h; path = NimbleCommander/States/FilePanels/Actions/ShowCommandLine.h; sourceTree = SOURCE_ROOT; };
-		DA5C0000000000000000C00A /* MainWindowFilePanelState+CommandLineSupport.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "MainWindowFilePanelState+CommandLineSupport.mm"; path = "NimbleCommander/States/FilePanels/MainWindowFilePanelState+CommandLineSupport.mm"; sourceTree = SOURCE_ROOT; };
-		DA5C0000000000000000C009 /* MainWindowFilePanelState+CommandLineSupport.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = "MainWindowFilePanelState+CommandLineSupport.h"; path = "NimbleCommander/States/FilePanels/MainWindowFilePanelState+CommandLineSupport.h"; sourceTree = SOURCE_ROOT; };
-		DA5C0000000000000000C007 /* NCCommandLineBar.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = NCCommandLineBar.mm; path = NimbleCommander/States/FilePanels/Views/NCCommandLineBar.mm; sourceTree = SOURCE_ROOT; };
-		DA5C0000000000000000C006 /* NCCommandLineBar.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NCCommandLineBar.h; path = NimbleCommander/States/FilePanels/Views/NCCommandLineBar.h; sourceTree = SOURCE_ROOT; };
-		DA5C0000000000000000C004 /* PanelCommandLine_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelCommandLine_UT.mm; path = NimbleCommander/Tests/PanelCommandLine_UT.mm; sourceTree = SOURCE_ROOT; };
-		DA5C0000000000000000C002 /* PanelCommandLine.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = PanelCommandLine.cpp; path = NimbleCommander/States/FilePanels/Helpers/PanelCommandLine.cpp; sourceTree = SOURCE_ROOT; };
-		DA5C0000000000000000C001 /* PanelCommandLine.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PanelCommandLine.h; path = NimbleCommander/States/FilePanels/Helpers/PanelCommandLine.h; sourceTree = SOURCE_ROOT; };
 		C0DE20261203000100000001 /* FolderBriefInfo.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FolderBriefInfo.h; path = NimbleCommander/States/FilePanels/Helpers/FolderBriefInfo.h; sourceTree = SOURCE_ROOT; };
 		C0DE20261203000100000002 /* FolderBriefInfo.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = FolderBriefInfo.cpp; path = NimbleCommander/States/FilePanels/Helpers/FolderBriefInfo.cpp; sourceTree = SOURCE_ROOT; };
 		C0DE20261203000100000004 /* FolderBriefInfoView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FolderBriefInfoView.h; path = NimbleCommander/States/FilePanels/Views/FolderBriefInfoView.h; sourceTree = SOURCE_ROOT; };
@@ -1434,14 +1416,10 @@
 		CFDAC2631DFBF20F0039A104 /* MainWindowFilePanelState.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = MainWindowFilePanelState.mm; path = NimbleCommander/States/FilePanels/MainWindowFilePanelState.mm; sourceTree = SOURCE_ROOT; };
 		CFDAC2641DFBF20F0039A104 /* ContextMenu.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ContextMenu.h; path = NimbleCommander/States/FilePanels/ContextMenu.h; sourceTree = SOURCE_ROOT; };
 		CFDAC2651DFBF20F0039A104 /* ContextMenu.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ContextMenu.mm; path = NimbleCommander/States/FilePanels/ContextMenu.mm; sourceTree = SOURCE_ROOT; };
-		CFDAC2681DFBF20F0039A104 /* MainWindowFilePanelState+OverlappedTerminalSupport.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = "MainWindowFilePanelState+OverlappedTerminalSupport.h"; path = "NimbleCommander/States/FilePanels/MainWindowFilePanelState+OverlappedTerminalSupport.h"; sourceTree = SOURCE_ROOT; };
-		CFDAC2691DFBF20F0039A104 /* MainWindowFilePanelState+OverlappedTerminalSupport.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "MainWindowFilePanelState+OverlappedTerminalSupport.mm"; path = "NimbleCommander/States/FilePanels/MainWindowFilePanelState+OverlappedTerminalSupport.mm"; sourceTree = SOURCE_ROOT; };
 		CFDAC26A1DFBF20F0039A104 /* MainWindowFilePanelState+TabsSupport.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = "MainWindowFilePanelState+TabsSupport.h"; path = "NimbleCommander/States/FilePanels/MainWindowFilePanelState+TabsSupport.h"; sourceTree = SOURCE_ROOT; };
 		CFDAC26B1DFBF20F0039A104 /* MainWindowFilePanelState+TabsSupport.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "MainWindowFilePanelState+TabsSupport.mm"; path = "NimbleCommander/States/FilePanels/MainWindowFilePanelState+TabsSupport.mm"; sourceTree = SOURCE_ROOT; };
 		CFDAC2771DFBF9260039A104 /* ExternalEditorState.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ExternalEditorState.h; path = NimbleCommander/States/Terminal/ExternalEditorState.h; sourceTree = SOURCE_ROOT; };
 		CFDAC2781DFBF9260039A104 /* ExternalEditorState.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ExternalEditorState.mm; path = NimbleCommander/States/Terminal/ExternalEditorState.mm; sourceTree = SOURCE_ROOT; };
-		CFDAC2791DFBF9260039A104 /* ShellState.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ShellState.h; path = NimbleCommander/States/Terminal/ShellState.h; sourceTree = SOURCE_ROOT; };
-		CFDAC27A1DFBF9260039A104 /* ShellState.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ShellState.mm; path = NimbleCommander/States/Terminal/ShellState.mm; sourceTree = SOURCE_ROOT; };
 		CFDAC29E1DFBFBA10039A104 /* TemporaryNativeFileChangesSentinel.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = TemporaryNativeFileChangesSentinel.cpp; path = NimbleCommander/Core/TemporaryNativeFileChangesSentinel.cpp; sourceTree = SOURCE_ROOT; };
 		CFDAC29F1DFBFBA10039A104 /* TemporaryNativeFileChangesSentinel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TemporaryNativeFileChangesSentinel.h; path = NimbleCommander/Core/TemporaryNativeFileChangesSentinel.h; sourceTree = SOURCE_ROOT; };
 		CFDAC2A71DFD093E0039A104 /* ToolsMenuDelegate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ToolsMenuDelegate.h; path = NimbleCommander/States/FilePanels/ToolsMenuDelegate.h; sourceTree = SOURCE_ROOT; };
@@ -1473,8 +1451,6 @@
 		CFDB17C219B3075000781976 /* SFTPConnectionSheetController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = SFTPConnectionSheetController.mm; path = NimbleCommander/States/FilePanels/Views/SFTPConnectionSheetController.mm; sourceTree = SOURCE_ROOT; };
 		CFDF449F1D2B990A0062F7AD /* Media.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Media.xcassets; path = NimbleCommander/Resources/Media.xcassets; sourceTree = SOURCE_ROOT; };
 		CFE08B0C23D4BE3D007E99B8 /* NativeVFSHostInstance.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NativeVFSHostInstance.h; path = NimbleCommander/Bootstrap/NativeVFSHostInstance.h; sourceTree = "<group>"; };
-		CFEADD2E259CF60D009ECA14 /* ChangePanelsPosition.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ChangePanelsPosition.mm; path = NimbleCommander/States/FilePanels/Actions/ChangePanelsPosition.mm; sourceTree = "<group>"; };
-		CFEADD47259CF60D009ECA14 /* ChangePanelsPosition.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ChangePanelsPosition.h; path = NimbleCommander/States/FilePanels/Actions/ChangePanelsPosition.h; sourceTree = "<group>"; };
 		CFEADD52259D01AD009ECA14 /* FocusOverlappedTerminal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FocusOverlappedTerminal.h; path = NimbleCommander/States/FilePanels/Actions/FocusOverlappedTerminal.h; sourceTree = "<group>"; };
 		CFEADD53259D01AD009ECA14 /* FocusOverlappedTerminal.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FocusOverlappedTerminal.mm; path = NimbleCommander/States/FilePanels/Actions/FocusOverlappedTerminal.mm; sourceTree = "<group>"; };
 		CFF33F842556929300B3C92C /* Panel.xcodeproj */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; name = Panel.xcodeproj; path = ../Panel/Panel.xcodeproj; sourceTree = "<group>"; };
@@ -1677,10 +1653,6 @@
 				CFD6DD241D79181C006B94C2 /* MainWindowFilePanelsStateToolbarDelegate.mm */,
 				CFDAC2621DFBF20F0039A104 /* MainWindowFilePanelState.h */,
 				CFDAC2631DFBF20F0039A104 /* MainWindowFilePanelState.mm */,
-				CFDAC2681DFBF20F0039A104 /* MainWindowFilePanelState+OverlappedTerminalSupport.h */,
-				CFDAC2691DFBF20F0039A104 /* MainWindowFilePanelState+OverlappedTerminalSupport.mm */,
-				DA5C0000000000000000C00A /* MainWindowFilePanelState+CommandLineSupport.mm */,
-				DA5C0000000000000000C009 /* MainWindowFilePanelState+CommandLineSupport.h */,
 				CFDAC26A1DFBF20F0039A104 /* MainWindowFilePanelState+TabsSupport.h */,
 				CFDAC26B1DFBF20F0039A104 /* MainWindowFilePanelState+TabsSupport.mm */,
 				CF9F4AD11ECA8E7900E0AF82 /* NCPanelOpenWithMenuDelegate.h */,
@@ -1745,8 +1717,6 @@
 				CFDAC2E61DFD152C0039A104 /* FilePanelMainSplitView.mm */,
 				CFDAC2E71DFD152C0039A104 /* FilePanelOverlappedTerminal.h */,
 				CFDAC2E81DFD152C0039A104 /* FilePanelOverlappedTerminal.mm */,
-				DA5C0000000000000000C007 /* NCCommandLineBar.mm */,
-				DA5C0000000000000000C006 /* NCCommandLineBar.h */,
 				CFDAC2E91DFD152C0039A104 /* FilePanelsTabbedHolder.h */,
 				CFDAC2EA1DFD152C0039A104 /* FilePanelsTabbedHolder.mm */,
 				CF4E56CF1D506B9200452912 /* FindFilesSheetController.h */,
@@ -1872,7 +1842,6 @@
 				CFD2D26028A03DC0003C18F9 /* ThemesManager_UT.mm */,
 				CFA110000000000000000005 /* UpstreamSettingsImport_UT.mm */,
 				CFA120000000000000000010 /* ClosedPanelsHistoryImpl_UT.mm */,
-				DA5C0000000000000000C004 /* PanelCommandLine_UT.mm */,
 				C0DE20261203000100000007 /* FolderBriefInfo_UT.mm */,
 				CFA120000000000000000011 /* PanelHistory_UT.mm */,
 				DA5F1C0000000000000000B1 /* VFSInstanceManagerImpl_UT.mm */,
@@ -1895,8 +1864,6 @@
 				CF0260C61E9DEC380025B50F /* CalculateSizes.mm */,
 				CF6ECDA71E9F4776008FA79E /* ChangeAttributes.h */,
 				CF6ECDA81E9F4776008FA79E /* ChangeAttributes.mm */,
-				CFEADD47259CF60D009ECA14 /* ChangePanelsPosition.h */,
-				CFEADD2E259CF60D009ECA14 /* ChangePanelsPosition.mm */,
 				CF9F4A901EC9442C00E0AF82 /* Compress.h */,
 				CF9F4A911EC9442C00E0AF82 /* Compress.mm */,
 				CF197C471FB92E80009F6C59 /* CopyFile.h */,
@@ -1967,8 +1934,6 @@
 				CF197C451FB834B7009F6C59 /* ShowTabs.mm */,
 				CF20DF331FC66E5F0074ABB8 /* ShowTerminal.h */,
 				CF20DF341FC66E5F0074ABB8 /* ShowTerminal.mm */,
-				DA5C0000000000000000C00D /* ShowCommandLine.mm */,
-				DA5C0000000000000000C00C /* ShowCommandLine.h */,
 				CFD8CDBC1E8CD6A700E4DC53 /* ShowVolumeInformation.h */,
 				CFD8CDBD1E8CD6A700E4DC53 /* ShowVolumeInformation.mm */,
 				CFD8CDD41E8DEDB200E4DC53 /* SpotlightSearch.h */,
@@ -2108,8 +2073,6 @@
 				CF754D511C8FE23C00381260 /* AskForPasswordWindowController.xib */,
 				CFB9F106201AEDB800FC65D8 /* ClosedPanelsHistory.h */,
 				CFB9F107201AEDB800FC65D8 /* ClosedPanelsHistoryImpl.cpp */,
-				DA5C0000000000000000C002 /* PanelCommandLine.cpp */,
-				DA5C0000000000000000C001 /* PanelCommandLine.h */,
 				C0DE20261203000100000001 /* FolderBriefInfo.h */,
 				C0DE20261203000100000002 /* FolderBriefInfo.cpp */,
 				CFB9F108201AEDB800FC65D8 /* ClosedPanelsHistoryImpl.h */,
@@ -2211,8 +2174,6 @@
 				CF41351F1F890709007429B6 /* SettingsAdaptor.mm */,
 				CFDAC2771DFBF9260039A104 /* ExternalEditorState.h */,
 				CFDAC2781DFBF9260039A104 /* ExternalEditorState.mm */,
-				CFDAC2791DFBF9260039A104 /* ShellState.h */,
-				CFDAC27A1DFBF9260039A104 /* ShellState.mm */,
 			);
 			name = Terminal;
 			sourceTree = "<group>";
@@ -2453,7 +2414,6 @@
 				CFCF44012BA2418100B513C7 /* ConfigBinder.h in Headers */,
 				CFF835F82DC9504A00CED300 /* PanelGalleryCollectionViewItem.h in Headers */,
 				CF669D662EF01757001B7FA5 /* PanelGalleryCentralView.h in Headers */,
-				CFEADD49259CF60D009ECA14 /* ChangePanelsPosition.h in Headers */,
 				CFEADD54259D01AD009ECA14 /* FocusOverlappedTerminal.h in Headers */,
 				CFAB6CE32587C38800397DB5 /* FollowSymlink.h in Headers */,
 				CFD2D28428A7876C003C18F9 /* Appearance.h in Headers */,
@@ -3237,7 +3197,6 @@
 				CF0A480B2BDD9F8200833160 /* PreferencesWindowThemesTab.mm in Sources */,
 				CF0A482D2BDDA0BC00833160 /* CalculateSizes.mm in Sources */,
 				CF0A483B2BDDA19E00833160 /* FocusPanel.mm in Sources */,
-				CF0A48192BDDA01800833160 /* MainWindowFilePanelState+OverlappedTerminalSupport.mm in Sources */,
 				CF0A48622BDDA3D200833160 /* PanelListView.mm in Sources */,
 				CF12580E2CB5C1B4003906C6 /* PreferencesWindow.swift in Sources */,
 				CF0A47F62BDD9E7200833160 /* AppDelegate+MainWindowCreation.mm in Sources */,
@@ -3330,20 +3289,14 @@
 				DA5C0B2E0000000000000003 /* GoToPalette.mm in Sources */,
 				DA5C0B2E0000000000000006 /* ShowGoToPalette.mm in Sources */,
 				C0DE20261205000100000003 /* PanelOverlay.mm in Sources */,
-				DA5C0000000000000000C00E /* ShowCommandLine.mm in Sources */,
-				DA5C0000000000000000C00B /* MainWindowFilePanelState+CommandLineSupport.mm in Sources */,
-				DA5C0000000000000000C008 /* NCCommandLineBar.mm in Sources */,
-				DA5C0000000000000000C003 /* PanelCommandLine.cpp in Sources */,
 				C0DE20261203000100000003 /* FolderBriefInfo.cpp in Sources */,
 				C0DE20261203000100000006 /* FolderBriefInfoView.mm in Sources */,
 				DAC0F04B0000000000000203 /* OpenWithPicker.mm in Sources */,
 				DAC0F04B0000000000000303 /* FinderReveal.mm in Sources */,
 				CF0A481E2BDDA03100833160 /* PanelController+DataAccess.mm in Sources */,
-				CF0A488F2BDDA5AD00833160 /* ShellState.mm in Sources */,
 				CF0A481B2BDDA02200833160 /* NCPanelOpenWithMenuDelegate.mm in Sources */,
 				CF0A48312BDDA14C00833160 /* CopyFilePaths.mm in Sources */,
 				CF0A48012BDD9F3600833160 /* TemporaryNativeFileChangesSentinel.cpp in Sources */,
-				CFEADD48259CF60D009ECA14 /* ChangePanelsPosition.mm in Sources */,
 				CF0A486F2BDDA41600833160 /* PanelViewFooterTheme.mm in Sources */,
 				CF0A473D2BDD8CB000833160 /* ThemeAdaptor.mm in Sources */,
 				CF0A47F92BDD9E8500833160 /* AppDelegateCPP.mm in Sources */,
@@ -3439,7 +3392,6 @@
 				CF764CE72587661300D7ED17 /* DragSender_UT.mm in Sources */,
 				CFA110000000000000000002 /* UpstreamSettingsImport_UT.mm in Sources */,
 				CFA120000000000000000020 /* ClosedPanelsHistoryImpl_UT.mm in Sources */,
-				DA5C0000000000000000C005 /* PanelCommandLine_UT.mm in Sources */,
 				C0DE20261203000100000008 /* FolderBriefInfo_UT.mm in Sources */,
 				CFA120000000000000000021 /* PanelHistory_UT.mm in Sources */,
 				DA5F1C0000000000000000A1 /* VFSInstanceManagerImpl_UT.mm in Sources */,

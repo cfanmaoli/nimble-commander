@@ -2,6 +2,7 @@
 # Usage: ./run_all_unit_tests.sh [Debug|Release|ASAN|UBSAN]
 #   EMIT_COMPILE_DB=1              build the whole project and keep compile_commands.json for clang-tidy
 #   RUN_LOCAL_INTEGRATION_TESTS=1  also run the integration tests, minus the [docker] cases
+#   SAVE_LOG_TO=<path>             copy xcodebuild.log to <path> on exit (success or failure)
 
 set -e
 set -o pipefail
@@ -31,6 +32,16 @@ mkdir "${BUILD_DIR}"
 XCODEPROJ="../Source/NimbleCommander/NimbleCommander.xcodeproj"
 
 LOG_FILE=${BUILD_DIR}/xcodebuild.log
+
+if [ -n "${SAVE_LOG_TO:-}" ]; then
+    save_log_on_exit() {
+        if [ -f "${LOG_FILE}" ]; then
+            mkdir -p "$(dirname "${SAVE_LOG_TO}")"
+            cp "${LOG_FILE}" "${SAVE_LOG_TO}" || true
+        fi
+    }
+    trap save_log_on_exit EXIT
+fi
 
 # Configuration to build the unit tests with
 if [ -n "$1" ]; then

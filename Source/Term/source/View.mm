@@ -213,7 +213,6 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     GhosttyRenderStateRowCells m_RowCells;
 
     int m_LastScreenFullHeight;
-    bool m_ReportsSizeByOccupiedContent;
     bool m_IsFirstResponder;
     bool m_IsFocused;
     bool m_AllowCursorBlinking;
@@ -247,7 +246,6 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 }
 
 @synthesize fpsDrawer = m_FPS;
-@synthesize reportsSizeByOccupiedContent = m_ReportsSizeByOccupiedContent;
 
 - (id)initWithFrame:(NSRect)frame
 {
@@ -291,7 +289,6 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
             }
         });
         m_LastScreenFullHeight = 0;
-        m_ReportsSizeByOccupiedContent = false;
         m_FPS = [[FPSLimitedDrawer alloc] initWithView:self];
         m_FPS.fps = 60;
         m_IntrinsicSize = NSMakeSize(NSViewNoIntrinsicMetric, frame.size.height);
@@ -665,27 +662,16 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( !m_Terminal )
         return 0;
 
-    const auto scrollback = static_cast<int>(m_Terminal->ScrollbackRows());
-    if( !m_ReportsSizeByOccupiedContent ) {
-        return m_Terminal->Height() + scrollback;
-    }
-    else {
-        int onscreen = 0;
-        if( const auto occupied = m_Terminal->OccupiedOnScreenLines() )
-            onscreen = occupied->second;
-        const int cy = m_Terminal->CursorY();
-        if( cy >= onscreen )
-            onscreen = cy + 1;
-        return scrollback + onscreen;
-    }
+    return m_Terminal->Height() + static_cast<int>(m_Terminal->ScrollbackRows());
 }
 
 - (bool)isScrolledToBottom
 {
     auto *const scrollview = self.enclosingScrollView;
-    if( !scrollview )
+    auto *const clipview = scrollview.contentView;
+    if( !scrollview || !clipview )
         return true;
-    const auto content_h = scrollview.contentSize.height;
+    const auto content_h = clipview.bounds.size.height;
     const auto doc_h = self.frame.size.height;
     if( doc_h <= content_h + 0.5 )
         return true;
@@ -713,13 +699,14 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 {
     auto *const scrollview = self.enclosingScrollView;
     auto *const clipview = scrollview.contentView;
+    if( !scrollview || !clipview )
+        return;
 
     const auto h1 = self.frame.size.height;
-    const auto h2 = scrollview.contentSize.height;
-    if( h1 > h2 ) {
-        const auto p =
-            NSMakePoint(0, self.superview.isFlipped ? (self.frame.size.height - scrollview.contentSize.height) : 0);
-        [clipview scrollToPoint:p];
+    const auto h2 = clipview.bounds.size.height;
+    const CGFloat target_y = (h1 > h2 && self.superview.isFlipped) ? (h1 - h2) : 0.0;
+    if( std::abs(clipview.bounds.origin.y - target_y) > 0.01 ) {
+        [clipview scrollToPoint:NSMakePoint(0, target_y)];
         [scrollview reflectScrolledClipView:clipview];
     }
 }
@@ -1689,13 +1676,6 @@ ANSI_COLOR(ansiColorE, setAnsiColorE, 14);
 ANSI_COLOR(ansiColorF, setAnsiColorF, 15);
 
 #undef ANSI_COLOR
-
-- (NSPoint)beginningOfScreenLine:(int)_line_number
-{
-    if( _line_number <= 0 )
-        return NSMakePoint(0., 0.);
-    return NSMakePoint(0., _line_number * m_FontCache->Height());
-}
 
 - (void)viewStatusDidChange
 {

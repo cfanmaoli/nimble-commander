@@ -1,6 +1,7 @@
 // Copyright (C) 2016-2023 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Base/Observable.h>
 #include <Base/algo.h>
+#include <cassert>
 #include <fmt/format.h>
 
 namespace nc::base {
@@ -49,9 +50,11 @@ ObservableBase::ObservableBase() = default;
 ObservableBase::~ObservableBase()
 {
     const auto lock = std::lock_guard{m_ObserversLock};
-    if( m_Observers && !m_Observers->empty() )
+    if( m_Observers && !m_Observers->empty() ) {
         fmt::println("ObservableBase {} was destroyed with alive observers! This will lead to UB or crash.",
                      static_cast<const void *>(this));
+        assert(false && "ObservableBase destroyed with alive observers");
+    }
 }
 
 ObservableBase::ObservationTicket ObservableBase::AddObserver(std::function<void()> _callback, const uint64_t _mask)

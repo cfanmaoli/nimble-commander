@@ -7,9 +7,6 @@
 #include <rapidjson/prettywriter.h>
 #include <VFS/Native.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
-#include "Terminal/ShellState.h"
-#include <Term/Task.h>
-#include "FilePanels/Helpers/PanelCommandLine.h"
 #include "Terminal/ExternalEditorState.h"
 #include "InternalViewer/MainWindowInternalViewerState.h"
 #include <Utility/NativeFSManager.h>
@@ -50,7 +47,6 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
 @implementation NCMainWindowController {
     std::vector<NSObject<NCMainWindowState> *> m_WindowState; // .back is current state
     MainWindowFilePanelState *m_PanelState;
-    NCTermShellState *m_Terminal;
     MainWindowInternalViewerState *m_Viewer;
 
     nc::base::SerialQueue m_BigFileViewLoadingQ;
@@ -60,7 +56,6 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
     std::shared_ptr<nc::ops::Pool> m_OperationsPool;
 }
 
-@synthesize terminalState = m_Terminal;
 @synthesize toolbarVisible = m_ToolbarVisible;
 
 + (NCMainWindowController *)lastFocused
@@ -250,10 +245,6 @@ static int CountMainWindows()
         if( [i respondsToSelector:@selector(windowStateWillClose)] )
             [i windowStateWillClose];
 
-    // A hidden terminal still owns a PTY. Drain its callbacks while the window retains it so
-    // neither the shell task nor its AppKit view can be destroyed on the shell's own queue.
-    [m_Terminal terminate];
-
     self.window.contentView = nil;
     [self.window makeFirstResponder:nil];
 
@@ -264,7 +255,6 @@ static int CountMainWindows()
         m_WindowState.pop_back();
     }
     m_PanelState = nil;
-    m_Terminal = nil;
 }
 
 - (BOOL)windowShouldClose:(id) [[maybe_unused]] _sender
@@ -273,10 +263,6 @@ static int CountMainWindows()
         if( [*i respondsToSelector:@selector(windowStateShouldClose:)] )
             if( ![*i windowStateShouldClose:self] )
                 return false;
-
-    if( m_Terminal != nil )
-        if( ![m_Terminal windowStateShouldClose:self] )
-            return false;
 
     return true;
 }
@@ -306,8 +292,6 @@ static int CountMainWindows()
     assert(m_WindowState.size() > 1);
     assert(self.topmostState == _state);
 
-    bool is_terminal_resigning = self.topmostState == m_Terminal;
-
     if( [self.topmostState respondsToSelector:@selector(windowStateDidResign)] )
         [self.topmostState windowStateDidResign];
     m_WindowState.pop_back();
@@ -317,19 +301,6 @@ static int CountMainWindows()
 
     if( [self.topmostState respondsToSelector:@selector(windowStateDidBecomeAssigned)] )
         [self.topmostState windowStateDidBecomeAssigned];
-
-    // here we need to synchonize cwd in terminal and cwd in active file panel
-    if( self.topmostState == m_PanelState && is_terminal_resigning && m_PanelState.isPanelActive ) {
-        if( auto pc = m_PanelState.activePanelController ) {
-            auto cwd = m_Terminal.cwd;
-            if( pc.isUniform && (!pc.vfs->IsNativeFS() || pc.currentDirectoryPath != cwd) ) {
-                auto cnt = std::make_shared<nc::panel::DirectoryChangeRequest>();
-                cnt->VFS = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
-                cnt->RequestedDirectory = cwd;
-                [pc GoToDirWithContext:cnt];
-            }
-        }
-    }
 
     [self updateTitleAndToolbarVisibilityWith:self.topmostState.windowStateToolbar
                                toolbarVisible:self.toolbarVisible
@@ -395,159 +366,6 @@ static int CountMainWindows()
             }
         }
     });
-}
-
-- (bool)showIntegratedTerminal:(const std::string &)_cwd
-{
-    if( m_Terminal.isShellAlive ) {
-        [self pushState:m_Terminal];
-        return true;
-    }
-
-    NCTermShellState *const state =
-        m_Terminal
-            ?: [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
-                                       nativeFSManager:NCAppDelegate.me.nativeFSManager
-                               actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
-    if( !state.canLaunchShell ) {
-        nc::term::ReportTerminalLaunchFailure(self.window, false);
-        return false;
-    }
-    state.initialWD = _cwd;
-    [self pushState:state];
-    if( !state.isShellAlive ) {
-        m_Terminal = nil;
-        [self ResignAsWindowState:state];
-        nc::term::ReportTerminalLaunchFailure(self.window, true);
-        return false;
-    }
-    m_Terminal = state;
-    return true;
-}
-
-- (void)terminalShellDidExit:(NCTermShellState *)_terminal
-{
-    dispatch_assert_main_queue();
-    if( _terminal == nil || _terminal != m_Terminal || _terminal.isShellAlive )
-        return;
-
-    [_terminal terminate];
-    // The shell cannot supply a working directory anymore. Keep the existing panel location.
-    m_Terminal = nil;
-    if( self.topmostState == _terminal ) {
-        [self ResignAsWindowState:_terminal];
-    }
-    else if( std::erase(m_WindowState, _terminal) != 0 ) {
-        // A viewer or an external editor can be above the terminal in the window state stack.
-        [_terminal windowStateDidResign];
-    }
-}
-
-- (void)requestTerminal:(const std::string &)_cwd
-{
-    const bool reuse = m_Terminal.isShellAlive;
-    if( [self showIntegratedTerminal:_cwd] && reuse )
-        [m_Terminal chDir:_cwd];
-}
-
-- (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd
-{
-    [self requestTerminalExecution:_filename at:_cwd withParameters:nullptr];
-}
-
-- (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd withParameters:(const char *)_params
-{
-    if( _filename == nullptr || _filename[0] == '\0' ) {
-        NSBeep();
-        return;
-    }
-    const std::string_view filename{_filename};
-    if( filename.contains('/') || !nc::term::Task::IsSafeForShellFeed(filename) ||
-        (_cwd != nullptr && !nc::term::Task::IsSafeForShellFeed(_cwd)) ||
-        (_params != nullptr && !nc::term::Task::IsSafeForShellFeed(_params)) ) {
-        NSBeep();
-        return;
-    }
-
-    if( m_Terminal != nil && m_Terminal.isShellAlive && m_Terminal.commandLineRefusal.has_value() ) {
-        NSBeep();
-        return;
-    }
-
-    if( [self showIntegratedTerminal:_cwd ? std::string(_cwd) : std::string{}] )
-        [m_Terminal execute:_filename at:_cwd parameters:_params];
-}
-
-- (void)requestTerminalCommandLine:(const std::string &)_command
-                                at:(const std::string &)_cwd
-                        completion:(std::function<void(nc::panel::cmdline::RunResult)>)_completion
-{
-    using nc::panel::cmdline::RunResult;
-    dispatch_assert_main_queue();
-
-    if( m_Terminal != nil && m_Terminal.isShellAlive ) {
-        // The shell runs: type the command only if it waits at its prompt, and show the terminal only then, so that a
-        // refusal is shown next to the command line.
-        const RunResult result = [m_Terminal runCommandLine:_command at:_cwd];
-        if( result == RunResult::Sent )
-            [self pushState:m_Terminal];
-        _completion(result);
-        return;
-    }
-
-    // No shell yet, or it has ended: start one in the folder, which then gets the command at its first prompt.
-    NCTermShellState *const state =
-        m_Terminal != nil ? m_Terminal
-                          : [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
-                                                    nativeFSManager:NCAppDelegate.me.nativeFSManager
-                                            actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
-    if( !state.canLaunchShell ) {
-        _completion(RunResult::UnsupportedShell);
-        return;
-    }
-    state.initialWD = _cwd;
-    [self pushState:state];
-    m_Terminal = state;
-    if( !state.isShellAlive ) {
-        // The shell couldn't be started: don't leave an empty terminal on the screen. Forgetting it first keeps
-        // ResignAsWindowState: from sending the panel to the folder of a shell that doesn't exist.
-        m_Terminal = nil;
-        [self ResignAsWindowState:state];
-        _completion(RunResult::NotReady);
-        return;
-    }
-    [state runCommandLineWhenReady:_command at:_cwd completion:std::move(_completion)];
-}
-
-- (void)requestTerminalExecutionWithFullPath:(const std::filesystem::path &)_binary_path
-                                andArguments:(std::span<const std::string>)_params
-{
-    dispatch_assert_main_queue();
-
-    if( _binary_path.empty() || !nc::term::Task::IsSafeForShellFeed(_binary_path.native()) ||
-        std::ranges::any_of(_params,
-                            [](const std::string &_arg) { return !nc::term::Task::IsSafeForShellFeed(_arg); }) ) {
-        NSBeep();
-        return;
-    }
-
-    if( m_Terminal != nil && m_Terminal.isShellAlive && m_Terminal.commandLineRefusal.has_value() ) {
-        NSBeep();
-        return;
-    }
-
-    std::filesystem::path target_wd;
-    if( PanelController *pc = m_PanelState.activePanelController )
-        if( pc.isUniform && pc.vfs->IsNativeFS() )
-            target_wd = pc.currentDirectoryPath;
-
-    if( !target_wd.empty() && !nc::term::Task::IsSafeForShellFeed(target_wd.native()) ) {
-        NSBeep();
-        return;
-    }
-
-    if( [self showIntegratedTerminal:target_wd.native()] )
-        [m_Terminal executeWithFullPath:_binary_path andArguments:_params at:target_wd];
 }
 
 - (void)RequestExternalEditorTerminalExecution:(const std::string &)_full_app_path

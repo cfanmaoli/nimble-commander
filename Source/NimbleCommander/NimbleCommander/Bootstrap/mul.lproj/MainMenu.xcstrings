@@ -3038,25 +3038,25 @@
       }
     },
     "TOp-pn-Trm.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Show Terminal in Opposite Panel\"; ObjectID = \"TOp-pn-Trm\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Show Terminal\"; ObjectID = \"TOp-pn-Trm\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Show Terminal in Opposite Panel"
+            "value" : "Show Terminal"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Показать терминал в соседней панели"
+            "value" : "Показать терминал"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在另一面板中显示终端"
+            "value" : "显示终端"
           }
         }
       }
@@ -3374,19 +3374,19 @@
       }
     },
     "Z21-QA-ACq.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Focus Overlapped Terminal\"; ObjectID = \"Z21-QA-ACq\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Focus Terminal\"; ObjectID = \"Z21-QA-ACq\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Focus Overlapped Terminal"
+            "value" : "Focus Terminal"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "聚焦重叠的终端"
+            "value" : "聚焦终端"
           }
         }
       }

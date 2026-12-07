@@ -15,7 +15,6 @@ class Settings;
 @interface NCTermView : NSView <ViewWithFPSLimitedDrawer, NSTextInputClient>
 
 @property(nonatomic, readonly) FPSLimitedDrawer *fpsDrawer;
-@property(nonatomic) bool reportsSizeByOccupiedContent;
 @property(nonatomic) bool allowCursorBlinking;
 @property(nonatomic, readonly) double charWidth;
 @property(nonatomic, readonly) double charHeight;
@@ -51,7 +50,5 @@ class Settings;
 - (void)adjustSizes:(bool)_mandatory;
 - (void)scrollToBottom;
 - (bool)handleTerminalScrollWheel:(NSEvent *)_event;
-
-- (NSPoint)beginningOfScreenLine:(int)_line_number;
 
 @end

@@ -2,14 +2,14 @@ name: Build and Test
 
 on:
   # A push does not start anything: the maintainer runs the gate manually when needed, and the
-  # nightly schedule covers the repository on its own. Pull requests still run the cheap Debug gate
-  # (clang-format and clang-tidy) so that outside contributions are checked, and the full matrix,
-  # the integration tests and the packaging stay on the nightly schedule and manual dispatches.
+  # nightly schedule covers the repository on its own. Pull requests run Debug (local non-Docker ITs
+  # + clang-tidy) and ASAN unit tests sequentially on a single macOS runner, while Release, UBSAN,
+  # Docker integration tests, and packaging stay on the nightly schedule and manual dispatches.
   pull_request:
   schedule:
-    # Nightly, 00:23 UTC (08:23 CST). Off-peak for GitHub's macOS arm64 runner pool, and offset
-    # from :00 to avoid top-of-the-hour scheduler congestion.
-    - cron: '23 0 * * *'
+    # Nightly, 04:17 UTC (12:17 CST). Off-peak for GitHub's macOS arm64 runner pool, avoiding the
+    # 00:xx UTC global nightly spike and top-of-the-hour scheduler congestion.
+    - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       configuration:
@@ -67,15 +67,15 @@ jobs:
     steps:
     - name: Skip when nothing or only documentation changed since the last successful nightly
       id: check
-      uses: actions/github-script@v7
+      uses: actions/github-script@v8
       with:
         script: |
           const inputs = context.payload.inputs || {};
           const publish_nightly = inputs.publish_nightly === true || inputs.publish_nightly === 'true';
           const requested_config = inputs.configuration || 'Debug';
 
-          // Group the four configurations into two macOS runners (Debug+Release and ASAN+UBSAN)
-          // so a full run only acquires 2 macos-26 runners instead of 4 simultaneously.
+          // Group the four configurations into two macOS jobs (Debug+Release and ASAN+UBSAN), run
+          // sequentially via max-parallel: 1 so peak macos-26 runner demand never exceeds 1.
           const full_matrix = [
             { name: 'Debug-Release', configs: 'Debug Release', run_tidy: true },
             { name: 'ASAN-UBSAN', configs: 'ASAN UBSAN', run_tidy: false },
@@ -86,7 +86,7 @@ jobs:
           } else if (context.eventName === 'workflow_dispatch') {
             matrix = [{ name: requested_config, configs: requested_config, run_tidy: requested_config === 'Debug' }];
           } else {
-            matrix = [{ name: 'Debug', configs: 'Debug', run_tidy: true }];
+            matrix = [{ name: 'Debug-ASAN', configs: 'Debug ASAN', run_tidy: true }];
           }
           core.info('Unit test matrix: ' + JSON.stringify(matrix));
           core.setOutput('unit_test_matrix', JSON.stringify(matrix));
@@ -101,10 +101,67 @@ jobs:
             repo: context.repo.repo,
             workflow_id: 'build.yml',
             event: 'schedule',
-            status: 'success',
-            per_page: 10,
+            per_page: 20,
           });
-          const previous = runs.data.workflow_runs.find(run => run.id !== context.runId);
+          const completed = runs.data.workflow_runs.filter(
+            run => run.id !== context.runId && run.status === 'completed'
+          );
+
+          // Classify a completed schedule run by whether unit-tests actually executed (ignoring
+          // preflight-skipped runs whose overall conclusion is 'success' even though nothing built).
+          const classifyRun = async (run) => {
+            if (run.conclusion === 'failure') return 'failure';
+            if (run.conclusion !== 'success') return 'other';
+            try {
+              const jobs = await github.rest.actions.listJobsForWorkflowRun({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: run.id,
+                per_page: 20,
+              });
+              const unitJobs = jobs.data.jobs.filter(j => j.name.startsWith('unit-tests'));
+              if (unitJobs.length === 0 || unitJobs.every(j => j.conclusion === 'skipped')) {
+                return 'skipped';
+              }
+              return unitJobs.every(j => j.conclusion === 'success') ? 'success' : 'other';
+            } catch (error) {
+              core.info(`Could not inspect jobs for run ${run.id}: ${error.message}`);
+              return 'other';
+            }
+          };
+
+          let previous = null;
+          let consecutive_failures = 0;
+          let counting_head_failures = true;
+          for (const run of completed) {
+            const kind = await classifyRun(run);
+            if (kind === 'skipped') continue;
+            if (counting_head_failures) {
+              if (run.head_sha === context.sha) {
+                if (kind === 'failure') {
+                  consecutive_failures += 1;
+                } else if (kind === 'success') {
+                  counting_head_failures = false;
+                }
+              } else {
+                counting_head_failures = false;
+              }
+            }
+            if (!previous && kind === 'success') {
+              previous = run;
+            }
+            if (previous && !counting_head_failures) break;
+          }
+
+          // Stop burning macOS runners night after night on the exact same broken commit:
+          // allow 1 automatic retry for transient infra flakes, then pause until a new commit lands
+          // or the maintainer triggers workflow_dispatch.
+          if (consecutive_failures >= 2) {
+            core.info(`Commit ${context.sha} has already failed ${consecutive_failures} scheduled runs - skipping further retries until a new commit lands or workflow_dispatch is triggered.`);
+            core.setOutput('proceed', 'false');
+            return;
+          }
+
           if (!previous) {
             core.info('No previous successful nightly - running.');
             core.setOutput('proceed', 'true');
@@ -180,15 +237,16 @@ jobs:
         cd Scripts && ./run_clang_format.sh --check
 
   unit-tests:
-    # Manual dispatch defaults to Debug; nightly / full dispatch runs 2 grouped macOS runners
-    # (Debug+Release and ASAN+UBSAN) so peak macos-26 concurrency stays at 2 instead of 4.
+    # Manual dispatch defaults to Debug; PR runs Debug+ASAN on a single runner; nightly / full
+    # dispatch runs Debug+Release then ASAN+UBSAN sequentially (max-parallel: 1) so peak macos-26
+    # runner demand never exceeds 1.
     needs: [preflight, clang-format]
     if: needs.preflight.outputs.proceed == 'true'
     runs-on: macos-26
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         group: ${{ fromJSON(needs.preflight.outputs.unit_test_matrix) }}
     name: unit-tests (${{ matrix.group.name }})
@@ -225,12 +283,12 @@ jobs:
         for cfg in $CONFIGS; do
           echo "::group::Unit tests (${cfg})"
           rm -rf Scripts/run_all_unit_tests.tmp
+          log_out="${GITHUB_WORKSPACE}/Scripts/ci-logs/xcodebuild-${cfg}.log"
           if [ "$cfg" = "Debug" ] && [ "$RUN_TIDY" = "true" ]; then
             # Build the whole project and keep the compilation database so clang-tidy can reuse it.
             # The "All" build also produces the integration test binaries, so run them as well,
             # minus the cases that need the Docker containers (those stay on the nightly job).
-            (cd Scripts && EMIT_COMPILE_DB=1 RUN_LOCAL_INTEGRATION_TESTS=1 ./run_all_unit_tests.sh "$cfg")
-            cp Scripts/run_all_unit_tests.tmp/xcodebuild.log "Scripts/ci-logs/xcodebuild-${cfg}.log" || true
+            (cd Scripts && EMIT_COMPILE_DB=1 RUN_LOCAL_INTEGRATION_TESTS=1 SAVE_LOG_TO="$log_out" ./run_all_unit_tests.sh "$cfg")
             echo "::endgroup::"
             echo "::group::clang-tidy"
             llvm_bin="$(brew --prefix)/opt/llvm@${LLVM_VERSION}/bin"
@@ -243,7 +301,7 @@ jobs:
             rm -rf Scripts/run_all_unit_tests.tmp
             echo "::endgroup::"
           else
-            (cd Scripts && ./run_all_unit_tests.sh "$cfg")
+            (cd Scripts && SAVE_LOG_TO="$log_out" ./run_all_unit_tests.sh "$cfg")
             echo "::endgroup::"
           fi
         done
@@ -385,8 +443,10 @@ jobs:
   build-unsigned:
     # The unsigned DMG is only needed for the nightly release or when a manual dispatch explicitly
     # requests packaging - regular PRs and manual unit-test runs skip it to save a macOS runner.
-    needs: unit-tests
-    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.build_dmg || inputs.publish_nightly)) }}
+    # Runs after integration-tests (when enabled) so peak macOS concurrency stays at 1 and a
+    # failing integration-test run never wastes a runner building an unpublishable DMG.
+    needs: [unit-tests, integration-tests]
+    if: ${{ !cancelled() && needs.unit-tests.result == 'success' && (needs.integration-tests.result == 'success' || needs.integration-tests.result == 'skipped') && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.build_dmg || inputs.publish_nightly))) }}
     runs-on: macos-26
     timeout-minutes: 40
     steps:
