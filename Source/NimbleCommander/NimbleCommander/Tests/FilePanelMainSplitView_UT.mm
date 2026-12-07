@@ -8,6 +8,7 @@
 #include <NimbleCommander/States/FilePanels/Views/FilePanelMainSplitView.h>
 #include <cmath>
 #include <utility>
+#include <vector>
 
 #define PREFIX "FilePanelMainSplitView "
 
@@ -118,12 +119,34 @@ struct SplitViewFixture {
     nc::config::ConfigImpl config{g_ConfigJSON, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
     nc::core::ActionsShortcutsManager shortcuts{g_Actions, g_Shortcuts, config};
     nc::ThemesManager themes{config, "current", "themes"};
+    std::vector<__weak FilePanelMainSplitView *> created;
+
+    ~SplitViewFixture()
+    {
+        @autoreleasepool {
+            // AppKit's NSSplitView schedules internal delayed performs on the main RunLoop that retain the split
+            // view past the test's autorelease pool. Cancel them and drain the RunLoop so every view unsubscribes
+            // from `themes` before `themes` is destroyed.
+            for( const auto &weak_split : created ) {
+                if( FilePanelMainSplitView *const split = weak_split ) {
+                    [NSObject cancelPreviousPerformRequestsWithTarget:split];
+                    for( NSView *const sub in split.subviews )
+                        [NSObject cancelPreviousPerformRequestsWithTarget:sub];
+                }
+            }
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+        }
+        for( const auto &weak_split : created )
+            CHECK(weak_split == nil);
+    }
 
     FilePanelMainSplitView *Make(NSRect _frame)
     {
-        return [[FilePanelMainSplitView alloc] initWithFrame:_frame
-                                     actionsShortcutsManager:shortcuts
-                                               themesManager:themes];
+        FilePanelMainSplitView *const split = [[FilePanelMainSplitView alloc] initWithFrame:_frame
+                                                                    actionsShortcutsManager:shortcuts
+                                                                              themesManager:themes];
+        created.emplace_back(split);
+        return split;
     }
 };
 
