@@ -1,40 +1,26 @@
 # Continuous integration
 
 Everything is driven by a single workflow, [`.github/workflows/build.yml`](../.github/workflows/build.yml).
-A push to `main` starts nothing - the maintainer triggers the gate by hand when it is wanted.
-Pull requests still run a **cheap gate only** - the Debug configuration with clang-format and
-clang-tidy, roughly a tenth of a full run. The full matrix, the integration tests and the packaging
-stay on the nightly schedule and on manual dispatches, because a run on every commit only burns the
-shared macOS runner pool and starves the queue.
+A push to `main` starts nothing - the maintainer triggers the gate by hand or via a local daily
+`workflow_dispatch` automation at off-peak hours (avoiding GitHub Actions' multi-hour `schedule`
+cron delays). Pull requests run `Debug` (with `clang-tidy` and local non-Docker integration tests)
+and `ASAN` sequentially on 1 macOS runner, while `Release`, `UBSAN`, Docker integration tests, and
+DMG packaging run via `workflow_dispatch`.
 
 ## What runs when
 
 | Event | Jobs |
 |---|---|
-| `pull_request` | gate only: `clang-format` on Linux + Debug unit tests and `clang-tidy` on 1 macOS runner, no packaging |
-| `push` to `main` | nothing - run the gate manually (see below) |
-| `schedule` (nightly) | `clang-format` on Linux, all four test configurations grouped onto 2 macOS runners (`Debug-Release` with `clang-tidy`, plus `ASAN-UBSAN`), integration tests, DMG - **skipped when `main` has not moved since the last successful nightly, or when only documentation (`.md` files / `appcast.xml`) changed** |
-| `workflow_dispatch` | `clang-format` on Linux + selected `configuration` (`Debug` default, `Release`, `ASAN`, `UBSAN`, or `all`); optionally enable `run_integration_tests`, `build_dmg`, or `publish_nightly` |
+| `pull_request` | `clang-format` on Linux + `Debug` (unit tests, local non-Docker ITs, `clang-tidy`) and `ASAN` sequentially on 1 macOS runner, no packaging |
+| `push` to `main` | nothing - run via `workflow_dispatch` (see below) |
+| `workflow_dispatch` | `clang-format` on Linux + selected `configuration` (`Debug` default, `Release`, `ASAN`, `UBSAN`, or `all` sequentially via `max-parallel: 1`); optionally enable `run_integration_tests`, `build_dmg`, or `publish_nightly` |
 
-The `preflight` job runs first on `ubuntu-latest` (a few seconds, no macOS runner). For a scheduled
-run it looks up the most recent **successful scheduled** run and compares its `head_sha` with the
-current `github.sha`. If they are the same, the macOS jobs are skipped and the run ends after the
-preflight. If they differ, it also asks the compare API for the changed files: when every changed
-path is a `.md` file or `appcast.xml` (renames from or to a non-documentation path count as
-code), the run is skipped as well. A diverged history (force push or rebase), a comparison error, an
-empty file list or the 300-file cap of the compare API all fall back to running the full build, so a
-real change is never skipped silently. A manual dispatch always proceeds - it is a deliberate action. A nightly that
-failed or was cancelled is not counted as "last successful", so a broken night is retried on the
-next day.
+The `preflight` job runs first on `ubuntu-latest` (a few seconds, no macOS runner) to resolve the
+unit-test matrix (`Debug-ASAN` on PRs, or `Debug-Release` + `ASAN-UBSAN` when `configuration=all`
+or `publish_nightly=true`).
 
 Trigger a run from the Actions tab (*Build and Test* → *Run workflow*) or with
-`gh workflow run build.yml --ref main -f configuration=all -f run_integration_tests=true`.
-
-The nightly cron runs at **00:23 UTC** (08:23 CST), off-peak for GitHub's macOS arm64 runner pool
-and offset from `:00` to avoid top-of-the-hour scheduler congestion. Scheduled runs are also the
-first thing affected by GitHub's Actions incidents, and a dropped night is not retried - if a
-nightly is missing, trigger it by hand with `gh workflow run build.yml --repo
-cfanmaoli/nimble-commander --ref main -f publish_nightly=true` and check `gh run list`.
+`gh workflow run build.yml --repo cfanmaoli/nimble-commander --ref main -f configuration=all -f run_integration_tests=true -f publish_nightly=true`.
 
 A newer run on the same branch cancels the stale one (`concurrency`), and every job has a
 `timeout-minutes` cap so a stuck build cannot hold a runner indefinitely.
@@ -61,11 +47,11 @@ A newer run on the same branch cancels the stale one (`concurrency`), and every 
 - **clang-tidy** (inside the Debug step) - `Scripts/run_clang_tidy.sh --check --use-db run_all_unit_tests.tmp`,
   reusing the compilation database that the Debug build has just produced.
 - **integration-tests** - starts the docker/colima dependencies and runs
-  `Scripts/run_all_integration_tests.sh` (all cases, including `[docker]`). Runs on `schedule`, or on
+  `Scripts/run_all_integration_tests.sh` (all cases, including `[docker]`). Runs on
   `workflow_dispatch` when `run_integration_tests` or `publish_nightly` is enabled.
 - **build-unsigned** - `Scripts/build_unsigned.sh`, producing the `nimble-commander-fork-unsigned` DMG.
-  Runs on `schedule`, or on `workflow_dispatch` when `build_dmg` or `publish_nightly` is enabled.
-- **publish-nightly** - only on a scheduled run (or a manual dispatch with `publish_nightly` ticked):
+  Runs on `workflow_dispatch` when `build_dmg` or `publish_nightly` is enabled (serialized after `integration-tests`).
+- **publish-nightly** - runs on `workflow_dispatch` when `publish_nightly` is ticked:
   recreates the rolling [`nightly` pre-release](https://github.com/cfanmaoli/nimble-commander/releases/tag/nightly)
   with the freshly built DMG as `nimble-commander-fork-nightly.dmg` plus its `.sha256`, moves the
   `nightly` tag to the built commit, and writes the commit list since the previous nightly into the
