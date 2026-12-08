@@ -1,15 +1,12 @@
 name: Build and Test
 
 on:
-  # A push does not start anything: the maintainer runs the gate manually when needed, and the
-  # nightly schedule covers the repository on its own. Pull requests run Debug (local non-Docker ITs
+  # A push does not start anything: the maintainer runs the gate manually when needed, and a local
+  # daily automation dispatches nightly runs via workflow_dispatch at off-peak hours (avoiding
+  # GitHub Actions' multi-hour cron scheduler delays). Pull requests run Debug (local non-Docker ITs
   # + clang-tidy) and ASAN unit tests sequentially on a single macOS runner, while Release, UBSAN,
-  # Docker integration tests, and packaging stay on the nightly schedule and manual dispatches.
+  # Docker integration tests, and packaging run via workflow_dispatch.
   pull_request:
-  schedule:
-    # Nightly, 04:17 UTC (12:17 CST). Off-peak for GitHub's macOS arm64 runner pool, avoiding the
-    # 00:xx UTC global nightly spike and top-of-the-hour scheduler congestion.
-    - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       configuration:
@@ -54,18 +51,14 @@ env:
 jobs:
 
   preflight:
-    # A scheduled run that would build the very same commit as the last successful nightly has
-    # nothing to add - skip the whole thing instead of burning an hour of the shared macOS runner
-    # pool. A run whose only changes since that nightly are documentation (Markdown or the
-    # appcast.xml update feed) is skipped as well: there is nothing to compile or test. Manual
-    # dispatches always run: they are deliberate.
+    # Computes the unit-test matrix for pull_request vs workflow_dispatch runs.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       proceed: ${{ steps.check.outputs.proceed }}
       unit_test_matrix: ${{ steps.check.outputs.unit_test_matrix }}
     steps:
-    - name: Skip when nothing or only documentation changed since the last successful nightly
+    - name: Resolve unit test matrix
       id: check
       uses: actions/github-script@v8
       with:
@@ -81,7 +74,7 @@ jobs:
             { name: 'ASAN-UBSAN', configs: 'ASAN UBSAN', run_tidy: false },
           ];
           let matrix;
-          if (context.eventName === 'schedule' || publish_nightly || requested_config === 'all') {
+          if (publish_nightly || requested_config === 'all') {
             matrix = full_matrix;
           } else if (context.eventName === 'workflow_dispatch') {
             matrix = [{ name: requested_config, configs: requested_config, run_tidy: requested_config === 'Debug' }];
@@ -90,134 +83,7 @@ jobs:
           }
           core.info('Unit test matrix: ' + JSON.stringify(matrix));
           core.setOutput('unit_test_matrix', JSON.stringify(matrix));
-
-          if (context.eventName !== 'schedule') {
-            core.info('Not a scheduled run - nothing to skip.');
-            core.setOutput('proceed', 'true');
-            return;
-          }
-          const runs = await github.rest.actions.listWorkflowRuns({
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            workflow_id: 'build.yml',
-            event: 'schedule',
-            per_page: 20,
-          });
-          const completed = runs.data.workflow_runs.filter(
-            run => run.id !== context.runId && run.status === 'completed'
-          );
-
-          // Classify a completed schedule run by whether unit-tests actually executed (ignoring
-          // preflight-skipped runs whose overall conclusion is 'success' even though nothing built).
-          const classifyRun = async (run) => {
-            if (run.conclusion === 'failure') return 'failure';
-            if (run.conclusion !== 'success') return 'other';
-            try {
-              const jobs = await github.rest.actions.listJobsForWorkflowRun({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                run_id: run.id,
-                per_page: 20,
-              });
-              const unitJobs = jobs.data.jobs.filter(j => j.name.startsWith('unit-tests'));
-              if (unitJobs.length === 0 || unitJobs.every(j => j.conclusion === 'skipped')) {
-                return 'skipped';
-              }
-              return unitJobs.every(j => j.conclusion === 'success') ? 'success' : 'other';
-            } catch (error) {
-              core.info(`Could not inspect jobs for run ${run.id}: ${error.message}`);
-              return 'other';
-            }
-          };
-
-          let previous = null;
-          let consecutive_failures = 0;
-          let counting_head_failures = true;
-          for (const run of completed) {
-            const kind = await classifyRun(run);
-            if (kind === 'skipped') continue;
-            if (counting_head_failures) {
-              if (run.head_sha === context.sha) {
-                if (kind === 'failure') {
-                  consecutive_failures += 1;
-                } else if (kind === 'success') {
-                  counting_head_failures = false;
-                }
-              } else {
-                counting_head_failures = false;
-              }
-            }
-            if (!previous && kind === 'success') {
-              previous = run;
-            }
-            if (previous && !counting_head_failures) break;
-          }
-
-          // Stop burning macOS runners night after night on the exact same broken commit:
-          // allow 1 automatic retry for transient infra flakes, then pause until a new commit lands
-          // or the maintainer triggers workflow_dispatch.
-          if (consecutive_failures >= 2) {
-            core.info(`Commit ${context.sha} has already failed ${consecutive_failures} scheduled runs - skipping further retries until a new commit lands or workflow_dispatch is triggered.`);
-            core.setOutput('proceed', 'false');
-            return;
-          }
-
-          if (!previous) {
-            core.info('No previous successful nightly - running.');
-            core.setOutput('proceed', 'true');
-            return;
-          }
-          core.info(`Previous successful nightly: ${previous.head_sha} (${previous.created_at})`);
-          core.info(`Current head:                   ${context.sha}`);
-          if (previous.head_sha === context.sha) {
-            core.info('Nothing was pushed since the last successful nightly - skipping.');
-            core.setOutput('proceed', 'false');
-            return;
-          }
-
-          // The head moved. It still may have moved only through documentation commits (Markdown
-          // or the appcast update feed) - there is nothing to compile, so compare the two trees
-          // instead of running the whole matrix.
-          let comparison;
-          try {
-            comparison = await github.rest.repos.compareCommits({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              base: previous.head_sha,
-              head: context.sha,
-              per_page: 100,
-            });
-          } catch (error) {
-            core.info('Could not compare the nightly head with the current head: ' + error.message + ' - running.');
-            core.setOutput('proceed', 'true');
-            return;
-          }
-          const data = comparison.data;
-          const files = Array.isArray(data.files) ? data.files : [];
-          core.info('Changes since that nightly: status=' + data.status + ', commits=' + (data.total_commits ?? '?') + ', files=' + files.length);
-
-          // A diverged history (force push, rebase) or a truncated file list cannot be classified
-          // safely - build rather than skipping a real change.
-          if (data.status !== 'ahead' || files.length === 0 || files.length >= 300) {
-            core.info('The comparison is not a complete, straightforward set of changes - running.');
-            core.setOutput('proceed', 'true');
-            return;
-          }
-
-          const is_documentation = name => typeof name === 'string' &&
-              (name.toLowerCase().endsWith('.md') || name.toLowerCase() === 'appcast.xml');
-          const docs_only = files.every(file => {
-            if (!is_documentation(file.filename)) return false;
-            // A rename from a non-documentation path (or to one) is a code change in disguise.
-            if (file.previous_filename !== undefined && !is_documentation(file.previous_filename)) return false;
-            return true;
-          });
-          if (docs_only) {
-            core.info('Only documentation (Markdown/appcast.xml) changed since the last successful nightly - skipping.');
-          } else {
-            core.info('Non-documentation files changed since the last successful nightly - running.');
-          }
-          core.setOutput('proceed', docs_only ? 'false' : 'true');
+          core.setOutput('proceed', 'true');
 
   clang-format:
     # Run formatting checks on fast Linux runners before acquiring any macOS runners.
@@ -315,9 +181,9 @@ jobs:
         if-no-files-found: ignore
 
   integration-tests:
-    # The docker/colima setup is the most fragile part of the pipeline, so it only runs nightly or
-    # when a manual dispatch explicitly requests integration tests or a nightly publish.
-    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.run_integration_tests || inputs.publish_nightly)) }}
+    # The docker/colima setup is the most fragile part of the pipeline, so it only runs when a
+    # workflow_dispatch explicitly requests integration tests or a nightly publish.
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.run_integration_tests || inputs.publish_nightly) }}
     needs: unit-tests
     runs-on: macos-26
     timeout-minutes: 60
@@ -360,13 +226,13 @@ jobs:
       run: cd Scripts && ./run_all_integration_tests.sh
 
   publish-nightly:
-    # Turns the unsigned DMG of a scheduled run into the rolling 'nightly' pre-release. The tag
+    # Turns the unsigned DMG of a nightly dispatch into the rolling 'nightly' pre-release. The tag
     # and the release are recreated every night, so the download links stay stable while the
     # assets always point at the last built commit. Integration tests are a release gate.
     needs: [preflight, build-unsigned, integration-tests]
     if: |
       needs.preflight.outputs.proceed == 'true' &&
-      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish_nightly))
+      github.event_name == 'workflow_dispatch' && inputs.publish_nightly
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -446,7 +312,7 @@ jobs:
     # Runs after integration-tests (when enabled) so peak macOS concurrency stays at 1 and a
     # failing integration-test run never wastes a runner building an unpublishable DMG.
     needs: [unit-tests, integration-tests]
-    if: ${{ !cancelled() && needs.unit-tests.result == 'success' && (needs.integration-tests.result == 'success' || needs.integration-tests.result == 'skipped') && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.build_dmg || inputs.publish_nightly))) }}
+    if: ${{ !cancelled() && needs.unit-tests.result == 'success' && (needs.integration-tests.result == 'success' || needs.integration-tests.result == 'skipped') && github.event_name == 'workflow_dispatch' && (inputs.build_dmg || inputs.publish_nightly) }}
     runs-on: macos-26
     timeout-minutes: 40
     steps:
