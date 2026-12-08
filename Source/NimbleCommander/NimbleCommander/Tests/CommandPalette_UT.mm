@@ -130,6 +130,30 @@ TEST_CASE(PREFIX "The palette defaults to Cmd+P and the panel alias can be reass
     CHECK([dispatcher bidForHandlingKeyDown:custom forPanelView:nil] == priority::High);
 }
 
+TEST_CASE(PREFIX "The default keys inside an open palette don't collide")
+{
+    nc::config::ConfigImpl config{"{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
+    nc::core::ActionsShortcutsManager manager{
+        nc::bootstrap::g_ActionsTags, nc::bootstrap::g_DefaultActionShortcuts, config};
+    std::vector<nc::utility::ActionShortcut> used;
+    size_t palette_actions = 0;
+    for( const auto &[action, tag] : nc::bootstrap::g_ActionsTags ) {
+        if( !IsPaletteHotkey(action) )
+            continue;
+        ++palette_actions;
+        const auto shortcuts = manager.ShortcutsFromAction(action);
+        REQUIRE(shortcuts);
+        for( const auto &shortcut : *shortcuts ) {
+            INFO(action);
+            CHECK(std::ranges::find(used, shortcut) == used.end());
+            used.push_back(shortcut);
+        }
+    }
+    CHECK(palette_actions == 9);
+    CHECK_FALSE(IsPaletteHotkey("menu.go.enclosing_folder"));
+    CHECK_FALSE(IsPaletteHotkey("panel.open_with_palette"));
+}
+
 TEST_CASE(PREFIX "A pending application scan leaves command search and dismissal usable")
 {
     [NSApplication sharedApplication];
@@ -244,10 +268,29 @@ TEST_CASE(PREFIX "A pending application scan leaves command search and dismissal
         REQUIRE(manager.SetShortcutOverride("menu.command.panel_folder_palette", nc::utility::ActionShortcut{"^⌘b"}));
         NSEvent *const old = PaletteKey(@"p", 35, NSEventModifierFlagControl | NSEventModifierFlagCommand);
         NSEvent *const rebound = PaletteKey(@"b", 11, NSEventModifierFlagControl | NSEventModifierFlagCommand);
-        CHECK_FALSE([palette commandPopover:popover performKeyEquivalent:old]);
+        // The palette keeps the old key from the menus, but it no longer switches the target.
+        CHECK([palette commandPopover:popover performKeyEquivalent:old]);
         CHECK_FALSE(has_result(@"copy", @"Copy Path"));
         REQUIRE([palette commandPopover:popover performKeyEquivalent:rebound]);
         CHECK(has_result(@"copy", @"Copy Path"));
+    }
+
+    SECTION("The section and target shortcuts follow their bindings in Settings")
+    {
+        const auto arrow = [](unichar _key, unsigned short _key_code, NSEventModifierFlags _modifiers) {
+            return PaletteKey([NSString stringWithCharacters:&_key length:1],
+                              _key_code,
+                              _modifiers | NSEventModifierFlagNumericPad | NSEventModifierFlagFunction);
+        };
+        constexpr auto cmd = NSEventModifierFlagCommand;
+        constexpr auto opt_cmd = NSEventModifierFlagOption | NSEventModifierFlagCommand;
+        REQUIRE(manager.SetShortcutOverride("palette.target_panel_folder", nc::utility::ActionShortcut{"⌥⌘\uF703"}));
+        CHECK([palette commandPopover:popover performKeyEquivalent:arrow(NSRightArrowFunctionKey, 124, cmd)]);
+        CHECK_FALSE(has_result(@"copy", @"Copy Path"));
+        REQUIRE([palette commandPopover:popover performKeyEquivalent:arrow(NSRightArrowFunctionKey, 124, opt_cmd)]);
+        CHECK(has_result(@"copy", @"Copy Path"));
+        REQUIRE([palette commandPopover:popover performKeyEquivalent:arrow(NSLeftArrowFunctionKey, 123, cmd)]);
+        CHECK(has_result(@"copy", @"Copy folder fixture"));
     }
 
     SECTION("A visible palette keeps the search and refreshes the results when the target changes")
@@ -296,6 +339,15 @@ TEST_CASE(PREFIX "A pending application scan leaves command search and dismissal
         REQUIRE(field != nil);
         REQUIRE(picker != nil);
         REQUIRE(table != nil);
+        // The row under the search field shows the palette's current shortcuts.
+        NSMutableArray<NSString *> *const hints = [NSMutableArray array];
+        for( NSView *view in window.contentView.subviews )
+            if( [view isKindOfClass:NSStackView.class] )
+                for( NSView *child in static_cast<NSStackView *>(view).arrangedSubviews )
+                    if( [child isKindOfClass:NSTextField.class] )
+                        [hints addObject:static_cast<NSTextField *>(child).stringValue];
+        CHECK([hints containsObject:@"⌘← ⌘→ ⌃⌘P"]);
+        CHECK([hints containsObject:@"⌘↑ ⌘↓ Sections"]);
         NSTextView *const editor = static_cast<NSTextView *>(field.currentEditor);
         REQUIRE(editor != nil);
         CHECK(window.firstResponder == editor);
@@ -338,6 +390,56 @@ TEST_CASE(PREFIX "A pending application scan leaves command search and dismissal
         REQUIRE([window performKeyEquivalent:PaletteKey(@"\x7f", 51, NSEventModifierFlagCommand)]);
         CHECK(picker.selectedSegment == 0);
         CHECK(shows(@"Copy fixture"));
+
+        // Cmd+Left and Cmd+Right pick the target on that side of the picker and keep the search.
+        const auto arrow = [](unichar _key, unsigned short _key_code, NSEventModifierFlags _modifiers) {
+            return PaletteKey([NSString stringWithCharacters:&_key length:1],
+                              _key_code,
+                              _modifiers | NSEventModifierFlagNumericPad | NSEventModifierFlagFunction);
+        };
+        NSEvent *const cmd_left = arrow(NSLeftArrowFunctionKey, 123, NSEventModifierFlagCommand);
+        NSEvent *const cmd_right = arrow(NSRightArrowFunctionKey, 124, NSEventModifierFlagCommand);
+        REQUIRE([window performKeyEquivalent:cmd_right]);
+        CHECK(picker.selectedSegment == 1);
+        CHECK(shows(@"Copy Path"));
+        REQUIRE([window performKeyEquivalent:cmd_right]);
+        CHECK(picker.selectedSegment == 1);
+        REQUIRE([window performKeyEquivalent:cmd_left]);
+        CHECK(picker.selectedSegment == 0);
+        CHECK(shows(@"Copy fixture"));
+        CHECK([field.currentEditor.string isEqualToString:@"copy"]);
+        // Shift+Cmd+Left still selects the search text.
+        REQUIRE([window performKeyEquivalent:arrow(NSRightArrowFunctionKey, 124, 0)]);
+        REQUIRE(NSEqualRanges(field.currentEditor.selectedRange, NSMakeRange(4, 0)));
+        REQUIRE([window performKeyEquivalent:arrow(NSLeftArrowFunctionKey,
+                                                   123,
+                                                   NSEventModifierFlagCommand | NSEventModifierFlagShift)]);
+        CHECK(NSEqualRanges(field.currentEditor.selectedRange, NSMakeRange(0, 4)));
+        CHECK(picker.selectedSegment == 0);
+
+        // Cmd+Down and Cmd+Up jump between the sections.
+        REQUIRE([window performKeyEquivalent:cmd_right]);
+        REQUIRE(complete != nil);
+        complete(apps);
+        NSTextView *const folder_editor = static_cast<NSTextView *>(field.currentEditor);
+        REQUIRE(folder_editor != nil);
+        [folder_editor selectAll:nil];
+        [folder_editor deleteBackward:nil];
+        REQUIRE(shows(@"Fixture Viewer"));
+        const auto selected_title = [&]() -> NSString * {
+            const NSInteger row = table.selectedRow;
+            if( row < 0 )
+                return nil;
+            NSView *const view = [table viewAtColumn:[table columnWithIdentifier:@"L"] row:row makeIfNecessary:YES];
+            return [view isKindOfClass:NSTableCellView.class]
+                       ? static_cast<NSTableCellView *>(view).textField.stringValue
+                       : nil;
+        };
+        CHECK([selected_title() isEqualToString:@"Open in Finder"]);
+        REQUIRE([window performKeyEquivalent:arrow(NSDownArrowFunctionKey, 125, NSEventModifierFlagCommand)]);
+        CHECK([selected_title() isEqualToString:@"Fixture Viewer"]);
+        REQUIRE([window performKeyEquivalent:arrow(NSUpArrowFunctionKey, 126, NSEventModifierFlagCommand)]);
+        CHECK([selected_title() isEqualToString:@"Open in Finder"]);
     }
 
     SECTION("Dismissal discards the outstanding reply")
@@ -349,6 +451,251 @@ TEST_CASE(PREFIX "A pending application scan leaves command search and dismissal
         CHECK_FALSE(has_result(@"viewer", @"Fixture Viewer"));
         CHECK(requests == 1);
     }
+}
+
+TEST_CASE(PREFIX "A visible palette shows and uses the current bindings")
+{
+    [NSApplication sharedApplication];
+    nc::config::ConfigImpl config{"{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
+    nc::core::ActionsShortcutsManager manager{
+        nc::bootstrap::g_ActionsTags, nc::bootstrap::g_DefaultActionShortcuts, config};
+    nc::utility::TemporaryFileStorageImpl temporary{NSTemporaryDirectory().fileSystemRepresentation, "palette-test"};
+    nc::utility::UTIDBImpl uti;
+    nc::panel::FileOpener opener{temporary, uti, 0};
+    nc::vfs::ListingInput input;
+    input.hosts[0] = VFSHost::DummyHost();
+    input.directories[0] = "/project/";
+    input.filenames.emplace_back("file.txt");
+    input.unix_modes.emplace_back(S_IFREG | 0644);
+    input.unix_types.emplace_back(DT_REG);
+    const VFSListingItem entry{VFSListing::Build(std::move(input)), 0};
+    [[clang::objc_precise_lifetime]] NCCommandPaletteUTPanel *const panel =
+        [[NCCommandPaletteUTPanel alloc] initWithItem:entry];
+    NSMenuItem *const menu_item = [[NSMenuItem alloc] initWithTitle:@"Copy fixture" action:nil keyEquivalent:@""];
+    std::vector<MenuCommand> commands{{.item = menu_item, .path = menu_item.title}};
+    using namespace nc::panel::actions;
+    __block OpenWithApplicationsCompletion complete = nil;
+    const OpenWithApplicationsRequest request = ^OpenWithApplications(OpenWithApplicationsCompletion _completion) {
+      complete = [_completion copy];
+      return {};
+    };
+    const auto make_palette = [&](bool _folder, NSURL *_url) {
+        return [[NCCommandPaletteController alloc] initWithPanel:static_cast<PanelController *>(static_cast<id>(panel))
+                                                        commands:commands
+                                                    folderSearch:[[NCCommandPaletteUTFolderSearch alloc] init]
+                                                     panelFolder:_url
+                                              targetsPanelFolder:_folder
+                                                      fileOpener:opener
+                                                shortcutsManager:manager
+                                             requestApplications:request];
+    };
+    NSURL *const folder_url = [NSURL fileURLWithPath:@"/fixture" isDirectory:YES];
+    const auto apps = std::make_shared<const std::vector<OpenWithApplication>>(
+        std::vector<OpenWithApplication>{{.path = @"/System/Applications/Calculator.app", .name = @"Fixture Viewer"}});
+
+    REQUIRE(manager.SetShortcutOverride("palette.previous_section", nc::utility::ActionShortcut{"⌥⌘\uF700"}));
+    REQUIRE(manager.SetShortcutOverride("palette.next_section", nc::utility::ActionShortcut{"⌥\uF701"}));
+    REQUIRE(manager.SetShortcutOverride("palette.target_selection", nc::utility::ActionShortcut{}));
+    NSScreen *const screen = NSScreen.mainScreen;
+    REQUIRE(screen != nil);
+    const NSRect screen_frame = screen.visibleFrame;
+    NSWindow *const host = [[NSWindow alloc]
+        initWithContentRect:NSMakeRect(NSMidX(screen_frame) - 240., NSMidY(screen_frame) - 160., 480., 320.)
+                  styleMask:NSWindowStyleMaskBorderless
+                    backing:NSBackingStoreBuffered
+                      defer:true];
+    host.releasedWhenClosed = false;
+    const auto close_host = at_scope_end([&] { [host close]; });
+    struct Shown {
+        NSWindow *window = nil;
+        NSTextField *field = nil;
+        NSTableView *table = nil;
+        bool picker = false;
+        NSMutableArray<NSString *> *hints = [NSMutableArray array];
+    };
+    const auto show = [&](NCCommandPaletteController *_palette) {
+        const auto bounds = host.contentView.bounds;
+        [_palette showRelativeToRect:NSMakeRect(0., NSHeight(bounds) - 8., NSWidth(bounds), 0.)
+                              ofView:host.contentView];
+        Shown shown;
+        for( NSWindow *candidate in NSApp.windows )
+            if( [candidate isKindOfClass:NSClassFromString(@"NCCommandPopoverWindow")] && candidate.isVisible )
+                shown.window = candidate;
+        if( shown.window == nil )
+            return shown;
+        for( NSView *view in shown.window.contentView.subviews ) {
+            if( [view isKindOfClass:NSTextField.class] )
+                shown.field = static_cast<NSTextField *>(view);
+            if( [view isKindOfClass:NSScrollView.class] )
+                shown.table = static_cast<NSTableView *>(static_cast<NSScrollView *>(view).documentView);
+            if( [view isKindOfClass:NSStackView.class] )
+                for( NSView *child in static_cast<NSStackView *>(view).arrangedSubviews ) {
+                    if( [child isKindOfClass:NSSegmentedControl.class] )
+                        shown.picker = true;
+                    else if( [child isKindOfClass:NSTextField.class] )
+                        [shown.hints addObject:static_cast<NSTextField *>(child).stringValue];
+                }
+        }
+        return shown;
+    };
+
+    // Without a panel folder, the row shows only the section keys.
+    NCCommandPaletteController *const remote_palette = make_palette(false, nil);
+    const Shown remote = show(remote_palette);
+    REQUIRE(remote.window != nil);
+    CHECK_FALSE(remote.picker);
+    CHECK([remote.hints isEqualToArray:@[@"⌥⌘↑ ⌥↓ Sections", @"⇧⌘↑ ⇧⌘↓ Start/End"]]);
+    [remote_palette close];
+
+    // An unbound action drops out of the hint.
+    NCCommandPaletteController *const local_palette = make_palette(false, folder_url);
+    const auto close_local = at_scope_end([&] { [local_palette close]; });
+    const Shown local = show(local_palette);
+    REQUIRE(local.window != nil);
+    REQUIRE(local.field != nil);
+    REQUIRE(local.table != nil);
+    CHECK(local.picker);
+    CHECK([local.hints containsObject:@"⌘→ ⌃⌘P"]);
+    CHECK([local.hints containsObject:@"⌥⌘↑ ⌥↓ Sections"]);
+
+    // Two sections: the panel folder's actions and the apps.
+    REQUIRE([local.window performKeyEquivalent:PaletteKey(@"\uF703", 124, NSEventModifierFlagCommand)]);
+    REQUIRE(complete != nil);
+    complete(apps);
+    const auto selected_title = [&]() -> NSString * {
+        const NSInteger row = local.table.selectedRow;
+        if( row < 0 )
+            return nil;
+        NSView *const view = [local.table viewAtColumn:[local.table columnWithIdentifier:@"L"]
+                                                   row:row
+                                       makeIfNecessary:YES];
+        return [view isKindOfClass:NSTableCellView.class] ? static_cast<NSTableCellView *>(view).textField.stringValue
+                                                          : nil;
+    };
+    REQUIRE([selected_title() isEqualToString:@"Open in Finder"]);
+    // Option+Down is an arrow key, so it reaches the palette like the default Command+Down.
+    REQUIRE([local.window performKeyEquivalent:PaletteKey(@"\uF701", 125, NSEventModifierFlagOption)]);
+    CHECK([selected_title() isEqualToString:@"Fixture Viewer"]);
+    CHECK([local.field.stringValue isEqualToString:@""]);
+    REQUIRE([local.window
+        performKeyEquivalent:PaletteKey(@"\uF700", 126, NSEventModifierFlagOption | NSEventModifierFlagCommand)]);
+    CHECK([selected_title() isEqualToString:@"Open in Finder"]);
+
+    // Shift+Cmd+Down and Shift+Cmd+Up go to the end and the start of the section, then on to the next or previous one.
+    const auto shift_cmd = [&](unichar _key, unsigned short _key_code) {
+        return [local.window performKeyEquivalent:PaletteKey([NSString stringWithCharacters:&_key length:1],
+                                                             _key_code,
+                                                             NSEventModifierFlagShift | NSEventModifierFlagCommand)];
+    };
+    REQUIRE(shift_cmd(NSDownArrowFunctionKey, 125));
+    CHECK([selected_title() isEqualToString:@"Copy Path"]);
+    REQUIRE(shift_cmd(NSDownArrowFunctionKey, 125));
+    CHECK([selected_title() isEqualToString:@"Fixture Viewer"]);
+    REQUIRE(shift_cmd(NSDownArrowFunctionKey, 125));
+    CHECK([selected_title() isEqualToString:@"Fixture Viewer"]);
+    REQUIRE(shift_cmd(NSUpArrowFunctionKey, 126));
+    CHECK([selected_title() isEqualToString:@"Open in Finder"]);
+    REQUIRE(shift_cmd(NSDownArrowFunctionKey, 125));
+    REQUIRE([selected_title() isEqualToString:@"Copy Path"]);
+    REQUIRE(shift_cmd(NSUpArrowFunctionKey, 126));
+    CHECK([selected_title() isEqualToString:@"Open in Finder"]);
+
+    // Other shortcuts never reach the menus: F8 (Move to Trash) and Cmd+O do nothing, whether the list or the search
+    // field has the focus, while the arrows, Select All and Cmd+Backspace still work there.
+    const auto key = [&](NSString *_key, unsigned short _key_code, NSEventModifierFlags _modifiers) {
+        return [local.window performKeyEquivalent:PaletteKey(_key, _key_code, _modifiers)];
+    };
+    constexpr auto arrow_flags = NSEventModifierFlagNumericPad | NSEventModifierFlagFunction;
+    REQUIRE([local.window makeFirstResponder:local.table]);
+    CHECK(key(@"\uF70B", 100, NSEventModifierFlagFunction));
+    CHECK(key(@"o", 31, NSEventModifierFlagCommand));
+    CHECK([selected_title() isEqualToString:@"Open in Finder"]);
+    CHECK([local.field.stringValue isEqualToString:@""]);
+    // Ctrl+Return (Show Context Menu) doesn't run the selected result either.
+    CHECK(key(@"\r", 36, NSEventModifierFlagControl));
+    CHECK(key(@"a", 0, NSEventModifierFlagControl));
+    CHECK(local.window.isVisible);
+    CHECK([selected_title() isEqualToString:@"Open in Finder"]);
+    CHECK(key(@"\uF701", 125, arrow_flags));
+    CHECK([selected_title() isEqualToString:@"Copy Path"]);
+
+    REQUIRE([local.window makeFirstResponder:local.field]);
+    NSTextView *const editor = static_cast<NSTextView *>(local.field.currentEditor);
+    REQUIRE(editor != nil);
+    [editor insertText:@"open" replacementRange:editor.selectedRange];
+    // Ends the typing's undo group, as the end of a key event does.
+    [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:NSDate.date];
+    CHECK(key(@"\uF70B", 100, NSEventModifierFlagFunction));
+    CHECK(key(@"o", 31, NSEventModifierFlagCommand));
+    CHECK(key(@"m", 46, NSEventModifierFlagControl));
+    CHECK(key(@"\r", 36, NSEventModifierFlagControl));
+    CHECK(key(@"o", 31, NSEventModifierFlagControl | NSEventModifierFlagOption));
+    // Shift+Ctrl+Tab (Show Previous Tab) keeps the focus in the search.
+    CHECK(key(@"\x19", 48, NSEventModifierFlagControl | NSEventModifierFlagShift));
+    CHECK(local.window.firstResponder == editor);
+    CHECK(local.window.isVisible);
+    CHECK([editor.string isEqualToString:@"open"]);
+    // Option+Esc asks for word completion as well.
+    [editor doCommandBySelector:@selector(complete:)];
+    CHECK([editor.string isEqualToString:@"open"]);
+    // F5 (Copy in the menu) is also the text system's key for word completion, which the search doesn't offer.
+    const auto visible_windows = [] {
+        size_t count = 0;
+        for( NSWindow *window in NSApp.windows )
+            count += window.isVisible ? 1 : 0;
+        return count;
+    };
+    const auto windows_before_f5 = visible_windows();
+    CHECK(key(@"\uF708", 96, NSEventModifierFlagFunction));
+    CHECK(visible_windows() == windows_before_f5);
+    CHECK([editor.string isEqualToString:@"open"]);
+    CHECK(key(@"a", 0, NSEventModifierFlagCommand));
+    CHECK(NSEqualRanges(editor.selectedRange, NSMakeRange(0, 4)));
+    CHECK(key(@"\uF703", 124, arrow_flags));
+    CHECK(NSEqualRanges(editor.selectedRange, NSMakeRange(4, 0)));
+    // On a Russian layout Cmd+A types Cmd+Ф, and still selects all.
+    CHECK(key(@"ф", 0, NSEventModifierFlagCommand));
+    CHECK(NSEqualRanges(editor.selectedRange, NSMakeRange(0, 4)));
+    CHECK(key(@"\uF703", 124, arrow_flags));
+    CHECK(key(@"\x7f", 51, NSEventModifierFlagCommand));
+    CHECK([editor.string isEqualToString:@""]);
+    CHECK(key(@"z", 6, NSEventModifierFlagCommand));
+    CHECK([editor.string isEqualToString:@"open"]);
+    CHECK(key(@"Z", 6, NSEventModifierFlagCommand | NSEventModifierFlagShift));
+    CHECK([editor.string isEqualToString:@""]);
+}
+
+TEST_CASE(PREFIX "An open palette keeps other shortcuts from the menus")
+{
+    using nc::utility::ActionShortcut;
+    for( const char *typed :
+         {"\uF70b", "⇧\uF70b", "⌘\x7f", "⌥\x7f", "⌘\uF728", "⇧⌘\uF702", "\uF701", "^a", "^m", "^\uF709", "^⌥\uF702"} )
+        CHECK(IsTypedPaletteKey(ActionShortcut{typed}));
+    for( const char *refused :
+         {"⌘o", "⌘q", "⌘w", "^⌘a", "⇧⌘n", "⌥⌘\x1b", "⌘1", "^\r", "^\x03", "^\t", "⇧^\t", "⇧^\x19", "^⌥o", "^⌥k"} )
+        CHECK_FALSE(IsTypedPaletteKey(ActionShortcut{refused}));
+}
+
+TEST_CASE(PREFIX "Settings only gives the palette keys that don't type into its search")
+{
+    using nc::utility::ActionShortcut;
+    for( const char *action : {"palette.previous_section",
+                               "palette.next_section",
+                               "palette.section_start",
+                               "palette.section_end",
+                               "palette.target_selection",
+                               "palette.target_panel_folder"} ) {
+        INFO(action);
+        for( const char *allowed :
+             {"⌘\uF701", "^n", "^⌥⌘j", "\uF701", "⌥\uF700", "⇧\uF702", "\uF704", "\uF72C", "\uF729"} )
+            CHECK(CanAssignShortcut(action, ActionShortcut{allowed}));
+        CHECK(CanAssignShortcut(action, ActionShortcut{}));
+        for( const char *refused : {"j", "⇧j", "⌥j", "1", " ", "\t", "\r", "\x1b", "\x7f", "\uF728"} )
+            CHECK_FALSE(CanAssignShortcut(action, ActionShortcut{refused}));
+    }
+    // Other actions keep accepting single keys, e.g. Space for the panel preview.
+    CHECK(CanAssignShortcut("panel.show_preview", ActionShortcut{" "}));
+    CHECK(CanAssignShortcut("panel.go_root", ActionShortcut{"/"}));
 }
 
 // A target which reports its menu items as enabled or disabled
