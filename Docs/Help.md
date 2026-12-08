@@ -87,7 +87,7 @@ Admin Mode lets Nimble Commander-Fork perform privileged filesystem operations (
 
 ## Language Packs & Importing Settings
 
-- **Language Packs** (`Preferences > Language`): Nimble Commander-Fork ships with built-in English, Russian, and Simplified Chinese localizations, and supports exporting, translating, and importing custom language packs. Community-maintained packs are available in [nc-language](https://github.com/cfanmaoli/nc-language).
+- **Language Packs** (`Preferences > Language`): Nimble Commander-Fork ships with built-in English and Simplified Chinese localizations, and supports exporting, translating, and importing custom language packs. Community-maintained packs are available in [nc-language](https://github.com/cfanmaoli/nc-language).
 - **Import Settings** (`Preferences > General > Import Settings`): You can import preferences, saved tabs, network connections, language packs, and syntax highlighting from an existing installation of the original Nimble Commander app.
 
 # File Panels

@@ -316,7 +316,6 @@
 			knownRegions = (
 				en,
 				Base,
-				ru,
 				zh-Hans,
 			);
 			mainGroup = CF8D0D4F1D9E4D7400ADFF14;
