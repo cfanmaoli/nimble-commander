@@ -252,11 +252,14 @@ jobs:
     name: unit-tests (${{ matrix.group.name }})
     steps:
     - name: Select the Xcode version
+      id: xcode
       run: |
         if [ -d "/Applications/Xcode_${XC_VERSION}.app" ]; then
           sudo xcode-select -s "/Applications/Xcode_${XC_VERSION}.app"
         fi
-        xcodebuild -version
+        xcode_version=$(xcodebuild -version)
+        printf '%s\n' "$xcode_version"
+        printf 'cache-toolchain=%s\n' "$(printf '%s\n' "$xcode_version" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
     - uses: actions/checkout@v5
       with:
         # Include the base parent of the synthetic PR merge commit used for the build.
@@ -272,8 +275,17 @@ jobs:
     - name: Install LLVM
       if: matrix.group.run_tidy
       run: brew install llvm@${{ env.LLVM_VERSION }}
+    - name: Cache Xcode compilation outputs
+      id: xcode_cache
+      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/nc-xcode-cas
+        key: xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.cache-toolchain }}-${{ github.sha }}
+        restore-keys: xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.cache-toolchain }}-
     - name: Build and run the unit tests
       env:
+        NC_XCODE_CACHE_PATH: ${{ steps.xcode_cache.outcome == 'success' && format('{0}/nc-xcode-cas', runner.temp) || '' }}
         CONFIGS: ${{ matrix.group.configs }}
         RUN_TIDY: ${{ matrix.group.run_tidy }}
         CLANG_TIDY_BASE: ${{ github.event.pull_request.base.sha || '' }}
@@ -289,6 +301,9 @@ jobs:
             # The "All" build also produces the integration test binaries, so run them as well,
             # minus the cases that need the Docker containers (those stay on the nightly job).
             (cd Scripts && EMIT_COMPILE_DB=1 RUN_LOCAL_INTEGRATION_TESTS=1 SAVE_LOG_TO="$log_out" ./run_all_unit_tests.sh "$cfg")
+            if [ -n "${NC_XCODE_CACHE_PATH:-}" ]; then
+              grep -E 'hits / [0-9]+ cacheable tasks' "$log_out" || true
+            fi
             echo "::endgroup::"
             echo "::group::clang-tidy"
             llvm_bin="$(brew --prefix)/opt/llvm@${LLVM_VERSION}/bin"
@@ -302,6 +317,9 @@ jobs:
             echo "::endgroup::"
           else
             (cd Scripts && SAVE_LOG_TO="$log_out" ./run_all_unit_tests.sh "$cfg")
+            if [ -n "${NC_XCODE_CACHE_PATH:-}" ]; then
+              grep -E 'hits / [0-9]+ cacheable tasks' "$log_out" || true
+            fi
             echo "::endgroup::"
           fi
         done

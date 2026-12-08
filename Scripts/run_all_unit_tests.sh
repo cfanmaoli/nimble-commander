@@ -3,6 +3,7 @@
 #   EMIT_COMPILE_DB=1              build the whole project and keep compile_commands.json for clang-tidy
 #   RUN_LOCAL_INTEGRATION_TESTS=1  also run the integration tests, minus the [docker] cases
 #   SAVE_LOG_TO=<path>             copy xcodebuild.log to <path> on exit (success or failure)
+#   NC_XCODE_CACHE_PATH=<dir>      optional Xcode compiler cache directory, outside the build directory
 
 set -e
 set -o pipefail
@@ -82,6 +83,16 @@ if [ -n "${RUN_LOCAL_INTEGRATION_TESTS:-}" ]; then
     BUILD_TARGET="All"
 fi
 
+cache_settings=()
+if [[ -n ${NC_XCODE_CACHE_PATH:-} ]]; then
+    cache_settings=(
+        COMPILATION_CACHE_ENABLE_CACHING=YES
+        COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+        COMPILATION_CACHE_LIMIT_SIZE=2G
+        "COMPILATION_CACHE_CAS_PATH=${NC_XCODE_CACHE_PATH}"
+    )
+fi
+
 # Build the xcodebuild execution command
 XC="xcodebuild \
     -project ${XCODEPROJ} \
@@ -134,12 +145,17 @@ for ((i=0; i<${#names[@]}; i++)); do
     binary_paths+=("${dirs[$i]}/${names[$i]}")
 done
 
-# Now actually build the unit tests
+# Now actually build the unit tests.
+# xcpretty only records compiler commands that end with the output object path.
+# Keep the raw log, but remove Xcode's trailing cache flags from the formatter input.
+formatter_args=()
 if [ -n "${EMIT_COMPILE_DB:-}" ]; then
-    ${XC} build | tee -a ${LOG_FILE} | xcpretty -r json-compilation-database --output "${BUILD_DIR}/compile_commands.json"
-else
-    ${XC} build | tee -a ${LOG_FILE} | xcpretty
+    formatter_args=(-r json-compilation-database --output "${BUILD_DIR}/compile_commands.json")
 fi
+${XC} "${cache_settings[@]}" build 2>&1 \
+    | tee -a "${LOG_FILE}" \
+    | sed -E '/^[[:space:]]*[^[:space:]]*\/clang .* -c /s/( -Xclang -fcas-backend| -mllvm -cas-friendly-debug-info)+$//' \
+    | xcpretty "${formatter_args[@]}"
 
 # Run the produced binaries
 for path in "${binary_paths[@]}"; do
