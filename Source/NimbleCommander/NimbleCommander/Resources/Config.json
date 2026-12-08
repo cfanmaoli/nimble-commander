@@ -154,7 +154,16 @@
              * Allow modifying supported local archives (ZIP, TAR family, unencrypted 7z) directly inside panels
              */
             "allowArchiveEditing": true,
-            
+
+            /**
+             * Where to show folders and items sent from other apps: the "Reveal in Nimble Commander-Fork" and
+             * "Open Folder in Nimble Commander-Fork" services, files dropped on the Dock icon and `open -a`.
+             * 0 - a new tab in the last active pane of the frontmost window,
+             * 1 - the current tab of that pane,
+             * 2 - a new window.
+             */
+            "externalRevealTarget": 0,
+
             /**
              * Which extensions should be treated as potential executables when deciding what to do upon Enter key pressed
              */

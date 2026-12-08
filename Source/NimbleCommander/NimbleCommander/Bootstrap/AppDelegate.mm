@@ -46,6 +46,7 @@
 #include <NimbleCommander/Core/SandboxManager.h>
 #include <NimbleCommander/Core/Dock.h>
 #include <NimbleCommander/Core/ServicesHandler.h>
+#include <NimbleCommander/Core/ExternalReveal.h>
 #include <NimbleCommander/Core/LanguagePack.h>
 #include <NimbleCommander/Core/ConfigBackedNetworkConnectionsManager.h>
 #include <NimbleCommander/Core/ConnectionsMenuDelegate.h>
@@ -391,13 +392,18 @@ static NCAppDelegate *g_Me = nil;
     }
 }
 
-- (void)applicationDidFinishLaunching:(NSNotification *) [[maybe_unused]] _notification
+- (void)applicationDidFinishLaunching:(NSNotification *)_notification
 {
     m_FinishedLaunching.toggle();
 
-    if( self.mainWindowControllers.empty() )
+    if( self.mainWindowControllers.empty() ) {
         [self applicationOpenUntitledFile:NSApp]; // if there's no restored windows - we'll create a
                                                   // freshly new one
+        // Launched to open a file or run a service: that request may use this window.
+        const id default_launch = _notification.userInfo[NSApplicationLaunchIsDefaultLaunchKey];
+        if( !self.mainWindowControllers.empty() && default_launch != nil && ![default_launch boolValue] )
+            nc::core::NoteWindowOpenedAtLaunch(self.mainWindowControllers.front());
+    }
 
     NSApp.servicesProvider = self;
     [NSApp registerServicesMenuSendTypes:@[NSPasteboardTypeFileURL]
@@ -842,29 +848,9 @@ static NCAppDelegate *g_Me = nil;
     return history;
 }
 
-- (NCMainWindowController *)windowForExternalRevealRequest
-{
-    NCMainWindowController *target_window = nil;
-    for( NSWindow *wnd in NSApplication.sharedApplication.orderedWindows )
-        if( auto wc = nc::objc_cast<NCMainWindowController>(wnd.windowController) )
-            if( [wc.topmostState isKindOfClass:MainWindowFilePanelState.class] ) {
-                target_window = wc;
-                break;
-            }
-
-    if( !target_window )
-        target_window = [self allocateDefaultMainWindow];
-
-    if( target_window )
-        [target_window.window makeKeyAndOrderFront:self];
-
-    return target_window;
-}
-
 - (nc::core::ServicesHandler &)servicesHandler
 {
-    auto window_locator = [] { return [g_Me windowForExternalRevealRequest]; };
-    [[clang::no_destroy]] static nc::core::ServicesHandler handler(window_locator, self.nativeHostPtr);
+    [[clang::no_destroy]] static nc::core::ServicesHandler handler(nc::core::RevealExternally, self.nativeHostPtr);
     return handler;
 }
 

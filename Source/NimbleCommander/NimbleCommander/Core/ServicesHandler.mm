@@ -1,16 +1,14 @@
 // Copyright (C) 2018-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ServicesHandler.h"
-#include <NimbleCommander/States/MainWindowController.h>
-#include <NimbleCommander/States/FilePanels/MainWindowFilePanelState.h>
 #include <NimbleCommander/States/FilePanels/PanelController.h>
 #include <Utility/StringExtras.h>
 
 namespace nc::core {
 
-ServicesHandler::ServicesHandler(std::function<NCMainWindowController *()> _window_provider, VFSHostPtr _native_host)
-    : m_WindowProvider(std::move(_window_provider)), m_NativeHost(std::move(_native_host))
+ServicesHandler::ServicesHandler(Navigator _navigator, VFSHostPtr _native_host)
+    : m_Navigator(std::move(_navigator)), m_NativeHost(std::move(_native_host))
 {
-    assert(m_WindowProvider);
+    assert(m_Navigator);
     assert(m_NativeHost && m_NativeHost->IsNativeFS());
 }
 
@@ -41,13 +39,11 @@ void ServicesHandler::OpenFolder(NSPasteboard *_pboard,
 
 void ServicesHandler::GoToFolder(const std::string &_path)
 {
-    if( const auto wnd = m_WindowProvider() ) {
-        const auto ctx = std::make_shared<panel::DirectoryChangeRequest>();
-        ctx->RequestedDirectory = _path;
-        ctx->VFS = m_NativeHost;
-        ctx->InitiatedByUser = true;
-        [wnd.filePanelsState.activePanelController GoToDirWithContext:ctx];
-    }
+    const auto ctx = std::make_shared<panel::DirectoryChangeRequest>();
+    ctx->RequestedDirectory = _path;
+    ctx->VFS = m_NativeHost;
+    ctx->InitiatedByUser = true;
+    m_Navigator(ctx);
 }
 
 static std::pair<std::string, std::vector<std::string>>
@@ -114,16 +110,14 @@ void ServicesHandler::RevealItems(const std::vector<std::string> &_paths)
     if( directory.empty() || filenames.empty() )
         return;
 
-    if( const auto wnd = m_WindowProvider() ) {
-        const auto ctx = std::make_shared<panel::DirectoryChangeRequest>();
-        ctx->RequestedDirectory = directory;
-        ctx->VFS = m_NativeHost;
-        ctx->RequestFocusedEntry = filenames.front();
-        if( filenames.size() > 1 )
-            ctx->RequestSelectedEntries = filenames;
-        ctx->InitiatedByUser = true;
-        [wnd.filePanelsState.activePanelController GoToDirWithContext:ctx];
-    }
+    const auto ctx = std::make_shared<panel::DirectoryChangeRequest>();
+    ctx->RequestedDirectory = directory;
+    ctx->VFS = m_NativeHost;
+    ctx->RequestFocusedEntry = filenames.front();
+    if( filenames.size() > 1 )
+        ctx->RequestSelectedEntries = filenames;
+    ctx->InitiatedByUser = true;
+    m_Navigator(ctx);
 }
 
 } // namespace nc::core

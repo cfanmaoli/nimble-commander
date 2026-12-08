@@ -1075,6 +1075,8 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 // Makes the terminal follow its panel to another directory, unless something is running or typed in the terminal.
 - (void)synchronizeTerminalInOppositePanelWithPanel:(PanelController *)_pc
 {
+    if( m_SkipTerminalFolderSync )
+        return;
     FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
     if( terminal == nil || _pc != self.panelOwningTerminalInOppositePanel )
         return;
