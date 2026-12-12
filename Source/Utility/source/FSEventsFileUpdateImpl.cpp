@@ -13,6 +13,18 @@ namespace nc::utility {
 
 static std::optional<struct stat> GetStat(const std::filesystem::path &_path) noexcept;
 
+static bool IsPathOnVolume(std::string_view _path, std::string_view _volume_path) noexcept
+{
+    if( _path.empty() || _volume_path.empty() )
+        return false;
+    while( _volume_path.size() > 1 && _volume_path.back() == '/' )
+        _volume_path.remove_suffix(1);
+    if( _volume_path == "/" )
+        return _path.starts_with('/');
+    return _path == _volume_path ||
+           (_path.size() > _volume_path.size() && _path.starts_with(_volume_path) && _path[_volume_path.size()] == '/');
+}
+
 size_t FSEventsFileUpdateImpl::PathHash::operator()(const std::filesystem::path &_path) const noexcept
 {
     return ankerl::unordered_dense::hash<std::string_view>{}(_path.native());
@@ -115,20 +127,66 @@ uint64_t FSEventsFileUpdateImpl::AddWatchPath(const std::filesystem::path &_path
 
 void FSEventsFileUpdateImpl::RemoveWatchPathWithToken(uint64_t _token)
 {
-    const auto lock = std::lock_guard{m_Lock};
-    for( auto watch_it = m_Watches.begin(), watch_end = m_Watches.end(); watch_it != watch_end; ++watch_it ) {
-        auto &watch = watch_it->second;
-        if( watch.handlers.contains(_token) ) {
-            Log::Debug("Removing a watch for token {} - {}", _token, watch_it->first);
-            watch.handlers.erase(_token);
-            if( watch.handlers.empty() ) {
-                DeleteEventStream(watch.stream);
-                m_Watches.erase(watch_it);
+    FSEventStreamRef stream_to_delete = nullptr;
+    bool found = false;
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        for( auto watch_it = m_Watches.begin(), watch_end = m_Watches.end(); watch_it != watch_end; ++watch_it ) {
+            auto &watch = watch_it->second;
+            if( watch.handlers.contains(_token) ) {
+                Log::Debug("Removing a watch for token {} - {}", _token, watch_it->first);
+                watch.handlers.erase(_token);
+                if( watch.handlers.empty() ) {
+                    stream_to_delete = watch.stream;
+                    m_Watches.erase(watch_it);
+                }
+                found = true;
+                break;
             }
-            return;
         }
     }
-    Log::Warn("Unable to remove a watch for stray token: {}", _token);
+    if( !found ) {
+        Log::Warn("Unable to remove a watch for stray token: {}", _token);
+        return;
+    }
+    if( stream_to_delete != nullptr ) {
+        if( dispatch_is_main_queue() )
+            DeleteEventStream(stream_to_delete);
+        else
+            dispatch_sync(dispatch_get_main_queue(), [stream_to_delete] { DeleteEventStream(stream_to_delete); });
+    }
+}
+
+void FSEventsFileUpdateImpl::OnVolumeWillUnmount(const std::string &_on_path)
+{
+    if( _on_path.empty() )
+        return;
+
+    std::vector<FSEventStreamRef> streams_to_delete;
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        for( auto it = m_Watches.begin(); it != m_Watches.end(); ) {
+            if( IsPathOnVolume(it->first.native(), _on_path) ) {
+                if( it->second.stream != nullptr )
+                    streams_to_delete.push_back(it->second.stream);
+                it = m_Watches.erase(it);
+            }
+            else {
+                ++it;
+            }
+        }
+    }
+    if( streams_to_delete.empty() )
+        return;
+
+    const auto tear_down = [&streams_to_delete] {
+        for( FSEventStreamRef stream : streams_to_delete )
+            DeleteEventStream(stream);
+    };
+    if( dispatch_is_main_queue() )
+        tear_down();
+    else
+        dispatch_sync(dispatch_get_main_queue(), tear_down);
 }
 
 FSEventStreamRef FSEventsFileUpdateImpl::CreateEventStream(const std::filesystem::path &_path) const
@@ -199,20 +257,25 @@ void FSEventsFileUpdateImpl::Callback([[maybe_unused]] ConstFSEventStreamRef _st
     std::vector<std::string_view> paths(cpaths, cpaths + _num);
     paths.erase(std::ranges::unique(paths).begin(), paths.end());
 
-    const auto lock = std::lock_guard{m_Lock};
-    const auto now = base::machtime();
-    for( const auto path : paths ) {
-        Log::Debug("Callback fired for {}", path);
-        const auto watches_it = m_Watches.find(path);
-        if( watches_it != m_Watches.end() ) {
-            watches_it->second.stat = GetStat(watches_it->first); // sync I/O :`(
-            watches_it->second.snapshot_time = now;
-            for( const auto &handler : watches_it->second.handlers ) {
-                // NB! no copy here => this call is NOT reenterant!
-                handler.second();
+    std::vector<std::function<void()>> to_call;
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        const auto now = base::machtime();
+        for( const auto path : paths ) {
+            Log::Debug("Callback fired for {}", path);
+            const auto watches_it = m_Watches.find(path);
+            if( watches_it != m_Watches.end() ) {
+                watches_it->second.stat = GetStat(watches_it->first); // sync I/O :`(
+                watches_it->second.snapshot_time = now;
+                for( const auto &handler : watches_it->second.handlers ) {
+                    if( handler.second )
+                        to_call.push_back(handler.second);
+                }
             }
         }
     }
+    for( const auto &handler : to_call )
+        handler();
 }
 
 void FSEventsFileUpdateImpl::CallbackFFI(ConstFSEventStreamRef _stream_ref,
@@ -267,28 +330,33 @@ void FSEventsFileUpdateImpl::AcceptScannedStats(const std::vector<std::filesyste
                                                 const std::vector<std::optional<struct stat>> &_stats)
 {
     dispatch_assert_main_queue();
-    const auto lock = std::lock_guard{m_Lock};
-    ScheduleScannerKickstart();
+    std::vector<std::function<void()>> to_call;
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        ScheduleScannerKickstart();
 
-    assert(_paths.size() == _stats.size());
-    const auto now = base::machtime();
-    for( size_t i = 0; i != _paths.size(); ++i ) {
-        const auto it = m_Watches.find(_paths[i]);
-        if( it == m_Watches.end() )
-            continue; // _paths[i] was removed in the meantime
+        assert(_paths.size() == _stats.size());
+        const auto now = base::machtime();
+        for( size_t i = 0; i != _paths.size(); ++i ) {
+            const auto it = m_Watches.find(_paths[i]);
+            if( it == m_Watches.end() )
+                continue; // _paths[i] was removed in the meantime
 
-        const auto changed = DidChange(it->second.stat, _stats[i]);
-        it->second.stat = _stats[i];
-        it->second.snapshot_time = now;
+            const auto changed = DidChange(it->second.stat, _stats[i]);
+            it->second.stat = _stats[i];
+            it->second.snapshot_time = now;
 
-        if( changed ) {
-            Log::Debug("Callback fired for {}", _paths[i]);
-            for( const auto &handler : it->second.handlers ) {
-                // NB! no copy here => this call is NOT reenterant!
-                handler.second();
+            if( changed ) {
+                Log::Debug("Callback fired for {}", _paths[i]);
+                for( const auto &handler : it->second.handlers ) {
+                    if( handler.second )
+                        to_call.push_back(handler.second);
+                }
             }
         }
     }
+    for( const auto &handler : to_call )
+        handler();
 }
 
 bool FSEventsFileUpdateImpl::DidChange(const std::optional<struct stat> &_was,
@@ -303,8 +371,14 @@ bool FSEventsFileUpdateImpl::DidChange(const std::optional<struct stat> &_was,
 
     if( _was->st_size != _now->st_size )
         return true;
-
-    // TODO: check other fields. and decide what to even consider a 'change'...
+    if( _was->st_mtimespec.tv_sec != _now->st_mtimespec.tv_sec ||
+        _was->st_mtimespec.tv_nsec != _now->st_mtimespec.tv_nsec )
+        return true;
+    if( _was->st_ctimespec.tv_sec != _now->st_ctimespec.tv_sec ||
+        _was->st_ctimespec.tv_nsec != _now->st_ctimespec.tv_nsec )
+        return true;
+    if( _was->st_ino != _now->st_ino || _was->st_dev != _now->st_dev )
+        return true;
 
     return false;
 }

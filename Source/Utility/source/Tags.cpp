@@ -441,15 +441,47 @@ std::vector<Tags::Tag> Tags::ReadTags(int _fd) noexcept
 
 std::vector<Tags::Tag> Tags::ReadTags(const std::filesystem::path &_path) noexcept
 {
-    const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK);
-    if( fd < 0 )
+    std::array<char, 8192> list_buf;
+    const ssize_t res = listxattr(_path.c_str(), list_buf.data(), list_buf.size(), XATTR_NOFOLLOW);
+    if( res <= 0 )
         return {};
 
-    auto tags = ReadTags(fd);
+    const bool has_usertags =
+        memmem(list_buf.data(), res, g_MDItemUserTags, std::string_view{g_MDItemUserTags}.length() + 1) != nullptr;
+    const bool has_finfo =
+        memmem(list_buf.data(), res, g_FinderInfo, std::string_view{g_FinderInfo}.length() + 1) != nullptr;
 
-    close(fd);
+    auto read_finder_info_by_path = [&]() -> std::vector<Tags::Tag> {
+        std::array<uint8_t, 32> finfo_buf;
+        const ssize_t finfo_res =
+            getxattr(_path.c_str(), g_FinderInfo, finfo_buf.data(), finfo_buf.size(), 0, XATTR_NOFOLLOW);
+        if( finfo_res != static_cast<ssize_t>(finfo_buf.size()) )
+            return {};
+        return ParseFinderInfo({reinterpret_cast<const std::byte *>(finfo_buf.data()), finfo_buf.size()});
+    };
 
-    return tags;
+    if( has_usertags ) {
+        std::array<uint8_t, 4096> tag_buf;
+        const ssize_t tag_res =
+            getxattr(_path.c_str(), g_MDItemUserTags, tag_buf.data(), tag_buf.size(), 0, XATTR_NOFOLLOW);
+        if( tag_res >= 0 ) {
+            auto tags = ParseMDItemUserTags(
+                {reinterpret_cast<const std::byte *>(tag_buf.data()), static_cast<size_t>(tag_res)});
+            if( !tags.empty() ) {
+                if( has_finfo && tags.size() == 1 && tags[0].Color() == Tags::Color::None ) {
+                    const auto finfo_tags = read_finder_info_by_path();
+                    if( !finfo_tags.empty() && finfo_tags[0].Color() != Tags::Color::None )
+                        tags[0] = Tags::Tag{InternalizeString(tags[0].Label()), finfo_tags[0].Color()};
+                }
+                return tags;
+            }
+        }
+    }
+
+    if( !has_finfo )
+        return {};
+
+    return read_finder_info_by_path();
 }
 
 static void WriteVarSize(unsigned char _marker_type, size_t _size, std::pmr::vector<std::byte> &_dst)

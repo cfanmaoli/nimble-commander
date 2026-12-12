@@ -3,6 +3,7 @@
 #include "FSEventsDirUpdate.h"
 #include <DiskArbitration/DiskArbitration.h>
 #include <CoreServices/CoreServices.h>
+#include <dispatch/dispatch.h>
 #include <Base/spinlock.h>
 #include <filesystem>
 #include <Base/UnorderedUtil.h>
@@ -12,6 +13,9 @@ namespace nc::utility {
 class FSEventsDirUpdateImpl : public FSEventsDirUpdate
 {
 public:
+    FSEventsDirUpdateImpl();
+    ~FSEventsDirUpdateImpl() override;
+
     uint64_t AddWatchPath(std::string_view _path, std::function<void()> _handler) override;
 
     uint64_t AddWatchPath(std::string_view _path, EventPathsHandler _handler) override;
@@ -57,6 +61,7 @@ private:
     spinlock m_Lock;
     WatchesT m_Watches;                // path -> watch data;
     std::atomic_ulong m_LastTicket{1}; // no #0 ticket, it's an error code
+    dispatch_queue_t m_EventsQueue = nullptr;
 };
 
 } // namespace nc::utility

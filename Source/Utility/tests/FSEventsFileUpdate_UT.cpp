@@ -133,6 +133,66 @@ TEST_CASE(PREFIX "Notify from file events")
     REQUIRE(run_until_timeout_or_predicate(5s, 10ms, [&] { return fired; }));
 }
 
+TEST_CASE(PREFIX "Re-entrant RemoveWatchPathWithToken inside callback does not deadlock")
+{
+    const TempTestDir tmp_dir;
+    FSEventsFileUpdateImpl file_update;
+    const auto path = tmp_dir.directory / "reentrant.txt";
+    close(open(path.c_str(), O_CREAT | O_RDWR, S_IRWXU));
+
+    uint64_t token = FSEventsFileUpdateImpl::empty_token;
+    int fire_count = 0;
+    token = file_update.AddWatchPath(path, [&] {
+        ++fire_count;
+        file_update.RemoveWatchPathWithToken(token);
+    });
+    REQUIRE(token != FSEventsFileUpdateImpl::empty_token);
+
+    const int fd = open(path.c_str(), O_RDWR);
+    REQUIRE(fd >= 0);
+    REQUIRE(write(fd, "abc", 3) == 3);
+    close(fd);
+
+    REQUIRE(run_until_timeout_or_predicate(5s, 10ms, [&] { return fire_count >= 1; }));
+    CHECK(fire_count == 1);
+}
+
+TEST_CASE(PREFIX "OnVolumeWillUnmount tears down watches on matching mount prefix only")
+{
+    const TempTestDir tmp_dir;
+    const auto mount_a = tmp_dir.directory / "VolA";
+    const auto mount_a2 = tmp_dir.directory / "VolA2";
+    std::filesystem::create_directories(mount_a);
+    std::filesystem::create_directories(mount_a2);
+
+    const auto file_a = mount_a / "a.txt";
+    const auto file_a2 = mount_a2 / "a2.txt";
+    close(open(file_a.c_str(), O_CREAT | O_RDWR, S_IRWXU));
+    close(open(file_a2.c_str(), O_CREAT | O_RDWR, S_IRWXU));
+
+    FSEventsFileUpdateImpl file_update;
+    bool fired_a = false;
+    bool fired_a2 = false;
+    REQUIRE(file_update.AddWatchPath(file_a, [&] { fired_a = true; }) != FSEventsFileUpdateImpl::empty_token);
+    REQUIRE(file_update.AddWatchPath(file_a2, [&] { fired_a2 = true; }) != FSEventsFileUpdateImpl::empty_token);
+
+    // Unmount VolA — must NOT affect VolA2 despite sharing prefix string "VolA".
+    file_update.OnVolumeWillUnmount(mount_a.native());
+
+    const int fd_a = open(file_a.c_str(), O_RDWR);
+    REQUIRE(fd_a >= 0);
+    REQUIRE(write(fd_a, "123", 3) == 3);
+    close(fd_a);
+
+    const int fd_a2 = open(file_a2.c_str(), O_RDWR);
+    REQUIRE(fd_a2 >= 0);
+    REQUIRE(write(fd_a2, "456", 3) == 3);
+    close(fd_a2);
+
+    REQUIRE(run_until_timeout_or_predicate(5s, 10ms, [&] { return fired_a2; }));
+    CHECK_FALSE(fired_a);
+}
+
 bool run_until_timeout_or_predicate(std::chrono::nanoseconds _timeout,
                                     std::chrono::nanoseconds _slice,
                                     std::function<bool()> _done)
