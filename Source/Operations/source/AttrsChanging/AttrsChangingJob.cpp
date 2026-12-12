@@ -52,7 +52,7 @@ void AttrsChangingJob::ScanItem(unsigned _origin_item)
     auto &vfs = *item.Host();
     VFSStat st;
     while( true ) {
-        const std::expected<VFSStat, Error> exp_stat = vfs.Stat(path, 0);
+        const std::expected<VFSStat, Error> exp_stat = vfs.Stat(path, VFSFlags::F_NoFollow);
         if( exp_stat ) {
             st = *exp_stat;
             break;
@@ -72,11 +72,12 @@ void AttrsChangingJob::ScanItem(unsigned _origin_item)
     m.stat = st;
     m.origin_item = _origin_item;
     m_Metas.emplace_back(m);
+    const bool is_real_dir = S_ISDIR(st.mode) && !S_ISLNK(st.mode);
     m_Filenames.push_back(
-        item.IsDir() ? EnsureTrailingSlash(std::string{item.Filename()}) : std::string{item.Filename()}, nullptr);
+        is_real_dir ? EnsureTrailingSlash(std::string{item.Filename()}) : std::string{item.Filename()}, nullptr);
     Statistics().CommitEstimated(Statistics::SourceType::Items, 1);
 
-    if( m_Command.apply_to_subdirs && item.IsDir() ) {
+    if( m_Command.apply_to_subdirs && is_real_dir ) {
         std::vector<std::string> dir_entries;
         while( true ) {
             const auto callback = [&](const VFSDirEnt &_entry) {
@@ -113,7 +114,7 @@ void AttrsChangingJob::ScanItem(const std::string &_full_path,
 
     VFSStat st;
     while( true ) {
-        const std::expected<VFSStat, Error> exp_stat = vfs.Stat(_full_path, 0);
+        const std::expected<VFSStat, Error> exp_stat = vfs.Stat(_full_path, VFSFlags::F_NoFollow);
         if( exp_stat ) {
             st = *exp_stat;
             break;
@@ -133,10 +134,11 @@ void AttrsChangingJob::ScanItem(const std::string &_full_path,
     m.stat = st;
     m.origin_item = _origin_item;
     m_Metas.emplace_back(m);
-    m_Filenames.push_back(S_ISDIR(st.mode) ? EnsureTrailingSlash(_filename) : _filename, _prefix);
+    const bool is_real_dir = S_ISDIR(st.mode) && !S_ISLNK(st.mode);
+    m_Filenames.push_back(is_real_dir ? EnsureTrailingSlash(_filename) : _filename, _prefix);
     Statistics().CommitEstimated(Statistics::SourceType::Items, 1);
 
-    if( m_Command.apply_to_subdirs && S_ISDIR(st.mode) ) {
+    if( m_Command.apply_to_subdirs && is_real_dir ) {
         std::vector<std::string> dir_entries;
         while( true ) {
             const auto callback = [&](const VFSDirEnt &_entry) {
@@ -208,6 +210,9 @@ bool AttrsChangingJob::AlterSingleItem(const std::string &_path, VFSHost &_vfs, 
 
 bool AttrsChangingJob::ChmodSingleItem(const std::string &_path, VFSHost &_vfs, const VFSStat &_stat)
 {
+    if( S_ISLNK(_stat.mode) && !_vfs.IsNativeFS() )
+        return true;
+
     const auto [new_mode, mask] = *m_ChmodCommand;
     const uint16_t mode = (_stat.mode & ~mask) | (new_mode & mask);
     if( mode == _stat.mode )
@@ -234,6 +239,9 @@ bool AttrsChangingJob::ChmodSingleItem(const std::string &_path, VFSHost &_vfs, 
 
 bool AttrsChangingJob::ChownSingleItem(const std::string &_path, VFSHost &_vfs, const VFSStat &_stat)
 {
+    if( S_ISLNK(_stat.mode) && !_vfs.IsNativeFS() )
+        return true;
+
     const auto new_uid = m_Command.ownage->uid ? *m_Command.ownage->uid : _stat.uid;
     const auto new_gid = m_Command.ownage->gid ? *m_Command.ownage->gid : _stat.gid;
     if( new_uid == _stat.uid && new_gid == _stat.gid )
@@ -266,7 +274,7 @@ bool AttrsChangingJob::ChflagSingleItem(const std::string &_path, VFSHost &_vfs,
         return true;
 
     while( true ) {
-        const std::expected<void, Error> chflags_rc = _vfs.SetFlags(_path, flags, vfs::Flags::None);
+        const std::expected<void, Error> chflags_rc = _vfs.SetFlags(_path, flags, vfs::Flags::F_NoFollow);
         if( chflags_rc )
             break;
         switch( m_OnFlagsError(chflags_rc.error(), _path, _vfs) ) {
@@ -284,8 +292,11 @@ bool AttrsChangingJob::ChflagSingleItem(const std::string &_path, VFSHost &_vfs,
     return true;
 }
 
-bool AttrsChangingJob::ChtimesSingleItem(const std::string &_path, VFSHost &_vfs, [[maybe_unused]] const VFSStat &_stat)
+bool AttrsChangingJob::ChtimesSingleItem(const std::string &_path, VFSHost &_vfs, const VFSStat &_stat)
 {
+    if( S_ISLNK(_stat.mode) && !_vfs.IsNativeFS() )
+        return true;
+
     while( true ) {
         const std::expected<void, Error> set_times_rc = _vfs.SetTimes(
             _path, m_Command.times->btime, m_Command.times->mtime, m_Command.times->ctime, m_Command.times->atime);

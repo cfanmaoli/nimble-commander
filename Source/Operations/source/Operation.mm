@@ -72,7 +72,7 @@ void Operation::Start()
 
         j->SetFinishCallback([this] { JobFinished(); });
         j->SetPauseCallback([this] { JobPaused(); });
-        j->SetResumeCallback([this] { JobPaused(); });
+        j->SetResumeCallback([this] { JobResumed(); });
 
         try {
             j->Run();

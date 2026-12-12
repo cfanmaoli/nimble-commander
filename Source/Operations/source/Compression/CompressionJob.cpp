@@ -270,6 +270,7 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
             archive_write_add_filter_none(m_Archive);
             SetWriteOptions(m_Archive, fmt::format("7zip:compression={}", SevenZipCompressionName(m_Options.method)));
             SetWriteOptions(m_Archive, fmt::format("7zip:compression-level={}", m_Options.level));
+            SetWriteOptions(m_Archive, "7zip:threads=0");
             break;
         case CompressionFormat::tar: {
             archive_write_set_format_pax(m_Archive);
@@ -282,9 +283,11 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
                     break;
                 case CompressionMethod::xz:
                     archive_write_add_filter_xz(m_Archive);
+                    SetWriteOptions(m_Archive, "xz:threads=0");
                     break;
                 case CompressionMethod::zstd:
                     archive_write_add_filter_zstd(m_Archive);
+                    SetWriteOptions(m_Archive, "zstd:threads=0");
                     break;
                 default:
                     archive_write_add_filter_none(m_Archive);
@@ -314,7 +317,10 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
         }
     }
 
-    if( archive_write_open(m_Archive, this, nullptr, WriteCallback, nullptr) != ARCHIVE_OK ) {
+    m_WriteBuffer.clear();
+    m_WriteBuffer.reserve(m_WriteBufferCapacity);
+
+    if( archive_write_open(m_Archive, this, nullptr, WriteCallback, CloseCallback) != ARCHIVE_OK ) {
         m_TargetWriteError(m_TargetFileLastError.value_or(Error{Error::POSIX, EIO}), m_TargetArchivePath, *m_DstVFS);
         cleanup_failed_archive();
         Stop();
@@ -325,6 +331,7 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
     ProcessItems();
 
     const int close_rc = archive_write_close(m_Archive);
+    const bool flushed_ok = FlushWriteBuffer();
     archive_write_free(m_Archive);
     m_Archive = nullptr;
 
@@ -332,9 +339,10 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
 
     // A failed close leaves an incomplete archive behind - a full disk or a central directory
     // that couldn't be written must not be reported as a successful operation.
-    if( close_rc != ARCHIVE_OK || !target_close_rc ) {
-        m_TargetWriteError(
-            target_close_rc ? Error{Error::POSIX, EIO} : target_close_rc.error(), m_TargetArchivePath, *m_DstVFS);
+    if( close_rc != ARCHIVE_OK || !flushed_ok || !target_close_rc ) {
+        const Error err =
+            !target_close_rc ? target_close_rc.error() : m_TargetFileLastError.value_or(Error{Error::POSIX, EIO});
+        m_TargetWriteError(err, m_TargetArchivePath, *m_DstVFS);
         Stop();
     }
 
@@ -435,7 +443,12 @@ CompressionJob::ProcessSymlinkItem(int _index, const std::string &_relative_path
     archive_entry_set_pathname(entry, _relative_path.c_str());
     archive_entry_copy_stat(entry, stat);
     archive_entry_set_symlink(entry, symlink.c_str());
-    archive_write_header(m_Archive, entry);
+    const auto head_write_rc = archive_write_header(m_Archive, entry);
+    if( head_write_rc < 0 ) {
+        m_TargetWriteError(m_TargetFileLastError.value_or(Error{Error::POSIX, EINVAL}), m_TargetArchivePath, *m_DstVFS);
+        Stop();
+        return StepResult::Stopped;
+    }
 
     return StepResult::Done;
 }
@@ -472,12 +485,13 @@ CompressionJob::ProcessDirectoryItem(int _index, const std::string &_relative_pa
     if( head_write_rc < 0 ) {
         m_TargetWriteError(m_TargetFileLastError.value_or(Error{Error::POSIX, EINVAL}), m_TargetArchivePath, *m_DstVFS);
         Stop();
+        return StepResult::Stopped;
     }
 
     if( !IsEncrypted() ) {
         // we can't support encrypted EAs due to lack of read support in LA
         const std::expected<std::shared_ptr<VFSFile>, Error> src_file = vfs.CreateFile(_full_path);
-        if( src_file && (*src_file)->Open(VFSFlags::OF_Read) ) {
+        if( src_file && (*src_file)->Open(VFSFlags::OF_Read | VFSFlags::OF_Directory) ) {
             const std::string name_wo_slash = {std::begin(_relative_path), std::end(_relative_path) - 1};
             WriteEAsIfAny(**src_file, m_Archive, name_wo_slash);
         }
@@ -543,6 +557,7 @@ CompressionJob::ProcessRegularItem(int _index, const std::string &_relative_path
     if( head_write_rc < 0 ) {
         m_TargetWriteError(m_TargetFileLastError.value_or(Error{Error::POSIX, EINVAL}), m_TargetArchivePath, *m_DstVFS);
         Stop();
+        return StepResult::Stopped;
     }
 
     constexpr int buf_sz = 256 * 1024; // Why 256Kb?
@@ -552,14 +567,19 @@ CompressionJob::ProcessRegularItem(int _index, const std::string &_relative_path
         if( BlockIfPaused(); IsStopped() )
             return StepResult::Stopped;
 
-        ssize_t to_write = *source_read_rc;
+        ssize_t to_write = static_cast<ssize_t>(*source_read_rc);
+        const char *write_ptr = buf.get();
         ssize_t la_rc = 0;
         do {
-            la_rc = archive_write_data(m_Archive, buf.get(), to_write);
-            if( la_rc >= 0 )
+            la_rc = archive_write_data(m_Archive, write_ptr, static_cast<size_t>(to_write));
+            if( la_rc > 0 ) {
                 to_write -= la_rc;
-            else
+                write_ptr += la_rc;
+            }
+            else {
+                la_rc = -1;
                 break;
+            }
         } while( to_write > 0 );
 
         if( la_rc < 0 ) {
@@ -785,13 +805,50 @@ ssize_t CompressionJob::WriteCallback(struct archive *_archive, void *_client_da
     return me->WriteCallback(_archive, _buffer, _length);
 }
 
+int CompressionJob::CloseCallback(struct archive * /*_archive*/, void *_client_data)
+{
+    const auto me = static_cast<CompressionJob *>(_client_data);
+    return me->FlushWriteBuffer() ? ARCHIVE_OK : ARCHIVE_FATAL;
+}
+
+bool CompressionJob::FlushWriteBuffer()
+{
+    if( m_WriteBuffer.empty() )
+        return true;
+    const std::expected<void, Error> rc = m_TargetFile->WriteFile(m_WriteBuffer.data(), m_WriteBuffer.size());
+    m_WriteBuffer.clear();
+    if( !rc ) {
+        m_TargetFileLastError = rc.error();
+        return false;
+    }
+    return true;
+}
+
 ssize_t CompressionJob::WriteCallback(struct archive * /*_archive*/, const void *_buffer, size_t _length)
 {
-    const std::expected<size_t, Error> ret = m_TargetFile->Write(_buffer, _length);
-    if( ret )
-        return *ret;
-    m_TargetFileLastError = ret.error();
-    return ARCHIVE_FATAL;
+    if( _length == 0 )
+        return 0;
+
+    const auto *bytes = static_cast<const std::byte *>(_buffer);
+    if( m_WriteBuffer.size() + _length <= m_WriteBufferCapacity ) {
+        m_WriteBuffer.insert(m_WriteBuffer.end(), bytes, bytes + _length);
+        return static_cast<ssize_t>(_length);
+    }
+
+    if( !FlushWriteBuffer() )
+        return ARCHIVE_FATAL;
+
+    if( _length >= m_WriteBufferCapacity ) {
+        const std::expected<void, Error> rc = m_TargetFile->WriteFile(_buffer, _length);
+        if( !rc ) {
+            m_TargetFileLastError = rc.error();
+            return ARCHIVE_FATAL;
+        }
+        return static_cast<ssize_t>(_length);
+    }
+
+    m_WriteBuffer.insert(m_WriteBuffer.end(), bytes, bytes + _length);
+    return static_cast<ssize_t>(_length);
 }
 
 bool CompressionJob::IsEncrypted() const noexcept
@@ -817,11 +874,24 @@ bool CompressionJob::WriteEAs(struct archive *_a,
     archive_entry_set_size(entry, _md.size());
     archive_entry_set_filetype(entry, AE_IFREG);
     archive_entry_set_perm(entry, 0644);
-    archive_write_header(_a, entry);
-    const ssize_t ret = archive_write_data(_a, _md.data(), _md.size()); // we may need to cycle here
+    if( archive_write_header(_a, entry) < 0 ) {
+        archive_entry_free(entry);
+        return false;
+    }
+    const auto *write_ptr = _md.data();
+    size_t to_write = _md.size();
+    while( to_write > 0 ) {
+        const ssize_t ret = archive_write_data(_a, write_ptr, to_write);
+        if( ret <= 0 ) {
+            archive_entry_free(entry);
+            return false;
+        }
+        write_ptr += ret;
+        to_write -= static_cast<size_t>(ret);
+    }
     archive_entry_free(entry);
 
-    return ret == static_cast<ssize_t>(_md.size());
+    return true;
 }
 
 bool CompressionJob::WriteEAsIfAny(VFSFile &_src, struct archive *_a, std::string_view _source_fn)

@@ -41,19 +41,19 @@ std::string SourceItems::ComposeFullPath(int _item_no) const
 
 std::string SourceItems::ComposeRelativePath(int _item_no) const
 {
-    auto &meta = m_Items.at(_item_no);
-    std::array<int, 128> parents;
-    int parents_num = 0;
+    const auto &meta = m_Items.at(_item_no);
+    std::vector<int> parents;
+    parents.reserve(16);
 
     int parent = meta.parent_index;
     while( parent >= 0 ) {
-        parents[parents_num++] = parent;
+        parents.push_back(parent);
         parent = m_Items[parent].parent_index;
     }
 
     std::string path;
-    for( int i = parents_num - 1; i >= 0; i-- )
-        path += m_Items[parents[i]].item_name;
+    for( auto it = parents.rbegin(); it != parents.rend(); ++it )
+        path += m_Items[*it].item_name;
 
     path += meta.item_name;
 
@@ -81,6 +81,11 @@ mode_t SourceItems::ItemMode(int _item_no) const
 uint64_t SourceItems::ItemSize(int _item_no) const
 {
     return m_Items.at(_item_no).item_size;
+}
+
+int SourceItems::ItemParentIndex(int _item_no) const
+{
+    return m_Items.at(_item_no).parent_index;
 }
 
 const std::string &SourceItems::ItemName(int _item_no) const

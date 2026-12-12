@@ -162,6 +162,45 @@ TEST_CASE(PREFIX "Item reporting")
     CHECK(processed == expected);
 }
 
+TEST_CASE(PREFIX "Recursive chmod/chflags does not follow symlinks to external directories")
+{
+    const TempTestDir tmp_dir;
+    const auto native_host = TestEnv().vfs_native;
+    const auto tree_root = tmp_dir.directory / "tree";
+    const auto external_dir = tmp_dir.directory / "external";
+    const auto external_file = external_dir / "secret.txt";
+    const auto symlink_in_tree = tree_root / "ext_link";
+
+    REQUIRE(mkdir(tree_root.c_str(), 0755) == 0);
+    REQUIRE(mkdir(external_dir.c_str(), 0755) == 0);
+    REQUIRE(close(creat(external_file.c_str(), 0644)) == 0);
+    REQUIRE(symlink(external_dir.c_str(), symlink_in_tree.c_str()) == 0);
+
+    AttrsChangingCommand cmd;
+    cmd.items = FetchItems(tmp_dir.directory, {"tree"}, *native_host);
+    cmd.permissions.emplace();
+    cmd.permissions->grp_r = false;
+    cmd.permissions->grp_x = false;
+    cmd.permissions->oth_r = false;
+    cmd.permissions->oth_x = false;
+    cmd.flags.emplace();
+    cmd.flags->u_hidden = true;
+    cmd.apply_to_subdirs = true;
+
+    AttrsChanging operation{cmd};
+    operation.Start();
+    operation.Wait();
+    REQUIRE(operation.State() == OperationState::Completed);
+
+    CHECK((native_host->Stat(tree_root.c_str(), VFSFlags::F_NoFollow).value().mode & ~S_IFMT) == 0700);
+    const auto ext_dir_st = native_host->Stat(external_dir.c_str(), VFSFlags::F_NoFollow).value();
+    const auto ext_file_st = native_host->Stat(external_file.c_str(), VFSFlags::F_NoFollow).value();
+    CHECK((ext_dir_st.mode & ~S_IFMT) == 0755);
+    CHECK((ext_dir_st.flags & UF_HIDDEN) == 0);
+    CHECK((ext_file_st.mode & ~S_IFMT) == 0644);
+    CHECK((ext_file_st.flags & UF_HIDDEN) == 0);
+}
+
 static std::vector<VFSListingItem>
 FetchItems(const std::string &_directory_path, const std::vector<std::string> &_filenames, VFSHost &_host)
 {
