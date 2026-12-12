@@ -410,6 +410,58 @@ size_t AsciiFindLowered(std::string_view _hay, std::string_view _lower_needle) n
     return std::string_view::npos;
 }
 
+bool AsciiFuzzySatisfiable(std::string_view _hay,
+                           size_t _hay_start,
+                           std::string_view _lower_needle,
+                           size_t _needle_start) noexcept
+{
+    size_t pos = _hay_start;
+    const size_t hay_len = _hay.size();
+    const size_t needle_len = _lower_needle.size();
+    for( size_t idx = _needle_start; idx < needle_len; ++idx ) {
+        const unsigned char target = static_cast<unsigned char>(_lower_needle[idx]);
+        while( pos < hay_len && AsciiLower(static_cast<unsigned char>(_hay[pos])) != target )
+            ++pos;
+        if( pos >= hay_len )
+            return false;
+        ++pos;
+    }
+    return true;
+}
+
+std::optional<QuickSearchHighlight> AsciiFuzzySearch(std::string_view _hay, std::string_view _lower_needle) noexcept
+{
+    if( !AsciiFuzzySatisfiable(_hay, 0, _lower_needle, 0) )
+        return std::nullopt;
+
+    std::array<QuickSearchHighlight::Range, QuickSearchHighlight::max_len> ranges;
+    size_t range_count = 0;
+    size_t hay_pos = 0;
+    std::string_view rem = _lower_needle;
+
+    while( !rem.empty() ) {
+        bool matched_step = false;
+        for( size_t length = rem.size(); length > 0; --length ) {
+            const size_t rel = AsciiFindLowered(_hay.substr(hay_pos), rem.substr(0, length));
+            if( rel == std::string_view::npos )
+                continue;
+            const size_t abs_pos = hay_pos + rel;
+            if( !AsciiFuzzySatisfiable(_hay, abs_pos + length, rem, length) )
+                continue;
+            if( range_count < ranges.size() )
+                ranges[range_count++] = {.offset = abs_pos, .length = length};
+            hay_pos = abs_pos + length;
+            rem.remove_prefix(length);
+            matched_step = true;
+            break;
+        }
+        if( !matched_step )
+            return std::nullopt;
+    }
+
+    return QuickSearchHighlight({ranges.data(), range_count});
+}
+
 } // namespace
 
 std::optional<QuickSearchHighlight> RegexSearch(NSString *_name, NSString *_text) noexcept
@@ -455,9 +507,9 @@ bool TextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearchHighligh
     if( textlen == 0 )
         return true; // will return true on any item with @"" filter
 
-    // Fast path for pure-ASCII filenames & queries (Anywhere / Beginning / Ending / BeginningOrEnding):
+    // Fast path for pure-ASCII filenames & queries (Anywhere / Beginning / Ending / BeginningOrEnding / Fuzzy):
     // operates directly on VFSListing's UTF-8 arena string_view without allocating 1M CFStringRef objects.
-    if( type != Regex && type != Fuzzy ) {
+    if( type != Regex ) {
         char lower_needle[256];
         size_t needle_len = 0;
         if( TryExtractPureAsciiNeedle(text, lower_needle, sizeof(lower_needle), needle_len) ) {
@@ -466,6 +518,13 @@ bool TextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearchHighligh
                 if( needle_len > raw_disp.size() )
                     return false;
                 const std::string_view needle_view{lower_needle, needle_len};
+                if( type == Fuzzy ) {
+                    if( auto res = AsciiFuzzySearch(raw_disp, needle_view) ) {
+                        _found_range = *res;
+                        return true;
+                    }
+                    return false;
+                }
                 if( type == Anywhere ) {
                     const size_t pos = AsciiFindLowered(raw_disp, needle_view);
                     if( pos == std::string_view::npos )
