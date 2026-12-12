@@ -10,6 +10,8 @@
 @protocol NCCommandPopoverInputUTController <NSTextFieldDelegate>
 - (instancetype)initWithPopover:(NCCommandPopover *)_popover andTitle:(NSString *)_title;
 - (bool)processKeyDown:(NSEvent *)_event;
+- (void)moveSelectionToSectionBy:(long)_direction;
+- (void)moveSelectionToSectionEndBy:(long)_direction;
 @end
 
 @interface NCCommandPopoverInputUTTarget : NSObject
@@ -36,7 +38,9 @@ struct PopoverInputContext {
     NSTableView *table = nil;
     NCCommandPopoverInputUTTarget *target;
 
-    explicit PopoverInputContext(bool _focus_search = false)
+    // A title starting with '#' adds a section header with the rest of the title.
+    explicit PopoverInputContext(bool _focus_search = false,
+                                 NSArray<NSString *> *_titles = @[@"Documents", @"Downloads"])
     {
         [NSApplication sharedApplication];
         popover = [[NCCommandPopover alloc] initWithTitle:@"Search folders"];
@@ -45,7 +49,11 @@ struct PopoverInputContext {
         popover.allowsSpacesInSearch = true;
         popover.hoverSelectsRowsOnlyOnMovement = true;
         target = [[NCCommandPopoverInputUTTarget alloc] init];
-        for( NSString *title in @[@"Documents", @"Downloads"] ) {
+        for( NSString *title in _titles ) {
+            if( [title hasPrefix:@"#"] ) {
+                [popover addItem:[NCCommandPopoverItem sectionHeaderWithTitle:[title substringFromIndex:1]]];
+                continue;
+            }
             NCCommandPopoverItem *const item = [[NCCommandPopoverItem alloc] init];
             item.title = title;
             item.target = target;
@@ -169,6 +177,123 @@ TEST_CASE(PREFIX "Committed search text still permits keyboard selection and act
     CHECK([ctx.controller control:ctx.field textView:editor doCommandBySelector:@selector(moveUp:)]);
     CHECK(ctx.table.selectedRow == 0);
     CHECK([ctx.controller control:ctx.field textView:editor doCommandBySelector:@selector(insertNewline:)]);
+    CHECK(ctx.target.calls == 1);
+}
+
+TEST_CASE(PREFIX "Section navigation selects the first row of the next or previous section")
+{
+    // Rows: 0 Documents, 1 #Open With, 2 Finder, 3 Preview, 4 #Favorites, 5 Home, 6 #Empty, 7 #Commands, 8 Copy
+    const PopoverInputContext ctx
+    {
+        true, @[
+            @"Documents",
+            @"#Open With",
+            @"Finder",
+            @"Preview",
+            @"#Favorites",
+            @"Home",
+            @"#Empty",
+            @"#Commands",
+            @"Copy"
+        ]
+    };
+    REQUIRE(ctx.table.numberOfRows == 9);
+    REQUIRE(ctx.table.selectedRow == 0);
+    const auto move = [&](long _direction) {
+        [ctx.controller moveSelectionToSectionBy:_direction];
+        return ctx.table.selectedRow;
+    };
+    // Down skips the rest of a section and a section without rows, and stops at the last section.
+    CHECK(move(1) == 2);
+    CHECK(move(1) == 5);
+    CHECK(move(1) == 8);
+    CHECK(move(1) == 8);
+    CHECK(move(-1) == 5);
+
+    // Up from inside a section goes to the previous section, the leading rows without a header form the first one.
+    [ctx.table selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:false];
+    CHECK(move(-1) == 0);
+    CHECK(move(-1) == 0);
+
+    // Without a selection, Down starts at the first section and Up at the last one.
+    [ctx.table deselectAll:nil];
+    CHECK(move(1) == 0);
+    [ctx.table deselectAll:nil];
+    CHECK(move(-1) == 8);
+    CHECK(ctx.target.calls == 0);
+}
+
+TEST_CASE(PREFIX "Section ends select the last or first row of the section, then of the next or previous one")
+{
+    // Rows: 0 Documents, 1 Desktop, 2 #Open With, 3 Finder, 4 Preview, 5 TextEdit, 6 #Empty, 7 #Commands, 8 Copy
+    const PopoverInputContext ctx
+    {
+        true, @[
+            @"Documents",
+            @"Desktop",
+            @"#Open With",
+            @"Finder",
+            @"Preview",
+            @"TextEdit",
+            @"#Empty",
+            @"#Commands",
+            @"Copy"
+        ]
+    };
+    REQUIRE(ctx.table.numberOfRows == 9);
+    REQUIRE(ctx.table.selectedRow == 0);
+    const auto move = [&](long _direction) {
+        [ctx.controller moveSelectionToSectionEndBy:_direction];
+        return ctx.table.selectedRow;
+    };
+    const auto select = [&](long _row) {
+        [ctx.table selectRowIndexes:[NSIndexSet indexSetWithIndex:_row] byExtendingSelection:false];
+    };
+    // Down goes to the end of the section, then to the end of the next one, skipping a section without rows.
+    CHECK(move(1) == 1);
+    CHECK(move(1) == 5);
+    CHECK(move(1) == 8);
+    CHECK(move(1) == 8);
+    // Up goes to the start of the section, which is the previous one's start for a one-row section.
+    CHECK(move(-1) == 3);
+    CHECK(move(-1) == 0);
+    CHECK(move(-1) == 0);
+
+    // From the middle of a section.
+    select(4);
+    CHECK(move(1) == 5);
+    select(4);
+    CHECK(move(-1) == 3);
+
+    // Without a selection, Down ends the first section and Up starts the last one.
+    [ctx.table deselectAll:nil];
+    CHECK(move(1) == 1);
+    [ctx.table deselectAll:nil];
+    CHECK(move(-1) == 8);
+    CHECK(ctx.target.calls == 0);
+}
+
+TEST_CASE(PREFIX "Return with Option, Control or Command doesn't run the selected row")
+{
+    const PopoverInputContext ctx;
+    REQUIRE(ctx.table.selectedRow == 0);
+    const auto press_return = [&](NSEventModifierFlags _modifiers) {
+        [ctx.table keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                  location:NSZeroPoint
+                                             modifierFlags:_modifiers
+                                                 timestamp:0.
+                                              windowNumber:0
+                                                   context:nil
+                                                characters:@"\r"
+                               charactersIgnoringModifiers:@"\r"
+                                                 isARepeat:false
+                                                   keyCode:nc::base::keycodes::kVK_Return]];
+    };
+    press_return(NSEventModifierFlagOption);
+    press_return(NSEventModifierFlagControl);
+    press_return(NSEventModifierFlagCommand);
+    CHECK(ctx.target.calls == 0);
+    press_return(0);
     CHECK(ctx.target.calls == 1);
 }
 

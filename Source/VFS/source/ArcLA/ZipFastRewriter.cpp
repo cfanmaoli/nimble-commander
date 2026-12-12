@@ -457,6 +457,8 @@ std::expected<void, Error> WriteLocalFileHeader(OutputStream &_out,
     AppendU32(hdr, use_dd ? 0u : _crc32);
     AppendU32(hdr, lfh_comp);
     AppendU32(hdr, lfh_uncomp);
+    if( _filename.size() > kMaxU16 || extra.size() > kMaxU16 )
+        return std::unexpected(Error{Error::POSIX, EOVERFLOW});
     AppendU16(hdr, static_cast<uint16_t>(_filename.size()));
     AppendU16(hdr, static_cast<uint16_t>(extra.size()));
     hdr.insert(hdr.end(), _filename.begin(), _filename.end());
@@ -556,7 +558,9 @@ std::expected<WrittenCDRecord, Error> WriteStagedRegularFile(OutputStream &_out,
     }
 
     // Large files (> 256 KB): stream deflate in O(1) memory with Data Descriptor (bit 3).
-    const bool zip64_dd = file_size >= kMaxU32;
+    // Leave a 1 MiB margin below 4 GiB so incompressible deflate block expansion cannot overflow a
+    // 32-bit Data Descriptor when file_size was just under 4 GiB.
+    const bool zip64_dd = file_size >= (kMaxU32 - (1ULL << 20));
     const uint16_t ver_needed = zip64_dd ? 45 : 20;
     const uint16_t gp_flags = static_cast<uint16_t>(kFlagUTF8 | kFlagDataDesc);
 
@@ -627,6 +631,8 @@ std::expected<WrittenCDRecord, Error> WriteStagedRegularFile(OutputStream &_out,
         AppendU64(dd, total_uncomp);
     }
     else {
+        if( total_comp >= kMaxU32 || total_uncomp >= kMaxU32 )
+            return std::unexpected(Error{Error::POSIX, EOVERFLOW});
         AppendU32(dd, static_cast<uint32_t>(total_comp));
         AppendU32(dd, static_cast<uint32_t>(total_uncomp));
     }
@@ -917,6 +923,8 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
         AppendU32(cd, rec.crc32);
         AppendU32(cd, z64_comp ? kMaxU32 : static_cast<uint32_t>(rec.comp_size));
         AppendU32(cd, z64_uncomp ? kMaxU32 : static_cast<uint32_t>(rec.uncomp_size));
+        if( rec.filename.size() > kMaxU16 || extra.size() > kMaxU16 || rec.comment.size() > kMaxU16 )
+            return std::unexpected(Error{Error::POSIX, EOVERFLOW});
         AppendU16(cd, static_cast<uint16_t>(rec.filename.size()));
         AppendU16(cd, static_cast<uint16_t>(extra.size()));
         AppendU16(cd, static_cast<uint16_t>(rec.comment.size()));
@@ -968,6 +976,8 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
     AppendU16(eocd, need_z64_eocd ? kMaxU16 : static_cast<uint16_t>(cd_count));
     AppendU32(eocd, need_z64_eocd ? kMaxU32 : static_cast<uint32_t>(cd_size));
     AppendU32(eocd, need_z64_eocd ? kMaxU32 : static_cast<uint32_t>(cd_offset));
+    if( parsed.archive_comment.size() > kMaxU16 )
+        return std::unexpected(Error{Error::POSIX, EOVERFLOW});
     AppendU16(eocd, static_cast<uint16_t>(parsed.archive_comment.size()));
     eocd.insert(eocd.end(), parsed.archive_comment.begin(), parsed.archive_comment.end());
     if( const auto rc = out.Write(eocd.data(), eocd.size()); !rc )

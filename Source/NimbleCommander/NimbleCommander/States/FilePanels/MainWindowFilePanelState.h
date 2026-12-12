@@ -58,6 +58,7 @@ class Model;
     NCCommandPopover *m_CommandPopover;
 
     bool m_ShowTabs;
+    bool m_SkipTerminalFolderSync;
 
     std::vector<nc::config::Token> m_ConfigTickets;
     std::shared_ptr<nc::ops::Pool> m_OperationsPool;

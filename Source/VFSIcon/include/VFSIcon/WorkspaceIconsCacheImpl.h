@@ -1,10 +1,10 @@
 // Copyright (C) 2014-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include <mutex>
 #include <optional>
 #include "WorkspaceIconsCache.h"
 #include <Base/LRUCache.h>
-#include <Base/spinlock.h>
 #include <Base/intrusive_ptr.h>
 #include <Cocoa/Cocoa.h>
 
@@ -76,7 +76,7 @@ private:
     void ProduceNew(const std::string &_file_path, Info &_info);
 
     Container m_Items;
-    spinlock m_ItemsLock;
+    std::mutex m_ItemsLock;
     FileStateReader &m_FileStateReader;
     IconBuilder &m_IconBuilder;
 };

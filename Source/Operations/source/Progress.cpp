@@ -32,14 +32,20 @@ void Progress::CommitSkipped(uint64_t _delta)
 void Progress::CommitProcessed(uint64_t _delta)
 {
     const auto current_time = base::machtime();
-    m_TimepointsLock.lock();
+    const auto lock = std::lock_guard{m_TimepointsLock};
     const auto delta_time = current_time - m_LastCommitTimePoint;
     m_LastCommitTimePoint = current_time;
     m_Processed += _delta;
-    m_TimepointsLock.unlock();
 
     const auto fp_bytes = double(_delta);
     const auto fp_delta_time = static_cast<double>(delta_time.count()) / 1000000000.;
+    if( fp_delta_time <= 0. ) {
+        if( m_Timeline.empty() )
+            m_Timeline.emplace_back(TimePoint{.value = static_cast<float>(fp_bytes), .fraction = 0.f});
+        else
+            m_Timeline.back().value = static_cast<float>(m_Timeline.back().value + fp_bytes);
+        return;
+    }
     auto fp_left_delta_time = fp_delta_time;
     if( !m_Timeline.empty() && m_Timeline.back().fraction < 1. ) {
         auto &last = m_Timeline.back();
@@ -88,6 +94,7 @@ double Progress::VolumePerSecondDirect() const noexcept
 
 double Progress::VolumePerSecondAverage() const noexcept
 {
+    const auto lock = std::lock_guard{m_TimepointsLock};
     const auto min_fraction = 0.5;
     double vps = 0;
     int n = 0;

@@ -25,6 +25,9 @@ public:
     // registers the watch identified by _token.
     virtual void RemoveWatchPathWithToken(uint64_t _token) = 0;
 
+    // Immediately stops and removes all file watches located on the unmounting volume _on_path.
+    virtual void OnVolumeWillUnmount([[maybe_unused]] const std::string &_on_path) {}
+
     // a token with with this (zero) value is interpreted as invalid.
     constexpr static uint64_t empty_token = 0;
 };

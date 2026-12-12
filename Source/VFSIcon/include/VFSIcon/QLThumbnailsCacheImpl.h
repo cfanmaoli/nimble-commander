@@ -4,8 +4,8 @@
 #include "QLThumbnailsCache.h"
 #include <Cocoa/Cocoa.h>
 #include <Base/LRUCache.h>
-#include <Base/spinlock.h>
 #include <Base/intrusive_ptr.h>
+#include <mutex>
 #include <string>
 #include <atomic>
 #include <optional>
@@ -71,7 +71,7 @@ private:
     using Container = base::LRUCache<Key, base::intrusive_ptr<Info>, m_CacheSize, KeyHash>;
 
     Container m_Items;
-    spinlock m_ItemsLock;
+    std::mutex m_ItemsLock;
 };
 
 } // namespace nc::vfsicon

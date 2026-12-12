@@ -306,10 +306,21 @@ static PanelController *PanelFactory()
     return [self allocateMainWindowInContext:CreationContext::SystemRestoration];
 }
 
+static nc::panel::QuickLookVFSBridge *g_QLVFSBridgeInstance = nullptr;
+
 - (nc::panel::QuickLookVFSBridge &)QLVFSBridge
 {
-    static const auto instance = new nc::panel::QuickLookVFSBridge(self.temporaryFileStorage);
+    static const auto instance = [&] {
+        g_QLVFSBridgeInstance = new nc::panel::QuickLookVFSBridge(self.temporaryFileStorage);
+        return g_QLVFSBridgeInstance;
+    }();
     return *instance;
+}
+
+- (void)purgeQLVFSBridgeIfAllocated
+{
+    if( g_QLVFSBridgeInstance != nullptr )
+        g_QLVFSBridgeInstance->Purge();
 }
 
 - (NCPanelQLPanelAdaptor *)QLPanelAdaptor

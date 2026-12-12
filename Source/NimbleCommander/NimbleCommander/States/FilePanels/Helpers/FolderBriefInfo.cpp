@@ -1,10 +1,17 @@
 // Copyright (C) 2026 Nimble Commander-Fork contributors. Subject to GNU General Public License version 3.
 #include "FolderBriefInfo.h"
+#include <Base/algo.h>
+#include <RoutedIO/RoutedIO.h>
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstring>
+#include <fcntl.h>
 #include <fmt/core.h>
+#include <sys/attr.h>
 #include <sys/stat.h>
+#include <sys/vnode.h>
+#include <unistd.h>
 
 namespace nc::panel {
 
@@ -109,6 +116,187 @@ static bool CaseInsensitiveLess(std::string_view _a, std::string_view _b) noexce
     return _a < _b;
 }
 
+namespace {
+
+bool PreviewItemLess(const FolderDirectContents::PreviewItem &_lhs,
+                     const FolderDirectContents::PreviewItem &_rhs) noexcept
+{
+    if( _lhs.is_dir != _rhs.is_dir )
+        return _lhs.is_dir;
+    return CaseInsensitiveLess(_lhs.name, _rhs.name);
+}
+
+void ConsiderPreviewCandidate(std::vector<FolderDirectContents::PreviewItem> &_top_heap,
+                              size_t _max_preview,
+                              bool &_truncated,
+                              std::string_view _name,
+                              bool _is_dir,
+                              bool _is_symlink,
+                              uint64_t _size)
+{
+    if( _max_preview == 0 ) {
+        _truncated = true;
+        return;
+    }
+
+    FolderDirectContents::PreviewItem candidate{
+        .name = std::string{_name},
+        .is_dir = _is_dir,
+        .is_symlink = _is_symlink,
+        .size = _is_dir ? 0 : _size,
+    };
+
+    if( _top_heap.size() < _max_preview ) {
+        _top_heap.push_back(std::move(candidate));
+        if( _top_heap.size() == _max_preview )
+            std::ranges::make_heap(_top_heap, PreviewItemLess);
+        return;
+    }
+
+    _truncated = true;
+    if( PreviewItemLess(candidate, _top_heap.front()) ) {
+        std::ranges::pop_heap(_top_heap, PreviewItemLess);
+        _top_heap.back() = std::move(candidate);
+        std::ranges::push_heap(_top_heap, PreviewItemLess);
+    }
+}
+
+std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::string_view _path,
+                                                                          bool _show_hidden,
+                                                                          size_t _max_preview,
+                                                                          const VFSCancelChecker &_cancel)
+{
+    if( nc::routedio::RoutedIO::Instance().Enabled() )
+        return std::nullopt; // Defer to VFS host when privileged helper routing is active
+
+    const std::string dir_path{_path};
+    const int dir_fd = ::open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if( dir_fd < 0 ) {
+        FolderDirectContents unreadable;
+        unreadable.unreadable = true;
+        return unreadable;
+    }
+    const auto close_dir = at_scope_end([dir_fd] { ::close(dir_fd); });
+
+    struct attrlist attr_list{};
+    attr_list.bitmapcount = ATTR_BIT_MAP_COUNT;
+    attr_list.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_OBJTYPE | ATTR_CMN_FLAGS;
+    attr_list.fileattr = ATTR_FILE_TOTALSIZE;
+
+    constexpr size_t kBufSize = size_t{64} * 1024;
+    auto attr_buf = std::make_unique<char[]>(kBufSize);
+
+    FolderDirectContents result;
+    std::vector<FolderDirectContents::PreviewItem> top_heap;
+    top_heap.reserve(std::min<size_t>(_max_preview, 64));
+
+    while( true ) {
+        if( _cancel && _cancel() )
+            return FolderDirectContents{};
+
+        const int retcount = ::getattrlistbulk(dir_fd, &attr_list, attr_buf.get(), kBufSize, 0);
+        if( retcount < 0 ) {
+            if( errno == EINTR )
+                continue;
+            return std::nullopt; // Fall back to generic VFS listing (e.g. ENOTSUP on custom FS)
+        }
+        if( retcount == 0 )
+            break;
+
+        const char *entry_start = attr_buf.get();
+        for( int i = 0; i < retcount; ++i ) {
+            const char *field = entry_start;
+            uint32_t length = 0;
+            std::memcpy(&length, field, sizeof(length));
+            if( length < sizeof(uint32_t) + sizeof(attribute_set_t) )
+                return std::nullopt;
+            entry_start += length;
+            field += sizeof(uint32_t);
+
+            attribute_set_t returned{};
+            std::memcpy(&returned, field, sizeof(returned));
+            field += sizeof(returned);
+
+            if( returned.commonattr & ATTR_CMN_ERROR ) {
+                uint32_t err = 0;
+                std::memcpy(&err, field, sizeof(err));
+                field += sizeof(err);
+                if( err != 0 )
+                    continue;
+            }
+
+            std::string_view filename;
+            const char *filename_cstr = nullptr;
+            if( returned.commonattr & ATTR_CMN_NAME ) {
+                attrreference_t name_ref{};
+                std::memcpy(&name_ref, field, sizeof(name_ref));
+                if( name_ref.attr_length > 0 ) {
+                    filename_cstr = field + name_ref.attr_dataoffset;
+                    filename = std::string_view{filename_cstr, static_cast<size_t>(name_ref.attr_length - 1)};
+                }
+                field += sizeof(name_ref);
+            }
+            if( filename.empty() || filename == "." || filename == ".." )
+                continue;
+
+            fsobj_type_t obj_type = VNON;
+            if( returned.commonattr & ATTR_CMN_OBJTYPE ) {
+                std::memcpy(&obj_type, field, sizeof(obj_type));
+                field += sizeof(obj_type);
+            }
+
+            uint32_t flags = 0;
+            if( returned.commonattr & ATTR_CMN_FLAGS ) {
+                std::memcpy(&flags, field, sizeof(flags));
+                field += sizeof(flags);
+            }
+
+            uint64_t file_size = 0;
+            if( returned.fileattr & ATTR_FILE_TOTALSIZE ) {
+                off_t raw_sz = 0;
+                std::memcpy(&raw_sz, field, sizeof(raw_sz));
+                if( raw_sz > 0 )
+                    file_size = static_cast<uint64_t>(raw_sz);
+            }
+
+            if( IsSystemMetadataEntry(filename) )
+                continue;
+
+            const bool is_symlink = (obj_type == VLNK);
+            bool is_dir = (obj_type == VDIR);
+            bool is_hidden = filename.starts_with('.') || ((flags & UF_HIDDEN) != 0);
+
+            if( is_symlink && filename_cstr != nullptr ) {
+                struct stat target_st{};
+                if( ::fstatat(dir_fd, filename_cstr, &target_st, 0) == 0 ) {
+                    is_dir = S_ISDIR(target_st.st_mode);
+                    is_hidden = is_hidden || ((target_st.st_flags & UF_HIDDEN) != 0);
+                    file_size = (!is_dir && target_st.st_size > 0) ? static_cast<uint64_t>(target_st.st_size) : 0;
+                }
+            }
+
+            if( !_show_hidden && is_hidden )
+                continue;
+
+            ++result.total_items;
+            if( is_symlink )
+                ++result.symlink_count;
+            if( is_dir )
+                ++result.folder_count;
+            else
+                ++result.file_count;
+
+            ConsiderPreviewCandidate(top_heap, _max_preview, result.truncated, filename, is_dir, is_symlink, file_size);
+        }
+    }
+
+    std::ranges::sort(top_heap, PreviewItemLess);
+    result.preview_items = std::move(top_heap);
+    return result;
+}
+
+} // namespace
+
 FolderDirectContents CollectFolderDirectContents(VFSHost &_host,
                                                  std::string_view _path,
                                                  bool _show_hidden,
@@ -119,6 +307,11 @@ FolderDirectContents CollectFolderDirectContents(VFSHost &_host,
     if( _cancel && _cancel() )
         return result;
 
+    if( _host.IsNativeFS() ) {
+        if( auto fast = CollectNativeFolderDirectContentsFast(_path, _show_hidden, _max_preview, _cancel) )
+            return std::move(*fast);
+    }
+
     const auto listing = _host.FetchDirectoryListing(_path, VFSFlags::F_NoDotDot, _cancel);
     if( !listing ) {
         result.unreadable = true;
@@ -127,8 +320,8 @@ FolderDirectContents CollectFolderDirectContents(VFSHost &_host,
 
     const auto &l = **listing;
     const size_t count = l.Count();
-    std::vector<FolderDirectContents::PreviewItem> all_items;
-    all_items.reserve(count);
+    std::vector<FolderDirectContents::PreviewItem> top_heap;
+    top_heap.reserve(std::min<size_t>(_max_preview, 64));
 
     for( unsigned i = 0; i < count; ++i ) {
         if( _cancel && _cancel() )
@@ -151,30 +344,12 @@ FolderDirectContents CollectFolderDirectContents(VFSHost &_host,
         else
             ++result.file_count;
 
-        all_items.push_back({
-            .name = std::string{item.Filename()},
-            .is_dir = is_dir,
-            .is_symlink = is_symlink,
-            .size = is_dir ? 0 : item.Size(),
-        });
+        ConsiderPreviewCandidate(
+            top_heap, _max_preview, result.truncated, item.Filename(), is_dir, is_symlink, is_dir ? 0 : item.Size());
     }
 
-    const auto cmp = [](const FolderDirectContents::PreviewItem &_lhs, const FolderDirectContents::PreviewItem &_rhs) {
-        if( _lhs.is_dir != _rhs.is_dir )
-            return _lhs.is_dir;
-        return CaseInsensitiveLess(_lhs.name, _rhs.name);
-    };
-
-    if( all_items.size() > _max_preview ) {
-        std::ranges::partial_sort(all_items, all_items.begin() + static_cast<std::ptrdiff_t>(_max_preview), cmp);
-        all_items.resize(_max_preview);
-        result.truncated = true;
-    }
-    else {
-        std::ranges::sort(all_items, cmp);
-    }
-
-    result.preview_items = std::move(all_items);
+    std::ranges::sort(top_heap, PreviewItemLess);
+    result.preview_items = std::move(top_heap);
     return result;
 }
 

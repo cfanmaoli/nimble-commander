@@ -35,7 +35,9 @@ public:
     virtual int unlink(const char *_path) noexcept = 0;
     virtual int rename(const char *_old, const char *_new) noexcept = 0;
     virtual int chown(const char *_path, uid_t _uid, gid_t _gid) noexcept = 0;
+    virtual int lchown(const char *_path, uid_t _uid, gid_t _gid) noexcept = 0;
     virtual int chmod(const char *_path, mode_t _mode) noexcept = 0;
+    virtual int lchmod(const char *_path, mode_t _mode) noexcept = 0;
     virtual int chflags(const char *_path, u_int _flags) noexcept = 0;
     virtual int lchflags(const char *_path, u_int _flags) noexcept = 0;
     virtual int chmtime(const char *_path, time_t _time) noexcept = 0;
@@ -80,6 +82,7 @@ public:
     void TurnOff();
 
     xpc_connection_t Connection();
+    xpc_connection_t RetainedConnection();
     bool IsHelperAlive(); // blocking I/O
 
     static void OpenSystemSettingsLoginItems() noexcept;

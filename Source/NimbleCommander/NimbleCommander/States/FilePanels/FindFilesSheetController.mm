@@ -19,6 +19,7 @@
 #include <NimbleCommander/Core/ParallelContentSearch.h>
 #include <NimbleCommander/Core/ParallelFileSearch.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <fmt/format.h>
 #include <iostream>
@@ -110,18 +111,27 @@ private:
     NSString *m_Filename;
 }
 
-@synthesize location = m_Location;
-@synthesize filename = m_Filename;
-
 - (id)initWithFoundItem:(FindFilesSheetControllerFoundItem &&)_item
 {
     self = [super init];
     if( self ) {
         m_Data = std::move(_item);
-        m_Location = [NSString stringWithUTF8StdString:m_Data.rel_path];
-        m_Filename = [NSString stringWithUTF8StdString:m_Data.filename];
     }
     return self;
+}
+
+- (NSString *)location
+{
+    if( m_Location == nil )
+        m_Location = [NSString stringWithUTF8StdString:m_Data.rel_path];
+    return m_Location;
+}
+
+- (NSString *)filename
+{
+    if( m_Filename == nil )
+        m_Filename = [NSString stringWithUTF8StdString:m_Data.filename];
+    return m_Filename;
 }
 
 - (uint64_t)size
@@ -241,6 +251,7 @@ private:
     std::unique_ptr<FindFilesSheetComboHistory> m_TextHistory;
 
     NSMutableArray *m_FoundItemsBatch;
+    std::atomic<size_t> m_QueuedResultsCount;
     NSTimer *m_BatchDrainTimer;
     nc::base::SerialQueue m_BatchQueue;
     nc::base::DispatchGroup m_StatGroup; // for native VFS
@@ -291,6 +302,7 @@ private:
         m_FileSearch = std::make_unique<SearchForFiles>();
         m_FoundItems = [[NSMutableArray alloc] initWithCapacity:4096];
         m_FoundItemsBatch = [[NSMutableArray alloc] initWithCapacity:4096];
+        m_QueuedResultsCount.store(0, std::memory_order_relaxed);
         m_RegexSearch = false;
         m_CaseSensitiveTextSearch = false;
         m_WholePhraseTextSearch = false;
@@ -417,6 +429,8 @@ private:
         [m_BatchDrainTimer invalidate];
         m_BatchDrainTimer = nil;
         self.searchingNow = false;
+        self.ArrayController.automaticallyRearrangesObjects = YES;
+        [self.ArrayController rearrangeObjects];
 
         [m_LookingInPathUpdateTimer invalidate];
         m_LookingInPathUpdateTimer = nil;
@@ -501,13 +515,16 @@ private:
     return true;
 }
 
-- (bool)startParallelSearchWithMask:(const std::string &)_mask
-                         hasContent:(bool)_has_content
-                             option:(int)_options
-                         foundBlock:
-                             (const std::function<void(std::string_view, const char *, VFSHost &, CFRange)> &)_found
-                        finishBlock:(const std::function<void()> &)_finish
-                     lookingInBlock:(const std::function<void(const char *, VFSHost &)> &)_looking_in
+- (bool)
+    startParallelSearchWithMask:(const std::string &)_mask
+                       maskType:(nc::utility::FileMask::Type)_mask_type
+                     hasContent:(bool)_has_content
+                         option:(int)_options
+                     foundBlock:
+                         (const std::function<void(std::string_view, const char *, VFSHost &, CFRange, const VFSStat *)>
+                              &)_found
+                    finishBlock:(const std::function<void()> &)_finish
+                 lookingInBlock:(const std::function<void(const char *, VFSHost &)> &)_looking_in
 {
     const VFSHostPtr host = m_Host;
     const bool go_into_subdirs = (_options & SearchForFiles::Options::GoIntoSubDirs) != 0;
@@ -519,28 +536,26 @@ private:
         const auto text_query = self.textSearchField.stringValue ? self.textSearchField.stringValue : @"";
         nc::core::ParallelContentSearch::Filter filter;
         filter.text = text_query.fileSystemRepresentationSafe;
+        filter.filename_mask = _mask;
+        filter.filename_mask_type = _mask_type;
         filter.case_sensitive = m_CaseSensitiveTextSearch;
         filter.whole_phrase = m_WholePhraseTextSearch;
         filter.go_into_subdirs = go_into_subdirs;
 
-        nc::utility::FileMask name_mask;
-        if( !_mask.empty() )
-            name_mask = nc::utility::FileMask{_mask};
-
         m_ParallelContentSearch = std::make_unique<nc::core::ParallelContentSearch>();
-        const auto found = [host, _found, name_mask](const nc::core::ParallelContentSearch::Hit &_hit) {
-            if( !name_mask.IsEmpty() && !name_mask.MatchName(_hit.name) )
-                return;
+        const auto found = [host, _found](const nc::core::ParallelContentSearch::Hit &_hit) {
             _found(_hit.name,
                    _hit.dir_path.c_str(),
                    *host,
-                   CFRangeMake(static_cast<CFIndex>(_hit.offset), static_cast<CFIndex>(_hit.bytes_len)));
+                   CFRangeMake(static_cast<CFIndex>(_hit.offset), static_cast<CFIndex>(_hit.bytes_len)),
+                   _hit.has_stat ? &_hit.st : nullptr);
         };
         return m_ParallelContentSearch->Go(m_Path, filter, found, _finish, look_in);
     }
 
     nc::core::ParallelFileSearch::Filter filter;
     filter.mask = _mask;
+    filter.mask_type = _mask_type;
     filter.search_files = (_options & SearchForFiles::Options::SearchForFiles) != 0;
     filter.search_dirs = (_options & SearchForFiles::Options::SearchForDirs) != 0;
     filter.go_into_subdirs = go_into_subdirs;
@@ -552,7 +567,7 @@ private:
 
     m_ParallelFileSearch = std::make_unique<nc::core::ParallelFileSearch>();
     const auto found = [host, _found](const nc::core::ParallelFileSearch::Hit &_hit) {
-        _found(_hit.name, _hit.dir_path.c_str(), *host, CFRangeMake(-1, 0));
+        _found(_hit.name, _hit.dir_path.c_str(), *host, CFRangeMake(-1, 0), _hit.has_stat ? &_hit.st : nullptr);
     };
     return m_ParallelFileSearch->Go(m_Path, filter, found, _finish, look_in);
 }
@@ -567,6 +582,9 @@ private:
 
     NSRange range_all = NSMakeRange(0, [self.ArrayController.arrangedObjects count]);
     [self.ArrayController removeObjectsAtArrangedObjectIndexes:[NSIndexSet indexSetWithIndexesInRange:range_all]];
+    m_QueuedResultsCount.store(0, std::memory_order_relaxed);
+    m_BatchQueue.Run([self] { [m_FoundItemsBatch removeAllObjects]; });
+    m_BatchQueue.Wait();
 
     // by default - clear any all filter
     m_FileSearch->ClearFilters();
@@ -600,35 +618,49 @@ private:
 
     m_FileSearch->SetFilterSize(self.searchFilterSizeFromUI);
 
-    auto found_callback = [=](std::string_view _filename, const char *_in_path, VFSHost &_in_host, CFRange _cont_pos) {
+    const std::string base_rel_prefix = fmt::format("{}{}", m_Host->JunctionPath(), m_Path);
+    auto found_with_stat_callback = [=](std::string_view _filename,
+                                        const char *_in_path,
+                                        VFSHost &_in_host,
+                                        CFRange _cont_pos,
+                                        const VFSStat *_known_stat) {
+        const size_t total_queued = m_QueuedResultsCount.fetch_add(1, std::memory_order_relaxed) + 1;
+        if( total_queued > static_cast<size_t>(g_MaximumSearchResults) ) {
+            [self stopSearch];
+            return;
+        }
+
         FindFilesSheetControllerFoundItem it;
         it.host = _in_host.SharedPtr();
         it.filename = _filename;
         it.dir_path = ensure_no_tr_slash(_in_path);
         it.full_filename = ensure_tr_slash(_in_path) + it.filename;
         it.content_pos = _cont_pos;
-        it.rel_path =
-            to_relative_path(it.host, ensure_tr_slash(_in_path), fmt::format("{}{}", m_Host->JunctionPath(), m_Path));
+        it.rel_path = to_relative_path(it.host, ensure_tr_slash(_in_path), base_rel_prefix);
 
-        // TODO: need some decent cancelling mechanics here
-        auto stat_block = [self, it = std::move(it)]() mutable {
-            // doing stat()'ing item in async background thread
-            it.st = it.host->Stat(it.full_filename, 0).value_or(VFSStat{}); // TODO: why is the status ignored?
-
+        if( _known_stat != nullptr ) {
+            it.st = *_known_stat;
             FindFilesSheetFoundItem *const item = [[FindFilesSheetFoundItem alloc] initWithFoundItem:std::move(it)];
-            m_BatchQueue.Run([self, item] {
-                // dumping result entry into batch array in BatchQueue
-                [m_FoundItemsBatch addObject:item];
-            });
-        };
+            m_BatchQueue.Run([self, item] { [m_FoundItemsBatch addObject:item]; });
+        }
+        else {
+            auto stat_block = [self, it = std::move(it)]() mutable {
+                it.st = it.host->Stat(it.full_filename, 0).value_or(VFSStat{});
+                FindFilesSheetFoundItem *const item = [[FindFilesSheetFoundItem alloc] initWithFoundItem:std::move(it)];
+                m_BatchQueue.Run([self, item] { [m_FoundItemsBatch addObject:item]; });
+            };
 
-        if( _in_host.IsNativeFS() )
-            m_StatGroup.Run(std::move(stat_block));
-        else
-            m_StatQueue.Run(std::move(stat_block));
+            if( _in_host.IsNativeFS() )
+                m_StatGroup.Run(std::move(stat_block));
+            else
+                m_StatQueue.Run(std::move(stat_block));
+        }
 
-        if( m_FoundItems.count + m_FoundItemsBatch.count >= g_MaximumSearchResults )
-            [self stopSearch]; // gorshochek, ne vari!!!
+        if( total_queued >= static_cast<size_t>(g_MaximumSearchResults) )
+            [self stopSearch];
+    };
+    auto found_callback = [=](std::string_view _filename, const char *_in_path, VFSHost &_in_host, CFRange _cont_pos) {
+        found_with_stat_callback(_filename, _in_path, _in_host, _cont_pos, nullptr);
     };
     auto finish_callback = [=] { [self onSearchFinished]; };
     auto lookin_in_callback = [=](const char *_path, VFSHost &_in_host) {
@@ -657,9 +689,10 @@ private:
     bool started = false;
     if( use_parallel ) {
         started = [self startParallelSearchWithMask:(filename_mask.empty() ? std::string{} : std::string{filename_mask})
+                                           maskType:filename_mask_type
                                          hasContent:(text_query.length != 0)
                                              option:self.searchOptionsFromUI
-                                         foundBlock:found_callback
+                                         foundBlock:found_with_stat_callback
                                         finishBlock:finish_callback
                                      lookingInBlock:lookin_in_callback];
     }
@@ -676,6 +709,7 @@ private:
     if( started ) {
         self.didAnySearchStarted = true;
         m_UIChanged = false;
+        self.ArrayController.automaticallyRearrangesObjects = NO;
         m_BatchDrainTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 // 0.5 sec update
                                                              target:self
                                                            selector:@selector(UpdateByTimer:)
@@ -729,11 +763,7 @@ private:
         NSArray *const temp = m_FoundItemsBatch;
         m_FoundItemsBatch = [[NSMutableArray alloc] initWithCapacity:4096];
 
-        dispatch_to_main_queue([=] {
-            NSMutableArray *const new_objects = [m_FoundItems mutableCopy];
-            [new_objects addObjectsFromArray:temp];
-            self.FoundItems = new_objects;
-        });
+        dispatch_to_main_queue([=] { [self.ArrayController addObjects:temp]; });
     });
 }
 

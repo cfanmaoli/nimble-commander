@@ -57,16 +57,33 @@ measurements. The short version:
 
 | | before | now |
 |---|---|---|
-| first paint of a 1M-entry directory | ~2.2 s | **~0.4 s** (4,096 rows on screen; the rest streams in) |
-| a single change in a 1M-entry directory | 2.4 s (a full reload with the default view options) | **~135 ms** (path-level FSEvents + an incremental listing patch) |
-| opening a 1M-entry directory completely | ~5.7 s of CPU | **~3.5 s wall**, of which 2.67 s is the kernel enumeration |
-| physical footprint, 1M entries | ~650 MB | **~620 MB** (the listing itself is ~81 MB) |
+| first paint of a 1M-entry directory | ~2.2 s | **~0.47 s** (4,096 rows on screen, `ui` ~3–4 ms; the rest streams in) |
+| a single change in a 1M-entry directory | 2.4 s (a full reload with the default view options) | **~18–36 ms** (off-main path-level FSEvents + incremental listing patch, `view` ~0.5 ms) |
+| opening a 1M-entry directory completely | ~5.7 s of CPU | **~2.75 s wall**, of which 1.98 s is the kernel enumeration |
+| quick filtering a 1M-entry directory (ASCII / Fuzzy) | multi-second `NSString` scan | **~33–42 ms** (zero-allocation UTF-8 arena fast path) |
+| physical footprint, 1M entries | ~650 MB | **~406 MB** (the listing itself is 75.3 MB) |
 
-These numbers were re-measured on 1.9.3c with an Apple M5 Ultra, 96 GB, macOS 27.2.1, a 1M-file
-directory on an external APFS volume and a warm file cache. A 200k-file directory whose files all
-carry an extended attribute opens in ~2.1 s instead of ~0.85 s, because Finder-tag loading has to
-open every such file; [Scripts/perf/README.md](Scripts/perf/README.md) has the details and the
-other test datasets.
+These numbers were re-measured on 2.0.2 (build 4692) with an Apple M5 Ultra, 96 GB, macOS 27.2.1, a
+1M-file directory on an external APFS volume and a warm file cache. Bulk Finder-tag prefetching is
+capped at 20,000 entries (like localized display names), so a 200k-file directory whose files all
+carry an extended attribute now opens in **0.84 s** (compared with **0.75 s** without xattrs);
+[Scripts/perf/README.md](Scripts/perf/README.md) has the details and the other test datasets.
+
+### Uncached I/O & cold-tree measurements (`F_NOCACHE`)
+
+Because macOS caches recently touched files in RAM, the operations below were also measured with
+`F_NOCACHE` enabled on both source creation and benchmark I/O (bypassing the OS page cache to hit
+NVMe storage directly), alongside a cold first-pass walk of an unvisited macOS SDK tree:
+
+| workload (uncached / cold) | measured (2.0.2, build 4692) |
+|---|---|
+| 256 MiB file byte copy (`F_NOCACHE` read & write) | **189 ms** (**1,352 MiB/s**) |
+| 256 MiB atomic staged overwrite (`.nc.tmp.*` + `rename`, `F_NOCACHE`) | **178 ms** (**1,442 MiB/s**) |
+| 256 MiB verified copy (`F_FULLFSYNC` + full readback hash, `F_NOCACHE`) | **369 ms** (**693 MiB/s**) |
+| 2,000 × 4 KiB small files (`F_NOCACHE`) — byte copy / atomic clone overwrite | **348 ms** (`5,749/s`) / **304 ms** (`6,580/s`) |
+| 256 MiB F3 viewer search (`F_NOCACHE`, 2 MiB window) — ASCII CS / CI vs UTF-16 | **116 ms** (`2,211 MiB/s`) / **167 ms** (`1,529 MiB/s`) vs 360 ms (`711 MiB/s`) |
+| 2,000 source files (32 MiB cold) compression — `TAR.ZST` (MT) vs `ZIP` (L5) | **61 ms** (`526 MiB/s`, 2.88 MiB) vs 472 ms (`68 MiB/s`, 4.06 MiB) |
+| Cold first-pass `CalculateDirectorySize` (macOS SDK Frameworks, 13,291 items / 2,278 dirs) | **48.2 ms** cold (28.8 ms warm vs 78.8 ms serial `lstat`) |
 
 The flat view and the find-files dialog have their own fast paths (a column-oriented tree scan and
 parallel filename/content searches); they are described, with measurements, in

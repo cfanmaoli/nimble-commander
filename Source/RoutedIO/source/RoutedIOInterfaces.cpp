@@ -1,5 +1,6 @@
 // Copyright (C) 2014-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Base/CFPtr.h>
+#include <Base/algo.h>
 #include <cassert>
 #include <cerrno>
 #include <csignal>
@@ -92,6 +93,11 @@ int PosixIOInterfaceNative::chown(const char *_path, uid_t _uid, gid_t _gid) noe
     return ::chown(_path, _uid, _gid);
 }
 
+int PosixIOInterfaceNative::lchown(const char *_path, uid_t _uid, gid_t _gid) noexcept
+{
+    return ::lchown(_path, _uid, _gid);
+}
+
 int PosixIOInterfaceNative::chflags(const char *_path, u_int _flags) noexcept
 {
     return ::chflags(_path, _flags);
@@ -135,6 +141,11 @@ int PosixIOInterfaceNative::link(const char *_path_exist, const char *_path_newn
 int PosixIOInterfaceNative::chmod(const char *_path, mode_t _mode) noexcept
 {
     return ::chmod(_path, _mode);
+}
+
+int PosixIOInterfaceNative::lchmod(const char *_path, mode_t _mode) noexcept
+{
+    return ::lchmod(_path, _mode);
 }
 
 int PosixIOInterfaceNative::chmtime(const char *_path, time_t _time) noexcept
@@ -184,7 +195,7 @@ int PosixIOInterfaceNative::ApplyTimeChange(const char *_path, time_t _time, uin
     attrs.bitmapcount = ATTR_BIT_MAP_COUNT;
     attrs.commonattr = _attr;
     timespec time = {.tv_sec = _time, .tv_nsec = 0};
-    return setattrlist(_path, &attrs, &time, sizeof(time), 0);
+    return setattrlist(_path, &attrs, &time, sizeof(time), FSOPT_NOFOLLOW);
 }
 
 static bool ShouldEscalateToHelper(const int _err) noexcept
@@ -280,6 +291,15 @@ xpc_connection_t PosixIOInterfaceRouted::Connection()
     return inst.Connection();
 }
 
+xpc_connection_t PosixIOInterfaceRouted::AcquireRetainedConnection()
+{
+    if( inst.Enabled() )
+        return inst.RetainedConnection();
+    if( xpc_connection_t conn = Connection() )
+        return static_cast<xpc_connection_t>(xpc_retain(conn));
+    return nullptr;
+}
+
 int PosixIOInterfaceRouted::OpenViaHelper(xpc_connection_t _conn,
                                           const char *_path,
                                           int _flags,
@@ -290,7 +310,7 @@ int PosixIOInterfaceRouted::OpenViaHelper(xpc_connection_t _conn,
     if( (_flags & O_CREAT) != 0 ) {
         // Check if the call will create a new file so we can chown it back to ourselves afterwards.
         struct ::stat st;
-        if( this->stat(_path, &st) != 0 )
+        if( this->lstat(_path, &st) != 0 )
             need_owner_fixup = true;
     }
 
@@ -299,6 +319,8 @@ int PosixIOInterfaceRouted::OpenViaHelper(xpc_connection_t _conn,
     xpc_dictionary_set_string(message, "path", _path);
     xpc_dictionary_set_int64(message, "flags", _flags);
     xpc_dictionary_set_int64(message, "mode", _mode);
+    if( need_owner_fixup )
+        xpc_dictionary_set_int64(message, "owner_uid", g_UID);
 
     xpc_object_t reply = xpc_connection_send_message_with_reply_sync(_conn, message);
     xpc_release(message);
@@ -316,6 +338,7 @@ int PosixIOInterfaceRouted::OpenViaHelper(xpc_connection_t _conn,
     }
 
     const int fd = xpc_dictionary_dup_fd(reply, "fd");
+    const bool owner_fixed = xpc_dictionary_get_bool(reply, "owner_fixed");
     xpc_release(reply);
 
     if( fd < 0 ) {
@@ -323,8 +346,8 @@ int PosixIOInterfaceRouted::OpenViaHelper(xpc_connection_t _conn,
         return -1;
     }
 
-    if( need_owner_fixup )
-        this->chown(_path, g_UID, -1);
+    if( need_owner_fixup && !owner_fixed )
+        this->lchown(_path, g_UID, static_cast<gid_t>(-1));
 
     return fd;
 }
@@ -340,11 +363,12 @@ int PosixIOInterfaceRouted::open(const char *_path, int _flags, int _mode) noexc
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     return OpenViaHelper(conn, _path, _flags, _mode, direct_err);
 }
@@ -360,11 +384,12 @@ int PosixIOInterfaceRouted::stat(const char *_path, struct ::stat *_st) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     return SendStatRequest(conn, "stat", _path, _st, direct_err);
 }
@@ -380,11 +405,12 @@ int PosixIOInterfaceRouted::lstat(const char *_path, struct ::stat *_st) noexcep
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     return SendStatRequest(conn, "lstat", _path, _st, direct_err);
 }
@@ -405,11 +431,12 @@ DIR *PosixIOInterfaceRouted::opendir(const char *_path) noexcept
         return nullptr;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return nullptr;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     const int fd = OpenViaHelper(conn, _path, O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC, 0, direct_err);
     if( fd < 0 )
@@ -435,11 +462,12 @@ int PosixIOInterfaceRouted::mkdir(const char *_path, mode_t _mode) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "mkdir");
@@ -450,7 +478,7 @@ int PosixIOInterfaceRouted::mkdir(const char *_path, mode_t _mode) noexcept
         return -1;
 
     // The directory was created by root; restore ownership to the current user.
-    this->chown(_path, g_UID, -1);
+    this->chown(_path, g_UID, static_cast<gid_t>(-1));
     return 0;
 }
 
@@ -465,14 +493,42 @@ int PosixIOInterfaceRouted::chown(const char *_path, uid_t _uid, gid_t _gid) noe
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "chown");
+    xpc_dictionary_set_string(message, "path", _path);
+    xpc_dictionary_set_int64(message, "uid", _uid);
+    xpc_dictionary_set_int64(message, "gid", _gid);
+
+    return SendSimpleRequest(conn, message, direct_err);
+}
+
+int PosixIOInterfaceRouted::lchown(const char *_path, uid_t _uid, gid_t _gid) noexcept
+{
+    if( super::lchown(_path, _uid, _gid) == 0 )
+        return 0;
+
+    const int direct_err = errno;
+    if( !ShouldEscalateToHelper(direct_err) ) {
+        errno = direct_err;
+        return -1;
+    }
+
+    xpc_connection_t conn = AcquireRetainedConnection();
+    if( !conn ) {
+        errno = direct_err;
+        return -1;
+    }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
+
+    xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
+    xpc_dictionary_set_string(message, "operation", "lchown");
     xpc_dictionary_set_string(message, "path", _path);
     xpc_dictionary_set_int64(message, "uid", _uid);
     xpc_dictionary_set_int64(message, "gid", _gid);
@@ -491,11 +547,12 @@ int PosixIOInterfaceRouted::chflags(const char *_path, u_int _flags) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "chflags");
@@ -516,11 +573,12 @@ int PosixIOInterfaceRouted::lchflags(const char *_path, u_int _flags) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "lchflags");
@@ -541,11 +599,12 @@ int PosixIOInterfaceRouted::rmdir(const char *_path) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "rmdir");
@@ -565,11 +624,12 @@ int PosixIOInterfaceRouted::unlink(const char *_path) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "unlink");
@@ -589,11 +649,12 @@ int PosixIOInterfaceRouted::rename(const char *_old, const char *_new) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "rename");
@@ -614,11 +675,12 @@ ssize_t PosixIOInterfaceRouted::readlink(const char *_path, char *_symlink, size
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "readlink");
@@ -670,11 +732,12 @@ int PosixIOInterfaceRouted::symlink(const char *_value, const char *_symlink_pat
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "symlink");
@@ -695,11 +758,12 @@ int PosixIOInterfaceRouted::link(const char *_path_exist, const char *_path_newn
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "link");
@@ -720,14 +784,41 @@ int PosixIOInterfaceRouted::chmod(const char *_path, mode_t _mode) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "chmod");
+    xpc_dictionary_set_string(message, "path", _path);
+    xpc_dictionary_set_int64(message, "mode", _mode);
+
+    return SendSimpleRequest(conn, message, direct_err);
+}
+
+int PosixIOInterfaceRouted::lchmod(const char *_path, mode_t _mode) noexcept
+{
+    if( super::lchmod(_path, _mode) == 0 )
+        return 0;
+
+    const int direct_err = errno;
+    if( !ShouldEscalateToHelper(direct_err) ) {
+        errno = direct_err;
+        return -1;
+    }
+
+    xpc_connection_t conn = AcquireRetainedConnection();
+    if( !conn ) {
+        errno = direct_err;
+        return -1;
+    }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
+
+    xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
+    xpc_dictionary_set_string(message, "operation", "lchmod");
     xpc_dictionary_set_string(message, "path", _path);
     xpc_dictionary_set_int64(message, "mode", _mode);
 
@@ -745,11 +836,12 @@ int PosixIOInterfaceRouted::chmtime(const char *_path, time_t _time) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "chmtime");
@@ -770,11 +862,12 @@ int PosixIOInterfaceRouted::chatime(const char *_path, time_t _time) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "chatime");
@@ -795,11 +888,12 @@ int PosixIOInterfaceRouted::chbtime(const char *_path, time_t _time) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "chbtime");
@@ -820,11 +914,12 @@ int PosixIOInterfaceRouted::chctime(const char *_path, time_t _time) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "chctime");
@@ -845,11 +940,12 @@ int PosixIOInterfaceRouted::killpg(int _pid, int _signal) noexcept
         return -1;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "killpg");
@@ -883,13 +979,14 @@ int PosixIOInterfaceRouted::getattrlistbulk(const int _dir_fd,
         direct_err = errno;
     }
 
-    xpc_connection_t conn = Connection();
+    xpc_connection_t conn = AcquireRetainedConnection();
     if( !conn ) {
         if( _prefer_helper )
             return super::getattrlistbulk(_dir_fd, _attr_list, _attr_buf, _buf_size, _options, false);
         errno = direct_err;
         return -1;
     }
+    const auto rel_conn = at_scope_end([&] { xpc_release(conn); });
 
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "getattrlistbulk");

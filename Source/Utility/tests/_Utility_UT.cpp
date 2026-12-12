@@ -5,6 +5,7 @@
 #include "FirmlinksMappingParser_UT.cpp"
 #include "FSEventsDirUpdate_UT.cpp"
 #include "FSEventsFileUpdate_UT.cpp"
+#include "FSEventsFileUpdateDeadlock_UT.cpp"
 #include "NativeFSManagerVolumeLookup_UT.cpp"
 #include "PathManip_UT.cpp"
 #include "UTIImpl_UT.cpp"

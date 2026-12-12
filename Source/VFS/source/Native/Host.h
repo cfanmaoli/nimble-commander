@@ -142,8 +142,9 @@ private:
     bool TagsFetchingAllowed(unsigned long _fetch_flags, std::string_view _path) const;
 
     nc::utility::NativeFSManager &m_NativeFSManager;
-    [[maybe_unused]] nc::utility::FSEventsFileUpdate &m_FSEventsFileUpdate;
+    nc::utility::FSEventsFileUpdate &m_FSEventsFileUpdate;
     std::shared_ptr<DirectoryCache> m_DirectoryCache;
+    uint64_t m_UnmountObserverTicket = 0;
 };
 
 } // namespace nc::vfs

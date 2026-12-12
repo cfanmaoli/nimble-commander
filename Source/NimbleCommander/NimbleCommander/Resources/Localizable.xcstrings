@@ -4793,6 +4793,110 @@
           }
         }
       }
+    },
+    "%@ Sections" : {
+      "comment" : "Palette section shortcuts, e.g. '⌘↑ ⌘↓ Sections'",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 分组"
+          }
+        }
+      }
+    },
+    "%@ Start/End" : {
+      "comment" : "Palette section end shortcuts, e.g. '⇧⌘↑ ⇧⌘↓ Start/End'",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 首尾"
+          }
+        }
+      }
+    },
+    "Command Palette ▶ Act on Panel Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板 ▶ 作用于面板文件夹"
+          }
+        }
+      }
+    },
+    "Command Palette ▶ Act on Selection" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板 ▶ 作用于选中项"
+          }
+        }
+      }
+    },
+    "Command Palette ▶ End of Section" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板 ▶ 分组末尾"
+          }
+        }
+      }
+    },
+    "Command Palette ▶ Next Section" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板 ▶ 下一个分组"
+          }
+        }
+      }
+    },
+    "Command Palette ▶ Previous Section" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板 ▶ 上一个分组"
+          }
+        }
+      }
+    },
+    "Command Palette ▶ Start of Section" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板 ▶ 分组开头"
+          }
+        }
+      }
+    },
+    "Jump to the previous or next section" : {
+      "comment" : "Palette section shortcuts",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳转到上一个或下一个分组"
+          }
+        }
+      }
+    },
+    "Jump to the start or end of the section" : {
+      "comment" : "Palette section end shortcuts",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳转到当前分组的开头或末尾"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

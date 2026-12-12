@@ -1,8 +1,8 @@
 // Copyright (C) 2018-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ListingPromise.h"
 #include <VFS/VFSListingInput.h>
+#include <ankerl/unordered_dense.h>
 #include <algorithm>
-#include <unordered_map>
 
 namespace nc::panel {
 
@@ -32,9 +32,8 @@ ListingPromise::NonUniformListing ListingPromise::FromNonUniformListing(const VF
 {
     assert(!_listing.IsUniform());
 
-    // memory massacre 2017 AD
-    using DirectoriesT = std::unordered_map<std::string_view, nc::base::StringsBulk::NonOwningBuilder>;
-    std::unordered_map<VFSHost *, DirectoriesT> entries;
+    using DirectoriesT = ankerl::unordered_dense::map<std::string_view, nc::base::StringsBulk::NonOwningBuilder>;
+    ankerl::unordered_dense::map<VFSHost *, DirectoriesT> entries;
 
     // this will blow up the memory subsystem on listings with 1m+ entries.
     // might need to come with a more clever solution.
@@ -110,6 +109,7 @@ VFSListingPtr ListingPromise::RestoreNonUniform(unsigned long _fetch_flags,
     assert(info);
 
     std::vector<VFSListingPtr> listings;
+    listings.reserve(info->EntriesCount());
     for( const auto &per_vfs : info->per_vfs ) {
         if( _cancel_checker && _cancel_checker() )
             return nullptr;

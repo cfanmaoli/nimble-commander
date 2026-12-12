@@ -189,17 +189,35 @@ bool Pool::Empty() const
 
 void Pool::StopAndWaitForShutdown()
 {
+    std::vector<std::shared_ptr<Operation>> ops_to_wait;
     {
         const auto guard = std::lock_guard{m_Lock};
-        for( const auto &o : m_PendingOperations )
+        for( const auto &o : m_PendingOperations ) {
             o->Stop();
-        for( const auto &o : m_RunningOperations )
+            o->AbortUIWaiting();
+            ops_to_wait.push_back(o);
+        }
+        for( const auto &o : m_RunningOperations ) {
             o->Stop();
+            o->AbortUIWaiting();
+            ops_to_wait.push_back(o);
+        }
+    }
+
+    for( const auto &o : ops_to_wait ) {
+        o->AbortUIWaiting();
+        o->Wait();
     }
 
     using namespace std::literals;
-    while( !Empty() )
-        std::this_thread::sleep_for(10ms); // TODO: wtf is this???
+    while( !Empty() ) {
+        {
+            const auto guard = std::lock_guard{m_Lock};
+            for( const auto &o : m_RunningOperations )
+                o->AbortUIWaiting();
+        }
+        std::this_thread::sleep_for(5ms);
+    }
 }
 
 } // namespace nc::ops

@@ -22,6 +22,7 @@ public:
     [[nodiscard]] const std::string &ItemName(int _item_no) const;
     [[nodiscard]] mode_t ItemMode(int _item_no) const;
     [[nodiscard]] uint64_t ItemSize(int _item_no) const;
+    [[nodiscard]] int ItemParentIndex(int _item_no) const;
     [[nodiscard]] VFSHost &ItemHost(int _item_no) const;
 
     [[nodiscard]] VFSHost &Host(uint16_t _host_ind) const;

@@ -3,13 +3,44 @@
 #include <NimbleCommander/States/FilePanels/Views/QuickLookVFSBridge.h>
 #include <Utility/UTI.h>
 #include <Utility/ExtensionLowercaseComparison.h>
+#include <Utility/NativeFSManager.h>
 #include <Utility/StringExtras.h>
 #include <Utility/PathManip.h>
 #include <Base/dispatch_cpp.h>
 #include <Base/mach_time.h>
 #include <Quartz/Quartz.h>
+#include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <chrono>
+#include <sys/stat.h>
 
 static const std::chrono::nanoseconds g_DebounceDelay = std::chrono::milliseconds{16};
+static const std::chrono::nanoseconds g_NativeDebounceDelay = std::chrono::milliseconds{30};
+static const std::chrono::nanoseconds g_RapidNativeScrubWindow = std::chrono::milliseconds{80};
+
+static bool IsGalleryPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
+{
+    if( _path.empty() || _mount.empty() )
+        return false;
+    while( _mount.size() > 1 && _mount.back() == '/' )
+        _mount.remove_suffix(1);
+    if( _mount == "/" )
+        return _path.starts_with('/');
+    return _path == _mount ||
+           (_path.size() > _mount.size() && _path.starts_with(_mount) && _path[_mount.size()] == '/');
+}
+
+static NSImage *FallbackIconForItem(const VFSListingItem &_item)
+{
+    if( _item && _item.IsDir() )
+        return [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
+    if( _item && _item.HasExtension() ) {
+        if( NSString *const ext = [NSString stringWithUTF8StdString:std::string{_item.Extension()}]; ext.length > 0 ) {
+            if( UTType *const ut_type = [UTType typeWithFilenameExtension:ext] )
+                return [NSWorkspace.sharedWorkspace iconForContentType:ut_type];
+        }
+    }
+    return [NSWorkspace.sharedWorkspace iconForContentType:UTTypeData];
+}
 
 @implementation NCPanelGalleryCentralView {
     const nc::utility::UTIDB *m_UTIDB;
@@ -18,6 +49,7 @@ static const std::chrono::nanoseconds g_DebounceDelay = std::chrono::millisecond
     QLPreviewView *m_QLView;
     NSImageView *m_FallbackImageView;
     std::atomic_ullong m_CurrentTicket;
+    std::chrono::steady_clock::time_point m_LastPreviewSwitchTime;
 
     std::filesystem::path m_CurrentPath;
     VFSHostWeakPtr m_CurrentHost;
@@ -42,11 +74,13 @@ static const std::chrono::nanoseconds g_DebounceDelay = std::chrono::millisecond
     m_VFSBridge = &_ql_vfs_bridge;
     m_CurrentPreviewIsHazardous = false;
     m_CurrentTicket = 0;
+    m_LastPreviewSwitchTime = {};
 
     self.translatesAutoresizingMaskIntoConstraints = false;
     self.wantsLayer = true;
 
     m_QLView = [[QLPreviewView alloc] initWithFrame:_frame style:QLPreviewViewStyleNormal];
+    m_QLView.shouldCloseWithWindow = false;
     m_QLView.translatesAutoresizingMaskIntoConstraints = false;
     [self addSubview:m_QLView];
 
@@ -73,7 +107,43 @@ static const std::chrono::nanoseconds g_DebounceDelay = std::chrono::millisecond
         m_HazardousExtsList.emplace(_ql_hazard_list);
     }
 
+    NSString *const unmount_notif =
+        [[NSString alloc] initWithBytes:nc::utility::NativeFSManager::VolumeWillUnmountNotification.data()
+                                 length:nc::utility::NativeFSManager::VolumeWillUnmountNotification.size()
+                               encoding:NSUTF8StringEncoding];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(volumeWillUnmount:)
+                                               name:unmount_notif
+                                             object:nil];
+
     return self;
+}
+
+- (void)dealloc
+{
+    ++m_CurrentTicket;
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    m_QLView.previewItem = nil;
+    [m_QLView close];
+}
+
+- (void)volumeWillUnmount:(NSNotification *)_notification
+{
+    dispatch_assert_main_queue();
+    NSString *const mount_ns = _notification.userInfo[@"path"];
+    if( mount_ns == nil )
+        return;
+    const auto host = m_CurrentHost.lock();
+    if( !host || !host->IsNativeFS() )
+        return;
+    const std::string mount_path = mount_ns.fileSystemRepresentationSafe;
+    if( IsGalleryPathUnderMount(m_CurrentPath.native(), mount_path) ) {
+        ++m_CurrentTicket;
+        m_CurrentPath.clear();
+        m_CurrentHost.reset();
+        m_QLView.previewItem = nil;
+        m_CurrentPreviewIsHazardous = false;
+    }
 }
 
 - (BOOL)isOpaque
@@ -99,48 +169,68 @@ static const std::chrono::nanoseconds g_DebounceDelay = std::chrono::millisecond
     const bool potentially_ql = [self couldBeSupportedByQuickLook:_item];
 
     // Regardless of the following logic, a new request means cancelling any previous ones
-    ++m_CurrentTicket;
+    const uint64_t ticket = ++m_CurrentTicket;
+    const auto now = std::chrono::steady_clock::now();
+    const bool rapid_scrub = (now - m_LastPreviewSwitchTime) < g_RapidNativeScrubWindow;
+    m_LastPreviewSwitchTime = now;
 
     // Update our state to represent this item
     m_CurrentHost = _item.Host();
     m_CurrentPath = _item.Path();
 
     if( is_native_vfs ) {
-        if( potentially_ql ) {
-            // Dispatch this request to QL right away, let it deal with it asynchronously
-            [self previewNativeQL:_item];
+        const bool is_dataless = (_item.UnixFlags() & SF_DATALESS) != 0;
+        if( potentially_ql && !is_dataless ) {
+            [self previewNativeQL:_item ticket:ticket debounce:rapid_scrub];
         }
         else {
-            // Icon preview via NSWorkspace, offload to background queue even for native FS
-            [self previewNativeIcon:_item ticket:m_CurrentTicket];
+            // Icon preview via NSWorkspace (or dataless cloud stub fallback), offload to background queue
+            [self previewNativeIcon:_item ticket:ticket];
         }
     }
     else {
         if( potentially_ql ) {
             // First fetch the item and them display via QL
-            [self previewVFSQL:_item ticket:m_CurrentTicket];
+            [self previewVFSQL:_item ticket:ticket];
         }
         else {
             // Icon preview via NSWorkspace, first fetch the item and then build an icon
-            [self previewVFSIcon:_item ticket:m_CurrentTicket];
+            [self previewVFSIcon:_item ticket:ticket];
         }
     }
 }
 
-- (void)previewNativeQL:(const VFSListingItem &)_item
+- (void)commitNativeQL:(const std::string &)_path ticket:(uint64_t)_ticket
 {
     dispatch_assert_main_queue();
-    assert(_item);
-    const std::string path = _item.Path();
-    if( NSString *ns_path = [NSString stringWithUTF8StdString:path] ) {
-        if( NSURL *url = [NSURL fileURLWithPath:ns_path] ) {
+    if( _ticket != m_CurrentTicket )
+        return;
+    if( NSString *const ns_path = [NSString stringWithUTF8StdString:_path] ) {
+        if( NSURL *const url = [NSURL fileURLWithPath:ns_path] ) {
             [self ensureQLVisible];
             if( m_CurrentPreviewIsHazardous )
                 m_QLView.previewItem = nil; // to prevent an ObjC exception from inside QL - reset the view first
             m_QLView.previewItem = url;
-            m_CurrentPreviewIsHazardous = [self isHazardousPath:path];
+            m_CurrentPreviewIsHazardous = [self isHazardousPath:_path];
         }
     }
+}
+
+- (void)previewNativeQL:(const VFSListingItem &)_item ticket:(uint64_t)_ticket debounce:(bool)_debounce
+{
+    dispatch_assert_main_queue();
+    assert(_item);
+    const std::string path = _item.Path();
+    if( !_debounce ) {
+        [self commitNativeQL:path ticket:_ticket];
+        return;
+    }
+
+    __weak NCPanelGalleryCentralView *const weak_self = self;
+    dispatch_after(g_NativeDebounceDelay, dispatch_get_main_queue(), [weak_self, path, _ticket] {
+        if( NCPanelGalleryCentralView *const strong_self = weak_self )
+            [strong_self commitNativeQL:path ticket:_ticket];
+    });
 }
 
 - (void)commitVFSQL:(const VFSListingItem &)_item native:(NSURL *)_url ticket:(uint64_t)_ticket
@@ -219,8 +309,17 @@ static const std::chrono::nanoseconds g_DebounceDelay = std::chrono::millisecond
         NSURL *const url =
             bridge->FetchItem(path, *_item.Host(), [&] { return _ticket != strong_self->m_CurrentTicket; });
 
-        if( url == nil )
-            return; // Failed to fetch the item
+        if( _ticket != strong_self->m_CurrentTicket )
+            return;
+
+        if( url == nil ) {
+            NSImage *const fallback = FallbackIconForItem(_item);
+            dispatch_to_main_queue([weak_self, fallback, _ticket] {
+                if( NCPanelGalleryCentralView *const main_self = weak_self )
+                    [main_self commitPreviewedIcon:fallback ticket:_ticket];
+            });
+            return;
+        }
 
         dispatch_to_main_queue([weak_self, url, _item, _ticket] {
             if( NCPanelGalleryCentralView *const strong_self = weak_self ) {
@@ -257,11 +356,17 @@ static const std::chrono::nanoseconds g_DebounceDelay = std::chrono::millisecond
         NSURL *const url =
             bridge->FetchItem(path, *_item.Host(), [&] { return _ticket != strong_self->m_CurrentTicket; });
 
-        if( url == nil )
-            return; // Failed to fetch the item
-
         if( _ticket != strong_self->m_CurrentTicket )
             return; // Expired request
+
+        if( url == nil ) {
+            NSImage *const fallback = FallbackIconForItem(_item);
+            dispatch_to_main_queue([weak_self, fallback, _ticket] {
+                if( NCPanelGalleryCentralView *const main_self = weak_self )
+                    [main_self commitPreviewedIcon:fallback ticket:_ticket];
+            });
+            return;
+        }
 
         // Produce the icon. It can be a (very) lazy NSImage, which is completely opaque and system-dependent.
         NSString *const ns_path = [[NSString alloc] initWithCString:url.fileSystemRepresentation
@@ -344,6 +449,12 @@ static const std::chrono::nanoseconds g_DebounceDelay = std::chrono::millisecond
 {
     [super viewDidMoveToSuperview];
     ++m_CurrentTicket; // Better safe than sorry
+    if( self.superview == nil ) {
+        m_CurrentPath.clear();
+        m_CurrentHost.reset();
+        m_QLView.previewItem = nil;
+        m_CurrentPreviewIsHazardous = false;
+    }
 }
 
 - (void)viewDidMoveToWindow

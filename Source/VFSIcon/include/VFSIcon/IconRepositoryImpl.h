@@ -4,11 +4,10 @@
 #include "IconRepository.h"
 #include "IconBuilder.h"
 #include <atomic>
+#include <deque>
 #include <mutex>
-#include <queue>
 #include <vector>
 #include <stack>
-#include <Base/spinlock.h>
 #include <Base/intrusive_ptr.h>
 
 namespace nc::vfsicon {
@@ -41,11 +40,11 @@ struct IconRepositoryImplBase {
         void RunBlock(const std::function<void()> &_client_block);
         void DispatchForAsynExecution(std::function<void()> _client_block);
         std::atomic_int m_Scheduled{0};
-        mutable spinlock m_AwaitingLock;
+        mutable std::mutex m_AwaitingLock;
         const short m_Concurrency;
         dispatch_group_t m_Group;
         dispatch_queue_t m_Queue;
-        std::queue<std::function<void()>> m_Awaiting;
+        std::deque<std::function<void()>> m_Awaiting;
     };
 };
 
@@ -57,7 +56,7 @@ public:
     IconRepositoryImpl(const std::shared_ptr<IconBuilder> &_icon_builder,
                        std::unique_ptr<LimitedConcurrentQueue> _production_queue,
                        const std::shared_ptr<Executor> &_client_executor = MainQueueExecutor::instance,
-                       int _max_prod_queue_length = 512,
+                       int _max_prod_queue_length = 2048,
                        int _capacity = std::numeric_limits<SlotKey>::max());
     ~IconRepositoryImpl() override;
 

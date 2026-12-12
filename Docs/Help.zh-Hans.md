@@ -84,7 +84,7 @@ xattr -dr com.apple.quarantine "/Applications/Nimble Commander-Fork.app"
 
 ## 语言包与设置导入
 
-- **语言包**（`偏好设置 > 语言` / `Preferences > Language`）：内置英文、俄文和简体中文界面，并支持导出当前语言、翻译后重新导入自定义语言包。社区维护的多语言包可在 [nc-language](https://github.com/cfanmaoli/nc-language) 获取。
+- **语言包**（`偏好设置 > 语言` / `Preferences > Language`）：内置英文和简体中文界面，并支持导出当前语言、翻译后重新导入自定义语言包。社区维护的多语言包可在 [nc-language](https://github.com/cfanmaoli/nc-language) 获取。
 - **导入原版设置**（`偏好设置 > 通用 > 导入设置` / `Preferences > General > Import Settings`）：可从原版 Nimble Commander 一键导入偏好设置、已保存标签页、网络连接、语言包与语法高亮配置。
 
 # 文件面板

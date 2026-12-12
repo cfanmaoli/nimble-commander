@@ -81,8 +81,10 @@ private:
     bool IsEncrypted() const noexcept;
 
     static ssize_t WriteCallback(struct archive *_archive, void *_client_data, const void *_buffer, size_t _length);
+    static int CloseCallback(struct archive *_archive, void *_client_data);
 
     ssize_t WriteCallback(struct archive *_archive, const void *_buffer, size_t _length);
+    bool FlushWriteBuffer();
 
     static bool
     WriteEAs(struct ::archive *_a, std::span<const std::byte> _md, std::string_view _path, std::string_view _name);
@@ -98,6 +100,8 @@ private:
 
     struct ::archive *m_Archive = nullptr;
     std::shared_ptr<VFSFile> m_TargetFile;
+    static constexpr size_t m_WriteBufferCapacity = size_t{256} * 1024;
+    std::vector<std::byte> m_WriteBuffer;
     // True only after the target was created by this job with OF_NoExist - cleanup must never
     // unlink a file that appeared under the chosen name from somewhere else.
     bool m_TargetCreated = false;

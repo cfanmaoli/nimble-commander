@@ -6,7 +6,10 @@
 #include <NimbleCommander/Core/VFSInstanceManager.h>
 #include <Panel/NetworkConnectionsManager.h>
 #include "../PanelDataPersistency.h"
+#include <atomic>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 @class PanelController;
 
@@ -72,9 +75,17 @@ public:
     void Handle(nc::ops::ItemStateReport _report) const;
 
 private:
-    void HandleImpl([[maybe_unused]] nc::vfs::Host *_host, const std::string &_path) const;
+    struct PendingItem {
+        nc::vfs::Host *host = nullptr;
+        std::string path;
+    };
+
+    void FlushPending() const;
 
     mutable std::atomic_bool m_Cancelled;
+    mutable std::mutex m_BatchLock;
+    mutable std::vector<PendingItem> m_Pending;
+    mutable bool m_FlushScheduled = false;
     std::string m_ExpectedUniformDirectory;
     __weak PanelController *m_Panel;
     unsigned long m_Generation;

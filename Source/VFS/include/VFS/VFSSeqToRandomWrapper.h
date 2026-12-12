@@ -20,6 +20,8 @@ public:
     enum {
         MaxCachedInMem = 16 * 1024 * 1024
     };
+    static constexpr uint64_t MaxCachedOnDisk = 512ULL * 1024 * 1024;
+    static constexpr uint64_t MinFreeDiskReserve = 2ULL * 1024 * 1024 * 1024;
 
     bool IsOpened() const override;
 

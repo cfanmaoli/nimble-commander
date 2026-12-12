@@ -539,7 +539,6 @@
 			knownRegions = (
 				en,
 				Base,
-				ru,
 				zh-Hans,
 			);
 			mainGroup = CFD79A5821F65A000043A26D;

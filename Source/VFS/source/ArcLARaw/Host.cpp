@@ -3,6 +3,7 @@
 #include "../ArcLA/Host.h"
 #include "../Log.h"
 #include <Base/algo.h>
+#include <RoutedIO/RoutedIO.h>
 #include <Utility/ExtensionLowercaseComparison.h>
 #include <Utility/PathManip.h>
 #include <VFS/VFSListingInput.h>
@@ -11,6 +12,7 @@
 #include <cerrno>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <filesystem>
 #include <fmt/format.h>
 #include <libarchive/archive.h>
@@ -647,6 +649,18 @@ std::expected<void, Error> ArchiveRawHost::CommitNewData(std::vector<std::byte> 
         return rc;
     tmp_file.reset();
 
+    if( is_native_parent ) {
+        auto &io = routedio::RoutedIO::Default;
+        const int sync_fd = io.open(tmp_path.c_str(), O_RDONLY | O_CLOEXEC);
+        if( sync_fd < 0 )
+            return std::unexpected(Error{Error::POSIX, errno});
+        const int sync_rc = ::fcntl(sync_fd, F_FULLFSYNC) == 0 ? 0 : ::fsync(sync_fd);
+        const int sync_errno = errno;
+        io.close(sync_fd);
+        if( sync_rc != 0 )
+            return std::unexpected(Error{Error::POSIX, sync_errno});
+    }
+
     std::ignore = Parent()->SetPermissions(tmp_path, static_cast<uint16_t>(expected_stat.mode & 07777));
 
     // Final conflict check before atomic swap.
@@ -675,6 +689,15 @@ std::expected<void, Error> ArchiveRawHost::CommitNewData(std::vector<std::byte> 
         std::ignore = Parent()->Unlink(backup_path);
     }
     swapped = true;
+
+    if( is_native_parent && !parent_dir.empty() ) {
+        auto &io = routedio::RoutedIO::Default;
+        const int dir_fd = io.open(parent_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if( dir_fd >= 0 ) {
+            std::ignore = ::fsync(dir_fd);
+            io.close(dir_fd);
+        }
+    }
 
     if( const auto commit_parent_rc = parent_batch.Commit(_cancel_checker); !commit_parent_rc )
         return commit_parent_rc;

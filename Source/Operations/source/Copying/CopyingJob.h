@@ -162,6 +162,8 @@ private:
     StepResult VerifyCopiedFile(const copying::ChecksumExpectation &_exp, bool &_matched);
     void ClearSourceItems();
     void ClearSourceItem(const std::string &_path, mode_t _mode, VFSHost &_host);
+    void RecordMovedDestinationParentDir(const std::string &_dst_path);
+    void SyncMovedDestinationParentDirs();
     void ApplyPermissionFixups();
     void ApplyTimestampsFixups();
 
@@ -176,12 +178,15 @@ private:
     StepResult UnlockNativeItemNoFollow(const std::string &_path, vfs::NativeHost &_native_host) const;
 
     StepResult OnCantOpenDestinationFile(const Error &_error, const std::string &_path, VFSHost &_vfs);
+    std::shared_ptr<const utility::NativeFileSystemInfo> VolumeInfoForDev(dev_t _dev, int _fd) const;
 
     const std::vector<VFSListingItem> m_VFSListingItems;
+    mutable std::vector<std::pair<dev_t, std::shared_ptr<const utility::NativeFileSystemInfo>>> m_VolumeInfoCache;
     copying::SourceItems m_SourceItems;
     int m_CurrentlyProcessingSourceItemIndex = -1;
     std::vector<copying::ChecksumExpectation> m_Checksums;
     std::vector<unsigned> m_SourceItemsToDelete;
+    std::vector<std::string> m_MovedDestinationParentDirs;
     mutable std::vector<PermissionFixup> m_TargetPermissionsFixupEpilogue;
     mutable std::vector<TimestampFixup> m_TargetTimestampFixupEpilogue;
     const VFSHostPtr m_DestinationHost;

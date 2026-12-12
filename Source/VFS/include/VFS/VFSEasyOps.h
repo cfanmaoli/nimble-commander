@@ -4,6 +4,7 @@
 #include "Host.h"
 #include <optional>
 #include <filesystem>
+#include <limits>
 
 namespace nc::utility {
 class TemporaryFileStorage;
@@ -58,7 +59,8 @@ std::expected<int, Error> VFSCompareNodes(const std::filesystem::path &_file1_fu
 std::optional<std::filesystem::path> CopyFileToTempStorage(const std::string &_vfs_filepath,
                                                            VFSHost &_host,
                                                            nc::utility::TemporaryFileStorage &_temp_storage,
-                                                           const std::function<bool()> &_cancel_checker = {});
+                                                           const std::function<bool()> &_cancel_checker = {},
+                                                           uint64_t _max_size = std::numeric_limits<uint64_t>::max());
 
 std::optional<std::filesystem::path> CopyDirectoryToTempStorage(const std::string &_vfs_dirpath,
                                                                 VFSHost &_host,

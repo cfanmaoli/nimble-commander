@@ -2,9 +2,12 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include <memory>
 #include <atomic>
+#include <functional>
+#include <cstdint>
 #include <mach/mach.h>
 
 #ifndef __OBJC__
@@ -613,6 +616,25 @@ public:
      * Return true is volume can be programmatically ejected. Will return false on any errors.
      */
     virtual bool IsVolumeContainingPathEjectable(const std::string &_path) = 0;
+
+    using UnmountCallback = std::function<void(const std::string &_mount_path)>;
+
+    /**
+     * Notification name posted to NSNotificationCenter.defaultCenter on the main thread
+     * (userInfo[@"path"] = NSString* mount path) right before or upon volume unmount.
+     */
+    static constexpr std::string_view VolumeWillUnmountNotification = "NCNativeFSManagerVolumeWillUnmountNotification";
+
+    /**
+     * Registers a callback invoked when a volume is about to unmount (or has unmounted).
+     * Returns a non-zero ticket on success (default stub returns 0).
+     */
+    virtual uint64_t AddWillUnmountObserver([[maybe_unused]] UnmountCallback _callback) { return 0; }
+
+    /**
+     * Unregisters a previously added unmount observer ticket.
+     */
+    virtual void RemoveWillUnmountObserver([[maybe_unused]] uint64_t _ticket) {}
 };
 
 } // namespace nc::utility

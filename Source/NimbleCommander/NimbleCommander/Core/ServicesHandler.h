@@ -7,15 +7,19 @@
 #include <vector>
 #include <Cocoa/Cocoa.h>
 #include <VFS/Native.h>
+#include <memory>
 
-@class NCMainWindowController;
+namespace nc::panel {
+struct DirectoryChangeRequest;
+}
 
 namespace nc::core {
 
 class ServicesHandler
 {
 public:
-    ServicesHandler(std::function<NCMainWindowController *()> _window_provider, VFSHostPtr _native_host);
+    using Navigator = std::function<void(const std::shared_ptr<panel::DirectoryChangeRequest> &)>;
+    ServicesHandler(Navigator _navigator, VFSHostPtr _native_host);
 
     // NSService
     void OpenFolder(NSPasteboard *_pboard, NSString *_user_data, __strong NSString **_error);
@@ -28,7 +32,7 @@ private:
     void GoToFolder(const std::string &_path);
     void RevealItems(const std::vector<std::string> &_paths);
 
-    std::function<NCMainWindowController *()> m_WindowProvider;
+    Navigator m_Navigator;
     VFSHostPtr m_NativeHost;
 };
 

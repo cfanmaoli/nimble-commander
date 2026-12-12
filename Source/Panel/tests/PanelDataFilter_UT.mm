@@ -237,6 +237,66 @@ TEST_CASE(PREFIX "Pinyin initials search")
     }
 }
 
+TEST_CASE(PREFIX "TextualFilter ASCII Fuzzy fast path matches FuzzySearch and preserves Pinyin fallback")
+{
+    const std::vector<std::string> names = {
+        "a",
+        "ab",
+        "ba",
+        "aaa",
+        "abc",
+        "aab",
+        "abcabc",
+        "Calculator.app",
+        "PanelDataFilter_UT.mm",
+        "f001999.txt",
+        "中文文档.txt",
+    };
+
+    vfs::ListingInput input;
+    input.hosts.reset(base::variable_container<>::type::common);
+    input.hosts.insert(0, VFSHost::DummyHost());
+    input.directories.reset(base::variable_container<>::type::common);
+    input.directories.insert(0, "/");
+    input.filenames = names;
+    input.unix_modes.assign(names.size(), S_IFREG | 0644);
+    input.unix_types.assign(names.size(), DT_REG);
+    const VFSListingPtr listing = VFSListing::Build(std::move(input));
+
+    const NSArray<NSString *> *queries =
+        @[@"a", @"ab", @"ac", @"abab", @"cabc", @"bbc", @"acc", @"CALC", @"pdfut", @"F199", @"zw", @"zq"];
+
+    for( NSString *q in queries ) {
+        TextualFilter tf;
+        tf.type = TextualFilter::Where::Fuzzy;
+        tf.text = q;
+
+        for( unsigned i = 0; i < listing->Count(); ++i ) {
+            const VFSListingItem item = listing->Item(i);
+            QuickSearchHighlight got_hl;
+            const bool got_match = tf.IsValidItem(item, got_hl);
+
+            if( item.Filename() == "中文文档.txt" ) {
+                if( [q isEqualToString:@"zw"] ) {
+                    using RIL = std::initializer_list<QuickSearchHighlight::Range>;
+                    CHECK(got_match);
+                    CHECK(got_hl == QuickSearchHighlight{RIL{{.offset = 0, .length = 2}}});
+                }
+                else if( [q isEqualToString:@"zq"] ) {
+                    CHECK_FALSE(got_match);
+                }
+                continue;
+            }
+
+            const auto oracle = FuzzySearch(item.DisplayNameNS(), q);
+            INFO("file=" << item.Filename() << ", q=" << q.UTF8String);
+            CHECK(got_match == oracle.has_value());
+            if( oracle.has_value() )
+                CHECK(got_hl == *oracle);
+        }
+    }
+}
+
 } // namespace
 
 #undef PREFIX

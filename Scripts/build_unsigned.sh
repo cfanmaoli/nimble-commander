@@ -34,11 +34,14 @@ XC="xcodebuild \
  -project ${XCODEPROJ} \
  -scheme NimbleCommander-NonMAS \
  -configuration Release \
+ -derivedDataPath ${BUILD_DIR}/DerivedData \
  CODE_SIGNING_ALLOWED=NO \
  CODE_SIGN_IDENTITY= \
  DEVELOPMENT_TEAM= \
  PROVISIONING_PROFILE_SPECIFIER= \
  CODE_SIGN_ENTITLEMENTS= \
+ DEPLOYMENT_POSTPROCESSING=YES \
+ STRIP_INSTALLED_PRODUCT=YES \
  SYMROOT=${BUILD_DIR} \
  OBJROOT=${BUILD_DIR} \
  -parallelizeTargets"

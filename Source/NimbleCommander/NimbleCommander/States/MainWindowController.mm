@@ -330,42 +330,43 @@ static int CountMainWindows()
     if( !m_BigFileViewLoadingQ.Empty() )
         return;
 
-    m_BigFileViewLoadingQ.Run([=] {
-        if( GlobalConfig().GetBool(g_ConfigModalInternalViewer) ) { // as a state
-            if( !m_Viewer )
-                dispatch_sync(dispatch_get_main_queue(), [&] {
-                    const auto rc = NSMakeRect(0, 0, 100, 100);
-                    const auto viewer_factory = [](NSRect rc) { return [NCAppDelegate.me makeViewerWithFrame:rc]; };
-                    const auto ctrl = [NCAppDelegate.me makeViewerController];
-                    m_Viewer =
-                        [[MainWindowInternalViewerState alloc] initWithFrame:rc
-                                                               viewerFactory:viewer_factory
-                                                                  controller:ctrl
-                                                     actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
-                });
-            if( [m_Viewer openFile:_filepath atVFS:_host] ) {
-                dispatch_to_main_queue([=] { [self pushState:m_Viewer]; });
-            }
+    __weak NCMainWindowController *weak_self = self;
+    if( GlobalConfig().GetBool(g_ConfigModalInternalViewer) ) { // as a state
+        if( !m_Viewer ) {
+            const auto rc = NSMakeRect(0, 0, 100, 100);
+            const auto viewer_factory = [](NSRect rect) { return [NCAppDelegate.me makeViewerWithFrame:rect]; };
+            const auto ctrl = [NCAppDelegate.me makeViewerController];
+            m_Viewer = [[MainWindowInternalViewerState alloc] initWithFrame:rc
+                                                              viewerFactory:viewer_factory
+                                                                 controller:ctrl
+                                                    actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
         }
-        else { // as a window
-            if( auto *const ex_window = [NCAppDelegate.me findInternalViewerWindowForPath:_filepath onVFS:_host] ) {
-                // already has this one
-                dispatch_to_main_queue([=] { [ex_window showWindow:self]; });
-            }
-            else {
-                InternalViewerWindowController *window = nil;
-                dispatch_sync(dispatch_get_main_queue(), [&] {
-                    window = [NCAppDelegate.me retrieveInternalViewerWindowForPath:_filepath onVFS:_host];
-                });
-                const auto opening_result = [window performBackgrounOpening];
-                dispatch_to_main_queue([=] {
-                    if( opening_result ) {
-                        [window showAsFloatingWindow];
-                    }
+        MainWindowInternalViewerState *const viewer = m_Viewer;
+        m_BigFileViewLoadingQ.Run([weak_self, viewer, _filepath, _host] {
+            if( [viewer openFile:_filepath atVFS:_host] ) {
+                dispatch_to_main_queue([weak_self, viewer] {
+                    if( NCMainWindowController *const strong_self = weak_self )
+                        [strong_self pushState:viewer];
                 });
             }
+        });
+    }
+    else { // as a window
+        if( auto *const ex_window = [NCAppDelegate.me findInternalViewerWindowForPath:_filepath onVFS:_host] ) {
+            [ex_window showWindow:self];
+            return;
         }
-    });
+        InternalViewerWindowController *const window = [NCAppDelegate.me retrieveInternalViewerWindowForPath:_filepath
+                                                                                                       onVFS:_host];
+        m_BigFileViewLoadingQ.Run([window] {
+            const auto opening_result = [window performBackgrounOpening];
+            dispatch_to_main_queue([window, opening_result] {
+                if( opening_result ) {
+                    [window showAsFloatingWindow];
+                }
+            });
+        });
+    }
 }
 
 - (void)RequestExternalEditorTerminalExecution:(const std::string &)_full_app_path

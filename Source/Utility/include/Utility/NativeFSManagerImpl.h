@@ -42,7 +42,18 @@ public:
 
     bool IsVolumeContainingPathEjectable(const std::string &_path) override;
 
+    uint64_t AddWillUnmountObserver(UnmountCallback _callback) override;
+
+    void RemoveWillUnmountObserver(uint64_t _ticket) override;
+
+    // Exposed for unit testing and programmatic pre-unmount release.
+    void NotifyWillUnmount(const std::string &_on_path);
+
 private:
+    struct UnmountObserver {
+        uint64_t ticket = 0;
+        UnmountCallback callback;
+    };
     void OnDidMount(const std::string &_on_path);
     void OnWillUnmount(const std::string &_on_path);
     void OnDidUnmount(const std::string &_on_path);
@@ -50,7 +61,7 @@ private:
     void InsertNewVolume_Unlocked(const std::shared_ptr<NativeFileSystemInfo> &_volume);
     Info VolumeFromMountPoint_Unlocked(std::string_view _mount_point) const noexcept;
     Info VolumeFromBSDName_Unlocked(std::string_view _bsd_name) const noexcept;
-    static void PerformUnmounting(const Info &_volume);
+    void PerformUnmounting(const Info &_volume);
     static void PerformGenericUnmounting(const Info &_volume);
     static void PerformAPFSUnmounting(const Info &_volume);
     void SubscribeToWorkspaceNotifications();
@@ -63,6 +74,9 @@ private:
     std::optional<APFSTree> m_StartupAPFSTree;
     std::vector<FirmlinksMappingParser::Firmlink> m_RootFirmlinks;
     NCUtilityNativeFSManagerNotificationsReceiver *m_NotificationsReceiver;
+    mutable std::mutex m_UnmountObserversLock;
+    std::vector<UnmountObserver> m_UnmountObservers;
+    uint64_t m_NextUnmountObserverTicket = 1;
 };
 
 } // namespace nc::utility

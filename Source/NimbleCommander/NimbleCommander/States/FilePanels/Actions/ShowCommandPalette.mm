@@ -7,6 +7,7 @@
 #include "../PanelController+DataAccess.h"
 #include "../PanelControllerActionsDispatcher.h"
 #include "../PanelView.h"
+#include <Base/algo.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include <Utility/NSMenu+Hierarchical.h>
 #include <Utility/ObjCpp.h>
@@ -129,6 +130,7 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     NSArray<NCCommandPopoverItem *> *m_PanelFolderActions;
     std::vector<Candidate> m_PanelFolderCandidates;
     const nc::utility::ActionsShortcutsManager *m_ShortcutsManager;
+    bool m_PassingKeyOn;
     bool m_ApplicationsRequested;
     bool m_CanOpenWithApplication;
     bool m_Closed;
@@ -206,8 +208,7 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
         m_Popover = [[NCCommandPopover alloc]
             initWithTitle:NSLocalizedString(@"Search commands, apps, and folders", "Quick actions search field")];
         m_Popover.delegate = self;
-        if( m_PanelFolder != nil )
-            m_Popover.searchAccessoryView = [self makeTargetAccessory];
+        m_Popover.searchAccessoryView = [self makeAccessory];
         m_Popover.minimumTitleWidth = 480.;
         m_Popover.focusesSearchField = true;
         m_FolderSearch.popover = m_Popover;
@@ -245,46 +246,97 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     return self;
 }
 
-- (NSView *)makeTargetAccessory
+// The current shortcuts of the actions, e.g. "⌘← ⌘→", or an empty string if none is assigned.
+static NSString *ShortcutsHint(const nc::utility::ActionsShortcutsManager &_manager,
+                               std::initializer_list<std::string_view> _actions)
 {
-    const bool parent = m_Selection->size() == 1 && m_Selection->front().IsDotDot();
-    NSString *const selection_title = parent ? NSLocalizedString(@"Parent Folder", "Palette target")
-                                             : NSLocalizedString(@"Selection", "Palette target");
-    m_TargetControl = [NSSegmentedControl
-        segmentedControlWithLabels:@[selection_title, NSLocalizedString(@"Panel Folder", "Palette target")]
-                      trackingMode:NSSegmentSwitchTrackingSelectOne
-                            target:self
-                            action:@selector(onTargetChanged:)];
-    m_TargetControl.controlSize = NSControlSizeSmall;
-    [m_TargetControl setAccessibilityLabel:NSLocalizedString(@"Act on", "Palette target picker")];
-    [m_TargetControl setContentHuggingPriority:NSLayoutPriorityRequired
-                                forOrientation:NSLayoutConstraintOrientationHorizontal];
-    [m_TargetControl setContentCompressionResistancePriority:NSLayoutPriorityRequired
-                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSMutableArray<NSString *> *const parts = [NSMutableArray array];
+    for( const std::string_view action : _actions )
+        if( const auto shortcuts = _manager.ShortcutsFromAction(action); shortcuts && !shortcuts->empty() )
+            if( NSString *const pretty = shortcuts->front().PrettyString(); pretty.length != 0 )
+                [parts addObject:pretty];
+    return [parts componentsJoinedByString:@" "];
+}
 
-    m_TargetLabel = [NSTextField labelWithString:@""];
-    m_TargetLabel.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    m_TargetLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
-    [m_TargetLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                            forOrientation:NSLayoutConstraintOrientationHorizontal];
-
-    const auto shortcuts = m_ShortcutsManager->ShortcutsFromAction(g_PanelFolderAction);
-    NSString *const shortcut = shortcuts && !shortcuts->empty() ? shortcuts->front().PrettyString() : @"";
-    NSTextField *const hint = [NSTextField labelWithString:shortcut];
+static NSTextField *HintLabel(NSString *_text, NSString *_tool_tip)
+{
+    NSTextField *const hint = [NSTextField labelWithString:_text];
     hint.textColor = NSColor.secondaryLabelColor;
-    hint.font = m_TargetLabel.font;
-    if( shortcut.length != 0 )
-        hint.toolTip = NSLocalizedString(@"Switch between the selection and panel folder", "Palette target shortcut");
+    hint.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    hint.lineBreakMode = NSLineBreakByTruncatingTail;
+    hint.toolTip = _tool_tip;
+    [hint setAccessibilityLabel:[NSString stringWithFormat:@"%@: %@", _tool_tip, _text]];
     [hint setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
-    [hint setContentCompressionResistancePriority:NSLayoutPriorityRequired
+    // Long custom shortcuts are truncated after the target name, rather than overflowing the palette.
+    [hint setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh
                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
+    return hint;
+}
 
-    NSStackView *const accessory = [NSStackView stackViewWithViews:@[m_TargetControl, m_TargetLabel, hint]];
+// The row under the search field: the target picker for a local panel folder, and the palette's own shortcuts.
+- (NSView *)makeAccessory
+{
+    NSStackView *const accessory = [[NSStackView alloc] init];
     accessory.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     accessory.alignment = NSLayoutAttributeCenterY;
     accessory.spacing = 8.;
-    [self updateTargetAccessory];
-    return accessory;
+    [accessory setClippingResistancePriority:NSLayoutPriorityDefaultLow
+                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    if( m_PanelFolder != nil ) {
+        const bool parent = m_Selection->size() == 1 && m_Selection->front().IsDotDot();
+        NSString *const selection_title = parent ? NSLocalizedString(@"Parent Folder", "Palette target")
+                                                 : NSLocalizedString(@"Selection", "Palette target");
+        m_TargetControl = [NSSegmentedControl
+            segmentedControlWithLabels:@[selection_title, NSLocalizedString(@"Panel Folder", "Palette target")]
+                          trackingMode:NSSegmentSwitchTrackingSelectOne
+                                target:self
+                                action:@selector(onTargetChanged:)];
+        m_TargetControl.controlSize = NSControlSizeSmall;
+        [m_TargetControl setAccessibilityLabel:NSLocalizedString(@"Act on", "Palette target picker")];
+        [m_TargetControl setContentHuggingPriority:NSLayoutPriorityRequired
+                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [m_TargetControl setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+        m_TargetLabel = [NSTextField labelWithString:@""];
+        m_TargetLabel.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+        m_TargetLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [m_TargetLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                                forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [accessory addView:m_TargetControl inGravity:NSStackViewGravityLeading];
+        [accessory addView:m_TargetLabel inGravity:NSStackViewGravityLeading];
+
+        NSString *const keys = ShortcutsHint(
+            *m_ShortcutsManager, {"palette.target_selection", "palette.target_panel_folder", g_PanelFolderAction});
+        if( keys.length != 0 )
+            [accessory addView:HintLabel(keys,
+                                         NSLocalizedString(@"Switch between the selection and panel folder",
+                                                           "Palette target shortcut"))
+                     inGravity:NSStackViewGravityLeading];
+        [self updateTargetAccessory];
+    }
+
+    NSString *const sections = ShortcutsHint(*m_ShortcutsManager, {"palette.previous_section", "palette.next_section"});
+    if( sections.length != 0 )
+        [accessory
+              addView:HintLabel([NSString stringWithFormat:NSLocalizedString(@"%@ Sections",
+                                                                             "Palette section shortcuts, e.g. "
+                                                                             "'⌘↑ ⌘↓ Sections'"),
+                                                           sections],
+                                NSLocalizedString(@"Jump to the previous or next section", "Palette section shortcuts"))
+            inGravity:NSStackViewGravityTrailing];
+    NSString *const ends = ShortcutsHint(*m_ShortcutsManager, {"palette.section_start", "palette.section_end"});
+    if( ends.length != 0 )
+        [accessory addView:HintLabel([NSString stringWithFormat:NSLocalizedString(@"%@ Start/End",
+                                                                                  "Palette section end shortcuts, e.g. "
+                                                                                  "'⇧⌘↑ ⇧⌘↓ Start/End'"),
+                                                                ends],
+                                     NSLocalizedString(@"Jump to the start or end of the section",
+                                                       "Palette section end shortcuts"))
+                 inGravity:NSStackViewGravityTrailing];
+
+    return accessory.views.count != 0 ? accessory : nil;
 }
 
 - (void)updateTargetAccessory
@@ -319,11 +371,18 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
 
 - (void)switchTarget
 {
+    [self setTargetsPanelFolder:!m_TargetsPanelFolder];
+}
+
+- (void)setTargetsPanelFolder:(bool)_panel_folder
+{
     if( m_PanelFolder == nil ) {
         NSBeep();
         return;
     }
-    m_TargetsPanelFolder = !m_TargetsPanelFolder;
+    if( m_TargetsPanelFolder == _panel_folder )
+        return;
+    m_TargetsPanelFolder = _panel_folder;
     [self updateTargetAccessory];
     [m_Popover reloadSearchResults];
 }
@@ -335,8 +394,11 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
     [m_Popover focusSearchField];
 }
 
-- (bool)commandPopover:(NCCommandPopover *) [[maybe_unused]] _popover performKeyEquivalent:(NSEvent *)_event
+- (bool)commandPopover:(NCCommandPopover *)_popover performKeyEquivalent:(NSEvent *)_event
 {
+    // A key that the list doesn't handle comes back here from the window, which stops it.
+    if( m_PassingKeyOn )
+        return true;
     using nc::utility::ActionShortcut;
     const ActionShortcut::EventData event_data{_event};
     const ActionShortcut shortcut{event_data};
@@ -356,10 +418,19 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
             menu_shortcut = ActionShortcut{unshifted_data};
         }
     }
+    // With Command, layouts such as Russian or Dvorak - QWERTY ⌘ type other letters, e.g. Cmd+C as Cmd+С.
+    ActionShortcut command_shortcut = menu_shortcut;
+    if( _event.modifierFlags & NSEventModifierFlagCommand )
+        if( NSString *const characters = [_event charactersByApplyingModifiers:NSEventModifierFlagCommand];
+            characters.length == 1 ) {
+            auto command_data = event_data;
+            command_data.char_without_modifiers = [characters characterAtIndex:0];
+            command_shortcut = ActionShortcut{command_data};
+        }
     const auto matches = [&](std::string_view _action) {
         const auto shortcuts = m_ShortcutsManager->ShortcutsFromAction(_action);
         return shortcuts && std::ranges::any_of(*shortcuts, [&](ActionShortcut _candidate) {
-                   return _candidate == shortcut || _candidate == menu_shortcut;
+                   return _candidate == shortcut || _candidate == menu_shortcut || _candidate == command_shortcut;
                });
     };
     if( matches(g_PanelFolderAction) ) {
@@ -372,7 +443,53 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
             [self close];
         return true;
     }
-    return false;
+    if( matches("palette.previous_section") || matches("palette.next_section") ) {
+        [m_Popover moveSelectionToSectionBy:matches("palette.next_section") ? 1 : -1];
+        return true;
+    }
+    if( matches("palette.section_start") || matches("palette.section_end") ) {
+        [m_Popover moveSelectionToSectionEndBy:matches("palette.section_end") ? 1 : -1];
+        return true;
+    }
+    // Without a target picker these shortcuts are left to the search field.
+    if( m_PanelFolder != nil && (matches("palette.target_selection") || matches("palette.target_panel_folder")) ) {
+        [self setTargetsPanelFolder:matches("palette.target_panel_folder")];
+        return true;
+    }
+
+    // Other keys never reach the menus behind the palette, which act on the panel's files. The standard editing
+    // commands work on the search field, text editing and navigation keys go to the search field or the list.
+    NSResponder *const responder = _popover.window.firstResponder;
+    const auto is = [&](const char *_key) {
+        return shortcut == ActionShortcut{_key} || menu_shortcut == ActionShortcut{_key} ||
+               command_shortcut == ActionShortcut{_key};
+    };
+    SEL command = nullptr;
+    if( matches("menu.edit.copy") )
+        command = @selector(copy:);
+    else if( matches("menu.edit.paste") )
+        command = @selector(paste:);
+    else if( matches("menu.edit.select_all") )
+        command = @selector(selectAll:);
+    else if( is("⌘x") )
+        command = @selector(cut:);
+    else if( is("⌘z") )
+        command = NSSelectorFromString(@"undo:"); // NSWindow handles it, but doesn't declare it
+    else if( is("⇧⌘z") )
+        command = NSSelectorFromString(@"redo:");
+    if( command != nullptr ) {
+        // Only the palette's own responders, a nil target would reach the panel behind it.
+        if( ![responder tryToPerform:command with:nil] )
+            NSBeep();
+    }
+    else if( IsTypedPaletteKey(shortcut) && responder != nil ) {
+        m_PassingKeyOn = true;
+        const auto passed = at_scope_end([&] { m_PassingKeyOn = false; });
+        [responder keyDown:_event];
+    }
+    else
+        NSBeep();
+    return true;
 }
 
 - (NSArray<NCCommandPopoverItem *> *)makePanelFolderActions

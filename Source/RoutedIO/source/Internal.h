@@ -5,9 +5,12 @@
 #include <Cocoa/Cocoa.h>
 #endif
 
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <xpc/xpc.h>
 
@@ -68,6 +71,11 @@ public:
     virtual DaemonServiceResult UnregisterDaemonService() = 0;
     // Interactive admin authentication.
     virtual bool AuthenticateAsAdmin() = 0;
+    [[nodiscard]] virtual std::optional<std::array<std::byte, 32>> ExternalizedAuth() const noexcept
+    {
+        return std::nullopt;
+    }
+    virtual void ClearAuth() noexcept {}
     // A new, not yet resumed, connection to the privileged helper (+1 retained), or nullptr.
     virtual xpc_connection_t CreateHelperConnection() = 0;
     virtual void Sleep(std::chrono::milliseconds _duration) = 0;

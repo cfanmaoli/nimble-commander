@@ -1597,6 +1597,171 @@ TEST_CASE(PREFIX "Copying a native file that is being written to")
     CHECK(sz_b < sz_a);
 }
 
+TEST_CASE(PREFIX "Aborted or failed overwrite preserves original destination file intact")
+{
+    struct FailingFile final : VFSFile {
+        FailingFile(std::string_view _path, const VFSHostPtr &_host, std::shared_ptr<VFSFile> _inner)
+            : VFSFile(_path, _host), m_Inner(std::move(_inner))
+        {
+        }
+        std::expected<void, Error> Open(unsigned long _open_flags, const VFSCancelChecker &_cancel_checker) override
+        {
+            return m_Inner->Open(_open_flags, _cancel_checker);
+        }
+        bool IsOpened() const override { return m_Inner->IsOpened(); }
+        std::expected<void, Error> Close() override { return m_Inner->Close(); }
+        ReadParadigm GetReadParadigm() const override { return m_Inner->GetReadParadigm(); }
+        std::expected<size_t, Error> Read(void *_buffer, size_t _size) override
+        {
+            if( m_BytesRead >= size_t{64} * 1024 )
+                return std::unexpected(Error{Error::POSIX, EIO});
+            const auto r = m_Inner->Read(_buffer, std::min<size_t>(_size, size_t{64} * 1024));
+            if( r )
+                m_BytesRead += *r;
+            return r;
+        }
+        std::expected<uint64_t, Error> Size() const override { return m_Inner->Size(); }
+        std::expected<uint64_t, Error> Pos() const override { return m_Inner->Pos(); }
+        std::expected<uint64_t, Error> Seek(off_t _off, int _basis) override { return m_Inner->Seek(_off, _basis); }
+        bool Eof() const override { return m_Inner->Eof(); }
+
+    private:
+        std::shared_ptr<VFSFile> m_Inner;
+        size_t m_BytesRead = 0;
+    };
+    struct FailingHost final : NativeHost {
+        using NativeHost::NativeHost;
+        bool IsNativeFS() const noexcept override { return false; }
+        std::expected<std::shared_ptr<VFSFile>, Error> CreateFile(std::string_view _path,
+                                                                  const VFSCancelChecker &_cancel_checker) override
+        {
+            auto inner = NativeHost::CreateFile(_path, _cancel_checker);
+            if( !inner )
+                return inner;
+            return std::make_shared<FailingFile>(_path, SharedPtr(), std::move(*inner));
+        }
+    };
+
+    const TempTestDir src_dir;
+    const TempTestDir dst_dir;
+    const auto fail_host = std::make_shared<FailingHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+    const auto native_host = TestEnv().vfs_native;
+
+    const auto src_data = MakeNoise(size_t{512} * 1024);
+    const auto orig_dst_data = MakeNoise((size_t{123} * 1024) + 7);
+    REQUIRE(Save(src_dir.directory / "data.bin", src_data));
+    REQUIRE(Save(dst_dir.directory / "data.bin", orig_dst_data));
+    REQUIRE(Save(dst_dir.directory / "reference.bin", orig_dst_data));
+
+    CopyingOptions opts;
+    opts.docopy = true;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
+    Copying op(
+        FetchItems(src_dir.directory, {"data.bin"}, *fail_host), dst_dir.directory / "data.bin", native_host, opts);
+    op.Start();
+    op.Wait();
+
+    REQUIRE(op.State() == OperationState::Stopped);
+    REQUIRE(std::filesystem::exists(dst_dir.directory / "data.bin"));
+    CHECK(easy::VFSEasyCompareFiles((dst_dir.directory / "data.bin").c_str(),
+                                    native_host,
+                                    (dst_dir.directory / "reference.bin").c_str(),
+                                    native_host) == 0);
+    for( const auto &entry : std::filesystem::directory_iterator(dst_dir.directory) )
+        CHECK(!entry.path().filename().native().starts_with(".nc.tmp."));
+}
+
+TEST_CASE(PREFIX "Overwriting a destination symlink replaces the symlink without mutating external target")
+{
+    const TempTestDir dir;
+    const auto host = TestEnv().vfs_native;
+    const auto external_target = dir.directory / "external_target.txt";
+    const auto external_ref = dir.directory / "external_ref.txt";
+    const auto src_file = dir.directory / "src.txt";
+    const auto dst_dir = dir.directory / "dst";
+    const auto dst_symlink = dst_dir / "src.txt";
+
+    REQUIRE(mkdir(dst_dir.c_str(), 0755) == 0);
+    const auto orig_bytes = MakeNoise(4096);
+    const auto new_bytes = MakeNoise(8192);
+    REQUIRE(Save(external_target, orig_bytes));
+    REQUIRE(Save(external_ref, orig_bytes));
+    REQUIRE(Save(src_file, new_bytes));
+    REQUIRE(symlink(external_target.c_str(), dst_symlink.c_str()) == 0);
+
+    CopyingOptions opts;
+    opts.docopy = true;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
+    Copying op(FetchItems(dir.directory, {"src.txt"}, *host), dst_dir.native() + "/", host, opts);
+    RunOperationAndCheckSuccess(op);
+
+    CHECK(std::filesystem::symlink_status(dst_symlink).type() == std::filesystem::file_type::regular);
+    CHECK(easy::VFSEasyCompareFiles(external_target.c_str(), host, external_ref.c_str(), host) == 0);
+    CHECK(easy::VFSEasyCompareFiles(dst_symlink.c_str(), host, src_file.c_str(), host) == 0);
+}
+
+TEST_CASE(PREFIX "Copying directory onto existing regular file respects OverwriteAll and Ask")
+{
+    const TempTestDir dir;
+    const auto host = TestEnv().vfs_native;
+    const auto src_parent = dir.directory / "src";
+    const auto dst_parent = dir.directory / "dst";
+    REQUIRE(mkdir(src_parent.c_str(), 0755) == 0);
+    REQUIRE(mkdir((src_parent / "item").c_str(), 0755) == 0);
+    REQUIRE(Save(src_parent / "item" / "inner.txt", MakeNoise(128)));
+    REQUIRE(mkdir(dst_parent.c_str(), 0755) == 0);
+    const auto blocking_bytes = MakeNoise(256);
+    REQUIRE(Save(dst_parent / "item", blocking_bytes));
+    REQUIRE(Save(dir.directory / "blocking_ref", blocking_bytes));
+
+    SECTION("Default Ask stops without losing blocking file")
+    {
+        CopyingOptions opts;
+        opts.docopy = true;
+        opts.exist_behavior = CopyingOptions::ExistBehavior::Ask;
+        Copying op(FetchItems(src_parent, {"item"}, *host), dst_parent.native() + "/", host, opts);
+        op.Start();
+        op.Wait();
+        CHECK(op.State() == OperationState::Stopped);
+        CHECK(std::filesystem::symlink_status(dst_parent / "item").type() == std::filesystem::file_type::regular);
+        CHECK(easy::VFSEasyCompareFiles(
+                  (dst_parent / "item").c_str(), host, (dir.directory / "blocking_ref").c_str(), host) == 0);
+    }
+
+    SECTION("OverwriteAll replaces blocking file with directory and copies contents")
+    {
+        CopyingOptions opts;
+        opts.docopy = true;
+        opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
+        Copying op(FetchItems(src_parent, {"item"}, *host), dst_parent.native() + "/", host, opts);
+        RunOperationAndCheckSuccess(op);
+        CHECK(std::filesystem::symlink_status(dst_parent / "item").type() == std::filesystem::file_type::directory);
+        CHECK(std::filesystem::symlink_status(dst_parent / "item" / "inner.txt").type() ==
+              std::filesystem::file_type::regular);
+    }
+}
+
+TEST_CASE(PREFIX "Dereferencing symlinks breaks directory symlink cycles cleanly")
+{
+    const TempTestDir dir;
+    const auto host = TestEnv().vfs_native;
+    const auto src_tree = dir.directory / "tree";
+    const auto dst_dir = dir.directory / "out";
+    REQUIRE(mkdir(src_tree.c_str(), 0755) == 0);
+    REQUIRE(mkdir(dst_dir.c_str(), 0755) == 0);
+    REQUIRE(Save(src_tree / "hello.txt", MakeNoise(64)));
+    REQUIRE(symlink("..", (src_tree / "loop_up").c_str()) == 0);
+
+    CopyingOptions opts;
+    opts.docopy = true;
+    opts.preserve_symlinks = false;
+    Copying op(FetchItems(dir.directory, {"tree"}, *host), dst_dir.native() + "/", host, opts);
+    op.Start();
+    op.Wait();
+    // Default m_OnCantAccessSourceItem stops on ELOOP rather than recursing infinitely.
+    CHECK(op.State() == OperationState::Stopped);
+}
+
 static std::vector<std::byte> MakeNoise(size_t _size)
 {
     std::vector<std::byte> bytes(_size);

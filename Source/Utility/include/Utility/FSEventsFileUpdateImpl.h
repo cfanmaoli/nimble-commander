@@ -22,6 +22,8 @@ public:
 
     void RemoveWatchPathWithToken(uint64_t _token) override;
 
+    void OnVolumeWillUnmount(const std::string &_on_path) override;
+
     using FSEventsFileUpdate::empty_token;
 
 private:

@@ -1177,6 +1177,21 @@ struct StateStorage {
         [self startFieldEditorRenaming];
 }
 
+- (void)panelItem:(int)_sorted_index
+          fieldEditor:(NSEvent *)_event
+     expectedFilename:(const std::string &)_filename
+    expectedDirectory:(const std::string &)_directory
+{
+    if( _sorted_index < 0 || _sorted_index != m_CursorPos || !m_Data )
+        return;
+    const auto item = m_Data->EntryAtSortPosition(_sorted_index);
+    if( !item || item.IsDotDot() )
+        return;
+    if( item.Filename() != _filename || item.Directory() != _directory )
+        return;
+    [self panelItem:_sorted_index fieldEditor:_event];
+}
+
 - (void)panelItem:(int)_sorted_index dblClick:(NSEvent *) [[maybe_unused]] _event
 {
     nc::panel::Log::Trace("[PanelController panelItem:dblClick:] called for sorted index '{}'", _sorted_index);

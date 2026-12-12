@@ -178,19 +178,20 @@ void TextModeWorkingSetHighlighting::Highlight(
 void TextModeWorkingSetHighlighting::Commit(std::expected<std::vector<hl::Style>, std::string> _result)
 {
     dispatch_assert_background_queue();
+    std::vector<hl::Style> computed_styles;
     if( _result ) {
         const std::vector<hl::Style> &styles_utf8 = _result.value();
         const size_t utf16_length = m_WorkingSet->Length();
         const char16_t *const utf16_chars = m_WorkingSet->Characters();
-        MapUTF8ToUTF16(styles_utf8, {utf16_chars, utf16_length}, m_Styles);
-        // Technically speaking the above can be a race condition: one thread can read from the styles and this thread
-        // can write there without synchronization. However the worst thing can happen here would be a partial
-        // highlighting for a very short period of time, which is acceptable.
+        computed_styles.assign(utf16_length, hl::Style::Default);
+        MapUTF8ToUTF16(styles_utf8, {utf16_chars, utf16_length}, computed_styles);
     }
 
     {
         const std::lock_guard lock{m_StatusMut};
-        m_Status = Status::Done;
+        if( !computed_styles.empty() )
+            m_Styles = std::move(computed_styles);
+        m_Status.store(Status::Done, std::memory_order_release);
     }
     m_StatusCV.notify_one();
 

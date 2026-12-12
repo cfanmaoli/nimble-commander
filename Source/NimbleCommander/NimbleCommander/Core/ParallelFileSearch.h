@@ -1,6 +1,9 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include <Utility/FileMask.h>
+#include <VFS/VFSDeclarations.h>
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -17,9 +20,10 @@ class ParallelFileSearch
 {
 public:
     struct Filter {
-        // A classic mask, e.g. "*.txt"; empty means "match everything". The same syntax as
-        // utility::FileMask (wildcards, comma-separated alternatives and regexes are all fine).
+        // A classic mask, e.g. "*.txt", or a regex when mask_type == FileMask::Type::RegEx;
+        // empty means "match everything".
         std::string mask;
+        utility::FileMask::Type mask_type = utility::FileMask::Type::Mask;
         bool search_files = true;
         bool search_dirs = false;
         bool go_into_subdirs = true;
@@ -33,6 +37,8 @@ public:
         std::string dir_path; // absolute directory, with a trailing slash
         uint64_t size = 0;
         bool is_dir = false;
+        bool has_stat = false;
+        vfs::Stat st;
     };
 
     using FoundCallback = std::function<void(const Hit &)>;

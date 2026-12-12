@@ -83,6 +83,17 @@ enum class NCCommandPopoverAlignment : uint8_t {
 // Return focus to the search field after an accessory control is used.
 - (void)focusSearchField;
 
+// Select the first row of the next (positive) or previous (negative) section. Rows before the first section header
+// form a section too. Does nothing when there is no such section.
+- (void)moveSelectionToSectionBy:(long)_direction;
+
+// Select the last row of the current section (positive) or its first row (negative), or of the next or previous
+// section when the selection is already there.
+- (void)moveSelectionToSectionEndBy:(long)_direction;
+
+// The popover's window while it is shown.
+@property(nonatomic, readonly, nullable) NSWindow *window;
+
 @property(nonatomic, nullable, weak) id<NCCommandPopoverDelegate> delegate;
 
 // An optional row between the search field and results. Set it before showing the popover.

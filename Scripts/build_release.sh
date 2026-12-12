@@ -54,11 +54,13 @@ fi
 mkdir -p "${BUILD_DIR}"
 mkdir -p "${ARCHIVE_PATH}"
 
-# Gather common flags in the XC variable
+# Gather common flags in the XC variable. Build inside BUILD_DIR rather than Xcode's shared
+# DerivedData folder, which keeps a copy of every build that nothing removes.
 XC="xcodebuild \
  -project ${XCODEPROJ} \
  -scheme NimbleCommander-NonMAS \
  -configuration Release \
+ -derivedDataPath ${BUILD_DIR}/DerivedData \
  OTHER_CFLAGS=\"-fdebug-prefix-map=${ROOT_DIR}=.\""
 
 # Build and archive the project

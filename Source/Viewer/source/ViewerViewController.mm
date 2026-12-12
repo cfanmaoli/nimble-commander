@@ -9,12 +9,15 @@
 #include <Config/Config.h>
 #include <VFS/SearchInFile.h>
 #include <Utility/ByteCountFormatter.h>
+#include <Utility/NativeFSManager.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include "History.h"
 #include <Base/SerialQueue.h>
+#include <Base/algo.h>
 #include "Internal.h"
+#include <atomic>
 
 namespace nc::viewer {
 
@@ -24,6 +27,118 @@ static const auto g_ConfigSearchForWholePhrase = "viewer.searchForWholePhrase";
 static const auto g_ConfigWindowSize = "viewer.fileWindowSize";
 static const auto g_ConfigAutomaticRefresh = "viewer.automaticRefresh";
 static const auto g_AutomaticRefreshDelay = std::chrono::milliseconds(200);
+static constexpr int g_SearchWindowSize = 2 * 1024 * 1024; // 2 MiB search window
+
+static bool IsControllerPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
+{
+    if( _path.empty() || _mount.empty() )
+        return false;
+    while( _mount.size() > 1 && _mount.back() == '/' )
+        _mount.remove_suffix(1);
+    if( _mount == "/" )
+        return _path.starts_with('/');
+    return _path == _mount ||
+           (_path.size() > _mount.size() && _path.starts_with(_mount) && _path[_mount.size()] == '/');
+}
+
+static utility::Encoding EncodingFromXAttr(const VFSFilePtr &_f);
+
+// Stateless random-access VFSFile wrapper for native regular files:
+// delegates each Open / ReadAt / Close cycle through NativeHost::CreateFile (preserving RoutedIO Admin Mode)
+// and closes the underlying descriptor immediately after each window read, so leaving an Internal Viewer
+// window open never holds a persistent FD blocking volume eject.
+class StatelessNativeReadOnlyFile final : public VFSFile
+{
+public:
+    StatelessNativeReadOnlyFile(std::string_view _path, const VFSHostPtr &_host) : VFSFile(_path, _host) {}
+
+    std::expected<void, Error> Open(unsigned long _open_flags, const VFSCancelChecker &_cancel_checker) override
+    {
+        if( (_open_flags & VFSFlags::OF_Write) != 0 )
+            return std::unexpected(Error{Error::POSIX, EPERM});
+        if( !Host() )
+            return std::unexpected(Error{Error::POSIX, EINVAL});
+
+        const auto st = Host()->Stat(Path(), 0, _cancel_checker);
+        if( !st )
+            return std::unexpected(st.error());
+        if( st->mode_bits.dir )
+            return std::unexpected(Error{Error::POSIX, EISDIR});
+
+        const auto exp_file = Host()->CreateFile(Path(), _cancel_checker);
+        if( !exp_file )
+            return std::unexpected(exp_file.error());
+        const VFSFilePtr &tmp = *exp_file;
+        if( const auto rc = tmp->Open(VFSFlags::OF_Read, _cancel_checker); !rc )
+            return rc;
+        const auto close_tmp = at_scope_end([&] { std::ignore = tmp->Close(); });
+
+        const auto sz = tmp->Size();
+        if( !sz )
+            return std::unexpected(sz.error());
+
+        m_XAttrEncoding = EncodingFromXAttr(tmp);
+        m_Size.store(*sz, std::memory_order_release);
+        m_Opened.store(true, std::memory_order_release);
+        return {};
+    }
+
+    bool IsOpened() const override { return m_Opened.load(std::memory_order_acquire); }
+
+    std::expected<void, Error> Close() override
+    {
+        m_Opened.store(false, std::memory_order_release);
+        return {};
+    }
+
+    ReadParadigm GetReadParadigm() const override { return ReadParadigm::Random; }
+
+    std::expected<uint64_t, Error> Size() const override
+    {
+        if( !IsOpened() || !Host() )
+            return std::unexpected(Error{Error::POSIX, EINVAL});
+        if( const auto st = Host()->Stat(Path(), 0); st && !st->mode_bits.dir ) {
+            m_Size.store(st->size, std::memory_order_release);
+            return st->size;
+        }
+        return m_Size.load(std::memory_order_acquire);
+    }
+
+    std::expected<size_t, Error> ReadAt(off_t _pos, void *_buf, size_t _size) override
+    {
+        if( !IsOpened() || !Host() || _pos < 0 )
+            return std::unexpected(Error{Error::POSIX, EINVAL});
+        if( _size == 0 )
+            return size_t{0};
+
+        const auto exp_file = Host()->CreateFile(Path());
+        if( !exp_file )
+            return std::unexpected(exp_file.error());
+        const VFSFilePtr &tmp = *exp_file;
+        if( const auto rc = tmp->Open(VFSFlags::OF_Read); !rc )
+            return std::unexpected(rc.error());
+        const auto close_tmp = at_scope_end([&] { std::ignore = tmp->Close(); });
+
+        size_t total = 0;
+        auto *dst = static_cast<uint8_t *>(_buf);
+        while( total < _size ) {
+            const auto ret = tmp->ReadAt(_pos + static_cast<off_t>(total), dst + total, _size - total);
+            if( !ret )
+                return std::unexpected(ret.error());
+            if( *ret == 0 )
+                break;
+            total += *ret;
+        }
+        return total;
+    }
+
+    [[nodiscard]] utility::Encoding DetectedXAttrEncoding() const noexcept { return m_XAttrEncoding; }
+
+private:
+    mutable std::atomic_uint64_t m_Size{0};
+    std::atomic_bool m_Opened{false};
+    utility::Encoding m_XAttrEncoding = utility::Encoding::ENCODING_INVALID;
+};
 
 static utility::Encoding EncodingFromXAttr(const VFSFilePtr &_f)
 {
@@ -61,8 +176,11 @@ static int InvertBitFlag(int _value, int _flag)
 namespace nc::viewer {
 
 struct BackgroundFileOpener {
-    std::expected<void, Error>
-    Open(VFSHostPtr _vfs, const std::string &_path, const nc::config::Config &_config, int _window_size);
+    std::expected<void, Error> Open(VFSHostPtr _vfs,
+                                    const std::string &_path,
+                                    const nc::config::Config &_config,
+                                    int _window_size,
+                                    std::optional<uint64_t> _initial_center_offset = std::nullopt);
 
     VFSFilePtr original_file;
     VFSSeqToRandomROWrapperFilePtr seq_wrapper;
@@ -70,6 +188,7 @@ struct BackgroundFileOpener {
     std::shared_ptr<nc::vfs::FileWindow> viewer_file_window;
     std::shared_ptr<nc::vfs::FileWindow> search_file_window;
     std::shared_ptr<nc::vfs::SearchInFile> search_in_file;
+    utility::Encoding xattr_encoding = utility::Encoding::ENCODING_INVALID;
 };
 
 } // namespace nc::viewer
@@ -98,6 +217,7 @@ struct BackgroundFileOpener {
     nc::viewer::History *m_History;
     nc::config::Config *m_Config;
     const nc::utility::ActionsShortcutsManager *m_Shortcuts;
+    nc::utility::Encoding m_DetectedXAttrEncoding;
 
     // UI
     NCViewerView *m_View;
@@ -125,10 +245,20 @@ struct BackgroundFileOpener {
         m_History = &_history;
         m_Config = &_config;
         m_Shortcuts = &_shortcuts;
+        m_DetectedXAttrEncoding = nc::utility::Encoding::ENCODING_INVALID;
         m_AutomaticFileRefreshScheduled = false;
         __weak NCViewerViewController *weak_self = self;
         m_SearchInFileQueue.SetOnChange(
             [=] { [static_cast<NCViewerViewController *>(weak_self) onSearchInFileQueueStateChanged]; });
+
+        NSString *const unmount_notif =
+            [[NSString alloc] initWithBytes:nc::utility::NativeFSManager::VolumeWillUnmountNotification.data()
+                                     length:nc::utility::NativeFSManager::VolumeWillUnmountNotification.size()
+                                   encoding:NSUTF8StringEncoding];
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(volumeWillUnmount:)
+                                                   name:unmount_notif
+                                                 object:nil];
 
         NSNib *mynib = [[NSNib alloc] initWithNibNamed:@"InternalViewerController" bundle:Bundle()];
         [mynib instantiateWithOwner:self topLevelObjects:nil];
@@ -141,12 +271,29 @@ struct BackgroundFileOpener {
     using namespace nc::viewer;
     dispatch_assert_main_queue();
     Log::Debug("deallocating NCViewerViewController {}", nc::objc_bridge_cast<void>(self));
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     [m_View removeObserver:self forKeyPath:@"verticalPositionPercentage"];
     [m_View.footer removeObserver:self forKeyPath:@"mode"];
     [m_View.footer removeObserver:self forKeyPath:@"encoding"];
     [m_View.footer removeObserver:self forKeyPath:@"wrapLines"];
     [m_View.footer removeObserver:self forKeyPath:@"highlightingLanguage"];
     [self clear];
+}
+
+- (void)volumeWillUnmount:(NSNotification *)_notification
+{
+    dispatch_assert_main_queue();
+    NSString *const mount_ns = _notification.userInfo[@"path"];
+    if( mount_ns == nil || !m_VFS || !m_VFS->IsNativeFS() )
+        return;
+    const std::string mount_path = mount_ns.fileSystemRepresentationSafe;
+    if( !nc::viewer::IsControllerPathUnderMount(m_Path, mount_path) )
+        return;
+
+    m_SearchInFileQueue.Stop();
+    m_SearchInFileQueue.Wait();
+    m_FileObservationToken.reset();
+    [m_View releasePreviewForUnmountingMount:mount_path];
 }
 
 - (void)clear
@@ -186,8 +333,16 @@ struct BackgroundFileOpener {
     using namespace nc::viewer;
     dispatch_assert_background_queue();
 
+    std::optional<uint64_t> initial_offset;
+    if( m_VFS && m_History && m_History->Enabled() && m_History->Options().position ) {
+        const std::string global_guess = VFSFile(m_Path, m_VFS).ComposeVerbosePath();
+        if( auto saved = m_History->EntryByPath(global_guess); saved && saved->position > 0 )
+            initial_offset = saved->position;
+    }
+
     BackgroundFileOpener opener;
-    const std::expected<void, nc::Error> open_err = opener.Open(m_VFS, m_Path, *m_Config, self.fileWindowSize);
+    const std::expected<void, nc::Error> open_err =
+        opener.Open(m_VFS, m_Path, *m_Config, self.fileWindowSize, initial_offset);
     if( !open_err )
         return false;
     m_OriginalFile = std::move(opener.original_file);
@@ -196,6 +351,7 @@ struct BackgroundFileOpener {
     m_ViewerFileWindow = std::move(opener.viewer_file_window);
     m_SearchFileWindow = std::move(opener.search_file_window);
     m_SearchInFile = std::move(opener.search_in_file);
+    m_DetectedXAttrEncoding = opener.xattr_encoding;
     m_GlobalFilePath = m_WorkFile->ComposeVerbosePath();
 
     [self buildTitle];
@@ -221,6 +377,8 @@ struct BackgroundFileOpener {
     // try to load a saved info if any
     if( auto info = m_History->EntryByPath(m_GlobalFilePath) ) {
         auto options = m_History->Options();
+        if( options.wrapping )
+            m_View.wordWrap = info->wrapping;
         const std::optional<std::string> language = options.language ? info->language : std::nullopt;
         if( options.encoding && options.mode ) {
             [m_View setKnownFile:m_ViewerFileWindow encoding:info->encoding mode:info->view_mode language:language];
@@ -232,9 +390,6 @@ struct BackgroundFileOpener {
             if( options.mode )
                 m_View.mode = info->view_mode;
         }
-        // a bit suboptimal now - may re-layout after first one
-        if( options.wrapping )
-            m_View.wordWrap = info->wrapping;
         if( options.position )
             m_View.verticalPositionInBytes = info->position;
         if( options.selection )
@@ -243,13 +398,10 @@ struct BackgroundFileOpener {
             m_View.language = language.value();
     }
     else {
-        [m_View setFile:m_ViewerFileWindow];
-        if( m_Config->GetBool(g_ConfigRespectComAppleTextEncoding) ) {
-            if( const nc::utility::Encoding encoding = EncodingFromXAttr(m_OriginalFile);
-                encoding != nc::utility::Encoding::ENCODING_INVALID ) {
-                m_View.encoding = encoding;
-            }
-        }
+        const nc::utility::Encoding hint = m_Config->GetBool(g_ConfigRespectComAppleTextEncoding)
+                                               ? m_DetectedXAttrEncoding
+                                               : nc::utility::Encoding::ENCODING_INVALID;
+        [m_View setFile:m_ViewerFileWindow encodingHint:hint];
     }
 
     m_View.hotkeyDelegate = self;
@@ -392,46 +544,65 @@ struct BackgroundFileOpener {
 
 - (void)onSearchFieldAction:(id) [[maybe_unused]] _sender
 {
+    if( !m_SearchInFile )
+        return;
+
     NSString *str = m_SearchField.stringValue;
     if( str.length == 0 ) {
         m_SearchInFileQueue.Stop(); // we should stop current search if any
+        m_SearchInFileQueue.Wait();
         m_View.selectionInFile = CFRangeMake(-1, 0);
         return;
     }
 
-    if( m_SearchInFile->TextSearchString() == nullptr ||
-        [str compare:(__bridge NSString *)m_SearchInFile->TextSearchString()] != NSOrderedSame ||
-        m_SearchInFile->TextSearchEncoding() != m_View.encoding ) {
+    // Stop any running background search BEFORE inspecting or mutating m_SearchInFile.
+    const bool had_running_search = !m_SearchInFileQueue.Empty();
+    if( had_running_search ) {
+        m_SearchInFileQueue.Stop();
+        m_SearchInFileQueue.Wait();
+    }
+
+    const bool query_changed = m_SearchInFile->TextSearchString() == nullptr ||
+                               [str compare:(__bridge NSString *)m_SearchInFile->TextSearchString()] != NSOrderedSame ||
+                               m_SearchInFile->TextSearchEncoding() != m_View.encoding;
+
+    if( query_changed ) {
         // user did some changes in search request
         m_View.selectionInFile = CFRangeMake(-1, 0); // remove current selection
 
-        uint64_t view_offset = m_View.verticalPositionInBytes;
-        nc::utility::Encoding encoding = m_View.encoding;
+        const uint64_t view_offset = m_View.verticalPositionInBytes;
+        const nc::utility::Encoding encoding = m_View.encoding;
+        const uint64_t file_size = m_SearchFileWindow ? m_SearchFileWindow->FileSize() : 0;
+        const uint64_t clamped_offset = (file_size > 0 && view_offset < file_size) ? view_offset : 0;
+        m_SearchInFile->MoveCurrentPosition(clamped_offset);
+        m_SearchInFile->ToggleTextSearch((__bridge CFStringRef)str, encoding);
+    }
+    else if( had_running_search ) {
+        // User hit Enter again while identical search was already in flight; resume from current position.
+    }
 
-        m_SearchInFileQueue.Stop(); // we should stop current search if any
-        m_SearchInFileQueue.Wait();
-        m_SearchInFileQueue.Run([=] {
-            m_SearchInFile->MoveCurrentPosition(view_offset);
-            m_SearchInFile->ToggleTextSearch((__bridge CFStringRef)str, encoding);
+    const auto search_ptr = m_SearchInFile;
+    __weak NCViewerViewController *const weak_self = self;
+    m_SearchInFileQueue.Run([weak_self, search_ptr] {
+        NCViewerViewController *const strong_self = weak_self;
+        if( !strong_self || !search_ptr )
+            return;
+
+        if( search_ptr->IsEOF() )
+            search_ptr->MoveCurrentPosition(0);
+
+        const auto result = search_ptr->Search([weak_self] {
+            NCViewerViewController *const me = weak_self;
+            return me == nil || me->m_SearchInFileQueue.IsStopped();
         });
-    }
-    else {
-        // request is the same
-        if( !m_SearchInFileQueue.Empty() )
-            return; // we're already performing this request now, nothing to do
-    }
-
-    m_SearchInFileQueue.Run([=] {
-        if( m_SearchInFile->IsEOF() )
-            m_SearchInFile->MoveCurrentPosition(0);
-
-        const auto result = m_SearchInFile->Search([self] { return m_SearchInFileQueue.IsStopped(); });
 
         if( result.response == nc::vfs::SearchInFile::Response::Found ) {
             const auto range = CFRangeMake(result.location->offset, result.location->bytes_len);
-            dispatch_to_main_queue([=] {
-                m_View.selectionInFile = range;
-                [m_View scrollToSelection];
+            dispatch_to_main_queue([weak_self, range] {
+                if( NCViewerViewController *const main_self = weak_self ) {
+                    main_self->m_View.selectionInFile = range;
+                    [main_self->m_View scrollToSelection];
+                }
             });
         }
     });
@@ -454,6 +625,11 @@ struct BackgroundFileOpener {
     using namespace nc::viewer;
     using nc::vfs::SearchInFile;
     using Options = SearchInFile::Options;
+    if( !m_SearchInFile )
+        return;
+    m_SearchInFileQueue.Stop();
+    m_SearchInFileQueue.Wait();
+
     const auto options = static_cast<Options>(
         InvertBitFlag(static_cast<int>(m_SearchInFile->SearchOptions()), static_cast<int>(Options::CaseSensitive)));
     m_SearchInFile->SetSearchOptions(options);
@@ -470,6 +646,11 @@ struct BackgroundFileOpener {
     using namespace nc::viewer;
     using nc::vfs::SearchInFile;
     using Options = SearchInFile::Options;
+    if( !m_SearchInFile )
+        return;
+    m_SearchInFileQueue.Stop();
+    m_SearchInFileQueue.Wait();
+
     const auto options = static_cast<Options>(
         InvertBitFlag(static_cast<int>(m_SearchInFile->SearchOptions()), static_cast<int>(Options::FindWholePhrase)));
     m_SearchInFile->SetSearchOptions(options);
@@ -535,18 +716,24 @@ struct BackgroundFileOpener {
     dispatch_assert_main_queue();
 
     m_SearchInFileQueue.Stop(); // we should stop current search if any
+    m_SearchInFileQueue.Wait();
 
     self.view.selectionInFile = _selection;
     [self.view scrollToSelection];
 
     NSString *search_request = [NSString stringWithUTF8StdString:_request];
-    m_SearchField.stringValue = search_request;
+    m_SearchField.stringValue = search_request ?: @"";
 
-    if( _selection.location + _selection.length < static_cast<int64_t>(m_SearchFileWindow->FileSize()) )
-        m_SearchInFile->MoveCurrentPosition(_selection.location + _selection.length);
+    if( !m_SearchInFile || !m_SearchFileWindow )
+        return;
+
+    const int64_t next_pos = _selection.location + _selection.length;
+    if( next_pos >= 0 && next_pos < static_cast<int64_t>(m_SearchFileWindow->FileSize()) )
+        m_SearchInFile->MoveCurrentPosition(static_cast<uint64_t>(next_pos));
     else
         m_SearchInFile->MoveCurrentPosition(0);
-    m_SearchInFile->ToggleTextSearch((__bridge CFStringRef)search_request, m_View.encoding);
+    if( search_request != nil )
+        m_SearchInFile->ToggleTextSearch((__bridge CFStringRef)search_request, m_View.encoding);
 }
 
 - (bool)isOpened
@@ -558,6 +745,17 @@ struct BackgroundFileOpener {
 {
     dispatch_assert_main_queue();
 
+    m_SearchInFileQueue.Stop();
+    m_SearchInFileQueue.Wait();
+
+    if( m_SearchInFile && _opener.search_in_file ) {
+        _opener.search_in_file->SetSearchOptions(m_SearchInFile->SearchOptions());
+        if( m_SearchInFile->TextSearchString() != nullptr ) {
+            _opener.search_in_file->ToggleTextSearch(m_SearchInFile->TextSearchString(),
+                                                     m_SearchInFile->TextSearchEncoding());
+        }
+    }
+
     [m_View replaceFile:_opener.viewer_file_window];
 
     m_OriginalFile = std::move(_opener.original_file);
@@ -566,21 +764,33 @@ struct BackgroundFileOpener {
     m_ViewerFileWindow = std::move(_opener.viewer_file_window);
     m_SearchFileWindow = std::move(_opener.search_file_window);
     m_SearchInFile = std::move(_opener.search_in_file);
+    m_DetectedXAttrEncoding = _opener.xattr_encoding;
 }
 
 - (void)onRefresh
 {
     using namespace nc::viewer;
     Log::Debug("refresh called");
+    const uint64_t current_pos = m_View ? m_View.verticalPositionInBytes : 0;
+    const bool stick_to_bottom = m_Config->GetBool("viewer.stickToBottomOnRefresh") && m_View != nil;
+    std::optional<uint64_t> center_hint;
+    if( stick_to_bottom )
+        center_hint = std::numeric_limits<uint64_t>::max();
+    else if( current_pos > 0 )
+        center_hint = current_pos;
+    const VFSHostPtr vfs = m_VFS;
+    const std::string path = m_Path;
+    const int win_sz = self.fileWindowSize;
+
     __weak NCViewerViewController *weak_self = self;
-    dispatch_to_background([weak_self] {
+    dispatch_to_background([weak_self, vfs, path, win_sz, center_hint] {
         NCViewerViewController *const strong_self = weak_self;
-        if( !strong_self )
+        if( !strong_self || !vfs || path.empty() )
             return;
 
         auto opener = std::make_unique<BackgroundFileOpener>();
         const std::expected<void, nc::Error> open_rc =
-            opener->Open(strong_self->m_VFS, strong_self->m_Path, *strong_self->m_Config, strong_self.fileWindowSize);
+            opener->Open(vfs, path, *strong_self->m_Config, win_sz, center_hint);
         if( !open_rc ) {
             Log::Warn("failed to open a path {}, vfs_error: {}", strong_self->m_Path, open_rc.error());
             return;
@@ -692,45 +902,81 @@ namespace nc::viewer {
 std::expected<void, Error> BackgroundFileOpener::Open(VFSHostPtr _vfs,
                                                       const std::string &_path,
                                                       const nc::config::Config &_config,
-                                                      int _window_size)
+                                                      int _window_size,
+                                                      std::optional<uint64_t> _initial_center_offset)
 {
     using namespace nc::viewer;
     dispatch_assert_background_queue();
     assert(_vfs);
-    if( const std::expected<std::shared_ptr<VFSFile>, Error> exp = _vfs->CreateFile(_path); exp )
-        original_file = *exp;
-    else
-        return std::unexpected(exp.error());
 
-    if( original_file->GetReadParadigm() < VFSFile::ReadParadigm::Random ) {
-        // we need to read a file into temporary mem/file storage to access it randomly
-        ProcessSheetController *const proc = [ProcessSheetController new];
-        proc.title = localizable::ViewControllerOpeningFileTitle();
-        [proc Show];
-
-        const auto wrapper = std::make_shared<VFSSeqToRandomROWrapperFile>(original_file);
-        const std::expected<void, Error> open_rc = wrapper->Open(
-            VFSFlags::OF_Read | VFSFlags::OF_ShLock,
-            [=] { return proc.userCancelled; },
-            [=](uint64_t _bytes, uint64_t _total) { proc.progress = double(_bytes) / double(_total); });
-        [proc Close];
-        if( !open_rc )
-            return open_rc;
-
-        seq_wrapper = wrapper;
-        work_file = wrapper;
-    }
-    else { // just open input file
-        if( const std::expected<void, Error> open_err = original_file->Open(VFSFlags::OF_Read); !open_err )
+    if( _vfs->IsNativeFS() ) {
+        auto stateless = std::make_shared<StatelessNativeReadOnlyFile>(_path, _vfs);
+        if( const std::expected<void, Error> open_err = stateless->Open(VFSFlags::OF_Read, {}); !open_err )
             return open_err;
-        work_file = original_file;
+        xattr_encoding = stateless->DetectedXAttrEncoding();
+        original_file = stateless;
+        work_file = stateless;
     }
+    else {
+        if( const std::expected<std::shared_ptr<VFSFile>, Error> exp = _vfs->CreateFile(_path); exp )
+            original_file = *exp;
+        else
+            return std::unexpected(exp.error());
+
+        if( original_file->GetReadParadigm() < VFSFile::ReadParadigm::Random ) {
+            // we need to read a file into temporary mem/file storage to access it randomly
+            ProcessSheetController *const proc = [ProcessSheetController new];
+            proc.title = localizable::ViewControllerOpeningFileTitle();
+            [proc Show];
+
+            const auto wrapper = std::make_shared<VFSSeqToRandomROWrapperFile>(original_file);
+            const std::expected<void, Error> open_rc = wrapper->Open(
+                VFSFlags::OF_Read,
+                [=] { return proc.userCancelled; },
+                [=](uint64_t _bytes, uint64_t _total) {
+                    if( _total > 0 )
+                        proc.progress = double(_bytes) / double(_total);
+                });
+            [proc Close];
+            if( !open_rc )
+                return open_rc;
+
+            seq_wrapper = wrapper;
+            work_file = wrapper;
+        }
+        else { // just open input file
+            if( const std::expected<void, Error> open_err = original_file->Open(VFSFlags::OF_Read); !open_err )
+                return open_err;
+            xattr_encoding = EncodingFromXAttr(original_file);
+            work_file = original_file;
+        }
+    }
+
     viewer_file_window = std::make_shared<nc::vfs::FileWindow>();
     if( const std::expected<void, Error> res = viewer_file_window->Attach(work_file, _window_size); !res )
         return std::unexpected(res.error());
 
+    // Pre-position the viewer window on the background thread when restoring saved position or sticking to bottom,
+    // avoiding a redundant synchronous main-thread MoveWindow + layout rebuild during -show / -replaceFile:.
+    if( _initial_center_offset && viewer_file_window->FileSize() > viewer_file_window->WindowSize() ) {
+        const uint64_t max_win_pos = viewer_file_window->FileSize() - viewer_file_window->WindowSize();
+        uint64_t desired_pos = 0;
+        if( *_initial_center_offset == std::numeric_limits<uint64_t>::max() ||
+            *_initial_center_offset >= viewer_file_window->FileSize() ) {
+            desired_pos = max_win_pos;
+        }
+        else {
+            const uint64_t half_win = viewer_file_window->WindowSize() / 2;
+            desired_pos =
+                (*_initial_center_offset > half_win) ? std::min(*_initial_center_offset - half_win, max_win_pos) : 0;
+        }
+        if( desired_pos > 0 )
+            std::ignore = viewer_file_window->MoveWindow(desired_pos);
+    }
+
+    const VFSFilePtr search_target = seq_wrapper ? static_cast<VFSFilePtr>(seq_wrapper->Share()) : work_file;
     search_file_window = std::make_shared<nc::vfs::FileWindow>();
-    if( const std::expected<void, Error> res = search_file_window->Attach(work_file); !res )
+    if( const std::expected<void, Error> res = search_file_window->Attach(search_target, g_SearchWindowSize); !res )
         return std::unexpected(res.error());
 
     using nc::vfs::SearchInFile;

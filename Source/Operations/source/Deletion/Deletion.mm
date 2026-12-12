@@ -38,7 +38,10 @@ Deletion::Deletion(std::vector<VFSListingItem> _items, DeletionOptions _options)
     };
 }
 
-Deletion::~Deletion() = default;
+Deletion::~Deletion()
+{
+    Wait();
+}
 
 Job *Deletion::GetJob() noexcept
 {

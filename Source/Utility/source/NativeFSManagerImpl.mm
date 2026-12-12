@@ -375,8 +375,60 @@ void NativeFSManagerImpl::InsertNewVolume_Unlocked(const std::shared_ptr<NativeF
     m_VolumeLookup.Insert(_volume, EnsureTrailingSlash(_volume->mounted_at_path));
 }
 
-void NativeFSManagerImpl::OnWillUnmount([[maybe_unused]] const std::string &_on_path)
+uint64_t NativeFSManagerImpl::AddWillUnmountObserver(UnmountCallback _callback)
 {
+    if( !_callback )
+        return 0;
+    const std::lock_guard lock{m_UnmountObserversLock};
+    const uint64_t ticket = m_NextUnmountObserverTicket++;
+    m_UnmountObservers.push_back(UnmountObserver{.ticket = ticket, .callback = std::move(_callback)});
+    return ticket;
+}
+
+void NativeFSManagerImpl::RemoveWillUnmountObserver(uint64_t _ticket)
+{
+    if( _ticket == 0 )
+        return;
+    const std::lock_guard lock{m_UnmountObserversLock};
+    std::erase_if(m_UnmountObservers, [_ticket](const UnmountObserver &_obs) { return _obs.ticket == _ticket; });
+}
+
+void NativeFSManagerImpl::NotifyWillUnmount(const std::string &_on_path)
+{
+    if( _on_path.empty() )
+        return;
+
+    FSEventsDirUpdate::Instance().OnVolumeDidUnmount(_on_path);
+
+    std::vector<UnmountCallback> callbacks;
+    {
+        const std::lock_guard lock{m_UnmountObserversLock};
+        callbacks.reserve(m_UnmountObservers.size());
+        for( const auto &obs : m_UnmountObservers )
+            if( obs.callback )
+                callbacks.push_back(obs.callback);
+    }
+    for( const auto &cb : callbacks )
+        cb(_on_path);
+
+    const auto post_ui_notification = [_on_path] {
+        NSString *const ns_path = [NSString stringWithUTF8StdString:_on_path];
+        if( ns_path == nil )
+            return;
+        NSString *const notif_name = [[NSString alloc] initWithBytes:VolumeWillUnmountNotification.data()
+                                                              length:VolumeWillUnmountNotification.size()
+                                                            encoding:NSUTF8StringEncoding];
+        [NSNotificationCenter.defaultCenter postNotificationName:notif_name object:nil userInfo:@{@"path": ns_path}];
+    };
+    if( dispatch_is_main_queue() )
+        post_ui_notification();
+    else
+        dispatch_to_main_queue(post_ui_notification);
+}
+
+void NativeFSManagerImpl::OnWillUnmount(const std::string &_on_path)
+{
+    NotifyWillUnmount(_on_path);
 }
 
 void NativeFSManagerImpl::OnDidUnmount(const std::string &_on_path)
@@ -391,7 +443,7 @@ void NativeFSManagerImpl::OnDidUnmount(const std::string &_on_path)
         m_VolumeLookup.Remove(EnsureTrailingSlash(_on_path));
     }
 
-    FSEventsDirUpdate::Instance().OnVolumeDidUnmount(_on_path);
+    NotifyWillUnmount(_on_path);
 }
 
 void NativeFSManagerImpl::OnDidRename(const std::string &_old_path, const std::string &_new_path)
@@ -536,6 +588,8 @@ void NativeFSManagerImpl::EjectVolumeContainingPath(const std::string &_path)
 void NativeFSManagerImpl::PerformUnmounting(const Info &_volume)
 {
     dispatch_assert_main_queue();
+
+    NotifyWillUnmount(_volume->mounted_at_path);
 
     if( _volume->fs_type_name == "apfs" ) {
         PerformAPFSUnmounting(_volume);

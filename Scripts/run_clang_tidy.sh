@@ -111,6 +111,11 @@ else
     $XC build | xcpretty -r json-compilation-database --output "${DB_DIR}/compile_commands.json"
 fi
 
+if ! jq -e 'type == "array" and length > 0' "${DB_DIR}/compile_commands.json" > /dev/null; then
+    echo "The compilation database contains no compiler commands, aborting." >&2
+    exit 1
+fi
+
 # Remove the "-ivfsstatcache path" flags that clang-tidy doesn't understand
 sed -i '' 's/-ivfsstatcache[^"]*\.sdkstatcache//g' "${DB_DIR}/compile_commands.json"
 
@@ -145,8 +150,8 @@ PYTHON
 response_files=($(jq -r '.[].command' "${DB_DIR}/compile_commands.json" | grep -o '@[^ ]*' | sed 's/^@//' | sort | uniq))
 # Process each response file
 for file in "${response_files[@]}"; do
-  # Use sed to modify the file in-place and remove -fmodules and -fmodules-cache-path=...
-  sed -i '' -E "s/'?-fmodules-cache-path=[^ ]+'?//g; s/'?-fmodules'?//g" "$file"
+  # Tidy parses the original headers and does not need Apple's module or debug-module options.
+  sed -i '' -E "s/'?-fmodules-cache-path=[^ ]+'?//g; s/'?-fmodules'?//g; s/'?-gmodules'?//g" "$file"
 done
 
 # Find all files ending with "-Swift.h" and search for "@import" statements

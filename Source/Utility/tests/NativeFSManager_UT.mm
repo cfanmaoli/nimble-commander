@@ -62,6 +62,41 @@ TEST_CASE(PREFIX "VolumeFromFD")
     CHECK(info2_p == info2);
 }
 
+TEST_CASE(PREFIX "NotifyWillUnmount dispatches C++ observers and Cocoa notification")
+{
+    NativeFSManagerImpl fsm;
+    std::vector<std::string> observed_cpp;
+    const uint64_t t1 = fsm.AddWillUnmountObserver([&](const std::string &_p) { observed_cpp.push_back(_p); });
+    const uint64_t t2 =
+        fsm.AddWillUnmountObserver([&](const std::string &_p) { observed_cpp.push_back("second:" + _p); });
+    REQUIRE(t1 != 0);
+    REQUIRE(t2 != 0);
+
+    __block std::string observed_ns;
+    NSString *const notif_name =
+        [[NSString alloc] initWithBytes:nc::utility::NativeFSManager::VolumeWillUnmountNotification.data()
+                                 length:nc::utility::NativeFSManager::VolumeWillUnmountNotification.size()
+                               encoding:NSUTF8StringEncoding];
+    id ns_token = [NSNotificationCenter.defaultCenter addObserverForName:notif_name
+                                                                  object:nil
+                                                                   queue:nil
+                                                              usingBlock:^(NSNotification *_note) {
+                                                                NSString *const p = _note.userInfo[@"path"];
+                                                                if( p != nil )
+                                                                    observed_ns = p.UTF8String;
+                                                              }];
+    const auto remove_ns = at_scope_end([&] { [NSNotificationCenter.defaultCenter removeObserver:ns_token]; });
+
+    fsm.RemoveWillUnmountObserver(t2);
+    fsm.NotifyWillUnmount("/Volumes/TestExternalDrive");
+
+    REQUIRE(observed_cpp.size() == 1);
+    CHECK(observed_cpp[0] == "/Volumes/TestExternalDrive");
+    CHECK(observed_ns == "/Volumes/TestExternalDrive");
+
+    fsm.RemoveWillUnmountObserver(t1);
+}
+
 TEST_CASE(PREFIX "Can detect filesystem mounts and unmounts")
 {
     using namespace std::chrono_literals;

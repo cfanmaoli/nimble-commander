@@ -2,6 +2,11 @@
 #include "Tests.h"
 #include "TestEnv.h"
 #include "../source/BatchRenaming/BatchRenamingScheme.h"
+#include "../source/BatchRenaming/BatchRenamingJob.h"
+#include <condition_variable>
+#include <fstream>
+#include <mutex>
+#include <unistd.h>
 
 #define PREFIX "Operations::BatchRenaming "
 
@@ -452,6 +457,119 @@ static VFSListingItem GetRegListingItem(const std::string &_filename, const std:
     REQUIRE(items);
     REQUIRE(items->size() == 1);
     return items->front();
+}
+
+static void WriteText(const std::filesystem::path &_p, std::string_view _text)
+{
+    std::ofstream out(_p, std::ios::binary | std::ios::trunc);
+    REQUIRE(static_cast<bool>(out));
+    out.write(_text.data(), static_cast<std::streamsize>(_text.size()));
+    REQUIRE(static_cast<bool>(out));
+}
+
+static std::string ReadText(const std::filesystem::path &_p)
+{
+    std::ifstream in(_p, std::ios::binary);
+    REQUIRE(static_cast<bool>(in));
+    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
+static void RunJobAndWait(Job &_job)
+{
+    std::mutex m;
+    std::condition_variable cv;
+    bool finished = false;
+    _job.SetAfterExecuteCallback([&] {
+        {
+            std::lock_guard lk{m};
+            finished = true;
+        }
+        cv.notify_all();
+    });
+    _job.Run();
+    std::unique_lock lk{m};
+    cv.wait(lk, [&] { return finished; });
+}
+
+TEST_CASE(PREFIX "BatchRenamingJob - shift chains, swap cycles, and exclusive no-overwrite")
+{
+    const TempTestDir tmp_dir;
+    const auto host = TestEnv().vfs_native;
+
+    SECTION("Forward shift chain a->b, b->c preserves contents without clobbering")
+    {
+        const auto a = tmp_dir.directory / "a.txt";
+        const auto b = tmp_dir.directory / "b.txt";
+        const auto c = tmp_dir.directory / "c.txt";
+        WriteText(a, "content-A");
+        WriteText(b, "content-B");
+
+        BatchRenamingJob job({a.native(), b.native()}, {b.native(), c.native()}, host);
+        RunJobAndWait(job);
+
+        CHECK(!job.IsStopped());
+        CHECK(!std::filesystem::exists(a));
+        CHECK(ReadText(b) == "content-A");
+        CHECK(ReadText(c) == "content-B");
+    }
+
+    SECTION("Swap cycle a->b, b->a and 3-cycle rotate contents cleanly with zero temp files")
+    {
+        const auto a = tmp_dir.directory / "x1.txt";
+        const auto b = tmp_dir.directory / "x2.txt";
+        const auto c = tmp_dir.directory / "x3.txt";
+        WriteText(a, "first");
+        WriteText(b, "second");
+        WriteText(c, "third");
+
+        BatchRenamingJob job({a.native(), b.native(), c.native()}, {b.native(), c.native(), a.native()}, host);
+        RunJobAndWait(job);
+
+        CHECK(!job.IsStopped());
+        CHECK(ReadText(b) == "first");
+        CHECK(ReadText(c) == "second");
+        CHECK(ReadText(a) == "third");
+
+        for( const auto &entry : std::filesystem::directory_iterator(tmp_dir.directory) )
+            CHECK(!entry.path().filename().native().starts_with(".nc.batchtmp."));
+    }
+
+    SECTION("Refuses to overwrite pre-existing file or dangling symlink")
+    {
+        const auto src = tmp_dir.directory / "src.txt";
+        const auto existing_reg = tmp_dir.directory / "existing.txt";
+        const auto dangling_lnk = tmp_dir.directory / "dangling.lnk";
+        WriteText(src, "new-data");
+        WriteText(existing_reg, "must-survive");
+        REQUIRE(::symlink("nonexistent_target_xyz", dangling_lnk.c_str()) == 0);
+
+        int errors = 0;
+        {
+            BatchRenamingJob job({src.native()}, {existing_reg.native()}, host);
+            job.m_OnRenameError = [&](Error _err, const std::string &, VFSHost &) {
+                CHECK(_err == Error{Error::POSIX, EEXIST});
+                ++errors;
+                return BatchRenamingJobCallbacks::RenameErrorResolution::Skip;
+            };
+            RunJobAndWait(job);
+        }
+        CHECK(errors == 1);
+        CHECK(ReadText(src) == "new-data");
+        CHECK(ReadText(existing_reg) == "must-survive");
+
+        {
+            BatchRenamingJob job({src.native()}, {dangling_lnk.native()}, host);
+            job.m_OnRenameError = [&](Error _err, const std::string &, VFSHost &) {
+                CHECK(_err == Error{Error::POSIX, EEXIST});
+                ++errors;
+                return BatchRenamingJobCallbacks::RenameErrorResolution::Skip;
+            };
+            RunJobAndWait(job);
+        }
+        CHECK(errors == 2);
+        CHECK(std::filesystem::symlink_status(dangling_lnk).type() == std::filesystem::file_type::symlink);
+        CHECK(ReadText(src) == "new-data");
+    }
 }
 
 } // namespace BatchRenamingTests

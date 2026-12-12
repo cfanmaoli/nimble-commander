@@ -3047,12 +3047,6 @@
             "value" : "Show Terminal"
           }
         },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Показать терминал"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3069,12 +3063,6 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Sync Terminal Folder with Panel"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Синхронизировать папку терминала с панелью"
           }
         },
         "zh-Hans" : {

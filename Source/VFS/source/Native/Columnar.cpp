@@ -39,12 +39,29 @@ bool IsSkipped(const std::string &_path, const std::vector<std::string> &_prefix
 struct SharedState {
     ListingInput input;
     size_t items = 0;
+    std::atomic<size_t> claimed_items{0};
     // Directories that were actually read, the root included. The cumulative budget is spent
     // against this counter.
     std::atomic<size_t> directories{0};
     size_t skipped_directories = 0; // cloud-synced subtrees the scan didn't enter
     std::atomic<bool> truncated{false};
     std::mutex mutex; // guards input, items and skipped_directories
+};
+
+struct LocalEntry {
+    std::string filename;
+    uint64_t size = 0;
+    uint64_t inode = 0;
+    time_t crt_time = 0;
+    time_t mod_time = 0;
+    time_t chg_time = 0;
+    time_t acc_time = 0;
+    time_t add_time = -1;
+    uid_t uid = 0;
+    gid_t gid = 0;
+    uint32_t flags = 0;
+    mode_t mode = 0;
+    uint8_t dtype = DT_UNKNOWN;
 };
 
 // Enumerates one directory and appends its entries to the shared input. The enumeration stops
@@ -61,6 +78,13 @@ void AppendDirectory(SharedState &_state,
     if( dir.empty() || dir.back() != '/' )
         dir += '/';
 
+    const size_t already_claimed = _state.claimed_items.load(std::memory_order_relaxed);
+    if( already_claimed >= _max_items ) {
+        _state.truncated = true;
+        return;
+    }
+    const size_t remaining_items = _max_items - already_claimed;
+
     auto &io = routedio::RoutedIO::InterfaceForAccess(dir.c_str(), R_OK);
     int fd = routedio::RoutedIO::Direct.open(dir.c_str(), O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC);
     bool opened_via_helper = false;
@@ -72,22 +96,25 @@ void AppendDirectory(SharedState &_state,
     if( fd < 0 )
         return;
 
+    std::vector<LocalEntry> local_entries;
     std::vector<std::string> subdirs;
+    size_t local_skipped_dirs = 0;
     const auto on_entry = [&](const native::Fetching::CallbackParams &_params) {
         const std::string_view name{_params.filename};
         if( name == "." || name == ".." )
             return;
-        const bool is_dir = S_ISDIR(_params.mode);
 
-        std::lock_guard lock{_state.mutex};
-        if( _state.items >= _max_items ) {
-            _state.truncated = true;
-            return;
+        size_t cur = _state.claimed_items.load(std::memory_order_relaxed);
+        while( true ) {
+            if( cur >= _max_items ) {
+                _state.truncated = true;
+                return;
+            }
+            if( _state.claimed_items.compare_exchange_weak(cur, cur + 1, std::memory_order_relaxed) )
+                break;
         }
-        const unsigned index = static_cast<unsigned>(_state.input.filenames.size());
-        _state.input.filenames.emplace_back(name);
-        _state.input.unix_modes.emplace_back(_params.mode);
-        // DT_* values, like readdir() would report them
+
+        const bool is_dir = S_ISDIR(_params.mode);
         uint8_t dtype = DT_UNKNOWN;
         if( is_dir )
             dtype = DT_DIR;
@@ -103,48 +130,36 @@ void AppendDirectory(SharedState &_state,
             dtype = DT_CHR;
         else if( S_ISBLK(_params.mode) )
             dtype = DT_BLK;
-        _state.input.unix_types.emplace_back(dtype);
-        _state.input.directories.insert(index, dir);
-        _state.input.sizes.insert(
-            index, _params.size >= 0 ? static_cast<uint64_t>(_params.size) : std::numeric_limits<uint64_t>::max());
-        _state.input.btimes.insert(index, _params.crt_time);
-        _state.input.mtimes.insert(index, _params.mod_time);
-        _state.input.ctimes.insert(index, _params.chg_time);
-        _state.input.atimes.insert(index, _params.acc_time);
-        if( _params.add_time >= 0 )
-            _state.input.add_times.insert(index, _params.add_time);
-        if( _params.inode != 0 )
-            _state.input.inodes.insert(index, _params.inode);
-        _state.input.uids.insert(index, _params.uid);
-        _state.input.gids.insert(index, _params.gid);
-        _state.input.unix_flags.insert(index, _params.flags);
-        ++_state.items;
+
+        local_entries.emplace_back(LocalEntry{
+            .filename = std::string(name),
+            .size = _params.size >= 0 ? static_cast<uint64_t>(_params.size) : std::numeric_limits<uint64_t>::max(),
+            .inode = _params.inode,
+            .crt_time = _params.crt_time,
+            .mod_time = _params.mod_time,
+            .chg_time = _params.chg_time,
+            .acc_time = _params.acc_time,
+            .add_time = _params.add_time,
+            .uid = _params.uid,
+            .gid = _params.gid,
+            .flags = _params.flags,
+            .mode = _params.mode,
+            .dtype = dtype,
+        });
+
         if( is_dir ) {
             std::string subdir = dir + std::string(name);
             if( IsSkipped(subdir + '/', _skip_prefixes) )
-                ++_state.skipped_directories;
+                ++local_skipped_dirs;
             else
                 subdirs.emplace_back(std::move(subdir));
         }
     };
 
-    // Stop the enumeration once the entry budget is spent - reading a directory with a million
-    // entries only to throw all of them away is exactly the kind of work the budget is for. The
-    // counter is read under the same lock that guards it: the other workers are adding entries to
-    // their own directories at the same time.
-    size_t remaining_items = 0;
-    {
-        const std::lock_guard lock{_state.mutex};
-        remaining_items = _state.items < _max_items ? _max_items - _state.items : 0;
-    }
-    if( remaining_items == 0 ) {
-        _state.truncated = true;
-        ::close(fd);
-        return;
-    }
     size_t processed_entries = 0;
     const auto on_batch = [&](const size_t _fetched_now) {
-        if( _stop_requested() || processed_entries >= remaining_items )
+        if( _stop_requested() || processed_entries >= remaining_items ||
+            _state.claimed_items.load(std::memory_order_relaxed) >= _max_items )
             return false;
         processed_entries += _fetched_now;
         return true;
@@ -165,6 +180,49 @@ void AppendDirectory(SharedState &_state,
     // whether or not the item counter happens to land exactly on the limit.
     if( processed_entries >= remaining_items )
         _state.truncated = true;
+
+    if( !local_entries.empty() || local_skipped_dirs != 0 ) {
+        const std::lock_guard lock{_state.mutex};
+        _state.skipped_directories += local_skipped_dirs;
+        if( !local_entries.empty() ) {
+            const size_t base = _state.input.filenames.size();
+            const size_t new_total = base + local_entries.size();
+            _state.input.filenames.reserve(new_total);
+            _state.input.unix_modes.reserve(new_total);
+            _state.input.unix_types.reserve(new_total);
+            _state.input.directories.resize(new_total);
+            _state.input.sizes.resize(new_total);
+            _state.input.btimes.resize(new_total);
+            _state.input.mtimes.resize(new_total);
+            _state.input.ctimes.resize(new_total);
+            _state.input.atimes.resize(new_total);
+            _state.input.uids.resize(new_total);
+            _state.input.gids.resize(new_total);
+            _state.input.unix_flags.resize(new_total);
+
+            for( size_t k = 0; k < local_entries.size(); ++k ) {
+                auto &e = local_entries[k];
+                const unsigned index = static_cast<unsigned>(base + k);
+                _state.input.filenames.emplace_back(std::move(e.filename));
+                _state.input.unix_modes.emplace_back(e.mode);
+                _state.input.unix_types.emplace_back(e.dtype);
+                _state.input.directories[index] = dir;
+                _state.input.sizes[index] = e.size;
+                _state.input.btimes[index] = e.crt_time;
+                _state.input.mtimes[index] = e.mod_time;
+                _state.input.ctimes[index] = e.chg_time;
+                _state.input.atimes[index] = e.acc_time;
+                if( e.add_time >= 0 )
+                    _state.input.add_times.insert(index, e.add_time);
+                if( e.inode != 0 )
+                    _state.input.inodes.insert(index, e.inode);
+                _state.input.uids[index] = e.uid;
+                _state.input.gids[index] = e.gid;
+                _state.input.unix_flags[index] = e.flags;
+            }
+            _state.items = new_total;
+        }
+    }
 
     // Cloud providers and device file systems answer very slowly - log the directories that
     // stall so that a "hanging" flat view can be traced to the path that caused it.
@@ -201,18 +259,19 @@ ColumnarListingResult BuildColumnarListing(const VFSHostPtr &_host,
         return result;
 
     SharedState state;
-    state.input.hosts.reset(base::variable_container<>::type::dense);
+    state.input.hosts.reset(base::variable_container<>::type::common);
+    state.input.hosts.insert(0, _host);
     state.input.directories.reset(base::variable_container<>::type::dense);
-    state.input.sizes.reset(base::variable_container<>::type::sparse);
+    state.input.sizes.reset(base::variable_container<>::type::dense);
     state.input.inodes.reset(base::variable_container<>::type::sparse);
-    state.input.atimes.reset(base::variable_container<>::type::sparse);
-    state.input.mtimes.reset(base::variable_container<>::type::sparse);
-    state.input.ctimes.reset(base::variable_container<>::type::sparse);
-    state.input.btimes.reset(base::variable_container<>::type::sparse);
+    state.input.atimes.reset(base::variable_container<>::type::dense);
+    state.input.mtimes.reset(base::variable_container<>::type::dense);
+    state.input.ctimes.reset(base::variable_container<>::type::dense);
+    state.input.btimes.reset(base::variable_container<>::type::dense);
     state.input.add_times.reset(base::variable_container<>::type::sparse);
-    state.input.uids.reset(base::variable_container<>::type::sparse);
-    state.input.gids.reset(base::variable_container<>::type::sparse);
-    state.input.unix_flags.reset(base::variable_container<>::type::sparse);
+    state.input.uids.reset(base::variable_container<>::type::dense);
+    state.input.gids.reset(base::variable_container<>::type::dense);
+    state.input.unix_flags.reset(base::variable_container<>::type::dense);
 
     const size_t workers = std::max<size_t>(1, std::min<size_t>(_threads, 32));
     std::vector<std::string> level{_root};
@@ -304,8 +363,6 @@ ColumnarListingResult BuildColumnarListing(const VFSHostPtr &_host,
         return result;
 
     try {
-        for( unsigned i = 0; i != state.input.filenames.size(); ++i )
-            state.input.hosts.insert(i, _host);
         result.listing = Listing::Build(std::move(state.input));
     } catch( ... ) {
         return result;

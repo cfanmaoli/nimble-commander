@@ -248,6 +248,8 @@ TEST_CASE(PREFIX "escalated requests carry the expected parameters")
     CHECK(io.unlink(p("file").c_str()) == 0);
     CHECK(io.rename(p("a").c_str(), p("b").c_str()) == 0);
     CHECK(io.chmod(p("file").c_str(), 0640) == 0);
+    CHECK(io.lchmod(p("file").c_str(), 0600) == 0);
+    CHECK(io.lchown(p("file").c_str(), 501, 20) == 0);
     CHECK(io.symlink("target", p("lnk").c_str()) == 0);
     CHECK(io.link(p("file").c_str(), p("hard").c_str()) == 0);
 
@@ -260,6 +262,8 @@ TEST_CASE(PREFIX "escalated requests carry the expected parameters")
         "unlink path=file",
         "rename oldpath=a newpath=b",
         "chmod path=file mode=416",
+        "lchmod path=file mode=384",
+        "lchown path=file uid=501 gid=20",
         "symlink path=lnk value=target",
         "link exist=file newnode=hard",
     };

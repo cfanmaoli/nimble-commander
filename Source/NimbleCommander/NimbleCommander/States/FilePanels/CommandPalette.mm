@@ -234,6 +234,37 @@ std::optional<int> FuzzyScore(std::u16string_view _query, std::u16string_view _t
     return best;
 }
 
+bool IsPaletteHotkey(std::string_view _action) noexcept
+{
+    return _action.starts_with("palette.") || _action == "menu.command.command_palette" ||
+           _action == "menu.command.panel_folder_palette" || _action == "menu.go.go_to_palette";
+}
+
+bool CanAssignShortcut(std::string_view _action, const nc::utility::ActionShortcut &_shortcut) noexcept
+{
+    if( !_action.starts_with("palette.") || !_shortcut || _shortcut.modifiers.is_command() ||
+        _shortcut.modifiers.is_control() )
+        return true;
+    // Arrows, Home, End, Page Up/Down and the F keys, but not the forward delete, which edits the search.
+    return _shortcut.unicode >= NSUpArrowFunctionKey && _shortcut.unicode <= NSModeSwitchFunctionKey &&
+           _shortcut.unicode != NSDeleteFunctionKey;
+}
+
+bool IsTypedPaletteKey(const nc::utility::ActionShortcut &_shortcut) noexcept
+{
+    const bool function_key = _shortcut.unicode >= NSUpArrowFunctionKey && _shortcut.unicode <= NSModeSwitchFunctionKey;
+    const bool backspace = _shortcut.unicode == NSDeleteCharacter || _shortcut.unicode == NSBackspaceCharacter;
+    // Return, Enter and Tab with Control would run the selected result or move the focus.
+    const bool runs = _shortcut.unicode == NSCarriageReturnCharacter || _shortcut.unicode == NSEnterCharacter ||
+                      _shortcut.unicode == NSTabCharacter || _shortcut.unicode == NSBackTabCharacter;
+    if( _shortcut.modifiers.is_control() && runs )
+        return false;
+    // Control+Option with a character has no text binding and would type a control character.
+    if( _shortcut.modifiers.is_control() && _shortcut.modifiers.is_option() && !function_key )
+        return false;
+    return !_shortcut.modifiers.is_command() || function_key || backspace;
+}
+
 std::vector<std::string> RecentKeys(std::span<const MenuCommand> _commands)
 {
     std::unordered_map<NSInteger, size_t> tag_counts;

@@ -1109,6 +1109,37 @@ TEST_CASE("SortByModTime preserves ordering across pre-1901 and post-2038 timest
     CHECK(asc == std::vector<std::string>{"f_1890", "f_2038", "f_2040", "f_2050"});
 }
 
+TEST_CASE(PREFIX "InstallLoad preserves custom_sort_mode and live user selection mutated during PrepareReload")
+{
+    const VFSListingPtr l1 = ProduceDummyListing({"alpha", "beta", "gamma"});
+    Model model;
+    model.Load(l1, Model::PanelType::Directory);
+
+    // 1. InstallLoad commits PreparedLoad's custom_sort_mode
+    SortMode rev_sort{.sort = SortMode::SortByNameRev};
+    auto prepared_rev = Model::PrepareLoad(l1, Model::PanelType::Directory, rev_sort, {}, {});
+    model.InstallLoad(std::move(prepared_rev));
+    CHECK(model.SortMode() == rev_sort);
+    CHECK(model.EntryAtSortPosition(0).Filename() == "gamma");
+
+    // 2. Snapshot taken before user selects "beta" on main thread; PrepareReload runs off-thread;
+    // InstallLoad overlays the live selection instead of clobbering it with the stale snapshot.
+    auto snapshot = model.SnapshotForReload();
+    const int beta_pos = model.SortedIndexForName("beta");
+    REQUIRE(beta_pos >= 0);
+    model.CustomFlagsSelectSorted(beta_pos, true);
+    REQUIRE(model.Stats().selected_entries_amount == 1);
+
+    const VFSListingPtr l2 = ProduceDummyListing({"alpha", "beta", "gamma", "delta"});
+    auto reloaded = Model::PrepareReload(l2, std::move(snapshot));
+    model.InstallLoad(std::move(reloaded));
+
+    const int new_beta_pos = model.SortedIndexForName("beta");
+    REQUIRE(new_beta_pos >= 0);
+    CHECK(model.VolatileDataAtSortPosition(new_beta_pos).is_selected());
+    CHECK(model.Stats().selected_entries_amount == 1);
+}
+
 } // namespace
 
 #undef PREFIX

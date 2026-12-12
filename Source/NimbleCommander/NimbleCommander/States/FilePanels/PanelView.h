@@ -126,6 +126,10 @@ struct PresentationFactory {
 - (void)panelItem:(int)_sorted_index mouseDown:(NSEvent *)_event;
 - (void)panelItem:(int)_sorted_index mouseDragged:(NSEvent *)_event;
 - (void)panelItem:(int)_sorted_index fieldEditor:(NSEvent *)_event;
+- (void)panelItem:(int)_sorted_index
+          fieldEditor:(NSEvent *)_event
+     expectedFilename:(const std::string &)_filename
+    expectedDirectory:(const std::string &)_directory;
 - (void)panelItem:(int)_sorted_index dblClick:(NSEvent *)_event;
 - (NSDragOperation)panelItem:(int)_sorted_index operationForDragging:(id<NSDraggingInfo>)_dragging;
 - (bool)panelItem:(int)_sorted_index performDragOperation:(id<NSDraggingInfo>)_dragging;

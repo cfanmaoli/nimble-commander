@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Cocoa/Cocoa.h>
+#include <Utility/ActionShortcut.h>
 
 #include <cstddef>
 #include <optional>
@@ -81,6 +82,21 @@ std::optional<int> FuzzyScore(std::u16string_view _query, std::u16string_view _t
 // non-zero and not shared with another command, so that the key survives title changes such as "Show Hidden Files" /
 // "Hide Hidden Files", and the full menu path otherwise.
 std::vector<std::string> RecentKeys(std::span<const MenuCommand> _commands);
+
+// Whether the action's shortcut works inside an open palette: the palette's own actions ("palette.*") and the
+// shortcuts that close it or switch its target. These must differ from each other, but may repeat menu shortcuts.
+bool IsPaletteHotkey(std::string_view _action) noexcept;
+
+// Whether Settings may assign the shortcut to the action. The palette's own actions ("palette.*") work inside its
+// search field, so their keys must not type or edit text: they need Command or Control, or a key such as an arrow or
+// a function key. Other actions take any shortcut, and no shortcut is always allowed.
+bool CanAssignShortcut(std::string_view _action, const nc::utility::ActionShortcut &_shortcut) noexcept;
+
+// Whether an open palette passes a key that isn't one of its shortcuts on to its search field or list: text editing
+// and navigation keys, e.g. Backspace, the arrows or F8, with any modifiers. Command with any other key, e.g. Cmd+O,
+// Control with Return, Enter or Tab, and Control+Option with a character are refused. No key reaches the menus while
+// the palette is open, so that e.g. Cmd+Backspace edits the search instead of moving the selected files to the Trash.
+bool IsTypedPaletteKey(const nc::utility::ActionShortcut &_shortcut) noexcept;
 
 // A command prepared for matching.
 struct Candidate {

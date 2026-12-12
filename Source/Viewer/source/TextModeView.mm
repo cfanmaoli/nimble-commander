@@ -18,7 +18,7 @@ static const auto g_TextModeWrappingWidth = 10000.;
 static const auto g_TextModeTopInset = 4.;
 static const auto g_TextModeLeftInset = 4.;
 static const auto g_TextModeRightInset = 4.;
-static const auto g_TextModeSyncHighlightingThreshold = std::chrono::milliseconds{16};
+static const auto g_TextModeSyncHighlightingThreshold = std::chrono::milliseconds{2};
 
 struct TextModeScrollPosition {
     double position = 0.;

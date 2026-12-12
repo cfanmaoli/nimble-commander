@@ -77,7 +77,10 @@ using nc::utility::AdaptiveDateFormatting;
 {
     [super prepareForReuse];
     m_Time = 0;
-    m_Line = nullptr;
+    if( m_Line ) {
+        CFRelease(m_Line);
+        m_Line = nullptr;
+    }
     m_String = @"";
     m_Style = AdaptiveDateFormatting::Style::Orthodox;
     m_Font = nc::CurrentTheme().FilePanelsListFont();

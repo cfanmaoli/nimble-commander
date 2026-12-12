@@ -5,6 +5,7 @@
 #include <Base/dispatch_cpp.h>
 #import <GTMHotKeyTextField/GTMHotKeyTextField.h>
 #include <Panel/ExternalTools.h>
+#include <NimbleCommander/States/FilePanels/CommandPalette.h>
 #include <Utility/FunctionKeysPass.h>
 #include <Utility/NSMenu+Hierarchical.h>
 #include <Utility/NSMenu+ActionsShortcutsManager.h>
@@ -131,6 +132,9 @@ enum class SourceType : uint8_t {
 // should beep instead.
 static bool ParticipatesInConflicts(const std::string &_action_name)
 {
+    // The command palette handles its own hotkeys while it's open, before the menu.
+    if( _action_name.starts_with("palette.") )
+        return false;
     // Only actions starting with "viewer." should not participate in conflicts resolution.
     return _action_name.find_first_of("viewer.") != 0;
 }
@@ -139,6 +143,7 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
 {
     m_AllNodes.clear();
     ankerl::unordered_dense::map<nc::utility::ActionShortcut, int> counts;
+    ankerl::unordered_dense::map<nc::utility::ActionShortcut, int> palette_counts; // within an open palette
     for( auto &v : m_Shortcuts ) {
         if( v.first == "menu.file.open_with_submenu" || v.first == "menu.file.always_open_with_submenu" ) {
             // Skip the menu items that are actually placeholders for submenus as shortcuts don't work for them.
@@ -161,6 +166,9 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
             for( auto &sc : shortcut.current_shortcuts )
                 counts[sc]++;
         }
+        if( nc::panel::command_palette::IsPaletteHotkey(v.first) )
+            for( auto &sc : shortcut.current_shortcuts )
+                palette_counts[sc]++;
 
         m_AllNodes.emplace_back(std::move(shortcut));
     }
@@ -178,10 +186,13 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     int conflicts_amount = 0;
     for( auto &v : m_AllNodes ) {
         if( auto node = std::any_cast<ActionShortcutNode>(&v) ) {
-            if( !node->participates_in_conflicts )
+            const bool palette_conflict =
+                nc::panel::command_palette::IsPaletteHotkey(node->tag.first) &&
+                std::ranges::any_of(node->current_shortcuts, [&](auto &_sc) { return palette_counts[_sc] > 1; });
+            if( !node->participates_in_conflicts && !palette_conflict )
                 continue;
-            node->is_conflicted =
-                std::ranges::any_of(node->current_shortcuts, [&](auto &_sc) { return counts[_sc] > 1; });
+            node->is_conflicted = palette_conflict || std::ranges::any_of(node->current_shortcuts,
+                                                                          [&](auto &_sc) { return counts[_sc] > 1; });
             if( node->is_conflicted )
                 conflicts_amount++;
         }
@@ -439,6 +450,11 @@ static NSImageView *SpawnCautionSign()
     const std::optional<std::string_view> action = m_ActionsShortcutsManager->ActionFromTag(tag);
     if( !action )
         return;
+    if( !nc::panel::command_palette::CanAssignShortcut(*action, updated_shortcut) ) {
+        NSBeep();
+        [self rebuildAll]; // shows the previous shortcut again
+        return;
+    }
 
     const std::optional<ActionsShortcutsManager::Shortcuts> current_shortcuts =
         m_ActionsShortcutsManager->ShortcutsFromTag(tag);
@@ -645,6 +661,12 @@ static NSString *ComposeVerboseNonMenuActionTitle(const std::string &_action)
         {"viewer.show_settings", NSLocalizedString(@"Viewer ▶ Show Settings", "")},
         {"viewer.show_goto", NSLocalizedString(@"Viewer ▶ Show GoTo", "")},
         {"viewer.refresh", NSLocalizedString(@"Viewer ▶ Refresh", "")},
+        {"palette.previous_section", NSLocalizedString(@"Command Palette ▶ Previous Section", "")},
+        {"palette.next_section", NSLocalizedString(@"Command Palette ▶ Next Section", "")},
+        {"palette.section_start", NSLocalizedString(@"Command Palette ▶ Start of Section", "")},
+        {"palette.section_end", NSLocalizedString(@"Command Palette ▶ End of Section", "")},
+        {"palette.target_selection", NSLocalizedString(@"Command Palette ▶ Act on Selection", "")},
+        {"palette.target_panel_folder", NSLocalizedString(@"Command Palette ▶ Act on Panel Folder", "")},
     };
 
     if( const auto it = titles.find(_action); it != titles.end() )

@@ -26,7 +26,8 @@ public:
 
 private:
     void Perform() override;
-    void Rename(const std::string &_src, const std::string &_dst);
+    bool RenameSingle(const std::string &_src, const std::string &_dst, const std::string &_error_report_path);
+    std::expected<void, Error> TryExclusiveOrSameInodeRename(const std::string &_src, const std::string &_dst) const;
 
     std::vector<std::string> m_Source;
     std::vector<std::string> m_Destination;
