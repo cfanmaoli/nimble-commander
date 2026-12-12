@@ -132,6 +132,41 @@ TEST_CASE(PREFIX "Line breaks - LineStart/LineEnd")
     }
 }
 
+TEST_CASE(PREFIX "GetLineIndentation, SetErrorStatus, GetRelativePosition, and bounds safety")
+{
+    const std::string src = "  int a;\n\tint b;\n \t  int c;\nпривет\n";
+    Document doc(src);
+
+    CHECK(doc.GetLineIndentation(0) == 2);
+    CHECK(doc.GetLineIndentation(1) == 4);
+    CHECK(doc.GetLineIndentation(2) == 6);
+    CHECK(doc.GetLineIndentation(3) == 0);
+    CHECK(doc.GetLineIndentation(-1) == 0);
+    CHECK(doc.GetLineIndentation(99) == 0);
+
+    // SetErrorStatus must be a safe no-op rather than aborting
+    doc.SetErrorStatus(1);
+
+    // Multi-byte UTF-8 codepoint stepping on line 3 ("привет", 2 bytes per Cyrillic char)
+    const Sci_Position line3 = doc.LineStart(3);
+    CHECK(doc.GetRelativePosition(line3, 1) == line3 + 2);
+    CHECK(doc.GetRelativePosition(line3, 3) == line3 + 6);
+    CHECK(doc.GetRelativePosition(line3 + 6, -2) == line3 + 2);
+    CHECK(doc.GetRelativePosition(0, -1) == -1);
+    CHECK(doc.GetRelativePosition(doc.Length(), 1) == -1);
+
+    // Out-of-bounds GetCharRange & SetStyleFor clamp safely
+    char buf[8] = {'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x'};
+    doc.GetCharRange(buf, doc.Length() - 2, 5);
+    CHECK(buf[0] == src[src.size() - 2]);
+    CHECK(buf[1] == '\n');
+    CHECK(buf[2] == '\0');
+
+    doc.StartStyling(doc.Length() - 1);
+    CHECK_FALSE(doc.SetStyleFor(10, 7));
+    CHECK(doc.StyleAt(doc.Length() - 1) == 7);
+}
+
 } // namespace HLDocumentTests
 
 #undef PREFIX

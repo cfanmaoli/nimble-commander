@@ -141,7 +141,14 @@ WorkspaceIconsCacheImplBase::FileStateReaderImpl::ReadState(const std::string &_
 NSImage *WorkspaceIconsCacheImplBase::IconBuilderImpl::Build(const std::string &_file_path)
 {
     static const auto workspace = NSWorkspace.sharedWorkspace;
-    const auto image = [workspace iconForFile:[NSString stringWithUTF8StdString:_file_path]];
+    NSString *const ns_path = [NSString stringWithUTF8StdString:_file_path];
+    if( ns_path == nil )
+        return nil;
+    NSImage *const image = [workspace iconForFile:ns_path];
+    if( image != nil ) {
+        NSRect rect = NSMakeRect(0, 0, 32, 32);
+        [image CGImageForProposedRect:&rect context:nil hints:nil];
+    }
     return image;
 }
 

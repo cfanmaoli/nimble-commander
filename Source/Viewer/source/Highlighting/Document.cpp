@@ -149,15 +149,59 @@ int Document::SetLineState(const Sci_Position _line, const int _state) noexcept
     return 0;
 }
 
-int Document::GetLineIndentation(Sci_Position /*_line*/) noexcept
+int Document::GetLineIndentation(Sci_Position _line) noexcept
 {
-    abort();
-    return 0;
+    if( _line < 0 || static_cast<size_t>(_line) >= m_Lines.size() )
+        return 0;
+    const Sci_Position start = LineStart(_line);
+    const Sci_Position end = LineEnd(_line);
+    int indent = 0;
+    constexpr int tab_width = 4;
+    for( Sci_Position pos = start; pos < end && static_cast<size_t>(pos) < m_Text.size(); ++pos ) {
+        const char ch = m_Text[static_cast<size_t>(pos)];
+        if( ch == ' ' ) {
+            ++indent;
+        }
+        else if( ch == '\t' ) {
+            indent = ((indent / tab_width) + 1) * tab_width;
+        }
+        else {
+            break;
+        }
+    }
+    return indent;
 }
 
 Sci_Position Document::GetRelativePosition(const Sci_Position _position, const Sci_Position _offset) const noexcept
 {
-    return _position + _offset; // TODO: is _offset in bytes or in code units?
+    const auto len = static_cast<Sci_Position>(m_Text.size());
+    if( _position < 0 || _position > len )
+        return -1;
+    Sci_Position pos = _position;
+    if( _offset > 0 ) {
+        for( Sci_Position step = 0; step < _offset; ++step ) {
+            if( pos >= len )
+                return -1;
+            const uint8_t seq = g_UTF8Lengths[static_cast<uint8_t>(m_Text[static_cast<size_t>(pos)])];
+            const Sci_Position adv = (seq > 0 && pos + seq <= len) ? static_cast<Sci_Position>(seq) : 1;
+            pos += adv;
+        }
+        return pos;
+    }
+    if( _offset < 0 ) {
+        for( Sci_Position step = 0; step > _offset; --step ) {
+            if( pos <= 0 )
+                return -1;
+            --pos;
+            int guard = 0;
+            while( pos > 0 && guard < 3 && (static_cast<uint8_t>(m_Text[static_cast<size_t>(pos)]) & 0xC0) == 0x80 ) {
+                --pos;
+                ++guard;
+            }
+        }
+        return pos;
+    }
+    return pos;
 }
 
 int Document::GetCharacterAndWidth(Sci_Position _position, Sci_Position *_width) const noexcept
@@ -177,7 +221,7 @@ int Document::GetCharacterAndWidth(Sci_Position _position, Sci_Position *_width)
 
 void Document::SetErrorStatus(int /*_status*/) noexcept
 {
-    abort();
+    // Safe no-op: Lexilla lexers may report non-fatal status codes during recovery.
 }
 
 Sci_Position Document::Length() const noexcept
@@ -187,7 +231,17 @@ Sci_Position Document::Length() const noexcept
 
 void Document::GetCharRange(char *_buffer, Sci_Position _position, Sci_Position _length) const noexcept
 {
-    std::copy(m_Text.begin() + _position, m_Text.begin() + _position + _length, _buffer);
+    if( _buffer == nullptr || _length <= 0 )
+        return;
+    const auto total = static_cast<Sci_Position>(m_Text.size());
+    if( _position < 0 || _position >= total ) {
+        std::fill_n(_buffer, _length, '\0');
+        return;
+    }
+    const Sci_Position avail = std::min(_length, total - _position);
+    std::copy_n(m_Text.data() + _position, avail, _buffer);
+    if( avail < _length )
+        std::fill_n(_buffer + avail, _length - avail, '\0');
 }
 
 const char *Document::BufferPointer() noexcept
@@ -235,25 +289,31 @@ Sci_Position Document::LineEnd(Sci_Position _line) const noexcept
 
 void Document::StartStyling(Sci_Position _position) noexcept
 {
-    m_StylingPosition = _position;
+    m_StylingPosition = std::clamp<Sci_Position>(_position, 0, static_cast<Sci_Position>(m_Styles.size()));
 }
 
 bool Document::SetStyleFor(Sci_Position _length, char _style) noexcept
 {
-    for( int i = 0; i < _length; ++i ) {
-        m_Styles[m_StylingPosition + i] = _style;
-    }
-    m_StylingPosition += _length;
-    return true;
+    if( _length <= 0 )
+        return true;
+    const auto total = static_cast<Sci_Position>(m_Styles.size());
+    const Sci_Position avail = (m_StylingPosition < total) ? std::min(_length, total - m_StylingPosition) : 0;
+    if( avail > 0 )
+        std::fill_n(m_Styles.data() + m_StylingPosition, avail, _style);
+    m_StylingPosition = std::min(total, m_StylingPosition + _length);
+    return avail == _length;
 }
 
 bool Document::SetStyles(Sci_Position _length, const char *_styles) noexcept
 {
-    for( int i = 0; i < _length; ++i ) {
-        m_Styles[m_StylingPosition + i] = _styles[i];
-    }
-    m_StylingPosition += _length;
-    return true;
+    if( _length <= 0 || _styles == nullptr )
+        return true;
+    const auto total = static_cast<Sci_Position>(m_Styles.size());
+    const Sci_Position avail = (m_StylingPosition < total) ? std::min(_length, total - m_StylingPosition) : 0;
+    if( avail > 0 )
+        std::copy_n(_styles, avail, m_Styles.data() + m_StylingPosition);
+    m_StylingPosition = std::min(total, m_StylingPosition + _length);
+    return avail == _length;
 }
 
 void Document::DecorationSetCurrentIndicator(int /*_indicator*/) noexcept

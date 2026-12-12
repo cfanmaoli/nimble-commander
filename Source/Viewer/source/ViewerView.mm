@@ -18,6 +18,7 @@
 #include "ViewerFooter.h"
 #include "ViewerSearchView.h"
 #include <algorithm>
+#include <atomic>
 
 namespace nc::viewer {
 
@@ -25,6 +26,28 @@ static const auto g_ConfigDefaultEncoding = "viewer.defaultEncoding";
 static const auto g_ConfigAutoDetectEncoding = "viewer.autoDetectEncoding";
 static const auto g_ConfigStickToBottomOnRefresh = "viewer.stickToBottomOnRefresh";
 static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting";
+static constexpr uint64_t g_MaxVFSPreviewExtractBytes = 64ULL * 1024 * 1024;
+
+static bool IsViewerPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
+{
+    if( _path.empty() || _mount.empty() )
+        return false;
+    while( _mount.size() > 1 && _mount.back() == '/' )
+        _mount.remove_suffix(1);
+    if( _mount == "/" )
+        return _path.starts_with('/');
+    return _path == _mount ||
+           (_path.size() > _mount.size() && _path.starts_with(_mount) && _path[_mount.size()] == '/');
+}
+
+static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_path) noexcept
+{
+    if( !_path )
+        return;
+    std::error_code ec;
+    std::filesystem::remove_all(*_path, ec);
+    _path.reset();
+}
 
 } // namespace nc::viewer
 
@@ -33,6 +56,7 @@ static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting"
     std::shared_ptr<nc::viewer::DataBackend> m_Data; // may be nullptr
 
     std::optional<std::filesystem::path> m_NativeStoredFile;
+    std::shared_ptr<std::atomic_ullong> m_PreviewExtractTicket;
 
     // layout
     bool m_WrapWords;
@@ -94,6 +118,7 @@ static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting"
     m_SelectionInFile = CFRangeMake(-1, 0);
     m_SelectionInWindow = CFRangeMake(-1, 0);
     m_SelectionInWindowUnichars = CFRangeMake(-1, 0);
+    m_PreviewExtractTicket = std::make_shared<std::atomic_ullong>(0);
 
     [self reloadAppearance];
 
@@ -171,28 +196,43 @@ static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting"
     }
 }
 
+- (void)dealloc
+{
+    if( m_PreviewExtractTicket )
+        m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
+    nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
+}
+
 - (void)setFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
+{
+    [self setFile:std::move(_file) encodingHint:nc::utility::Encoding::ENCODING_INVALID];
+}
+
+- (void)setFile:(std::shared_ptr<nc::vfs::FileWindow>)_file encodingHint:(nc::utility::Encoding)_encoding_hint
 {
     using namespace nc;
     using namespace nc::viewer;
-    utility::Encoding encoding = utility::EncodingFromName(m_Config->GetString(g_ConfigDefaultEncoding).c_str());
-    if( encoding == utility::Encoding::ENCODING_INVALID )
-        encoding = utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN; // this should not happen, but just to be sure
-
     StaticDataBlockAnalysis stat;
     DoStaticDataBlockAnalysis(_file->Window(), _file->WindowSize(), &stat);
-    if( m_Config->GetBool(g_ConfigAutoDetectEncoding) ) {
-        if( stat.likely_utf16_le )
-            encoding = utility::Encoding::ENCODING_UTF16LE;
-        else if( stat.likely_utf16_be )
-            encoding = utility::Encoding::ENCODING_UTF16BE;
-        else if( stat.can_be_utf8 )
-            encoding = utility::Encoding::ENCODING_UTF8;
-        else
+
+    utility::Encoding encoding = _encoding_hint;
+    if( encoding == utility::Encoding::ENCODING_INVALID ) {
+        encoding = utility::EncodingFromName(m_Config->GetString(g_ConfigDefaultEncoding).c_str());
+        if( encoding == utility::Encoding::ENCODING_INVALID )
             encoding = utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN;
+        if( m_Config->GetBool(g_ConfigAutoDetectEncoding) ) {
+            if( stat.likely_utf16_le )
+                encoding = utility::Encoding::ENCODING_UTF16LE;
+            else if( stat.likely_utf16_be )
+                encoding = utility::Encoding::ENCODING_UTF16BE;
+            else if( stat.can_be_utf8 )
+                encoding = utility::Encoding::ENCODING_UTF8;
+            else
+                encoding = utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN;
+        }
     }
 
-    ViewMode mode = stat.is_binary ? ViewMode::Hex : ViewMode::Text;
+    const ViewMode mode = stat.is_binary ? ViewMode::Hex : ViewMode::Text;
 
     [self setKnownFile:_file encoding:encoding mode:mode language:std::nullopt];
 }
@@ -207,9 +247,9 @@ static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting"
 
     m_File = _file;
     m_Data = std::make_shared<DataBackend>(m_File, _encoding);
+    m_VerticalPositionInBytes = m_File->WindowPos();
 
     self.mode = _mode;
-    self.verticalPositionInBytes = 0;
     self.selectionInFile = CFRangeMake(-1, 0);
     self.language =
         _language ? _language.value() : m_HighlightingSettings->Language(m_Data->FileName().native()).value_or("");
@@ -226,10 +266,25 @@ static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting"
 {
     dispatch_assert_main_queue();
 
+    if( m_PreviewExtractTicket )
+        m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     [m_View removeFromSuperview];
     m_View = nil;
     m_Data = nullptr;
     m_File = nullptr;
+    nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
+}
+
+- (void)releasePreviewForUnmountingMount:(std::string_view)_mount_path
+{
+    dispatch_assert_main_queue();
+    if( !m_File || !m_File->File() || !m_File->File()->Host() || !m_File->File()->Host()->IsNativeFS() )
+        return;
+    const char *raw_path = m_File->File()->Path();
+    if( raw_path == nullptr || !nc::viewer::IsViewerPathUnderMount(raw_path, _mount_path) )
+        return;
+    if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
+        [preview_view attachToNewFilepath:{}];
 }
 
 - (void)replaceFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
@@ -239,9 +294,12 @@ static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting"
     const bool attach_to_bottom = m_Config->GetBool(g_ConfigStickToBottomOnRefresh) &&
                                   [m_View respondsToSelector:@selector(isAtTheEnd)] && [m_View isAtTheEnd];
 
+    if( m_PreviewExtractTicket )
+        m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
+    nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
+
     m_File = _file;
     m_Data = std::make_shared<DataBackend>(m_File, m_Data->Encoding());
-    m_NativeStoredFile = std::nullopt;
     m_Footer.fileSize = m_File->FileSize();
     if( [m_View respondsToSelector:@selector(attachToNewBackend:)] ) {
         [m_View attachToNewBackend:m_Data];
@@ -252,8 +310,8 @@ static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting"
         if( [m_View respondsToSelector:@selector(scrollToGlobalBytesOffset:)] )
             [m_View scrollToGlobalBytesOffset:new_position];
     }
-    else if( [m_View respondsToSelector:@selector(attachToNewFilepath:)] ) {
-        [m_View attachToNewFilepath:self.previewPath];
+    else if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) ) {
+        [self requestPreviewPathForView:preview_view];
     }
 }
 
@@ -342,6 +400,8 @@ static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting"
                                            highlightingSettings:*m_HighlightingSettings
                                              enableHighlighting:m_Config->GetBool(g_ConfigEnableSyntaxHighlighting)];
         view.delegate = self;
+        if( !m_WrapWords )
+            [view lineWrappingHasChanged];
         [self addFillingSubview:view];
         m_View = view;
     }
@@ -354,11 +414,14 @@ static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting"
         m_View = view;
     }
     if( _mode == ViewMode::Preview ) {
+        const std::filesystem::path immediate_path = [self immediatePreviewPath];
         auto view = [[NCViewerPreviewModeView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
-                                                              path:[self previewPath]
+                                                              path:immediate_path
                                                              theme:*m_Theme];
         [self addFillingSubview:view];
         m_View = view;
+        if( immediate_path.empty() )
+            [self requestPreviewPathForView:view];
     }
 
     if( [m_View respondsToSelector:@selector(scrollToGlobalBytesOffset:)] )
@@ -391,19 +454,76 @@ static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting"
                                                                    views:views]];
 }
 
-- (std::filesystem::path)previewPath
+- (std::filesystem::path)immediatePreviewPath
 {
-    if( m_File->File()->Host()->IsNativeFS() ) {
-        return m_File->File()->Path();
-    }
-    else {
-        if( !m_NativeStoredFile )
-            m_NativeStoredFile = nc::vfs::easy::CopyFileToTempStorage(
-                m_File->File()->Path(), *m_File->File()->Host(), *m_TempFileStorage);
-        if( m_NativeStoredFile )
-            return *m_NativeStoredFile;
+    if( !m_File || !m_File->File() || !m_File->File()->Host() )
         return {};
+    if( m_File->File()->Host()->IsNativeFS() )
+        return m_File->File()->Path();
+    if( m_NativeStoredFile )
+        return *m_NativeStoredFile;
+    return {};
+}
+
+- (void)requestPreviewPathForView:(NCViewerPreviewModeView *)_preview_view
+{
+    dispatch_assert_main_queue();
+    if( _preview_view == nil || !m_File || !m_File->File() || !m_File->File()->Host() )
+        return;
+
+    if( m_File->File()->Host()->IsNativeFS() ) {
+        [_preview_view attachToNewFilepath:m_File->File()->Path()];
+        return;
     }
+    if( m_NativeStoredFile ) {
+        [_preview_view attachToNewFilepath:*m_NativeStoredFile];
+        return;
+    }
+    if( m_TempFileStorage == nullptr ) {
+        [_preview_view attachToNewFilepath:{}];
+        return;
+    }
+
+    [_preview_view attachToNewFilepath:{}];
+    const uint64_t ticket = m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
+    const auto ticket_ref = m_PreviewExtractTicket;
+    const std::string vfs_path = m_File->File()->Path();
+    const VFSHostPtr host = m_File->File()->Host();
+    auto *const temp_storage = m_TempFileStorage;
+    __weak NCViewerView *const weak_self = self;
+    __weak NCViewerPreviewModeView *const weak_preview = _preview_view;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                   [weak_self, weak_preview, ticket_ref, ticket, vfs_path, host, temp_storage] {
+                       const auto is_cancelled = [&] { return ticket != ticket_ref->load(std::memory_order_acquire); };
+                       if( is_cancelled() )
+                           return;
+
+                       auto extracted = nc::vfs::easy::CopyFileToTempStorage(
+                           vfs_path, *host, *temp_storage, is_cancelled, nc::viewer::g_MaxVFSPreviewExtractBytes);
+                       if( !extracted )
+                           return;
+
+                       if( is_cancelled() ) {
+                           std::error_code ec;
+                           std::filesystem::remove_all(*extracted, ec);
+                           return;
+                       }
+
+                       dispatch_to_main_queue(
+                           [weak_self, weak_preview, ticket_ref, ticket, path = std::move(*extracted)]() mutable {
+                               NCViewerView *const me = weak_self;
+                               if( me == nil || ticket != ticket_ref->load(std::memory_order_acquire) ) {
+                                   std::error_code ec;
+                                   std::filesystem::remove_all(path, ec);
+                                   return;
+                               }
+                               nc::viewer::RemoveTempPreviewFileIfAny(me->m_NativeStoredFile);
+                               me->m_NativeStoredFile = path;
+                               if( NCViewerPreviewModeView *const pv = weak_preview; pv != nil && me->m_View == pv )
+                                   [pv attachToNewFilepath:path];
+                           });
+                   });
 }
 
 - (void)setFocusRingType:(NSFocusRingType)focusRingType

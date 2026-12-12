@@ -17,7 +17,6 @@ void Base::MainQueueExecutor::Execute(std::function<void()> _block)
 
 Base::GCDLimitedConcurrentQueue::GCDLimitedConcurrentQueue(short _concurrency_limit) : m_Concurrency(_concurrency_limit)
 {
-    static_assert(sizeof(*this) == 80);
     if( _concurrency_limit < 1 ) {
         auto msg = "GCDLimitedConcurrentQueue: _concurrency_limit can't be less than 1";
         throw std::logic_error(msg);
@@ -43,7 +42,7 @@ void Base::GCDLimitedConcurrentQueue::Execute(std::function<void()> _block)
         DispatchForAsynExecution(std::move(_block));
     }
     else {
-        m_Awaiting.emplace(std::move(_block));
+        m_Awaiting.emplace_back(std::move(_block));
     }
 }
 
@@ -66,8 +65,9 @@ void Base::GCDLimitedConcurrentQueue::RunBlock(const std::function<void()> &_cli
     const auto lock = std::lock_guard{m_AwaitingLock};
 
     if( !m_Awaiting.empty() ) {
-        auto new_client_block = std::move(m_Awaiting.front());
-        m_Awaiting.pop();
+        // LIFO scheduling prioritizes the most recently scrolled-into-view items.
+        auto new_client_block = std::move(m_Awaiting.back());
+        m_Awaiting.pop_back();
         DispatchForAsynExecution(std::move(new_client_block));
     }
     else {

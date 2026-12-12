@@ -175,6 +175,7 @@ Model::PreparedLoad Model::PrepareLoad(const VFSListingPtr &_listing,
     PreparedLoad prepared;
     prepared.listing = std::move(scratch.m_Listing);
     prepared.type = scratch.m_Type;
+    prepared.custom_sort_mode = scratch.m_CustomSortMode;
     prepared.hard_filtering = std::move(scratch.m_HardFiltering);
     prepared.soft_filtering = std::move(scratch.m_SoftFiltering);
     prepared.volatile_data = std::move(scratch.m_VolatileData);
@@ -190,10 +191,37 @@ Model::PreparedLoad Model::PrepareLoad(const VFSListingPtr &_listing,
 void Model::InstallLoad(PreparedLoad &&_prepared)
 {
     assert(dispatch_is_main_queue()); // STA api design
+
+    // If a background PrepareReload() ran while the user mutated selection on the main thread,
+    // overlay the live selection onto _prepared before swapping so user selections are never lost.
+    const bool need_reapply_live_selection =
+        _prepared.is_reload && _prepared.reloaded_from_selection_generation != m_SelectionMutationCounter &&
+        m_Listing != nullptr && _prepared.listing != nullptr;
+
+    ankerl::unordered_dense::set<std::string> live_selected_keys;
+    bool live_uniform = false;
+    if( need_reapply_live_selection ) {
+        live_uniform = m_Listing->IsUniform() && _prepared.listing->IsUniform();
+        const unsigned cur_count = m_Listing->Count();
+        for( unsigned i = 0; i != cur_count && i < m_VolatileData.size(); ++i ) {
+            if( !m_VolatileData[i].is_selected() || m_Listing->IsDotDot(i) )
+                continue;
+            if( live_uniform ) {
+                live_selected_keys.emplace(m_Listing->Filename(i));
+            }
+            else {
+                std::string key{m_Listing->Directory(i)};
+                key.append(m_Listing->Filename(i));
+                live_selected_keys.emplace(std::move(key));
+            }
+        }
+    }
+
     m_Incomplete = false;
     m_CalculatedSizesGeneration = 0;
     m_Listing = std::move(_prepared.listing);
     m_Type = _prepared.type;
+    m_CustomSortMode = _prepared.custom_sort_mode;
     m_HardFiltering = std::move(_prepared.hard_filtering);
     m_SoftFiltering = std::move(_prepared.soft_filtering);
     m_VolatileData = std::move(_prepared.volatile_data);
@@ -203,6 +231,27 @@ void Model::InstallLoad(PreparedLoad &&_prepared)
     m_EntriesBySoftFiltering = std::move(_prepared.entries_by_soft_filtering);
     m_Highlights = std::move(_prepared.highlights);
     m_Stats = _prepared.statistics;
+
+    if( need_reapply_live_selection ) {
+        const unsigned new_count = m_Listing->Count();
+        for( unsigned i = 0; i != new_count && i < m_VolatileData.size(); ++i ) {
+            if( m_Listing->IsDotDot(i) || !m_VolatileData[i].is_shown() ) {
+                m_VolatileData[i].toggle_selected(false);
+                continue;
+            }
+            bool selected = false;
+            if( live_uniform ) {
+                selected = live_selected_keys.contains(std::string{m_Listing->Filename(i)});
+            }
+            else {
+                std::string key{m_Listing->Directory(i)};
+                key.append(m_Listing->Filename(i));
+                selected = live_selected_keys.contains(key);
+            }
+            m_VolatileData[i].toggle_selected(selected);
+        }
+        UpdateStatictics();
+    }
 }
 
 bool Model::IsIncomplete() const noexcept
@@ -432,6 +481,7 @@ Model::ReloadSnapshot Model::SnapshotForReload() const
     snapshot.hard_filtering = m_HardFiltering;
     snapshot.soft_filtering = m_SoftFiltering;
     snapshot.type = m_Type;
+    snapshot.selection_generation = m_SelectionMutationCounter;
     return snapshot;
 }
 
@@ -545,6 +595,7 @@ Model::PreparedLoad Model::PrepareReload(const VFSListingPtr &_listing, ReloadSn
     PreparedLoad prepared;
     prepared.listing = std::move(scratch.m_Listing);
     prepared.type = scratch.m_Type;
+    prepared.custom_sort_mode = scratch.m_CustomSortMode;
     prepared.hard_filtering = std::move(scratch.m_HardFiltering);
     prepared.soft_filtering = std::move(scratch.m_SoftFiltering);
     prepared.volatile_data = std::move(scratch.m_VolatileData);
@@ -554,6 +605,8 @@ Model::PreparedLoad Model::PrepareReload(const VFSListingPtr &_listing, ReloadSn
     prepared.entries_by_soft_filtering = std::move(scratch.m_EntriesBySoftFiltering);
     prepared.highlights = std::move(scratch.m_Highlights);
     prepared.statistics = scratch.m_Stats;
+    prepared.is_reload = true;
+    prepared.reloaded_from_selection_generation = _snapshot.selection_generation;
     return prepared;
 }
 
@@ -887,6 +940,7 @@ void Model::CustomFlagsSelectRaw(int _at_raw_pos, bool _is_selected)
         }
     }
     vd.toggle_selected(_is_selected);
+    ++m_SelectionMutationCounter;
 }
 
 void Model::CustomFlagsSelectSorted(int _at_sorted_pos, bool _is_selected)
@@ -914,8 +968,10 @@ bool Model::CustomFlagsSelectSorted(const std::vector<bool> &_is_selected)
             }
         }
     }
-    if( changed )
+    if( changed ) {
+        ++m_SelectionMutationCounter;
         UpdateStatictics();
+    }
     return changed;
 }
 
@@ -1055,10 +1111,11 @@ size_t Model::SetCalculatedSizesForDirectories(std::span<const unsigned> _raw_it
 void Model::FinalizeSettingCalculatedSizes()
 {
     ++m_CalculatedSizesGeneration;
-    // double-check me
-    DoSortWithHardFiltering();
-    ClearSelectedFlagsFromHiddenElements();
-    BuildSoftFilteringIndeces();
+    if( m_CustomSortMode.sort == SortMode::SortBySize || m_CustomSortMode.sort == SortMode::SortBySizeRev ) {
+        DoSortWithHardFiltering();
+        ClearSelectedFlagsFromHiddenElements();
+        BuildSoftFilteringIndeces();
+    }
     UpdateStatictics();
 }
 
@@ -1130,26 +1187,41 @@ void Model::DoSortWithHardFiltering()
         vd.toggle_shown(true);
 
     if( m_HardFiltering.IsFiltering() ) {
-        const auto filter = [&](const VFSListingItem &_item) -> std::optional<QuickSearchHighlight> {
-            QuickSearchHighlight found_range;
-            const bool valid = m_HardFiltering.IsValidItem(_item, found_range);
-            if( valid )
-                return found_range;
-            return {};
-        };
-        std::vector<std::optional<QuickSearchHighlight>> found_ranges(size);
-        pstld::transform(m_Listing->begin(), m_Listing->end(), found_ranges.begin(), filter);
+        const bool hightlight_results = m_HardFiltering.text.hightlight_results && m_HardFiltering.text.IsFiltering();
+        if( hightlight_results ) {
+            const auto filter = [&](const VFSListingItem &_item) -> std::optional<QuickSearchHighlight> {
+                QuickSearchHighlight found_range;
+                if( m_HardFiltering.IsValidItem(_item, found_range) )
+                    return found_range;
+                return {};
+            };
+            std::vector<std::optional<QuickSearchHighlight>> found_ranges(size);
+            pstld::transform(m_Listing->begin(), m_Listing->end(), found_ranges.begin(), filter);
 
-        const bool hightlight_results = m_HardFiltering.text.hightlight_results;
-        for( unsigned i = 0; i != size; ++i ) {
-            if( !found_ranges[i] ) {
-                m_VolatileData[i].toggle_shown(false);
-            }
-            else {
-                if( hightlight_results ) {
-                    SetHighlightForRawIndex(i, *found_ranges[i]);
+            for( unsigned i = 0; i != size; ++i ) {
+                if( !found_ranges[i] ) {
+                    m_VolatileData[i].toggle_shown(false);
                 }
-                m_EntriesByCustomSort.push_back(i);
+                else {
+                    if( !found_ranges[i]->empty() )
+                        SetHighlightForRawIndex(i, *found_ranges[i]);
+                    m_EntriesByCustomSort.push_back(i);
+                }
+            }
+        }
+        else {
+            std::vector<uint8_t> matched(size, 0);
+            const auto filter_bool = [&](const VFSListingItem &_item) -> uint8_t {
+                QuickSearchHighlight unused;
+                return m_HardFiltering.IsValidItem(_item, unused) ? 1 : 0;
+            };
+            pstld::transform(m_Listing->begin(), m_Listing->end(), matched.begin(), filter_bool);
+
+            for( unsigned i = 0; i != size; ++i ) {
+                if( matched[i] == 0 )
+                    m_VolatileData[i].toggle_shown(false);
+                else
+                    m_EntriesByCustomSort.push_back(i);
             }
         }
     }
@@ -1201,21 +1273,23 @@ void Model::BuildSoftFilteringIndeces()
     if( m_SoftFiltering.IsFiltering() ) {
         m_EntriesBySoftFiltering.clear();
         m_EntriesBySoftFiltering.reserve(m_EntriesByCustomSort.size());
+        if( m_SoftFiltering.hightlight_results )
+            ResetHighlights();
 
-        int i = 0;
         const int e = static_cast<int>(m_EntriesByCustomSort.size());
-        for( ; i != e; ++i ) {
+        for( int i = 0; i != e; ++i ) {
             QuickSearchHighlight found_range;
             const int raw_index = m_EntriesByCustomSort[i];
-            if( m_SoftFiltering.IsValidItem(m_Listing->Item(raw_index), found_range) )
+            if( m_SoftFiltering.IsValidItem(m_Listing->Item(raw_index), found_range) ) {
                 m_EntriesBySoftFiltering.push_back(i);
-
-            if( m_SoftFiltering.hightlight_results ) {
-                SetHighlightForRawIndex(static_cast<unsigned>(raw_index), found_range);
+                if( m_SoftFiltering.hightlight_results && !found_range.empty() )
+                    SetHighlightForRawIndex(static_cast<unsigned>(raw_index), found_range);
             }
         }
     }
     else {
+        if( !m_HardFiltering.text.IsFiltering() )
+            ResetHighlights();
         // An empty array means "identity": every sorted entry is visible in its own position.
         // Not materialising the whole iota saves 4MB on a million-entry listing.
         m_EntriesBySoftFiltering.clear();
@@ -1519,6 +1593,8 @@ bool Model::TryInstallPreparedAppend(PreparedAppend &&_prepared)
 void Model::SetHighlightForRawIndex(unsigned _raw_index, const QuickSearchHighlight &_highlight)
 {
     if( _raw_index >= m_Listing->Count() )
+        return;
+    if( _highlight.empty() && m_Highlights.empty() )
         return;
     if( m_Highlights.size() != m_Listing->Count() )
         m_Highlights.resize(m_Listing->Count());

@@ -493,6 +493,54 @@ TEST_CASE("QLThumbnailsCacheImpl stores and validates externally decoded thumbna
     CHECK(cache.ThumbnailIfFresh(path, 64, hint1) == nil);
 }
 
+TEST_CASE("GCDLimitedConcurrentQueue prioritizes most recent queued blocks in LIFO order")
+{
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool worker_entered = false;
+    bool allow_first_finish = false;
+    std::vector<int> execution_order;
+
+    {
+        base::GCDLimitedConcurrentQueue queue{1};
+        queue.Execute([&] {
+            std::unique_lock lock{mutex};
+            worker_entered = true;
+            execution_order.push_back(1);
+            cv.notify_all();
+            cv.wait(lock, [&] { return allow_first_finish; });
+        });
+
+        {
+            std::unique_lock lock{mutex};
+            REQUIRE(cv.wait_for(lock, std::chrono::seconds{5}, [&] { return worker_entered; }));
+        }
+
+        queue.Execute([&] {
+            const std::lock_guard lock{mutex};
+            execution_order.push_back(2);
+            cv.notify_all();
+        });
+        queue.Execute([&] {
+            const std::lock_guard lock{mutex};
+            execution_order.push_back(3);
+            cv.notify_all();
+        });
+        CHECK(queue.QueueLength() == 2);
+
+        {
+            const std::lock_guard lock{mutex};
+            allow_first_finish = true;
+        }
+        cv.notify_all();
+    }
+
+    REQUIRE(execution_order.size() == 3);
+    CHECK(execution_order[0] == 1);
+    CHECK(execution_order[1] == 3);
+    CHECK(execution_order[2] == 2);
+}
+
 static IconBuilder::BuildResult CookSomeBuildResult()
 {
     IconBuilder::BuildResult br;

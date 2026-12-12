@@ -450,11 +450,11 @@ static const double g_HexModeViewTopInset = 1.;
         const auto old_anchor_glob_offset =
             static_cast<long>(old_frame->RowAtIndex(old_anchor_row_index).BytesStart()) +
             old_frame->WorkingSet().GlobalOffset();
-        const auto desired_window_offset =
-            std::clamp(old_anchor_glob_offset + static_cast<int64_t>(m_Backend->RawSize()) -
-                           (static_cast<int64_t>(m_Backend->RawSize()) / 4),
-                       static_cast<int64_t>(0),
-                       static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize()));
+        const auto raw_desired =
+            std::max<int64_t>(old_anchor_glob_offset - (static_cast<int64_t>(m_Backend->RawSize()) / 4),
+                              static_cast<int64_t>(m_Backend->FilePos()) + 16);
+        const auto desired_window_offset = std::clamp(
+            raw_desired, static_cast<int64_t>(0), static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize()));
 
         if( desired_window_offset <= static_cast<int64_t>(m_Backend->FilePos()) )
             return false; // singular situation. don't handle for now.
