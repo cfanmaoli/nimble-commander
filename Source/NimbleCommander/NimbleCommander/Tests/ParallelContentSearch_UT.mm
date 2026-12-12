@@ -172,3 +172,39 @@ TEST_CASE(PREFIX "benchmark against the C++ content search")
 
     std::filesystem::remove_all(root);
 }
+
+TEST_CASE(PREFIX "finds matches straddling 256 KiB sliding-window boundaries and filters filenames before reading")
+{
+    const auto root = std::filesystem::temp_directory_path() / ("nc_content_window_" + std::to_string(::getpid()));
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+
+    // Place a whole-word match straddling byte 262144 (256 KiB)
+    constexpr size_t window_edge = size_t{256} * 1024;
+    std::string big((window_edge * 2) + 128, ' ');
+    const std::string phrase = "BOUNDARY_TOKEN_42";
+    const size_t expected_offset = window_edge - 7;
+    big.replace(expected_offset, phrase.size(), phrase);
+    std::ofstream(root / "match.log", std::ios::binary) << big;
+    std::ofstream(root / "ignored.bin", std::ios::binary) << phrase;
+
+    nc::core::ParallelContentSearch search;
+    nc::core::ParallelContentSearch::Filter filter;
+    filter.text = phrase;
+    filter.filename_mask = "*.log";
+    filter.case_sensitive = true;
+    filter.whole_phrase = true;
+
+    std::vector<nc::core::ParallelContentSearch::Hit> hits;
+    REQUIRE(search.Go(root.string(), filter, [&](const auto &_hit) { hits.push_back(_hit); }, nullptr));
+    search.Wait();
+
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].name == "match.log");
+    CHECK(hits[0].offset == expected_offset);
+    CHECK(hits[0].has_stat);
+    // ignored.bin must NOT have been opened or scanned at all!
+    CHECK(search.FilesScanned() == 1);
+
+    std::filesystem::remove_all(root);
+}

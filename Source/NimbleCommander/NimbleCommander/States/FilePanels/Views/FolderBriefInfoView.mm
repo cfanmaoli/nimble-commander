@@ -1,8 +1,10 @@
 // Copyright (C) 2026 Nimble Commander-Fork contributors. Subject to GNU General Public License version 3.
 #include "FolderBriefInfoView.h"
+#include <Base/dispatch_cpp.h>
 #include <Utility/ByteCountFormatter.h>
 #include <Utility/StringExtras.h>
 #include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <atomic>
 
 @interface NCFolderBriefInfoFlippedView : NSView
 @end
@@ -91,12 +93,15 @@ NSString *FormatContentsSummary(const nc::panel::FolderDirectContents &_c)
     NSBox *m_ItemsSeparator;
     NSTextField *m_ItemsHeader;
     NSStackView *m_ItemsStack;
+    std::string m_CurrentIconPath;
+    std::atomic_ullong m_IconTicket;
 }
 
 - (instancetype)initWithFrame:(NSRect)_frame_rect
 {
     self = [super initWithFrame:_frame_rect];
     if( self ) {
+        m_IconTicket = 0;
         self.wantsLayer = YES;
         [self buildUI];
     }
@@ -297,10 +302,33 @@ NSString *FormatContentsSummary(const nc::panel::FolderDirectContents &_c)
     m_PathField.stringValue = path ?: @"";
     m_PathField.toolTip = path ?: @"";
 
-    if( _info.is_native && path.length > 0 )
-        m_IconView.image = [NSWorkspace.sharedWorkspace iconForFile:path];
-    else
-        m_IconView.image = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
+    static NSImage *const generic_folder_icon = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
+    if( _info.is_native && path.length > 0 ) {
+        if( m_CurrentIconPath != _info.path ) {
+            m_CurrentIconPath = _info.path;
+            m_IconView.image = generic_folder_icon;
+            const uint64_t ticket = ++m_IconTicket;
+            __weak NCFolderBriefInfoView *const weak_self = self;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), [weak_self, path, ticket] {
+                if( NCFolderBriefInfoView *const me = weak_self; me == nil || ticket != me->m_IconTicket )
+                    return;
+                NSImage *const icon = [NSWorkspace.sharedWorkspace iconForFile:path];
+                NSRect proposed = NSMakeRect(0, 0, 48, 48);
+                [icon CGImageForProposedRect:&proposed context:nil hints:nil];
+                dispatch_to_main_queue([weak_self, icon, ticket] {
+                    if( NCFolderBriefInfoView *const main_me = weak_self;
+                        main_me != nil && ticket == main_me->m_IconTicket && icon != nil ) {
+                        main_me->m_IconView.image = icon;
+                    }
+                });
+            });
+        }
+    }
+    else {
+        ++m_IconTicket;
+        m_CurrentIconPath.clear();
+        m_IconView.image = generic_folder_icon;
+    }
 
     if( _info.calculated_size ) {
         [m_SizeSpinner stopAnimation:nil];

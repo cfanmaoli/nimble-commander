@@ -9,6 +9,7 @@
 #include <VFS/VFS.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <span>
 
 @class PanelController;
 @class NCPanelContextMenu;
@@ -188,6 +189,7 @@ using ContextMenuProvider =
 - (void)selectEntriesWithFilenames:(const std::vector<std::string> &)_filenames;
 - (void)setEntriesSelection:(const std::vector<bool> &)_selection;
 - (void)setSelectionForItemAtIndex:(int)_index selected:(bool)_selected;
+- (void)deselectItemsAtSortedIndices:(std::span<const int>)_indices;
 
 - (void)calculateSizesOfItems:(const std::vector<VFSListingItem> &)_items;
 - (void)calculateSizeForPreviewedItem:(const VFSListingItem &)_item debounce:(bool)_debounce force:(bool)_force;

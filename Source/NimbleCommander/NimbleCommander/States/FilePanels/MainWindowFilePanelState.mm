@@ -589,34 +589,52 @@ static const std::string &SessionTag()
     if( !_state.IsObject() )
         return false;
 
+    int active_left_tab = 0;
+    int active_right_tab = 0;
+    if( _state.HasMember(g_ResorationUIKey) ) {
+        const auto &json_ui = _state[g_ResorationUIKey];
+        if( json_ui.IsObject() ) {
+            if( const auto sel_left = GetOptionalIntFromObject(json_ui, g_ResorationUISelectedLeftTab) )
+                active_left_tab = std::max(*sel_left, 0);
+            if( const auto sel_right = GetOptionalIntFromObject(json_ui, g_ResorationUISelectedRightTab) )
+                active_right_tab = std::max(*sel_right, 0);
+        }
+    }
+
     if( _state.HasMember(g_ResorationPanelsKey) ) {
         const auto &json_panels = _state[g_ResorationPanelsKey];
         if( json_panels.IsArray() && json_panels.Size() == 2 ) {
             const auto &left = json_panels[0];
-            if( left.IsArray() )
-                for( auto i = left.Begin(), e = left.End(); i != e; ++i ) {
+            if( left.IsArray() ) {
+                int tab_idx = 0;
+                for( auto i = left.Begin(), e = left.End(); i != e; ++i, ++tab_idx ) {
+                    const bool is_active = (tab_idx == active_left_tab);
                     if( i != left.Begin() ) {
                         auto pc = m_PanelFactory();
                         [self attachPanel:pc];
                         [self addNewControllerOnLeftPane:pc];
-                        m_ControllerStateJSONDecoder->Decode(*i, pc);
+                        m_ControllerStateJSONDecoder->Decode(*i, pc, is_active);
                     }
                     else
-                        m_ControllerStateJSONDecoder->Decode(*i, m_LeftPanelControllers.front());
+                        m_ControllerStateJSONDecoder->Decode(*i, m_LeftPanelControllers.front(), is_active);
                 }
+            }
 
             const auto &right = json_panels[1];
-            if( right.IsArray() )
-                for( auto i = right.Begin(), e = right.End(); i != e; ++i ) {
+            if( right.IsArray() ) {
+                int tab_idx = 0;
+                for( auto i = right.Begin(), e = right.End(); i != e; ++i, ++tab_idx ) {
+                    const bool is_active = (tab_idx == active_right_tab);
                     if( i != right.Begin() ) {
                         auto pc = m_PanelFactory();
                         [self attachPanel:pc];
                         [self addNewControllerOnRightPane:pc];
-                        m_ControllerStateJSONDecoder->Decode(*i, pc);
+                        m_ControllerStateJSONDecoder->Decode(*i, pc, is_active);
                     }
                     else
-                        m_ControllerStateJSONDecoder->Decode(*i, m_RightPanelControllers.front());
+                        m_ControllerStateJSONDecoder->Decode(*i, m_RightPanelControllers.front(), is_active);
                 }
+            }
         }
     }
     if( _state.HasMember(g_ResorationUIKey) ) {

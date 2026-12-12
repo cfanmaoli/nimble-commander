@@ -1025,12 +1025,17 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
 
 - (void)notifyLastColumnToRedraw
 {
-    auto cn = m_TableView.numberOfColumns;
-    if( !cn )
+    const auto cn = m_TableView.numberOfColumns;
+    if( cn <= 0 )
         return;
 
-    for( int i = 0, e = static_cast<int>(m_TableView.numberOfRows); i != e; ++i )
-        [m_TableView viewAtColumn:cn - 1 row:i makeIfNecessary:false].needsDisplay = true;
+    const NSInteger last_col = cn - 1;
+    [m_TableView enumerateAvailableRowViewsUsingBlock:^(NSTableRowView *rowView, [[maybe_unused]] NSInteger row) {
+      if( last_col < rowView.numberOfColumns ) {
+          if( NSView *const cell = [rowView viewAtColumn:last_col] )
+              cell.needsDisplay = true;
+      }
+    }];
 }
 
 - (bool)isItemVisible:(int)_sorted_item_index

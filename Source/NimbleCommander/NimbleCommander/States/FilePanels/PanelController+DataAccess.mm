@@ -45,38 +45,46 @@
 
 - (std::vector<unsigned>)selectedEntriesOrFocusedEntryIndeces
 {
-    std::vector<unsigned> inds;
     auto &d = self.data;
-    for( auto ind : d.SortedDirectoryEntries() ) {
-        auto e = d.EntryAtRawPosition(ind);
-        if( !e || e.IsDotDot() || d.VolatileDataAtRawPosition(ind).is_selected() )
-            continue;
-        inds.emplace_back(ind);
+    std::vector<unsigned> inds;
+    if( const auto selected_amount = d.Stats().selected_entries_amount; selected_amount > 0 ) {
+        inds.reserve(selected_amount);
+        for( auto ind : d.SortedDirectoryEntries() ) {
+            if( !d.VolatileDataAtRawPosition(ind).is_selected() )
+                continue;
+            auto e = d.EntryAtRawPosition(ind);
+            if( !e || e.IsDotDot() )
+                continue;
+            inds.emplace_back(ind);
+        }
     }
 
     if( inds.empty() ) {
-        if( !self.view.item || self.view.item.IsDotDot() || self.view.curpos < 0 )
+        if( !self.view || !self.view.item || self.view.item.IsDotDot() || self.view.curpos < 0 )
             return {};
 
         auto i = d.RawIndexForSortIndex(self.view.curpos);
         if( i < 0 )
             return {};
 
-        inds.emplace_back(i);
+        inds.emplace_back(static_cast<unsigned>(i));
     }
     return inds;
 }
 
 - (std::vector<VFSListingItem>)selectedEntriesOrFocusedEntry
 {
-    std::vector<VFSListingItem> items;
     auto &d = self.data;
-    for( unsigned ind : d.SortedDirectoryEntries() )
-        if( d.VolatileDataAtRawPosition(ind).is_selected() )
-            if( VFSListingItem e = d.EntryAtRawPosition(ind) )
-                items.emplace_back(std::move(e));
+    std::vector<VFSListingItem> items;
+    if( const auto selected_amount = d.Stats().selected_entries_amount; selected_amount > 0 ) {
+        items.reserve(selected_amount);
+        for( unsigned ind : d.SortedDirectoryEntries() )
+            if( d.VolatileDataAtRawPosition(ind).is_selected() )
+                if( VFSListingItem e = d.EntryAtRawPosition(ind) )
+                    items.emplace_back(std::move(e));
+    }
 
-    if( items.empty() )
+    if( items.empty() && self.view )
         if( auto e = d.EntryAtSortPosition(self.view.curpos) )
             if( !e.IsDotDot() )
                 items.emplace_back(std::move(e));
@@ -85,14 +93,17 @@
 
 - (std::vector<VFSListingItem>)selectedEntriesOrFocusedEntryWithDotDot
 {
-    std::vector<VFSListingItem> items;
     auto &d = self.data;
-    for( auto ind : d.SortedDirectoryEntries() )
-        if( d.VolatileDataAtRawPosition(ind).is_selected() )
-            if( auto e = d.EntryAtRawPosition(ind) )
-                items.emplace_back(std::move(e));
+    std::vector<VFSListingItem> items;
+    if( const auto selected_amount = d.Stats().selected_entries_amount; selected_amount > 0 ) {
+        items.reserve(selected_amount);
+        for( auto ind : d.SortedDirectoryEntries() )
+            if( d.VolatileDataAtRawPosition(ind).is_selected() )
+                if( auto e = d.EntryAtRawPosition(ind) )
+                    items.emplace_back(std::move(e));
+    }
 
-    if( items.empty() )
+    if( items.empty() && self.view )
         if( auto e = d.EntryAtSortPosition(self.view.curpos) )
             items.emplace_back(std::move(e));
     return items;

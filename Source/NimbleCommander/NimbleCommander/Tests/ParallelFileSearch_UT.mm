@@ -212,3 +212,28 @@ TEST_CASE(PREFIX "cancellation stops the walk")
     CHECK(search.IsRunning() == false);
     std::filesystem::remove_all(root);
 }
+
+TEST_CASE(PREFIX "supports RegEx mask_type and populates stat on hits")
+{
+    const auto root = MakeTree();
+    nc::core::ParallelFileSearch search;
+    nc::core::ParallelFileSearch::Filter filter;
+    filter.mask = "^[ab]\\.txt$";
+    filter.mask_type = nc::utility::FileMask::Type::RegEx;
+    std::vector<std::string> found;
+    bool all_have_stat = true;
+    REQUIRE(search.Go(
+        root.string(),
+        filter,
+        [&](const nc::core::ParallelFileSearch::Hit &_hit) {
+            found.emplace_back(_hit.name);
+            if( !_hit.has_stat || _hit.st.size != 5 )
+                all_have_stat = false;
+        },
+        nullptr));
+    search.Wait();
+    std::ranges::sort(found);
+    CHECK(found == std::vector<std::string>{"a.txt", "b.txt"});
+    CHECK(all_have_stat);
+    std::filesystem::remove_all(root);
+}

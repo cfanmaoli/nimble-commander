@@ -1,11 +1,14 @@
 // Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "BriefSystemOverview.h"
+#include <Base/dispatch_cpp.h>
 #include <Utility/SystemInformation.h>
 #include <Utility/NSTimer+Tolerance.h>
 #include <Utility/NSView+Sugar.h>
 #include <Utility/ByteCountFormatter.h>
 #include <Utility/StringExtras.h>
 #include <Utility/ObjCpp.h>
+#include <algorithm>
+#include <atomic>
 
 static NSTextField *CreateStockTF()
 {
@@ -51,6 +54,10 @@ static NSTextField *CreateStockTF()
     std::string m_TargetVFSPath;
     std::shared_ptr<VFSHost> m_TargetVFSHost;
     bool m_IsRight;
+    bool m_OverviewLoaded;
+    std::atomic_bool m_Detached;
+    std::atomic_bool m_RefreshInFlight;
+    std::atomic_ullong m_TargetGeneration;
     NSTimer *m_UpdateTimer;
     NSNumberFormatter *m_BytesFormatter;
     NSDateComponentsFormatter *m_UptimeFormatter;
@@ -70,13 +77,17 @@ static NSTextField *CreateStockTF()
         m_UptimeFormatter.zeroFormattingBehavior = NSDateComponentsFormatterZeroFormattingBehaviorDropLeading;
 
         m_IsRight = true;
+        m_OverviewLoaded = false;
+        m_Detached = false;
+        m_RefreshInFlight = false;
+        m_TargetGeneration = 0;
         memset(&m_MemoryInfo, 0, sizeof(m_MemoryInfo));
         memset(&m_CPULoad, 0, sizeof(m_CPULoad));
         m_Uptime = {};
 
-        [self updateData];
         [self createControls];
         [self updateControls];
+        [self scheduleAsyncRefreshForce:true];
 
         m_UpdateTimer = [NSTimer scheduledTimerWithTimeInterval:2. // 2 sec update
                                                          target:self
@@ -109,8 +120,14 @@ static NSTextField *CreateStockTF()
 
 - (void)viewDidMoveToSuperview
 {
-    if( self.superview == nil )
+    if( self.superview == nil ) {
+        m_Detached = true;
         [m_UpdateTimer invalidate];
+        m_UpdateTimer = nil;
+    }
+    else {
+        m_Detached = false;
+    }
 }
 
 - (void)createControls
@@ -621,22 +638,75 @@ static NSTextField *CreateStockTF()
 
 - (void)updateByTimer:(NSTimer *) [[maybe_unused]] _the_timer
 {
-    [self updateData];
-    [self updateControls];
+    [self scheduleAsyncRefreshForce:false];
 }
 
-- (void)updateData
+- (void)scheduleAsyncRefreshForce:(bool)_force
 {
-    if( auto mem = nc::utility::GetMemoryInfo() )
-        m_MemoryInfo = *mem;
-    if( auto cpuload = nc::utility::GetCPULoad() )
-        m_CPULoad = *cpuload;
-    nc::utility::GetSystemOverview(m_Overview);
-    m_Uptime = nc::utility::GetUptime();
+    dispatch_assert_main_queue();
+    if( m_Detached )
+        return;
+    if( !_force && m_RefreshInFlight.exchange(true) )
+        return;
+    if( _force )
+        m_RefreshInFlight.store(true);
 
-    m_StatFS = {};
-    if( !m_TargetVFSPath.empty() && m_TargetVFSHost.get() )
-        m_StatFS = m_TargetVFSHost->StatFS(m_TargetVFSPath).value_or(VFSStatFS{});
+    const std::string target_path = m_TargetVFSPath;
+    const std::shared_ptr<VFSHost> target_host = m_TargetVFSHost;
+    const uint64_t generation = m_TargetGeneration.load();
+    const bool need_overview = !m_OverviewLoaded;
+
+    __weak BriefSystemOverview *const weak_self = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+                   [weak_self, target_path, target_host, generation, need_overview] {
+                       BriefSystemOverview *const me = weak_self;
+                       if( me == nil || me->m_Detached ) {
+                           if( me != nil )
+                               me->m_RefreshInFlight.store(false);
+                           return;
+                       }
+
+                       const auto mem = nc::utility::GetMemoryInfo();
+                       const auto cpuload = nc::utility::GetCPULoad();
+                       const auto uptime = nc::utility::GetUptime();
+                       nc::utility::SystemOverview overview;
+                       if( need_overview )
+                           nc::utility::GetSystemOverview(overview);
+
+                       VFSStatFS stat_fs{};
+                       if( !target_path.empty() && target_host )
+                           stat_fs = target_host->StatFS(target_path).value_or(VFSStatFS{});
+
+                       dispatch_to_main_queue([weak_self,
+                                               mem,
+                                               cpuload,
+                                               uptime,
+                                               need_overview,
+                                               overview = std::move(overview),
+                                               stat_fs = std::move(stat_fs),
+                                               generation] {
+                           BriefSystemOverview *const main_me = weak_self;
+                           if( main_me == nil )
+                               return;
+                           main_me->m_RefreshInFlight.store(false);
+                           if( main_me->m_Detached )
+                               return;
+
+                           if( mem )
+                               main_me->m_MemoryInfo = *mem;
+                           if( cpuload )
+                               main_me->m_CPULoad = *cpuload;
+                           main_me->m_Uptime = uptime;
+                           if( need_overview ) {
+                               main_me->m_Overview = overview;
+                               main_me->m_OverviewLoaded = true;
+                           }
+                           if( generation == main_me->m_TargetGeneration.load() )
+                               main_me->m_StatFS = stat_fs;
+
+                           [main_me updateControls];
+                       });
+                   });
 }
 
 - (void)updateControls
@@ -666,10 +736,10 @@ static NSTextField *CreateStockTF()
     else
         m_TextVolumeName.stringValue = NSLocalizedString(@"N/A", "");
 
-    m_TextVolumeTotalBytes.stringValue =
-        [m_BytesFormatter stringFromNumber:[NSNumber numberWithLong:m_StatFS.total_bytes]];
-    m_TextVolumeAvailBytes.stringValue =
-        [m_BytesFormatter stringFromNumber:[NSNumber numberWithLong:m_StatFS.avail_bytes]];
+    const int64_t total_bytes = std::max<int64_t>(0, m_StatFS.total_bytes);
+    const int64_t avail_bytes = std::max<int64_t>(0, m_StatFS.avail_bytes);
+    m_TextVolumeTotalBytes.stringValue = [m_BytesFormatter stringFromNumber:@(total_bytes)];
+    m_TextVolumeAvailBytes.stringValue = [m_BytesFormatter stringFromNumber:@(avail_bytes)];
 }
 
 - (void)UpdateVFSTarget:(const std::string &)_path host:(std::shared_ptr<VFSHost>)_host
@@ -677,18 +747,12 @@ static NSTextField *CreateStockTF()
     if( m_TargetVFSHost == _host && m_TargetVFSPath == _path )
         return;
 
-    // TODO: need to prevent inefficient updates here when volume remains the same. (?)
-
     m_TargetVFSPath = _path;
     m_TargetVFSHost = _host;
-
-    // update only curresponding statistics to avoid user confusinion on non-regular updates when
-    // traversing in /Volumes
+    ++m_TargetGeneration;
     m_StatFS = {};
-    if( !m_TargetVFSPath.empty() && m_TargetVFSHost.get() )
-        m_StatFS = m_TargetVFSHost->StatFS(m_TargetVFSPath).value_or(VFSStatFS{});
-
     [self updateControls];
+    [self scheduleAsyncRefreshForce:true];
 }
 
 - (NSString *)overlayIdentifier
@@ -718,12 +782,14 @@ static NSTextField *CreateStockTF()
 
 - (void)overlayDidDetach
 {
+    m_Detached = true;
     [m_UpdateTimer invalidate];
     m_UpdateTimer = nil;
 }
 
 - (void)teardownOverlay
 {
+    m_Detached = true;
     [m_UpdateTimer invalidate];
     m_UpdateTimer = nil;
 }

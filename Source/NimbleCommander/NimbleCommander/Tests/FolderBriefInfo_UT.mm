@@ -1,8 +1,10 @@
 // Copyright (C) 2026 Nimble Commander-Fork contributors. Subject to GNU General Public License version 3.
 #include "Tests.h"
 #include <NimbleCommander/States/FilePanels/Helpers/FolderBriefInfo.h>
+#include <NimbleCommander/States/FilePanels/Views/QuickLookVFSBridge.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
 #include <Utility/NativeFSManagerImpl.h>
+#include <Utility/TemporaryFileStorageImpl.h>
 #include <VFS/Native.h>
 #include <VFS/VFSListingInput.h>
 
@@ -285,4 +287,70 @@ TEST_CASE(PREFIX "NativeHost CalculateDirectorySize returns ECANCELED when cance
         Env().host->CalculateDirectorySize(tmp.path.native(), [&] { return checks.fetch_add(1) >= 2; });
     REQUIRE_FALSE(cancelled.has_value());
     CHECK(cancelled.error() == nc::Error{nc::Error::POSIX, ECANCELED});
+}
+
+TEST_CASE(PREFIX "QuickLookVFSBridge caches unchanged items, evicts LRU within budget, and purges on demand")
+{
+    const ScopedTempDir src_dir{"ql_bridge_src"};
+    const ScopedTempDir tmp_root{"ql_bridge_tmp"};
+
+    const auto f1 = src_dir.path / "one.txt";
+    const auto f2 = src_dir.path / "two.txt";
+    const auto f3 = src_dir.path / "three.txt";
+    const auto f_big = src_dir.path / "too_big.bin";
+    std::ofstream(f1) << std::string(100, 'a');
+    std::ofstream(f2) << std::string(100, 'b');
+    std::ofstream(f3) << std::string(100, 'c');
+    std::ofstream(f_big) << std::string(512, 'z');
+
+    nc::utility::TemporaryFileStorageImpl temp_storage{tmp_root.path.native(), "ql_"};
+    // Max single item 256 B, max cached bytes 250 B, max cached items 2
+    QuickLookVFSBridge bridge{temp_storage, 256, 250, 2};
+
+    // Oversized file is rejected without caching
+    CHECK(bridge.FetchItem(f_big.native(), *Env().host) == nil);
+    CHECK(bridge.CachedItemsCount() == 0);
+
+    // First fetch extracts to temp storage and caches
+    NSURL *const url1_first = bridge.FetchItem(f1.native(), *Env().host);
+    REQUIRE(url1_first != nil);
+    const std::filesystem::path cached_p1{url1_first.fileSystemRepresentation};
+    CHECK(std::filesystem::exists(cached_p1));
+    CHECK(bridge.CachedItemsCount() == 1);
+
+    // Second fetch of unchanged f1 hits session cache and returns the exact same temp file path
+    NSURL *const url1_second = bridge.FetchItem(f1.native(), *Env().host);
+    REQUIRE(url1_second != nil);
+    CHECK(std::filesystem::path{url1_second.fileSystemRepresentation} == cached_p1);
+    CHECK(bridge.CachedItemsCount() == 1);
+
+    // Fetch f2 -> fits in 250 B / 2-item budget alongside f1
+    NSURL *const url2 = bridge.FetchItem(f2.native(), *Env().host);
+    REQUIRE(url2 != nil);
+    const std::filesystem::path cached_p2{url2.fileSystemRepresentation};
+    CHECK(std::filesystem::exists(cached_p2));
+    CHECK(bridge.CachedItemsCount() == 2);
+
+    // Touch f1 again so f2 becomes LRU, then fetch f3 -> f2 must be evicted and removed from disk!
+    REQUIRE(bridge.FetchItem(f1.native(), *Env().host) != nil);
+    NSURL *const url3 = bridge.FetchItem(f3.native(), *Env().host);
+    REQUIRE(url3 != nil);
+    const std::filesystem::path cached_p3{url3.fileSystemRepresentation};
+    CHECK(bridge.CachedItemsCount() == 2);
+    CHECK(std::filesystem::exists(cached_p1));
+    CHECK_FALSE(std::filesystem::exists(cached_p2));
+    CHECK(std::filesystem::exists(cached_p3));
+
+    // Mutating f1's size invalidates the old cached copy and extracts fresh content
+    std::ofstream(f1, std::ios::trunc) << std::string(120, 'x');
+    NSURL *const url1_updated = bridge.FetchItem(f1.native(), *Env().host);
+    REQUIRE(url1_updated != nil);
+    CHECK(std::filesystem::file_size(url1_updated.fileSystemRepresentation) == 120);
+
+    // Purge deletes all remaining cached temp files immediately
+    bridge.Purge();
+    CHECK(bridge.CachedItemsCount() == 0);
+    CHECK(bridge.CachedBytes() == 0);
+    CHECK_FALSE(std::filesystem::exists(cached_p3));
+    CHECK_FALSE(std::filesystem::exists(url1_updated.fileSystemRepresentation));
 }

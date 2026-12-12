@@ -104,7 +104,7 @@ void DeselectorViaOpNotification::Handle(nc::ops::ItemStateReport _report) const
     dispatch_assert_background_queue();
     if( _report.status == nc::ops::ItemStatus::Skipped )
         return;
-    if( m_Cancelled )
+    if( m_Cancelled.load(std::memory_order_relaxed) )
         return;
     if( !m_ExpectedUniformDirectory.empty() ) {
         // the original listing was uniform so we can check the directory and quickly exit
@@ -115,66 +115,81 @@ void DeselectorViaOpNotification::Handle(nc::ops::ItemStateReport _report) const
             return;
     }
 
-    auto me = shared_from_this();
-    nc::vfs::Host *const host = &_report.host;
-    std::string path(_report.path);
-    dispatch_to_main_queue([me = std::move(me), path = std::move(path), host] { me->HandleImpl(host, path); });
+    bool should_schedule = false;
+    {
+        const std::lock_guard lock{m_BatchLock};
+        if( m_Cancelled.load(std::memory_order_relaxed) )
+            return;
+        m_Pending.push_back(PendingItem{.host = &_report.host, .path = std::string(_report.path)});
+        if( !m_FlushScheduled ) {
+            m_FlushScheduled = true;
+            should_schedule = true;
+        }
+    }
+
+    if( should_schedule ) {
+        auto me = shared_from_this();
+        dispatch_to_main_queue([me = std::move(me)] { me->FlushPending(); });
+    }
 }
 
-// this method can be triggered for every item processed in the background, which means potentially
-// thousands, so it has to be FAST.
-// fun fact: _host can be a dangling pointer and is used only as a key.
-void DeselectorViaOpNotification::HandleImpl(nc::vfs::Host *_host, const std::string &_path) const
+// Coalesces all items processed between main-thread turns into a single selection mutation + redraw.
+// fun fact: PendingItem::host can be a dangling pointer and is used only as a key.
+void DeselectorViaOpNotification::FlushPending() const
 {
     dispatch_assert_main_queue();
-    PanelController *const panel = m_Panel;
-    if( panel == nil ) {
-        m_Cancelled = true;
-        return; // stale weak pointer, bail out
+    std::vector<PendingItem> batch;
+    {
+        const std::lock_guard lock{m_BatchLock};
+        batch.swap(m_Pending);
+        m_FlushScheduled = false;
     }
-    if( panel.dataGeneration != m_Generation ) {
-        m_Cancelled = true;
-        return; // the panel changed its contents, shouldn't do anything with it anymore
+    if( batch.empty() )
+        return;
+
+    PanelController *const panel = m_Panel;
+    if( panel == nil || panel.dataGeneration != m_Generation ) {
+        m_Cancelled.store(true, std::memory_order_relaxed);
+        const std::lock_guard lock{m_BatchLock};
+        m_Pending.clear();
+        return;
     }
 
     const auto &data = panel.data;
     const auto &listing = data.Listing();
+    std::vector<int> indices_to_deselect;
+    indices_to_deselect.reserve(batch.size());
+
     if( listing.IsUniform() ) {
-        // search for a filename and deselect it
-        assert(utility::PathManip::Parent(_path) == listing.Directory());
-        const std::string_view filename = utility::PathManip::Filename(_path);
-        const int indx = data.SortedIndexForName(filename);
-        if( indx >= 0 ) {
-            [panel setSelectionForItemAtIndex:indx selected:false];
+        for( const auto &item : batch ) {
+            assert(utility::PathManip::Parent(item.path) == listing.Directory());
+            const std::string_view filename = utility::PathManip::Filename(item.path);
+            const int indx = data.SortedIndexForName(filename);
+            if( indx >= 0 )
+                indices_to_deselect.push_back(indx);
         }
     }
     else {
-        // things are much hairier for non-uniform listings :(, but we can try a few thing to make
-        // it reasonably fast.
-        // 1. find all entries with a filename from the report - O(logN)
-        // 2. check if their hosts are the same as in the report O(M)
-        // 3. check if their directories are the same as in the report O(M)
-        // 4. if all succedeed - deselect
-        const std::string_view filename = utility::PathManip::Filename(_path);
-        const std::string_view parent = utility::PathManip::Parent(_path);
-        const std::span<const unsigned> raw_indices = data.RawIndicesForName(filename);
-        for( const unsigned raw_indx : raw_indices ) {
-            if( listing.Directory(raw_indx) != parent )
-                continue;
-            if( listing.Host(raw_indx).get() != _host )
-                continue;
+        for( const auto &item : batch ) {
+            const std::string_view filename = utility::PathManip::Filename(item.path);
+            const std::string_view parent = utility::PathManip::Parent(item.path);
+            const std::span<const unsigned> raw_indices = data.RawIndicesForName(filename);
+            for( const unsigned raw_indx : raw_indices ) {
+                if( listing.Directory(raw_indx) != parent )
+                    continue;
+                if( listing.Host(raw_indx).get() != item.host )
+                    continue;
 
-            const int indx = data.SortedIndexForRawIndex(static_cast<int>(raw_indx));
-            if( indx >= 0 ) {
-                [panel setSelectionForItemAtIndex:indx selected:false];
+                const int indx = data.SortedIndexForRawIndex(static_cast<int>(raw_indx));
+                if( indx >= 0 )
+                    indices_to_deselect.push_back(indx);
+                break;
             }
-
-            // it's hard to imagine a legit situation when parent_path+filename+host wouldn't
-            // uniquely identify an item and there will be need to search further. so at this point
-            // it should be safe to bail out earlier.
-            break;
         }
     }
+
+    if( !indices_to_deselect.empty() )
+        [panel deselectItemsAtSortedIndices:indices_to_deselect];
 }
 
 } // namespace nc::panel::actions

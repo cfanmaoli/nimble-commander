@@ -293,11 +293,22 @@ static bool HasNoModifiers(NSEvent *_event)
 
     int click_count = static_cast<int>(event.clickCount);
     if( click_count <= 1 && m_PermitFieldRenaming ) {
-        uint64_t renaming_ticket = ++current_ticket;
-        dispatch_to_main_queue_after(delay, [=] {
-            if( renaming_ticket == current_ticket )
-                [self.listView.panelView panelItem:my_index fieldEditor:event];
-        });
+        PanelView *const pv = self.listView.panelView;
+        const auto clicked_item = pv.item;
+        if( clicked_item && !clicked_item.IsDotDot() ) {
+            std::string expected_name{clicked_item.Filename()};
+            std::string expected_dir = clicked_item.Directory();
+            uint64_t renaming_ticket = ++current_ticket;
+            __weak PanelView *weak_pv = pv;
+            dispatch_to_main_queue_after(
+                delay, [=, expected_name = std::move(expected_name), expected_dir = std::move(expected_dir)] {
+                    if( renaming_ticket == current_ticket )
+                        [weak_pv panelItem:my_index
+                                  fieldEditor:event
+                             expectedFilename:expected_name
+                            expectedDirectory:expected_dir];
+                });
+        }
     }
     else if( click_count == 2 || click_count == 4 || click_count == 6 || click_count == 8 ) {
         // Handle double-or-four-etc clicks as double-click

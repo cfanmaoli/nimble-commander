@@ -11,5 +11,6 @@
 - (NCMainWindowController *)allocateDefaultMainWindow;
 - (NCMainWindowController *)allocateMainWindowRestoredManually;
 - (NCMainWindowController *)allocateMainWindowRestoredBySystem;
+- (void)purgeQLVFSBridgeIfAllocated;
 
 @end
