@@ -21,6 +21,7 @@ public:
     int lstat(const char *_path, struct stat *_st) noexcept override;
     int mkdir(const char *_path, mode_t _mode) noexcept override;
     int chown(const char *_path, uid_t _uid, gid_t _gid) noexcept override;
+    int lchown(const char *_path, uid_t _uid, gid_t _gid) noexcept override;
     int rmdir(const char *_path) noexcept override;
     int unlink(const char *_path) noexcept override;
     int rename(const char *_old, const char *_new) noexcept override;
@@ -30,6 +31,7 @@ public:
     int lchflags(const char *_path, u_int _flags) noexcept override;
     int link(const char *_path_exist, const char *_path_newnode) noexcept override;
     int chmod(const char *_path, mode_t _mode) noexcept override;
+    int lchmod(const char *_path, mode_t _mode) noexcept override;
     int chmtime(const char *_path, time_t _time) noexcept override;
     int chctime(const char *_path, time_t _time) noexcept override;
     int chbtime(const char *_path, time_t _time) noexcept override;
@@ -59,6 +61,7 @@ public:
     int lstat(const char *_path, struct stat *_st) noexcept override;
     int mkdir(const char *_path, mode_t _mode) noexcept override;
     int chown(const char *_path, uid_t _uid, gid_t _gid) noexcept override;
+    int lchown(const char *_path, uid_t _uid, gid_t _gid) noexcept override;
     int chflags(const char *_path, u_int _flags) noexcept override;
     int lchflags(const char *_path, u_int _flags) noexcept override;
     int rmdir(const char *_path) noexcept override;
@@ -68,6 +71,7 @@ public:
     int symlink(const char *_value, const char *_symlink_path) noexcept override;
     int link(const char *_path_exist, const char *_path_newnode) noexcept override;
     int chmod(const char *_path, mode_t _mode) noexcept override;
+    int lchmod(const char *_path, mode_t _mode) noexcept override;
     int chmtime(const char *_path, time_t _time) noexcept override;
     int chctime(const char *_path, time_t _time) noexcept override;
     int chbtime(const char *_path, time_t _time) noexcept override;
@@ -83,6 +87,7 @@ public:
 
 protected:
     virtual xpc_connection_t Connection();
+    xpc_connection_t AcquireRetainedConnection();
 
 private:
     int OpenViaHelper(xpc_connection_t _conn, const char *_path, int _flags, int _mode, int _fallback_err) noexcept;

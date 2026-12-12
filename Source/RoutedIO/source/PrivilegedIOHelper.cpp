@@ -63,11 +63,13 @@ static void send_reply_ok(xpc_object_t _from_event)
     xpc_release(reply);
 }
 
-static void send_reply_fd(xpc_object_t _from_event, int _fd)
+static void send_reply_fd(xpc_object_t _from_event, int _fd, bool _owner_fixed = false)
 {
     xpc_connection_t remote = xpc_dictionary_get_remote_connection(_from_event);
     xpc_object_t reply = xpc_dictionary_create_reply(_from_event);
     xpc_dictionary_set_fd(reply, "fd", _fd);
+    if( _owner_fixed )
+        xpc_dictionary_set_bool(reply, "owner_fixed", true);
     xpc_connection_send_message(remote, reply);
     xpc_release(reply);
 }
@@ -163,7 +165,14 @@ static bool HandleOpen(xpc_object_t _event) noexcept
 
     const int fd = open(path, flags, mode);
     if( fd >= 0 ) {
-        send_reply_fd(_event, fd);
+        bool owner_fixed = false;
+        if( xpc_object_t xpc_owner_uid = xpc_dictionary_get_value(_event, "owner_uid");
+            xpc_owner_uid != nullptr && xpc_get_type(xpc_owner_uid) == XPC_TYPE_INT64 ) {
+            const uid_t owner_uid = static_cast<uid_t>(xpc_int64_get_value(xpc_owner_uid));
+            if( fchown(fd, owner_uid, static_cast<gid_t>(-1)) == 0 )
+                owner_fixed = true;
+        }
+        send_reply_fd(_event, fd, owner_fixed);
         close(fd);
     }
     else {
@@ -265,6 +274,33 @@ static bool HandleChOwn(xpc_object_t _event) noexcept
     return true;
 }
 
+static bool HandleLChOwn(xpc_object_t _event) noexcept
+{
+    xpc_object_t xpc_path = xpc_dictionary_get_value(_event, "path");
+    if( xpc_path == nullptr || xpc_get_type(xpc_path) != XPC_TYPE_STRING )
+        return false;
+    const char *path = xpc_string_get_string_ptr(xpc_path);
+
+    xpc_object_t xpc_uid = xpc_dictionary_get_value(_event, "uid");
+    if( xpc_uid == nullptr || xpc_get_type(xpc_uid) != XPC_TYPE_INT64 )
+        return false;
+    const uid_t uid = static_cast<uid_t>(xpc_int64_get_value(xpc_uid));
+
+    xpc_object_t xpc_gid = xpc_dictionary_get_value(_event, "gid");
+    if( xpc_gid == nullptr || xpc_get_type(xpc_gid) != XPC_TYPE_INT64 )
+        return false;
+    const gid_t gid = static_cast<gid_t>(xpc_int64_get_value(xpc_gid));
+
+    const int result = lchown(path, uid, gid);
+    if( result == 0 ) {
+        send_reply_ok(_event);
+    }
+    else {
+        send_reply_error(_event, errno);
+    }
+    return true;
+}
+
 static bool HandleChFlags(xpc_object_t _event) noexcept
 {
     xpc_object_t xpc_path = xpc_dictionary_get_value(_event, "path");
@@ -331,6 +367,28 @@ static bool HandleChMod(xpc_object_t _event) noexcept
     return true;
 }
 
+static bool HandleLChMod(xpc_object_t _event) noexcept
+{
+    xpc_object_t xpc_path = xpc_dictionary_get_value(_event, "path");
+    if( xpc_path == nullptr || xpc_get_type(xpc_path) != XPC_TYPE_STRING )
+        return false;
+    const char *path = xpc_string_get_string_ptr(xpc_path);
+
+    xpc_object_t xpc_mode = xpc_dictionary_get_value(_event, "mode");
+    if( xpc_mode == nullptr || xpc_get_type(xpc_mode) != XPC_TYPE_INT64 )
+        return false;
+    const mode_t mode = static_cast<mode_t>(xpc_int64_get_value(xpc_mode));
+
+    const int result = lchmod(path, mode);
+    if( result == 0 ) {
+        send_reply_ok(_event);
+    }
+    else {
+        send_reply_error(_event, errno);
+    }
+    return true;
+}
+
 static bool HandleChTime(xpc_object_t _event) noexcept
 {
     const char *operation = xpc_dictionary_get_string(_event, "operation");
@@ -359,7 +417,7 @@ static bool HandleChTime(xpc_object_t _event) noexcept
 
     timespec time = {.tv_sec = timesec, .tv_nsec = 0};
 
-    const int result = setattrlist(path, &attrs, &time, sizeof(time), 0);
+    const int result = setattrlist(path, &attrs, &time, sizeof(time), FSOPT_NOFOLLOW);
     if( result == 0 ) {
         send_reply_ok(_event);
     }
@@ -595,7 +653,7 @@ static bool HandleGetAttrListBulk(xpc_object_t _event) noexcept
     return true;
 }
 
-static constexpr frozen::unordered_map<frozen::string, bool (*)(xpc_object_t), 24> g_Handlers{
+static constexpr frozen::unordered_map<frozen::string, bool (*)(xpc_object_t), 26> g_Handlers{
     {"heartbeat", HandleHeartbeat},               //
     {"cleanup_legacy_v2", HandleCleanupLegacyV2}, //
     {"uninstall", HandleUninstall},               //
@@ -605,9 +663,11 @@ static constexpr frozen::unordered_map<frozen::string, bool (*)(xpc_object_t), 2
     {"lstat", HandleLStat},                       //
     {"mkdir", HandleMkDir},                       //
     {"chown", HandleChOwn},                       //
+    {"lchown", HandleLChOwn},                     //
     {"chflags", HandleChFlags},                   //
     {"lchflags", HandleLChFlags},                 //
     {"chmod", HandleChMod},                       //
+    {"lchmod", HandleLChMod},                     //
     {"chmtime", HandleChTime},                    //
     {"chctime", HandleChTime},                    //
     {"chbtime", HandleChTime},                    //
@@ -647,12 +707,35 @@ static void XPC_Peer_Event_Handler(xpc_connection_t _peer, xpc_object_t _event)
         }
 
         if( xpc_dictionary_get_value(_event, "auth") != nullptr ) {
-            if( xpc_dictionary_get_bool(_event, "auth") ) {
+            bool verified = false;
+            size_t ext_len = 0;
+            const void *ext_data = xpc_dictionary_get_data(_event, "auth_ext", &ext_len);
+            if( xpc_dictionary_get_bool(_event, "auth") && ext_data != nullptr &&
+                ext_len == sizeof(AuthorizationExternalForm) ) {
+                AuthorizationExternalForm ext_form{};
+                memcpy(&ext_form, ext_data, sizeof(ext_form));
+                AuthorizationRef auth_ref = nullptr;
+                if( AuthorizationCreateFromExternalForm(&ext_form, &auth_ref) == errAuthorizationSuccess &&
+                    auth_ref != nullptr ) {
+                    AuthorizationItem right = {
+                        .name = kAuthorizationRuleAuthenticateAsAdmin, .valueLength = 0, .value = nullptr, .flags = 0};
+                    const AuthorizationRights rights = {.count = 1, .items = &right};
+                    if( AuthorizationCopyRights(auth_ref,
+                                                &rights,
+                                                kAuthorizationEmptyEnvironment,
+                                                kAuthorizationFlagExtendRights,
+                                                nullptr) == errAuthorizationSuccess ) {
+                        verified = true;
+                    }
+                    AuthorizationFree(auth_ref, kAuthorizationFlagDefaults);
+                }
+            }
+            if( verified ) {
                 context->authenticated = true;
                 send_reply_ok(_event);
             }
             else
-                send_reply_error(_event, EINVAL);
+                send_reply_error(_event, EPERM);
             return;
         }
 
