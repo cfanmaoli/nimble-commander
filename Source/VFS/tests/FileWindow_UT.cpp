@@ -234,6 +234,72 @@ TEST_CASE(PREFIX "seek access")
     }
 }
 
+TEST_CASE(PREFIX "MoveWindow preserves existing buffer and position when ReadAt fails mid-move")
+{
+    class TruncatableRandomFile final : public VFSFile
+    {
+    public:
+        TruncatableRandomFile(std::string _data) : VFSFile("/trunc.bin", nullptr), m_Data(std::move(_data)) {}
+        std::expected<void, Error> Open(unsigned long /*_open_flags*/,
+                                        const VFSCancelChecker & /*_cancel_checker*/ = {}) override
+        {
+            m_Opened = true;
+            return {};
+        }
+        bool IsOpened() const override { return m_Opened; }
+        std::expected<void, Error> Close() override
+        {
+            m_Opened = false;
+            return {};
+        }
+        ReadParadigm GetReadParadigm() const override { return ReadParadigm::Random; }
+        std::expected<uint64_t, Error> Size() const override { return m_ReportedSize; }
+        std::expected<size_t, Error> ReadAt(off_t _pos, void *_buf, size_t _size) override
+        {
+            if( m_FailReads )
+                return size_t{0}; // simulate concurrent file truncation returning unexpected EOF
+            const size_t avail = (_pos < static_cast<off_t>(m_Data.size()))
+                                     ? std::min(_size, m_Data.size() - static_cast<size_t>(_pos))
+                                     : 0;
+            std::memcpy(_buf, m_Data.data() + _pos, avail);
+            return avail;
+        }
+
+        std::string m_Data;
+        uint64_t m_ReportedSize = 0;
+        bool m_Opened = false;
+        bool m_FailReads = false;
+    };
+
+    std::string content(128, '\0');
+    for( size_t i = 0; i < content.size(); ++i )
+        content[i] = static_cast<char>('A' + (i % 26));
+
+    auto file = std::make_shared<TruncatableRandomFile>(content);
+    file->m_ReportedSize = content.size();
+    REQUIRE(file->Open(0));
+
+    FileWindow fw;
+    REQUIRE(fw.Attach(file, 32));
+    REQUIRE(fw.MoveWindow(16));
+    const std::string snapshot_before{static_cast<const char *>(fw.Window()), fw.WindowSize()};
+    REQUIRE(snapshot_before == content.substr(16, 32));
+
+    // Simulate sudden truncation during both overlapping forward/backward moves and non-overlapping moves:
+    file->m_FailReads = true;
+    CHECK_FALSE(fw.MoveWindow(24)); // overlapping forward
+    CHECK(fw.WindowPos() == 16);
+    CHECK(std::string_view{static_cast<const char *>(fw.Window()), fw.WindowSize()} == snapshot_before);
+
+    CHECK_FALSE(fw.MoveWindow(8)); // overlapping backward
+    CHECK(fw.WindowPos() == 16);
+    CHECK(std::string_view{static_cast<const char *>(fw.Window()), fw.WindowSize()} == snapshot_before);
+
+    CHECK_FALSE(fw.MoveWindow(80)); // non-overlapping jump
+    CHECK(fw.WindowPos() == 16);
+    CHECK(std::string_view{static_cast<const char *>(fw.Window()), fw.WindowSize()} == snapshot_before);
+}
+
 } // namespace FileWindowTest
 
 #undef PREFIX

@@ -216,6 +216,48 @@ TEST_CASE(PREFIX "Handles case the whole phrase flag")
     }
 }
 
+TEST_CASE(PREFIX "Finds matches straddling small window boundaries and resists oversized needles")
+{
+    // 3-byte UTF-8 CJK characters ("中文") placed right across a 64-byte FileWindow boundary
+    std::string cjk_haystack(62, 'x');
+    cjk_haystack += reinterpret_cast<const char *>(u8"中文");
+    cjk_haystack.append(64, 'y');
+
+    const auto mem_file = std::make_shared<GenericMemReadOnlyFile>("", nullptr, cjk_haystack);
+    REQUIRE(mem_file->Open(VFSFlags::OF_Read));
+    FileWindow small_fw{mem_file, 64};
+
+    SearchInFile search{small_fw};
+    const auto cjk_needle = CFString(reinterpret_cast<const char *>(u8"中文"));
+    search.ToggleTextSearch(*cjk_needle, Encoding::ENCODING_UTF8);
+    const auto cjk_res = search.Search();
+    REQUIRE(cjk_res.response == SearchInFile::Response::Found);
+    CHECK(cjk_res.location->offset == 62);
+    CHECK(cjk_res.location->bytes_len == 6);
+
+    // Pure-ASCII case-insensitive match straddling a 64-byte window boundary
+    std::string ascii_haystack(61, '.');
+    ascii_haystack += "NeEdLe";
+    ascii_haystack.append(64, '.');
+    const auto ascii_file = std::make_shared<GenericMemReadOnlyFile>("", nullptr, ascii_haystack);
+    REQUIRE(ascii_file->Open(VFSFlags::OF_Read));
+    FileWindow ascii_fw{ascii_file, 64};
+    SearchInFile ascii_search{ascii_fw};
+    ascii_search.ToggleTextSearch(CFSTR("needle"), Encoding::ENCODING_UTF8);
+    const auto ascii_res = ascii_search.Search();
+    REQUIRE(ascii_res.response == SearchInFile::Response::Found);
+    CHECK(ascii_res.location->offset == 61);
+    CHECK(ascii_res.location->bytes_len == 6);
+
+    // Needle larger than window size must never underflow size_t or trigger an assertion
+    const std::string huge_needle_str(80, 'Q');
+    const auto huge_needle_cf = CFString(huge_needle_str);
+    ascii_search.MoveCurrentPosition(0);
+    ascii_search.ToggleTextSearch(*huge_needle_cf, Encoding::ENCODING_UTF8);
+    const auto huge_res = ascii_search.Search();
+    CHECK(huge_res.response == SearchInFile::Response::NotFound);
+}
+
 static FileWindow MakeFileWindow(std::string_view _data)
 {
     assert(_data.data() != nullptr);

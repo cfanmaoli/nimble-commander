@@ -56,8 +56,8 @@ public:
     [[nodiscard]] const VFSFilePtr &File() const;
 
 private:
-    std::expected<void, Error> ReadFileWindowRandomPart(size_t _offset, size_t _len);
-    std::expected<void, Error> ReadFileWindowSeqPart(size_t _offset, size_t _len);
+    std::expected<void, Error> ReadFileWindowRandomPart(size_t _file_offset, uint8_t *_dst, size_t _len);
+    std::expected<void, Error> ReadFileWindowSeqPart(uint8_t *_dst, size_t _len);
     std::expected<void, Error> DoMoveWindowRandom(size_t _offset);
     std::expected<void, Error> DoMoveWindowSeek(size_t _offset);
     std::expected<void, Error> DoMoveWindowSeqential(size_t _offset);

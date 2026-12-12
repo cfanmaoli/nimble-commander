@@ -60,13 +60,15 @@ static std::expected<void, Error> CopyFileContents(std::shared_ptr<VFSFile> _src
                 return std::unexpected(Error{Error::POSIX, EIO}); // unexpected eof
         }
 
-        ssize_t to_write = *res_read;
+        ssize_t to_write = static_cast<ssize_t>(*res_read);
         const char *ptr = buf.get();
         while( to_write > 0 ) {
-            const std::expected<size_t, Error> res_write = _dst->Write(ptr, to_write);
+            const std::expected<size_t, Error> res_write = _dst->Write(ptr, static_cast<size_t>(to_write));
             if( res_write ) {
-                to_write -= *res_write;
-                total_wrote += *res_write;
+                if( *res_write == 0 )
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                to_write -= static_cast<ssize_t>(*res_write);
+                total_wrote += static_cast<ssize_t>(*res_write);
                 ptr += *res_write;
             }
             else
@@ -103,6 +105,11 @@ std::expected<void, Error> VFSEasyCopyFile(const char *_src_full_path,
 
         if( const std::expected<void, Error> rc = CopyFileContents(*source_file, *dest_file); !rc )
             return rc;
+
+        if( const std::expected<void, Error> rc = (*dest_file)->Close(); !rc )
+            return rc;
+
+        std::ignore = (*source_file)->Close();
     }
 
     const std::expected<void, Error> attrs_rc = CopyNodeAttrs(_src_full_path, _src_host, _dst_full_path, _dst_host);
@@ -343,18 +350,19 @@ std::expected<int, nc::Error> VFSCompareNodes(const std::filesystem::path &_file
 std::optional<std::filesystem::path> CopyFileToTempStorage(const std::string &_vfs_filepath,
                                                            VFSHost &_host,
                                                            nc::utility::TemporaryFileStorage &_temp_storage,
-                                                           const std::function<bool()> &_cancel_checker)
+                                                           const std::function<bool()> &_cancel_checker,
+                                                           uint64_t _max_size)
 {
     const std::expected<VFSFilePtr, nc::Error> evfs_file = _host.CreateFile(_vfs_filepath, _cancel_checker);
     if( !evfs_file )
-        return std::nullopt; // TODO: return vfs_file;
+        return std::nullopt;
     VFSFile &vfs_file = **evfs_file;
 
     if( !vfs_file.Open(VFSFlags::OF_Read, _cancel_checker) )
         return std::nullopt;
 
     const std::string_view name = utility::PathManip::Filename(_vfs_filepath);
-    if( name.empty() )
+    if( name.empty() || name == "." || name == ".." || name.contains('/') )
         return std::nullopt;
 
     auto native_file = _temp_storage.OpenFile(name);
@@ -364,6 +372,7 @@ std::optional<std::filesystem::path> CopyFileToTempStorage(const std::string &_v
 
     constexpr size_t bufsz = 256ULL * 1024ULL;
     std::unique_ptr<char[]> buf = std::make_unique<char[]>(bufsz);
+    uint64_t total_written = 0;
 
     while( true ) {
         if( _cancel_checker && _cancel_checker() )
@@ -371,19 +380,26 @@ std::optional<std::filesystem::path> CopyFileToTempStorage(const std::string &_v
         const std::expected<size_t, Error> res_read = vfs_file.Read(buf.get(), bufsz);
         if( !res_read )
             return std::nullopt;
-        if( res_read == 0 )
+        if( *res_read == 0 )
             break;
-        ssize_t to_write = *res_read;
-        ssize_t res_write = 0;
-        auto bufp = &buf[0];
+        if( *res_read > _max_size - total_written )
+            return std::nullopt;
+        total_written += *res_read;
+
+        ssize_t to_write = static_cast<ssize_t>(*res_read);
+        const char *bufp = buf.get();
         while( to_write > 0 ) {
-            res_write = write(native_file->file_descriptor, bufp, to_write);
-            if( res_write >= 0 ) {
+            const ssize_t res_write = write(native_file->file_descriptor, bufp, static_cast<size_t>(to_write));
+            if( res_write > 0 ) {
                 to_write -= res_write;
                 bufp += res_write;
             }
-            else
+            else if( res_write < 0 && errno == EINTR ) {
+                continue;
+            }
+            else {
                 return std::nullopt;
+            }
         }
     }
 
@@ -438,6 +454,8 @@ Traverse(const std::string &_vfs_dirpath, VFSHost &_host, const std::function<bo
         const auto block = [&](const VFSDirEnt &_dirent) -> bool {
             if( _cancel_checker && _cancel_checker() )
                 return false;
+            if( _dirent.name.empty() || _dirent.name == "." || _dirent.name == ".." || _dirent.name.contains('/') )
+                return false;
 
             const std::string full_entry_path = fmt::format("{}/{}", current.src_full_path, _dirent.name);
             const std::expected<VFSStat, Error> st = _host.Stat(full_entry_path, VFSFlags::F_NoFollow, _cancel_checker);
@@ -470,7 +488,8 @@ static size_t CalculateSumOfRegEntriesSizes(const std::vector<TraversedFSEntry> 
 static std::expected<void, Error> ExtractRegFile(const std::string &_vfs_path,
                                                  VFSHost &_host,
                                                  const std::string &_native_path,
-                                                 const std::function<bool()> &_cancel_checker)
+                                                 const std::function<bool()> &_cancel_checker,
+                                                 uint64_t &_remaining_budget)
 {
     const std::expected<VFSFilePtr, nc::Error> efile = _host.CreateFile(_vfs_path, _cancel_checker);
     if( !efile )
@@ -480,7 +499,9 @@ static std::expected<void, Error> ExtractRegFile(const std::string &_vfs_path,
     if( const std::expected<void, Error> rc = file.Open(VFSFlags::OF_Read, _cancel_checker); !rc )
         return rc;
 
-    const auto fd = open(_native_path.c_str(), O_EXLOCK | O_NONBLOCK | O_RDWR | O_CREAT, S_IRUSR | S_IWUSR);
+    const auto fd = open(_native_path.c_str(),
+                         O_EXLOCK | O_NONBLOCK | O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                         S_IRUSR | S_IWUSR);
     if( fd < 0 )
         return std::unexpected(Error{Error::POSIX, errno});
     const auto close_fd = at_scope_end([&] { close(fd); });
@@ -492,18 +513,30 @@ static std::expected<void, Error> ExtractRegFile(const std::string &_vfs_path,
     constexpr size_t bufsz = 256ULL * 1024ULL;
     std::unique_ptr<char[]> buf = std::make_unique<char[]>(bufsz);
     while( true ) {
+        if( _cancel_checker && _cancel_checker() )
+            return std::unexpected(Error{Error::POSIX, ECANCELED});
         const std::expected<size_t, Error> res_read = file.Read(buf.get(), bufsz);
         if( !res_read )
             return std::unexpected(res_read.error());
-        if( res_read == 0 )
+        if( *res_read == 0 )
             break;
-        ssize_t to_write = *res_read;
+        if( *res_read > _remaining_budget )
+            return std::unexpected(Error{Error::POSIX, EFBIG});
+        _remaining_budget -= *res_read;
+
+        ssize_t to_write = static_cast<ssize_t>(*res_read);
+        const char *bufp = buf.get();
         while( to_write > 0 ) {
-            const ssize_t res_write = write(fd, buf.get(), to_write);
-            if( res_write >= 0 )
+            const ssize_t res_write = write(fd, bufp, static_cast<size_t>(to_write));
+            if( res_write > 0 ) {
                 to_write -= res_write;
+                bufp += res_write;
+            }
+            else if( res_write < 0 && errno == EINTR ) {
+                continue;
+            }
             else {
-                return std::unexpected(Error{Error::POSIX, errno});
+                return std::unexpected(Error{Error::POSIX, res_write == 0 ? EIO : errno});
             }
         }
     }
@@ -525,7 +558,8 @@ static std::expected<void, Error> ExtractRegFile(const std::string &_vfs_path,
 static bool ExtractEntry(const TraversedFSEntry &_entry,
                          VFSHost &_host,
                          const std::string &_base_path,
-                         const std::function<bool()> &_cancel_checker)
+                         const std::function<bool()> &_cancel_checker,
+                         uint64_t &_remaining_budget)
 {
     assert(utility::PathManip::HasTrailingSlash(_base_path));
 
@@ -538,7 +572,8 @@ static bool ExtractEntry(const TraversedFSEntry &_entry,
     }
     else {
         // reg file
-        const auto rc = ExtractRegFile(_entry.src_full_path, _host, target_tmp_path, _cancel_checker);
+        const auto rc =
+            ExtractRegFile(_entry.src_full_path, _host, target_tmp_path, _cancel_checker, _remaining_budget);
         if( !rc )
             return false;
     }
@@ -560,13 +595,21 @@ std::optional<std::filesystem::path> CopyDirectoryToTempStorage(const std::strin
     if( total_size > _max_total_size )
         return {};
 
-    assert(traversed->empty() == false);
+    assert(!traversed->empty());
+    if( traversed->front().rel_path.empty() || traversed->front().rel_path == "." ||
+        traversed->front().rel_path == ".." || traversed->front().rel_path.contains('/') )
+        return {};
 
     const std::optional<std::string> tmp_dir = _temp_storage.MakeDirectory(traversed->front().rel_path);
     if( tmp_dir == std::nullopt )
         return {};
+    auto cleanup_tmp_dir = at_scope_end([&] {
+        std::error_code ec;
+        std::filesystem::remove_all(*tmp_dir, ec);
+    });
 
     const auto base_path = EnsureTrailingSlash(std::filesystem::path{*tmp_dir}.parent_path().parent_path().native());
+    uint64_t remaining_budget = _max_total_size;
 
     for( auto i = std::next(traversed->begin()), e = traversed->end(); i != e; ++i ) {
         if( _cancel_checker && _cancel_checker() )
@@ -574,10 +617,11 @@ std::optional<std::filesystem::path> CopyDirectoryToTempStorage(const std::strin
 
         const auto &entry = *i;
 
-        if( !ExtractEntry(entry, _host, base_path, _cancel_checker) )
+        if( !ExtractEntry(entry, _host, base_path, _cancel_checker, remaining_budget) )
             return {};
     }
 
+    cleanup_tmp_dir.disengage();
     return tmp_dir;
 }
 

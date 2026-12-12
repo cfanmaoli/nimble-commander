@@ -58,37 +58,54 @@ std::expected<void, Error> File::Open(unsigned long _open_flags, const VFSCancel
         }
     }
 
-    m_Connection = std::move(*conn);
-    m_Handle = *handle;
-    m_Position = 0;
-    m_Size = static_cast<ssize_t>(attrs->size);
+    {
+        const std::lock_guard lock{m_IOLock};
+        m_Connection = std::move(*conn);
+        m_Handle = *handle;
+        m_Position = 0;
+        m_Size = static_cast<ssize_t>(attrs->size);
+    }
 
     return {};
 }
 
-bool File::IsOpened() const
+bool File::IsOpenedUnlocked() const noexcept
 {
     return m_Connection && m_Handle;
 }
 
+bool File::IsOpened() const
+{
+    const std::lock_guard lock{m_IOLock};
+    return IsOpenedUnlocked();
+}
+
 std::expected<void, Error> File::Close()
 {
+    std::unique_ptr<Session> conn;
+    std::optional<Handle> handle;
+    {
+        const std::lock_guard lock{m_IOLock};
+        conn = std::move(m_Connection);
+        handle = m_Handle;
+        m_Handle.reset();
+        m_Position = 0;
+        m_Size = 0;
+    }
+
     std::expected<void, Error> rc;
-    if( m_Connection && m_Handle )
-        rc = m_Connection->Close(*m_Handle);
-    m_Handle.reset();
+    if( conn && handle )
+        rc = conn->Close(*handle);
 
-    if( m_Connection )
-        std::dynamic_pointer_cast<SFTPHost>(Host())->ReturnConnection(std::move(m_Connection));
+    if( conn )
+        std::dynamic_pointer_cast<SFTPHost>(Host())->ReturnConnection(std::move(conn));
 
-    m_Position = 0;
-    m_Size = 0;
     return rc;
 }
 
 VFSFile::ReadParadigm File::GetReadParadigm() const
 {
-    return VFSFile::ReadParadigm::Seek;
+    return VFSFile::ReadParadigm::Random;
 }
 
 VFSFile::WriteParadigm File::GetWriteParadigm() const
@@ -98,7 +115,8 @@ VFSFile::WriteParadigm File::GetWriteParadigm() const
 
 std::expected<uint64_t, Error> File::Seek(off_t _off, int _basis)
 {
-    if( !IsOpened() )
+    const std::lock_guard lock{m_IOLock};
+    if( !IsOpenedUnlocked() )
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
     int64_t req = 0;
@@ -108,6 +126,8 @@ std::expected<uint64_t, Error> File::Seek(off_t _off, int _basis)
         req = m_Position + _off;
     else if( _basis == VFSFile::Seek_End )
         req = m_Size + _off;
+    else
+        return std::unexpected(Error{Error::POSIX, EINVAL});
 
     if( req < 0 )
         return std::unexpected(Error{Error::POSIX, EINVAL});
@@ -118,7 +138,8 @@ std::expected<uint64_t, Error> File::Seek(off_t _off, int _basis)
 
 std::expected<size_t, Error> File::Read(void *_buf, size_t _size)
 {
-    if( !IsOpened() )
+    const std::lock_guard lock{m_IOLock};
+    if( !IsOpenedUnlocked() )
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
     const std::expected<size_t, Error> rc = m_Connection->Read(*m_Handle, m_Position, _buf, _size);
@@ -129,9 +150,25 @@ std::expected<size_t, Error> File::Read(void *_buf, size_t _size)
     return *rc;
 }
 
+std::expected<size_t, Error> File::ReadAt(off_t _pos, void *_buf, size_t _size)
+{
+    if( _pos < 0 )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    const std::lock_guard lock{m_IOLock};
+    if( !IsOpenedUnlocked() )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    if( _pos >= m_Size || _size == 0 )
+        return size_t{0};
+
+    return m_Connection->Read(*m_Handle, static_cast<uint64_t>(_pos), _buf, _size);
+}
+
 std::expected<size_t, Error> File::Write(const void *_buf, size_t _size)
 {
-    if( !IsOpened() )
+    const std::lock_guard lock{m_IOLock};
+    if( !IsOpenedUnlocked() )
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
     const std::expected<size_t, Error> rc = m_Connection->Write(*m_Handle, m_Position, _buf, _size);
@@ -145,7 +182,8 @@ std::expected<size_t, Error> File::Write(const void *_buf, size_t _size)
 
 std::expected<uint64_t, Error> File::Pos() const
 {
-    if( !IsOpened() )
+    const std::lock_guard lock{m_IOLock};
+    if( !IsOpenedUnlocked() )
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
     return m_Position;
@@ -153,7 +191,8 @@ std::expected<uint64_t, Error> File::Pos() const
 
 std::expected<uint64_t, Error> File::Size() const
 {
-    if( !IsOpened() )
+    const std::lock_guard lock{m_IOLock};
+    if( !IsOpenedUnlocked() )
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
     return m_Size;
@@ -161,7 +200,8 @@ std::expected<uint64_t, Error> File::Size() const
 
 bool File::Eof() const
 {
-    if( !IsOpened() ) {
+    const std::lock_guard lock{m_IOLock};
+    if( !IsOpenedUnlocked() ) {
         return true;
     }
 
@@ -170,11 +210,17 @@ bool File::Eof() const
 
 std::expected<size_t, Error> File::PreferredIOSize() const
 {
-    if( !IsOpened() )
+    const std::lock_guard lock{m_IOLock};
+    if( !IsOpenedUnlocked() )
         return std::unexpected(Error{Error::POSIX, EINVAL});
     if( const size_t size = m_Connection->PreferredIOSize(); size != 0 )
         return size;
     return VFSFile::PreferredIOSize();
+}
+
+std::shared_ptr<VFSFile> File::Clone() const
+{
+    return std::make_shared<File>(Path(), std::dynamic_pointer_cast<SFTPHost>(Host()));
 }
 
 } // namespace nc::vfs::sftp

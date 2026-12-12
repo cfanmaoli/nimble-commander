@@ -583,7 +583,7 @@ TEST_CASE(PREFIX "Large-directory LRU cache hits, catches up on mutations, respe
     host.ClearDirectoryCache();
     host.SetDirectoryCacheMinEntries(10);
     const auto restore_cache = at_scope_end([&] {
-        host.SetDirectoryCacheMinEntries(50'000);
+        host.SetDirectoryCacheMinEntries(10'000);
         host.ClearDirectoryCache();
     });
 
@@ -630,9 +630,21 @@ TEST_CASE(PREFIX "Large-directory LRU cache hits, catches up on mutations, respe
     REQUIRE(forced);
     CHECK(forced->get() != after_mutation->get());
 
-    // LRU capacity is 2: caching d2 and d3 evicts d1.
+    // LRU capacity is 8: caching d2..d8 keeps d1 cached, and caching a 9th directory evicts d1.
     REQUIRE(host.FetchDirectoryListing(d2.native(), 0));
     REQUIRE(host.FetchDirectoryListing(d3.native(), 0));
+    for( int extra = 4; extra <= 8; ++extra ) {
+        const auto dx = make_dir(fmt::format("dir{}", extra), 12);
+        REQUIRE(host.FetchDirectoryListing(dx.native(), 0));
+    }
+    // Check d2..d8 filled slots 1..7 alongside d1 (8 total); touch d2..d8 so d1 becomes LRU, then insert dir9.
+    REQUIRE(host.FetchDirectoryListing(d2.native(), 0));
+    REQUIRE(host.FetchDirectoryListing(d3.native(), 0));
+    for( int extra = 4; extra <= 8; ++extra )
+        REQUIRE(host.FetchDirectoryListing((tmp.directory / fmt::format("dir{}", extra)).native(), 0));
+    const auto d9 = make_dir("dir9", 12);
+    REQUIRE(host.FetchDirectoryListing(d9.native(), 0));
+
     const auto d1_reloaded = host.FetchDirectoryListing(d1.native(), 0);
     REQUIRE(d1_reloaded);
     CHECK(d1_reloaded->get() != forced->get());
@@ -655,7 +667,7 @@ TEST_CASE(PREFIX "DirectoryCache concurrent readers never observe stale unpatche
     host.ClearDirectoryCache();
     host.SetDirectoryCacheMinEntries(10);
     const auto restore_cache = at_scope_end([&] {
-        host.SetDirectoryCacheMinEntries(50'000);
+        host.SetDirectoryCacheMinEntries(10'000);
         host.ClearDirectoryCache();
     });
 
@@ -721,7 +733,7 @@ TEST_CASE(PREFIX "DirectoryCache tracks CreateFile writes and deduplicates case-
     host.ClearDirectoryCache();
     host.SetDirectoryCacheMinEntries(10);
     const auto restore_cache = at_scope_end([&] {
-        host.SetDirectoryCacheMinEntries(50'000);
+        host.SetDirectoryCacheMinEntries(10'000);
         host.ClearDirectoryCache();
     });
 
@@ -875,6 +887,46 @@ TEST_CASE(PREFIX "ReadDirAttributesStat streams batches with bounded-parallel fs
         true);
     CHECK(bulk_rc == ENOTSUP);
     CHECK(spy.saw_prefer_helper);
+}
+
+TEST_CASE(PREFIX "CalculateDirectorySize sums nested regular files and symlink byte lengths without following links")
+{
+    const TestDir tmp;
+    const auto root = tmp.directory / "calc_size_root";
+    const auto outside = tmp.directory / "outside_big.bin";
+    REQUIRE(std::filesystem::create_directories(root / "sub1" / "deep"));
+    REQUIRE(std::filesystem::create_directories(root / "sub2"));
+
+    {
+        std::ofstream out(outside, std::ios::binary);
+        out << std::string(4096, 'X');
+    }
+    {
+        std::ofstream f1(root / "a.bin", std::ios::binary);
+        f1 << std::string(123, 'a');
+    }
+    {
+        std::ofstream f2(root / "sub1" / "deep" / "b.bin", std::ios::binary);
+        f2 << std::string(456, 'b');
+    }
+    {
+        std::ofstream f3(root / "sub2" / "c.bin", std::ios::binary);
+        f3 << std::string(789, 'c');
+    }
+    // Symlink pointing to 4096-byte outside target; only symlink target string length must be counted, never 4096.
+    const std::string link_target = "../outside_big.bin";
+    REQUIRE(::symlink(link_target.c_str(), (root / "sub1" / "ext_link").c_str()) == 0);
+    // Directory symlink pointing back to root must not cause infinite recursion or double-count root.
+    REQUIRE(::symlink("..", (root / "sub2" / "loop_dir_link").c_str()) == 0);
+
+    const uint64_t expected_bytes = 123 + 456 + 789 + link_target.size() + 2; // ".." is 2 bytes
+    const auto res = host().CalculateDirectorySize(root.native());
+    REQUIRE(res);
+    CHECK(*res == expected_bytes);
+
+    const auto missing = host().CalculateDirectorySize((tmp.directory / "no_such_dir").native());
+    REQUIRE(!missing);
+    CHECK(missing.error() == Error{Error::POSIX, ENOENT});
 }
 } // namespace VFSNativeTests
 

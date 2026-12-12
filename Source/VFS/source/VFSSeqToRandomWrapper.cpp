@@ -11,6 +11,7 @@
 #include <fmt/core.h>
 #include <sys/fcntl.h>
 #include <sys/param.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 using namespace nc;
@@ -101,9 +102,19 @@ VFSSeqToRandomROWrapperFile::OpenBackend(unsigned long _flags,
         }
     }
     else {
+        if( *seq_file_size > MaxCachedOnDisk )
+            return std::unexpected(Error{Error::POSIX, EFBIG});
+
+        const auto &tmp_dir = nc::base::CommonPaths::AppTemporaryDirectory();
+        struct statvfs vfs_stat{};
+        if( ::statvfs(tmp_dir.c_str(), &vfs_stat) == 0 ) {
+            const uint64_t avail_bytes = static_cast<uint64_t>(vfs_stat.f_bavail) * vfs_stat.f_frsize;
+            if( avail_bytes < *seq_file_size + MinFreeDiskReserve )
+                return std::unexpected(Error{Error::POSIX, ENOSPC});
+        }
+
         // we need to write it into a temp dir and delete it upon finish
-        auto pattern_buf =
-            fmt::format("{}{}.vfs.XXXXXX", nc::base::CommonPaths::AppTemporaryDirectory(), nc::utility::GetBundleID());
+        auto pattern_buf = fmt::format("{}{}.vfs.XXXXXX", tmp_dir, nc::utility::GetBundleID());
 
         const int fd = mkstemp(pattern_buf.data());
 
@@ -119,37 +130,39 @@ VFSSeqToRandomROWrapperFile::OpenBackend(unsigned long _flags,
 
         constexpr uint64_t bufsz = 256ULL * 1024ULL;
         const std::unique_ptr<char[]> buf = std::make_unique<char[]>(bufsz);
-        const uint64_t left_read = backend->m_Size;
         ssize_t total_wrote = 0;
 
-        while( true ) {
+        while( total_wrote < backend->m_Size ) {
+            const uint64_t left_read = static_cast<uint64_t>(backend->m_Size - total_wrote);
             const std::expected<size_t, nc::Error> res = m_SeqFile->Read(buf.get(), std::min(bufsz, left_read));
             if( !res )
                 return std::unexpected(res.error());
 
-            if( res == 0 ) {
-                if( total_wrote == backend->m_Size )
-                    break;
-                else
-                    return std::unexpected(Error{Error::POSIX, EIO}); // unexpected EOF
+            if( *res == 0 ) {
+                return std::unexpected(Error{Error::POSIX, EIO}); // unexpected EOF
             }
 
             if( _cancel_checker && _cancel_checker() )
                 return std::unexpected(Error{Error::POSIX, ECANCELED});
 
-            ssize_t res_read = *res;
-            ssize_t res_write;
+            ssize_t res_read = static_cast<ssize_t>(*res);
+            const char *write_ptr = buf.get();
             while( res_read > 0 ) {
-                res_write = write(backend->m_FD, buf.get(), res_read);
-                if( res_write >= 0 ) {
+                const ssize_t res_write = write(backend->m_FD, write_ptr, static_cast<size_t>(res_read));
+                if( res_write > 0 ) {
                     res_read -= res_write;
+                    write_ptr += res_write;
                     total_wrote += res_write;
 
                     if( _progress )
-                        _progress(total_wrote, backend->m_Size);
+                        _progress(static_cast<uint64_t>(total_wrote), static_cast<uint64_t>(backend->m_Size));
                 }
-                else
-                    return std::unexpected(Error{Error::POSIX, errno});
+                else if( res_write < 0 && errno == EINTR ) {
+                    continue;
+                }
+                else {
+                    return std::unexpected(Error{Error::POSIX, res_write == 0 ? EIO : errno});
+                }
             }
         }
     }

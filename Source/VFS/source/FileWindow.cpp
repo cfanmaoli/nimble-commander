@@ -28,19 +28,26 @@ std::expected<void, Error> FileWindow::Attach(const std::shared_ptr<VFSFile> &_f
     if( !file_size )
         return std::unexpected(file_size.error());
 
-    m_File = _file;
-    m_WindowSize = std::min(*file_size, static_cast<uint64_t>(_window_size));
-    m_Window = std::make_unique<uint8_t[]>(m_WindowSize);
-    m_WindowPos = 0;
+    const size_t window_size = std::min<uint64_t>(*file_size, static_cast<uint64_t>(std::max(0, _window_size)));
+    auto window = std::make_unique<uint8_t[]>(window_size);
 
+    m_File = _file;
     if( m_File->GetReadParadigm() == VFSFile::ReadParadigm::Random ) {
-        if( const std::expected<void, Error> ret = ReadFileWindowRandomPart(0, m_WindowSize); !ret )
+        if( const std::expected<void, Error> ret = ReadFileWindowRandomPart(0, window.get(), window_size); !ret ) {
+            m_File.reset();
             return std::unexpected(ret.error());
+        }
     }
     else {
-        if( const std::expected<void, Error> ret = ReadFileWindowSeqPart(0, m_WindowSize); !ret )
+        if( const std::expected<void, Error> ret = ReadFileWindowSeqPart(window.get(), window_size); !ret ) {
+            m_File.reset();
             return std::unexpected(ret.error());
+        }
     }
+
+    m_WindowSize = window_size;
+    m_Window = std::move(window);
+    m_WindowPos = 0;
 
     return {};
 }
@@ -49,49 +56,36 @@ void FileWindow::CloseFile()
 {
     m_File.reset();
     m_Window.reset();
-    m_WindowPos = -1;
-    m_WindowSize = -1;
+    m_WindowPos = std::numeric_limits<size_t>::max();
+    m_WindowSize = std::numeric_limits<size_t>::max();
 }
 
-std::expected<void, Error> FileWindow::ReadFileWindowRandomPart(size_t _offset, size_t _len)
+std::expected<void, Error> FileWindow::ReadFileWindowRandomPart(size_t _file_offset, uint8_t *_dst, size_t _len)
 {
-    if( _len == 0 )
-        return {};
-
-    if( _offset + _len > m_WindowSize )
-        return std::unexpected(Error{Error::POSIX, EINVAL});
-
-    const std::expected<size_t, Error> readret = m_File->ReadAt(m_WindowPos + _offset, m_Window.get() + _offset, _len);
-    if( !readret )
-        return std::unexpected(readret.error());
-
-    if( readret == 0 )
-        return std::unexpected(Error{Error::POSIX, EIO});
-
-    if( *readret < _len )
-        return ReadFileWindowRandomPart(_offset + *readret, _len - *readret);
-
+    size_t done = 0;
+    while( done < _len ) {
+        const std::expected<size_t, Error> readret =
+            m_File->ReadAt(static_cast<off_t>(_file_offset) + static_cast<off_t>(done), _dst + done, _len - done);
+        if( !readret )
+            return std::unexpected(readret.error());
+        if( *readret == 0 )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        done += *readret;
+    }
     return {};
 }
 
-std::expected<void, Error> FileWindow::ReadFileWindowSeqPart(size_t _offset, size_t _len)
+std::expected<void, Error> FileWindow::ReadFileWindowSeqPart(uint8_t *_dst, size_t _len)
 {
-    if( _len == 0 )
-        return {};
-
-    if( _offset + _len > m_WindowSize )
-        return std::unexpected(Error{Error::POSIX, EINVAL});
-
-    const std::expected<size_t, Error> readret = m_File->Read(m_Window.get() + _offset, _len);
-    if( !readret )
-        return std::unexpected(readret.error());
-
-    if( readret == 0 )
-        return std::unexpected(Error{Error::POSIX, EIO});
-
-    if( *readret < _len )
-        return ReadFileWindowSeqPart(_offset + *readret, _len - *readret);
-
+    size_t done = 0;
+    while( done < _len ) {
+        const std::expected<size_t, Error> readret = m_File->Read(_dst + done, _len - done);
+        if( !readret )
+            return std::unexpected(readret.error());
+        if( *readret == 0 )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        done += *readret;
+    }
     return {};
 }
 
@@ -107,7 +101,7 @@ std::expected<void, Error> FileWindow::MoveWindow(size_t _offset)
     if( !file_size )
         return std::unexpected(file_size.error());
 
-    if( _offset + m_WindowSize > *file_size )
+    if( _offset > *file_size || m_WindowSize > *file_size - _offset )
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
     switch( m_File->GetReadParadigm() ) {
@@ -126,54 +120,75 @@ std::expected<void, Error> FileWindow::MoveWindow(size_t _offset)
 
 std::expected<void, Error> FileWindow::DoMoveWindowRandom(size_t _offset)
 {
-    // check for overlapping window movements
+    // Validate the incoming disk read into temporary storage BEFORE mutating m_Window or m_WindowPos,
+    // so concurrent file truncation or I/O errors leave the existing window completely intact.
     if( _offset >= m_WindowPos && _offset <= m_WindowPos + m_WindowSize ) {
-        // the new offset is within current window, read only unknown data
-        std::memmove(m_Window.get(), m_Window.get() + _offset - m_WindowPos, m_WindowSize - (_offset - m_WindowPos));
-        const size_t off = m_WindowSize - (_offset - m_WindowPos);
-        const size_t len = _offset - m_WindowPos;
+        const size_t shift = _offset - m_WindowPos;
+        const size_t keep = m_WindowSize - shift;
+        auto delta = std::make_unique<uint8_t[]>(shift);
+        if( const auto rc = ReadFileWindowRandomPart(_offset + keep, delta.get(), shift); !rc )
+            return rc;
+
+        std::memmove(m_Window.get(), m_Window.get() + shift, keep);
+        if( shift > 0 )
+            std::memcpy(m_Window.get() + keep, delta.get(), shift);
         m_WindowPos = _offset;
-        return ReadFileWindowRandomPart(off, len);
+        return {};
     }
-    else if( _offset + m_WindowSize >= m_WindowPos && _offset <= m_WindowPos ) {
-        // the new offset is before current offset, but windows do overlap
-        std::memmove(m_Window.get() + m_WindowPos - _offset, m_Window.get(), _offset + m_WindowSize - m_WindowPos);
-        const size_t off = 0;
-        const size_t len = m_WindowPos - _offset;
+    else if( _offset < m_WindowPos && _offset + m_WindowSize >= m_WindowPos ) {
+        const size_t shift = m_WindowPos - _offset;
+        const size_t keep = m_WindowSize - shift;
+        auto delta = std::make_unique<uint8_t[]>(shift);
+        if( const auto rc = ReadFileWindowRandomPart(_offset, delta.get(), shift); !rc )
+            return rc;
+
+        std::memmove(m_Window.get() + shift, m_Window.get(), keep);
+        std::memcpy(m_Window.get(), delta.get(), shift);
         m_WindowPos = _offset;
-        return ReadFileWindowRandomPart(off, len);
+        return {};
     }
     else {
-        // no overlapping - just move and read all window
+        auto fresh = std::make_unique<uint8_t[]>(m_WindowSize);
+        if( const auto rc = ReadFileWindowRandomPart(_offset, fresh.get(), m_WindowSize); !rc )
+            return rc;
+
+        m_Window = std::move(fresh);
         m_WindowPos = _offset;
-        return ReadFileWindowRandomPart(0, m_WindowSize);
+        return {};
     }
 }
 
 std::expected<void, Error> FileWindow::DoMoveWindowSeek(size_t _offset)
 {
-    // TODO: not efficient implementation, update me
     const std::expected<uint64_t, Error> ret = m_File->Seek(_offset, VFSFile::Seek_Set);
     if( !ret )
         return std::unexpected(ret.error());
 
+    auto fresh = std::make_unique<uint8_t[]>(m_WindowSize);
+    if( const auto read_rc = ReadFileWindowSeqPart(fresh.get(), m_WindowSize); !read_rc )
+        return read_rc;
+
+    m_Window = std::move(fresh);
     m_WindowPos = _offset;
-    return ReadFileWindowSeqPart(0, m_WindowSize);
+    return {};
 }
 
 std::expected<void, Error> FileWindow::DoMoveWindowSeqential(size_t _offset)
 {
     // check for possible variants
     if( _offset >= m_WindowPos && _offset <= m_WindowPos + m_WindowSize ) {
-        // overlapping
-        std::memmove(m_Window.get(), m_Window.get() + _offset - m_WindowPos, m_WindowSize - (_offset - m_WindowPos));
-        const size_t off = m_WindowSize - (_offset - m_WindowPos);
-        const size_t len = _offset - m_WindowPos;
+        const size_t shift = _offset - m_WindowPos;
+        const size_t keep = m_WindowSize - shift;
+        auto delta = std::make_unique<uint8_t[]>(shift);
+        if( const auto ret = ReadFileWindowSeqPart(delta.get(), shift); !ret )
+            return ret;
+
+        std::memmove(m_Window.get(), m_Window.get() + shift, keep);
+        if( shift > 0 )
+            std::memcpy(m_Window.get() + keep, delta.get(), shift);
         m_WindowPos = _offset;
-        const std::expected<void, Error> ret = ReadFileWindowSeqPart(off, len);
-        if( ret )
-            assert(ssize_t(m_WindowPos + m_WindowSize) == m_File->Pos());
-        return ret;
+        assert(ssize_t(m_WindowPos + m_WindowSize) == m_File->Pos());
+        return {};
     }
     else if( _offset >= m_WindowPos ) {
         // need to move forward
@@ -181,14 +196,21 @@ std::expected<void, Error> FileWindow::DoMoveWindowSeqential(size_t _offset)
         if( !pos )
             return std::unexpected(pos.error());
 
-        assert(*pos < _offset);
-        const size_t to_skip = _offset - *m_File->Pos();
+        assert(*pos <= _offset);
+        const size_t to_skip = _offset - *pos;
 
-        if( const std::expected<void, nc::Error> ret = m_File->Skip(to_skip); !ret )
-            return ret;
+        if( to_skip > 0 ) {
+            if( const std::expected<void, nc::Error> ret = m_File->Skip(to_skip); !ret )
+                return ret;
+        }
 
+        auto fresh = std::make_unique<uint8_t[]>(m_WindowSize);
+        if( const auto read_rc = ReadFileWindowSeqPart(fresh.get(), m_WindowSize); !read_rc )
+            return read_rc;
+
+        m_Window = std::move(fresh);
         m_WindowPos = _offset;
-        return ReadFileWindowSeqPart(0, m_WindowSize);
+        return {};
     }
     else // invalid case - moving back was requested
         return std::unexpected(Error{Error::POSIX, EINVAL});

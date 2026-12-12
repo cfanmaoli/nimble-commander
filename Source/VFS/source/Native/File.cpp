@@ -7,6 +7,7 @@
 #include "File.h"
 #include "Host.h"
 #include <algorithm>
+#include <vector>
 
 namespace nc::vfs::native {
 
@@ -25,9 +26,10 @@ std::expected<void, Error> File::Open(unsigned long _open_flags,
     auto &io = routedio::RoutedIO::Default;
     const auto fs_info = std::dynamic_pointer_cast<NativeHost>(Host())->NativeFSManager().VolumeFromPath(Path());
 
-    int openflags = O_NONBLOCK;
+    int openflags = O_NONBLOCK | O_CLOEXEC;
 
-    if( fs_info && fs_info->interfaces.file_lock )
+    if( (_open_flags & VFSFlags::OF_ShLock) != 0 && fs_info && fs_info->interfaces.file_lock &&
+        (_open_flags & VFSFlags::OF_Directory) == 0 )
         openflags |= O_SHLOCK;
     if( (_open_flags & (VFSFlags::OF_Read | VFSFlags::OF_Write)) == (VFSFlags::OF_Read | VFSFlags::OF_Write) )
         openflags |= O_RDWR;
@@ -36,19 +38,30 @@ std::expected<void, Error> File::Open(unsigned long _open_flags,
     else if( (_open_flags & VFSFlags::OF_Write) != 0 )
         openflags |= O_WRONLY;
 
-    if( _open_flags & VFSFlags::OF_Create )
+    if( (_open_flags & VFSFlags::OF_Create) != 0 )
         openflags |= O_CREAT;
-    if( _open_flags & VFSFlags::OF_NoExist )
+    if( (_open_flags & VFSFlags::OF_NoExist) != 0 )
         openflags |= O_EXCL;
+    if( (_open_flags & VFSFlags::OF_Truncate) != 0 )
+        openflags |= O_TRUNC;
+    if( (_open_flags & VFSFlags::OF_Append) != 0 )
+        openflags |= O_APPEND;
+    if( (_open_flags & VFSFlags::OF_Directory) != 0 )
+        openflags |= O_DIRECTORY;
 
-    const int mode = _open_flags & (S_IRWXU | S_IRWXG | S_IRWXO);
+    const int mode = static_cast<int>(_open_flags & (S_IRWXU | S_IRWXG | S_IRWXO));
 
     m_FD = io.open(Path(), openflags, mode);
+    if( m_FD < 0 && (openflags & O_SHLOCK) != 0 && ((openflags & O_EXCL) == 0 || errno != EEXIST) ) {
+        openflags &= ~O_SHLOCK;
+        m_FD = io.open(Path(), openflags, mode);
+    }
     if( m_FD < 0 ) {
         return std::unexpected(Error{Error::POSIX, errno});
     }
 
-    if( (_open_flags & VFSFlags::OF_Read) != 0 && (_open_flags & VFSFlags::OF_Create) == 0 ) {
+    if( (_open_flags & VFSFlags::OF_Read) != 0 && (_open_flags & VFSFlags::OF_Create) == 0 &&
+        (_open_flags & VFSFlags::OF_Directory) == 0 ) {
         struct stat st{};
         if( ::fstat(m_FD, &st) == 0 && (st.st_flags & SF_DATALESS) != 0 ) {
             close(m_FD);
@@ -60,15 +73,23 @@ std::expected<void, Error> File::Open(unsigned long _open_flags,
 
     fcntl(m_FD, F_SETFL, fcntl(m_FD, F_GETFL) & ~O_NONBLOCK);
 
-    if( _open_flags & VFSFlags::OF_NoCache )
+    if( (_open_flags & VFSFlags::OF_NoCache) != 0 )
         fcntl(m_FD, F_NOCACHE, 1);
 
     m_Position = 0;
     m_OpenFlags = _open_flags;
-    m_Size = lseek(m_FD, 0, SEEK_END);
-    lseek(m_FD, 0, SEEK_SET);
+    if( (_open_flags & VFSFlags::OF_Directory) != 0 ) {
+        m_Size = 0;
+    }
+    else {
+        m_Size = lseek(m_FD, 0, SEEK_END);
+        if( (_open_flags & VFSFlags::OF_Append) != 0 )
+            m_Position = std::max<ssize_t>(m_Size, 0);
+        else
+            lseek(m_FD, 0, SEEK_SET);
+    }
 
-    if( (_open_flags & VFSFlags::OF_Create) != 0 )
+    if( (_open_flags & (VFSFlags::OF_Create | VFSFlags::OF_Truncate)) != 0 )
         if( auto *const native_host = dynamic_cast<NativeHost *>(Host().get()) )
             native_host->NotifyPathMutated(Path());
 
@@ -84,14 +105,17 @@ std::expected<void, Error> File::Close()
 {
     if( m_FD >= 0 ) {
         const unsigned long flags = m_OpenFlags;
-        close(m_FD); // TODO: return errno?
+        const int close_rc = routedio::RoutedIO::Default.close(m_FD);
+        const int close_errno = errno;
         m_FD = -1;
         m_OpenFlags = 0;
         m_Size = 0;
         m_Position = 0;
-        if( (flags & (VFSFlags::OF_Write | VFSFlags::OF_Create)) != 0 )
+        if( (flags & (VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_Truncate)) != 0 )
             if( auto *const native_host = dynamic_cast<NativeHost *>(Host().get()) )
                 native_host->NotifyPathMutated(Path());
+        if( close_rc != 0 )
+            return std::unexpected(Error{Error::POSIX, close_errno});
     }
     return {};
 }
@@ -206,15 +230,15 @@ unsigned File::XAttrCount() const
     if( bf_sz <= 0 ) // on error or if there're no xattrs available for this file
         return 0;
 
-    char *buf = static_cast<char *>(alloca(bf_sz));
-    assert(buf != nullptr);
+    StackAllocator alloc;
+    std::pmr::vector<char> buf(static_cast<size_t>(bf_sz), &alloc);
 
-    const ssize_t ret = flistxattr(m_FD, buf, bf_sz, 0);
+    const ssize_t ret = flistxattr(m_FD, buf.data(), static_cast<size_t>(bf_sz), 0);
     if( ret < 0 )
         return 0;
 
-    const char *s = buf;
-    const char *e = buf + ret;
+    const char *s = buf.data();
+    const char *e = buf.data() + ret;
     unsigned count = 0;
     while( s < e ) {
         ++count;
@@ -232,15 +256,15 @@ void File::XAttrIterateNames(const XAttrIterateNamesCallback &_handler) const
     if( bf_sz <= 0 ) // on error or if there're no xattrs available for this file
         return;
 
-    char *buf = static_cast<char *>(alloca(bf_sz));
-    assert(buf != nullptr);
+    StackAllocator alloc;
+    std::pmr::vector<char> buf(static_cast<size_t>(bf_sz), &alloc);
 
-    const ssize_t ret = flistxattr(m_FD, buf, bf_sz, 0);
+    const ssize_t ret = flistxattr(m_FD, buf.data(), static_cast<size_t>(bf_sz), 0);
     if( ret < 0 )
         return;
 
-    const char *s = buf;
-    const char *e = buf + ret;
+    const char *s = buf.data();
+    const char *e = buf.data() + ret;
     while( s < e ) {
         if( !_handler(s) )
             break;

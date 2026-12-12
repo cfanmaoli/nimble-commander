@@ -2,9 +2,68 @@
 #include "SearchInFile.h"
 #include <Utility/Encodings.h>
 #include <VFS/FileWindow.h>
+#include <algorithm>
+#include <cstring>
 #include <exception>
+#include <string>
+#include <string_view>
 
 namespace nc::vfs {
+
+namespace {
+
+std::optional<std::string> ExtractPureAsciiNeedle(CFStringRef _str)
+{
+    if( _str == nullptr )
+        return std::nullopt;
+    const CFIndex len = CFStringGetLength(_str);
+    if( len <= 0 )
+        return std::nullopt;
+    std::string out;
+    out.resize(static_cast<size_t>(len));
+    for( CFIndex i = 0; i < len; ++i ) {
+        const UniChar ch = CFStringGetCharacterAtIndex(_str, i);
+        if( ch >= 0x80 )
+            return std::nullopt;
+        out[static_cast<size_t>(i)] = static_cast<char>(ch);
+    }
+    return out;
+}
+
+const uint8_t *FindAsciiRaw(const uint8_t *_haystack, size_t _haystack_len, std::string_view _needle, bool _case_sens)
+{
+    if( _needle.empty() || _haystack_len < _needle.size() )
+        return nullptr;
+    if( _case_sens ) {
+        return static_cast<const uint8_t *>(::memmem(_haystack, _haystack_len, _needle.data(), _needle.size()));
+    }
+
+    const auto fold = [](uint8_t _c) noexcept -> uint8_t {
+        return (_c >= 'A' && _c <= 'Z') ? static_cast<uint8_t>(_c - 'A' + 'a') : _c;
+    };
+    const uint8_t first_lower = fold(static_cast<uint8_t>(_needle[0]));
+    const uint8_t first_upper =
+        (first_lower >= 'a' && first_lower <= 'z') ? static_cast<uint8_t>(first_lower - 'a' + 'A') : first_lower;
+    const size_t limit = _haystack_len - _needle.size();
+
+    for( size_t i = 0; i <= limit; ++i ) {
+        const uint8_t c = _haystack[i];
+        if( c != first_lower && c != first_upper )
+            continue;
+        bool match = true;
+        for( size_t j = 1; j < _needle.size(); ++j ) {
+            if( fold(_haystack[i + j]) != fold(static_cast<uint8_t>(_needle[j])) ) {
+                match = false;
+                break;
+            }
+        }
+        if( match )
+            return _haystack + i;
+    }
+    return nullptr;
+}
+
+} // namespace
 
 SearchInFile::SearchInFile(nc::vfs::FileWindow &_file) : m_File(_file)
 {
@@ -82,8 +141,21 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
     if( m_Position >= m_File.FileSize() )
         return Response::EndOfFile; // when finished searching
 
-    if( CFStringGetLength(m_RequestedTextSearch) <= 0 )
+    if( m_RequestedTextSearch == nullptr || CFStringGetLength(m_RequestedTextSearch) <= 0 )
         return Response::Invalid;
+
+    const size_t needle_unichars = static_cast<size_t>(CFStringGetLength(m_RequestedTextSearch));
+    const size_t max_bytes_per_unichar =
+        (m_TextSearchEncoding == utility::Encoding::ENCODING_UTF8) ? size_t{3} : size_t{m_MaximumCodeUnit};
+    const size_t tail_overlap = needle_unichars * max_bytes_per_unichar;
+
+    // Fast path for pure-ASCII non-whole-phrase searches in UTF-8 or single-byte encodings:
+    // scans raw window bytes directly without allocating/decoding millions of UniChars per window.
+    const bool can_use_raw_ascii =
+        !m_SearchOptionsBits.find_whole_phrase && (m_TextSearchEncoding == utility::Encoding::ENCODING_UTF8 ||
+                                                   utility::BytesForCodeUnit(m_TextSearchEncoding) == 1);
+    const std::optional<std::string> ascii_needle =
+        can_use_raw_ascii ? ExtractPureAsciiNeedle(m_RequestedTextSearch) : std::nullopt;
 
     while( true ) {
         if( m_Position >= m_File.FileSize() )
@@ -104,18 +176,51 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
         assert(m_Position >= m_File.WindowPos() &&
                m_Position < m_File.WindowPos() + m_File.WindowSize()); // sanity check
 
+        if( ascii_needle && ascii_needle->size() <= m_File.WindowSize() ) {
+            const auto *const slice_begin = static_cast<const uint8_t *>(m_File.Window()) + left_window_gap;
+            const size_t slice_len = m_File.WindowSize() - left_window_gap;
+            if( const uint8_t *const hit =
+                    FindAsciiRaw(slice_begin, slice_len, *ascii_needle, m_SearchOptionsBits.case_sensitive) ) {
+                const size_t rel_off = static_cast<size_t>(hit - slice_begin);
+                if( _offset != nullptr )
+                    *_offset = m_Position + rel_off;
+                if( _bytes_len != nullptr )
+                    *_bytes_len = ascii_needle->size();
+                m_Position = m_Position + rel_off + ascii_needle->size();
+                return Response::Found;
+            }
+
+            if( m_File.WindowPos() + m_File.WindowSize() < m_File.FileSize() ) {
+                const size_t raw_overlap = !ascii_needle->empty() ? ascii_needle->size() - 1 : 0;
+                const size_t step =
+                    (raw_overlap < m_File.WindowSize()) ? (m_File.WindowSize() - raw_overlap) : size_t{1};
+                m_Position += step;
+            }
+            else {
+                m_Position = m_File.FileSize();
+            }
+            continue;
+        }
+
         // get UniChars from this window using given encoding
         assert(utility::BytesForCodeUnit(m_TextSearchEncoding) <= 2); // TODO: support for UTF-32 in the future
         const bool isodd = (utility::BytesForCodeUnit(m_TextSearchEncoding) == 2) && ((m_File.WindowPos() & 1) == 1);
+        const size_t byte_skip = left_window_gap + (isodd ? 1 : 0);
+        if( byte_skip >= m_File.WindowSize() ) {
+            m_Position = m_File.FileSize();
+            break;
+        }
         utility::InterpretAsUnichar(m_TextSearchEncoding,
-                                    static_cast<const unsigned char *>(m_File.Window()) + left_window_gap +
-                                        (isodd ? 1 : 0),
-                                    m_File.WindowSize() - left_window_gap - (isodd ? 1 : 0),
+                                    static_cast<const unsigned char *>(m_File.Window()) + byte_skip,
+                                    m_File.WindowSize() - byte_skip,
                                     m_DecodedBuffer.get(),
                                     m_DecodedBufferIndx.get(),
                                     &m_DecodedBufferSize);
 
-        assert(m_DecodedBufferSize != 0);
+        if( m_DecodedBufferSize == 0 ) {
+            m_Position = m_File.FileSize();
+            break;
+        }
 
         // use this UniChars to produce a regular CFString
         if( m_DecodedBufferString != nullptr )
@@ -129,12 +234,12 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
         if( result.location == kCFNotFound ) {
             // lets proceed further
             if( m_File.WindowPos() + m_File.WindowSize() < m_File.FileSize() ) { // can move on
-                // left some space in the tail to exclude situations when searched text is cut
-                // between the windows
+                // Leave enough tail bytes so a match straddling two windows is never cut in half,
+                // while guarding against size_t underflow if the search string is >= WindowSize.
                 assert(left_window_gap == 0);
-                assert(size_t(CFStringGetLength(m_RequestedTextSearch) * m_MaximumCodeUnit) < m_File.WindowSize());
-                m_Position =
-                    m_Position + m_File.WindowSize() - (CFStringGetLength(m_RequestedTextSearch) * m_MaximumCodeUnit);
+                const size_t step =
+                    (tail_overlap < m_File.WindowSize()) ? (m_File.WindowSize() - tail_overlap) : size_t{1};
+                m_Position += step;
             }
             else { // this is the end (c)
                 m_Position = m_File.FileSize();
@@ -146,21 +251,21 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
             // array has no entry for its end - the byte length of the window tail has to be used
             // instead. Reading the entry unconditionally overran the buffer by one element.
             const size_t match_end = static_cast<size_t>(result.location + result.length);
-            const size_t match_end_byte = match_end < m_DecodedBufferSize ? m_DecodedBufferIndx[match_end]
-                                                                          : (m_File.WindowSize() - left_window_gap);
+            const size_t match_end_byte =
+                match_end < m_DecodedBufferSize ? m_DecodedBufferIndx[match_end] : (m_File.WindowSize() - byte_skip);
             // check for whole phrase is this option is set
             if( m_SearchOptionsBits.find_whole_phrase && !IsWholePhrase(m_DecodedBufferString, result) ) {
                 // false alarm - just move position beyond found part ang go on
-                m_Position = m_Position + match_end_byte;
+                m_Position = m_Position + (isodd ? 1 : 0) + match_end_byte;
                 continue;
             }
 
             if( _offset != nullptr )
-                *_offset = m_Position + m_DecodedBufferIndx[result.location];
+                *_offset = m_Position + (isodd ? 1 : 0) + m_DecodedBufferIndx[result.location];
 
             if( _bytes_len != nullptr )
                 *_bytes_len = match_end_byte - m_DecodedBufferIndx[result.location];
-            m_Position = m_Position + match_end_byte;
+            m_Position = m_Position + (isodd ? 1 : 0) + match_end_byte;
             return Response::Found;
         }
     }
