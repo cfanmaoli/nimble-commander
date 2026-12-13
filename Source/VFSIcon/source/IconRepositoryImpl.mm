@@ -45,6 +45,8 @@ IconRepositoryImpl::~IconRepositoryImpl()
             ctx->ReleaseWait();
         }
     }
+    if( m_ProductionQueue )
+        m_ProductionQueue->CancelPending();
     m_ProductionQueue.reset();
 }
 
@@ -120,9 +122,6 @@ void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingIt
     if( slot.state == SlotState::Production && !HasFileChanged(slot, _item) )
         return; // nothing to do
 
-    if( m_ProductionQueue->QueueLength() >= m_MaxQueueLength )
-        return; // sorry, too busy atm
-
     const auto context = base::intrusive_ptr{new WorkerContext};
     context->item = _item;
 
@@ -133,13 +132,52 @@ void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingIt
     slot.file_flags = _item.UnixFlags();
     slot.state = SlotState::Production;
 
-    auto work_block = [this, alive = m_Alive, slot_index, context] {
+    struct EvictionResetGuard {
+        IconRepositoryImpl *repo;
+        std::shared_ptr<std::atomic_bool> alive;
+        std::shared_ptr<Executor> client_executor;
+        int slot_index;
+        base::intrusive_ptr<WorkerContext> context;
+        std::atomic_bool started{false};
+
+        ~EvictionResetGuard()
+        {
+            if( started.load(std::memory_order_acquire) || !alive->load(std::memory_order_acquire) )
+                return;
+            context->must_stop.store(true, std::memory_order_release);
+            // Reset the evicted slot back to Initial on the client executor so scrolling back to it can reschedule.
+            client_executor->Execute(
+                [repo = this->repo, alive = this->alive, slot_index = this->slot_index, context = this->context] {
+                    if( !alive->load(std::memory_order_acquire) )
+                        return;
+                    if( !repo->IsValidSlot(FromIndex(slot_index)) )
+                        return;
+                    auto &s = repo->m_Slots[slot_index];
+                    if( s.production.get() == context.get() ) {
+                        s.production.reset();
+                        s.state = SlotState::Initial;
+                    }
+                });
+        }
+    };
+    auto guard = std::make_shared<EvictionResetGuard>();
+    guard->repo = this;
+    guard->alive = m_Alive;
+    guard->client_executor = m_ClientExecutor;
+    guard->slot_index = slot_index;
+    guard->context = context;
+
+    auto work_block = [this, alive = m_Alive, slot_index, context, guard = std::move(guard)] {
+        guard->started.store(true, std::memory_order_release);
         if( !alive->load() || context->must_stop )
             return;
 
         StartRealIconProduction(slot_index, context);
     };
-    m_ProductionQueue->Execute(std::move(work_block));
+    if( !m_ProductionQueue->ExecuteBounded(std::move(work_block), m_MaxQueueLength) ) {
+        slot.production.reset();
+        slot.state = SlotState::Initial;
+    }
 }
 
 void IconRepositoryImpl::StartRealIconProduction(int _slot_index, const base::intrusive_ptr<WorkerContext> &_context)

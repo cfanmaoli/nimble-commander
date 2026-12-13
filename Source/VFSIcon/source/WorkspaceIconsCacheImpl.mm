@@ -37,8 +37,9 @@ NSImage *WorkspaceIconsCacheImpl::ProduceIcon(const std::string &_file_path)
         const auto info = m_Items[_file_path]; // acquiring a copy of intrusive_ptr **by*value**! O(1)
         lock.unlock();
         assert(info != nullptr);
-        Log::Trace("found, image={}", objc_bridge_cast<void>(info->image));
         UpdateIfNeeded(_file_path, *info);
+        const auto read_lock = std::lock_guard{m_ItemsLock};
+        Log::Trace("found, image={}", objc_bridge_cast<void>(info->image));
         return info->image;
     }
     else {
@@ -50,6 +51,7 @@ NSImage *WorkspaceIconsCacheImpl::ProduceIcon(const std::string &_file_path)
         m_Items.insert(_file_path, info); // O(1)
         lock.unlock();
         ProduceNew(_file_path, *info);
+        const auto read_lock = std::lock_guard{m_ItemsLock};
         return info->image;
     }
 }
@@ -80,6 +82,7 @@ void WorkspaceIconsCacheImpl::UpdateIfNeeded(const std::string &_file_path, Info
         // we prefer to keep the previous version of an icon in case if QL can't produce a new
         // version for the changed file.
         if( const auto new_image = m_IconBuilder.Build(_file_path) ) {
+            const auto write_lock = std::lock_guard{m_ItemsLock};
             _info.image = new_image;
         }
         else {
@@ -108,9 +111,13 @@ void WorkspaceIconsCacheImpl::ProduceNew(const std::string &_file_path, Info &_i
     _info.mtime = file_state_hint->mtime;
     _info.mode = file_state_hint->mode;
     _info.flags = file_state_hint->flags;
-    _info.image = m_IconBuilder.Build(_file_path); // img may be nil - it's ok
+    NSImage *const built = m_IconBuilder.Build(_file_path); // img may be nil - it's ok
+    {
+        const auto write_lock = std::lock_guard{m_ItemsLock};
+        _info.image = built;
+    }
 
-    if( _info.image == nil ) {
+    if( built == nil ) {
         Log::Warn("failed to build at icon for '{}'", _file_path);
     }
 }
@@ -145,9 +152,13 @@ NSImage *WorkspaceIconsCacheImplBase::IconBuilderImpl::Build(const std::string &
     if( ns_path == nil )
         return nil;
     NSImage *const image = [workspace iconForFile:ns_path];
-    if( image != nil ) {
-        NSRect rect = NSMakeRect(0, 0, 32, 32);
-        [image CGImageForProposedRect:&rect context:nil hints:nil];
+    if( image == nil )
+        return nil;
+    // Materialize a pre-rasterized high-DPI bitmap (256x256 px) on the worker thread so List/Brief
+    // and Gallery/Large views both blit crisply without lazy main-thread IconServices rasterization.
+    NSRect rect = NSMakeRect(0, 0, 256, 256);
+    if( const CGImageRef cg = [image CGImageForProposedRect:&rect context:nil hints:nil] ) {
+        return [[NSImage alloc] initWithCGImage:cg size:NSMakeSize(128, 128)];
     }
     return image;
 }

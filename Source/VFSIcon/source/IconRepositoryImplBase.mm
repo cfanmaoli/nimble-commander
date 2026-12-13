@@ -30,6 +30,17 @@ Base::GCDLimitedConcurrentQueue::~GCDLimitedConcurrentQueue()
     dispatch_group_wait(m_Group, DISPATCH_TIME_FOREVER);
 }
 
+void Base::GCDLimitedConcurrentQueue::CancelPending()
+{
+    std::deque<std::function<void()>> dropped;
+    {
+        const auto lock = std::lock_guard{m_AwaitingLock};
+        dropped.swap(m_Awaiting);
+    }
+    // Destroy dropped blocks outside m_AwaitingLock so any RAII teardown hooks cannot deadlock.
+    dropped.clear();
+}
+
 void Base::GCDLimitedConcurrentQueue::Execute(std::function<void()> _block)
 {
     if( _block == nullptr )
@@ -50,6 +61,45 @@ int Base::GCDLimitedConcurrentQueue::QueueLength() const
 {
     const auto lock = std::lock_guard{m_AwaitingLock};
     return static_cast<int>(m_Awaiting.size());
+}
+
+bool Base::GCDLimitedConcurrentQueue::EvictOldest()
+{
+    std::function<void()> victim;
+    {
+        const auto lock = std::lock_guard{m_AwaitingLock};
+        if( m_Awaiting.empty() )
+            return false;
+        victim = std::move(m_Awaiting.front());
+        m_Awaiting.pop_front();
+    }
+    // Destroy victim outside m_AwaitingLock so any RAII eviction hook cannot deadlock.
+    return true;
+}
+
+bool Base::GCDLimitedConcurrentQueue::ExecuteBounded(std::function<void()> _block, int _max_queue_length)
+{
+    if( _block == nullptr )
+        return true;
+
+    std::vector<std::function<void()>> victims;
+    {
+        const auto lock = std::lock_guard{m_AwaitingLock};
+        if( m_Scheduled < m_Concurrency ) {
+            m_Scheduled++;
+            DispatchForAsynExecution(std::move(_block));
+            return true;
+        }
+        if( _max_queue_length <= 0 )
+            return false;
+        while( static_cast<int>(m_Awaiting.size()) >= _max_queue_length ) {
+            victims.emplace_back(std::move(m_Awaiting.front()));
+            m_Awaiting.pop_front();
+        }
+        m_Awaiting.emplace_back(std::move(_block));
+    }
+    // Destroy any evicted victims outside m_AwaitingLock so RAII eviction hooks cannot deadlock.
+    return true;
 }
 
 void Base::GCDLimitedConcurrentQueue::RunBlock(const std::function<void()> &_client_block)

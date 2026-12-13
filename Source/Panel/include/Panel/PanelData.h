@@ -74,6 +74,7 @@ public:
         std::vector<QuickSearchHighlight> highlights;
         Statistics statistics;
         bool is_reload = false;
+        bool preserve_current_view_state = false;
         uint64_t reloaded_from_selection_generation = 0;
     };
 
@@ -420,7 +421,7 @@ private:
     void ClearSelectedFlagsFromHiddenElements();
     void UpdateStatictics();
     void BuildSoftFilteringIndeces();
-    void FinalizeSettingCalculatedSizes();
+    void FinalizeSettingCalculatedSizes(int64_t _selected_size_delta);
 
     // m_Listing container will change every time directory change/reloads,
     // while the following sort-indeces(except for m_EntriesByRawName) will be permanent with it's

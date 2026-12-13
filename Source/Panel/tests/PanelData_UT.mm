@@ -1138,6 +1138,104 @@ TEST_CASE(PREFIX "InstallLoad preserves custom_sort_mode and live user selection
     REQUIRE(new_beta_pos >= 0);
     CHECK(model.VolatileDataAtSortPosition(new_beta_pos).is_selected());
     CHECK(model.Stats().selected_entries_amount == 1);
+
+    // 3. Sort mode changed on main thread while PrepareReload was running -> newer sort mode survives.
+    auto snapshot2 = model.SnapshotForReload();
+    SortMode asc_sort{.sort = SortMode::SortByName};
+    model.SetSortMode(asc_sort);
+    auto reloaded2 = Model::PrepareReload(l2, std::move(snapshot2));
+    model.InstallLoad(std::move(reloaded2));
+    CHECK(model.SortMode() == asc_sort);
+    CHECK(model.EntryAtSortPosition(0).Filename() == "alpha");
+}
+
+TEST_CASE(PREFIX "SetCalculatedSizeForDirectory updates selected bytes incrementally when not sorted by size")
+{
+    const VFSListingPtr listing =
+        ProduceDummyListing(std::vector<std::tuple<std::string, bool>>{{"dir_a", true}, {"file.txt", false}});
+    Model model;
+    model.SetSortMode(SortMode{.sort = SortMode::SortByName});
+    model.Load(listing, Model::PanelType::Directory);
+
+    const int dir_pos = model.SortedIndexForName("dir_a");
+    REQUIRE(dir_pos >= 0);
+    model.CustomFlagsSelectSorted(dir_pos, true);
+    CHECK(model.Stats().bytes_in_selected_entries == 0);
+
+    REQUIRE(model.SetCalculatedSizeForDirectory("dir_a", "/", 12345));
+    CHECK(model.Stats().bytes_in_selected_entries == 12345);
+
+    REQUIRE(model.SetCalculatedSizeForDirectory("dir_a", "/", 20000));
+    CHECK(model.Stats().bytes_in_selected_entries == 20000);
+}
+
+TEST_CASE(PREFIX
+          "SetCalculatedSizeForDirectory tracks selected bytes after ApplyPatchedListing and TryInstallPreparedAppend")
+{
+    const SortMode sort_mode{.sort = SortMode::SortByName, .sep_dirs = true};
+    const VFSListingPtr chunk1 = ProduceDummyListing(std::vector<std::tuple<std::string, bool>>{{"file.txt", false}});
+    const VFSListingPtr chunk2 =
+        ProduceDummyListing(std::vector<std::tuple<std::string, bool>>{{"dir_appended", true}});
+    const VFSListingPtr patched = VFSListing::ProducePatchedListing(*chunk1, {}, {chunk2});
+    REQUIRE(patched != nullptr);
+
+    SECTION("ApplyPatchedListing")
+    {
+        Model model;
+        model.SetSortMode(sort_mode);
+        model.Load(chunk1, Model::PanelType::Directory);
+        model.ApplyPatchedListing(patched, {}, chunk2->Count());
+
+        const int dir_pos = model.SortedIndexForName("dir_appended");
+        REQUIRE(dir_pos >= 0);
+        model.CustomFlagsSelectSorted(dir_pos, true);
+        REQUIRE(model.SetCalculatedSizeForDirectory("dir_appended", "/", 54321));
+        CHECK(model.Stats().bytes_in_selected_entries == 54321);
+    }
+
+    SECTION("TryInstallPreparedAppend")
+    {
+        auto prepared_load =
+            Model::PrepareLoad(chunk1, Model::PanelType::Directory, sort_mode, HardFilter{}, TextualFilter::NoFilter());
+        auto append_state = Model::MakeAppendState(prepared_load, sort_mode);
+        Model model;
+        model.SetSortMode(sort_mode);
+        model.InstallLoad(std::move(prepared_load));
+
+        auto prepared_append = Model::PrepareAppend(patched, chunk2->Count(), append_state);
+        REQUIRE(model.TryInstallPreparedAppend(std::move(prepared_append)));
+
+        const int dir_pos = model.SortedIndexForName("dir_appended");
+        REQUIRE(dir_pos >= 0);
+        model.CustomFlagsSelectSorted(dir_pos, true);
+        REQUIRE(model.SetCalculatedSizeForDirectory("dir_appended", "/", 98765));
+        CHECK(model.Stats().bytes_in_selected_entries == 98765);
+    }
+}
+
+TEST_CASE(PREFIX "InstallLoad preserves live selection when HardFiltering changed to show hidden during PrepareReload")
+{
+    const VFSListingPtr l1 = ProduceDummyListing({"visible.txt", ".hidden.txt"});
+    Model model;
+    model.SetHardFiltering(HardFilter{.show_hidden = false});
+    model.Load(l1, Model::PanelType::Directory);
+    REQUIRE(model.SortedIndexForName(".hidden.txt") == -1);
+
+    auto snapshot = model.SnapshotForReload();
+    model.SetHardFiltering(HardFilter{.show_hidden = true});
+    const int hidden_pos = model.SortedIndexForName(".hidden.txt");
+    REQUIRE(hidden_pos >= 0);
+    model.CustomFlagsSelectSorted(hidden_pos, true);
+    REQUIRE(model.Stats().selected_entries_amount == 1);
+
+    const VFSListingPtr l2 = ProduceDummyListing({"visible.txt", ".hidden.txt", "extra.txt"});
+    auto reloaded = Model::PrepareReload(l2, std::move(snapshot));
+    model.InstallLoad(std::move(reloaded));
+
+    const int new_hidden_pos = model.SortedIndexForName(".hidden.txt");
+    REQUIRE(new_hidden_pos >= 0);
+    CHECK(model.VolatileDataAtSortPosition(new_hidden_pos).is_selected());
+    CHECK(model.Stats().selected_entries_amount == 1);
 }
 
 } // namespace

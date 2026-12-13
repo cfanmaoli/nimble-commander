@@ -4,6 +4,8 @@
 #include <ImageIO/ImageIO.h>
 #include <cctype>
 #include <string_view>
+#include <sys/stat.h>
+#include <sys/xattr.h>
 #include <VFSIcon/Log.h>
 #include <Utility/ObjCpp.h>
 
@@ -106,6 +108,25 @@ void IconBuilderImpl::BuildRealIconAsync(const VFSListingItem &_item,
     const auto path = _item.Path();
     if( _item.Host()->IsNativeFS() ) {
         if( !ShouldTryProducingQLThumbnailOnNativeFS(_item) ) {
+            // Fast path for ordinary regular files with a known non-dynamic UTType extension and no
+            // custom Finder icon xattr: reuse the extension UTType icon directly instead of paying a
+            // per-file [NSWorkspace iconForFile:] LaunchServices IPC on every entry in huge folders.
+            if( !_item.IsDir() && !_item.IsSymlink() && _item.HasExtension() &&
+                (_item.UnixFlags() & (UF_IMMUTABLE | UF_HIDDEN)) == 0 ) {
+                if( NSImage *const ext_icon = m_ExtensionIconsCache->IconForExtension(_item.Extension()) ) {
+                    uint8_t finder_info[32] = {};
+                    const ssize_t xlen = ::getxattr(
+                        path.c_str(), "com.apple.FinderInfo", finder_info, sizeof(finder_info), 0, XATTR_NOFOLLOW);
+                    // FinderInfo byte 8: 0x04 is kHasCustomIcon, 0x80 is kIsAlias (big-endian at bytes 8..9).
+                    const bool has_custom_or_alias_icon = (xlen >= 10) && ((finder_info[8] & 0x84u) != 0);
+                    if( !has_custom_or_alias_icon ) {
+                        BuildResult result;
+                        result.filetype = ext_icon;
+                        _callback(result);
+                        return;
+                    }
+                }
+            }
             BuildResult result;
             result.filetype = m_WorkspaceIconsCache->ProduceIcon(path);
             _callback(result);
