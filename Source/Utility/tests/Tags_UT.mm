@@ -801,6 +801,27 @@ TEST_CASE(PREFIX "Deduces standard color for ASCII tag without newline color cod
     CHECK(parsed[0].Color() == Tags::Color::Red);
 }
 
+TEST_CASE(PREFIX "ReadTags and WriteTags operate symmetrically on symlinks without following target")
+{
+    const TempTestDir dir;
+    const auto target = dir.directory / "target.txt";
+    const auto link = dir.directory / "link.txt";
+    close(open(target.c_str(), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR));
+    REQUIRE(symlink(target.c_str(), link.c_str()) == 0);
+
+    const auto red = Tags::Tag(Tags::Tag::Internalize("Red"), Tags::Color::Red);
+    REQUIRE(Tags::AddTag(link, red));
+
+    const auto link_tags = Tags::ReadTags(link);
+    const auto target_tags = Tags::ReadTags(target);
+    REQUIRE(link_tags.size() == 1);
+    CHECK(link_tags[0].Label() == "Red");
+    CHECK(target_tags.empty());
+
+    REQUIRE(Tags::RemoveTag(link, "Red"));
+    CHECK(Tags::ReadTags(link).empty());
+}
+
 } // namespace
 
 #undef PREFIX

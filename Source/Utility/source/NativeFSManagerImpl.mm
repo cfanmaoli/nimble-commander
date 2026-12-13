@@ -398,11 +398,13 @@ void NativeFSManagerImpl::NotifyWillUnmount(const std::string &_on_path)
     if( _on_path.empty() )
         return;
 
-    FSEventsDirUpdate::Instance().OnVolumeDidUnmount(_on_path);
-
     std::vector<UnmountCallback> callbacks;
     {
         const std::lock_guard lock{m_UnmountObserversLock};
+        const auto now = std::chrono::steady_clock::now();
+        std::erase_if(m_RecentWillUnmounts,
+                      [now](const auto &_entry) { return now - _entry.second > std::chrono::seconds{10}; });
+        m_RecentWillUnmounts.emplace_back(_on_path, now);
         callbacks.reserve(m_UnmountObservers.size());
         for( const auto &obs : m_UnmountObservers )
             if( obs.callback )
@@ -443,7 +445,32 @@ void NativeFSManagerImpl::OnDidUnmount(const std::string &_on_path)
         m_VolumeLookup.Remove(EnsureTrailingSlash(_on_path));
     }
 
-    NotifyWillUnmount(_on_path);
+    if( !_on_path.empty() ) {
+        // On forced unmount or physical USB yank, macOS may post DidUnmount without WillUnmount.
+        // Deliver pre-unmount cache/watcher/UI cleanup if WillUnmount was not recently seen.
+        bool already_notified = false;
+        {
+            const std::lock_guard lock{m_UnmountObserversLock};
+            const auto now = std::chrono::steady_clock::now();
+            std::erase_if(m_RecentWillUnmounts,
+                          [now](const auto &_entry) { return now - _entry.second > std::chrono::seconds{10}; });
+            for( auto it = m_RecentWillUnmounts.begin(); it != m_RecentWillUnmounts.end(); ++it ) {
+                if( it->first == _on_path ) {
+                    already_notified = true;
+                    m_RecentWillUnmounts.erase(it);
+                    break;
+                }
+            }
+        }
+        if( !already_notified )
+            NotifyWillUnmount(_on_path);
+
+        const auto notify_dir_update = [_on_path] { FSEventsDirUpdate::Instance().OnVolumeDidUnmount(_on_path); };
+        if( dispatch_is_main_queue() )
+            notify_dir_update();
+        else
+            dispatch_to_main_queue(notify_dir_update);
+    }
 }
 
 void NativeFSManagerImpl::OnDidRename(const std::string &_old_path, const std::string &_new_path)
@@ -465,7 +492,14 @@ void NativeFSManagerImpl::OnDidRename(const std::string &_old_path, const std::s
         }
     }
 
-    FSEventsDirUpdate::Instance().OnVolumeDidUnmount(_old_path);
+    if( !_old_path.empty() ) {
+        NotifyWillUnmount(_old_path);
+        const auto notify_dir_update = [_old_path] { FSEventsDirUpdate::Instance().OnVolumeDidUnmount(_old_path); };
+        if( dispatch_is_main_queue() )
+            notify_dir_update();
+        else
+            dispatch_to_main_queue(notify_dir_update);
+    }
 }
 
 std::vector<NativeFSManager::Info> NativeFSManagerImpl::Volumes() const

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <sys/wait.h>
 #include <filesystem>
+#include <thread>
 
 #define PREFIX "nc::utility::NativeFSManager "
 
@@ -93,6 +94,12 @@ TEST_CASE(PREFIX "NotifyWillUnmount dispatches C++ observers and Cocoa notificat
     REQUIRE(observed_cpp.size() == 1);
     CHECK(observed_cpp[0] == "/Volumes/TestExternalDrive");
     CHECK(observed_ns == "/Volumes/TestExternalDrive");
+
+    // Verify background-thread NotifyWillUnmount does not crash or assert on main queue.
+    std::thread bg([&] { fsm.NotifyWillUnmount("/Volumes/BackgroundDrive"); });
+    bg.join();
+    REQUIRE(observed_cpp.size() == 2);
+    CHECK(observed_cpp[1] == "/Volumes/BackgroundDrive");
 
     fsm.RemoveWillUnmountObserver(t1);
 }

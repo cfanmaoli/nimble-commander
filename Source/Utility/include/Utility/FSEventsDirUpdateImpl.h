@@ -4,7 +4,7 @@
 #include <DiskArbitration/DiskArbitration.h>
 #include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
-#include <Base/spinlock.h>
+#include <mutex>
 #include <filesystem>
 #include <Base/UnorderedUtil.h>
 
@@ -29,6 +29,17 @@ public:
                            const FSEventStreamEventFlags _event_flags[]) noexcept;
 
 private:
+    struct HandlerEntry {
+        uint64_t ticket = 0;
+        std::shared_ptr<std::atomic<bool>> alive;
+        std::function<void()> fn;
+    };
+    struct PathHandlerEntry {
+        uint64_t ticket = 0;
+        std::shared_ptr<std::atomic<bool>> alive;
+        EventPathsHandler fn;
+    };
+
     struct WatchData {
         std::string path; // canonical fs representation, should include a trailing slash
         FSEventStreamRef stream = nullptr;
@@ -37,8 +48,8 @@ private:
         // never held across a dispatch - m_Lock is held while CreateEventStream() blocks on the
         // main queue, and taking m_Lock from the callback there would deadlock.
         std::mutex handlers_mutex;
-        std::vector<std::pair<uint64_t, std::function<void()>>> handlers;
-        std::vector<std::pair<uint64_t, EventPathsHandler>> path_handlers;
+        std::vector<HandlerEntry> handlers;
+        std::vector<PathHandlerEntry> path_handlers;
     };
 
     using WatchesT = ankerl::unordered_dense::
@@ -58,7 +69,7 @@ private:
     // Registers a handler for '_path', creating (or reusing) the underlying event stream.
     uint64_t AddWatchPathImpl(std::string_view _path, const std::function<void(WatchData &, uint64_t)> &_attach);
 
-    spinlock m_Lock;
+    std::mutex m_Lock;
     WatchesT m_Watches;                // path -> watch data;
     std::atomic_ulong m_LastTicket{1}; // no #0 ticket, it's an error code
     dispatch_queue_t m_EventsQueue = nullptr;

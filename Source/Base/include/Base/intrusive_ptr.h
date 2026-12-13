@@ -207,8 +207,7 @@ void intrusive_ptr_add_refcount(const intrusive_ref_counter<T> *p) noexcept
 template <typename T>
 void intrusive_ptr_dec_refcount(const intrusive_ref_counter<T> *p) noexcept
 {
-    if( p->c.fetch_sub(1, std::memory_order_release) == 1 ) {
-        std::atomic_thread_fence(std::memory_order_acquire);
+    if( p->c.fetch_sub(1, std::memory_order_acq_rel) == 1 ) {
         delete static_cast<const T *>(p);
     }
 }

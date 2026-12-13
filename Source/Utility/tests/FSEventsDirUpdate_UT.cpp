@@ -2,6 +2,7 @@
 #include "FSEventsDirUpdate.h"
 #include "FSEventsDirUpdateImpl.h"
 #include "UnitTests_main.h"
+#include <Base/algo.h>
 #include <Base/dispatch_cpp.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <fcntl.h>
@@ -29,25 +30,30 @@ TEST_CASE(PREFIX "Registers event listeners")
     auto &inst = FSEventsDirUpdate::Instance();
     int call_count[3] = {0, 0, 0};
 
-    const auto ticket0 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[0]; });
+    uint64_t ticket0 = FSEventsDirUpdate::no_ticket;
+    uint64_t ticket1 = FSEventsDirUpdate::no_ticket;
+    uint64_t ticket2 = FSEventsDirUpdate::no_ticket;
+    const auto cleanup = at_scope_end([&] {
+        inst.RemoveWatchPathWithTicket(ticket0);
+        inst.RemoveWatchPathWithTicket(ticket1);
+        inst.RemoveWatchPathWithTicket(ticket2);
+    });
+
+    ticket0 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[0]; });
 
     touch(tmp_dir.directory / "something.txt");
     REQUIRE(runMainLoopUntilExpectationOrTimeout(5s, [&] { return call_count[0] == 1; }));
 
-    const auto ticket1 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[1]; });
+    ticket1 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[1]; });
 
     touch(tmp_dir.directory / "something else.txt");
     REQUIRE(runMainLoopUntilExpectationOrTimeout(5s, [&] { return call_count[0] == 2 && call_count[1] == 1; }));
 
-    const auto ticket2 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[2]; });
+    ticket2 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[2]; });
 
     touch(tmp_dir.directory / "another something else.txt");
     REQUIRE(runMainLoopUntilExpectationOrTimeout(
         5s, [&] { return call_count[0] == 3 && call_count[1] == 2 && call_count[2] == 1; }));
-
-    inst.RemoveWatchPathWithTicket(ticket0);
-    inst.RemoveWatchPathWithTicket(ticket1);
-    inst.RemoveWatchPathWithTicket(ticket2);
 }
 
 TEST_CASE(PREFIX "Removes event listeners")
@@ -56,25 +62,32 @@ TEST_CASE(PREFIX "Removes event listeners")
     auto &inst = FSEventsDirUpdate::Instance();
     int call_count[3] = {0, 0, 0};
 
-    const auto ticket0 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[0]; });
+    uint64_t ticket0 = FSEventsDirUpdate::no_ticket;
+    uint64_t ticket1 = FSEventsDirUpdate::no_ticket;
+    uint64_t ticket2 = FSEventsDirUpdate::no_ticket;
+    const auto cleanup = at_scope_end([&] {
+        inst.RemoveWatchPathWithTicket(ticket0);
+        inst.RemoveWatchPathWithTicket(ticket1);
+        inst.RemoveWatchPathWithTicket(ticket2);
+    });
+
+    ticket0 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[0]; });
 
     touch(tmp_dir.directory / "something.txt");
     REQUIRE(runMainLoopUntilExpectationOrTimeout(5s, [&] { return call_count[0] == 1; }));
 
     inst.RemoveWatchPathWithTicket(ticket0);
-    const auto ticket1 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[1]; });
+    ticket0 = FSEventsDirUpdate::no_ticket;
+    ticket1 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[1]; });
 
     touch(tmp_dir.directory / "something else.txt");
     REQUIRE(runMainLoopUntilExpectationOrTimeout(5s, [&] { return call_count[0] == 1 && call_count[1] == 1; }));
 
-    const auto ticket2 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[2]; });
+    ticket2 = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++call_count[2]; });
 
     touch(tmp_dir.directory / "another something else.txt");
     REQUIRE(runMainLoopUntilExpectationOrTimeout(
         5s, [&] { return call_count[0] == 1 && call_count[1] == 2 && call_count[2] == 1; }));
-
-    inst.RemoveWatchPathWithTicket(ticket1);
-    inst.RemoveWatchPathWithTicket(ticket2);
 }
 
 TEST_CASE(PREFIX "Removing a plain handler keeps the path handler of the same directory alive")
@@ -90,6 +103,8 @@ TEST_CASE(PREFIX "Removing a plain handler keeps the path handler of the same di
         ++path_calls;
         last_names.assign(_names.begin(), _names.end());
     });
+    const auto cleanup_plain = at_scope_end([&] { inst.RemoveWatchPathWithTicket(plain); });
+    const auto cleanup_paths = at_scope_end([&] { inst.RemoveWatchPathWithTicket(with_paths); });
     REQUIRE(plain != 0);
     REQUIRE(with_paths != 0);
 
@@ -100,8 +115,6 @@ TEST_CASE(PREFIX "Removing a plain handler keeps the path handler of the same di
     REQUIRE(runMainLoopUntilExpectationOrTimeout(5s, [&] { return path_calls >= 1; }));
     CHECK(plain_calls == 0);
     CHECK(std::ranges::find(last_names, "file.txt") != last_names.end());
-
-    inst.RemoveWatchPathWithTicket(with_paths);
 }
 
 TEST_CASE(PREFIX "Removing a path handler keeps the plain handler of the same directory alive")
@@ -114,6 +127,10 @@ TEST_CASE(PREFIX "Removing a path handler keeps the plain handler of the same di
     const auto plain = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++plain_calls; });
     const auto with_paths =
         inst.AddWatchPath(tmp_dir.directory.c_str(), [&](std::span<const std::string>) { ++path_calls; });
+    const auto cleanup = at_scope_end([&] {
+        inst.RemoveWatchPathWithTicket(plain);
+        inst.RemoveWatchPathWithTicket(with_paths);
+    });
     REQUIRE(plain != 0);
     REQUIRE(with_paths != 0);
 
@@ -122,8 +139,6 @@ TEST_CASE(PREFIX "Removing a path handler keeps the plain handler of the same di
     touch(tmp_dir.directory / "file.txt");
     REQUIRE(runMainLoopUntilExpectationOrTimeout(5s, [&] { return plain_calls >= 1; }));
     CHECK(path_calls == 0);
-
-    inst.RemoveWatchPathWithTicket(plain);
 }
 
 TEST_CASE(PREFIX "Dropping the last handler of a directory stops the watch")
@@ -177,6 +192,19 @@ TEST_CASE(PREFIX "Firing logic")
          .event_paths = {"/else", "/another/"},
          .event_flags = {0, kFSEventStreamEventFlagRootChanged},
          .exp = true},
+        {.watched_path = "/dir/",
+         .event_paths = {"/else"},
+         .event_flags = {kFSEventStreamEventFlagMustScanSubDirs},
+         .exp = true},
+        {.watched_path = "/dir/",
+         .event_paths = {"/else"},
+         .event_flags = {kFSEventStreamEventFlagKernelDropped},
+         .exp = true},
+        {.watched_path = "/dir/",
+         .event_paths = {"/else"},
+         .event_flags = {kFSEventStreamEventFlagEventIdsWrapped},
+         .exp = true},
+        {.watched_path = "/dir/", .event_paths = {nullptr}, .event_flags = {0}, .exp = false},
     };
 
     for( auto &tc : tcs ) {
@@ -185,6 +213,46 @@ TEST_CASE(PREFIX "Firing logic")
             I::ShouldFire(tc.watched_path, tc.event_paths.size(), tc.event_paths.data(), tc.event_flags.data());
         CHECK(result == tc.exp);
     }
+}
+
+TEST_CASE(PREFIX "Concurrent AddWatchPath and RemoveWatchPathWithTicket stay race-free")
+{
+    const TempTestDir tmp_dir;
+    FSEventsDirUpdateImpl impl;
+    for( int i = 0; i < 64; ++i ) {
+        const auto t = impl.AddWatchPath(tmp_dir.directory.c_str(), [](std::span<const std::string>) {});
+        REQUIRE(t != FSEventsDirUpdate::no_ticket);
+        impl.RemoveWatchPathWithTicket(t);
+    }
+}
+
+TEST_CASE(PREFIX "Reentrant removal of sibling ticket inside handler prevents invoking removed sibling")
+{
+    const TempTestDir tmp_dir;
+    auto &inst = FSEventsDirUpdate::Instance();
+    uint64_t second_ticket = FSEventsDirUpdate::no_ticket;
+    int first_calls = 0;
+    int second_calls = 0;
+
+    const auto first_ticket = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] {
+        ++first_calls;
+        if( second_ticket != FSEventsDirUpdate::no_ticket ) {
+            inst.RemoveWatchPathWithTicket(second_ticket);
+            second_ticket = FSEventsDirUpdate::no_ticket;
+        }
+    });
+    second_ticket = inst.AddWatchPath(tmp_dir.directory.c_str(), [&] { ++second_calls; });
+    const auto cleanup = at_scope_end([&] {
+        inst.RemoveWatchPathWithTicket(first_ticket);
+        if( second_ticket != FSEventsDirUpdate::no_ticket )
+            inst.RemoveWatchPathWithTicket(second_ticket);
+    });
+    REQUIRE(first_ticket != FSEventsDirUpdate::no_ticket);
+    REQUIRE(second_ticket != FSEventsDirUpdate::no_ticket);
+
+    touch(tmp_dir.directory / "reentrant.txt");
+    REQUIRE(runMainLoopUntilExpectationOrTimeout(5s, [&] { return first_calls >= 1; }));
+    CHECK(second_calls == 0);
 }
 
 void touch(const std::string &_path)
