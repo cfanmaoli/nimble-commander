@@ -256,6 +256,12 @@ TEST_CASE(PREFIX "Finds matches straddling small window boundaries and resists o
     ascii_search.ToggleTextSearch(*huge_needle_cf, Encoding::ENCODING_UTF8);
     const auto huge_res = ascii_search.Search();
     CHECK(huge_res.response == SearchInFile::Response::NotFound);
+
+    // MoveCurrentPosition at or past EOF must clamp cleanly instead of throwing std::out_of_range
+    CHECK_NOTHROW(ascii_search.MoveCurrentPosition(ascii_file->Size().value()));
+    CHECK(ascii_search.IsEOF());
+    CHECK_NOTHROW(ascii_search.MoveCurrentPosition(ascii_file->Size().value() + 100));
+    CHECK(ascii_search.IsEOF());
 }
 
 static FileWindow MakeFileWindow(std::string_view _data)

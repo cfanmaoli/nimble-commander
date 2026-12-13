@@ -19,11 +19,12 @@ public:
     FileWindow() = default;
 
     // Creates a default objects and calls Attach(). Will throw VFSErrorExpection on error.
-    FileWindow(const std::shared_ptr<VFSFile> &_file, int _window_size = DefaultWindowSize);
+    FileWindow(const std::shared_ptr<VFSFile> &_file, int _window_size = DefaultWindowSize, size_t _initial_offset = 0);
 
     // For files with Sequential and Seek read paradigms, FileWindow needs exclusive access to VFSFile, so that no one
     // else can touch it's seek pointers.
-    std::expected<void, Error> Attach(const std::shared_ptr<VFSFile> &_file, int _window_size = DefaultWindowSize);
+    std::expected<void, Error>
+    Attach(const std::shared_ptr<VFSFile> &_file, int _window_size = DefaultWindowSize, size_t _initial_offset = 0);
 
     // Closes the VFSFile pointer and the memory buffer.
     void CloseFile();

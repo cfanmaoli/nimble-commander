@@ -1004,6 +1004,54 @@ std::expected<std::string, Error> OpenSSHSession::ReadLink(std::string_view _pat
     return ExpectSingleName(*reply);
 }
 
+std::vector<SymlinkResolution> OpenSSHSession::ResolveSymlinks(std::span<const std::string> _paths)
+{
+    std::vector<SymlinkResolution> results(_paths.size());
+    if( _paths.empty() || m_Failure )
+        return results;
+
+    // Each symlink uses 2 requests (READLINK + STAT), so cap each batch at MaxRequestsInFlight / 2.
+    constexpr size_t kBatchSize = std::max<size_t>(1, MaxRequestsInFlight / 2);
+    struct PendingPair {
+        size_t index = 0;
+        uint32_t readlink_id = 0;
+        uint32_t stat_id = 0;
+    };
+    std::vector<PendingPair> pending;
+    pending.reserve(kBatchSize);
+
+    for( size_t offset = 0; offset < _paths.size(); offset += kBatchSize ) {
+        if( IsCancelled() || !Alive() || m_Failure )
+            break;
+        const size_t count = std::min(kBatchSize, _paths.size() - offset);
+        pending.clear();
+        for( size_t i = 0; i < count; ++i ) {
+            const size_t idx = offset + i;
+            const uint32_t rl_id =
+                Send([&](uint32_t _id) { return proto::EncodePathRequest(Type::ReadLink, _id, _paths[idx]); });
+            const uint32_t st_id =
+                Send([&](uint32_t _id) { return proto::EncodePathRequest(Type::Stat, _id, _paths[idx]); });
+            pending.push_back(PendingPair{.index = idx, .readlink_id = rl_id, .stat_id = st_id});
+        }
+        FlushOutput();
+
+        for( const PendingPair &p : pending ) {
+            const auto rl_reply = Await(p.readlink_id);
+            if( !rl_reply )
+                break;
+            if( auto target = ExpectSingleName(*rl_reply) )
+                results[p.index].target = std::move(*target);
+
+            const auto st_reply = Await(p.stat_id);
+            if( !st_reply )
+                break;
+            if( auto attrs = ExpectAttrs(*st_reply) )
+                results[p.index].target_attrs = *attrs;
+        }
+    }
+    return results;
+}
+
 std::expected<void, Error> OpenSSHSession::Symlink(std::string_view _link_path, std::string_view _link_value)
 {
     const auto reply = Transact([&](uint32_t _id) {

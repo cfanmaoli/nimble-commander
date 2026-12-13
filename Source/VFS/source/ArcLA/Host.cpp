@@ -2216,7 +2216,7 @@ std::expected<void, Error> ArchiveHost::CommitOverlayLocked(const VFSCancelCheck
             std::filesystem::remove(local_path, ec);
         });
 
-        const int lfd = ::open(local_path.c_str(), O_WRONLY | O_TRUNC, 0600);
+        const int lfd = ::open(local_path.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC, 0600);
         if( lfd < 0 )
             return std::unexpected(Error{Error::POSIX, errno});
         LocalStagingOutFile local_out(local_path, lfd);
@@ -2233,7 +2233,7 @@ std::expected<void, Error> ArchiveHost::CommitOverlayLocked(const VFSCancelCheck
         if( const auto rc = tmp_file->SetUploadSize(upload_size); !rc )
             return rc;
 
-        const int rfd = ::open(local_path.c_str(), O_RDONLY);
+        const int rfd = ::open(local_path.c_str(), O_RDONLY | O_CLOEXEC);
         if( rfd < 0 )
             return std::unexpected(Error{Error::POSIX, errno});
         auto close_rfd = at_scope_end([&] { ::close(rfd); });
@@ -2321,6 +2321,16 @@ std::expected<void, Error> ArchiveHost::CommitOverlayLocked(const VFSCancelCheck
         std::ignore = Parent()->Unlink(backup_path);
     }
     swapped = true;
+
+    if( is_native_parent ) {
+        auto &io = routedio::RoutedIO::Default;
+        const int dir_fd = io.open(parent_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if( dir_fd >= 0 ) {
+            if( ::fcntl(dir_fd, F_FULLFSYNC) != 0 )
+                std::ignore = ::fsync(dir_fd);
+            io.close(dir_fd);
+        }
+    }
 
     if( const auto commit_parent_rc = parent_batch.Commit(_cancel_checker); !commit_parent_rc )
         return commit_parent_rc;

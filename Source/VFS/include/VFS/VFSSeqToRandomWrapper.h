@@ -6,7 +6,7 @@
 class VFSSeqToRandomROWrapperFile : public VFSFile
 {
 public:
-    VFSSeqToRandomROWrapperFile(const VFSFilePtr &_file_to_wrap);
+    VFSSeqToRandomROWrapperFile(const VFSFilePtr &_file_to_wrap, uint64_t _max_cached_on_disk = MaxCachedOnDisk);
     ~VFSSeqToRandomROWrapperFile() override;
 
     std::expected<void, nc::Error> Open(unsigned long _flags, const VFSCancelChecker &_cancel_checker) override;
@@ -58,6 +58,7 @@ private:
     std::shared_ptr<Backend> m_Backend;
     ssize_t m_Pos = 0;
     VFSFilePtr m_SeqFile;
+    uint64_t m_MaxCachedOnDisk = MaxCachedOnDisk;
 };
 
 using VFSSeqToRandomROWrapperFilePtr = std::shared_ptr<VFSSeqToRandomROWrapperFile>;

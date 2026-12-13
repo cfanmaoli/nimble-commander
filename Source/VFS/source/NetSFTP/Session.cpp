@@ -17,6 +17,22 @@ std::expected<void, Error> Session::RenameReplacing([[maybe_unused]] std::string
     return std::unexpected(Error{ErrorDomain, Errors::fx_op_unsupported});
 }
 
+std::vector<SymlinkResolution> Session::ResolveSymlinks(std::span<const std::string> _paths)
+{
+    std::vector<SymlinkResolution> results(_paths.size());
+    for( size_t i = 0; i < _paths.size(); ++i ) {
+        if( IsCancelled() || !Alive() )
+            break;
+        if( auto target = ReadLink(_paths[i]) )
+            results[i].target = std::move(*target);
+        if( IsCancelled() || !Alive() )
+            break;
+        if( auto attrs = Stat(_paths[i], true) )
+            results[i].target_attrs = *attrs;
+    }
+    return results;
+}
+
 void Session::SetCancelChecker(const VFSCancelChecker *_checker) noexcept
 {
     m_CancelChecker = _checker;

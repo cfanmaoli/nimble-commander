@@ -694,7 +694,8 @@ std::expected<void, Error> ArchiveRawHost::CommitNewData(std::vector<std::byte> 
         auto &io = routedio::RoutedIO::Default;
         const int dir_fd = io.open(parent_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if( dir_fd >= 0 ) {
-            std::ignore = ::fsync(dir_fd);
+            if( ::fcntl(dir_fd, F_FULLFSYNC) != 0 )
+                std::ignore = ::fsync(dir_fd);
             io.close(dir_fd);
         }
     }

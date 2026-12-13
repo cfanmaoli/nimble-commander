@@ -4,21 +4,22 @@
 
 namespace nc::vfs {
 
-FileWindow::FileWindow(const std::shared_ptr<VFSFile> &_file, int _window_size)
+FileWindow::FileWindow(const std::shared_ptr<VFSFile> &_file, int _window_size, size_t _initial_offset)
 {
-    const std::expected<void, Error> rc = Attach(_file, _window_size);
+    const std::expected<void, Error> rc = Attach(_file, _window_size, _initial_offset);
     if( !rc )
         throw ErrorException{rc.error()};
 }
 
 bool FileWindow::FileOpened() const
 {
-    return m_Window != nullptr;
+    return m_Window != nullptr && m_File != nullptr;
 }
 
-std::expected<void, Error> FileWindow::Attach(const std::shared_ptr<VFSFile> &_file, int _window_size)
+std::expected<void, Error>
+FileWindow::Attach(const std::shared_ptr<VFSFile> &_file, int _window_size, size_t _initial_offset)
 {
-    if( !_file || !_file->IsOpened() )
+    if( !_file || !_file->IsOpened() || _window_size <= 0 )
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
     if( _file->GetReadParadigm() == VFSFile::ReadParadigm::NoRead )
@@ -28,26 +29,40 @@ std::expected<void, Error> FileWindow::Attach(const std::shared_ptr<VFSFile> &_f
     if( !file_size )
         return std::unexpected(file_size.error());
 
-    const size_t window_size = std::min<uint64_t>(*file_size, static_cast<uint64_t>(std::max(0, _window_size)));
+    const size_t window_size = std::min<uint64_t>(*file_size, static_cast<uint64_t>(_window_size));
+    const size_t max_offset = *file_size > window_size ? static_cast<size_t>(*file_size - window_size) : size_t{0};
+    const size_t start_offset = std::min(_initial_offset, max_offset);
     auto window = std::make_unique<uint8_t[]>(window_size);
 
+    // Keep previous state intact if Attach() fails on an already-opened FileWindow.
+    std::shared_ptr<VFSFile> prev_file = std::move(m_File);
     m_File = _file;
+    std::expected<void, Error> ret;
     if( m_File->GetReadParadigm() == VFSFile::ReadParadigm::Random ) {
-        if( const std::expected<void, Error> ret = ReadFileWindowRandomPart(0, window.get(), window_size); !ret ) {
-            m_File.reset();
-            return std::unexpected(ret.error());
-        }
+        ret = ReadFileWindowRandomPart(start_offset, window.get(), window_size);
+    }
+    else if( m_File->GetReadParadigm() == VFSFile::ReadParadigm::Seek && start_offset > 0 ) {
+        const auto seek_rc = m_File->Seek(static_cast<off_t>(start_offset), VFSFile::Seek_Set);
+        ret = seek_rc ? ReadFileWindowSeqPart(window.get(), window_size) : std::unexpected(seek_rc.error());
     }
     else {
-        if( const std::expected<void, Error> ret = ReadFileWindowSeqPart(window.get(), window_size); !ret ) {
-            m_File.reset();
-            return std::unexpected(ret.error());
+        if( start_offset > 0 ) {
+            ret = m_File->Skip(start_offset);
+            if( ret )
+                ret = ReadFileWindowSeqPart(window.get(), window_size);
         }
+        else {
+            ret = ReadFileWindowSeqPart(window.get(), window_size);
+        }
+    }
+    if( !ret ) {
+        m_File = std::move(prev_file);
+        return std::unexpected(ret.error());
     }
 
     m_WindowSize = window_size;
     m_Window = std::move(window);
-    m_WindowPos = 0;
+    m_WindowPos = start_offset;
 
     return {};
 }
@@ -187,7 +202,6 @@ std::expected<void, Error> FileWindow::DoMoveWindowSeqential(size_t _offset)
         if( shift > 0 )
             std::memcpy(m_Window.get() + keep, delta.get(), shift);
         m_WindowPos = _offset;
-        assert(ssize_t(m_WindowPos + m_WindowSize) == m_File->Pos());
         return {};
     }
     else if( _offset >= m_WindowPos ) {

@@ -125,10 +125,12 @@ public:
     void CacheDirectoryListing(std::string_view _path, unsigned long _flags, VFSListingPtr _listing);
     void SetDirectoryCacheMinEntries(size_t _min_entries) noexcept;
     void ClearDirectoryCache();
+    void InvalidateDirectoryCacheFor(std::string_view _directory);
     void NotifyPathMutated(std::string_view _path);
 
 private:
     struct DirectoryCache;
+    struct UnmountBridge;
 
     std::expected<VFSListingPtr, Error>
     FetchDirectoryListingImpl(std::string_view _path,
@@ -144,6 +146,7 @@ private:
     nc::utility::NativeFSManager &m_NativeFSManager;
     nc::utility::FSEventsFileUpdate &m_FSEventsFileUpdate;
     std::shared_ptr<DirectoryCache> m_DirectoryCache;
+    std::shared_ptr<UnmountBridge> m_UnmountBridge;
     uint64_t m_UnmountObserverTicket = 0;
 };
 

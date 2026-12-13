@@ -52,7 +52,7 @@ std::expected<void, Error> File::Open(unsigned long _open_flags,
     const int mode = static_cast<int>(_open_flags & (S_IRWXU | S_IRWXG | S_IRWXO));
 
     m_FD = io.open(Path(), openflags, mode);
-    if( m_FD < 0 && (openflags & O_SHLOCK) != 0 && ((openflags & O_EXCL) == 0 || errno != EEXIST) ) {
+    if( m_FD < 0 && (openflags & O_SHLOCK) != 0 && (errno == ENOTSUP || errno == EOPNOTSUPP || errno == EINVAL) ) {
         openflags &= ~O_SHLOCK;
         m_FD = io.open(Path(), openflags, mode);
     }

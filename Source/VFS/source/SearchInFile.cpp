@@ -41,24 +41,61 @@ const uint8_t *FindAsciiRaw(const uint8_t *_haystack, size_t _haystack_len, std:
     const auto fold = [](uint8_t _c) noexcept -> uint8_t {
         return (_c >= 'A' && _c <= 'Z') ? static_cast<uint8_t>(_c - 'A' + 'a') : _c;
     };
-    const uint8_t first_lower = fold(static_cast<uint8_t>(_needle[0]));
+    const size_t nlen = _needle.size();
+    uint8_t folded_stack[256];
+    std::string folded_heap;
+    uint8_t *folded = folded_stack;
+    if( nlen > sizeof(folded_stack) ) {
+        folded_heap.resize(nlen);
+        folded = reinterpret_cast<uint8_t *>(folded_heap.data());
+    }
+    for( size_t j = 0; j < nlen; ++j )
+        folded[j] = fold(static_cast<uint8_t>(_needle[j]));
+
+    const uint8_t first_lower = folded[0];
     const uint8_t first_upper =
         (first_lower >= 'a' && first_lower <= 'z') ? static_cast<uint8_t>(first_lower - 'a' + 'A') : first_lower;
-    const size_t limit = _haystack_len - _needle.size();
+    const uint8_t last_lower = folded[nlen - 1];
+    const size_t search_span = _haystack_len - nlen + 1;
 
-    for( size_t i = 0; i <= limit; ++i ) {
-        const uint8_t c = _haystack[i];
-        if( c != first_lower && c != first_upper )
-            continue;
-        bool match = true;
-        for( size_t j = 1; j < _needle.size(); ++j ) {
-            if( fold(_haystack[i + j]) != fold(static_cast<uint8_t>(_needle[j])) ) {
-                match = false;
-                break;
+    // Use SIMD-accelerated libc memchr() to jump directly to candidate first-byte positions.
+    size_t pos = 0;
+    while( pos < search_span ) {
+        const size_t rem = search_span - pos;
+        const uint8_t *cand = nullptr;
+        if( first_lower == first_upper ) {
+            cand = static_cast<const uint8_t *>(std::memchr(_haystack + pos, first_lower, rem));
+        }
+        else {
+            const size_t slab = std::min<size_t>(rem, 65536);
+            const auto *const p_lo = static_cast<const uint8_t *>(std::memchr(_haystack + pos, first_lower, slab));
+            const size_t hi_lim = p_lo != nullptr ? static_cast<size_t>(p_lo - (_haystack + pos)) : slab;
+            const auto *const p_hi =
+                hi_lim > 0 ? static_cast<const uint8_t *>(std::memchr(_haystack + pos, first_upper, hi_lim)) : nullptr;
+            cand = p_hi != nullptr ? p_hi : p_lo;
+            if( cand == nullptr ) {
+                pos += slab;
+                continue;
             }
         }
-        if( match )
-            return _haystack + i;
+        if( cand == nullptr )
+            return nullptr;
+
+        const size_t idx = static_cast<size_t>(cand - _haystack);
+        if( nlen == 1 )
+            return cand;
+        if( fold(_haystack[idx + nlen - 1]) == last_lower ) {
+            bool match = true;
+            for( size_t j = 1; j + 1 < nlen; ++j ) {
+                if( fold(_haystack[idx + j]) != folded[j] ) {
+                    match = false;
+                    break;
+                }
+            }
+            if( match )
+                return cand;
+        }
+        pos = idx + 1;
     }
     return nullptr;
 }
@@ -70,8 +107,8 @@ SearchInFile::SearchInFile(nc::vfs::FileWindow &_file) : m_File(_file)
     if( !m_File.FileOpened() )
         throw std::invalid_argument("SearchInFile: FileWindow should be opened");
     m_Position = _file.WindowPos();
-    m_DecodedBuffer = std::make_unique<uint16_t[]>(_file.WindowSize());
-    m_DecodedBufferIndx = std::make_unique<uint32_t[]>(_file.WindowSize());
+    // m_DecodedBuffer and m_DecodedBufferIndx are allocated lazily on first non-ASCII / whole-phrase
+    // decode so ASCII searches and unused instances avoid allocating 12 MiB for a 2 MiB window.
 }
 
 SearchInFile::~SearchInFile()
@@ -84,17 +121,18 @@ SearchInFile::~SearchInFile()
 
 void SearchInFile::MoveCurrentPosition(uint64_t _pos)
 {
-    const auto is_valid = (m_File.FileSize() > 0 && _pos < m_File.FileSize()) || _pos == 0;
-    if( !is_valid )
-        throw std::out_of_range("SearchInFile::MoveCurrentPosition: invalid index");
+    const size_t file_size = m_File.FileSize();
+    const size_t window_size = m_File.WindowSize();
+    if( file_size == 0 || _pos >= file_size ) {
+        m_Position = file_size;
+        return;
+    }
 
     m_Position = _pos;
 
-    // TODO: what to do when moving fails?
-    if( m_File.WindowSize() + m_Position > m_File.FileSize() )
-        std::ignore = m_File.MoveWindow(m_File.FileSize() - m_File.WindowSize());
-    else
-        std::ignore = m_File.MoveWindow(m_Position);
+    const size_t max_win_pos = file_size > window_size ? (file_size - window_size) : size_t{0};
+    const size_t target_win_pos = std::min<size_t>(m_Position, max_win_pos);
+    std::ignore = m_File.MoveWindow(target_win_pos);
 }
 
 void SearchInFile::ToggleTextSearch(CFStringRef _string, utility::Encoding _encoding)
@@ -145,9 +183,11 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
         return Response::Invalid;
 
     const size_t needle_unichars = static_cast<size_t>(CFStringGetLength(m_RequestedTextSearch));
+    const size_t min_bytes_per_unichar = utility::BytesForCodeUnit(m_TextSearchEncoding);
+    const size_t min_needle_bytes = needle_unichars * std::max<size_t>(1, min_bytes_per_unichar);
     const size_t max_bytes_per_unichar =
         (m_TextSearchEncoding == utility::Encoding::ENCODING_UTF8) ? size_t{3} : size_t{m_MaximumCodeUnit};
-    const size_t tail_overlap = needle_unichars * max_bytes_per_unichar;
+    const size_t raw_tail_overlap = needle_unichars * max_bytes_per_unichar;
 
     // Fast path for pure-ASCII non-whole-phrase searches in UTF-8 or single-byte encodings:
     // scans raw window bytes directly without allocating/decoding millions of UniChars per window.
@@ -158,27 +198,30 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
         can_use_raw_ascii ? ExtractPureAsciiNeedle(m_RequestedTextSearch) : std::nullopt;
 
     while( true ) {
-        if( m_Position >= m_File.FileSize() )
-            break; // when finished searching
+        const size_t file_size = m_File.FileSize();
+        const size_t window_size = m_File.WindowSize();
+        if( file_size == 0 || window_size == 0 || file_size < window_size || m_Position >= file_size ||
+            min_needle_bytes > file_size || min_needle_bytes > window_size )
+            break; // finished searching, needle cannot fit in window/file, or file shrank below window size
 
         if( _checker && _checker() )
             return Response::Canceled;
 
-        // move our load window inside a file
+        // move our load window inside a file using the consistent per-iteration file_size snapshot
         size_t window_pos = m_Position;
         size_t left_window_gap = 0;
-        if( window_pos + m_File.WindowSize() > m_File.FileSize() ) {
-            window_pos = m_File.FileSize() - m_File.WindowSize();
+        if( window_pos > file_size - window_size ) {
+            window_pos = file_size - window_size;
             left_window_gap = m_Position - window_pos;
         }
         if( !m_File.MoveWindow(window_pos) )
             return Response::IOErr;
-        assert(m_Position >= m_File.WindowPos() &&
-               m_Position < m_File.WindowPos() + m_File.WindowSize()); // sanity check
+        if( m_Position < m_File.WindowPos() || m_Position >= m_File.WindowPos() + window_size )
+            return Response::IOErr;
 
-        if( ascii_needle && ascii_needle->size() <= m_File.WindowSize() ) {
+        if( ascii_needle && ascii_needle->size() <= window_size ) {
             const auto *const slice_begin = static_cast<const uint8_t *>(m_File.Window()) + left_window_gap;
-            const size_t slice_len = m_File.WindowSize() - left_window_gap;
+            const size_t slice_len = window_size - left_window_gap;
             if( const uint8_t *const hit =
                     FindAsciiRaw(slice_begin, slice_len, *ascii_needle, m_SearchOptionsBits.case_sensitive) ) {
                 const size_t rel_off = static_cast<size_t>(hit - slice_begin);
@@ -190,35 +233,40 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
                 return Response::Found;
             }
 
-            if( m_File.WindowPos() + m_File.WindowSize() < m_File.FileSize() ) {
+            if( m_File.WindowPos() + window_size < file_size ) {
                 const size_t raw_overlap = !ascii_needle->empty() ? ascii_needle->size() - 1 : 0;
-                const size_t step =
-                    (raw_overlap < m_File.WindowSize()) ? (m_File.WindowSize() - raw_overlap) : size_t{1};
+                const size_t step = (raw_overlap < window_size) ? (window_size - raw_overlap) : size_t{1};
                 m_Position += step;
             }
             else {
-                m_Position = m_File.FileSize();
+                m_Position = file_size;
             }
             continue;
         }
 
+        // Lazily allocate UTF-16 decode buffers only when needed.
+        if( !m_DecodedBuffer ) {
+            m_DecodedBuffer = std::make_unique<uint16_t[]>(window_size);
+            m_DecodedBufferIndx = std::make_unique<uint32_t[]>(window_size);
+        }
+
         // get UniChars from this window using given encoding
         assert(utility::BytesForCodeUnit(m_TextSearchEncoding) <= 2); // TODO: support for UTF-32 in the future
-        const bool isodd = (utility::BytesForCodeUnit(m_TextSearchEncoding) == 2) && ((m_File.WindowPos() & 1) == 1);
+        const bool isodd = (utility::BytesForCodeUnit(m_TextSearchEncoding) == 2) && ((m_Position & 1) == 1);
         const size_t byte_skip = left_window_gap + (isodd ? 1 : 0);
-        if( byte_skip >= m_File.WindowSize() ) {
-            m_Position = m_File.FileSize();
+        if( byte_skip >= window_size ) {
+            m_Position = file_size;
             break;
         }
         utility::InterpretAsUnichar(m_TextSearchEncoding,
                                     static_cast<const unsigned char *>(m_File.Window()) + byte_skip,
-                                    m_File.WindowSize() - byte_skip,
+                                    window_size - byte_skip,
                                     m_DecodedBuffer.get(),
                                     m_DecodedBufferIndx.get(),
                                     &m_DecodedBufferSize);
 
         if( m_DecodedBufferSize == 0 ) {
-            m_Position = m_File.FileSize();
+            m_Position = file_size;
             break;
         }
 
@@ -233,16 +281,16 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
 
         if( result.location == kCFNotFound ) {
             // lets proceed further
-            if( m_File.WindowPos() + m_File.WindowSize() < m_File.FileSize() ) { // can move on
+            if( m_File.WindowPos() + window_size < file_size ) { // can move on
                 // Leave enough tail bytes so a match straddling two windows is never cut in half,
                 // while guarding against size_t underflow if the search string is >= WindowSize.
                 assert(left_window_gap == 0);
-                const size_t step =
-                    (tail_overlap < m_File.WindowSize()) ? (m_File.WindowSize() - tail_overlap) : size_t{1};
+                const size_t capped_overlap = std::min(raw_tail_overlap, window_size / 2);
+                const size_t step = (capped_overlap < window_size) ? (window_size - capped_overlap) : size_t{1};
                 m_Position += step;
             }
             else { // this is the end (c)
-                m_Position = m_File.FileSize();
+                m_Position = file_size;
             }
         }
         else {
@@ -252,7 +300,7 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
             // instead. Reading the entry unconditionally overran the buffer by one element.
             const size_t match_end = static_cast<size_t>(result.location + result.length);
             const size_t match_end_byte =
-                match_end < m_DecodedBufferSize ? m_DecodedBufferIndx[match_end] : (m_File.WindowSize() - byte_skip);
+                match_end < m_DecodedBufferSize ? m_DecodedBufferIndx[match_end] : (window_size - byte_skip);
             // check for whole phrase is this option is set
             if( m_SearchOptionsBits.find_whole_phrase && !IsWholePhrase(m_DecodedBufferString, result) ) {
                 // false alarm - just move position beyond found part ang go on

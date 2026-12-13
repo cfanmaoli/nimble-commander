@@ -22,8 +22,9 @@ VFSSeqToRandomROWrapperFile::Backend::~Backend()
         close(m_FD);
 }
 
-VFSSeqToRandomROWrapperFile::VFSSeqToRandomROWrapperFile(const VFSFilePtr &_file_to_wrap)
-    : VFSFile(_file_to_wrap->Path(), _file_to_wrap->Host()), m_SeqFile(_file_to_wrap)
+VFSSeqToRandomROWrapperFile::VFSSeqToRandomROWrapperFile(const VFSFilePtr &_file_to_wrap, uint64_t _max_cached_on_disk)
+    : VFSFile(_file_to_wrap->Path(), _file_to_wrap->Host()), m_SeqFile(_file_to_wrap),
+      m_MaxCachedOnDisk(_max_cached_on_disk)
 {
 }
 
@@ -60,7 +61,7 @@ VFSSeqToRandomROWrapperFile::OpenBackend(unsigned long _flags,
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
     if( !m_SeqFile->IsOpened() ) {
-        const std::expected<void, Error> res = m_SeqFile->Open(_flags);
+        const std::expected<void, Error> res = m_SeqFile->Open(_flags, _cancel_checker);
         if( !res )
             return res;
     }
@@ -102,21 +103,21 @@ VFSSeqToRandomROWrapperFile::OpenBackend(unsigned long _flags,
         }
     }
     else {
-        if( *seq_file_size > MaxCachedOnDisk )
+        if( *seq_file_size > m_MaxCachedOnDisk )
             return std::unexpected(Error{Error::POSIX, EFBIG});
 
         const auto &tmp_dir = nc::base::CommonPaths::AppTemporaryDirectory();
         struct statvfs vfs_stat{};
-        if( ::statvfs(tmp_dir.c_str(), &vfs_stat) == 0 ) {
-            const uint64_t avail_bytes = static_cast<uint64_t>(vfs_stat.f_bavail) * vfs_stat.f_frsize;
-            if( avail_bytes < *seq_file_size + MinFreeDiskReserve )
-                return std::unexpected(Error{Error::POSIX, ENOSPC});
-        }
+        if( ::statvfs(tmp_dir.c_str(), &vfs_stat) != 0 )
+            return std::unexpected(Error{Error::POSIX, errno});
+        const uint64_t avail_bytes = static_cast<uint64_t>(vfs_stat.f_bavail) * vfs_stat.f_frsize;
+        if( avail_bytes < MinFreeDiskReserve || avail_bytes - MinFreeDiskReserve < *seq_file_size )
+            return std::unexpected(Error{Error::POSIX, ENOSPC});
 
         // we need to write it into a temp dir and delete it upon finish
         auto pattern_buf = fmt::format("{}{}.vfs.XXXXXX", tmp_dir, nc::utility::GetBundleID());
 
-        const int fd = mkstemp(pattern_buf.data());
+        const int fd = mkostemp(pattern_buf.data(), O_CLOEXEC);
 
         if( fd < 0 )
             return std::unexpected(Error{Error::POSIX, errno});

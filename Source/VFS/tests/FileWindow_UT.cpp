@@ -298,6 +298,19 @@ TEST_CASE(PREFIX "MoveWindow preserves existing buffer and position when ReadAt 
     CHECK_FALSE(fw.MoveWindow(80)); // non-overlapping jump
     CHECK(fw.WindowPos() == 16);
     CHECK(std::string_view{static_cast<const char *>(fw.Window()), fw.WindowSize()} == snapshot_before);
+
+    // Attach with invalid window size or failing new file must preserve previous open window cleanly:
+    CHECK_FALSE(fw.Attach(file, 0));
+    CHECK(fw.FileOpened());
+    CHECK(fw.WindowPos() == 16);
+
+    // Attach directly at an initial offset reads the target slice in a single pass:
+    file->m_FailReads = false;
+    FileWindow fw_offset;
+    REQUIRE(fw_offset.Attach(file, 32, 64));
+    CHECK(fw_offset.WindowPos() == 64);
+    CHECK(std::string_view{static_cast<const char *>(fw_offset.Window()), fw_offset.WindowSize()} ==
+          content.substr(64, 32));
 }
 
 } // namespace FileWindowTest

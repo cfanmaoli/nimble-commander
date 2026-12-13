@@ -360,6 +360,10 @@ std::optional<std::filesystem::path> CopyFileToTempStorage(const std::string &_v
 
     if( !vfs_file.Open(VFSFlags::OF_Read, _cancel_checker) )
         return std::nullopt;
+    const auto close_vfs = at_scope_end([&] { std::ignore = vfs_file.Close(); });
+
+    if( const auto sz = vfs_file.Size(); sz && *sz > _max_size )
+        return std::nullopt;
 
     const std::string_view name = utility::PathManip::Filename(_vfs_filepath);
     if( name.empty() || name == "." || name == ".." || name.contains('/') )
@@ -451,16 +455,23 @@ Traverse(const std::string &_vfs_dirpath, VFSHost &_host, const std::function<bo
         auto current = std::move(traverse.top());
         traverse.pop();
 
+        bool aborted = false;
         const auto block = [&](const VFSDirEnt &_dirent) -> bool {
-            if( _cancel_checker && _cancel_checker() )
+            if( _cancel_checker && _cancel_checker() ) {
+                aborted = true;
                 return false;
-            if( _dirent.name.empty() || _dirent.name == "." || _dirent.name == ".." || _dirent.name.contains('/') )
+            }
+            if( _dirent.name.empty() || _dirent.name == "." || _dirent.name == ".." || _dirent.name.contains('/') ) {
+                aborted = true;
                 return false;
+            }
 
             const std::string full_entry_path = fmt::format("{}/{}", current.src_full_path, _dirent.name);
             const std::expected<VFSStat, Error> st = _host.Stat(full_entry_path, VFSFlags::F_NoFollow, _cancel_checker);
-            if( !st )
+            if( !st ) {
+                aborted = true;
                 return false;
+            }
 
             result.emplace_back(TraversedFSEntry{.src_full_path = full_entry_path,
                                                  .rel_path = fmt::format("{}/{}", current.rel_path, _dirent.name),
@@ -471,7 +482,7 @@ Traverse(const std::string &_vfs_dirpath, VFSHost &_host, const std::function<bo
             return true;
         };
 
-        if( !_host.IterateDirectoryListing(current.src_full_path, block) )
+        if( !_host.IterateDirectoryListing(current.src_full_path, block) || aborted )
             return {};
     }
 
@@ -570,8 +581,8 @@ static bool ExtractEntry(const TraversedFSEntry &_entry,
         if( mkdir(target_tmp_path.c_str(), 0700) != 0 )
             return false;
     }
-    else {
-        // reg file
+    else if( _entry.st.mode_bits.reg ) {
+        // regular file (never follow symlinks or extract special device/FIFO nodes)
         const auto rc =
             ExtractRegFile(_entry.src_full_path, _host, target_tmp_path, _cancel_checker, _remaining_budget);
         if( !rc )
