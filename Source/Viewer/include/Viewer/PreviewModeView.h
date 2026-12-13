@@ -14,4 +14,7 @@
                          path:(const std::filesystem::path &)_path
                         theme:(const nc::viewer::Theme &)_theme;
 
+- (void)showStatusMessage:(NSString *)_message;
+- (void)releasePreviewForUnmount;
+
 @end

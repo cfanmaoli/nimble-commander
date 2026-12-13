@@ -165,6 +165,40 @@ TEST_CASE(PREFIX "GetLineIndentation, SetErrorStatus, GetRelativePosition, and b
     doc.StartStyling(doc.Length() - 1);
     CHECK_FALSE(doc.SetStyleFor(10, 7));
     CHECK(doc.StyleAt(doc.Length() - 1) == 7);
+
+    // Extreme _length values must not trigger signed integer overflow in SetStyleFor / SetStyles
+    doc.StartStyling(1);
+    CHECK_FALSE(doc.SetStyleFor(std::numeric_limits<Sci_Position>::max(), 3));
+    CHECK(doc.StyleAt(doc.Length() - 1) == 3);
+    const char styles_sample[4] = {1, 2, 3, 4};
+    doc.StartStyling(doc.Length() - 2);
+    CHECK_FALSE(doc.SetStyles(std::numeric_limits<Sci_Position>::max(), styles_sample));
+    CHECK(doc.StyleAt(doc.Length() - 2) == 1);
+    CHECK(doc.StyleAt(doc.Length() - 1) == 2);
+}
+
+TEST_CASE(PREFIX "LineFromPosition maps interior positions, line starts, and bounds accurately")
+{
+    const Document empty("");
+    CHECK(empty.LineFromPosition(0) == 0);
+    CHECK(empty.LineFromPosition(-5) == 0);
+    CHECK(empty.LineFromPosition(10) == 0);
+
+    // Line 0: "abc\n" [0..3], Line 1: "de\n" [4..6], Line 2: "fgh" [7..9]
+    const Document doc("abc\nde\nfgh");
+    CHECK(doc.LineFromPosition(-1) == 0);
+    CHECK(doc.LineFromPosition(0) == 0);
+    CHECK(doc.LineFromPosition(1) == 0);
+    CHECK(doc.LineFromPosition(2) == 0);
+    CHECK(doc.LineFromPosition(3) == 0);
+    CHECK(doc.LineFromPosition(4) == 1);
+    CHECK(doc.LineFromPosition(5) == 1);
+    CHECK(doc.LineFromPosition(6) == 1);
+    CHECK(doc.LineFromPosition(7) == 2);
+    CHECK(doc.LineFromPosition(8) == 2);
+    CHECK(doc.LineFromPosition(9) == 2);
+    CHECK(doc.LineFromPosition(10) == 2);
+    CHECK(doc.LineFromPosition(999) == 2);
 }
 
 } // namespace HLDocumentTests

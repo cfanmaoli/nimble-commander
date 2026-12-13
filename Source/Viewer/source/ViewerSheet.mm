@@ -89,6 +89,7 @@
 - (IBAction)OnClose:(id) [[maybe_unused]] _sender
 {
     [m_Controller saveFileState];
+    [m_Controller clear];
     [self endSheet:NSModalResponseOK];
 }
 

@@ -200,6 +200,9 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 {
     if( m_PreviewExtractTicket )
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
+    if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
+        [preview_view releasePreviewForUnmount];
+    m_View = nil;
     nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
 }
 
@@ -245,18 +248,29 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     using namespace nc::viewer;
     assert(_encoding != nc::utility::Encoding::ENCODING_INVALID);
 
+    if( m_PreviewExtractTicket )
+        m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
+    if( m_View ) {
+        if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
+            [preview_view releasePreviewForUnmount];
+        [m_View removeFromSuperview];
+        m_View = nil;
+    }
+    nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
+
     m_File = _file;
     m_Data = std::make_shared<DataBackend>(m_File, _encoding);
     m_VerticalPositionInBytes = m_File->WindowPos();
+    m_HighlightingLanguage =
+        _language ? _language.value() : m_HighlightingSettings->Language(m_Data->FileName().native()).value_or("");
 
     self.mode = _mode;
     self.selectionInFile = CFRangeMake(-1, 0);
-    self.language =
-        _language ? _language.value() : m_HighlightingSettings->Language(m_Data->FileName().native()).value_or("");
 
     [self willChangeValueForKey:@"encoding"];
     [self didChangeValueForKey:@"encoding"];
 
+    m_Footer.highlightingLanguage = m_HighlightingLanguage;
     m_Footer.fileSize = m_File->FileSize();
     m_Footer.encoding = m_Data->Encoding();
     m_Footer.wrapLines = m_WrapWords;
@@ -283,8 +297,15 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     const char *raw_path = m_File->File()->Path();
     if( raw_path == nullptr || !nc::viewer::IsViewerPathUnderMount(raw_path, _mount_path) )
         return;
+    if( m_PreviewExtractTicket )
+        m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
-        [preview_view attachToNewFilepath:{}];
+        [preview_view releasePreviewForUnmount];
+}
+
+- (bool)isAtTheEnd
+{
+    return m_View != nil && [m_View respondsToSelector:@selector(isAtTheEnd)] && [m_View isAtTheEnd];
 }
 
 - (void)replaceFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
@@ -296,6 +317,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
     if( m_PreviewExtractTicket )
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
+    if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
+        [preview_view releasePreviewForUnmount];
     nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
 
     m_File = _file;
@@ -386,6 +409,9 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         return;
 
     const auto is_first_responder = m_View && self.window && self.window.firstResponder == m_View;
+
+    if( m_PreviewExtractTicket )
+        m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
 
     [self willChangeValueForKey:@"mode"];
 
@@ -484,7 +510,12 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         return;
     }
 
-    [_preview_view attachToNewFilepath:{}];
+    if( m_File->FileSize() > nc::viewer::g_MaxVFSPreviewExtractBytes ) {
+        [_preview_view showStatusMessage:@"Preview is unavailable for remote or archive files larger than 64 MB."];
+        return;
+    }
+
+    [_preview_view showStatusMessage:@"Preparing Quick Look preview…"];
     const uint64_t ticket = m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
     const auto ticket_ref = m_PreviewExtractTicket;
     const std::string vfs_path = m_File->File()->Path();
@@ -501,8 +532,20 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
                        auto extracted = nc::vfs::easy::CopyFileToTempStorage(
                            vfs_path, *host, *temp_storage, is_cancelled, nc::viewer::g_MaxVFSPreviewExtractBytes);
-                       if( !extracted )
+                       if( !extracted ) {
+                           if( !is_cancelled() ) {
+                               dispatch_to_main_queue([weak_self, weak_preview, ticket_ref, ticket] {
+                                   NCViewerView *const me = weak_self;
+                                   if( me == nil || ticket != ticket_ref->load(std::memory_order_acquire) )
+                                       return;
+                                   if( NCViewerPreviewModeView *const pv = weak_preview;
+                                       pv != nil && me->m_View == pv ) {
+                                       [pv showStatusMessage:@"Unable to prepare Quick Look preview for this file."];
+                                   }
+                               });
+                           }
                            return;
+                       }
 
                        if( is_cancelled() ) {
                            std::error_code ec;

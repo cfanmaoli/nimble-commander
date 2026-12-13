@@ -64,6 +64,7 @@ public:
 
 private:
     void Commit(std::expected<std::vector<hl::Style>, std::string> _result);
+    void ApplyPendingStylesOnMainThread() noexcept;
     void Notify();
 
     static void MapUTF8ToUTF16(const std::span<const hl::Style> _styles_utf8,
@@ -73,9 +74,11 @@ private:
     std::shared_ptr<const TextModeWorkingSet> m_WorkingSet;
     std::shared_ptr<const std::string> m_HighlightingOptions;
     std::vector<hl::Style> m_Styles;
+    std::vector<hl::Style> m_PendingStyles;
     std::function<void(std::shared_ptr<const TextModeWorkingSetHighlighting> me)> m_Callback;
     dispatch_queue_t m_AsyncQueue;
     std::atomic<enum Status> m_Status{Status::Inactive};
+    bool m_Completed = false;
     std::condition_variable m_StatusCV;
     std::mutex m_StatusMut;
 };

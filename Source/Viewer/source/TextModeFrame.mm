@@ -7,7 +7,9 @@ namespace nc::viewer {
 
 std::pair<int, int> TextModeFrame::WordRangeForPosition(CGPoint _position) const
 {
-    const int base_index = std::clamp(CharIndexForPosition(_position), 0, std::max(m_WorkingSet->Length() - 1, 1));
+    if( m_WorkingSet->Length() <= 0 )
+        return {0, 0};
+    const int base_index = std::clamp(CharIndexForPosition(_position), 0, m_WorkingSet->Length() - 1);
 
     // this is not an ideal implementation since here we do search in the entire buffer.
     // that's basically a O(N) linear search, which sucks.

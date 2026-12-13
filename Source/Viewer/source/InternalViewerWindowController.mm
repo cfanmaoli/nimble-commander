@@ -90,6 +90,7 @@
 - (void)windowWillClose:(NSNotification *) [[maybe_unused]] _notification
 {
     [m_Controller saveFileState];
+    [m_Controller clear];
     self.window.delegate = nil;
     dispatch_to_main_queue_after(std::chrono::milliseconds{10}, [=] {
         if( const id<NCViewerWindowDelegate> delegate = self.delegate )

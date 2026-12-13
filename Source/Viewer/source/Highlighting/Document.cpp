@@ -251,12 +251,11 @@ const char *Document::BufferPointer() noexcept
 
 Sci_Position Document::LineFromPosition(Sci_Position _pos) const noexcept
 {
-    // O(nlogn)
-    const auto it = std::ranges::lower_bound(m_Lines, _pos);
-    if( it == m_Lines.end() ) {
-        return m_Lines.size() - 1;
-    }
-    return std::distance(m_Lines.begin(), it);
+    // O(log N): return the index of the last line whose start offset is <= _pos.
+    if( m_Lines.empty() || _pos <= 0 )
+        return 0;
+    const auto it = std::ranges::upper_bound(m_Lines, _pos);
+    return static_cast<Sci_Position>(std::distance(m_Lines.begin(), it)) - 1;
 }
 
 Sci_Position Document::LineStart(Sci_Position _line) const noexcept
@@ -277,7 +276,7 @@ Sci_Position Document::LineEnd(Sci_Position _line) const noexcept
     if( _line < 0 ) {
         return 0;
     }
-    if( static_cast<size_t>(_line + 1) >= m_Lines.size() ) {
+    if( static_cast<size_t>(_line) + 1 >= m_Lines.size() ) {
         return m_Text.length();
     }
     const long position = static_cast<long>(m_Lines[_line + 1]) - 1;
@@ -300,7 +299,7 @@ bool Document::SetStyleFor(Sci_Position _length, char _style) noexcept
     const Sci_Position avail = (m_StylingPosition < total) ? std::min(_length, total - m_StylingPosition) : 0;
     if( avail > 0 )
         std::fill_n(m_Styles.data() + m_StylingPosition, avail, _style);
-    m_StylingPosition = std::min(total, m_StylingPosition + _length);
+    m_StylingPosition += avail;
     return avail == _length;
 }
 
@@ -312,7 +311,7 @@ bool Document::SetStyles(Sci_Position _length, const char *_styles) noexcept
     const Sci_Position avail = (m_StylingPosition < total) ? std::min(_length, total - m_StylingPosition) : 0;
     if( avail > 0 )
         std::copy_n(_styles, avail, m_Styles.data() + m_StylingPosition);
-    m_StylingPosition = std::min(total, m_StylingPosition + _length);
+    m_StylingPosition += avail;
     return avail == _length;
 }
 
