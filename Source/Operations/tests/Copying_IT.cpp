@@ -21,8 +21,10 @@ namespace CopyingTests {
 
 using nc::Error;
 using nc::ops::Copying;
+using nc::ops::CopyingJobCallbacks;
 using nc::ops::CopyingOptions;
 using nc::ops::OperationState;
+using nc::ops::Statistics;
 using namespace nc::vfs;
 
 static std::vector<std::byte> MakeNoise(size_t _size);
@@ -1918,6 +1920,108 @@ TEST_CASE(PREFIX "Copy preserves UF_IMMUTABLE directory by deferring flag until 
     struct stat st{};
     REQUIRE(stat((dst_dir.directory / "locked").c_str(), &st) == 0);
     CHECK((st.st_flags & UF_IMMUTABLE) != 0);
+}
+
+TEST_CASE(PREFIX "renaming directory to existing directory with KeepBoth renames whole directory without merging")
+{
+    const TempTestDir tmp_dir;
+    const auto dst_root = tmp_dir.directory / "DirA";
+    const auto src_root = tmp_dir.directory / "DirB";
+    std::filesystem::create_directories(dst_root / "folder");
+    std::filesystem::create_directories(src_root / "folder" / "sub");
+
+    const auto dst_bytes = MakeNoise(128);
+    const auto src_bytes = MakeNoise(256);
+    const auto deep_bytes = MakeNoise(64);
+    REQUIRE(Save(dst_root / "folder" / "existing.txt", dst_bytes));
+    REQUIRE(Save(src_root / "folder" / "new.txt", src_bytes));
+    REQUIRE(Save(src_root / "folder" / "sub" / "deep.txt", deep_bytes));
+
+    CopyingOptions opts;
+    opts.docopy = false;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::KeepBoth;
+    const auto host = TestEnv().vfs_native;
+    Copying op(FetchItems(src_root, {"folder"}, *host), dst_root.native() + "/", host, opts);
+
+    RunOperationAndCheckSuccess(op);
+
+    CHECK(std::filesystem::exists(dst_root / "folder" / "existing.txt"));
+    CHECK_FALSE(std::filesystem::exists(dst_root / "folder" / "new.txt"));
+    CHECK(std::filesystem::exists(dst_root / "folder 2" / "new.txt"));
+    CHECK(std::filesystem::exists(dst_root / "folder 2" / "sub" / "deep.txt"));
+    CHECK_FALSE(std::filesystem::exists(src_root / "folder"));
+    CHECK(op.FirstWrittenDestinationPath() == (dst_root / "folder 2").native());
+    CHECK(op.Statistics().DoneFraction(Statistics::SourceType::Bytes) == Catch::Approx(1.0));
+}
+
+TEST_CASE(PREFIX "renaming nested directory supports merging parent while keeping both on conflicting child dir")
+{
+    const TempTestDir tmp_dir;
+    const auto dst_root = tmp_dir.directory / "DirA";
+    const auto src_root = tmp_dir.directory / "DirB";
+    std::filesystem::create_directories(dst_root / "outer" / "inner");
+    std::filesystem::create_directories(src_root / "outer" / "inner" / "deep");
+
+    REQUIRE(Save(dst_root / "outer" / "inner" / "dst.txt", MakeNoise(32)));
+    REQUIRE(Save(src_root / "outer" / "inner" / "src.txt", MakeNoise(48)));
+    REQUIRE(Save(src_root / "outer" / "inner" / "deep" / "leaf.txt", MakeNoise(16)));
+    REQUIRE(Save(src_root / "outer" / "sibling.txt", MakeNoise(64)));
+
+    CopyingOptions opts;
+    opts.docopy = false;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::Ask;
+    CopyingJobCallbacks callbacks;
+    callbacks.m_OnRenameDestinationAlreadyExists =
+        [](const struct stat &, const struct stat &, const std::string &_path) {
+            if( _path.ends_with("/outer") )
+                return CopyingJobCallbacks::RenameDestExistsResolution::Overwrite;
+            return CopyingJobCallbacks::RenameDestExistsResolution::KeepBoth;
+        };
+
+    const auto host = TestEnv().vfs_native;
+    Copying op(FetchItems(src_root, {"outer"}, *host), dst_root.native() + "/", host, opts);
+    op.SetCallbackHooks(&callbacks);
+
+    RunOperationAndCheckSuccess(op);
+
+    CHECK(std::filesystem::exists(dst_root / "outer" / "inner" / "dst.txt"));
+    CHECK_FALSE(std::filesystem::exists(dst_root / "outer" / "inner" / "src.txt"));
+    CHECK(std::filesystem::exists(dst_root / "outer" / "inner 2" / "src.txt"));
+    CHECK(std::filesystem::exists(dst_root / "outer" / "inner 2" / "deep" / "leaf.txt"));
+    CHECK(std::filesystem::exists(dst_root / "outer" / "sibling.txt"));
+    CHECK_FALSE(std::filesystem::exists(src_root / "outer"));
+    CHECK(op.Statistics().DoneFraction(Statistics::SourceType::Bytes) == Catch::Approx(1.0));
+}
+
+TEST_CASE(PREFIX "renaming VFS directory to existing directory with KeepBoth renames whole directory without merging")
+{
+    struct NonNativeHost final : NativeHost {
+        using NativeHost::NativeHost;
+        bool IsNativeFS() const noexcept override { return false; }
+    };
+
+    const TempTestDir tmp_dir;
+    const auto dst_root = tmp_dir.directory / "DirA";
+    const auto src_root = tmp_dir.directory / "DirB";
+    std::filesystem::create_directories(dst_root / "folder");
+    std::filesystem::create_directories(src_root / "folder" / "sub");
+    REQUIRE(Save(dst_root / "folder" / "existing.txt", MakeNoise(32)));
+    REQUIRE(Save(src_root / "folder" / "new.txt", MakeNoise(64)));
+    REQUIRE(Save(src_root / "folder" / "sub" / "deep.txt", MakeNoise(16)));
+
+    const auto host = std::make_shared<NonNativeHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+    CopyingOptions opts;
+    opts.docopy = false;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::KeepBoth;
+    Copying op(FetchItems(src_root, {"folder"}, *host), dst_root.native() + "/", host, opts);
+
+    RunOperationAndCheckSuccess(op);
+
+    CHECK(std::filesystem::exists(dst_root / "folder" / "existing.txt"));
+    CHECK_FALSE(std::filesystem::exists(dst_root / "folder" / "new.txt"));
+    CHECK(std::filesystem::exists(dst_root / "folder 2" / "new.txt"));
+    CHECK(std::filesystem::exists(dst_root / "folder 2" / "sub" / "deep.txt"));
+    CHECK_FALSE(std::filesystem::exists(src_root / "folder"));
 }
 
 static std::vector<std::byte> MakeNoise(size_t _size)

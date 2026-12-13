@@ -84,15 +84,16 @@ private:
 
     void Perform() override;
     void ProcessItems();
-    StepResult ProcessItemNo(int _item_number);
+    StepResult ProcessItemNo(int _item_number, bool &_subtree_moved);
     StepResult ProcessSymlinkItem(VFSHost &_source_host,
                                   const std::string &_source_path,
                                   const std::string &_destination_path,
                                   const RequestNonexistentDst &_new_dst_callback);
-    StepResult ProcessDirectoryItem(VFSHost &_source_host,
-                                    const std::string &_source_path,
-                                    int _source_index,
-                                    const std::string &_destination_path);
+    std::pair<StepResult, SourceItemAftermath> ProcessDirectoryItem(VFSHost &_source_host,
+                                                                    const std::string &_source_path,
+                                                                    int _source_index,
+                                                                    const std::string &_destination_path,
+                                                                    const RequestNonexistentDst &_new_dst_callback);
 
     PathCompositionType AnalyzeInitialDestination(std::string &_result_destination, bool &_need_to_build);
     StepResult BuildDestinationDirectory() const;
@@ -148,12 +149,16 @@ private:
                                 const std::string &_dst_path,
                                 const RequestNonexistentDst &_new_dst_callback) const;
 
-    std::pair<StepResult, SourceItemAftermath> RenameNativeDirectory(vfs::NativeHost &_native_host,
-                                                                     const std::string &_src_path,
-                                                                     const std::string &_dst_path) const;
-
     std::pair<StepResult, SourceItemAftermath>
-    RenameVFSDirectory(VFSHost &_common_host, const std::string &_src_path, const std::string &_dst_path) const;
+    RenameNativeDirectory(vfs::NativeHost &_native_host,
+                          const std::string &_src_path,
+                          const std::string &_dst_path,
+                          const RequestNonexistentDst &_new_dst_callback) const;
+
+    std::pair<StepResult, SourceItemAftermath> RenameVFSDirectory(VFSHost &_common_host,
+                                                                  const std::string &_src_path,
+                                                                  const std::string &_dst_path,
+                                                                  const RequestNonexistentDst &_new_dst_callback) const;
 
     StepResult RenameVFSFile(VFSHost &_common_host,
                              const std::string &_src_path,

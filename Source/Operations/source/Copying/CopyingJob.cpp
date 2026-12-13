@@ -190,26 +190,41 @@ void CopyingJob::ProcessItems()
 
     VFSHost::WriteBatchGuard dst_batch(m_DestinationHost);
 
+    enum class SubtreeState : uint8_t {
+        Normal = 0,
+        Skipped = 1,
+        Moved = 2
+    };
     const int items_amount = m_SourceItems.ItemsAmount();
-    std::vector<uint8_t> skipped_items(static_cast<size_t>(std::max(items_amount, 0)), 0);
+    std::vector<SubtreeState> subtree_state(static_cast<size_t>(std::max(items_amount, 0)), SubtreeState::Normal);
 
     for( int index = 0; index != items_amount; ++index ) {
         const int parent_index = m_SourceItems.ItemParentIndex(index);
-        if( parent_index >= 0 && skipped_items[static_cast<size_t>(parent_index)] != 0 ) {
-            skipped_items[static_cast<size_t>(index)] = 1;
-            if( S_ISREG(m_SourceItems.ItemMode(index)) )
-                Statistics().CommitSkipped(Statistics::SourceType::Bytes, m_SourceItems.ItemSize(index));
+        if( parent_index >= 0 && subtree_state[static_cast<size_t>(parent_index)] != SubtreeState::Normal ) {
+            const SubtreeState inherited = subtree_state[static_cast<size_t>(parent_index)];
+            subtree_state[static_cast<size_t>(index)] = inherited;
+            if( S_ISREG(m_SourceItems.ItemMode(index)) ) {
+                if( inherited == SubtreeState::Moved )
+                    Statistics().CommitProcessed(Statistics::SourceType::Bytes, m_SourceItems.ItemSize(index));
+                else
+                    Statistics().CommitSkipped(Statistics::SourceType::Bytes, m_SourceItems.ItemSize(index));
+            }
             auto &source_host = m_SourceItems.ItemHost(index);
             const auto source_path = m_SourceItems.ComposeFullPath(index);
-            TellItemReport(ItemStateReport{
-                .host = source_host, .path = std::string_view(source_path), .status = ItemStatus::Skipped});
+            TellItemReport(ItemStateReport{.host = source_host,
+                                           .path = std::string_view(source_path),
+                                           .status = inherited == SubtreeState::Moved ? ItemStatus::Processed
+                                                                                      : ItemStatus::Skipped});
             continue;
         }
 
-        const auto step_result = ProcessItemNo(index);
+        bool subtree_moved = false;
+        const auto step_result = ProcessItemNo(index, subtree_moved);
 
         if( step_result == StepResult::Skipped )
-            skipped_items[static_cast<size_t>(index)] = 1;
+            subtree_state[static_cast<size_t>(index)] = SubtreeState::Skipped;
+        else if( subtree_moved )
+            subtree_state[static_cast<size_t>(index)] = SubtreeState::Moved;
 
         // check current item result
         if( step_result == StepResult::Stop ) {
@@ -281,8 +296,9 @@ void CopyingJob::ProcessItems()
     ClearSourceItems();
 }
 
-CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number)
+CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number, bool &_subtree_moved)
 {
+    _subtree_moved = false;
     m_CurrentlyProcessingSourceItemIndex = _item_number;
     const auto source_mode = m_SourceItems.ItemMode(_item_number);
     auto &source_host = m_SourceItems.ItemHost(_item_number);
@@ -408,8 +424,12 @@ CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number)
                 m_Checksums.emplace_back(_item_number, destination_path, hash->Final());
         }
     }
-    else if( S_ISDIR(source_mode) )
-        step_result = ProcessDirectoryItem(source_host, source_path, _item_number, destination_path);
+    else if( S_ISDIR(source_mode) ) {
+        const auto [dir_result, aftermath] =
+            ProcessDirectoryItem(source_host, source_path, _item_number, destination_path, nonexistent_dst_req_handler);
+        step_result = dir_result;
+        _subtree_moved = (step_result == StepResult::Ok && aftermath == SourceItemAftermath::Moved);
+    }
     else if( S_ISLNK(source_mode) )
         step_result = ProcessSymlinkItem(source_host, source_path, destination_path, nonexistent_dst_req_handler);
 
@@ -434,12 +454,15 @@ std::optional<std::string> CopyingJob::FirstWrittenDestinationPath() const
     return m_FirstWrittenDestinationPath;
 }
 
-CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
-                                                        const std::string &_source_path,
-                                                        int _source_index,
-                                                        const std::string &_destination_path)
+std::pair<CopyingJob::StepResult, CopyingJob::SourceItemAftermath>
+CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
+                                 const std::string &_source_path,
+                                 int _source_index,
+                                 const std::string &_destination_path,
+                                 const RequestNonexistentDst &_new_dst_callback)
 {
     auto result = StepResult::Stop;
+    auto aftermath = SourceItemAftermath::NoChanges;
     if( _source_host.IsNativeFS() && m_IsDestinationHostNative ) { // native -> native
         if( m_Options.docopy ) {                                   // copy
             result = CopyNativeDirectoryToNativeDirectory(
@@ -449,10 +472,13 @@ CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
             const auto src_fs_info = m_NativeFSManager->VolumeFromPath(_source_path);
             const auto same_volume = src_fs_info == m_DestinationNativeFSInfo;
             if( same_volume ) { // rename
-                const auto rename_result = RenameNativeDirectory(
-                    dynamic_cast<vfs::NativeHost &>(*m_DestinationHost), _source_path, _destination_path);
+                const auto rename_result = RenameNativeDirectory(dynamic_cast<vfs::NativeHost &>(*m_DestinationHost),
+                                                                 _source_path,
+                                                                 _destination_path,
+                                                                 _new_dst_callback);
                 result = rename_result.first;
-                if( result == StepResult::Ok && rename_result.second == SourceItemAftermath::NeedsToBeDeleted ) {
+                aftermath = rename_result.second;
+                if( result == StepResult::Ok && aftermath == SourceItemAftermath::NeedsToBeDeleted ) {
                     // in some complicated case rename can fall back into "copy + delete source"
                     m_SourceItemsToDelete.emplace_back(_source_index);
                 }
@@ -463,6 +489,7 @@ CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
                 if( result == StepResult::Ok ) {
                     RecordMovedDestinationParentDir(_destination_path);
                     m_SourceItemsToDelete.emplace_back(_source_index);
+                    aftermath = SourceItemAftermath::NeedsToBeDeleted;
                 }
             }
         }
@@ -473,6 +500,7 @@ CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
         if( !m_Options.docopy && result == StepResult::Ok ) {
             RecordMovedDestinationParentDir(_destination_path);
             m_SourceItemsToDelete.emplace_back(_source_index);
+            aftermath = SourceItemAftermath::NeedsToBeDeleted;
         }
     }
     else {                       // vfs -> vfs
@@ -482,9 +510,11 @@ CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
         else {                                                              // move
             const auto same_vfs = &_source_host == m_DestinationHost.get(); // bad comparison!
             if( same_vfs ) {                                                // moving on the same host - lets do rename
-                const auto rename_result = RenameVFSDirectory(_source_host, _source_path, _destination_path);
+                const auto rename_result =
+                    RenameVFSDirectory(_source_host, _source_path, _destination_path, _new_dst_callback);
                 result = rename_result.first;
-                if( result == StepResult::Ok && rename_result.second == SourceItemAftermath::NeedsToBeDeleted ) {
+                aftermath = rename_result.second;
+                if( result == StepResult::Ok && aftermath == SourceItemAftermath::NeedsToBeDeleted ) {
                     // in some complicated case rename can fall back into "copy + delete source"
                     m_SourceItemsToDelete.emplace_back(_source_index);
                 }
@@ -494,11 +524,12 @@ CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
                 if( !m_Options.docopy && result == StepResult::Ok ) {
                     // mark source file for deletion
                     m_SourceItemsToDelete.emplace_back(_source_index);
+                    aftermath = SourceItemAftermath::NeedsToBeDeleted;
                 }
             }
         }
     }
-    return result;
+    return {result, aftermath};
 }
 
 CopyingJob::StepResult CopyingJob::ProcessSymlinkItem(VFSHost &_source_host,
@@ -2932,7 +2963,8 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToVFSDirectory(VFSHost &_src_
 std::pair<CopyingJob::StepResult, CopyingJob::SourceItemAftermath>
 CopyingJob::RenameNativeDirectory(vfs::NativeHost &_native_host,
                                   const std::string &_src_path,
-                                  const std::string &_dst_path) const
+                                  const std::string &_dst_path,
+                                  const RequestNonexistentDst &_new_dst_callback) const
 {
     auto &io = routedio::RoutedIO::Default;
 
@@ -3004,6 +3036,7 @@ CopyingJob::RenameNativeDirectory(vfs::NativeHost &_native_host,
         // need to pass this call down to the fs level
 
         if( !same_inode ) {
+            bool keep_both = false;
             if( !dst_dir_is_dummy ) {
                 const auto res = m_OnRenameDestinationAlreadyExists(src_stat_buffer, dst_stat_buffer, _dst_path);
                 switch( res ) {
@@ -3015,59 +3048,70 @@ CopyingJob::RenameNativeDirectory(vfs::NativeHost &_native_host,
                         [[fallthrough]];
                     case RenameDestExistsResolution::Overwrite:
                         break;
+                    case RenameDestExistsResolution::KeepBoth: {
+                        const auto orig_dst = _dst_path;
+                        _new_dst_callback();
+                        if( IsStopped() || _dst_path == orig_dst )
+                            return {StepResult::Stop, SourceItemAftermath::NoChanges};
+                        keep_both = true;
+                        break;
+                    }
                     default:
                         return {StepResult::Stop, SourceItemAftermath::NoChanges};
                 }
             }
 
-            // just copy attributes from the source directory to the existing target directory
-            int src_fd = io.open(_src_path.c_str(), O_RDONLY);
-            if( src_fd == -1 )
-                return {StepResult::Ok, SourceItemAftermath::NoChanges};
-            const auto clean_src_fd = at_scope_end([&] { close(src_fd); });
+            if( !keep_both ) {
+                // just copy attributes from the source directory to the existing target directory
+                int src_fd = io.open(_src_path.c_str(), O_RDONLY);
+                if( src_fd == -1 )
+                    return {StepResult::Ok, SourceItemAftermath::NoChanges};
+                const auto clean_src_fd = at_scope_end([&] { close(src_fd); });
 
-            int dst_fd = io.open(_dst_path.c_str(), O_RDONLY); // strangely this works
-            if( dst_fd == -1 )
-                return {StepResult::Ok, SourceItemAftermath::NoChanges};
-            const auto clean_dst_fd = at_scope_end([&] { close(dst_fd); });
+                int dst_fd = io.open(_dst_path.c_str(), O_RDONLY); // strangely this works
+                if( dst_fd == -1 )
+                    return {StepResult::Ok, SourceItemAftermath::NoChanges};
+                const auto clean_dst_fd = at_scope_end([&] { close(dst_fd); });
 
-            struct stat src_stat;
-            if( fstat(src_fd, &src_stat) != 0 )
-                return {StepResult::Ok, SourceItemAftermath::NoChanges};
+                struct stat src_stat;
+                if( fstat(src_fd, &src_stat) != 0 )
+                    return {StepResult::Ok, SourceItemAftermath::NoChanges};
 
-            if( m_Options.copy_xattrs )
-                CopyXattrsFromNativeFDToNativeFD(src_fd, dst_fd);
+                if( m_Options.copy_xattrs )
+                    CopyXattrsFromNativeFDToNativeFD(src_fd, dst_fd);
 
-            if( m_Options.copy_unix_flags ) {
-                const mode_t mode = src_stat.st_mode & copying::g_ChModMask;
-                m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path}, .mode = mode});
-                const uint32_t safe_flags =
-                    src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | UF_IMMUTABLE | SF_IMMUTABLE);
-                if( safe_flags != 0 ) {
-                    if( io.isrouted() )
-                        std::ignore = io.lchflags(_dst_path.c_str(), safe_flags);
-                    else
-                        std::ignore = fchflags(dst_fd, safe_flags);
+                if( m_Options.copy_unix_flags ) {
+                    const mode_t mode = src_stat.st_mode & copying::g_ChModMask;
+                    m_TargetPermissionsFixupEpilogue.push_back(
+                        {.path = std::filesystem::path{_dst_path}, .mode = mode});
+                    const uint32_t safe_flags =
+                        src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | UF_IMMUTABLE | SF_IMMUTABLE);
+                    if( safe_flags != 0 ) {
+                        if( io.isrouted() )
+                            std::ignore = io.lchflags(_dst_path.c_str(), safe_flags);
+                        else
+                            std::ignore = fchflags(dst_fd, safe_flags);
+                    }
+                    if( (src_stat.st_flags & UF_IMMUTABLE) != 0 ) {
+                        m_TargetFlagsFixupEpilogue.push_back(
+                            {.path = std::filesystem::path{_dst_path},
+                             .flags = src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | SF_IMMUTABLE)});
+                    }
                 }
-                if( (src_stat.st_flags & UF_IMMUTABLE) != 0 ) {
-                    m_TargetFlagsFixupEpilogue.push_back(
-                        {.path = std::filesystem::path{_dst_path},
-                         .flags = src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | SF_IMMUTABLE)});
+
+                if( m_Options.copy_unix_owners )
+                    io.lchown(_dst_path.c_str(), src_stat.st_uid, src_stat.st_gid);
+
+                if( m_Options.copy_file_times ) {
+                    m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path},
+                                                              .atime = src_stat.st_atimespec,
+                                                              .mtime = src_stat.st_mtimespec,
+                                                              .ctime = src_stat.st_ctimespec,
+                                                              .btime = src_stat.st_birthtimespec});
                 }
+
+                return {StepResult::Ok, SourceItemAftermath::NeedsToBeDeleted};
             }
-
-            if( m_Options.copy_unix_owners )
-                io.lchown(_dst_path.c_str(), src_stat.st_uid, src_stat.st_gid);
-
-            if( m_Options.copy_file_times ) {
-                m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path},
-                                                          .atime = src_stat.st_atimespec,
-                                                          .mtime = src_stat.st_mtimespec,
-                                                          .ctime = src_stat.st_ctimespec,
-                                                          .btime = src_stat.st_birthtimespec});
-            }
-
-            return {StepResult::Ok, SourceItemAftermath::NeedsToBeDeleted};
         }
     }
 
@@ -3106,7 +3150,10 @@ CopyingJob::RenameNativeDirectory(vfs::NativeHost &_native_host,
 }
 
 std::pair<CopyingJob::StepResult, CopyingJob::SourceItemAftermath>
-CopyingJob::RenameVFSDirectory(VFSHost &_common_host, const std::string &_src_path, const std::string &_dst_path) const
+CopyingJob::RenameVFSDirectory(VFSHost &_common_host,
+                               const std::string &_src_path,
+                               const std::string &_dst_path,
+                               const RequestNonexistentDst &_new_dst_callback) const
 {
     // check if a destination item already exists
     const std::expected<VFSStat, Error> exp_dst_stat_buffer = _common_host.Stat(_dst_path, VFSFlags::F_NoFollow);
@@ -3178,6 +3225,7 @@ CopyingJob::RenameVFSDirectory(VFSHost &_common_host, const std::string &_src_pa
                 }
             }
 
+            bool keep_both = false;
             if( !dst_dir_is_dummy ) {
                 // renaming into _dst_path will erase it. need to ask user what to do
                 const auto res =
@@ -3191,39 +3239,49 @@ CopyingJob::RenameVFSDirectory(VFSHost &_common_host, const std::string &_src_pa
                         [[fallthrough]];
                     case RenameDestExistsResolution::Overwrite:
                         break;
+                    case RenameDestExistsResolution::KeepBoth: {
+                        const auto orig_dst = _dst_path;
+                        _new_dst_callback();
+                        if( IsStopped() || _dst_path == orig_dst )
+                            return {StepResult::Stop, SourceItemAftermath::NoChanges};
+                        keep_both = true;
+                        break;
+                    }
                     default:
                         return {StepResult::Stop, SourceItemAftermath::NoChanges};
                 }
             }
 
-            // copy attributes and sentence the source to death
+            if( !keep_both ) {
+                // copy attributes and sentence the source to death
 
-            if( m_Options.copy_file_times && m_DestinationHost->Features() & vfs::HostFeatures::SetTimes ) {
-                // TODO: currently silently ignoring the result of chtime, that's wrong
-                // NOLINTBEGIN(bugprone-unused-return-value)
-                m_DestinationHost->SetTimes(_dst_path,
-                                            src_stat.btime.tv_sec,
-                                            src_stat.mtime.tv_sec,
-                                            src_stat.ctime.tv_sec,
-                                            src_stat.atime.tv_sec);
-                // NOLINTEND(bugprone-unused-return-value)
+                if( m_Options.copy_file_times && m_DestinationHost->Features() & vfs::HostFeatures::SetTimes ) {
+                    // TODO: currently silently ignoring the result of chtime, that's wrong
+                    // NOLINTBEGIN(bugprone-unused-return-value)
+                    m_DestinationHost->SetTimes(_dst_path,
+                                                src_stat.btime.tv_sec,
+                                                src_stat.mtime.tv_sec,
+                                                src_stat.ctime.tv_sec,
+                                                src_stat.atime.tv_sec);
+                    // NOLINTEND(bugprone-unused-return-value)
+                }
+
+                if( m_Options.copy_unix_owners && m_DestinationHost->Features() & vfs::HostFeatures::SetOwnership ) {
+                    // TODO: currently silently ignoring the result of chown, that's wrong
+                    // NOLINTBEGIN(bugprone-unused-return-value)
+                    m_DestinationHost->SetOwnership(_dst_path, src_stat.uid, src_stat.gid);
+                    // NOLINTEND(bugprone-unused-return-value)
+                }
+
+                if( m_Options.copy_unix_flags && m_DestinationHost->Features() & vfs::HostFeatures::SetPermissions ) {
+                    // TODO: currently silently ignoring the result of chmod, that's wrong
+                    // NOLINTBEGIN(bugprone-unused-return-value)
+                    m_DestinationHost->SetPermissions(_dst_path, src_stat.mode);
+                    // NOLINTEND(bugprone-unused-return-value)
+                }
+
+                return {StepResult::Ok, SourceItemAftermath::NeedsToBeDeleted};
             }
-
-            if( m_Options.copy_unix_owners && m_DestinationHost->Features() & vfs::HostFeatures::SetOwnership ) {
-                // TODO: currently silently ignoring the result of chown, that's wrong
-                // NOLINTBEGIN(bugprone-unused-return-value)
-                m_DestinationHost->SetOwnership(_dst_path, src_stat.uid, src_stat.gid);
-                // NOLINTEND(bugprone-unused-return-value)
-            }
-
-            if( m_Options.copy_unix_flags && m_DestinationHost->Features() & vfs::HostFeatures::SetPermissions ) {
-                // TODO: currently silently ignoring the result of chmod, that's wrong
-                // NOLINTBEGIN(bugprone-unused-return-value)
-                m_DestinationHost->SetPermissions(_dst_path, src_stat.mode);
-                // NOLINTEND(bugprone-unused-return-value)
-            }
-
-            return {StepResult::Ok, SourceItemAftermath::NeedsToBeDeleted};
         }
     }
 
