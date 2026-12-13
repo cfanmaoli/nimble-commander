@@ -18,7 +18,8 @@ class DragReceiver;
 
 - (std::unique_ptr<nc::panel::DragReceiver>)panelView:(PanelView *)_view
                       requestsDragReceiverForDragging:(id<NSDraggingInfo>)_dragging
-                                               onItem:(int)_on_sorted_index;
+                                               onItem:(int)_on_sorted_index
+                                     shieldSubfolders:(bool)_shield_subfolders;
 
 @optional
 // The range of the sorted positions that are currently on screen has changed (scrolling).

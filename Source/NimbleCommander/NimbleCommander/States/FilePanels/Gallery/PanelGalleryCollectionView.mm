@@ -18,6 +18,7 @@
         self.selectable = true;
         self.backgroundViewScrollsWithContent = true;
         m_IsDropTarget = false;
+        [self registerForDraggedTypes:PanelView.acceptedDragAndDropTypes];
     }
     return self;
 }
@@ -141,10 +142,9 @@ static NSEvent *SwapScrollAxis(NSEvent *_event)
 
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender
 {
+    [self.panelView panelDragHoverContainerView:self];
     const NSDragOperation op = [self.panelView panelItem:-1 operationForDragging:sender];
-    if( op != NSDragOperationNone ) {
-        self.isDropTarget = true;
-    }
+    self.isDropTarget = (op != NSDragOperationNone);
     return op;
 }
 
@@ -156,6 +156,13 @@ static NSEvent *SwapScrollAxis(NSEvent *_event)
 - (void)draggingExited:(id<NSDraggingInfo>) [[maybe_unused]] _sender
 {
     self.isDropTarget = false;
+    [self.panelView panelDragExitView:self];
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>) [[maybe_unused]] _sender
+{
+    self.isDropTarget = false;
+    [self.panelView panelDragEnded];
 }
 
 - (BOOL)prepareForDragOperation:(id<NSDraggingInfo>) [[maybe_unused]] _sender
@@ -166,8 +173,9 @@ static NSEvent *SwapScrollAxis(NSEvent *_event)
 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender
 {
-    if( self.isDropTarget ) {
-        self.isDropTarget = false;
+    const bool should_drop = self.isDropTarget || self.panelView.isDragFolderShieldActive;
+    self.isDropTarget = false;
+    if( should_drop ) {
         return [self.panelView panelItem:-1 performDragOperation:sender];
     }
     else

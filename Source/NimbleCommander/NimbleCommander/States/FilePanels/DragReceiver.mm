@@ -44,8 +44,11 @@ DragReceiver::DragReceiver(PanelController *_target,
                            id<NSDraggingInfo> _dragging,
                            int _dragging_over_index,
                            nc::utility::NativeFSManager &_native_fs_man,
-                           nc::vfs::NativeHost &_native_host)
+                           nc::vfs::NativeHost &_native_host,
+                           bool _shield_subfolders,
+                           std::optional<bool> _allow_dragging_into_folders)
     : m_Target(_target), m_Dragging(_dragging), m_DraggingOverIndex(_dragging_over_index),
+      m_ShieldSubfolders(_shield_subfolders), m_AllowDraggingIntoFoldersOverride(_allow_dragging_into_folders),
       m_NativeFSManager(_native_fs_man), m_NativeHost(_native_host)
 {
     if( !m_Target || !m_Dragging )
@@ -58,13 +61,23 @@ DragReceiver::DragReceiver(PanelController *_target,
 
 DragReceiver::~DragReceiver() = default;
 
-NSDragOperation DragReceiver::Validate()
+bool DragReceiver::ShouldShieldSubfolders(const NSEventModifierFlags _modifiers) noexcept
+{
+    return (_modifiers & NSEventModifierFlagShift) != 0;
+}
+
+std::pair<NSDragOperation, int> DragReceiver::ValidateOperation() const
 {
     if( m_ItemUnderDrag ) {
-        if( m_DraggingOverDirectory && !DraggingIntoFoldersAllowed() )
-            return NSDragOperationNone;
+        if( m_ShieldSubfolders )
+            return {NSDragOperationNone, 0};
+        const bool allow_into_folders = m_AllowDraggingIntoFoldersOverride.has_value()
+                                            ? *m_AllowDraggingIntoFoldersOverride
+                                            : DraggingIntoFoldersAllowed();
+        if( m_DraggingOverDirectory && !allow_into_folders )
+            return {NSDragOperationNone, 0};
         if( !m_DraggingOverDirectory )
-            return NSDragOperationNone;
+            return {NSDragOperationNone, 0};
     }
 
     int valid_items = 0;
@@ -96,14 +109,23 @@ NSDragOperation DragReceiver::Validate()
         valid_items = 0;
     }
 
+    return {operation, valid_items};
+}
+
+NSDragOperation DragReceiver::Validate()
+{
+    const auto [operation, valid_items] = ValidateOperation();
     UpdateValidDropNumber(m_Dragging, valid_items, operation);
     m_Dragging.draggingFormation = NSDraggingFormationList;
-
     return operation;
 }
 
 bool DragReceiver::Receive()
 {
+    const auto [operation, valid_items] = ValidateOperation();
+    if( operation == NSDragOperationNone || valid_items == 0 )
+        return false;
+
     const auto destination = ComposeDestination();
     if( !destination || !destination.Host()->IsWritable() )
         return false;

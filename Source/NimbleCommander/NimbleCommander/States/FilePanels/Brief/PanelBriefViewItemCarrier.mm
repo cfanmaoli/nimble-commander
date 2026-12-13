@@ -527,6 +527,8 @@ static bool HasNoModifiers(NSEvent *_event)
     if( my_index < 0 )
         return NSDragOperationNone;
 
+    [m_Controller.briefView.panelView panelDragHoverItemView:self containerView:self.superview];
+
     if( [self validateDropHitTest:sender] ) {
         const auto op = [m_Controller.briefView.panelView panelItem:my_index operationForDragging:sender];
         if( op != NSDragOperationNone ) {
@@ -550,7 +552,14 @@ static bool HasNoModifiers(NSEvent *_event)
     if( self.isDropTarget ) {
         self.isDropTarget = false;
     }
+    [m_Controller.briefView.panelView panelDragExitView:self];
     [self.superview draggingExited:sender];
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>) [[maybe_unused]] sender
+{
+    self.isDropTarget = false;
+    [m_Controller.briefView.panelView panelDragEnded];
 }
 
 - (BOOL)prepareForDragOperation:(id<NSDraggingInfo>) [[maybe_unused]] sender
@@ -565,12 +574,14 @@ static bool HasNoModifiers(NSEvent *_event)
     if( my_index < 0 )
         return false;
 
-    if( self.isDropTarget ) {
+    if( self.isDropTarget && !m_Controller.briefView.panelView.isDragFolderShieldActive ) {
         self.isDropTarget = false;
         return [m_Controller.briefView.panelView panelItem:my_index performDragOperation:sender];
     }
-    else
+    else {
+        self.isDropTarget = false;
         return [self.superview performDragOperation:sender];
+    }
 }
 
 - (bool)isDropTarget

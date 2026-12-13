@@ -23,6 +23,7 @@
 #include <Panel/PanelViewKeystrokeSink.h>
 #include "PanelViewDummyPresentation.h"
 #include "PanelControllerActionsDispatcher.h"
+#include <CoreGraphics/CoreGraphics.h>
 
 using namespace nc::panel;
 using nc::vfsicon::IconRepository;
@@ -40,6 +41,158 @@ struct StateStorage {
 };
 
 } // namespace nc::panel
+
+static bool IsShiftModifierPressed() noexcept
+{
+    return (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskShift) != 0;
+}
+
+static NSString *CurrentDirectoryDisplayName(PanelController *_controller)
+{
+    if( _controller == nil || !_controller.isUniform )
+        return nil;
+    const std::string dir_str = _controller.currentDirectoryPath;
+    std::string_view dir = dir_str;
+    while( dir.size() > 1 && dir.back() == '/' )
+        dir.remove_suffix(1);
+    if( dir.empty() || dir == "/" )
+        return @"/";
+    const size_t slash = dir.rfind('/');
+    const std::string_view base = (slash != std::string_view::npos) ? dir.substr(slash + 1) : dir;
+    if( base.empty() )
+        return @"/";
+    return [NSString stringWithUTF8StdString:std::string{base}] ?: @"/";
+}
+
+@interface NCPanelDragShieldOverlayView : NSView
+- (void)configureForDirectoryName:(NSString *)_name canDropToCurrentFolder:(bool)_can_drop;
+@end
+
+@implementation NCPanelDragShieldOverlayView {
+    NSView *m_PillView;
+    NSImageView *m_IconView;
+    NSTextField *m_Label;
+    bool m_LastCanDrop;
+    bool m_Configured;
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        self.translatesAutoresizingMaskIntoConstraints = NO;
+        self.wantsLayer = YES;
+        self.hidden = YES;
+        m_LastCanDrop = false;
+        m_Configured = false;
+
+        m_PillView = [[NSView alloc] initWithFrame:NSZeroRect];
+        m_PillView.translatesAutoresizingMaskIntoConstraints = NO;
+        m_PillView.wantsLayer = YES;
+        m_PillView.layer.cornerRadius = 12.0;
+        m_PillView.layer.masksToBounds = YES;
+        [self addSubview:m_PillView];
+
+        m_IconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
+        m_IconView.translatesAutoresizingMaskIntoConstraints = NO;
+        m_IconView.contentTintColor = NSColor.whiteColor;
+        [m_IconView setContentHuggingPriority:NSLayoutPriorityRequired
+                               forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [m_IconView setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                             forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+        m_Label = [NSTextField labelWithString:@""];
+        m_Label.translatesAutoresizingMaskIntoConstraints = NO;
+        m_Label.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold];
+        m_Label.textColor = NSColor.whiteColor;
+        m_Label.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        m_Label.maximumNumberOfLines = 1;
+        [m_Label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                          forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+        NSStackView *const stack = [NSStackView stackViewWithViews:@[m_IconView, m_Label]];
+        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+        stack.alignment = NSLayoutAttributeCenterY;
+        stack.spacing = 6.0;
+        [m_PillView addSubview:stack];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.leadingAnchor constraintEqualToAnchor:m_PillView.leadingAnchor constant:12.0],
+            [stack.trailingAnchor constraintEqualToAnchor:m_PillView.trailingAnchor constant:-12.0],
+            [stack.topAnchor constraintEqualToAnchor:m_PillView.topAnchor constant:5.0],
+            [stack.bottomAnchor constraintEqualToAnchor:m_PillView.bottomAnchor constant:-5.0],
+
+            [m_PillView.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+            [m_PillView.topAnchor constraintEqualToAnchor:self.topAnchor constant:12.0],
+            [m_PillView.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.leadingAnchor constant:16.0],
+            [m_PillView.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-16.0],
+        ]];
+    }
+    return self;
+}
+
+- (BOOL)wantsUpdateLayer
+{
+    return YES;
+}
+
+- (void)updateLayer
+{
+    self.layer.backgroundColor = [NSColor.systemRedColor colorWithAlphaComponent:0.13].CGColor;
+    self.layer.borderWidth = 2.0;
+    self.layer.borderColor = [NSColor.systemRedColor colorWithAlphaComponent:0.65].CGColor;
+    m_PillView.layer.backgroundColor = [NSColor.systemRedColor colorWithAlphaComponent:0.86].CGColor;
+}
+
+- (NSView *)hitTest:(NSPoint) [[maybe_unused]] _point
+{
+    return nil;
+}
+
+- (void)configureForDirectoryName:(NSString *)_name canDropToCurrentFolder:(bool)_can_drop
+{
+    if( !m_Configured || m_LastCanDrop != _can_drop ) {
+        NSString *const symbol_name = _can_drop ? @"folder.fill" : @"lock.fill";
+        if( NSImage *const sym = [NSImage imageWithSystemSymbolName:symbol_name accessibilityDescription:nil] ) {
+            NSImageSymbolConfiguration *const cfg =
+                [NSImageSymbolConfiguration configurationWithPointSize:12.0 weight:NSFontWeightSemibold];
+            m_IconView.image = [sym imageWithSymbolConfiguration:cfg] ?: sym;
+        }
+        m_LastCanDrop = _can_drop;
+        m_Configured = true;
+    }
+
+    if( _can_drop ) {
+        NSString *const display = _name.length > 0 ? _name : @"/";
+        m_Label.stringValue =
+            [NSString stringWithFormat:NSLocalizedString(
+                                           @"Drop into current folder: %@",
+                                           "Banner shown on destination panel during Shift subfolder-shield drag mode"),
+                                       display];
+    }
+    else if( _name.length > 0 ) {
+        m_Label.stringValue = [NSString
+            stringWithFormat:NSLocalizedString(@"Subfolders locked: %@",
+                                               "Banner shown on hovered panel during Shift subfolder-shield drag mode "
+                                               "when dropping into the current folder is not applicable"),
+                             _name];
+    }
+    else {
+        m_Label.stringValue = NSLocalizedString(
+            @"Subfolders locked", "Banner shown on a non-uniform panel during Shift subfolder-shield drag mode");
+    }
+}
+
+@end
+
+// Tracks whichever PanelView currently owns the drag-shield overlay on the main thread so that
+// moving the cursor directly from one panel into another clears the previous panel immediately.
+static __weak PanelView *&ActiveShieldPanelView() noexcept
+{
+    [[clang::no_destroy]] static __weak PanelView *view = nil;
+    return view;
+}
 
 @interface PanelView ()
 
@@ -69,6 +222,16 @@ struct StateStorage {
     uint64_t m_DataUpdateGeneration;
     nc::utility::NSEventModifierFlagsHolder m_KeyboardModifierFlags;
     CursorSelectionType m_KeyboardCursorSelectionType;
+
+    NCPanelDragShieldOverlayView *m_DragShieldOverlay;
+    id<NSDraggingInfo> m_ActiveDragInfo;
+    __weak NSView *m_ActiveDragItemView;
+    __weak NSView *m_ActiveDragContainerView;
+    NSTimer *m_DragModifierTimer;
+    id m_DragFlagsMonitor;
+    uint64_t m_DragActivitySeq;
+    bool m_DragShieldOverlayVisible;
+    bool m_LastObservedShiftDown;
 }
 
 @synthesize headerView = m_HeaderView;
@@ -86,6 +249,10 @@ struct StateStorage {
     if( self ) {
         m_Data = nullptr;
         m_CursorPos = -1;
+        m_DataUpdateGeneration = 0;
+        m_DragActivitySeq = 0;
+        m_DragShieldOverlayVisible = false;
+        m_LastObservedShiftDown = false;
         m_HeaderTitle = @"";
         m_IconRepository = std::move(_icon_repository);
         m_NativeHost = _native_vfs.SharedPtr();
@@ -157,6 +324,7 @@ struct StateStorage {
 
 - (void)dealloc
 {
+    [self endDragTracking];
     m_Data = nullptr;
 }
 
@@ -248,6 +416,8 @@ struct StateStorage {
 
 - (void)viewWillMoveToWindow:(NSWindow *)_wnd
 {
+    if( _wnd == nil )
+        [self endDragTracking];
     static const auto notify = NSNotificationCenter.defaultCenter;
     if( self.window ) {
         [notify removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
@@ -306,6 +476,7 @@ struct StateStorage {
 
     if( !data ) {
         // we're in destruction phase
+        [self endDragTracking];
         [m_ItemsView removeFromSuperview];
         m_ItemsView = nil;
 
@@ -1250,15 +1421,198 @@ struct StateStorage {
     return DragReceiver::AcceptedUTIs();
 }
 
+- (bool)isDragFolderShieldActive
+{
+    return IsShiftModifierPressed();
+}
+
+- (void)ensureDragShieldOverlay
+{
+    if( m_DragShieldOverlay != nil )
+        return;
+    m_DragShieldOverlay = [[NCPanelDragShieldOverlayView alloc] initWithFrame:NSZeroRect];
+    [self addSubview:m_DragShieldOverlay];
+    [NSLayoutConstraint activateConstraints:@[
+        [m_DragShieldOverlay.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_DragShieldOverlay.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [m_DragShieldOverlay.topAnchor constraintEqualToAnchor:m_HeaderView.bottomAnchor],
+        [m_DragShieldOverlay.bottomAnchor constraintEqualToAnchor:m_FooterView.topAnchor],
+    ]];
+}
+
+- (void)setDragShieldOverlayVisible:(bool)_visible canDropToCurrentFolder:(bool)_can_drop
+{
+    if( _visible ) {
+        if( PanelView *const prev = ActiveShieldPanelView(); prev != nil && prev != self )
+            [prev endDragTracking];
+        ActiveShieldPanelView() = self;
+
+        [self ensureDragShieldOverlay];
+        [m_DragShieldOverlay configureForDirectoryName:CurrentDirectoryDisplayName(self.controller)
+                                canDropToCurrentFolder:_can_drop];
+        if( self.subviews.lastObject != m_DragShieldOverlay )
+            [self addSubview:m_DragShieldOverlay positioned:NSWindowAbove relativeTo:nil];
+        if( m_DragShieldOverlay.hidden ) {
+            m_DragShieldOverlay.hidden = NO;
+            [m_DragShieldOverlay setNeedsDisplay:YES];
+        }
+        m_DragShieldOverlayVisible = true;
+    }
+    else {
+        m_DragShieldOverlayVisible = false;
+        if( ActiveShieldPanelView() == self )
+            ActiveShieldPanelView() = nil;
+        if( m_DragShieldOverlay != nil && !m_DragShieldOverlay.hidden )
+            m_DragShieldOverlay.hidden = YES;
+    }
+}
+
+- (void)ensureDragModifierMonitoring
+{
+    __weak PanelView *weak_self = self;
+    if( m_DragFlagsMonitor == nil ) {
+        m_DragFlagsMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged
+                                                                   handler:^NSEvent *(NSEvent *_event) {
+                                                                     if( PanelView *const me = weak_self )
+                                                                         [me pollDragShieldModifier];
+                                                                     return _event;
+                                                                   }];
+    }
+    if( m_DragModifierTimer == nil ) {
+        // Schedule in NSRunLoopCommonModes so ticks fire during NSEventTrackingRunLoopMode while
+        // dragging (including drags initiated from Finder while Nimble Commander is inactive).
+        m_DragModifierTimer = [NSTimer timerWithTimeInterval:1.0 / 30.0
+                                                     repeats:YES
+                                                       block:^(NSTimer *_timer) {
+                                                         (void)_timer;
+                                                         if( PanelView *const me = weak_self )
+                                                             [me pollDragShieldModifier];
+                                                       }];
+        [NSRunLoop.mainRunLoop addTimer:m_DragModifierTimer forMode:NSRunLoopCommonModes];
+    }
+}
+
+- (void)pollDragShieldModifier
+{
+    if( m_ActiveDragInfo == nil || self.window == nil || m_ItemsView == nil ||
+        (NSEvent.pressedMouseButtons & 1) == 0 ) {
+        [self endDragTracking];
+        return;
+    }
+
+    const NSPoint pt_in_window = [self.window convertPointFromScreen:NSEvent.mouseLocation];
+    const NSPoint pt_in_items = [m_ItemsView convertPoint:pt_in_window fromView:nil];
+    if( !NSPointInRect(pt_in_items, m_ItemsView.bounds) ) {
+        [self endDragTracking];
+        return;
+    }
+
+    const bool shift_down = IsShiftModifierPressed();
+    if( shift_down == m_LastObservedShiftDown )
+        return;
+
+    m_LastObservedShiftDown = shift_down;
+    const id<NSDraggingInfo> drag_info = m_ActiveDragInfo;
+    if( NSView *const item_view = m_ActiveDragItemView; item_view != nil && item_view.window == self.window ) {
+        [item_view draggingUpdated:drag_info];
+    }
+    else if( NSView *const container_view = m_ActiveDragContainerView;
+             container_view != nil && container_view.window == self.window ) {
+        [container_view draggingUpdated:drag_info];
+    }
+}
+
+- (void)endDragTracking
+{
+    ++m_DragActivitySeq;
+    if( m_DragModifierTimer != nil ) {
+        [m_DragModifierTimer invalidate];
+        m_DragModifierTimer = nil;
+    }
+    if( m_DragFlagsMonitor != nil ) {
+        [NSEvent removeMonitor:m_DragFlagsMonitor];
+        m_DragFlagsMonitor = nil;
+    }
+    m_ActiveDragInfo = nil;
+    m_ActiveDragItemView = nil;
+    m_ActiveDragContainerView = nil;
+    m_LastObservedShiftDown = false;
+    [self setDragShieldOverlayVisible:false canDropToCurrentFolder:false];
+}
+
+- (void)panelDragHoverItemView:(NSView *)_item_view containerView:(NSView *)_container_view
+{
+    if( PanelView *const prev = ActiveShieldPanelView(); prev != nil && prev != self )
+        [prev endDragTracking];
+    ++m_DragActivitySeq;
+    m_ActiveDragItemView = _item_view;
+    if( _container_view != nil )
+        m_ActiveDragContainerView = _container_view;
+}
+
+- (void)panelDragHoverContainerView:(NSView *)_container_view
+{
+    if( PanelView *const prev = ActiveShieldPanelView(); prev != nil && prev != self )
+        [prev endDragTracking];
+    ++m_DragActivitySeq;
+    if( _container_view != nil )
+        m_ActiveDragContainerView = _container_view;
+}
+
+- (void)panelDragExitView:(NSView *)_view
+{
+    if( _view == m_ActiveDragItemView ) {
+        m_ActiveDragItemView = nil;
+    }
+    else if( _view == m_ActiveDragContainerView && m_ActiveDragItemView != nil ) {
+        // A child item view just took over the drop highlight and called [superview draggingExited:].
+        return;
+    }
+
+    const uint64_t seq = m_DragActivitySeq;
+    __weak PanelView *const weak_self = self;
+    dispatch_to_main_queue([weak_self, seq] {
+        if( PanelView *const me = weak_self; me != nil && me->m_DragActivitySeq == seq )
+            [me endDragTracking];
+    });
+}
+
+- (void)panelDragEnded
+{
+    [self endDragTracking];
+}
+
 - (NSDragOperation)panelItem:(int)_sorted_index operationForDragging:(id<NSDraggingInfo>)_dragging
 {
-    auto receiver = [self.delegate panelView:self requestsDragReceiverForDragging:_dragging onItem:_sorted_index];
-    return receiver->Validate();
+    const bool shift_down = IsShiftModifierPressed();
+    m_LastObservedShiftDown = shift_down;
+    ++m_DragActivitySeq;
+    m_ActiveDragInfo = _dragging;
+    [self ensureDragModifierMonitoring];
+
+    auto receiver = [self.delegate panelView:self
+             requestsDragReceiverForDragging:_dragging
+                                      onItem:_sorted_index
+                            shieldSubfolders:shift_down];
+    const NSDragOperation op = receiver->Validate();
+    if( _sorted_index == -1 ) {
+        [self setDragShieldOverlayVisible:shift_down canDropToCurrentFolder:(op != NSDragOperationNone)];
+    }
+    else if( op != NSDragOperationNone ) {
+        [self setDragShieldOverlayVisible:false canDropToCurrentFolder:false];
+    }
+    return op;
 }
 
 - (bool)panelItem:(int)_sorted_index performDragOperation:(id<NSDraggingInfo>)_dragging
 {
-    auto receiver = [self.delegate panelView:self requestsDragReceiverForDragging:_dragging onItem:_sorted_index];
+    const bool shift_down = IsShiftModifierPressed();
+    const int effective_index = shift_down ? -1 : _sorted_index;
+    [self endDragTracking];
+    auto receiver = [self.delegate panelView:self
+             requestsDragReceiverForDragging:_dragging
+                                      onItem:effective_index
+                            shieldSubfolders:shift_down];
     return receiver->Receive();
 }
 

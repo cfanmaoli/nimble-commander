@@ -2877,9 +2877,10 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
 - (std::unique_ptr<nc::panel::DragReceiver>)panelView:(PanelView *) [[maybe_unused]] _view
                       requestsDragReceiverForDragging:(id<NSDraggingInfo>)_dragging
                                                onItem:(int)_on_sorted_index
+                                     shieldSubfolders:(bool)_shield_subfolders
 {
     return std::make_unique<nc::panel::DragReceiver>(
-        self, _dragging, _on_sorted_index, *m_NativeFSManager, *m_NativeHost);
+        self, _dragging, _on_sorted_index, *m_NativeFSManager, *m_NativeHost, _shield_subfolders);
 }
 
 - (void)hintAboutFilesystemChange
