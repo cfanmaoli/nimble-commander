@@ -66,6 +66,7 @@ struct StateStorage {
     const nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
 
     int m_CursorPos;
+    uint64_t m_DataUpdateGeneration;
     nc::utility::NSEventModifierFlagsHolder m_KeyboardModifierFlags;
     CursorSelectionType m_KeyboardCursorSelectionType;
 }
@@ -288,8 +289,14 @@ struct StateStorage {
     return m_Data;
 }
 
+- (uint64_t)dataUpdateGeneration
+{
+    return m_DataUpdateGeneration;
+}
+
 - (void)setData:(data::Model *)data
 {
+    ++m_DataUpdateGeneration;
     m_Data = data;
 
     if( data ) {
@@ -1045,6 +1052,7 @@ struct StateStorage {
 - (void)dataUpdated
 {
     dispatch_assert_main_queue();
+    ++m_DataUpdateGeneration;
     std::optional<int> renaming_item_ind;
     if( m_RenamingEditor ) {
         const auto new_item_ind = [self findSortedIndexOfForeignListingItem:m_RenamingEditor.originalItem];
@@ -1178,16 +1186,20 @@ struct StateStorage {
 }
 
 - (void)panelItem:(int)_sorted_index
-          fieldEditor:(NSEvent *)_event
-     expectedFilename:(const std::string &)_filename
-    expectedDirectory:(const std::string &)_directory
+           fieldEditor:(NSEvent *)_event
+      expectedFilename:(const std::string &)_filename
+     expectedDirectory:(const std::string &)_directory
+          expectedHost:(const VFSHost *)_host
+    expectedGeneration:(uint64_t)_generation
 {
+    if( !self.active || _generation != m_DataUpdateGeneration )
+        return;
     if( _sorted_index < 0 || _sorted_index != m_CursorPos || !m_Data )
         return;
     const auto item = m_Data->EntryAtSortPosition(_sorted_index);
     if( !item || item.IsDotDot() )
         return;
-    if( item.Filename() != _filename || item.Directory() != _directory )
+    if( item.Filename() != _filename || item.Directory() != _directory || item.Host().get() != _host )
         return;
     [self panelItem:_sorted_index fieldEditor:_event];
 }

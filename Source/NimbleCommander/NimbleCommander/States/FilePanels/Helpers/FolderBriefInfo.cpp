@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <fcntl.h>
 #include <fmt/core.h>
@@ -184,11 +185,15 @@ std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::s
     attr_list.fileattr = ATTR_FILE_TOTALSIZE;
 
     constexpr size_t kBufSize = size_t{64} * 1024;
+    constexpr size_t kMaxScannedItems = 50'000;
+    constexpr auto kMaxScanDuration = std::chrono::milliseconds{15};
     auto attr_buf = std::make_unique<char[]>(kBufSize);
 
     FolderDirectContents result;
     std::vector<FolderDirectContents::PreviewItem> top_heap;
     top_heap.reserve(std::min<size_t>(_max_preview, 64));
+    const auto scan_start = std::chrono::steady_clock::now();
+    size_t scanned_raw = 0;
 
     while( true ) {
         if( _cancel && _cancel() )
@@ -204,13 +209,18 @@ std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::s
             break;
 
         const char *entry_start = attr_buf.get();
+        const char *const buf_end = attr_buf.get() + kBufSize;
+        bool hit_budget = false;
         for( int i = 0; i < retcount; ++i ) {
+            if( entry_start + sizeof(uint32_t) > buf_end )
+                return std::nullopt;
             const char *field = entry_start;
             uint32_t length = 0;
             std::memcpy(&length, field, sizeof(length));
-            if( length < sizeof(uint32_t) + sizeof(attribute_set_t) )
+            if( length < sizeof(uint32_t) + sizeof(attribute_set_t) || entry_start + length > buf_end )
                 return std::nullopt;
-            entry_start += length;
+            const char *const entry_end = entry_start + length;
+            entry_start = entry_end;
             field += sizeof(uint32_t);
 
             attribute_set_t returned{};
@@ -218,6 +228,8 @@ std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::s
             field += sizeof(returned);
 
             if( returned.commonattr & ATTR_CMN_ERROR ) {
+                if( field + sizeof(uint32_t) > entry_end )
+                    continue;
                 uint32_t err = 0;
                 std::memcpy(&err, field, sizeof(err));
                 field += sizeof(err);
@@ -228,11 +240,19 @@ std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::s
             std::string_view filename;
             const char *filename_cstr = nullptr;
             if( returned.commonattr & ATTR_CMN_NAME ) {
+                if( field + sizeof(attrreference_t) > entry_end )
+                    continue;
                 attrreference_t name_ref{};
                 std::memcpy(&name_ref, field, sizeof(name_ref));
-                if( name_ref.attr_length > 0 ) {
-                    filename_cstr = field + name_ref.attr_dataoffset;
-                    filename = std::string_view{filename_cstr, static_cast<size_t>(name_ref.attr_length - 1)};
+                const char *const name_ptr = field + name_ref.attr_dataoffset;
+                if( name_ref.attr_dataoffset >= 0 && name_ptr >= field && name_ptr < entry_end &&
+                    name_ref.attr_length > 0 ) {
+                    const size_t max_len = static_cast<size_t>(entry_end - name_ptr);
+                    const size_t bounded_len = std::min<size_t>(name_ref.attr_length, max_len);
+                    const size_t str_len = ::strnlen(name_ptr, bounded_len);
+                    if( str_len < bounded_len )
+                        filename_cstr = name_ptr;
+                    filename = std::string_view{name_ptr, str_len};
                 }
                 field += sizeof(name_ref);
             }
@@ -241,18 +261,24 @@ std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::s
 
             fsobj_type_t obj_type = VNON;
             if( returned.commonattr & ATTR_CMN_OBJTYPE ) {
+                if( field + sizeof(obj_type) > entry_end )
+                    continue;
                 std::memcpy(&obj_type, field, sizeof(obj_type));
                 field += sizeof(obj_type);
             }
 
             uint32_t flags = 0;
             if( returned.commonattr & ATTR_CMN_FLAGS ) {
+                if( field + sizeof(flags) > entry_end )
+                    continue;
                 std::memcpy(&flags, field, sizeof(flags));
                 field += sizeof(flags);
             }
 
             uint64_t file_size = 0;
             if( returned.fileattr & ATTR_FILE_TOTALSIZE ) {
+                if( field + sizeof(off_t) > entry_end )
+                    continue;
                 off_t raw_sz = 0;
                 std::memcpy(&raw_sz, field, sizeof(raw_sz));
                 if( raw_sz > 0 )
@@ -262,13 +288,33 @@ std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::s
             if( IsSystemMetadataEntry(filename) )
                 continue;
 
+            if( (scanned_raw & 63u) == 0 ) {
+                if( _cancel && _cancel() )
+                    return FolderDirectContents{};
+                if( scanned_raw > 0 && (std::chrono::steady_clock::now() - scan_start) >= kMaxScanDuration ) {
+                    result.count_capped = true;
+                    result.truncated = true;
+                    hit_budget = true;
+                    break;
+                }
+            }
+            ++scanned_raw;
+
             const bool is_symlink = (obj_type == VLNK);
             bool is_dir = (obj_type == VDIR);
             bool is_hidden = filename.starts_with('.') || ((flags & UF_HIDDEN) != 0);
 
-            if( is_symlink && filename_cstr != nullptr ) {
+            if( is_symlink ) {
+                if( _cancel && _cancel() )
+                    return FolderDirectContents{};
+                std::string owned_name;
+                const char *link_cstr = filename_cstr;
+                if( link_cstr == nullptr ) {
+                    owned_name.assign(filename);
+                    link_cstr = owned_name.c_str();
+                }
                 struct stat target_st{};
-                if( ::fstatat(dir_fd, filename_cstr, &target_st, 0) == 0 ) {
+                if( ::fstatat(dir_fd, link_cstr, &target_st, 0) == 0 ) {
                     is_dir = S_ISDIR(target_st.st_mode);
                     is_hidden = is_hidden || ((target_st.st_flags & UF_HIDDEN) != 0);
                     file_size = (!is_dir && target_st.st_size > 0) ? static_cast<uint64_t>(target_st.st_size) : 0;
@@ -277,6 +323,15 @@ std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::s
 
             if( !_show_hidden && is_hidden )
                 continue;
+
+            // Only mark count_capped when an additional visible entry exists beyond kMaxScannedItems,
+            // so a folder with exactly kMaxScannedItems entries is reported as an exact count.
+            if( result.total_items >= kMaxScannedItems ) {
+                result.count_capped = true;
+                result.truncated = true;
+                hit_budget = true;
+                break;
+            }
 
             ++result.total_items;
             if( is_symlink )
@@ -288,6 +343,8 @@ std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::s
 
             ConsiderPreviewCandidate(top_heap, _max_preview, result.truncated, filename, is_dir, is_symlink, file_size);
         }
+        if( hit_budget )
+            break;
     }
 
     std::ranges::sort(top_heap, PreviewItemLess);

@@ -51,6 +51,7 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
 
     nc::base::SerialQueue m_BigFileViewLoadingQ;
     bool m_ToolbarVisible;
+    bool m_IsClosing;
     std::vector<config::Token> m_ConfigTickets;
 
     std::shared_ptr<nc::ops::Pool> m_OperationsPool;
@@ -75,6 +76,7 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
     window.delegate = self;
 
     m_ToolbarVisible = GlobalConfig().GetBool(g_ConfigShowToolbar);
+    m_IsClosing = false;
 
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(didBecomeKeyWindow)
@@ -234,6 +236,9 @@ static int CountMainWindows()
 
 - (void)windowWillClose:(NSNotification *) [[maybe_unused]] _notification
 {
+    m_IsClosing = true;
+    m_BigFileViewLoadingQ.Stop();
+
     // the are the last main window - need to save current state as "default" in state config
     if( CountMainWindows() == 1 ) {
         if( auto panels_state = [m_PanelState encodeRestorableState]; panels_state.GetType() != rapidjson::kNullType )
@@ -310,6 +315,8 @@ static int CountMainWindows()
 - (void)pushState:(NSObject<NCMainWindowState> *)_state
 {
     dispatch_assert_main_queue();
+    if( m_IsClosing || self.window == nil )
+        return;
     m_WindowState.push_back(_state);
 
     [self updateTitleAndToolbarVisibilityWith:self.topmostState.windowStateToolbar
@@ -327,7 +334,7 @@ static int CountMainWindows()
 {
     dispatch_assert_main_queue();
 
-    if( !m_BigFileViewLoadingQ.Empty() )
+    if( m_IsClosing || !m_BigFileViewLoadingQ.Empty() )
         return;
 
     __weak NCMainWindowController *weak_self = self;
@@ -341,14 +348,19 @@ static int CountMainWindows()
                                                                  controller:ctrl
                                                     actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
         }
-        MainWindowInternalViewerState *const viewer = m_Viewer;
-        m_BigFileViewLoadingQ.Run([weak_self, viewer, _filepath, _host] {
-            if( [viewer openFile:_filepath atVFS:_host] ) {
-                dispatch_to_main_queue([weak_self, viewer] {
-                    if( NCMainWindowController *const strong_self = weak_self )
+        MainWindowInternalViewerState *viewer = m_Viewer;
+        // Move strong UI controller references back to the main queue so ARC never runs
+        // NCViewerViewController -dealloc on m_BigFileViewLoadingQ (even on failed open or close).
+        m_BigFileViewLoadingQ.Run([weak_self, viewer, _filepath, _host]() mutable {
+            const bool opened = [viewer openFile:_filepath atVFS:_host];
+            dispatch_to_main_queue([weak_self, viewer = std::move(viewer), opened] {
+                if( opened ) {
+                    if( NCMainWindowController *const strong_self = weak_self;
+                        strong_self != nil && !strong_self->m_IsClosing )
                         [strong_self pushState:viewer];
-                });
-            }
+                }
+                (void)viewer;
+            });
         });
     }
     else { // as a window
@@ -356,14 +368,15 @@ static int CountMainWindows()
             [ex_window showWindow:self];
             return;
         }
-        InternalViewerWindowController *const window = [NCAppDelegate.me retrieveInternalViewerWindowForPath:_filepath
-                                                                                                       onVFS:_host];
-        m_BigFileViewLoadingQ.Run([window] {
+        InternalViewerWindowController *window = [NCAppDelegate.me retrieveInternalViewerWindowForPath:_filepath
+                                                                                                 onVFS:_host];
+        m_BigFileViewLoadingQ.Run([window]() mutable {
             const auto opening_result = [window performBackgrounOpening];
-            dispatch_to_main_queue([window, opening_result] {
+            dispatch_to_main_queue([window = std::move(window), opening_result] {
                 if( opening_result ) {
                     [window showAsFloatingWindow];
                 }
+                (void)window;
             });
         });
     }

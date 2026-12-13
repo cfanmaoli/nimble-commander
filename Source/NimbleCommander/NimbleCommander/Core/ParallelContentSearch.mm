@@ -59,13 +59,22 @@ size_t FindBytesWindow(const char *_hay,
         return std::string_view::npos;
     const size_t last = searchable_len - _needle_len;
 
+    const unsigned char first_lo = Fold(static_cast<unsigned char>(_needle[0]));
+    const unsigned char first_hi =
+        (first_lo >= 'a' && first_lo <= 'z') ? static_cast<unsigned char>(first_lo - ('a' - 'A')) : first_lo;
+
     for( size_t i = _start_pos; i <= last; ++i ) {
         if( _ci ) {
-            while( i <= last &&
-                   Fold(static_cast<unsigned char>(_hay[i])) != Fold(static_cast<unsigned char>(_needle[0])) )
-                ++i;
-            if( i > last )
+            const size_t rem = last - i + 1;
+            const void *const p_lo = std::memchr(_hay + i, first_lo, rem);
+            const size_t hi_rem =
+                p_lo != nullptr ? static_cast<size_t>(static_cast<const char *>(p_lo) - (_hay + i)) : rem;
+            const void *const p_hi =
+                (first_hi != first_lo && hi_rem > 0) ? std::memchr(_hay + i, first_hi, hi_rem) : nullptr;
+            const void *const found = p_hi != nullptr ? p_hi : p_lo;
+            if( found == nullptr )
                 return std::string_view::npos;
+            i = static_cast<size_t>(static_cast<const char *>(found) - _hay);
         }
         else {
             const void *const found = std::memchr(_hay + i, _needle[0], last - i + 1);
@@ -105,6 +114,7 @@ struct SearchContext {
     std::string root;
     std::string text;
     utility::FileMask filename_mask;
+    bool invalid_mask = false;
     bool case_sensitive = false;
     bool whole_phrase = false;
     uint64_t max_file_size = 0;
@@ -236,6 +246,9 @@ bool SearchFile(SearchContext &_ctx,
 
 void RunSearch(SearchContext &_ctx)
 {
+    if( _ctx.invalid_mask )
+        return;
+
     const size_t threads = std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), 16);
     auto &queue_mutex = _ctx.impl->queue_mutex;
     auto &queue_cv = _ctx.impl->queue_cv;
@@ -349,28 +362,31 @@ bool ParallelContentSearch::Go(const std::string &_root,
     m_Impl->files_skipped = 0;
     m_Impl->matches = 0;
 
-    auto *const ctx =
-        new SearchContext{.impl = m_Impl.get(),
-                          .root = _root,
-                          .text = _filter.text,
-                          .filename_mask = utility::FileMask{_filter.filename_mask, _filter.filename_mask_type},
-                          .case_sensitive = _filter.case_sensitive,
-                          .whole_phrase = _filter.whole_phrase,
-                          .max_file_size = _filter.max_file_size,
-                          .go_into_subdirs = _filter.go_into_subdirs,
-                          .found = std::move(_found),
-                          .finish = std::move(_finish),
-                          .looking_in = std::move(_looking_in)};
+    utility::FileMask built_mask{_filter.filename_mask, _filter.filename_mask_type};
+    const bool invalid_mask = !_filter.filename_mask.empty() && built_mask.IsEmpty();
+
+    auto *const ctx = new SearchContext{.impl = m_Impl.get(),
+                                        .root = _root,
+                                        .text = _filter.text,
+                                        .filename_mask = std::move(built_mask),
+                                        .invalid_mask = invalid_mask,
+                                        .case_sensitive = _filter.case_sensitive,
+                                        .whole_phrase = _filter.whole_phrase,
+                                        .max_file_size = _filter.max_file_size,
+                                        .go_into_subdirs = _filter.go_into_subdirs,
+                                        .found = std::move(_found),
+                                        .finish = std::move(_finish),
+                                        .looking_in = std::move(_looking_in)};
 
     m_Impl->running = true;
     m_Impl->worker = std::thread([ctx] {
         RunSearch(*ctx);
         ParallelContentSearch::Impl *const impl = ctx->impl;
-        impl->running = false;
         auto finish = std::move(ctx->finish);
         delete ctx;
         if( finish )
             finish();
+        impl->running = false;
     });
     return true;
 }

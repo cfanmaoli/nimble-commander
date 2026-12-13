@@ -333,15 +333,19 @@ static bool HasNoModifiers(NSEvent *_event)
         if( clicked_item && !clicked_item.IsDotDot() ) {
             std::string expected_name{clicked_item.Filename()};
             std::string expected_dir = clicked_item.Directory();
+            const VFSHost *const expected_host = clicked_item.Host().get();
+            const uint64_t expected_gen = pv.dataUpdateGeneration;
             uint64_t renaming_ticket = ++current_ticket;
             __weak PanelView *weak_pv = pv;
             dispatch_to_main_queue_after(
                 delay, [=, expected_name = std::move(expected_name), expected_dir = std::move(expected_dir)] {
                     if( renaming_ticket == current_ticket )
                         [weak_pv panelItem:my_index
-                                  fieldEditor:_event
-                             expectedFilename:expected_name
-                            expectedDirectory:expected_dir];
+                                   fieldEditor:_event
+                              expectedFilename:expected_name
+                             expectedDirectory:expected_dir
+                                  expectedHost:expected_host
+                            expectedGeneration:expected_gen];
                 });
         }
     }

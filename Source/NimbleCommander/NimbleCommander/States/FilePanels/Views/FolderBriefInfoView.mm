@@ -64,6 +64,13 @@ NSString *FormatContentsSummary(const nc::panel::FolderDirectContents &_c)
         return NSLocalizedString(@"Unreadable", "Folder brief info unreadable status");
     if( _c.total_items == 0 )
         return NSLocalizedString(@"Empty folder", "Folder brief info empty folder status");
+    if( _c.count_capped ) {
+        return [NSString stringWithFormat:NSLocalizedString(@"%zu+ items (%zu+ folders, %zu+ files)",
+                                                            "Folder brief info capped contents summary"),
+                                          _c.total_items,
+                                          _c.folder_count,
+                                          _c.file_count];
+    }
     return [NSString
         stringWithFormat:NSLocalizedString(@"%zu items (%zu folders, %zu files)", "Folder brief info contents summary"),
                          _c.total_items,
@@ -94,18 +101,23 @@ NSString *FormatContentsSummary(const nc::panel::FolderDirectContents &_c)
     NSTextField *m_ItemsHeader;
     NSStackView *m_ItemsStack;
     std::string m_CurrentIconPath;
-    std::atomic_ullong m_IconTicket;
+    std::shared_ptr<std::atomic_ullong> m_IconTicket;
 }
 
 - (instancetype)initWithFrame:(NSRect)_frame_rect
 {
     self = [super initWithFrame:_frame_rect];
     if( self ) {
-        m_IconTicket = 0;
+        m_IconTicket = std::make_shared<std::atomic_ullong>(0);
         self.wantsLayer = YES;
         [self buildUI];
     }
     return self;
+}
+
+- (void)dealloc
+{
+    m_IconTicket->fetch_add(1, std::memory_order_acq_rel);
 }
 
 - (BOOL)acceptsFirstResponder
@@ -307,25 +319,29 @@ NSString *FormatContentsSummary(const nc::panel::FolderDirectContents &_c)
         if( m_CurrentIconPath != _info.path ) {
             m_CurrentIconPath = _info.path;
             m_IconView.image = generic_folder_icon;
-            const uint64_t ticket = ++m_IconTicket;
+            const uint64_t ticket = m_IconTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
+            const auto ticket_ref = m_IconTicket;
             __weak NCFolderBriefInfoView *const weak_self = self;
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), [weak_self, path, ticket] {
-                if( NCFolderBriefInfoView *const me = weak_self; me == nil || ticket != me->m_IconTicket )
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), [weak_self, ticket_ref, path, ticket] {
+                if( ticket != ticket_ref->load(std::memory_order_acquire) )
                     return;
-                NSImage *const icon = [NSWorkspace.sharedWorkspace iconForFile:path];
-                NSRect proposed = NSMakeRect(0, 0, 48, 48);
-                [icon CGImageForProposedRect:&proposed context:nil hints:nil];
-                dispatch_to_main_queue([weak_self, icon, ticket] {
-                    if( NCFolderBriefInfoView *const main_me = weak_self;
-                        main_me != nil && ticket == main_me->m_IconTicket && icon != nil ) {
+                NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:path];
+                if( icon != nil ) {
+                    NSRect proposed = NSMakeRect(0, 0, 96, 96);
+                    if( const CGImageRef cg = [icon CGImageForProposedRect:&proposed context:nil hints:nil] )
+                        icon = [[NSImage alloc] initWithCGImage:cg size:NSMakeSize(48, 48)];
+                }
+                dispatch_to_main_queue([weak_self, ticket_ref, icon, ticket] {
+                    if( ticket != ticket_ref->load(std::memory_order_acquire) || icon == nil )
+                        return;
+                    if( NCFolderBriefInfoView *const main_me = weak_self )
                         main_me->m_IconView.image = icon;
-                    }
                 });
             });
         }
     }
     else {
-        ++m_IconTicket;
+        m_IconTicket->fetch_add(1, std::memory_order_acq_rel);
         m_CurrentIconPath.clear();
         m_IconView.image = generic_folder_icon;
     }
@@ -452,9 +468,14 @@ NSString *FormatContentsSummary(const nc::panel::FolderDirectContents &_c)
         const size_t remaining = _contents.total_items - _contents.preview_items.size();
         NSTextField *const more = MakeLabel([NSFont systemFontOfSize:11], NSColor.secondaryLabelColor);
         more.selectable = NO;
-        more.stringValue = [NSString
-            stringWithFormat:NSLocalizedString(@"… and %zu more items", "Folder brief info truncated items footer"),
-                             remaining];
+        more.stringValue =
+            _contents.count_capped
+                ? [NSString stringWithFormat:NSLocalizedString(@"… and %zu+ more items",
+                                                               "Folder brief info capped truncated items footer"),
+                                             remaining]
+                : [NSString stringWithFormat:NSLocalizedString(@"… and %zu more items",
+                                                               "Folder brief info truncated items footer"),
+                                             remaining];
         [m_ItemsStack addArrangedSubview:more];
     }
 }

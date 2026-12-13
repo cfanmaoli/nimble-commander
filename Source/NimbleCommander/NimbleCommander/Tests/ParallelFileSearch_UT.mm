@@ -237,3 +237,67 @@ TEST_CASE(PREFIX "supports RegEx mask_type and populates stat on hits")
     CHECK(all_have_stat);
     std::filesystem::remove_all(root);
 }
+
+TEST_CASE(PREFIX "invalid RegEx mask returns zero matches instead of matching all files")
+{
+    const auto root = MakeTree();
+    nc::core::ParallelFileSearch search;
+    nc::core::ParallelFileSearch::Filter filter;
+    filter.mask = "[unterminated";
+    filter.mask_type = nc::utility::FileMask::Type::RegEx;
+    std::vector<std::string> found;
+    bool running_in_finish = false;
+    REQUIRE(search.Go(
+        root.string(),
+        filter,
+        [&](const nc::core::ParallelFileSearch::Hit &_hit) { found.emplace_back(_hit.name); },
+        [&] { running_in_finish = search.IsRunning(); }));
+    search.Wait();
+    CHECK(found.empty());
+    CHECK(running_in_finish);
+    CHECK_FALSE(search.IsRunning());
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE(PREFIX "populates VFSStat meaning flags and matches symlink-to-directory under search_dirs")
+{
+    const auto root = std::filesystem::temp_directory_path() / ("nc_pfs_symdir_" + std::to_string(::getpid()));
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "real_dir");
+    std::ofstream(root / "plain.txt") << "hello";
+    std::filesystem::create_symlink(root / "real_dir", root / "link_dir");
+
+    // 1. Regular file hit must carry meaning bits for size, mode, and mtime.
+    {
+        nc::core::ParallelFileSearch search;
+        nc::core::ParallelFileSearch::Filter filter;
+        filter.mask = "plain.txt";
+        filter.search_files = true;
+        filter.search_dirs = false;
+        std::vector<nc::core::ParallelFileSearch::Hit> hits;
+        REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { hits.push_back(_h); }, nullptr));
+        search.Wait();
+        REQUIRE(hits.size() == 1);
+        CHECK(hits[0].has_stat);
+        CHECK(hits[0].st.meaning.size == 1);
+        CHECK(hits[0].st.meaning.mode == 1);
+        CHECK(hits[0].st.meaning.mtime == 1);
+        CHECK(hits[0].st.size == 5);
+    }
+
+    // 2. Symlink pointing to a directory must match when search_dirs=true and search_files=false.
+    {
+        nc::core::ParallelFileSearch search;
+        nc::core::ParallelFileSearch::Filter filter;
+        filter.mask = "*dir";
+        filter.search_files = false;
+        filter.search_dirs = true;
+        std::vector<std::string> names;
+        REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { names.push_back(_h.name); }, nullptr));
+        search.Wait();
+        std::ranges::sort(names);
+        CHECK(names == std::vector<std::string>{"link_dir", "real_dir"});
+    }
+
+    std::filesystem::remove_all(root);
+}

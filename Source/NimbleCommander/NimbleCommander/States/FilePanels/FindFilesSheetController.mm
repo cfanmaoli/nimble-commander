@@ -236,6 +236,8 @@ private:
     // host, the filters and the search options allow it - otherwise m_FileSearch does the work.
     std::unique_ptr<nc::core::ParallelFileSearch> m_ParallelFileSearch;
     std::unique_ptr<nc::core::ParallelContentSearch> m_ParallelContentSearch;
+    std::mutex m_EngineMutex;
+    std::atomic_uint64_t m_SearchGeneration;
     NSDateFormatter *m_DateFormatter;
 
     bool m_UIChanged;
@@ -382,23 +384,31 @@ private:
             return;
         }
 
+    m_SearchGeneration.fetch_add(1, std::memory_order_acq_rel);
+    [m_BatchDrainTimer invalidate];
+    m_BatchDrainTimer = nil;
+    [m_LookingInPathUpdateTimer invalidate];
+    m_LookingInPathUpdateTimer = nil;
     [self stopSearch];
     [self waitForSearch];
+    self.searchingNow = false;
     m_OnPanelize = nullptr;
     [self endSheet:NSModalResponseOK];
 }
 
 - (bool)searchIsRunning
 {
-    if( m_ParallelFileSearch )
-        return m_ParallelFileSearch->IsRunning();
-    if( m_ParallelContentSearch )
-        return m_ParallelContentSearch->IsRunning();
+    const std::lock_guard lock{m_EngineMutex};
+    if( m_ParallelFileSearch && m_ParallelFileSearch->IsRunning() )
+        return true;
+    if( m_ParallelContentSearch && m_ParallelContentSearch->IsRunning() )
+        return true;
     return m_FileSearch->IsRunning();
 }
 
 - (void)stopSearch
 {
+    const std::lock_guard lock{m_EngineMutex};
     if( m_ParallelFileSearch )
         m_ParallelFileSearch->Stop();
     if( m_ParallelContentSearch )
@@ -408,24 +418,33 @@ private:
 
 - (void)waitForSearch
 {
-    if( m_ParallelFileSearch )
-        m_ParallelFileSearch->Wait();
-    if( m_ParallelContentSearch )
-        m_ParallelContentSearch->Wait();
+    std::unique_ptr<nc::core::ParallelFileSearch> pf;
+    std::unique_ptr<nc::core::ParallelContentSearch> pc;
+    {
+        const std::lock_guard lock{m_EngineMutex};
+        pf = std::move(m_ParallelFileSearch);
+        pc = std::move(m_ParallelContentSearch);
+    }
+    if( pf )
+        pf->Wait();
+    if( pc )
+        pc->Wait();
     m_FileSearch->Wait();
 }
 
-- (void)onSearchFinished
+- (void)onSearchFinishedForGeneration:(uint64_t)_generation
 {
     dispatch_assert_background_queue();
     m_StatGroup.Wait();
     m_StatQueue.Wait();
 
-    [self UpdateByTimer:m_BatchDrainTimer];
+    [self drainBatchForGeneration:_generation];
     m_BatchQueue.Wait();
     m_StatQueue.Wait();
 
     dispatch_to_main_queue([=] {
+        if( m_SearchGeneration.load(std::memory_order_acquire) != _generation )
+            return;
         [m_BatchDrainTimer invalidate];
         m_BatchDrainTimer = nil;
         self.searchingNow = false;
@@ -511,6 +530,16 @@ private:
         const SearchForFiles::FilterSize size = [self searchFilterSizeFromUI];
         if( size.min != 0 || size.max != std::numeric_limits<uint64_t>::max() )
             return false;
+        // ParallelContentSearch uses ASCII case folding and ASCII word-boundary checks; delegate
+        // non-ASCII UTF-8 queries to SearchForFiles for full Unicode case-insensitive / whole-word matching.
+        if( !m_CaseSensitiveTextSearch || m_WholePhraseTextSearch ) {
+            const auto text_query = self.textSearchField.stringValue ? self.textSearchField.stringValue : @"";
+            const std::string utf8_query = text_query.fileSystemRepresentationSafe;
+            for( const unsigned char ch : utf8_query ) {
+                if( ch >= 0x80 )
+                    return false;
+            }
+        }
     }
     return true;
 }
@@ -542,7 +571,12 @@ private:
         filter.whole_phrase = m_WholePhraseTextSearch;
         filter.go_into_subdirs = go_into_subdirs;
 
-        m_ParallelContentSearch = std::make_unique<nc::core::ParallelContentSearch>();
+        auto engine = std::make_unique<nc::core::ParallelContentSearch>();
+        auto *const engine_ptr = engine.get();
+        {
+            const std::lock_guard lock{m_EngineMutex};
+            m_ParallelContentSearch = std::move(engine);
+        }
         const auto found = [host, _found](const nc::core::ParallelContentSearch::Hit &_hit) {
             _found(_hit.name,
                    _hit.dir_path.c_str(),
@@ -550,7 +584,12 @@ private:
                    CFRangeMake(static_cast<CFIndex>(_hit.offset), static_cast<CFIndex>(_hit.bytes_len)),
                    _hit.has_stat ? &_hit.st : nullptr);
         };
-        return m_ParallelContentSearch->Go(m_Path, filter, found, _finish, look_in);
+        const bool ok = engine_ptr->Go(m_Path, filter, found, _finish, look_in);
+        if( !ok ) {
+            const std::lock_guard lock{m_EngineMutex};
+            m_ParallelContentSearch.reset();
+        }
+        return ok;
     }
 
     nc::core::ParallelFileSearch::Filter filter;
@@ -565,11 +604,21 @@ private:
     if( size.max != std::numeric_limits<uint64_t>::max() )
         filter.max_size = size.max;
 
-    m_ParallelFileSearch = std::make_unique<nc::core::ParallelFileSearch>();
+    auto engine = std::make_unique<nc::core::ParallelFileSearch>();
+    auto *const engine_ptr = engine.get();
+    {
+        const std::lock_guard lock{m_EngineMutex};
+        m_ParallelFileSearch = std::move(engine);
+    }
     const auto found = [host, _found](const nc::core::ParallelFileSearch::Hit &_hit) {
         _found(_hit.name, _hit.dir_path.c_str(), *host, CFRangeMake(-1, 0), _hit.has_stat ? &_hit.st : nullptr);
     };
-    return m_ParallelFileSearch->Go(m_Path, filter, found, _finish, look_in);
+    const bool ok = engine_ptr->Go(m_Path, filter, found, _finish, look_in);
+    if( !ok ) {
+        const std::lock_guard lock{m_EngineMutex};
+        m_ParallelFileSearch.reset();
+    }
+    return ok;
 }
 
 - (IBAction)OnSearch:(id) [[maybe_unused]] _sender
@@ -579,6 +628,14 @@ private:
         [self stopSearch];
         return;
     }
+
+    // Reclaim any finished previous parallel engines and invalidate stale timers before launching a new search.
+    [m_BatchDrainTimer invalidate];
+    m_BatchDrainTimer = nil;
+    [m_LookingInPathUpdateTimer invalidate];
+    m_LookingInPathUpdateTimer = nil;
+    [self waitForSearch];
+    const uint64_t search_gen = m_SearchGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
 
     NSRange range_all = NSMakeRange(0, [self.ArrayController.arrangedObjects count]);
     [self.ArrayController removeObjectsAtArrangedObjectIndexes:[NSIndexSet indexSetWithIndexesInRange:range_all]];
@@ -662,7 +719,7 @@ private:
     auto found_callback = [=](std::string_view _filename, const char *_in_path, VFSHost &_in_host, CFRange _cont_pos) {
         found_with_stat_callback(_filename, _in_path, _in_host, _cont_pos, nullptr);
     };
-    auto finish_callback = [=] { [self onSearchFinished]; };
+    auto finish_callback = [self, search_gen] { [self onSearchFinishedForGeneration:search_gen]; };
     auto lookin_in_callback = [=](const char *_path, VFSHost &_in_host) {
         auto verbose_path = _in_host.MakePathVerbose(_path);
         const auto lock = std::lock_guard{m_LookingInPathGuard};
@@ -754,7 +811,7 @@ private:
     self.LookingIn.stringValue = new_title;
 }
 
-- (void)UpdateByTimer:(NSTimer *) [[maybe_unused]] theTimer
+- (void)drainBatchForGeneration:(uint64_t)_generation
 {
     m_BatchQueue.Run([=] {
         if( m_FoundItemsBatch.count == 0 )
@@ -763,8 +820,17 @@ private:
         NSArray *const temp = m_FoundItemsBatch;
         m_FoundItemsBatch = [[NSMutableArray alloc] initWithCapacity:4096];
 
-        dispatch_to_main_queue([=] { [self.ArrayController addObjects:temp]; });
+        dispatch_to_main_queue([=] {
+            if( m_SearchGeneration.load(std::memory_order_acquire) != _generation )
+                return;
+            [self.ArrayController addObjects:temp];
+        });
     });
+}
+
+- (void)UpdateByTimer:(NSTimer *) [[maybe_unused]] theTimer
+{
+    [self drainBatchForGeneration:m_SearchGeneration.load(std::memory_order_acquire)];
 }
 
 - (const FindFilesSheetControllerFoundItem *)selectedItem

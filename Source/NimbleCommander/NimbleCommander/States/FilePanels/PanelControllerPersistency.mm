@@ -29,7 +29,10 @@ config::Value ControllerStateJSONEncoder::Encode(ControllerStateEncoding::Option
 
     if( _options & ControllerStateEncoding::EncodeContentState ) {
         config::Value path{rapidjson::kNullType};
-        if( m_Panel.isFlatView ) {
+        if( !m_Panel.data.IsLoaded() && m_Panel.pendingInitialLocation ) {
+            path = m_Persistency.LocationToJSON(*m_Panel.pendingInitialLocation);
+        }
+        else if( m_Panel.isFlatView ) {
             // The flat view is a temporary listing; the panel should come back as the directory it
             // was flattened from, rather than losing its contents entirely.
             const VFSHostPtr &host = m_Panel.flatViewHost;
@@ -196,10 +199,48 @@ void ControllerStateJSONDecoder::RecoverSavedContent(const config::Value &_saved
     if( location == std::nullopt )
         return;
 
-    if( _allow_sync && AllowSyncRecovery(*location) )
-        RecoverSavedContentSync(*location, _panel);
-    else
-        RecoverSavedContentAsync(std::move(*location), _panel);
+    if( !_allow_sync ) {
+        // Inactive restored tab: defer all VFS/filesystem I/O until the user activates this tab.
+        // Capture member references (not `this`) so the deferred closure never dangles if a
+        // short-lived ControllerStateJSONDecoder instance is destroyed before tab activation.
+        __weak PanelController *const weak_panel = _panel;
+        PersistentLocation loc_copy = *location;
+        auto *const vfs_mgr = &m_VFSInstanceManager;
+        auto *const persistency = &m_Persistency;
+        [_panel setDeferredInitialLoad:[weak_panel, vfs_mgr, persistency, loc = std::move(*location)]() mutable {
+            PanelController *const pc = weak_panel;
+            if( pc == nil )
+                return;
+            auto workload = [pc, vfs_mgr, persistency, location = std::move(loc)](
+                                [[maybe_unused]] const std::function<bool()> &_cancel_checker) {
+                const std::expected<VFSHostPtr, Error> exp_host =
+                    persistency->CreateVFSFromLocation(location, *vfs_mgr);
+                if( exp_host && *exp_host != nullptr ) {
+                    const VFSHostPtr &host = *exp_host;
+                    const auto path = location.path;
+                    dispatch_to_main_queue([=] { RecoverSavedPathAtVFSAsync(host, path, pc); });
+                }
+                else {
+                    EnsureNonEmptyStateAsync(pc);
+                }
+            };
+            [pc commitCancelableLoadingTask:std::move(workload)];
+        }
+                              location:loc_copy];
+        return;
+    }
+
+    // Active tab: preserve pending location for state encoding & tab title while loading asynchronously.
+    [_panel setPendingInitialLocation:*location];
+    if( AllowSyncRecovery(*location) ) {
+        const std::expected<VFSHostPtr, Error> exp_host =
+            m_Persistency.CreateVFSFromLocation(*location, m_VFSInstanceManager);
+        if( exp_host && *exp_host != nullptr ) {
+            RecoverSavedPathAtVFSAsync(*exp_host, location->path, _panel);
+            return;
+        }
+    }
+    RecoverSavedContentAsync(std::move(*location), _panel);
 }
 
 void ControllerStateJSONDecoder::Decode(const config::Value &_state, PanelController *_panel, bool _allow_sync)

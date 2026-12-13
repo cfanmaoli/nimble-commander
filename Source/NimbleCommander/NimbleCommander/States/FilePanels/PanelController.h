@@ -166,6 +166,14 @@ using ContextMenuProvider =
 
 - (void)commitCancelableLoadingTask:(std::function<void(const std::function<bool()> &_is_cancelled)>)_task;
 
+// Deferred initial loading for inactive restored tabs: avoids startup I/O until first activation.
+- (void)setDeferredInitialLoad:(std::function<void()>)_loader location:(const nc::panel::PersistentLocation &)_location;
+- (void)setPendingInitialLocation:(const nc::panel::PersistentLocation &)_location;
+- (void)triggerDeferredInitialLoadIfNeeded;
+@property(nonatomic, readonly) bool hasDeferredInitialLoad;
+@property(nonatomic, readonly) const std::optional<nc::panel::PersistentLocation> &deferredLocation;
+@property(nonatomic, readonly) const std::optional<nc::panel::PersistentLocation> &pendingInitialLocation;
+
 /**
  * Will copy view options and sorting options.
  */

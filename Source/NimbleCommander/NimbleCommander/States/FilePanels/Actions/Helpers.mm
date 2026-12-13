@@ -129,7 +129,7 @@ void DeselectorViaOpNotification::Handle(nc::ops::ItemStateReport _report) const
 
     if( should_schedule ) {
         auto me = shared_from_this();
-        dispatch_to_main_queue([me = std::move(me)] { me->FlushPending(); });
+        dispatch_to_main_queue_after(std::chrono::milliseconds{33}, [me = std::move(me)] { me->FlushPending(); });
     }
 }
 
