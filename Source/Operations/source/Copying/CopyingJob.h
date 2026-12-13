@@ -163,9 +163,10 @@ private:
     void ClearSourceItems();
     void ClearSourceItem(const std::string &_path, mode_t _mode, VFSHost &_host);
     void RecordMovedDestinationParentDir(const std::string &_dst_path);
-    void SyncMovedDestinationParentDirs();
+    [[nodiscard]] std::expected<void, std::pair<Error, std::string>> SyncMovedDestinationParentDirs();
     void ApplyPermissionFixups();
     void ApplyTimestampsFixups();
+    void ApplyFlagsFixups();
 
     void SetStage(enum Stage _stage);
 
@@ -187,8 +188,13 @@ private:
     std::vector<copying::ChecksumExpectation> m_Checksums;
     std::vector<unsigned> m_SourceItemsToDelete;
     std::vector<std::string> m_MovedDestinationParentDirs;
+    struct FlagsFixup {
+        std::filesystem::path path;
+        uint32_t flags = 0;
+    };
     mutable std::vector<PermissionFixup> m_TargetPermissionsFixupEpilogue;
     mutable std::vector<TimestampFixup> m_TargetTimestampFixupEpilogue;
+    mutable std::vector<FlagsFixup> m_TargetFlagsFixupEpilogue;
     const VFSHostPtr m_DestinationHost;
     const bool m_IsDestinationHostNative;
     std::shared_ptr<const utility::NativeFileSystemInfo> m_DestinationNativeFSInfo; // used only for native vfs

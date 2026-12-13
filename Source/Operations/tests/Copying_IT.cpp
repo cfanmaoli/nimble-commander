@@ -1762,6 +1762,164 @@ TEST_CASE(PREFIX "Dereferencing symlinks breaks directory symlink cycles cleanly
     CHECK(op.State() == OperationState::Stopped);
 }
 
+TEST_CASE(PREFIX "VFS-to-VFS overwrite preserves existing destination on mid-transfer read error")
+{
+    struct FailingSourceFile final : VFSFile {
+        FailingSourceFile(std::string_view _path, const VFSHostPtr &_host, std::shared_ptr<VFSFile> _inner)
+            : VFSFile(_path, _host), m_Inner(std::move(_inner))
+        {
+        }
+        std::expected<void, Error> Open(unsigned long _open_flags, const VFSCancelChecker &_cancel_checker) override
+        {
+            return m_Inner->Open(_open_flags, _cancel_checker);
+        }
+        bool IsOpened() const override { return m_Inner->IsOpened(); }
+        std::expected<void, Error> Close() override { return m_Inner->Close(); }
+        ReadParadigm GetReadParadigm() const override { return m_Inner->GetReadParadigm(); }
+        std::expected<size_t, Error> Read(void *_buffer, size_t _size) override
+        {
+            if( m_Reads++ > 0 )
+                return std::unexpected(Error{Error::POSIX, EIO});
+            return m_Inner->Read(_buffer, std::min<size_t>(_size, 64));
+        }
+        std::expected<uint64_t, Error> Size() const override { return m_Inner->Size(); }
+        std::expected<uint64_t, Error> Pos() const override { return m_Inner->Pos(); }
+        std::expected<uint64_t, Error> Seek(off_t _off, int _basis) override { return m_Inner->Seek(_off, _basis); }
+        bool Eof() const override { return m_Inner->Eof(); }
+
+    private:
+        std::shared_ptr<VFSFile> m_Inner;
+        int m_Reads = 0;
+    };
+    struct NonNativeHost final : NativeHost {
+        bool fail_source_reads = false;
+        using NativeHost::NativeHost;
+        bool IsNativeFS() const noexcept override { return false; }
+        std::expected<std::shared_ptr<VFSFile>, Error> CreateFile(std::string_view _path,
+                                                                  const VFSCancelChecker &_cancel_checker) override
+        {
+            auto inner = NativeHost::CreateFile(_path, _cancel_checker);
+            if( !inner )
+                return inner;
+            if( fail_source_reads )
+                return std::make_shared<FailingSourceFile>(_path, SharedPtr(), std::move(*inner));
+            return inner;
+        }
+    };
+
+    const TempTestDir src_dir;
+    const TempTestDir dst_dir;
+    const auto src_host = std::make_shared<NonNativeHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+    src_host->fail_source_reads = true;
+    const auto dst_host = std::make_shared<NonNativeHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+
+    REQUIRE(Save(src_dir.directory / "doc.bin", MakeNoise(4096)));
+    const auto original_dst = MakeNoise(512);
+    REQUIRE(Save(dst_dir.directory / "doc.bin", original_dst));
+    REQUIRE(Save(dst_dir.directory / "doc.ref", original_dst));
+
+    CopyingOptions opts;
+    opts.docopy = true;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
+    Copying op(FetchItems(src_dir.directory, {"doc.bin"}, *src_host), dst_dir.directory.native() + "/", dst_host, opts);
+    op.Start();
+    op.Wait();
+    CHECK(op.State() == OperationState::Stopped);
+    CHECK(easy::VFSEasyCompareFiles((dst_dir.directory / "doc.bin").c_str(),
+                                    TestEnv().vfs_native,
+                                    (dst_dir.directory / "doc.ref").c_str(),
+                                    TestEnv().vfs_native) == 0);
+}
+
+TEST_CASE(PREFIX "VFS-to-VFS copy does not retry or mask destination Close() failure")
+{
+    struct FailingCloseHost final : NativeHost {
+        std::atomic<int> total_close_calls{0};
+        using NativeHost::NativeHost;
+        bool IsNativeFS() const noexcept override { return false; }
+        std::expected<std::shared_ptr<VFSFile>, Error> CreateFile(std::string_view _path,
+                                                                  const VFSCancelChecker &_cancel_checker) override
+        {
+            auto inner = NativeHost::CreateFile(_path, _cancel_checker);
+            if( !inner )
+                return inner;
+            struct Wrapper final : VFSFile {
+                std::atomic<int> &counter;
+                std::shared_ptr<VFSFile> inner;
+                Wrapper(std::string_view _p, const VFSHostPtr &_h, std::shared_ptr<VFSFile> _i, std::atomic<int> &_c)
+                    : VFSFile(_p, _h), counter(_c), inner(std::move(_i))
+                {
+                }
+                std::expected<void, Error> Open(unsigned long _f, const VFSCancelChecker &_c) override
+                {
+                    return inner->Open(_f, _c);
+                }
+                bool IsOpened() const override { return inner->IsOpened(); }
+                std::expected<void, Error> Close() override
+                {
+                    const int call = ++counter;
+                    std::ignore = inner->Close();
+                    if( call == 1 )
+                        return std::unexpected(Error{Error::POSIX, ENOSPC});
+                    return {};
+                }
+                ReadParadigm GetReadParadigm() const override { return inner->GetReadParadigm(); }
+                WriteParadigm GetWriteParadigm() const override { return inner->GetWriteParadigm(); }
+                std::expected<size_t, Error> Read(void *_b, size_t _s) override { return inner->Read(_b, _s); }
+                std::expected<size_t, Error> Write(const void *_b, size_t _s) override { return inner->Write(_b, _s); }
+                std::expected<uint64_t, Error> Size() const override { return inner->Size(); }
+                std::expected<uint64_t, Error> Pos() const override { return inner->Pos(); }
+                std::expected<uint64_t, Error> Seek(off_t _o, int _b) override { return inner->Seek(_o, _b); }
+                bool Eof() const override { return inner->Eof(); }
+            };
+            return std::make_shared<Wrapper>(_path, SharedPtr(), std::move(*inner), total_close_calls);
+        }
+    };
+
+    const TempTestDir src_dir;
+    const TempTestDir dst_dir;
+    const auto dst_host = std::make_shared<FailingCloseHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+    REQUIRE(Save(src_dir.directory / "item.bin", MakeNoise(1024)));
+
+    CopyingOptions opts;
+    opts.docopy = true;
+    Copying op(FetchItems(src_dir.directory, {"item.bin"}, *TestEnv().vfs_native),
+               dst_dir.directory.native() + "/",
+               dst_host,
+               opts);
+    op.Start();
+    op.Wait();
+    CHECK(op.State() == OperationState::Stopped);
+    CHECK(dst_host->total_close_calls.load() == 1);
+    CHECK(!std::filesystem::exists(dst_dir.directory / "item.bin"));
+}
+
+TEST_CASE(PREFIX "Copy preserves UF_IMMUTABLE directory by deferring flag until after children are copied")
+{
+    const TempTestDir src_dir;
+    const TempTestDir dst_dir;
+    const auto host = TestEnv().vfs_native;
+    const auto locked_dir = src_dir.directory / "locked";
+    REQUIRE(mkdir(locked_dir.c_str(), 0755) == 0);
+    REQUIRE(Save(locked_dir / "child.txt", MakeNoise(128)));
+    REQUIRE(chflags(locked_dir.c_str(), UF_IMMUTABLE) == 0);
+    const auto unlock_cleanup = at_scope_end([&] {
+        chflags(locked_dir.c_str(), 0);
+        chflags((dst_dir.directory / "locked").c_str(), 0);
+    });
+
+    CopyingOptions opts;
+    opts.docopy = true;
+    opts.copy_unix_flags = true;
+    Copying op(FetchItems(src_dir.directory, {"locked"}, *host), dst_dir.directory.native() + "/", host, opts);
+    RunOperationAndCheckSuccess(op);
+
+    CHECK(std::filesystem::exists(dst_dir.directory / "locked" / "child.txt"));
+    struct stat st{};
+    REQUIRE(stat((dst_dir.directory / "locked").c_str(), &st) == 0);
+    CHECK((st.st_flags & UF_IMMUTABLE) != 0);
+}
+
 static std::vector<std::byte> MakeNoise(size_t _size)
 {
     std::vector<std::byte> bytes(_size);

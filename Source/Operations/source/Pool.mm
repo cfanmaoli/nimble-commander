@@ -189,32 +189,38 @@ bool Pool::Empty() const
 
 void Pool::StopAndWaitForShutdown()
 {
-    std::vector<std::shared_ptr<Operation>> ops_to_wait;
+    // Snapshot pending and running operations under m_Lock, then release m_Lock BEFORE invoking
+    // Stop()/AbortUIWaiting()/Wait(): calling Stop() on a Cold/pending operation synchronously
+    // fires OperationDidFinish() which re-acquires m_Lock (deterministic self-deadlock if held).
+    std::vector<std::shared_ptr<Operation>> ops_to_stop;
     {
         const auto guard = std::lock_guard{m_Lock};
-        for( const auto &o : m_PendingOperations ) {
-            o->Stop();
-            o->AbortUIWaiting();
-            ops_to_wait.push_back(o);
-        }
-        for( const auto &o : m_RunningOperations ) {
-            o->Stop();
-            o->AbortUIWaiting();
-            ops_to_wait.push_back(o);
-        }
+        ops_to_stop.reserve(m_PendingOperations.size() + m_RunningOperations.size());
+        ops_to_stop.insert(ops_to_stop.end(), m_PendingOperations.begin(), m_PendingOperations.end());
+        ops_to_stop.insert(ops_to_stop.end(), m_RunningOperations.begin(), m_RunningOperations.end());
     }
 
-    for( const auto &o : ops_to_wait ) {
+    for( const auto &o : ops_to_stop ) {
+        o->Stop();
+        o->AbortUIWaiting();
+    }
+
+    for( const auto &o : ops_to_stop ) {
         o->AbortUIWaiting();
         o->Wait();
     }
 
     using namespace std::literals;
     while( !Empty() ) {
+        std::vector<std::shared_ptr<Operation>> remaining;
         {
             const auto guard = std::lock_guard{m_Lock};
-            for( const auto &o : m_RunningOperations )
-                o->AbortUIWaiting();
+            remaining.insert(remaining.end(), m_PendingOperations.begin(), m_PendingOperations.end());
+            remaining.insert(remaining.end(), m_RunningOperations.begin(), m_RunningOperations.end());
+        }
+        for( const auto &o : remaining ) {
+            o->Stop();
+            o->AbortUIWaiting();
         }
         std::this_thread::sleep_for(5ms);
     }

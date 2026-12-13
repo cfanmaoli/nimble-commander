@@ -277,6 +277,10 @@ void Operation::WaitForDialogResponse(std::shared_ptr<AsyncDialogResponse> _resp
 
     {
         const auto guard = std::lock_guard{m_PendingResponseLock};
+        if( m_UIWaitingAborted || GetJob()->IsStopped() ) {
+            _response->Abort();
+            return;
+        }
         m_PendingResponse = _response;
     }
 
@@ -297,9 +301,14 @@ bool Operation::IsWaitingForUIResponse() const noexcept
 
 void Operation::AbortUIWaiting() noexcept
 {
-    const auto guard = std::lock_guard{m_PendingResponseLock};
-    if( const auto r = m_PendingResponse.lock() )
-        r->Abort();
+    std::shared_ptr<AsyncDialogResponse> pending;
+    {
+        const auto guard = std::lock_guard{m_PendingResponseLock};
+        m_UIWaitingAborted = true;
+        pending = m_PendingResponse.lock();
+    }
+    if( pending )
+        pending->Abort();
 }
 
 void Operation::ReportHaltReason(NSString *_message,

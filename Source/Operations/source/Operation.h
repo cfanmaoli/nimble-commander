@@ -122,6 +122,7 @@ private:
     mutable spinlock m_DialogCallbackLock;
 
     std::weak_ptr<AsyncDialogResponse> m_PendingResponse;
+    bool m_UIWaitingAborted = false;
     mutable spinlock m_PendingResponseLock;
 
     std::string m_Title;

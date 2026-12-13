@@ -570,6 +570,83 @@ TEST_CASE(PREFIX "BatchRenamingJob - shift chains, swap cycles, and exclusive no
         CHECK(std::filesystem::symlink_status(dangling_lnk).type() == std::filesystem::file_type::symlink);
         CHECK(ReadText(src) == "new-data");
     }
+
+    SECTION("Lollipop graph (a->b feeding into b<->c cycle) swaps cycle and rejects colliding tail without data loss")
+    {
+        const auto a = tmp_dir.directory / "l_a.txt";
+        const auto b = tmp_dir.directory / "l_b.txt";
+        const auto c = tmp_dir.directory / "l_c.txt";
+        WriteText(a, "A");
+        WriteText(b, "B");
+        WriteText(c, "C");
+
+        int errors = 0;
+        BatchRenamingJob job({a.native(), b.native(), c.native()}, {b.native(), c.native(), b.native()}, host);
+        job.m_OnRenameError = [&](Error _err, const std::string &, VFSHost &) {
+            CHECK(_err == Error{Error::POSIX, EEXIST});
+            ++errors;
+            return BatchRenamingJobCallbacks::RenameErrorResolution::Skip;
+        };
+        RunJobAndWait(job);
+
+        CHECK(!job.IsStopped());
+        CHECK(errors == 1);
+        CHECK(ReadText(a) == "A");
+        CHECK(ReadText(b) == "C");
+        CHECK(ReadText(c) == "B");
+    }
+
+    SECTION("Fan-in duplicate target (a->dst, b->dst) renames first and preserves second")
+    {
+        const auto a = tmp_dir.directory / "f_a.txt";
+        const auto b = tmp_dir.directory / "f_b.txt";
+        const auto dst = tmp_dir.directory / "f_dst.txt";
+        WriteText(a, "first");
+        WriteText(b, "second");
+
+        int errors = 0;
+        BatchRenamingJob job({a.native(), b.native()}, {dst.native(), dst.native()}, host);
+        job.m_OnRenameError = [&](Error _err, const std::string &, VFSHost &) {
+            CHECK(_err == Error{Error::POSIX, EEXIST});
+            ++errors;
+            return BatchRenamingJobCallbacks::RenameErrorResolution::Skip;
+        };
+        RunJobAndWait(job);
+
+        CHECK(!job.IsStopped());
+        CHECK(errors == 1);
+        CHECK(!std::filesystem::exists(a));
+        CHECK(ReadText(dst) == "first");
+        CHECK(ReadText(b) == "second");
+    }
+
+    SECTION("Notifies native host DirectoryCache after direct rename")
+    {
+        const auto src = tmp_dir.directory / "cached_old.txt";
+        const auto dst = tmp_dir.directory / "cached_new.txt";
+        WriteText(src, "payload");
+
+        // Prime directory cache
+        const auto before = host->FetchDirectoryListing(tmp_dir.directory.native(), 0);
+        REQUIRE(before.has_value());
+
+        BatchRenamingJob job({src.native()}, {dst.native()}, host);
+        RunJobAndWait(job);
+        CHECK(!job.IsStopped());
+
+        const auto after = host->FetchDirectoryListing(tmp_dir.directory.native(), 0);
+        REQUIRE(after.has_value());
+        bool saw_old = false;
+        bool saw_new = false;
+        for( unsigned i = 0; i < (*after)->Count(); ++i ) {
+            if( (*after)->Filename(i) == "cached_old.txt" )
+                saw_old = true;
+            if( (*after)->Filename(i) == "cached_new.txt" )
+                saw_new = true;
+        }
+        CHECK(!saw_old);
+        CHECK(saw_new);
+    }
 }
 
 } // namespace BatchRenamingTests

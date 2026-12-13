@@ -129,8 +129,9 @@ std::optional<std::chrono::nanoseconds> Progress::ETA() const noexcept
     return std::chrono::nanoseconds{static_cast<long long>(eta * 1000000000.)};
 }
 
-const std::vector<Progress::TimePoint> &Progress::Data() const
+std::vector<Progress::TimePoint> Progress::Data() const
 {
+    const auto lock = std::lock_guard{m_TimepointsLock};
     return m_Timeline;
 }
 

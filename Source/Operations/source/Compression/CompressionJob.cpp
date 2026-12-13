@@ -330,6 +330,19 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
 
     ProcessItems();
 
+    if( IsStopped() ) {
+        // Already cancelled or failed during ProcessItems(): tear down immediately without
+        // flushing/finalizing the archive or showing a duplicate m_TargetWriteError dialog.
+        archive_write_free(m_Archive);
+        m_Archive = nullptr;
+        m_TargetFile.reset();
+        if( m_TargetCreated ) {
+            std::ignore = m_DstVFS->Unlink(m_TargetArchivePath);
+            m_TargetCreated = false;
+        }
+        return true;
+    }
+
     const int close_rc = archive_write_close(m_Archive);
     const bool flushed_ok = FlushWriteBuffer();
     archive_write_free(m_Archive);
@@ -461,7 +474,7 @@ CompressionJob::ProcessDirectoryItem(int _index, const std::string &_relative_pa
 
     VFSStat vfs_stat;
     while( true ) {
-        const std::expected<VFSStat, Error> exp_stat = vfs.Stat(_full_path, 0);
+        const std::expected<VFSStat, Error> exp_stat = vfs.Stat(_full_path, VFSFlags::F_NoFollow);
         if( exp_stat ) {
             vfs_stat = *exp_stat;
             break;
@@ -508,7 +521,7 @@ CompressionJob::ProcessRegularItem(int _index, const std::string &_relative_path
 
     VFSStat stat;
     while( true ) {
-        const std::expected<VFSStat, Error> exp_stat = vfs.Stat(_full_path, 0);
+        const std::expected<VFSStat, Error> exp_stat = vfs.Stat(_full_path, VFSFlags::F_NoFollow);
         if( exp_stat ) {
             stat = *exp_stat;
             break;
@@ -560,15 +573,16 @@ CompressionJob::ProcessRegularItem(int _index, const std::string &_relative_path
         return StepResult::Stopped;
     }
 
-    constexpr int buf_sz = 256 * 1024; // Why 256Kb?
-    const std::unique_ptr<char[]> buf = std::make_unique<char[]>(buf_sz);
+    if( !m_ReadBuffer )
+        m_ReadBuffer = std::make_unique<char[]>(m_ReadBufferCapacity);
     std::expected<size_t, Error> source_read_rc;
-    while( (source_read_rc = src_file.Read(buf.get(), buf_sz)).value_or(0) > 0 ) { // reading and compressing itself
+    while( (source_read_rc = src_file.Read(m_ReadBuffer.get(), m_ReadBufferCapacity)).value_or(0) >
+           0 ) { // reading and compressing itself
         if( BlockIfPaused(); IsStopped() )
             return StepResult::Stopped;
 
         ssize_t to_write = static_cast<ssize_t>(*source_read_rc);
-        const char *write_ptr = buf.get();
+        const char *write_ptr = m_ReadBuffer.get();
         ssize_t la_rc = 0;
         do {
             la_rc = archive_write_data(m_Archive, write_ptr, static_cast<size_t>(to_write));
