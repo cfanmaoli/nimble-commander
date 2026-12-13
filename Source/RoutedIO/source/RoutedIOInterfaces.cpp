@@ -25,9 +25,6 @@ struct dirent *_readdir_unlocked(DIR *, int) __DARWIN_INODE64(_readdir_unlocked)
 
 namespace nc::routedio {
 
-static const uid_t g_UID = getuid();
-static const gid_t g_GID = getgid();
-
 // trivial wrappers
 bool PosixIOInterfaceNative::isrouted() const noexcept
 {
@@ -306,21 +303,13 @@ int PosixIOInterfaceRouted::OpenViaHelper(xpc_connection_t _conn,
                                           int _mode,
                                           const int _fallback_err) noexcept
 {
-    bool need_owner_fixup = false;
-    if( (_flags & O_CREAT) != 0 ) {
-        // Check if the call will create a new file so we can chown it back to ourselves afterwards.
-        struct ::stat st;
-        if( this->lstat(_path, &st) != 0 )
-            need_owner_fixup = true;
-    }
-
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
     xpc_dictionary_set_string(message, "operation", "open");
     xpc_dictionary_set_string(message, "path", _path);
     xpc_dictionary_set_int64(message, "flags", _flags);
     xpc_dictionary_set_int64(message, "mode", _mode);
-    if( need_owner_fixup )
-        xpc_dictionary_set_int64(message, "owner_uid", g_UID);
+    if( (_flags & O_CREAT) != 0 )
+        xpc_dictionary_set_bool(message, "fix_owner", true);
 
     xpc_object_t reply = xpc_connection_send_message_with_reply_sync(_conn, message);
     xpc_release(message);
@@ -338,16 +327,12 @@ int PosixIOInterfaceRouted::OpenViaHelper(xpc_connection_t _conn,
     }
 
     const int fd = xpc_dictionary_dup_fd(reply, "fd");
-    const bool owner_fixed = xpc_dictionary_get_bool(reply, "owner_fixed");
     xpc_release(reply);
 
     if( fd < 0 ) {
         errno = EIO;
         return -1;
     }
-
-    if( need_owner_fixup && !owner_fixed )
-        this->lchown(_path, g_UID, static_cast<gid_t>(-1));
 
     return fd;
 }
@@ -477,8 +462,8 @@ int PosixIOInterfaceRouted::mkdir(const char *_path, mode_t _mode) noexcept
     if( SendSimpleRequest(conn, message, direct_err) != 0 )
         return -1;
 
-    // The directory was created by root; restore ownership to the current user.
-    this->chown(_path, g_UID, static_cast<gid_t>(-1));
+    // Protocol v5+ atomically lchowns the created directory to the peer EUID inside HandleMkDir;
+    // keep an lchown fallback (never following symlinks) only if needed.
     return 0;
 }
 
