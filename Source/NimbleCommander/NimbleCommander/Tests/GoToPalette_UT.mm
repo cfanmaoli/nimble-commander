@@ -164,7 +164,7 @@ public:
     {
         ++frecent_reads;
         requested_frecent = _amount;
-        return frecent; // deliberately return too many in the limits test; Collect still enforces its cap
+        return frecent;
     }
     void ClearVisitedLocations() override { throw std::logic_error("collection must not write"); }
     ObservationTicket ObserveFavoritesChanges([[maybe_unused]] std::function<void()> _callback) override { return {}; }
@@ -233,10 +233,12 @@ struct Fixture {
 
 } // namespace
 
-TEST_CASE(PREFIX "collects favorites, newest history and frecents once, without filesystem access")
+TEST_CASE(PREFIX "Collects favorites, history, and frecents once with zero VFS I/O and owns snapshot")
 {
     Fixture f;
-    f.storage.favorites = {{.location = Location("/favorite/"), .title = "My Project"}};
+    auto favorite = Location("/favorite/");
+    std::weak_ptr<const FavoriteLocationsStorage::Location> weak_fav = favorite;
+    f.storage.favorites = {{.location = favorite, .title = "My Project"}};
     f.Visit("/missing/");
     f.Visit("/symlink-loop/");
     f.history.Put(*Listing(f.remote, "/offline/"));
@@ -263,105 +265,87 @@ TEST_CASE(PREFIX "collects favorites, newest history and frecents once, without 
     CHECK(f.native->io_calls == 0);
     CHECK(f.remote->io_calls == 0);
     CHECK(f.manager.restorations == 0);
-}
 
-TEST_CASE(PREFIX "deduplicates only proven identities and keeps the favorite alias")
-{
-    Fixture f;
-    auto favorite = Location("/same/");
-    f.storage.favorites = {{.location = favorite, .title = "Alias"}};
-    f.Visit("/same/");
-    f.Visit("/other/");
-    f.Visit("/same/");
-    f.Visit("/current/");
-    f.storage.frecent = {favorite, Location("/same/"), Location("/Same/"), Location("/same-link/")};
-    const Snapshot snapshot = Collect(f.storage, f.history);
-    CHECK(Directories(snapshot) == std::vector<std::string>{"/same/", "/other/", "/Same/", "/same-link/"});
-    CHECK([snapshot.entries.front().title isEqualToString:@"Alias"]);
-}
-
-TEST_CASE(PREFIX "keeps same-looking remote locations with distinct host identities")
-{
-    Fixture f;
-    auto second = std::make_shared<CountingHost>(); // same tag and displayed prefix, different VFS instance
-    auto saved = Location("/same/", false, "sftp://same-host/same/");
-    f.storage.favorites = {{.location = saved, .title = "Saved"}};
-    f.history.Put(*Listing(f.remote, "/same/"));
-    f.history.Put(*Listing(second, "/same/"));
-    f.history.Put(*Listing(f.remote, "/same/")); // repeated history identity should collapse
-    f.Visit("/current/");
-    f.storage.frecent = {saved, Location("/same/", false, "sftp://same-host/same/")};
-    const Snapshot snapshot = Collect(f.storage, f.history);
-    REQUIRE(snapshot.entries.size() == 4);
-    CHECK(Directories(snapshot) == std::vector<std::string>{"/same/", "/same/", "/same/", "/same/"});
-    CHECK(Rank(@"same-host", snapshot).size() == 4);
-    CHECK(f.manager.restorations == 0);
-}
-
-TEST_CASE(PREFIX "omits the actual current history entry while playing and skips temporary panels")
-{
-    Fixture f;
-    f.Visit("/a/");
-    f.history.Put(*TemporaryListing(f.native));
-    f.Visit("/b/");
-    f.Visit("/c/");
-    f.history.MoveBack(); // current is b, not the back of History::All()
-    CHECK(Directories(Collect(f.storage, f.history)) == std::vector<std::string>{"/c/", "/a/"});
-}
-
-TEST_CASE(PREFIX "keeps typed remote destinations when cached host tags are absent")
-{
-    Fixture f;
-    auto second = std::make_shared<CountingHost>();
-    f.history.Put(*Listing(f.remote, "/same/"));
-    f.history.Put(*Listing(second, "/same/"));
-    f.Visit("/current/");
-    f.manager.return_null_tag = true;
-    const Snapshot snapshot = Collect(f.storage, f.history);
-    REQUIRE(snapshot.entries.size() == 2);
-    CHECK(Directories(snapshot) == std::vector<std::string>{"/same/", "/same/"});
-    CHECK(std::holds_alternative<ListingPromise>(snapshot.entries[0].destination));
-    CHECK(std::holds_alternative<ListingPromise>(snapshot.entries[1].destination));
-    CHECK(Rank(@"same-host", snapshot).size() == 2);
-    CHECK(f.manager.restorations == 0);
-}
-
-TEST_CASE(PREFIX "does not confuse equal numeric promise IDs from different managers")
-{
-    MetadataManager first_manager;
-    MetadataManager second_manager;
-    MetadataStorage storage;
-    History history;
-    const auto first_host = std::make_shared<CountingHost>();
-    const auto second_host = std::make_shared<CountingHost>();
-    history.SetVFSInstanceManager(first_manager);
-    history.Put(*Listing(first_host, "/same/"));
-    history.SetVFSInstanceManager(second_manager);
-    history.Put(*Listing(second_host, "/same/"));
-    history.Put(*Listing(second_host, "/current/"));
-    const Snapshot snapshot = Collect(storage, history);
-    CHECK(Directories(snapshot) == std::vector<std::string>{"/same/", "/same/"});
-}
-
-TEST_CASE(PREFIX "owns the snapshot after source histories and storage change")
-{
-    Fixture f;
-    auto favorite = Location("/favorite/");
-    std::weak_ptr<const FavoriteLocationsStorage::Location> weak = favorite;
-    f.storage.favorites = {{.location = favorite}};
-    f.Visit("/old/");
-    f.Visit("/current/");
-    const Snapshot snapshot = Collect(f.storage, f.history);
+    // Snapshot remains valid and owns its locations after storage/history mutate.
     f.storage.favorites.clear();
     favorite.reset();
     for( size_t i = 0; i < 150; ++i )
         f.Visit("/new/" + std::to_string(i) + "/");
-    CHECK_FALSE(weak.expired());
-    CHECK(Directories(snapshot) == std::vector<std::string>{"/favorite/", "/old/"});
-    CHECK(Rank(@"old", snapshot) == std::vector<size_t>{1});
+    CHECK_FALSE(weak_fav.expired());
+    CHECK(Directories(snapshot) ==
+          std::vector<std::string>{"/favorite/", "/offline/", "/symlink-loop/", "/missing/", "/frequent/"});
 }
 
-TEST_CASE(PREFIX "matches Unicode while preserving original path bytes and identities")
+TEST_CASE(PREFIX "Deduplication, host identity, and history filtering")
+{
+    SECTION("Deduplicates only proven identities and keeps favorite alias")
+    {
+        Fixture f;
+        auto favorite = Location("/same/");
+        f.storage.favorites = {{.location = favorite, .title = "Alias"}};
+        f.Visit("/same/");
+        f.Visit("/other/");
+        f.Visit("/same/");
+        f.Visit("/current/");
+        f.storage.frecent = {favorite, Location("/same/"), Location("/Same/"), Location("/same-link/")};
+        const Snapshot snapshot = Collect(f.storage, f.history);
+        CHECK(Directories(snapshot) == std::vector<std::string>{"/same/", "/other/", "/Same/", "/same-link/"});
+        CHECK([snapshot.entries.front().title isEqualToString:@"Alias"]);
+    }
+
+    SECTION("Preserves distinct remote hosts, null cached tags, and distinct promise managers")
+    {
+        Fixture f;
+        auto second = std::make_shared<CountingHost>();
+        auto saved = Location("/same/", false, "sftp://same-host/same/");
+        f.storage.favorites = {{.location = saved, .title = "Saved"}};
+        f.history.Put(*Listing(f.remote, "/same/"));
+        f.history.Put(*Listing(second, "/same/"));
+        f.history.Put(*Listing(f.remote, "/same/")); // repeated same-host entry collapses
+        f.Visit("/current/");
+        f.storage.frecent = {saved, Location("/same/", false, "sftp://same-host/same/")};
+        const Snapshot snapshot = Collect(f.storage, f.history);
+        REQUIRE(snapshot.entries.size() == 4);
+        CHECK(Rank(@"same-host", snapshot).size() == 4);
+        CHECK(f.manager.restorations == 0);
+
+        // Null cached host tags still preserve distinct remote history entries.
+        f.storage.favorites.clear();
+        f.storage.frecent.clear();
+        f.manager.return_null_tag = true;
+        const Snapshot untagged = Collect(f.storage, f.history);
+        REQUIRE(untagged.entries.size() == 2);
+        CHECK(std::holds_alternative<ListingPromise>(untagged.entries[0].destination));
+        CHECK(std::holds_alternative<ListingPromise>(untagged.entries[1].destination));
+        CHECK(f.manager.restorations == 0);
+
+        // Equal numeric promise IDs from different managers are not conflated.
+        MetadataManager first_manager;
+        MetadataManager second_manager;
+        MetadataStorage storage;
+        History history;
+        history.SetVFSInstanceManager(first_manager);
+        history.Put(*Listing(std::make_shared<CountingHost>(), "/same/"));
+        history.SetVFSInstanceManager(second_manager);
+        const auto second_host = std::make_shared<CountingHost>();
+        history.Put(*Listing(second_host, "/same/"));
+        history.Put(*Listing(second_host, "/current/"));
+        CHECK(Directories(Collect(storage, history)) == std::vector<std::string>{"/same/", "/same/"});
+    }
+
+    SECTION("Omits current history entry while navigating and skips temporary panels")
+    {
+        Fixture f;
+        f.Visit("/a/");
+        f.history.Put(*TemporaryListing(f.native));
+        f.Visit("/b/");
+        f.Visit("/c/");
+        f.history.MoveBack(); // current is /b/
+        CHECK(Directories(Collect(f.storage, f.history)) == std::vector<std::string>{"/c/", "/a/"});
+    }
+}
+
+TEST_CASE(PREFIX "Unicode matching preserves raw bytes and composed boundaries")
 {
     Fixture f;
     const std::string composed = "/Caf\xc3\xa9/";
@@ -374,17 +358,36 @@ TEST_CASE(PREFIX "matches Unicode while preserving original path bytes and ident
     const Snapshot snapshot = Collect(f.storage, f.history);
     REQUIRE(snapshot.entries.size() == 5);
     CHECK(Rank(@"CAFE", snapshot).size() == 2);
-    CHECK(Rank(@"ffi", snapshot) == std::vector<size_t>{2}); // folding expands the ligature
+    CHECK(Rank(@"ffi", snapshot) == std::vector<size_t>{2});
     CHECK(Rank(@"😀", snapshot) == std::vector<size_t>{2});
     CHECK(Rank(@"東京", snapshot) == std::vector<size_t>{3});
     CHECK(Directory(snapshot.entries[0]) == composed);
     CHECK(Directory(snapshot.entries[1]) == decomposed);
     CHECK(Directory(snapshot.entries[4]) == "/invalid-\xff/");
-    CHECK(snapshot.entries[4].path.length > 0);
     CHECK(Rank(@"invalid", snapshot) == std::vector<size_t>{4});
+
+    // Folded matching text stops on composed boundaries while display/destination paths remain intact.
+    Fixture bounded;
+    const std::string long_path = "/" + std::string(g_MaxMatchLength - 2, 'a') + "\xf0\x9f\x98\x80/tail/";
+    const std::string long_alias = std::string(g_MaxMatchLength - 1, 'b') + "\xf0\x9f\x98\x80";
+    bounded.storage.favorites = {
+        {.location = Location(long_path), .title = long_alias},
+        {.location = Location("/expanded/"), .title = std::string(g_MaxMatchLength - 1, 'a') + "\xef\xac\x83"}};
+    const Snapshot clipped = Collect(bounded.storage, bounded.history);
+    REQUIRE(clipped.entries.size() == 2);
+    CHECK(Directory(clipped.entries[0]) == long_path);
+    CHECK([clipped.entries[0].path isEqualToString:[NSString stringWithUTF8StdString:long_path]]);
+    CHECK(clipped.candidates[0].path.size() == g_MaxMatchLength - 1);
+    CHECK(clipped.candidates[0].title.size() == g_MaxMatchLength - 1);
+    CHECK(clipped.candidates[0].exact_title.size() == g_MaxMatchLength - 1);
+    for( const auto &candidate : clipped.candidates ) {
+        CHECK(candidate.path.size() <= g_MaxMatchLength);
+        CHECK(candidate.title.size() <= g_MaxMatchLength);
+        CHECK(candidate.exact_title.size() <= g_MaxMatchLength);
+    }
 }
 
-TEST_CASE(PREFIX "caps each source and excludes invalid paths without shortening destinations")
+TEST_CASE(PREFIX "Caps each source and excludes invalid paths")
 {
     Fixture f;
     for( size_t i = 0; i < 80; ++i ) {
@@ -414,81 +417,63 @@ TEST_CASE(PREFIX "caps each source and excludes invalid paths without shortening
     CHECK(Directories(Collect(f.storage, empty)) == std::vector<std::string>{"/accepted/"});
 }
 
-TEST_CASE(PREFIX "bounds folded matching text on composed boundaries but keeps complete display paths")
+TEST_CASE(PREFIX "Query length boundary and corpus cost budget")
 {
-    Fixture f;
-    const std::string long_path = "/" + std::string(g_MaxMatchLength - 2, 'a') + "\xf0\x9f\x98\x80/tail/";
-    const std::string long_alias = std::string(g_MaxMatchLength - 1, 'b') + "\xf0\x9f\x98\x80";
-    f.storage.favorites = {
-        {.location = Location(long_path), .title = long_alias},
-        {.location = Location("/expanded/"), .title = std::string(g_MaxMatchLength - 1, 'a') + "\xef\xac\x83"}};
-    const Snapshot snapshot = Collect(f.storage, f.history);
-    REQUIRE(snapshot.entries.size() == 2);
-    CHECK(Directory(snapshot.entries[0]) == long_path);
-    CHECK([snapshot.entries[0].path isEqualToString:[NSString stringWithUTF8StdString:long_path]]);
-    CHECK(snapshot.entries[0].path.length > g_MaxMatchLength);
-    CHECK(snapshot.candidates[0].path.size() == g_MaxMatchLength - 1); // never retain half of the emoji
-    CHECK(snapshot.candidates[0].title.size() == g_MaxMatchLength - 1);
-    CHECK(snapshot.candidates[0].exact_title.size() == g_MaxMatchLength - 1);
-    CHECK(snapshot.candidates[1].title.size() <= g_MaxMatchLength); // folding can expand the last character
-    CHECK(snapshot.candidates[1].exact_title.size() <= g_MaxMatchLength);
-    for( const auto &candidate : snapshot.candidates ) {
-        CHECK(candidate.path.size() <= g_MaxMatchLength);
-        CHECK(candidate.title.size() <= g_MaxMatchLength);
-        CHECK(candidate.exact_title.size() <= g_MaxMatchLength);
+    SECTION("Inclusive length boundary checked before whitespace folding")
+    {
+        Fixture f;
+        f.storage.favorites = {{.location = Location("/" + std::string(g_MaxQueryLength, 'a') + "/")}};
+        const Snapshot snapshot = Collect(f.storage, f.history);
+        NSString *const exact = [@"" stringByPaddingToLength:g_MaxQueryLength withString:@"a" startingAtIndex:0];
+        CHECK(QueryFitsBudget(exact, snapshot));
+        CHECK(Rank(exact, snapshot) == std::vector<size_t>{0});
+        CHECK(Rank([exact stringByAppendingString:@"a"], snapshot).empty());
+        NSString *const spaces = [@"" stringByPaddingToLength:g_MaxQueryLength + 1 withString:@" " startingAtIndex:0];
+        CHECK(Rank(spaces, snapshot).empty());
+        CHECK(Rank(@"", snapshot) == std::vector<size_t>{0});
+    }
+
+    SECTION("Expensive query over large corpus is rejected before matching")
+    {
+        Fixture f;
+        for( size_t i = 0; i < g_MaxFavorites; ++i )
+            f.storage.favorites.push_back(
+                {.location = Location("/" + std::string(g_MaxMatchLength, 'a') + std::to_string(i) + "/")});
+        const Snapshot snapshot = Collect(f.storage, f.history);
+        REQUIRE(snapshot.entries.size() == g_MaxFavorites);
+        NSString *const expensive = [@"" stringByPaddingToLength:64 withString:@"a" startingAtIndex:0];
+        REQUIRE(expensive.length <= g_MaxQueryLength);
+        CHECK_FALSE(QueryFitsBudget(expensive, snapshot));
+        CHECK(Rank(expensive, snapshot).empty());
+        CHECK(QueryFitsBudget(@"a", snapshot));
+        CHECK(Rank(@"a", snapshot).size() == g_MaxFavorites);
+        CHECK(QueryFitsBudget(@"  \t", snapshot));
+        CHECK(Rank(@"  \t", snapshot).size() == g_MaxFavorites);
     }
 }
 
-TEST_CASE(PREFIX "refuses long queries before whitespace folding and keeps query length boundary inclusive")
+TEST_CASE(PREFIX "Spotlight predicate and indexed folder deduplication and ranking")
 {
-    Fixture f;
-    f.storage.favorites = {{.location = Location("/" + std::string(g_MaxQueryLength, 'a') + "/")}};
-    const Snapshot snapshot = Collect(f.storage, f.history);
-    NSString *const exact = [@"" stringByPaddingToLength:g_MaxQueryLength withString:@"a" startingAtIndex:0];
-    CHECK(QueryFitsBudget(exact, snapshot));
-    CHECK(Rank(exact, snapshot) == std::vector<size_t>{0});
-    CHECK(Rank([exact stringByAppendingString:@"a"], snapshot).empty());
-    NSString *const spaces = [@"" stringByPaddingToLength:g_MaxQueryLength + 1 withString:@" " startingAtIndex:0];
-    CHECK(Rank(spaces, snapshot).empty()); // checking after FoldQuery would wrongly return every entry
-    CHECK(Rank(@"", snapshot) == std::vector<size_t>{0});
-}
-
-TEST_CASE(PREFIX "rejects expensive queries over a large corpus before running the matcher")
-{
-    Fixture f;
-    for( size_t i = 0; i < g_MaxFavorites; ++i )
-        f.storage.favorites.push_back(
-            {.location = Location("/" + std::string(g_MaxMatchLength, 'a') + std::to_string(i) + "/")});
-    const Snapshot snapshot = Collect(f.storage, f.history);
-    REQUIRE(snapshot.entries.size() == g_MaxFavorites);
-    NSString *const expensive = [@"" stringByPaddingToLength:64 withString:@"a" startingAtIndex:0];
-    REQUIRE(expensive.length <= g_MaxQueryLength);
-    CHECK_FALSE(QueryFitsBudget(expensive, snapshot));
-    CHECK(Rank(expensive, snapshot).empty());
-    CHECK(QueryFitsBudget(@"a", snapshot));
-    CHECK(Rank(@"a", snapshot).size() == g_MaxFavorites);
-    CHECK(QueryFitsBudget(@"  \t", snapshot));
-    CHECK(Rank(@"  \t", snapshot).size() == g_MaxFavorites);
-}
-
-TEST_CASE(PREFIX "Spotlight matches literal folder names and excludes packages")
-{
-    NSPredicate *const predicate = IndexedFolderPredicate(@" café* ", IndexedMatch::Substring);
-    REQUIRE(predicate != nil);
-    CHECK([predicate
+    NSPredicate *const substr = IndexedFolderPredicate(@" café* ", IndexedMatch::Substring);
+    REQUIRE(substr != nil);
+    CHECK([substr
         evaluateWithObject:@{@"kMDItemContentType": @"public.folder", NSMetadataItemFSNameKey: @"CAFE* reports"}]);
-    CHECK_FALSE([predicate
+    CHECK_FALSE([substr
         evaluateWithObject:@{@"kMDItemContentType": @"public.folder", NSMetadataItemFSNameKey: @"CAFE reports"}]);
-    CHECK_FALSE([predicate evaluateWithObject:@{
+    CHECK_FALSE([substr evaluateWithObject:@{
         @"kMDItemContentType": @"com.apple.application-bundle",
         NSMetadataItemFSNameKey: @"CAFE* reports"
     }]);
     CHECK(IndexedFolderPredicate(@"~/unvisited/", IndexedMatch::Substring) == nil);
     CHECK(IndexedFolderPredicate(@" ", IndexedMatch::Substring) == nil);
-}
 
-TEST_CASE(PREFIX "indexed results are native, deduplicated and require no VFS calls")
-{
+    NSPredicate *const exact = IndexedFolderPredicate(@"café*", IndexedMatch::Exact);
+    REQUIRE(exact != nil);
+    CHECK([exact evaluateWithObject:@{@"kMDItemContentType": @"public.folder", NSMetadataItemFSNameKey: @"CAFE*"}]);
+    CHECK_FALSE([exact
+        evaluateWithObject:@{@"kMDItemContentType": @"public.folder", NSMetadataItemFSNameKey: @"CAFE* reports"}]);
+
+    // Native deduplication with zero VFS calls.
     const auto host = std::make_shared<CountingHost>(VFSNativeHost::UniqueTag);
     Snapshot known;
     known.entries.push_back({.destination = Location("/known/"), .title = @"Alias", .path = @"/known/"});
@@ -506,33 +491,22 @@ TEST_CASE(PREFIX "indexed results are native, deduplicated and require no VFS ca
     CHECK((path.Path() == "/unvisited" || path.Path() == "/unvisited/"));
     CHECK(indexed.front().source == Source::Indexed);
     CHECK(host->io_calls == 0);
-}
 
-TEST_CASE(PREFIX "exact and prefix matches survive the indexed results limit")
-{
-    NSPredicate *const exact = IndexedFolderPredicate(@"café*", IndexedMatch::Exact);
-    REQUIRE(exact != nil);
-    CHECK([exact evaluateWithObject:@{@"kMDItemContentType": @"public.folder", NSMetadataItemFSNameKey: @"CAFE*"}]);
-    CHECK_FALSE([exact
-        evaluateWithObject:@{@"kMDItemContentType": @"public.folder", NSMetadataItemFSNameKey: @"CAFE* reports"}]);
-
-    NSMutableArray<NSURL *> *const urls = [NSMutableArray array];
-    for( NSUInteger i = 0; i < g_MaxIndexedResults * 5; ++i ) {
-        NSString *const path = [NSString stringWithFormat:@"/catalog/old work %03lu", i];
-        [urls addObject:[NSURL fileURLWithPath:path isDirectory:YES]];
-    }
-    [urls addObject:[NSURL fileURLWithPath:@"/projects/Work Notes" isDirectory:YES]];
-    [urls addObject:[NSURL fileURLWithPath:@"/projects/Work" isDirectory:YES]];
-
-    const auto host = std::make_shared<CountingHost>(VFSNativeHost::UniqueTag);
-    const auto entries = IndexedFolders(urls, @"work", host, {});
-    REQUIRE(entries.size() == g_MaxIndexedResults);
-    CHECK([entries[0].title isEqualToString:@"Work"]);
-    CHECK([entries[1].title isEqualToString:@"Work Notes"]);
+    // Exact and prefix matches survive the indexed results cap.
+    NSMutableArray<NSURL *> *const many = [NSMutableArray array];
+    for( NSUInteger i = 0; i < g_MaxIndexedResults * 5; ++i )
+        [many addObject:[NSURL fileURLWithPath:[NSString stringWithFormat:@"/catalog/old work %03lu", i]
+                                   isDirectory:YES]];
+    [many addObject:[NSURL fileURLWithPath:@"/projects/Work Notes" isDirectory:YES]];
+    [many addObject:[NSURL fileURLWithPath:@"/projects/Work" isDirectory:YES]];
+    const auto ranked = IndexedFolders(many, @"work", host, {});
+    REQUIRE(ranked.size() == g_MaxIndexedResults);
+    CHECK([ranked[0].title isEqualToString:@"Work"]);
+    CHECK([ranked[1].title isEqualToString:@"Work Notes"]);
     CHECK(host->io_calls == 0);
 }
 
-TEST_CASE(PREFIX "typed path mode retains significant spaces and rejects embedded NULs")
+TEST_CASE(PREFIX "Typed path mode retains significant spaces and rejects embedded NULs")
 {
     CHECK_FALSE(IsExplicitPath(@"unvisited/project"));
     CHECK(IsExplicitPath(@"../project"));

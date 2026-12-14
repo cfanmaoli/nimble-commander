@@ -82,18 +82,18 @@ struct PopoverInputContext {
     ~PopoverInputContext() { [window close]; }
 };
 
-NSEvent *BackspaceEvent()
+NSEvent *KeyEvent(NSString *_chars, unsigned short _key_code, NSEventModifierFlags _modifiers = 0)
 {
     return [NSEvent keyEventWithType:NSEventTypeKeyDown
                             location:NSZeroPoint
-                       modifierFlags:0
+                       modifierFlags:_modifiers
                            timestamp:0.
                         windowNumber:0
                              context:nil
-                          characters:@"\x7f"
-         charactersIgnoringModifiers:@"\x7f"
+                          characters:_chars
+         charactersIgnoringModifiers:_chars
                            isARepeat:false
-                             keyCode:nc::base::keycodes::kVK_Delete];
+                             keyCode:_key_code];
 }
 
 } // namespace
@@ -103,13 +103,11 @@ TEST_CASE(PREFIX "Search focus is opt-in")
     NCCommandPopover *const defaults = [[NCCommandPopover alloc] initWithTitle:@"Search"];
     CHECK_FALSE(defaults.focusesSearchField);
 
-    SECTION("Existing callers keep the table focus")
     {
         const PopoverInputContext ctx;
         REQUIRE(ctx.table != nil);
         CHECK(ctx.window.firstResponder == ctx.table);
     }
-    SECTION("A palette starts in AppKit's field editor")
     {
         const PopoverInputContext ctx{true};
         REQUIRE(ctx.field != nil);
@@ -122,33 +120,24 @@ TEST_CASE(PREFIX "List backspace deletes a whole composed character")
 {
     const PopoverInputContext ctx;
     REQUIRE(ctx.field != nil);
-    NSString *suffix = nil;
-    SECTION("Surrogate pair")
-    {
-        suffix = @"😀";
+    NSEvent *const backspace = KeyEvent(@"\x7f", nc::base::keycodes::kVK_Delete);
+    for( NSString *suffix in @[@"😀", @"e\u0301", @"👩🏽‍💻"] ) {
+        ctx.field.stringValue = [@"x" stringByAppendingString:suffix];
+        REQUIRE([ctx.controller processKeyDown:backspace]);
+        CHECK([ctx.field.stringValue isEqualToString:@"x"]);
+        REQUIRE([ctx.controller processKeyDown:backspace]);
+        CHECK([ctx.field.stringValue isEqualToString:@""]);
+        CHECK_FALSE([ctx.controller processKeyDown:backspace]);
     }
-    SECTION("Combining mark")
-    {
-        suffix = @"e\u0301";
-    }
-    SECTION("Emoji with skin tone and a joiner")
-    {
-        suffix = @"👩🏽‍💻";
-    }
-    ctx.field.stringValue = [@"x" stringByAppendingString:suffix];
-    REQUIRE([ctx.controller processKeyDown:BackspaceEvent()]);
-    CHECK([ctx.field.stringValue isEqualToString:@"x"]);
-    REQUIRE([ctx.controller processKeyDown:BackspaceEvent()]);
-    CHECK([ctx.field.stringValue isEqualToString:@""]);
-    CHECK_FALSE([ctx.controller processKeyDown:BackspaceEvent()]);
 }
 
-TEST_CASE(PREFIX "Marked text keeps Return Escape and arrows in the input method")
+TEST_CASE(PREFIX "IME marked text stays in input method while committed text navigates and activates")
 {
     const PopoverInputContext ctx{true};
     REQUIRE(ctx.field != nil);
     NSTextView *const editor = static_cast<NSTextView *>(ctx.field.currentEditor);
     REQUIRE(editor != nil);
+
     [editor setMarkedText:@"に" selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
     REQUIRE(editor.hasMarkedText);
     const NSInteger selection = ctx.table.selectedRow;
@@ -159,14 +148,7 @@ TEST_CASE(PREFIX "Marked text keeps Return Escape and arrows in the input method
         CHECK(ctx.target.calls == 0);
         CHECK(editor.hasMarkedText);
     }
-}
 
-TEST_CASE(PREFIX "Committed search text still permits keyboard selection and activation")
-{
-    const PopoverInputContext ctx{true};
-    REQUIRE(ctx.field != nil);
-    NSTextView *const editor = static_cast<NSTextView *>(ctx.field.currentEditor);
-    REQUIRE(editor != nil);
     [editor insertText:@"Do" replacementRange:NSMakeRange(NSNotFound, 0)];
     REQUIRE([ctx.field.stringValue isEqualToString:@"Do"]);
     REQUIRE_FALSE(editor.hasMarkedText);
@@ -180,50 +162,7 @@ TEST_CASE(PREFIX "Committed search text still permits keyboard selection and act
     CHECK(ctx.target.calls == 1);
 }
 
-TEST_CASE(PREFIX "Section navigation selects the first row of the next or previous section")
-{
-    // Rows: 0 Documents, 1 #Open With, 2 Finder, 3 Preview, 4 #Favorites, 5 Home, 6 #Empty, 7 #Commands, 8 Copy
-    const PopoverInputContext ctx
-    {
-        true, @[
-            @"Documents",
-            @"#Open With",
-            @"Finder",
-            @"Preview",
-            @"#Favorites",
-            @"Home",
-            @"#Empty",
-            @"#Commands",
-            @"Copy"
-        ]
-    };
-    REQUIRE(ctx.table.numberOfRows == 9);
-    REQUIRE(ctx.table.selectedRow == 0);
-    const auto move = [&](long _direction) {
-        [ctx.controller moveSelectionToSectionBy:_direction];
-        return ctx.table.selectedRow;
-    };
-    // Down skips the rest of a section and a section without rows, and stops at the last section.
-    CHECK(move(1) == 2);
-    CHECK(move(1) == 5);
-    CHECK(move(1) == 8);
-    CHECK(move(1) == 8);
-    CHECK(move(-1) == 5);
-
-    // Up from inside a section goes to the previous section, the leading rows without a header form the first one.
-    [ctx.table selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:false];
-    CHECK(move(-1) == 0);
-    CHECK(move(-1) == 0);
-
-    // Without a selection, Down starts at the first section and Up at the last one.
-    [ctx.table deselectAll:nil];
-    CHECK(move(1) == 0);
-    [ctx.table deselectAll:nil];
-    CHECK(move(-1) == 8);
-    CHECK(ctx.target.calls == 0);
-}
-
-TEST_CASE(PREFIX "Section ends select the last or first row of the section, then of the next or previous one")
+TEST_CASE(PREFIX "Section navigation and section ends skip headers and empty sections")
 {
     // Rows: 0 Documents, 1 Desktop, 2 #Open With, 3 Finder, 4 Preview, 5 TextEdit, 6 #Empty, 7 #Commands, 8 Copy
     const PopoverInputContext ctx
@@ -242,34 +181,48 @@ TEST_CASE(PREFIX "Section ends select the last or first row of the section, then
     };
     REQUIRE(ctx.table.numberOfRows == 9);
     REQUIRE(ctx.table.selectedRow == 0);
-    const auto move = [&](long _direction) {
-        [ctx.controller moveSelectionToSectionEndBy:_direction];
-        return ctx.table.selectedRow;
-    };
     const auto select = [&](long _row) {
         [ctx.table selectRowIndexes:[NSIndexSet indexSetWithIndex:_row] byExtendingSelection:false];
     };
-    // Down goes to the end of the section, then to the end of the next one, skipping a section without rows.
-    CHECK(move(1) == 1);
-    CHECK(move(1) == 5);
-    CHECK(move(1) == 8);
-    CHECK(move(1) == 8);
-    // Up goes to the start of the section, which is the previous one's start for a one-row section.
-    CHECK(move(-1) == 3);
-    CHECK(move(-1) == 0);
-    CHECK(move(-1) == 0);
+    const auto next_section = [&](long _direction) {
+        [ctx.controller moveSelectionToSectionBy:_direction];
+        return ctx.table.selectedRow;
+    };
+    const auto section_end = [&](long _direction) {
+        [ctx.controller moveSelectionToSectionEndBy:_direction];
+        return ctx.table.selectedRow;
+    };
 
-    // From the middle of a section.
+    // Section jumps: first row of next/previous non-empty section, clamping at ends.
+    CHECK(next_section(1) == 3);
+    CHECK(next_section(1) == 8);
+    CHECK(next_section(1) == 8);
+    CHECK(next_section(-1) == 3);
     select(4);
-    CHECK(move(1) == 5);
-    select(4);
-    CHECK(move(-1) == 3);
+    CHECK(next_section(-1) == 0);
+    CHECK(next_section(-1) == 0);
+    [ctx.table deselectAll:nil];
+    CHECK(next_section(1) == 0);
+    [ctx.table deselectAll:nil];
+    CHECK(next_section(-1) == 8);
 
-    // Without a selection, Down ends the first section and Up starts the last one.
+    // Section ends: end/start of current section, then end/start of adjacent non-empty section.
+    select(0);
+    CHECK(section_end(1) == 1);
+    CHECK(section_end(1) == 5);
+    CHECK(section_end(1) == 8);
+    CHECK(section_end(1) == 8);
+    CHECK(section_end(-1) == 3);
+    CHECK(section_end(-1) == 0);
+    CHECK(section_end(-1) == 0);
+    select(4);
+    CHECK(section_end(1) == 5);
+    select(4);
+    CHECK(section_end(-1) == 3);
     [ctx.table deselectAll:nil];
-    CHECK(move(1) == 1);
+    CHECK(section_end(1) == 1);
     [ctx.table deselectAll:nil];
-    CHECK(move(-1) == 8);
+    CHECK(section_end(-1) == 8);
     CHECK(ctx.target.calls == 0);
 }
 
@@ -277,23 +230,11 @@ TEST_CASE(PREFIX "Return with Option, Control or Command doesn't run the selecte
 {
     const PopoverInputContext ctx;
     REQUIRE(ctx.table.selectedRow == 0);
-    const auto press_return = [&](NSEventModifierFlags _modifiers) {
-        [ctx.table keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown
-                                                  location:NSZeroPoint
-                                             modifierFlags:_modifiers
-                                                 timestamp:0.
-                                              windowNumber:0
-                                                   context:nil
-                                                characters:@"\r"
-                               charactersIgnoringModifiers:@"\r"
-                                                 isARepeat:false
-                                                   keyCode:nc::base::keycodes::kVK_Return]];
-    };
-    press_return(NSEventModifierFlagOption);
-    press_return(NSEventModifierFlagControl);
-    press_return(NSEventModifierFlagCommand);
+    for( const NSEventModifierFlags mods :
+         {NSEventModifierFlagOption, NSEventModifierFlagControl, NSEventModifierFlagCommand} )
+        [ctx.table keyDown:KeyEvent(@"\r", nc::base::keycodes::kVK_Return, mods)];
     CHECK(ctx.target.calls == 0);
-    press_return(0);
+    [ctx.table keyDown:KeyEvent(@"\r", nc::base::keycodes::kVK_Return, 0)];
     CHECK(ctx.target.calls == 1);
 }
 

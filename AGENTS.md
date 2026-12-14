@@ -22,8 +22,14 @@ benchmarks and profiling, inspecting crash reports, installing the built app int
 
 ## Testing and quality gates
 
-- Every bug fix should include a regression test covering the fixed failure mode (or, if a test is
-  impractical — e.g. pure AppKit drawing or OS-owned dialogs — briefly explain why).
+- Write regression tests where they provide durable protection against real failure modes:
+  - **Always test**: file-mutation and data-safety logic (`Operations`, `VFS`, `RoutedIO`),
+    concurrency/deadlock/lifecycle races, non-trivial algorithms and data structures (`Panel`,
+    `Viewer`, `Utility`, `Base`), and UI coordinate/state bugs reproducible directly against real
+    AppKit controls.
+  - **Skip tests (and do NOT export test-only helpers from headers)** for trivial threshold checks,
+    single `if` guards, menu/action enablement predicates, confirmation dialogs, or timer/queue glue
+    inside large ObjC controllers where unit testing only mirrors the implementation.
 - Prefer condition variables, pipes, or bounded polls over fixed `sleep_for` delays in tests.
 - Run `Scripts/precommit.sh` (or `Scripts/precommit.sh --format-only` if no compilation database is
   available) before committing C/C++/ObjC++ changes.
