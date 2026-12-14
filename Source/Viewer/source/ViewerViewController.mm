@@ -182,7 +182,7 @@ public:
             const uint64_t next_off = static_cast<uint64_t>(_pos) + total;
             if( total > 0 && next_off < file_size ) {
                 const uint64_t remain = file_size - next_off;
-                const uint64_t advise_len = std::min<uint64_t>(remain, std::min<uint64_t>(_size, 2ULL * 1024 * 1024));
+                const uint64_t advise_len = std::min<uint64_t>({remain, _size, 2ULL * 1024 * 1024});
                 if( advise_len > 0 ) {
                     struct radvisory ra;
                     ra.ra_offset = static_cast<off_t>(next_off);
@@ -772,10 +772,7 @@ struct BackgroundFileOpener {
             if( seq_wrapper ) {
                 search_target = seq_wrapper->Share();
             }
-            else if( vfs && vfs->IsNativeFS() ) {
-                search_target = work_file;
-            }
-            else if( vfs && !path.empty() ) {
+            else if( vfs && !vfs->IsNativeFS() && !path.empty() ) {
                 if( auto exp = vfs->CreateFile(path); exp && (*exp)->Open(VFSFlags::OF_Read) )
                     search_target = std::move(*exp);
                 else

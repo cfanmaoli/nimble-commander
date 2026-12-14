@@ -175,8 +175,7 @@ std::expected<size_t, Error> File::ReadAt(off_t _pos, void *_buf, size_t _size)
     const auto rc = m_Connection->Read(*m_Handle, static_cast<uint64_t>(_pos), _buf, _size);
     if( rc && *rc > 0 ) {
         const ssize_t end_pos = static_cast<ssize_t>(_pos) + static_cast<ssize_t>(*rc);
-        if( end_pos > m_Size )
-            m_Size = end_pos;
+        m_Size = std::max(m_Size, end_pos);
     }
     return rc;
 }

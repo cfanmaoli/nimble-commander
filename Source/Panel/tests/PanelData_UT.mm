@@ -1203,7 +1203,8 @@ TEST_CASE(PREFIX
         model.InstallLoad(std::move(prepared_load));
 
         auto prepared_append = Model::PrepareAppend(patched, chunk2->Count(), append_state);
-        REQUIRE(model.TryInstallPreparedAppend(std::move(prepared_append)));
+        const bool installed = model.TryInstallPreparedAppend(std::move(prepared_append));
+        REQUIRE(installed);
 
         const int dir_pos = model.SortedIndexForName("dir_appended");
         REQUIRE(dir_pos >= 0);

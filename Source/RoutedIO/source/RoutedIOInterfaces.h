@@ -90,7 +90,8 @@ protected:
     xpc_connection_t AcquireRetainedConnection();
 
 private:
-    int OpenViaHelper(xpc_connection_t _conn, const char *_path, int _flags, int _mode, int _fallback_err) noexcept;
+    static int
+    OpenViaHelper(xpc_connection_t _conn, const char *_path, int _flags, int _mode, int _fallback_err) noexcept;
     using super = PosixIOInterfaceNative;
     RoutedIO &inst;
 };

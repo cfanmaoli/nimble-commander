@@ -178,9 +178,7 @@ void ScanDirectoryIntoChunk(SharedState &_state,
     size_t processed_batches = 0;
     const auto on_batch = [&](const size_t _fetched_now) {
         processed_batches += _fetched_now;
-        if( _stop_requested() || _state.items_truncated.load(std::memory_order_relaxed) )
-            return false;
-        return true;
+        return !_stop_requested() && !_state.items_truncated.load(std::memory_order_relaxed);
     };
 
     const auto begin = std::chrono::steady_clock::now();
