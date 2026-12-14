@@ -337,7 +337,6 @@ static int CountMainWindows()
     if( m_IsClosing || !m_BigFileViewLoadingQ.Empty() )
         return;
 
-    __weak NCMainWindowController *weak_self = self;
     if( GlobalConfig().GetBool(g_ConfigModalInternalViewer) ) { // as a state
         if( !m_Viewer ) {
             const auto rc = NSMakeRect(0, 0, 100, 100);
@@ -349,16 +348,15 @@ static int CountMainWindows()
                                                     actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
         }
         MainWindowInternalViewerState *viewer = m_Viewer;
-        // Move strong UI controller references back to the main queue so ARC never runs
-        // NCViewerViewController -dealloc on m_BigFileViewLoadingQ (even on failed open or close).
-        m_BigFileViewLoadingQ.Run([weak_self, viewer, _filepath, _host]() mutable {
+        // Keep the window controller alive until opening completes and release both strong UI
+        // references on the main queue: destroying the controller while openFile: is running would
+        // wait on m_BigFileViewLoadingQ from the main queue and deadlock against main-queue syncs.
+        NCMainWindowController *strong_self = self;
+        m_BigFileViewLoadingQ.Run([strong_self, viewer, _filepath, _host]() mutable {
             const bool opened = [viewer openFile:_filepath atVFS:_host];
-            dispatch_to_main_queue([weak_self, viewer = std::move(viewer), opened] {
-                if( opened ) {
-                    if( NCMainWindowController *const strong_self = weak_self;
-                        strong_self != nil && !strong_self->m_IsClosing )
-                        [strong_self pushState:viewer];
-                }
+            dispatch_to_main_queue([keep = std::move(strong_self), viewer = std::move(viewer), opened] {
+                if( opened && !keep->m_IsClosing )
+                    [keep pushState:viewer];
                 (void)viewer;
             });
         });

@@ -14,6 +14,7 @@
 #include <Utility/StringExtras.h>
 #include <Utility/ExtensionLowercaseComparison.h>
 #include <Utility/PathManip.h>
+#include <Utility/ObjCpp.h>
 #include "QuickLookVFSBridge.h"
 #include <atomic>
 #include <chrono>
@@ -179,6 +180,14 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 - (void)releaseIfUnderMount:(std::string_view)_mount_path
 {
     dispatch_assert_main_queue();
+    // The item still on screen can differ from the latest (debounced, still pending) request.
+    if( NSURL *const shown = nc::objc_cast<NSURL>(self.previewItem); shown != nil && shown.isFileURL ) {
+        if( const char *const shown_path = shown.fileSystemRepresentation;
+            shown_path != nullptr && IsOverlayPathUnderMount(shown_path, _mount_path) ) {
+            self.previewItem = nil;
+            m_Hazard = false;
+        }
+    }
     const auto host = m_CurrentHost.lock();
     if( !host || !host->IsNativeFS() )
         return;

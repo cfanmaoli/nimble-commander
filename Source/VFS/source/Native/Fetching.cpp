@@ -67,9 +67,7 @@ static int LStatByPath(nc::routedio::PosixIOInterface &_io, const char *_path, c
     return 0;
 }
 
-int Fetching::ReadSingleEntryAttributesByPath(nc::routedio::PosixIOInterface &_io,
-                                              std::string_view _path,
-                                              const Callback &_cb_param)
+int Fetching::ReadSingleEntryAttributesByFD(const int _fd, const Callback &_cb_param)
 {
     struct Attrs {
         uint32_t length;
@@ -99,25 +97,9 @@ int Fetching::ReadSingleEntryAttributesByPath(nc::routedio::PosixIOInterface &_i
     attr_list.fileattr = ATTR_FILE_DATALENGTH;
     attr_list.forkattr = ATTR_CMNEXT_EXT_FLAGS;
 
-    StackAllocator alloc;
-    const std::pmr::string path(_path, &alloc);
-
-    const int fd = _io.open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if( fd < 0 ) {
-        const int error = errno;
-        if( error == ELOOP ) {
-            // special treating for symlinks - they can't be opened by open(), so fall back to
-            // regular stat():
-            return LStatByPath(_io, path.c_str(), _cb_param);
-        }
-
-        return error;
-    }
-    const auto close_fd = at_scope_end([fd] { close(fd); });
-
     constexpr uint64_t options = FSOPT_ATTR_CMN_EXTENDED;
 
-    if( fgetattrlist(fd, &attr_list, &attrs, sizeof(attrs), options) != 0 )
+    if( fgetattrlist(_fd, &attr_list, &attrs, sizeof(attrs), options) != 0 )
         return errno;
 
     CallbackParams params;
@@ -202,6 +184,29 @@ int Fetching::ReadSingleEntryAttributesByPath(nc::routedio::PosixIOInterface &_i
     _cb_param(params);
 
     return 0;
+}
+
+int Fetching::ReadSingleEntryAttributesByPath(nc::routedio::PosixIOInterface &_io,
+                                              std::string_view _path,
+                                              const Callback &_cb_param)
+{
+    StackAllocator alloc;
+    const std::pmr::string path(_path, &alloc);
+
+    const int fd = _io.open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if( fd < 0 ) {
+        const int error = errno;
+        if( error == ELOOP ) {
+            // special treating for symlinks - they can't be opened by open(), so fall back to
+            // regular stat():
+            return LStatByPath(_io, path.c_str(), _cb_param);
+        }
+
+        return error;
+    }
+    const auto close_fd = at_scope_end([fd] { close(fd); });
+
+    return ReadSingleEntryAttributesByFD(fd, _cb_param);
 }
 
 // Fallback enumeration when getattrlistbulk() is unavailable (non-bulk filesystems or older
