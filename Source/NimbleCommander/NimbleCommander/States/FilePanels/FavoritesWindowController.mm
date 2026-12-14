@@ -228,8 +228,8 @@ static const auto g_FavoritesWindowControllerDragDataType = @"com.magnumbytes.nc
         auto &storage = m_Storage();
         if( auto source = nc::objc_cast<FilesDraggingSource>(info.draggingSource) ) {
             // dragging from some NC panel
-            for( PanelDraggingItem *item : source.items )
-                if( auto f = FavoriteComposing{storage}.FromListingItem(item.item) )
+            for( const VFSListingItem &item : source.items )
+                if( auto f = FavoriteComposing{storage}.FromListingItem(item) )
                     if( ![self hasFavorite:*f] )
                         addition.emplace_back(std::move(*f));
         }

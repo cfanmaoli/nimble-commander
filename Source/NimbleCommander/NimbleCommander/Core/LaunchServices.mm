@@ -185,6 +185,72 @@ const std::string &LauchServicesHandlers::CommonUTI() const noexcept
     return m_UTI;
 }
 
+static std::string AsciiLowercase(std::string_view _s)
+{
+    std::string out;
+    out.reserve(_s.size());
+    for( const unsigned char ch : _s )
+        out.push_back(static_cast<char>((ch >= 'A' && ch <= 'Z') ? (ch - 'A' + 'a') : ch));
+    return out;
+}
+
+std::vector<size_t> LauchServicesHandlers::SelectRepresentativeItemIndices(std::span<const VFSListingItem> _items)
+{
+    std::vector<size_t> indices;
+    if( _items.empty() )
+        return indices;
+
+    if( _items.size() <= kDeduplicateThreshold ) {
+        indices.reserve(_items.size());
+        for( size_t i = 0; i < _items.size(); ++i )
+            indices.push_back(i);
+        return indices;
+    }
+
+    ankerl::unordered_dense::set<std::string, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual> seen;
+    for( size_t i = 0; i < _items.size(); ++i ) {
+        const auto &item = _items[i];
+        std::string key;
+        key.reserve(32);
+        char kind = 'f';
+        if( item.IsDotDot() )
+            kind = 'p';
+        else if( item.IsDir() )
+            kind = 'd';
+        key.push_back(kind);
+        key.push_back(item.Host()->IsNativeFS() ? 'n' : 'v');
+        if( !item.IsDotDot() && item.HasExtension() ) {
+            key.push_back(':');
+            key.append(AsciiLowercase(item.Extension()));
+        }
+        if( seen.emplace(std::move(key)).second )
+            indices.push_back(i);
+    }
+    return indices;
+}
+
+std::vector<size_t> LauchServicesHandlers::SelectRepresentativePathIndices(std::span<const std::string> _paths)
+{
+    std::vector<size_t> indices;
+    if( _paths.empty() )
+        return indices;
+
+    if( _paths.size() <= kDeduplicateThreshold ) {
+        indices.reserve(_paths.size());
+        for( size_t i = 0; i < _paths.size(); ++i )
+            indices.push_back(i);
+        return indices;
+    }
+
+    ankerl::unordered_dense::set<std::string, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual> seen;
+    for( size_t i = 0; i < _paths.size(); ++i ) {
+        std::string key = AsciiLowercase(nc::utility::PathManip::Extension(_paths[i]));
+        if( seen.emplace(std::move(key)).second )
+            indices.push_back(i);
+    }
+    return indices;
+}
+
 struct CachedLaunchServiceHandler {
     std::string path;
     time_t mtime;

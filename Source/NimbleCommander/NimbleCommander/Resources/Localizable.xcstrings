@@ -4930,6 +4930,83 @@
           }
         }
       }
+    },
+    "%zu items" : {
+      "comment" : "Drag badge label when dragging many items at once",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%zu 项"
+          }
+        }
+      }
+    },
+    "Are you sure you want to duplicate %zu items?" : {
+      "comment" : "Confirmation dialog title when duplicating many selected items at once",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确定要创建 %zu 个项目的副本吗？"
+          }
+        }
+      }
+    },
+    "Are you sure you want to open %zu items?" : {
+      "comment" : "Confirmation dialog title when opening many selected items at once",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确定要打开 %zu 个项目吗？"
+          }
+        }
+      }
+    },
+    "Duplicate" : {
+      "comment" : "Confirm button when duplicating many items",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建副本"
+          }
+        }
+      }
+    },
+    "Duplicating a large number of items may take a while and consume significant disk space." : {
+      "comment" : "Confirmation dialog body when duplicating many selected items at once",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一次复制大量项目可能需要较长时间并占用大量磁盘空间。"
+          }
+        }
+      }
+    },
+    "Open" : {
+      "comment" : "Confirm button when opening many items",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开"
+          }
+        }
+      }
+    },
+    "Opening a large number of items at once may slow down your Mac." : {
+      "comment" : "Confirmation dialog body when opening many selected items at once",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一次打开大量项目可能会导致 Mac 变慢。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -1,9 +1,12 @@
-// Copyright (C) 2016-2020 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2016-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
 #include <VFS/VFS.h>
 #include <VFS/Native.h>
 #include <Cocoa/Cocoa.h>
+#include <string>
+#include <string_view>
+#include <vector>
 @class PanelController;
 
 @interface PanelDraggingItem : NSPasteboardItem
@@ -29,11 +32,20 @@
 @property(nonatomic, readonly, weak) PanelController *sourceController;
 @property(nonatomic, readonly) bool areAllHostsWriteable;
 @property(nonatomic, readonly) bool areAllHostsNative;
+@property(nonatomic, readonly) bool allowExternalDrop;
+@property(nonatomic, readonly) bool hasCommonDirectory;
 @property(nonatomic, readonly) const VFSHostPtr &commonHost;
-@property(nonatomic, readonly) const std::vector<PanelDraggingItem *> &items;
+@property(nonatomic, readonly) const std::string &commonDirectory;
+@property(nonatomic, readonly) const std::vector<VFSListingItem> &items;
 
 - (FilesDraggingSource *)initWithSourceController:(PanelController *)_controller;
 - (void)writeURLsPBoard:(NSPasteboard *)_sender;
 - (void)addItem:(PanelDraggingItem *)_item;
+- (void)setItems:(std::vector<VFSListingItem>)_items allowExternalDrop:(bool)_allow_external;
+
+// O(1) lookup for uniform directory drags; falls back to scanning only for multi-directory drags.
+- (bool)containsItemInDirectory:(std::string_view)_dir_path host:(const VFSHostPtr &)_host;
+// O(1) hash lookup against directories included in the drag (paths with trailing '/').
+- (bool)containsDraggedDirectoryWithTrailingSlash:(std::string_view)_dir_path_with_slash host:(const VFSHostPtr &)_host;
 
 @end

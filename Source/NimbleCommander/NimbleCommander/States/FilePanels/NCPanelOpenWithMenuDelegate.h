@@ -3,6 +3,8 @@
 
 #include <VFS/VFS.h>
 #include <Cocoa/Cocoa.h>
+#include <memory>
+#include <vector>
 
 @class PanelController;
 
@@ -20,6 +22,7 @@ class FileOpener;
 - (instancetype)initWithFileOpener:(nc::panel::FileOpener &)_file_opener utiDB:(const nc::utility::UTIDB &)_uti_db;
 
 - (void)setContextSource:(const std::vector<VFSListingItem> &)_items;
+- (void)setSharedContextSource:(std::shared_ptr<const std::vector<VFSListingItem>>)_items;
 - (void)addManagedMenu:(NSMenu *)_menu;
 
 @property(weak, nonatomic) PanelController *target;

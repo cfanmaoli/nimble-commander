@@ -123,7 +123,18 @@ void context::MoveToTrash::Perform(PanelController *_target, id /*_sender*/) con
 
 context::DeletePermanently::DeletePermanently(const std::vector<VFSListingItem> &_items) : m_Items(_items)
 {
-    m_AllWriteable = std::ranges::all_of(m_Items, [](const auto &i) { return i.Host()->IsWritable(); });
+    if( m_Items.empty() ) {
+        m_AllWriteable = false;
+        return;
+    }
+    const auto &first_listing = m_Items.front().Listing();
+    if( first_listing->HasCommonHost() &&
+        std::ranges::all_of(m_Items, [&](const VFSListingItem &i) { return i.Listing() == first_listing; }) ) {
+        m_AllWriteable = first_listing->Host()->IsWritable();
+    }
+    else {
+        m_AllWriteable = std::ranges::all_of(m_Items, [](const auto &i) { return i.Host()->IsWritable(); });
+    }
 }
 
 bool context::DeletePermanently::Predicate(PanelController * /*_target*/) const
@@ -148,6 +159,13 @@ static bool CommonDeletePredicate(PanelController *_target)
 
 static bool AllAreNative(const std::vector<VFSListingItem> &_c)
 {
+    if( _c.empty() )
+        return true;
+    const auto &first_listing = _c.front().Listing();
+    if( first_listing->HasCommonHost() &&
+        std::ranges::all_of(_c, [&](const VFSListingItem &i) { return i.Listing() == first_listing; }) ) {
+        return first_listing->Host()->IsNativeFS();
+    }
     return std::ranges::all_of(_c, [&](auto &i) { return i.Host()->IsNativeFS(); });
 }
 
@@ -280,7 +298,10 @@ bool PutBack::Predicate(PanelController *_target) const
     const std::string directory = WithoutTrailingSlash(_target.currentDirectoryPath);
     if( !nc::routedio::IsTrashDirectory(directory) && !nc::routedio::IsInsideTrash(directory) )
         return false;
-    return !_target.selectedEntriesOrFocusedEntry.empty();
+    if( _target.data.Stats().selected_entries_amount > 0 )
+        return true;
+    const auto focused = _target.view.item;
+    return focused && !focused.IsDotDot();
 }
 
 void PutBack::Perform(PanelController *_target, id /*_sender*/) const

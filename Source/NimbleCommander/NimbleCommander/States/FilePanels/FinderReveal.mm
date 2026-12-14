@@ -16,7 +16,9 @@ std::string_view LocalParentForDotDot(const VFSListingItem &_item)
 
 bool CanRevealInFinder(std::span<const VFSListingItem> _items)
 {
-    return !_items.empty() && std::ranges::all_of(_items, [](const auto &_item) {
+    if( _items.empty() || _items.size() > kMaxRevealInFinderItems )
+        return false;
+    return std::ranges::all_of(_items, [](const auto &_item) {
         return _item && _item.Host()->IsNativeFS() && (!_item.IsDotDot() || !LocalParentForDotDot(_item).empty());
     });
 }

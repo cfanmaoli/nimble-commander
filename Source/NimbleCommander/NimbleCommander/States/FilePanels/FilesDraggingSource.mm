@@ -5,7 +5,9 @@
 #include <Operations/Deletion.h>
 #include <Operations/Copying.h>
 #include <Operations/Operation.h>
+#include <Base/UnorderedUtil.h>
 #include <Base/dispatch_cpp.h>
+#include <ankerl/unordered_dense.h>
 #include <algorithm>
 #include <atomic>
 #include <memory>
@@ -209,16 +211,25 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
 @end
 
 @implementation FilesDraggingSource {
-    std::vector<PanelDraggingItem *> m_Items;
+    std::vector<VFSListingItem> m_Items;
     __weak PanelController *m_SourceController;
     VFSHostPtr m_CommonHost;
+    std::string m_CommonDirectory;
+    // Keyed by dragged directory full path with trailing '/' when all items share m_CommonHost.
+    ankerl::unordered_dense::set<std::string, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
+        m_DraggedDirPaths;
+    bool m_HasCommonDirectory;
     bool m_AreAllHostsWriteable;
     bool m_AreAllHostsNative;
+    bool m_AllowExternalDrop;
 }
 
 @synthesize areAllHostsWriteable = m_AreAllHostsWriteable;
 @synthesize areAllHostsNative = m_AreAllHostsNative;
+@synthesize allowExternalDrop = m_AllowExternalDrop;
+@synthesize hasCommonDirectory = m_HasCommonDirectory;
 @synthesize commonHost = m_CommonHost;
+@synthesize commonDirectory = m_CommonDirectory;
 @synthesize items = m_Items;
 @synthesize sourceController = m_SourceController;
 
@@ -240,29 +251,162 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
     self = [super init];
     if( self ) {
         m_SourceController = _controller;
+        m_HasCommonDirectory = false;
         m_AreAllHostsWriteable = false;
         m_AreAllHostsNative = false;
+        m_AllowExternalDrop = true;
     }
     return self;
 }
 
-- (void)addItem:(PanelDraggingItem *)_item
+- (void)recordMetadataForItem:(const VFSListingItem &)_item
 {
-    if( m_Items.empty() ) {
-        m_CommonHost = _item.item.Host();
-        m_AreAllHostsNative = m_CommonHost->IsNativeFS();
-        m_AreAllHostsWriteable = m_CommonHost->IsWritable();
+    const auto &host = _item.Host();
+    if( m_Items.size() == 1 ) {
+        m_CommonHost = host;
+        m_AreAllHostsNative = host->IsNativeFS();
+        m_AreAllHostsWriteable = host->IsWritable();
+        m_CommonDirectory = _item.Directory();
+        m_HasCommonDirectory = true;
     }
     else {
-        if( m_CommonHost && _item.item.Host() != m_CommonHost )
+        if( m_CommonHost && host != m_CommonHost ) {
             m_CommonHost = nullptr;
-        if( m_AreAllHostsNative && !_item.item.Host()->IsNativeFS() )
+            m_HasCommonDirectory = false;
+            m_CommonDirectory.clear();
+        }
+        if( m_HasCommonDirectory && _item.Directory() != m_CommonDirectory ) {
+            m_HasCommonDirectory = false;
+            m_CommonDirectory.clear();
+        }
+        if( m_AreAllHostsNative && !host->IsNativeFS() )
             m_AreAllHostsNative = false;
-        if( m_AreAllHostsWriteable && !_item.item.Host()->IsWritable() )
+        if( m_AreAllHostsWriteable && !host->IsWritable() )
             m_AreAllHostsWriteable = false;
     }
 
-    m_Items.emplace_back(_item);
+    if( _item.IsDir() ) {
+        if( m_CommonHost ) {
+            std::string dir_path = _item.Path();
+            dir_path.push_back('/');
+            m_DraggedDirPaths.emplace(std::move(dir_path));
+        }
+        else {
+            m_DraggedDirPaths.clear();
+        }
+    }
+}
+
+- (void)addItem:(PanelDraggingItem *)_item
+{
+    if( _item == nil || !_item.item )
+        return;
+    m_Items.emplace_back(_item.item);
+    [self recordMetadataForItem:m_Items.back()];
+}
+
+- (void)setItems:(std::vector<VFSListingItem>)_items allowExternalDrop:(bool)_allow_external
+{
+    m_Items = std::move(_items);
+    m_AllowExternalDrop = _allow_external;
+    m_CommonHost = nullptr;
+    m_CommonDirectory.clear();
+    m_DraggedDirPaths.clear();
+    m_HasCommonDirectory = false;
+    m_AreAllHostsWriteable = false;
+    m_AreAllHostsNative = false;
+
+    if( m_Items.empty() )
+        return;
+
+    const auto &first_listing = m_Items.front().Listing();
+    const bool single_listing =
+        std::ranges::all_of(m_Items, [&](const VFSListingItem &_i) { return _i.Listing() == first_listing; });
+
+    if( single_listing && first_listing->HasCommonHost() ) {
+        m_CommonHost = first_listing->Host();
+        m_AreAllHostsNative = m_CommonHost->IsNativeFS();
+        m_AreAllHostsWriteable = m_CommonHost->IsWritable();
+        if( first_listing->HasCommonDirectory() ) {
+            m_CommonDirectory = first_listing->Directory();
+            m_HasCommonDirectory = true;
+        }
+        else {
+            m_CommonDirectory = m_Items.front().Directory();
+            m_HasCommonDirectory = std::ranges::all_of(
+                m_Items, [&](const VFSListingItem &_i) { return _i.Directory() == m_CommonDirectory; });
+            if( !m_HasCommonDirectory )
+                m_CommonDirectory.clear();
+        }
+        for( const auto &item : m_Items ) {
+            if( item.IsDir() ) {
+                std::string dir_path = item.Path();
+                dir_path.push_back('/');
+                m_DraggedDirPaths.emplace(std::move(dir_path));
+            }
+        }
+    }
+    else {
+        const auto &first = m_Items.front();
+        m_CommonHost = first.Host();
+        m_AreAllHostsNative = m_CommonHost->IsNativeFS();
+        m_AreAllHostsWriteable = m_CommonHost->IsWritable();
+        m_CommonDirectory = first.Directory();
+        m_HasCommonDirectory = true;
+        for( const auto &item : m_Items ) {
+            const auto &host = item.Host();
+            if( m_CommonHost && host != m_CommonHost ) {
+                m_CommonHost = nullptr;
+                m_HasCommonDirectory = false;
+                m_CommonDirectory.clear();
+                m_DraggedDirPaths.clear();
+            }
+            if( m_HasCommonDirectory && item.Directory() != m_CommonDirectory ) {
+                m_HasCommonDirectory = false;
+                m_CommonDirectory.clear();
+            }
+            if( m_AreAllHostsNative && !host->IsNativeFS() )
+                m_AreAllHostsNative = false;
+            if( m_AreAllHostsWriteable && !host->IsWritable() )
+                m_AreAllHostsWriteable = false;
+            if( m_CommonHost && item.IsDir() ) {
+                std::string dir_path = item.Path();
+                dir_path.push_back('/');
+                m_DraggedDirPaths.emplace(std::move(dir_path));
+            }
+        }
+    }
+}
+
+- (bool)containsItemInDirectory:(std::string_view)_dir_path host:(const VFSHostPtr &)_host
+{
+    if( m_Items.empty() )
+        return false;
+    if( m_HasCommonDirectory )
+        return m_CommonHost == _host && m_CommonDirectory == _dir_path;
+    return std::ranges::any_of(
+        m_Items, [&](const VFSListingItem &_i) { return _i.Directory() == _dir_path && _i.Host() == _host; });
+}
+
+- (bool)containsDraggedDirectoryWithTrailingSlash:(std::string_view)_dir_path_with_slash host:(const VFSHostPtr &)_host
+{
+    if( m_Items.empty() )
+        return false;
+    if( m_CommonHost ) {
+        if( m_CommonHost != _host || m_DraggedDirPaths.empty() )
+            return false;
+        return m_DraggedDirPaths.contains(_dir_path_with_slash);
+    }
+    for( const auto &item : m_Items ) {
+        if( item.IsDir() && item.Host() == _host ) {
+            const std::string p = item.Path();
+            if( _dir_path_with_slash.size() == p.size() + 1 && _dir_path_with_slash.ends_with('/') &&
+                _dir_path_with_slash.starts_with(p) ) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 - (NSDragOperation)draggingSession:(NSDraggingSession *) [[maybe_unused]] _session
@@ -270,6 +414,8 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
 {
     switch( context ) {
         case NSDraggingContextOutsideApplication:
+            if( !m_AllowExternalDrop )
+                return NSDragOperationNone;
             if( m_AreAllHostsNative && m_AreAllHostsWriteable )
                 return NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric | NSDragOperationMove |
                        NSDragOperationDelete;
@@ -295,12 +441,20 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
 //    [pasteboard writeObjects:arrayOfURLs]; // write the URLs
 - (void)writeURLsPBoard:(NSPasteboard *)_sender
 {
-    NSMutableArray *urls = [NSMutableArray new];
-    for( auto &i : m_Items )
-        if( i.item.Host()->IsNativeFS() ) {
-            auto url = [NSURL fileURLWithPath:[NSString stringWithUTF8StdString:i.item.Path()]];
-            [urls addObject:url];
+    if( !m_AllowExternalDrop || _sender == nil )
+        return;
+
+    NSMutableArray<NSURL *> *const urls = [NSMutableArray arrayWithCapacity:m_Items.size()];
+    for( const auto &item : m_Items ) {
+        if( item.Host()->IsNativeFS() ) {
+            const std::string path = item.Path();
+            if( NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:path.c_str()
+                                                                  isDirectory:item.IsDir()
+                                                                relativeToURL:nil] ) {
+                [urls addObject:url];
+            }
         }
+    }
 
     if( urls.count )
         [_sender writeObjects:urls];
@@ -314,11 +468,11 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
         [self deleteSoureItems];
     }
 
-    for( auto &item : m_Items )
-        [item reset];
-
     m_Items.clear();
+    m_DraggedDirPaths.clear();
     m_CommonHost = nullptr;
+    m_CommonDirectory.clear();
+    m_HasCommonDirectory = false;
 }
 
 static void AddPanelRefreshEpilogIfNeeded(PanelController *_target, nc::ops::Operation &_operation)
@@ -335,11 +489,7 @@ static void AddPanelRefreshEpilogIfNeeded(PanelController *_target, nc::ops::Ope
 - (void)deleteSoureItems
 {
     if( PanelController *target = m_SourceController ) {
-        std::vector<VFSListingItem> items;
-        for( auto &i : m_Items )
-            items.push_back(i.item);
-
-        const auto operation = std::make_shared<nc::ops::Deletion>(items, nc::ops::DeletionType::Trash);
+        const auto operation = std::make_shared<nc::ops::Deletion>(m_Items, nc::ops::DeletionType::Trash);
 
         AddPanelRefreshEpilogIfNeeded(target, *operation);
         [target.mainWindowController enqueueOperation:operation];

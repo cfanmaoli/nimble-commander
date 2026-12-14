@@ -38,7 +38,15 @@ Check table:
 
 namespace nc::panel {
 
-static NSArray *BuildImageComponentsForItem(PanelDraggingItem *_item);
+static NSArray *BuildImageComponentsForLabel(NSImage *_icon, NSString *_label);
+static NSArray *BuildImageComponentsForItem(NSImage *_icon, NSString *_filename);
+
+static NSPasteboardItem *MakePrivateDragPasteboardItem()
+{
+    NSPasteboardItem *const pb_item = [NSPasteboardItem new];
+    [pb_item setData:[NSData data] forType:FilesDraggingSource.privateDragUTI];
+    return pb_item;
+}
 
 DragSender::DragSender(PanelController *_panel, IconCallback _icon_callback, nc::vfs::NativeHost &_native_vfs)
     : m_Panel(_panel), m_IconCallback(std::move(_icon_callback)), m_NativeHost(_native_vfs)
@@ -51,7 +59,7 @@ DragSender::~DragSender() = default;
 
 void DragSender::Start(NSView *_from_view, NSEvent *_via_event, int _dragged_panel_item_sorted_index)
 {
-    const auto vfs_items = Impl::ComposeItemsForDragging(_dragged_panel_item_sorted_index, m_Panel.data);
+    auto vfs_items = Impl::ComposeItemsForDragging(_dragged_panel_item_sorted_index, m_Panel.data);
     if( vfs_items.empty() )
         return;
 
@@ -59,36 +67,92 @@ void DragSender::Start(NSView *_from_view, NSEvent *_via_event, int _dragged_pan
     position.x -= 16;
     position.y -= 16;
 
+    const size_t total_count = vfs_items.size();
+    const bool allow_external = total_count <= Impl::kMaxExternalDragItems;
+
     const auto dragging_source = [[FilesDraggingSource alloc] initWithSourceController:m_Panel];
-    const auto drag_items = [[NSMutableArray alloc] initWithCapacity:vfs_items.size()];
-    for( const auto &item : vfs_items ) {
-        // Keep the item for the in-app drag source and for the drag image, but expose an
-        // NSFilePromiseProvider on the pasteboard so external drops can copy asynchronously.
-        const auto pasterboard_item = [[PanelDraggingItem alloc] initWithItem:item];
-        pasterboard_item.icon = m_IconCallback(item);
-        [dragging_source addItem:pasterboard_item];
+    [dragging_source setItems:std::move(vfs_items) allowExternalDrop:allow_external];
 
-        // NSFilePromiseProvider writes the file on its own operation queue. Native items also get
-        // direct file URLs from writeURLsPBoard(); VFS items have to be materialized by the promise.
-        const auto pasteboard_writer = [[PanelDraggingFilePromiseProvider alloc] initWithItem:item
-                                                                                   nativeHost:m_NativeHost.SharedPtr()];
+    const auto &items = dragging_source.items;
+    NSMutableArray<NSDraggingItem *> *drag_items = nil;
 
-        // visual appearance of a dragging item
-        const auto drag_item = [[NSDraggingItem alloc] initWithPasteboardWriter:pasteboard_writer];
-        drag_item.draggingFrame = NSMakeRect(std::floor(position.x), std::floor(position.y), 32, 32);
+    if( total_count <= Impl::kMaxIndividualVisualDragItems ) {
+        drag_items = [[NSMutableArray alloc] initWithCapacity:total_count];
+        for( const auto &item : items ) {
+            // Native items get direct file URLs from writeURLsPBoard(); only non-native VFS items
+            // need NSFilePromiseProvider for asynchronous materialization on external drops.
+            const id<NSPasteboardWriting> pasteboard_writer =
+                item.Host()->IsNativeFS()
+                    ? static_cast<id<NSPasteboardWriting>>(MakePrivateDragPasteboardItem())
+                    : static_cast<id<NSPasteboardWriting>>([[PanelDraggingFilePromiseProvider alloc]
+                          initWithItem:item
+                            nativeHost:m_NativeHost.SharedPtr()]);
 
-        __weak PanelDraggingItem *weak_pb_item = pasterboard_item;
-        drag_item.imageComponentsProvider = ^{
-          return BuildImageComponentsForItem(static_cast<PanelDraggingItem *>(weak_pb_item));
-        };
+            NSDraggingItem *const drag_item = [[NSDraggingItem alloc] initWithPasteboardWriter:pasteboard_writer];
+            drag_item.draggingFrame = NSMakeRect(std::floor(position.x), std::floor(position.y), 32, 32);
 
-        [drag_items addObject:drag_item];
-        position.y -= 16;
+            NSImage *const icon = m_IconCallback(item);
+            NSString *const filename = item.FilenameNS();
+            drag_item.imageComponentsProvider = ^{
+              return BuildImageComponentsForItem(icon, filename);
+            };
+
+            [drag_items addObject:drag_item];
+            position.y -= 16;
+        }
+    }
+    else {
+        // Large selection: build a single compact summary drag card to avoid rendering thousands of
+        // NSImage bitmaps on the main thread. For <= kMaxExternalDragItems non-native VFS items,
+        // still attach file promise writers without visual components so external drops keep working.
+        NSImage *const lead_icon = m_IconCallback(items.front());
+        NSString *const summary_label = [NSString
+            stringWithFormat:NSLocalizedString(@"%zu items", "Drag badge label when dragging many items at once"),
+                             total_count];
+
+        const bool attach_vfs_promises = allow_external && !dragging_source.areAllHostsNative;
+        if( attach_vfs_promises ) {
+            drag_items = [[NSMutableArray alloc] initWithCapacity:total_count];
+            for( size_t idx = 0; idx < total_count; ++idx ) {
+                const auto &item = items[idx];
+                const id<NSPasteboardWriting> writer =
+                    item.Host()->IsNativeFS()
+                        ? static_cast<id<NSPasteboardWriting>>(MakePrivateDragPasteboardItem())
+                        : static_cast<id<NSPasteboardWriting>>([[PanelDraggingFilePromiseProvider alloc]
+                              initWithItem:item
+                                nativeHost:m_NativeHost.SharedPtr()]);
+                NSDraggingItem *const drag_item = [[NSDraggingItem alloc] initWithPasteboardWriter:writer];
+                drag_item.draggingFrame = NSMakeRect(std::floor(position.x), std::floor(position.y), 32, 32);
+                if( idx == 0 ) {
+                    drag_item.imageComponentsProvider = ^{
+                      return BuildImageComponentsForLabel(lead_icon, summary_label);
+                    };
+                }
+                else {
+                    drag_item.imageComponentsProvider = ^NSArray<NSDraggingImageComponent *> *
+                    {
+                        return @[];
+                    };
+                }
+                [drag_items addObject:drag_item];
+            }
+        }
+        else {
+            drag_items = [[NSMutableArray alloc] initWithCapacity:1];
+            NSDraggingItem *const summary_item =
+                [[NSDraggingItem alloc] initWithPasteboardWriter:MakePrivateDragPasteboardItem()];
+            summary_item.draggingFrame = NSMakeRect(std::floor(position.x), std::floor(position.y), 32, 32);
+            summary_item.imageComponentsProvider = ^{
+              return BuildImageComponentsForLabel(lead_icon, summary_label);
+            };
+            [drag_items addObject:summary_item];
+        }
     }
 
     const auto session = [_from_view beginDraggingSessionWithItems:drag_items event:_via_event source:dragging_source];
     if( session ) {
-        [dragging_source writeURLsPBoard:session.draggingPasteboard];
+        if( allow_external )
+            [dragging_source writeURLsPBoard:session.draggingPasteboard];
         [NSApp preventWindowOrdering];
     }
 }
@@ -111,11 +175,11 @@ std::vector<VFSListingItem> DragSender::Impl::ComposeItemsForDragging(int _sorte
     return items;
 }
 
-static NSDraggingImageComponent *BuildIconComponent(PanelDraggingItem *_item)
+static NSDraggingImageComponent *BuildIconComponent(NSImage *_icon)
 {
-    if( _item.icon == nil )
+    if( _icon == nil )
         return nil;
-    const auto icon_image = static_cast<NSImage *>(_item.icon.copy);
+    const auto icon_image = static_cast<NSImage *>(_icon.copy);
     const auto key = NSDraggingImageComponentIconKey;
     icon_image.size = NSMakeSize(16, 16);
 
@@ -137,7 +201,7 @@ static void DrawRoundedRect(NSImage *_context)
 }
 
 static NSDraggingImageComponent *
-BuildLabelComponent(PanelDraggingItem *_item, NSFont *_font, const utility::FontGeometryInfo &_fi)
+BuildLabelComponent(NSString *_label, NSFont *_font, const utility::FontGeometryInfo &_fi)
 {
     const auto key = NSDraggingImageComponentLabelKey;
     const auto max_label_width = 250.;
@@ -155,19 +219,19 @@ BuildLabelComponent(PanelDraggingItem *_item, NSFont *_font, const utility::Font
         return attrs;
     }();
 
-    const auto filename = _item.item.FilenameNS();
-    const auto estimated_label_bounds = [filename boundingRectWithSize:NSMakeSize(max_label_width, 0)
-                                                               options:0
-                                                            attributes:attributes];
+    NSString *const text = _label ?: @"";
+    const auto estimated_label_bounds = [text boundingRectWithSize:NSMakeSize(max_label_width, 0)
+                                                           options:0
+                                                        attributes:attributes];
     const auto label_width = std::min(max_label_width, std::ceil(estimated_label_bounds.size.width)) + height;
 
     const auto label_image = [[NSImage alloc] initWithSize:CGSizeMake(label_width, height)];
 
     [label_image lockFocus];
     DrawRoundedRect(label_image);
-    [filename drawWithRect:NSMakeRect(std::floor(height / 2), _fi.Descent(), label_width - height, 0)
-                   options:0
-                attributes:attributes];
+    [text drawWithRect:NSMakeRect(std::floor(height / 2), _fi.Descent(), label_width - height, 0)
+               options:0
+            attributes:attributes];
     [label_image unlockFocus];
 
     const auto label_component = [NSDraggingImageComponent draggingImageComponentWithKey:key];
@@ -177,22 +241,27 @@ BuildLabelComponent(PanelDraggingItem *_item, NSFont *_font, const utility::Font
     return label_component;
 }
 
-static NSArray *BuildImageComponentsForItem(PanelDraggingItem *_item)
+static NSArray *BuildImageComponentsForLabel(NSImage *_icon, NSString *_label)
 {
     static const auto font = [NSFont systemFontOfSize:13];
     static const utility::FontGeometryInfo font_info{(__bridge CTFontRef)font};
 
-    if( _item == nil || !_item.item )
+    if( _label == nil )
         return nil;
 
-    const auto label_component = BuildLabelComponent(_item, font, font_info);
+    const auto label_component = BuildLabelComponent(_label, font, font_info);
     assert(label_component != nil);
 
-    const auto icon_component = BuildIconComponent(_item);
+    const auto icon_component = BuildIconComponent(_icon);
     if( icon_component != nil )
         return @[icon_component, label_component];
     else
         return @[label_component];
+}
+
+static NSArray *BuildImageComponentsForItem(NSImage *_icon, NSString *_filename)
+{
+    return BuildImageComponentsForLabel(_icon, _filename);
 }
 
 } // namespace nc::panel

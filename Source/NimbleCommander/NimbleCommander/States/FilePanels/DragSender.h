@@ -25,6 +25,8 @@ public:
     void Start(NSView *_from_view, NSEvent *_via_event, int _dragged_panel_item_sorted_index);
 
     struct Impl {
+        static constexpr size_t kMaxIndividualVisualDragItems = 10;
+        static constexpr size_t kMaxExternalDragItems = 2000;
         static std::vector<VFSListingItem> ComposeItemsForDragging(int _sorted_pos, const data::Model &_data);
     };
 

@@ -24,12 +24,35 @@ static void WriteSingleStringToClipboard(const std::string &_s)
     [pb setString:[NSString stringWithUTF8StdString:_s] forType:NSPasteboardTypeString];
 }
 
+std::string JoinItemStrings(std::span<const VFSListingItem> _entries,
+                            std::string_view _separator,
+                            const std::function<std::string(const VFSListingItem &)> &_projection)
+{
+    if( _entries.empty() )
+        return {};
+
+    std::vector<std::string> parts;
+    parts.reserve(_entries.size());
+    size_t total_size = (_entries.size() - 1) * _separator.size();
+    for( const auto &entry : _entries ) {
+        parts.emplace_back(_projection(entry));
+        total_size += parts.back().size();
+    }
+
+    std::string result;
+    result.reserve(total_size);
+    for( size_t i = 0; i < parts.size(); ++i ) {
+        if( i != 0 )
+            result.append(_separator);
+        result.append(parts[i]);
+    }
+    return result;
+}
+
 static std::string JoinItemStrings(const std::vector<VFSListingItem> &_entries,
                                    const std::function<std::string(const VFSListingItem &)> &_projection)
 {
-    return std::accumulate(std::begin(_entries), std::end(_entries), std::string{}, [&](const auto &a, const auto &b) {
-        return a + (a.empty() ? "" : Separator()) + _projection(b);
-    });
+    return JoinItemStrings(std::span<const VFSListingItem>{_entries}, Separator(), _projection);
 }
 
 bool CopyFileName::Predicate(PanelController *_source) const
