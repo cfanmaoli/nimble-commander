@@ -357,21 +357,27 @@ SFTPHost::FetchDirectoryListing(std::string_view _path, unsigned long _flags, co
         }
     }
 
-    // check for symlinks and read additional info
-    for( int index = 0, index_e = static_cast<int>(listing_source.filenames.size()); index != index_e; ++index )
+    // check for symlinks and resolve them in pipelined batches (2 RTTs -> ~1 batch RTT)
+    std::vector<int> symlink_indices;
+    std::vector<std::string> symlink_paths;
+    for( int index = 0, index_e = static_cast<int>(listing_source.filenames.size()); index != index_e; ++index ) {
         if( listing_source.unix_types[index] == DT_LNK ) {
-            const std::string path = listing_source.directories[0] + listing_source.filenames[index];
-
-            // read where symlink points at
-            if( const std::expected<std::string, Error> symlink = conn.ReadLink(path) )
-                listing_source.symlinks.insert(index, *symlink);
-
-            // read info about real object
-            if( const std::expected<Attributes, Error> stat = conn.Stat(path, true) ) {
-                listing_source.unix_modes[index] = mode_t(stat->permissions);
-                listing_source.sizes.insert(index, stat->size);
+            symlink_indices.push_back(index);
+            symlink_paths.push_back(listing_source.directories[0] + listing_source.filenames[index]);
+        }
+    }
+    if( !symlink_paths.empty() ) {
+        const std::vector<sftp::SymlinkResolution> resolved = conn.ResolveSymlinks(symlink_paths);
+        for( size_t i = 0; i < symlink_indices.size() && i < resolved.size(); ++i ) {
+            const int index = symlink_indices[i];
+            if( resolved[i].target )
+                listing_source.symlinks.insert(index, *resolved[i].target);
+            if( resolved[i].target_attrs ) {
+                listing_source.unix_modes[index] = mode_t(resolved[i].target_attrs->permissions);
+                listing_source.sizes.insert(index, resolved[i].target_attrs->size);
             }
         }
+    }
 
     if( !conn.Alive() && _cancel_checker && _cancel_checker() )
         return std::unexpected(Error{Error::POSIX, ECANCELED});

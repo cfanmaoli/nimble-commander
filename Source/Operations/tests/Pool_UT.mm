@@ -25,9 +25,12 @@ struct GatedJob : public Job {
     void Perform() override
     {
         std::unique_lock lock{m_Lock};
-        m_CV.wait(lock, [this] { return m_Done; });
-        SetCompleted();
+        m_CV.wait(lock, [this] { return m_Done || IsStopped(); });
+        if( !IsStopped() )
+            SetCompleted();
     }
+
+    void OnStopped() override { Finish(); }
 
     void Finish()
     {
@@ -314,6 +317,25 @@ TEST_CASE(PREFIX "Does enqueueing as the callback says")
         CHECK(op1->State() == nc::ops::OperationState::Completed);
         CHECK(op2->State() == nc::ops::OperationState::Completed);
     }
+}
+
+TEST_CASE(PREFIX "StopAndWaitForShutdown drains running and queued Cold operations without deadlocking")
+{
+    auto pool = Pool::Make();
+    pool->SetConcurrency(1);
+
+    const auto op1 = std::make_shared<GatedOperation>();
+    const auto op2 = std::make_shared<GatedOperation>();
+    pool->Enqueue(op1);
+    pool->Enqueue(op2);
+
+    REQUIRE(op1->State() == nc::ops::OperationState::Running);
+    REQUIRE(op2->State() == nc::ops::OperationState::Cold);
+
+    pool->StopAndWaitForShutdown();
+    CHECK(pool->Empty());
+    CHECK(op1->State() == nc::ops::OperationState::Stopped);
+    CHECK(op2->State() == nc::ops::OperationState::Stopped);
 }
 
 } // namespace PoolTests

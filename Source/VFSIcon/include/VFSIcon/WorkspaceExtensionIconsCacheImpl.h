@@ -1,8 +1,8 @@
 // Copyright (C) 2017-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include <mutex>
 #include <string>
-#include <Base/spinlock.h>
 #include "WorkspaceExtensionIconsCache.h"
 #include <Utility/UTI.h>
 #include <Base/UnorderedUtil.h>
@@ -29,7 +29,7 @@ private:
     void Commit_Locked(const std::string &_extension, NSImage *_image);
 
     IconsStorage m_Icons;
-    mutable spinlock m_Lock;
+    mutable std::mutex m_Lock;
     NSImage *m_GenericFileIcon;
     NSImage *m_GenericFolderIcon;
     const nc::utility::UTIDB &m_UTIDB;

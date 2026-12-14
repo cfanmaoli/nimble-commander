@@ -2,6 +2,7 @@
 #pragma once
 #include <VFS/VFS.h>
 #include <Cocoa/Cocoa.h>
+#include <optional>
 
 @class PanelController;
 @class FilesDraggingSource;
@@ -24,14 +25,18 @@ public:
                  id<NSDraggingInfo> _dragging,
                  int _dragging_over_index, // -1 index means "whole" panel
                  nc::utility::NativeFSManager &_native_fs_man,
-                 nc::vfs::NativeHost &_native_host);
+                 nc::vfs::NativeHost &_native_host,
+                 bool _shield_subfolders = false,
+                 std::optional<bool> _allow_dragging_into_folders = std::nullopt);
     ~DragReceiver();
 
     NSDragOperation Validate();
     bool Receive();
     static NSArray<NSString *> *AcceptedUTIs();
+    [[nodiscard]] static bool ShouldShieldSubfolders(NSEventModifierFlags _modifiers) noexcept;
 
 private:
+    [[nodiscard]] std::pair<NSDragOperation, int> ValidateOperation() const;
     [[nodiscard]] vfs::VFSPath ComposeDestination() const;
     [[nodiscard]] std::pair<NSDragOperation, int> ScanLocalSource(FilesDraggingSource *_source,
                                                                   const vfs::VFSPath &_dest) const;
@@ -52,6 +57,8 @@ private:
     int m_DraggingOverIndex;
     VFSListingItem m_ItemUnderDrag; // may be nullptr for whole panel
     bool m_DraggingOverDirectory;
+    bool m_ShieldSubfolders;
+    std::optional<bool> m_AllowDraggingIntoFoldersOverride;
     nc::utility::NativeFSManager &m_NativeFSManager;
     nc::vfs::NativeHost &m_NativeHost;
 };

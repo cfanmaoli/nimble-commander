@@ -297,6 +297,53 @@ TEST_CASE(PREFIX "TextualFilter ASCII Fuzzy fast path matches FuzzySearch and pr
     }
 }
 
+TEST_CASE(PREFIX "PreparedTextualFilter matches TextualFilter across Anywhere, Beginning, Ending, BeginningOrEnding")
+{
+    const std::vector<std::string> names = {
+        "..",
+        "Report2026.pdf",
+        "readme.MD",
+        "archive.tar.gz",
+        "plainfile",
+        "中文报告.txt",
+    };
+
+    vfs::ListingInput input;
+    input.hosts.reset(base::variable_container<>::type::common);
+    input.hosts.insert(0, VFSHost::DummyHost());
+    input.directories.reset(base::variable_container<>::type::common);
+    input.directories.insert(0, "/");
+    input.filenames = names;
+    input.unix_modes.assign(names.size(), S_IFREG | 0644);
+    input.unix_types.assign(names.size(), DT_REG);
+    const VFSListingPtr listing = VFSListing::Build(std::move(input));
+
+    const TextualFilter::Where modes[] = {
+        TextualFilter::Where::Anywhere,
+        TextualFilter::Where::Beginning,
+        TextualFilter::Where::Ending,
+        TextualFilter::Where::BeginningOrEnding,
+    };
+    const NSArray<NSString *> *queries = @[@"rep", @"2026", @"md", @"tar", @"gz", @"plain", @"zwbg"];
+
+    for( const auto mode : modes ) {
+        for( NSString *q in queries ) {
+            TextualFilter tf;
+            tf.type = mode;
+            tf.text = q;
+            const PreparedTextualFilter prepared{tf};
+            for( unsigned i = 0; i < listing->Count(); ++i ) {
+                const auto item = listing->Item(i);
+                QuickSearchHighlight hl1, hl2;
+                const bool m1 = tf.IsValidItem(item, hl1);
+                const bool m2 = prepared.IsValidItem(item, hl2);
+                CHECK(m1 == m2);
+                CHECK(hl1 == hl2);
+            }
+        }
+    }
+}
+
 } // namespace
 
 #undef PREFIX

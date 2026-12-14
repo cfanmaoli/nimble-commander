@@ -89,6 +89,7 @@ public:
     std::expected<void, Error> MakeDirectory(std::string_view _path, uint32_t _mode) override;
     std::expected<void, Error> RemoveDirectory(std::string_view _path) override;
     std::expected<std::string, Error> ReadLink(std::string_view _path) override;
+    std::vector<SymlinkResolution> ResolveSymlinks(std::span<const std::string> _paths) override;
     std::expected<void, Error> Symlink(std::string_view _link_path, std::string_view _link_value) override;
     std::expected<void, Error> SetStat(std::string_view _path, const Attributes &_attrs) override;
     std::expected<std::string, Error> RealPath(std::string_view _path) override;

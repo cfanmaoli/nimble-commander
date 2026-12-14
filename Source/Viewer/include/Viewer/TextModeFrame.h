@@ -5,7 +5,11 @@
 #include "TextModeWorkingSetHighlighting.h"
 #include "TextProcessing.h"
 #include "TextModeIndexedTextLine.h"
+#include <Base/CFPtr.h>
 #include <Utility/FontExtras.h>
+#include <list>
+#include <mutex>
+#include <unordered_map>
 
 namespace nc::viewer {
 
@@ -25,16 +29,22 @@ public:
 
     TextModeFrame(const Source &_source);
     TextModeFrame(const TextModeFrame &) = delete;
-    TextModeFrame(TextModeFrame &&) noexcept;
+    TextModeFrame(TextModeFrame &&) = delete;
     ~TextModeFrame();
     TextModeFrame &operator=(const TextModeFrame &) = delete;
-    TextModeFrame &operator=(TextModeFrame &&) noexcept;
+    TextModeFrame &operator=(TextModeFrame &&) = delete;
 
     [[nodiscard]] const std::vector<TextModeIndexedTextLine> &Lines() const noexcept;
     [[nodiscard]] bool Empty() const noexcept;
     /** Returns the number of IndexedTextLine lines in the frame. */
     [[nodiscard]] int LinesNumber() const noexcept;
     [[nodiscard]] const TextModeIndexedTextLine &Line(int _index) const;
+    /**
+     * Lazily materializes and caches a 0-based CTLineRef for line `_index` (covering
+     * [Line(_index).UniCharsStart(), Line(_index).UniCharsEnd())).
+     * Callers converting string indices must offset by Line(_index).UniCharsStart().
+     */
+    [[nodiscard]] base::CFPtr<CTLineRef> MaterializeLine(int _index) const;
     [[nodiscard]] double LineWidth(int _index) const;
     [[nodiscard]] CGSize Bounds() const noexcept;
 
@@ -82,17 +92,20 @@ public:
     [[nodiscard]] const nc::utility::FontGeometryInfo &FontGeometryInfo() const noexcept;
 
 private:
-    static void CalculateLinesWidths(const TextModeIndexedTextLine *_lines_begin,
-                                     const TextModeIndexedTextLine *_lines_end,
-                                     float *_widths);
+    static constexpr size_t kMaxCachedCTLines = 512;
 
-    static void ApplyStyles(CFMutableAttributedStringRef _str,
-                            const TextModeWorkingSetHighlighting &_styles,
-                            const std::array<CGColorRef, 8> &_colors);
+    [[nodiscard]] base::CFPtr<CTLineRef> BuildCTLineForIndex(int _index) const;
 
     std::shared_ptr<const TextModeWorkingSet> m_WorkingSet;
+    std::shared_ptr<const TextModeWorkingSetHighlighting> m_Highlighting;
     std::vector<TextModeIndexedTextLine> m_Lines;
-    std::vector<float> m_LinesWidths;
+    base::CFPtr<CTFontRef> m_Font;
+    base::CFPtr<CTParagraphStyleRef> m_ParagraphStyle;
+    std::array<base::CFPtr<CGColorRef>, 8> m_ForegroundColors;
+    bool m_HasStyles = false;
+    mutable std::mutex m_CacheMutex;
+    mutable std::list<std::pair<int, base::CFPtr<CTLineRef>>> m_CTLineLRU;
+    mutable std::unordered_map<int, std::list<std::pair<int, base::CFPtr<CTLineRef>>>::iterator> m_CTLineMap;
     nc::utility::FontGeometryInfo m_FontInfo;
     CGSize m_Bounds;
     double m_WrappingWidth = 0.;

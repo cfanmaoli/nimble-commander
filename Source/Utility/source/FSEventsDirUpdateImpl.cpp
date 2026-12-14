@@ -6,7 +6,6 @@
 #include <Utility/StringExtras.h>
 #include <Utility/Log.h>
 #include <Base/dispatch_cpp.h>
-#include <Base/spinlock.h>
 #include <Base/StackAllocator.h>
 #include <fmt/ranges.h>
 #include <span>
@@ -55,6 +54,18 @@ FSEventsDirUpdateImpl::FSEventsDirUpdateImpl()
     m_EventsQueue = dispatch_queue_create("com.nimblecommander.fsevents-dir-update", attr);
 }
 
+static bool IsDirPathOnVolume(std::string_view _path, std::string_view _mount) noexcept
+{
+    if( _path.empty() || _mount.empty() )
+        return false;
+    while( _mount.size() > 1 && _mount.back() == '/' )
+        _mount.remove_suffix(1);
+    if( _mount == "/" )
+        return _path.starts_with('/');
+    return _path == _mount ||
+           (_path.size() > _mount.size() && _path.starts_with(_mount) && _path[_mount.size()] == '/');
+}
+
 FSEventsDirUpdateImpl::~FSEventsDirUpdateImpl()
 {
     std::vector<FSEventStreamRef> streams;
@@ -62,6 +73,17 @@ FSEventsDirUpdateImpl::~FSEventsDirUpdateImpl()
         const auto lock = std::lock_guard{m_Lock};
         streams.reserve(m_Watches.size());
         for( auto &kv : m_Watches ) {
+            {
+                const std::lock_guard handlers_lock{kv.second->handlers_mutex};
+                for( auto &h : kv.second->handlers )
+                    if( h.alive )
+                        h.alive->store(false, std::memory_order_release);
+                for( auto &h : kv.second->path_handlers )
+                    if( h.alive )
+                        h.alive->store(false, std::memory_order_release);
+                kv.second->handlers.clear();
+                kv.second->path_handlers.clear();
+            }
             if( kv.second->stream != nullptr ) {
                 streams.push_back(kv.second->stream);
                 kv.second->stream = nullptr;
@@ -69,12 +91,29 @@ FSEventsDirUpdateImpl::~FSEventsDirUpdateImpl()
         }
         m_Watches.clear();
     }
-    if( m_EventsQueue != nullptr && !streams.empty() ) {
+    if( m_EventsQueue != nullptr ) {
         dispatch_sync(m_EventsQueue, ^{
           for( const FSEventStreamRef s : streams )
               StopAndReleaseStreamOnEventsQueue(s);
         });
+#if !OS_OBJECT_USE_OBJC
+        dispatch_release(m_EventsQueue);
+#endif
+        m_EventsQueue = nullptr;
     }
+}
+
+static bool RequiresFullReload(const size_t _num_events, const FSEventStreamEventFlags _event_flags[]) noexcept
+{
+    constexpr FSEventStreamEventFlags kReloadMask =
+        kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMustScanSubDirs |
+        kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagUserDropped |
+        kFSEventStreamEventFlagEventIdsWrapped;
+    for( size_t i = 0; i < _num_events; ++i ) {
+        if( (_event_flags[i] & kReloadMask) != 0 )
+            return true;
+    }
+    return false;
 }
 
 bool FSEventsDirUpdateImpl::ShouldFire(const std::string_view _watched_path,
@@ -84,12 +123,18 @@ bool FSEventsDirUpdateImpl::ShouldFire(const std::string_view _watched_path,
 {
     assert(!_watched_path.empty() && _watched_path.back() == '/');
     const std::string_view watched_no_slash = _watched_path.substr(0, _watched_path.length() - 1);
+    constexpr FSEventStreamEventFlags kReloadMask =
+        kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMustScanSubDirs |
+        kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagUserDropped |
+        kFSEventStreamEventFlagEventIdsWrapped;
 
     for( size_t i = 0; i < _num_events; i++ ) {
         const auto flags = _event_flags[i];
-        if( (flags & kFSEventStreamEventFlagRootChanged) != 0 )
+        if( (flags & kReloadMask) != 0 )
             return true;
 
+        if( _event_paths[i] == nullptr )
+            continue;
         const auto path = std::string_view{_event_paths[i]};
         if( path.empty() )
             continue;
@@ -120,39 +165,44 @@ void FSEventsDirUpdateImpl::FSEventsDirUpdateCallback([[maybe_unused]] ConstFSEv
     const char **const paths = reinterpret_cast<const char **>(_paths);
     const std::string_view watched = watch_ptr->path;
     assert(!watched.empty() && watched.back() == '/');
-    const bool dir_itself_changed = ShouldFire(watched, _num, paths, _flags);
+    const bool force_full_reload = RequiresFullReload(_num, _flags);
+    const bool dir_itself_changed = force_full_reload || ShouldFire(watched, _num, paths, _flags);
 
     // Collect ONLY direct children of the watched directory on the background events queue,
     // filtering out deep subtree events (e.g. build/git storms) before ever waking the main thread.
+    // When a root change or dropped-event flag is present, deliver an empty changed_names vector so
+    // path_handlers perform a full reload instead of missing changes behind a single child event.
     std::vector<std::string> changed_names;
-    if( _num <= 16 ) {
-        for( size_t i = 0; i < _num; ++i ) {
-            std::string_view path = paths[i] != nullptr ? std::string_view{paths[i]} : std::string_view{};
-            if( !path.starts_with(watched) )
-                continue;
-            std::string_view rem = path.substr(watched.size());
-            if( !rem.empty() && rem.back() == '/' )
-                rem.remove_suffix(1);
-            if( rem.empty() || rem == "." || rem == ".." || rem.contains('/') )
-                continue;
-            if( std::ranges::find(changed_names, rem) == changed_names.end() )
-                changed_names.emplace_back(rem);
+    if( !force_full_reload ) {
+        if( _num <= 16 ) {
+            for( size_t i = 0; i < _num; ++i ) {
+                std::string_view path = paths[i] != nullptr ? std::string_view{paths[i]} : std::string_view{};
+                if( !path.starts_with(watched) )
+                    continue;
+                std::string_view rem = path.substr(watched.size());
+                if( !rem.empty() && rem.back() == '/' )
+                    rem.remove_suffix(1);
+                if( rem.empty() || rem == "." || rem == ".." || rem.contains('/') )
+                    continue;
+                if( std::ranges::find(changed_names, rem) == changed_names.end() )
+                    changed_names.emplace_back(rem);
+            }
         }
-    }
-    else {
-        ankerl::unordered_dense::set<std::string_view> seen;
-        seen.reserve(std::min<size_t>(_num, 1024));
-        for( size_t i = 0; i < _num; ++i ) {
-            std::string_view path = paths[i] != nullptr ? std::string_view{paths[i]} : std::string_view{};
-            if( !path.starts_with(watched) )
-                continue;
-            std::string_view rem = path.substr(watched.size());
-            if( !rem.empty() && rem.back() == '/' )
-                rem.remove_suffix(1);
-            if( rem.empty() || rem == "." || rem == ".." || rem.contains('/') )
-                continue;
-            if( seen.insert(rem).second )
-                changed_names.emplace_back(rem);
+        else {
+            ankerl::unordered_dense::set<std::string_view> seen;
+            seen.reserve(std::min<size_t>(_num, 1024));
+            for( size_t i = 0; i < _num; ++i ) {
+                std::string_view path = paths[i] != nullptr ? std::string_view{paths[i]} : std::string_view{};
+                if( !path.starts_with(watched) )
+                    continue;
+                std::string_view rem = path.substr(watched.size());
+                if( !rem.empty() && rem.back() == '/' )
+                    rem.remove_suffix(1);
+                if( rem.empty() || rem == "." || rem == ".." || rem.contains('/') )
+                    continue;
+                if( seen.insert(rem).second )
+                    changed_names.emplace_back(rem);
+            }
         }
     }
 
@@ -162,18 +212,21 @@ void FSEventsDirUpdateImpl::FSEventsDirUpdateCallback([[maybe_unused]] ConstFSEv
     auto shared_watch = watch_ptr;
     dispatch_to_main_queue([shared_watch = std::move(shared_watch), changed_names = std::move(changed_names)] {
         // Snapshot currently registered handlers on the main queue right before invoking them so a
-        // ticket removed via RemoveWatchPathWithTicket() never fires stale callbacks afterward.
-        std::vector<std::pair<uint64_t, std::function<void()>>> handlers;
-        std::vector<std::pair<uint64_t, EventPathsHandler>> path_handlers;
+        // ticket removed via RemoveWatchPathWithTicket() never fires stale callbacks afterward,
+        // including if handler A unregisters handler B reentrantly during this dispatch.
+        std::vector<HandlerEntry> handlers;
+        std::vector<PathHandlerEntry> path_handlers;
         {
             const std::lock_guard lock{shared_watch->handlers_mutex};
             handlers = shared_watch->handlers;
             path_handlers = shared_watch->path_handlers;
         }
         for( auto &h : handlers )
-            h.second();
+            if( h.alive && h.alive->load(std::memory_order_acquire) )
+                h.fn();
         for( auto &h : path_handlers )
-            h.second(changed_names);
+            if( h.alive && h.alive->load(std::memory_order_acquire) )
+                h.fn(changed_names);
     });
 }
 
@@ -256,19 +309,22 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
             const std::lock_guard handlers_lock{w.handlers_mutex};
             _attach(w, ticket);
         }
-        stream_to_start = w.stream;
+        // Attach the stream to m_EventsQueue and start it synchronously while holding m_Lock so
+        // kFSEventStreamEventIdSinceNow is anchored before AddWatchPath returns (no missed events,
+        // no historical replay) and RemoveWatchPathWithTicket cannot race with startup.
+        // Callbacks and teardown (Stop/Invalidate/Release) still run asynchronously on m_EventsQueue.
+        FSEventStreamSetDispatchQueue(w.stream, m_EventsQueue);
+        if( !FSEventStreamStart(w.stream) ) {
+            Log::Error("FSEventStreamStart failed to start");
+            stream_to_start = w.stream;
+            w.stream = nullptr;
+            m_Watches.erase(ep.first);
+            dispatch_async(m_EventsQueue, ^{
+              StopAndReleaseStreamOnEventsQueue(stream_to_start);
+            });
+            return no_ticket;
+        }
     }
-
-    // Retain the stream across the async hop onto m_EventsQueue in case RemoveWatchPathWithTicket
-    // runs immediately and queues StopAndReleaseStreamOnEventsQueue right behind this block.
-    FSEventStreamRetain(stream_to_start);
-    dispatch_queue_t q = m_EventsQueue;
-    dispatch_async(q, ^{
-      FSEventStreamSetDispatchQueue(stream_to_start, q);
-      if( !FSEventStreamStart(stream_to_start) )
-          Log::Error("FSEventStreamStart failed to start");
-      FSEventStreamRelease(stream_to_start);
-    });
 
     return ticket;
 }
@@ -278,7 +334,8 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPath(std::string_view _path, std::functi
     if( !_handler )
         return no_ticket;
     return AddWatchPathImpl(_path, [handler = std::move(_handler)](WatchData &_w, uint64_t _ticket) {
-        _w.handlers.emplace_back(_ticket, handler);
+        _w.handlers.push_back(
+            HandlerEntry{.ticket = _ticket, .alive = std::make_shared<std::atomic<bool>>(true), .fn = handler});
     });
 }
 
@@ -287,7 +344,8 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPath(std::string_view _path, EventPathsH
     if( !_handler )
         return no_ticket;
     return AddWatchPathImpl(_path, [handler = std::move(_handler)](WatchData &_w, uint64_t _ticket) {
-        _w.path_handlers.emplace_back(_ticket, handler);
+        _w.path_handlers.push_back(
+            PathHandlerEntry{.ticket = _ticket, .alive = std::make_shared<std::atomic<bool>>(true), .fn = handler});
     });
 }
 
@@ -316,7 +374,9 @@ void FSEventsDirUpdateImpl::RemoveWatchPathWithTicket(uint64_t _ticket)
             {
                 const std::lock_guard handlers_lock{watch.handlers_mutex};
                 for( auto h = watch.handlers.begin(), he = watch.handlers.end(); h != he; ++h ) {
-                    if( h->first == _ticket ) {
+                    if( h->ticket == _ticket ) {
+                        if( h->alive )
+                            h->alive->store(false, std::memory_order_release);
                         unordered_erase(watch.handlers, h);
                         removed = true;
                         break;
@@ -324,7 +384,9 @@ void FSEventsDirUpdateImpl::RemoveWatchPathWithTicket(uint64_t _ticket)
                 }
                 if( !removed ) {
                     for( auto h = watch.path_handlers.begin(), he = watch.path_handlers.end(); h != he; ++h ) {
-                        if( h->first == _ticket ) {
+                        if( h->ticket == _ticket ) {
+                            if( h->alive )
+                                h->alive->store(false, std::memory_order_release);
                             unordered_erase(watch.path_handlers, h);
                             removed = true;
                             break;
@@ -339,15 +401,14 @@ void FSEventsDirUpdateImpl::RemoveWatchPathWithTicket(uint64_t _ticket)
                 stream_to_stop = watch.stream;
                 watch.stream = nullptr;
                 m_Watches.erase(i);
+                if( stream_to_stop != nullptr ) {
+                    dispatch_async(m_EventsQueue, ^{
+                      StopAndReleaseStreamOnEventsQueue(stream_to_stop);
+                    });
+                }
             }
             break;
         }
-    }
-
-    if( stream_to_stop != nullptr ) {
-        dispatch_async(m_EventsQueue, ^{
-          StopAndReleaseStreamOnEventsQueue(stream_to_stop);
-        });
     }
 }
 
@@ -355,26 +416,28 @@ void FSEventsDirUpdateImpl::OnVolumeDidUnmount(const std::string &_on_path)
 {
     dispatch_assert_main_queue();
 
-    std::vector<std::function<void()>> handlers;
-    std::vector<EventPathsHandler> path_handlers;
+    std::vector<HandlerEntry> handlers;
+    std::vector<PathHandlerEntry> path_handlers;
     {
         const auto lock = std::lock_guard{m_Lock};
         for( auto &i : m_Watches ) {
-            if( !i.second->path.starts_with(_on_path) )
+            if( !IsDirPathOnVolume(i.second->path, _on_path) )
                 continue;
             const std::lock_guard handlers_lock{i.second->handlers_mutex};
             for( const auto &h : i.second->handlers )
-                handlers.emplace_back(h.second);
+                handlers.emplace_back(h);
             for( const auto &h : i.second->path_handlers )
-                path_handlers.emplace_back(h.second);
+                path_handlers.emplace_back(h);
         }
     }
 
     for( const auto &h : handlers )
-        h();
+        if( h.alive && h.alive->load(std::memory_order_acquire) )
+            h.fn();
     const std::vector<std::string> no_names;
     for( const auto &h : path_handlers )
-        h(no_names);
+        if( h.alive && h.alive->load(std::memory_order_acquire) )
+            h.fn(no_names);
 }
 
 } // namespace nc::utility

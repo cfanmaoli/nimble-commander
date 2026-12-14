@@ -112,7 +112,7 @@ std::vector<std::pair<int, int>> SplitStringIntoLines(const char16_t *_character
 
             if( c == 0x09 ) { // HT - tab
                 const auto probe_width = width + _tab_width - std::fmod(width, _tab_width);
-                if( probe_width > _wrapping_width + wrapping_epsilon )
+                if( count > 0 && probe_width > _wrapping_width + wrapping_epsilon )
                     break;
                 width = probe_width;
             }
@@ -121,13 +121,16 @@ std::vector<std::pair<int, int>> SplitStringIntoLines(const char16_t *_character
                 const auto probe_width =
                     utility::CharInfo::WCWidthMin1(c) == 1 ? width + _monospace_width : width + (2 * _monospace_width);
 
-                if( probe_width > _wrapping_width + wrapping_epsilon ) {
+                if( count > 0 && probe_width > _wrapping_width + wrapping_epsilon ) {
                     break;
                 }
                 width = probe_width;
             }
             count++;
         }
+
+        if( count == 0 )
+            count = 1; // Defensive guarantee of forward progress on extreme narrow widths.
 
         // Use the returned character count (to the break) to create the line.
         starts_and_lengths.emplace_back(start, count);

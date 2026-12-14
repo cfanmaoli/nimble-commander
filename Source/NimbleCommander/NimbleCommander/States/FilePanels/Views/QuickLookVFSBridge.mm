@@ -3,6 +3,7 @@
 #include <Utility/StringExtras.h>
 #include <Utility/TemporaryFileStorage.h>
 #include <VFS/VFS.h>
+#include <algorithm>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -70,11 +71,73 @@ void QuickLookVFSBridge::Purge() noexcept
     std::vector<std::filesystem::path> to_remove;
     {
         const std::lock_guard lock{m_CacheLock};
-        to_remove.reserve(m_Cache.size());
+        to_remove.reserve(m_Cache.size() + m_UncachedTempPaths.size() + m_DeferredRemovals.size());
         for( auto &entry : m_Cache )
             to_remove.push_back(std::move(entry.local_path));
+        for( auto &path : m_UncachedTempPaths )
+            to_remove.push_back(std::move(path));
+        for( const auto &deferred : m_DeferredRemovals )
+            to_remove.emplace_back(deferred);
         m_Cache.clear();
+        m_UncachedTempPaths.clear();
+        m_DeferredRemovals.clear();
+        m_PinnedPaths.clear();
         m_TotalCachedBytes = 0;
+    }
+    RemoveTempPaths(to_remove);
+}
+
+bool QuickLookVFSBridge::IsPinnedLocked(const std::filesystem::path &_local_path) const noexcept
+{
+    if( _local_path.empty() )
+        return false;
+    return m_PinnedPaths.contains(_local_path.native());
+}
+
+void QuickLookVFSBridge::ScheduleRemovalLocked(std::filesystem::path _local_path,
+                                               std::vector<std::filesystem::path> &_to_remove)
+{
+    if( _local_path.empty() )
+        return;
+    if( IsPinnedLocked(_local_path) )
+        m_DeferredRemovals.insert(_local_path.native());
+    else
+        _to_remove.push_back(std::move(_local_path));
+}
+
+void QuickLookVFSBridge::PinPath(const std::filesystem::path &_local_path) noexcept
+{
+    if( _local_path.empty() )
+        return;
+    const std::lock_guard lock{m_CacheLock};
+    ++m_PinnedPaths[_local_path.native()];
+}
+
+void QuickLookVFSBridge::UnpinPath(const std::filesystem::path &_local_path) noexcept
+{
+    if( _local_path.empty() )
+        return;
+    std::vector<std::filesystem::path> to_remove;
+    {
+        const std::lock_guard lock{m_CacheLock};
+        const auto pin_it = m_PinnedPaths.find(_local_path.native());
+        if( pin_it == m_PinnedPaths.end() )
+            return;
+        if( pin_it->second > 1 ) {
+            --pin_it->second;
+            return;
+        }
+        m_PinnedPaths.erase(pin_it);
+
+        if( const auto def_it = m_DeferredRemovals.find(_local_path.native()); def_it != m_DeferredRemovals.end() ) {
+            to_remove.emplace_back(*def_it);
+            m_DeferredRemovals.erase(def_it);
+        }
+        else if( const auto unc_it = std::ranges::find(m_UncachedTempPaths, _local_path);
+                 unc_it != m_UncachedTempPaths.end() ) {
+            to_remove.push_back(std::move(*unc_it));
+            m_UncachedTempPaths.erase(unc_it);
+        }
     }
     RemoveTempPaths(to_remove);
 }
@@ -101,13 +164,19 @@ NSURL *QuickLookVFSBridge::LookupCached(const VFSHostPtr &_host,
     if( !_host || m_MaxCachedItems == 0 )
         return nil;
 
-    std::filesystem::path stale_to_remove;
+    std::vector<std::filesystem::path> stale_to_remove;
     std::filesystem::path hit_path;
     {
         const std::lock_guard lock{m_CacheLock};
-        for( auto it = m_Cache.begin(); it != m_Cache.end(); ++it ) {
+        for( auto it = m_Cache.begin(); it != m_Cache.end(); ) {
             const auto locked = it->host.lock();
             if( !locked ) {
+                if( m_TotalCachedBytes >= it->disk_bytes )
+                    m_TotalCachedBytes -= it->disk_bytes;
+                else
+                    m_TotalCachedBytes = 0;
+                ScheduleRemovalLocked(std::move(it->local_path), stale_to_remove);
+                it = m_Cache.erase(it);
                 continue;
             }
             if( locked == _host && it->vfs_path == _path && it->is_dir == _is_dir ) {
@@ -121,18 +190,16 @@ NSURL *QuickLookVFSBridge::LookupCached(const VFSHostPtr &_host,
                         m_TotalCachedBytes -= it->disk_bytes;
                     else
                         m_TotalCachedBytes = 0;
-                    stale_to_remove = std::move(it->local_path);
+                    ScheduleRemovalLocked(std::move(it->local_path), stale_to_remove);
                     m_Cache.erase(it);
                 }
                 break;
             }
+            ++it;
         }
     }
 
-    if( !stale_to_remove.empty() ) {
-        std::error_code ec;
-        std::filesystem::remove_all(stale_to_remove, ec);
-    }
+    RemoveTempPaths(stale_to_remove);
     if( hit_path.empty() )
         return nil;
 
@@ -149,8 +216,32 @@ void QuickLookVFSBridge::StoreCached(const VFSHostPtr &_host,
                                      const std::filesystem::path &_local_path,
                                      uint64_t _disk_bytes)
 {
-    if( !_host || m_MaxCachedItems == 0 || _disk_bytes > m_MaxCachedBytes )
+    if( !_host || m_MaxCachedItems == 0 || _disk_bytes > m_MaxCachedBytes ) {
+        std::vector<std::filesystem::path> pruned;
+        if( !_local_path.empty() ) {
+            const std::lock_guard lock{m_CacheLock};
+            m_UncachedTempPaths.push_back(_local_path);
+            constexpr size_t kMaxUnpinnedUncached = 4;
+            size_t unpinned_count = 0;
+            for( const auto &p : m_UncachedTempPaths ) {
+                if( !IsPinnedLocked(p) )
+                    ++unpinned_count;
+            }
+            for( auto it = m_UncachedTempPaths.begin();
+                 it != m_UncachedTempPaths.end() && unpinned_count > kMaxUnpinnedUncached; ) {
+                if( !IsPinnedLocked(*it) && *it != _local_path ) {
+                    pruned.push_back(std::move(*it));
+                    it = m_UncachedTempPaths.erase(it);
+                    --unpinned_count;
+                }
+                else {
+                    ++it;
+                }
+            }
+        }
+        RemoveTempPaths(pruned);
         return;
+    }
 
     std::vector<std::filesystem::path> evicted;
     {
@@ -162,7 +253,7 @@ void QuickLookVFSBridge::StoreCached(const VFSHostPtr &_host,
                     m_TotalCachedBytes -= it->disk_bytes;
                 else
                     m_TotalCachedBytes = 0;
-                evicted.push_back(std::move(it->local_path));
+                ScheduleRemovalLocked(std::move(it->local_path), evicted);
                 it = m_Cache.erase(it);
             }
             else {
@@ -183,13 +274,23 @@ void QuickLookVFSBridge::StoreCached(const VFSHostPtr &_host,
         m_TotalCachedBytes += _disk_bytes;
 
         while( m_Cache.size() > 1 && (m_Cache.size() > m_MaxCachedItems || m_TotalCachedBytes > m_MaxCachedBytes) ) {
-            auto &back = m_Cache.back();
-            if( m_TotalCachedBytes >= back.disk_bytes )
-                m_TotalCachedBytes -= back.disk_bytes;
+            // Find the least-recently-used entry that is not currently pinned by an active QuickLook viewer.
+            auto victim = m_Cache.end();
+            for( auto it = std::prev(m_Cache.end()); it != m_Cache.begin(); --it ) {
+                if( !IsPinnedLocked(it->local_path) ) {
+                    victim = it;
+                    break;
+                }
+            }
+            if( victim == m_Cache.end() )
+                break; // All older entries are pinned by active previews; defer eviction until unpinned.
+
+            if( m_TotalCachedBytes >= victim->disk_bytes )
+                m_TotalCachedBytes -= victim->disk_bytes;
             else
                 m_TotalCachedBytes = 0;
-            evicted.push_back(std::move(back.local_path));
-            m_Cache.pop_back();
+            evicted.push_back(std::move(victim->local_path));
+            m_Cache.erase(victim);
         }
     }
     RemoveTempPaths(evicted);

@@ -3,11 +3,13 @@
 #include "../source/Internal.h"
 #include <RoutedIO/RoutedIO.h>
 #include <catch2/catch_all.hpp>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #define PREFIX "nc::routedio::RoutedIO "
@@ -305,4 +307,22 @@ TEST_CASE(PREFIX "Connection reconnects after the helper went away")
     f.helper.SetMode(FakeHelper::Mode::Healthy);
     CHECK(f.routed->IsHelperAlive());
     CHECK(f.backend->Count("connect") == 2);
+}
+
+TEST_CASE(PREFIX "Concurrent RetainedConnection and TurnOff do not leak or resurrect connection")
+{
+    Fixture f;
+    REQUIRE(f.routed->TurnOn());
+    std::atomic<bool> stop{false};
+    std::thread worker([&] {
+        for( int i = 0; i < 64 && !stop.load(std::memory_order_relaxed); ++i ) {
+            if( xpc_connection_t conn = f.routed->RetainedConnection() )
+                xpc_release(conn);
+        }
+    });
+    f.routed->TurnOff();
+    stop.store(true, std::memory_order_relaxed);
+    worker.join();
+    CHECK_FALSE(f.routed->Enabled());
+    CHECK(f.routed->Connection() == nullptr);
 }

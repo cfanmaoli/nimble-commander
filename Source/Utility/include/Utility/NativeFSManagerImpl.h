@@ -10,6 +10,7 @@
 #include "DiskUtility.h"
 #include "FirmlinksMappingParser.h"
 
+#include <chrono>
 #include <mutex>
 
 @class NCUtilityNativeFSManagerNotificationsReceiver;
@@ -77,6 +78,7 @@ private:
     mutable std::mutex m_UnmountObserversLock;
     std::vector<UnmountObserver> m_UnmountObservers;
     uint64_t m_NextUnmountObserverTicket = 1;
+    std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>> m_RecentWillUnmounts;
 };
 
 } // namespace nc::utility

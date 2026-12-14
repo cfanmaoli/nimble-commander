@@ -54,6 +54,11 @@ class SettingsStorage;
 - (void)releasePreviewForUnmountingMount:(std::string_view)_mount_path;
 
 /**
+ * Returns true if the active subview (Text/Hex) is currently scrolled to the very end of the file.
+ */
+- (bool)isAtTheEnd;
+
+/**
  * This will reset the current viewer state.
  */
 - (void)detachFromFile;

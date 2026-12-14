@@ -190,26 +190,41 @@ void CopyingJob::ProcessItems()
 
     VFSHost::WriteBatchGuard dst_batch(m_DestinationHost);
 
+    enum class SubtreeState : uint8_t {
+        Normal = 0,
+        Skipped = 1,
+        Moved = 2
+    };
     const int items_amount = m_SourceItems.ItemsAmount();
-    std::vector<uint8_t> skipped_items(static_cast<size_t>(std::max(items_amount, 0)), 0);
+    std::vector<SubtreeState> subtree_state(static_cast<size_t>(std::max(items_amount, 0)), SubtreeState::Normal);
 
     for( int index = 0; index != items_amount; ++index ) {
         const int parent_index = m_SourceItems.ItemParentIndex(index);
-        if( parent_index >= 0 && skipped_items[static_cast<size_t>(parent_index)] != 0 ) {
-            skipped_items[static_cast<size_t>(index)] = 1;
-            if( S_ISREG(m_SourceItems.ItemMode(index)) )
-                Statistics().CommitSkipped(Statistics::SourceType::Bytes, m_SourceItems.ItemSize(index));
+        if( parent_index >= 0 && subtree_state[static_cast<size_t>(parent_index)] != SubtreeState::Normal ) {
+            const SubtreeState inherited = subtree_state[static_cast<size_t>(parent_index)];
+            subtree_state[static_cast<size_t>(index)] = inherited;
+            if( S_ISREG(m_SourceItems.ItemMode(index)) ) {
+                if( inherited == SubtreeState::Moved )
+                    Statistics().CommitProcessed(Statistics::SourceType::Bytes, m_SourceItems.ItemSize(index));
+                else
+                    Statistics().CommitSkipped(Statistics::SourceType::Bytes, m_SourceItems.ItemSize(index));
+            }
             auto &source_host = m_SourceItems.ItemHost(index);
             const auto source_path = m_SourceItems.ComposeFullPath(index);
-            TellItemReport(ItemStateReport{
-                .host = source_host, .path = std::string_view(source_path), .status = ItemStatus::Skipped});
+            TellItemReport(ItemStateReport{.host = source_host,
+                                           .path = std::string_view(source_path),
+                                           .status = inherited == SubtreeState::Moved ? ItemStatus::Processed
+                                                                                      : ItemStatus::Skipped});
             continue;
         }
 
-        const auto step_result = ProcessItemNo(index);
+        bool subtree_moved = false;
+        const auto step_result = ProcessItemNo(index, subtree_moved);
 
         if( step_result == StepResult::Skipped )
-            skipped_items[static_cast<size_t>(index)] = 1;
+            subtree_state[static_cast<size_t>(index)] = SubtreeState::Skipped;
+        else if( subtree_moved )
+            subtree_state[static_cast<size_t>(index)] = SubtreeState::Moved;
 
         // check current item result
         if( step_result == StepResult::Stop ) {
@@ -227,6 +242,11 @@ void CopyingJob::ProcessItems()
 
     // Do a timestamp fixup if required afterwards
     ApplyTimestampsFixups();
+    if( BlockIfPaused(); IsStopped() )
+        return;
+
+    // Re-apply immutable directory flags only after permissions and timestamps are finalized
+    ApplyFlagsFixups();
     if( BlockIfPaused(); IsStopped() )
         return;
 
@@ -261,16 +281,24 @@ void CopyingJob::ProcessItems()
         return;
     }
 
-    if( !m_Options.docopy && m_IsDestinationHostNative && !m_SourceItemsToDelete.empty() )
-        SyncMovedDestinationParentDirs();
+    if( !m_Options.docopy && m_IsDestinationHostNative && !m_SourceItemsToDelete.empty() ) {
+        if( const auto sync_rc = SyncMovedDestinationParentDirs(); !sync_rc ) {
+            if( !IsStopped() )
+                std::ignore =
+                    m_OnDestinationFileWriteError(sync_rc.error().first, sync_rc.error().second, *m_DestinationHost);
+            Stop();
+            return;
+        }
+    }
 
     // be sure to all it only if ALL previous steps wre OK.
     SetStage(Stage::Cleaning);
     ClearSourceItems();
 }
 
-CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number)
+CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number, bool &_subtree_moved)
 {
+    _subtree_moved = false;
     m_CurrentlyProcessingSourceItemIndex = _item_number;
     const auto source_mode = m_SourceItems.ItemMode(_item_number);
     auto &source_host = m_SourceItems.ItemHost(_item_number);
@@ -396,8 +424,12 @@ CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number)
                 m_Checksums.emplace_back(_item_number, destination_path, hash->Final());
         }
     }
-    else if( S_ISDIR(source_mode) )
-        step_result = ProcessDirectoryItem(source_host, source_path, _item_number, destination_path);
+    else if( S_ISDIR(source_mode) ) {
+        const auto [dir_result, aftermath] =
+            ProcessDirectoryItem(source_host, source_path, _item_number, destination_path, nonexistent_dst_req_handler);
+        step_result = dir_result;
+        _subtree_moved = (step_result == StepResult::Ok && aftermath == SourceItemAftermath::Moved);
+    }
     else if( S_ISLNK(source_mode) )
         step_result = ProcessSymlinkItem(source_host, source_path, destination_path, nonexistent_dst_req_handler);
 
@@ -422,12 +454,15 @@ std::optional<std::string> CopyingJob::FirstWrittenDestinationPath() const
     return m_FirstWrittenDestinationPath;
 }
 
-CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
-                                                        const std::string &_source_path,
-                                                        int _source_index,
-                                                        const std::string &_destination_path)
+std::pair<CopyingJob::StepResult, CopyingJob::SourceItemAftermath>
+CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
+                                 const std::string &_source_path,
+                                 int _source_index,
+                                 const std::string &_destination_path,
+                                 const RequestNonexistentDst &_new_dst_callback)
 {
     auto result = StepResult::Stop;
+    auto aftermath = SourceItemAftermath::NoChanges;
     if( _source_host.IsNativeFS() && m_IsDestinationHostNative ) { // native -> native
         if( m_Options.docopy ) {                                   // copy
             result = CopyNativeDirectoryToNativeDirectory(
@@ -437,10 +472,13 @@ CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
             const auto src_fs_info = m_NativeFSManager->VolumeFromPath(_source_path);
             const auto same_volume = src_fs_info == m_DestinationNativeFSInfo;
             if( same_volume ) { // rename
-                const auto rename_result = RenameNativeDirectory(
-                    dynamic_cast<vfs::NativeHost &>(*m_DestinationHost), _source_path, _destination_path);
+                const auto rename_result = RenameNativeDirectory(dynamic_cast<vfs::NativeHost &>(*m_DestinationHost),
+                                                                 _source_path,
+                                                                 _destination_path,
+                                                                 _new_dst_callback);
                 result = rename_result.first;
-                if( result == StepResult::Ok && rename_result.second == SourceItemAftermath::NeedsToBeDeleted ) {
+                aftermath = rename_result.second;
+                if( result == StepResult::Ok && aftermath == SourceItemAftermath::NeedsToBeDeleted ) {
                     // in some complicated case rename can fall back into "copy + delete source"
                     m_SourceItemsToDelete.emplace_back(_source_index);
                 }
@@ -451,6 +489,7 @@ CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
                 if( result == StepResult::Ok ) {
                     RecordMovedDestinationParentDir(_destination_path);
                     m_SourceItemsToDelete.emplace_back(_source_index);
+                    aftermath = SourceItemAftermath::NeedsToBeDeleted;
                 }
             }
         }
@@ -461,6 +500,7 @@ CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
         if( !m_Options.docopy && result == StepResult::Ok ) {
             RecordMovedDestinationParentDir(_destination_path);
             m_SourceItemsToDelete.emplace_back(_source_index);
+            aftermath = SourceItemAftermath::NeedsToBeDeleted;
         }
     }
     else {                       // vfs -> vfs
@@ -470,9 +510,11 @@ CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
         else {                                                              // move
             const auto same_vfs = &_source_host == m_DestinationHost.get(); // bad comparison!
             if( same_vfs ) {                                                // moving on the same host - lets do rename
-                const auto rename_result = RenameVFSDirectory(_source_host, _source_path, _destination_path);
+                const auto rename_result =
+                    RenameVFSDirectory(_source_host, _source_path, _destination_path, _new_dst_callback);
                 result = rename_result.first;
-                if( result == StepResult::Ok && rename_result.second == SourceItemAftermath::NeedsToBeDeleted ) {
+                aftermath = rename_result.second;
+                if( result == StepResult::Ok && aftermath == SourceItemAftermath::NeedsToBeDeleted ) {
                     // in some complicated case rename can fall back into "copy + delete source"
                     m_SourceItemsToDelete.emplace_back(_source_index);
                 }
@@ -482,11 +524,12 @@ CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
                 if( !m_Options.docopy && result == StepResult::Ok ) {
                     // mark source file for deletion
                     m_SourceItemsToDelete.emplace_back(_source_index);
+                    aftermath = SourceItemAftermath::NeedsToBeDeleted;
                 }
             }
         }
     }
-    return result;
+    return {result, aftermath};
 }
 
 CopyingJob::StepResult CopyingJob::ProcessSymlinkItem(VFSHost &_source_host,
@@ -706,7 +749,10 @@ std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceI
 
             if( S_ISREG(st.mode) ) {
                 // check if file is an external EA
-                if( copying::IsAnExternalExtenedAttributesStorage(host, path, _item_name, st, m_NativeFSManager) )
+                const auto *const src_fs_man =
+                    host.IsNativeFS() ? &dynamic_cast<vfs::NativeHost &>(host).NativeFSManager() : m_NativeFSManager;
+                if( src_fs_man != nullptr &&
+                    copying::IsAnExternalExtenedAttributesStorage(host, path, _item_name, st, src_fs_man) )
                     // we're skipping "._xxx" files as they are processed by OS itself
                     // when we copy xattrs
                     return StepResult::Ok;
@@ -843,6 +889,23 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
 {
     auto &io = routedio::RoutedIO::Default;
 
+    // Single-syscall APFS clone fast path before opening source_fd: when copying (not moving) a
+    // local non-dataless regular file to a nonexistent destination on the same APFS volume with
+    // full metadata preservation, clonefileat() avoids open/fstat/fcntl/close overhead completely.
+    if( m_Options.docopy && m_Options.verification == CopyingOptions::ChecksumVerification::Never &&
+        m_Options.copy_xattrs && m_Options.copy_file_times && m_Options.copy_unix_flags && m_Options.copy_unix_owners &&
+        !io.isrouted() && m_DestinationNativeFSInfo && m_DestinationNativeFSInfo->mount_flags.local ) {
+        struct stat quick_src_st{};
+        if( ::lstat(_src_path.c_str(), &quick_src_st) == 0 && S_ISREG(quick_src_st.st_mode) &&
+            (quick_src_st.st_flags & (SF_DATALESS | UF_IMMUTABLE | SF_IMMUTABLE)) == 0 &&
+            (quick_src_st.st_mode & (S_ISUID | S_ISGID)) == 0 &&
+            ::clonefileat(AT_FDCWD, _src_path.c_str(), AT_FDCWD, _dst_path.c_str(), CLONE_NOFOLLOW | CLONE_ACL) == 0 ) {
+            Statistics().CommitProcessed(Statistics::SourceType::Bytes,
+                                         static_cast<uint64_t>(std::max<int64_t>(quick_src_st.st_size, 0)));
+            return StepResult::Ok;
+        }
+    }
+
     // we initially try to open a source file in non-blocking mode, so we can fail early.
     int source_fd = -1;
     while( true ) {
@@ -929,7 +992,6 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
         std::cerr << "Failed to find fs_info for dev_id: " << src_stat_buffer.st_dev << '\n';
         return StepResult::Stop; // something VERY BAD has happened, can't go on
     }
-    auto &src_fs_info = *src_fs_info_holder;
 
     // setting up copying scenario
     int dst_open_flags = 0;
@@ -1047,7 +1109,7 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
         !io.isrouted() && src_fs_info_holder == m_DestinationNativeFSInfo && !was_dataless &&
         (src_stat_buffer.st_flags & (SF_DATALESS | UF_IMMUTABLE | SF_IMMUTABLE)) == 0 &&
         (src_stat_buffer.st_mode & (S_ISUID | S_ISGID)) == 0 ) {
-        if( fclonefileat(source_fd, AT_FDCWD, write_target_path.c_str(), 0) == 0 ) {
+        if( fclonefileat(source_fd, AT_FDCWD, write_target_path.c_str(), CLONE_ACL) == 0 ) {
             if( !is_staged_overwrite || io.rename(write_target_path.c_str(), _dst_path.c_str()) == 0 ) {
                 Statistics().CommitProcessed(Statistics::SourceType::Bytes,
                                              static_cast<uint64_t>(src_stat_buffer.st_size));
@@ -1059,13 +1121,21 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
         // read/write path below.
     }
 
+    // Only apply explicit fchmod when copy_unix_flags is enabled or when replacing an existing
+    // regular file (never inherit a symlink's 0755/0777 mode!). For brand-new files with
+    // copy_unix_flags == false, let open(..., 0666) honor the process umask atomically.
+    const bool apply_explicit_mode =
+        m_Options.copy_unix_flags || (is_staged_overwrite && S_ISREG(dst_stat_buffer.st_mode));
     const mode_t target_mode =
-        m_Options.copy_unix_flags ? (src_stat_buffer.st_mode & copying::g_ChModMask) : (S_IRUSR | S_IWUSR | S_IRGRP);
+        m_Options.copy_unix_flags ? (src_stat_buffer.st_mode & copying::g_ChModMask)
+                                  : (S_ISREG(dst_stat_buffer.st_mode) ? (dst_stat_buffer.st_mode & copying::g_ChModMask)
+                                                                      : (S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH));
 
     // open a file descriptor for the destination (or sibling staging file on overwrite) without mutating process umask
     int destination_fd = -1;
     while( true ) {
-        const mode_t create_mode = is_new_or_staged ? (S_IRUSR | S_IWUSR) : target_mode;
+        const mode_t create_mode =
+            (is_new_or_staged && apply_explicit_mode) ? (S_IRUSR | S_IWUSR) : (S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
         destination_fd = io.open(write_target_path.c_str(), dst_open_flags, create_mode);
         const int open_errno = errno;
 
@@ -1171,8 +1241,6 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
 
     auto read_buffer = m_Buffers[0].get();
     auto write_buffer = m_Buffers[1].get();
-    const uint32_t src_preferred_io_size =
-        src_fs_info.basic.io_size < m_BufferSize ? src_fs_info.basic.io_size : m_BufferSize;
     const uint32_t dst_preferred_io_size =
         dst_fs_info.basic.io_size < m_BufferSize ? dst_fs_info.basic.io_size : m_BufferSize;
     constexpr int max_io_loops = 5; // looked in Apple's copyfile() - treat 5 zero-resulting reads/writes as an error
@@ -1215,13 +1283,15 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
     // For regular Copy (docopy == true), keep the snapshot semantics at initial st_size.
     // For cross-volume Move (!docopy), re-check fstat(source_fd) after reaching target_source_size
     // so concurrently appended tail bytes are never silently lost when source is unlinked.
-    constexpr int max_move_catchup_rounds = 8;
-    for( int catchup_round = 0;; ++catchup_round ) {
+    bool source_truncated_mid_read = false;
+    while( true ) {
         while( target_source_size != destination_bytes_written ) {
             if( BlockIfPaused(); IsStopped() )
                 return StepResult::Stop;
 
-            uint32_t to_read = std::max(src_preferred_io_size, dst_preferred_io_size);
+            // Fill the full 2 MiB buffer before flipping so external USB/SMB mounts with small
+            // f_iosize (64-128 KiB) amortize buffer swaps and network RTTs.
+            uint32_t to_read = static_cast<uint32_t>(m_BufferSize);
             if( target_source_size - source_bytes_read < to_read )
                 to_read = static_cast<uint32_t>(target_source_size - source_bytes_read);
 
@@ -1250,8 +1320,7 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
                     to_read -= static_cast<uint32_t>(read_result);
                 }
                 else if( read_result == 0 && ++read_loops > max_io_loops ) {
-                    // Source file truncated concurrently while reading. Stop expanding target_source_size
-                    // and truncate destination down to actual bytes copied so we don't spin or pad zeros.
+                    source_truncated_mid_read = true;
                     target_source_size = source_bytes_read;
                     break;
                 }
@@ -1296,25 +1365,31 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
             break;
 
         struct stat latest_src_stat{};
-        if( fstat(source_fd, &latest_src_stat) != 0 )
-            break;
-        const uint64_t latest_size = static_cast<uint64_t>(std::max<int64_t>(latest_src_stat.st_size, 0));
-        if( latest_size <= source_bytes_read )
-            break;
-
-        if( catchup_round >= max_move_catchup_rounds ) {
-            switch( m_OnSourceFileReadError(Error{Error::POSIX, EBUSY}, _src_path, _native_host) ) {
+        if( fstat(source_fd, &latest_src_stat) != 0 ) {
+            const int stat_err = errno;
+            switch( m_OnSourceFileReadError(Error{Error::POSIX, stat_err}, _src_path, _native_host) ) {
                 case SourceFileReadErrorResolution::Skip:
                     return StepResult::Skipped;
                 case SourceFileReadErrorResolution::Stop:
                     return StepResult::Stop;
                 case SourceFileReadErrorResolution::Retry:
-                    catchup_round = 0;
-                    target_source_size = latest_size;
                     continue;
             }
         }
-        target_source_size = latest_size;
+        const uint64_t latest_size = static_cast<uint64_t>(std::max<int64_t>(latest_src_stat.st_size, 0));
+        const bool mtime_changed = (latest_src_stat.st_mtimespec.tv_sec != src_stat_buffer.st_mtimespec.tv_sec ||
+                                    latest_src_stat.st_mtimespec.tv_nsec != src_stat_buffer.st_mtimespec.tv_nsec);
+        if( source_truncated_mid_read || latest_size != source_bytes_read || mtime_changed ) {
+            // Source was concurrently modified, grown, or truncated during Move: refuse to delete source.
+            switch( m_OnSourceFileReadError(Error{Error::POSIX, EBUSY}, _src_path, _native_host) ) {
+                case SourceFileReadErrorResolution::Skip:
+                case SourceFileReadErrorResolution::Retry:
+                    return StepResult::Skipped;
+                case SourceFileReadErrorResolution::Stop:
+                    return StepResult::Stop;
+            }
+        }
+        break;
     }
 
     if( need_dst_truncate &&
@@ -1327,16 +1402,31 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
         CopyXattrsFromNativeFDToNativeFD(source_fd, destination_fd);
     }
 
-    // Copy extended ACLs if present
-    if( m_Options.copy_unix_flags ) {
+    // Copy extended ACLs if present (never clobber existing destination ACL in Append mode)
+    if( m_Options.copy_unix_flags && do_set_unix_flags ) {
         if( acl_t acl = acl_get_fd_np(source_fd, ACL_TYPE_EXTENDED) ) {
             const auto free_acl = at_scope_end([acl] { acl_free(acl); });
             std::ignore = acl_set_fd_np(destination_fd, acl, ACL_TYPE_EXTENDED);
         }
     }
 
-    // Apply exact target permissions before chown (and without touching process umask)
-    if( is_new_or_staged ) {
+    // Apply file timestamps on FD BEFORE changing ownership (chown to root in Admin Mode can cause
+    // subsequent fsetattrlist() calls to fail with EPERM).
+    if( m_Options.copy_file_times && do_set_times && m_DestinationNativeFSInfo->mount_flags.local ) {
+        copying::AdjustFileTimesForNativeFD(destination_fd, src_stat_buffer);
+        do_set_times = false;
+    }
+
+    // Apply ownership BEFORE fchmod so POSIX chown does not strip S_ISUID / S_ISGID bits.
+    if( m_Options.copy_unix_owners ) {
+        if( io.isrouted() )
+            io.lchown(write_target_path.c_str(), src_stat_buffer.st_uid, src_stat_buffer.st_gid);
+        else
+            fchown(destination_fd, src_stat_buffer.st_uid, src_stat_buffer.st_gid);
+    }
+
+    // Apply exact target permissions without touching process umask
+    if( is_new_or_staged && apply_explicit_mode ) {
         if( fchmod(destination_fd, target_mode) != 0 && io.isrouted() )
             std::ignore = io.lchmod(write_target_path.c_str(), target_mode);
     }
@@ -1348,7 +1438,7 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
         const uint32_t safe_pre_rename_flags = dst_flags & ~static_cast<uint32_t>(UF_IMMUTABLE | SF_IMMUTABLE);
         if( safe_pre_rename_flags != 0 ) {
             if( io.isrouted() )
-                io.chflags(write_target_path.c_str(), safe_pre_rename_flags);
+                io.lchflags(write_target_path.c_str(), safe_pre_rename_flags);
             else
                 fchflags(destination_fd, safe_pre_rename_flags);
         }
@@ -1356,28 +1446,60 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
             deferred_immutable_flags = dst_flags;
     }
 
-    // Apply ownership
-    if( m_Options.copy_unix_owners ) {
-        if( io.isrouted() )
-            io.lchown(write_target_path.c_str(), src_stat_buffer.st_uid, src_stat_buffer.st_gid);
-        else
-            fchown(destination_fd, src_stat_buffer.st_uid, src_stat_buffer.st_gid);
-    }
-
-    // Apply file timestamps on FD for local mounts
-    if( m_Options.copy_file_times && do_set_times && m_DestinationNativeFSInfo->mount_flags.local ) {
-        copying::AdjustFileTimesForNativeFD(destination_fd, src_stat_buffer);
-        do_set_times = false;
-    }
-
-    // Durability barrier before committing move or verified copy
-    if( m_Options.verification == ChecksumVerification::Always ) {
-        if( fcntl(destination_fd, F_FULLFSYNC) != 0 && fcntl(destination_fd, F_BARRIERFSYNC) != 0 )
-            std::ignore = fsync(destination_fd);
-    }
-    else if( !m_Options.docopy ) {
-        if( fcntl(destination_fd, F_BARRIERFSYNC) != 0 )
-            std::ignore = fsync(destination_fd);
+    // Durability barrier before committing move or verified copy; propagate real writeback errors
+    // (only fall back from F_FULLFSYNC / F_BARRIERFSYNC on unsupported errno, never masking EIO).
+    const bool need_full_sync = (m_Options.verification == ChecksumVerification::Always) ||
+                                (!m_Options.docopy && m_Options.verification == ChecksumVerification::WhenMoves);
+    if( need_full_sync || !m_Options.docopy ) {
+        const auto is_sync_unsupported = [](int _e) noexcept {
+            return _e == ENOTSUP || _e == EOPNOTSUPP || _e == EINVAL || _e == ENOTTY;
+        };
+        while( true ) {
+            int sync_rc = 0;
+            int sync_err = 0;
+            if( need_full_sync ) {
+                if( fcntl(destination_fd, F_FULLFSYNC) != 0 ) {
+                    sync_err = errno;
+                    if( is_sync_unsupported(sync_err) ) {
+                        if( fcntl(destination_fd, F_BARRIERFSYNC) != 0 ) {
+                            sync_err = errno;
+                            if( is_sync_unsupported(sync_err) ) {
+                                sync_rc = fsync(destination_fd);
+                                sync_err = (sync_rc != 0) ? errno : 0;
+                            }
+                            else {
+                                sync_rc = -1;
+                            }
+                        }
+                    }
+                    else {
+                        sync_rc = -1;
+                    }
+                }
+            }
+            else {
+                if( fcntl(destination_fd, F_BARRIERFSYNC) != 0 ) {
+                    sync_err = errno;
+                    if( is_sync_unsupported(sync_err) ) {
+                        sync_rc = fsync(destination_fd);
+                        sync_err = (sync_rc != 0) ? errno : 0;
+                    }
+                    else {
+                        sync_rc = -1;
+                    }
+                }
+            }
+            if( sync_rc == 0 )
+                break;
+            switch( m_OnDestinationFileWriteError(Error{Error::POSIX, sync_err}, _dst_path, _native_host) ) {
+                case DestinationFileWriteErrorResolution::Skip:
+                    return StepResult::Skipped;
+                case DestinationFileWriteErrorResolution::Stop:
+                    return StepResult::Stop;
+                case DestinationFileWriteErrorResolution::Retry:
+                    continue;
+            }
+        }
     }
 
     clean_destination.disengage();
@@ -1389,6 +1511,9 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
         if( do_unlink_on_stop ) {
             io.unlink(write_target_path.c_str());
             staging_committed = true;
+        }
+        else {
+            std::ignore = ::truncate(write_target_path.c_str(), dst_size_on_stop);
         }
         switch( m_OnDestinationFileWriteError(Error{Error::POSIX, close_errno}, _dst_path, _native_host) ) {
             case DestinationFileWriteErrorResolution::Skip:
@@ -1600,13 +1725,18 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
     }
 
     std::string write_target_path = is_staged_overwrite ? copying::MakeSiblingStagingPath(_dst_path) : _dst_path;
+    const bool apply_explicit_mode =
+        m_Options.copy_unix_flags || (is_staged_overwrite && S_ISREG(dst_stat_buffer.st_mode));
     const mode_t target_mode =
-        m_Options.copy_unix_flags ? (src_stat_buffer.mode & copying::g_ChModMask) : (S_IRUSR | S_IWUSR | S_IRGRP);
+        m_Options.copy_unix_flags ? (src_stat_buffer.mode & copying::g_ChModMask)
+                                  : (S_ISREG(dst_stat_buffer.st_mode) ? (dst_stat_buffer.st_mode & copying::g_ChModMask)
+                                                                      : (S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH));
 
     // open file descriptor for destination (or sibling staging file on overwrite) without mutating process umask
     int destination_fd = -1;
     while( true ) {
-        const mode_t create_mode = is_new_or_staged ? (S_IRUSR | S_IWUSR) : target_mode;
+        const mode_t create_mode =
+            (is_new_or_staged && apply_explicit_mode) ? (S_IRUSR | S_IWUSR) : (S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
         destination_fd = io.open(write_target_path.c_str(), dst_open_flags, create_mode);
         const int open_errno = errno;
 
@@ -1656,9 +1786,12 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
         fcntl(destination_fd, F_NOCACHE, 1); // caching is meaningless here
     }
 
-    // find fs info for destination file.
+    // find fs info for destination file (cached by dev_t).
     assert(m_NativeFSManager);
-    const auto dst_fs_info_holder = m_NativeFSManager->VolumeFromFD(destination_fd);
+    struct stat dst_fd_stat{};
+    const auto dst_fs_info_holder = (fstat(destination_fd, &dst_fd_stat) == 0)
+                                        ? VolumeInfoForDev(dst_fd_stat.st_dev, destination_fd)
+                                        : m_NativeFSManager->VolumeFromFD(destination_fd);
     if( !dst_fs_info_holder )
         return StepResult::Stop; // something VERY BAD has happened, can't go on
     auto &dst_fs_info = *dst_fs_info_holder;
@@ -1720,6 +1853,35 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
     uint64_t source_bytes_read = 0;
     uint64_t destination_bytes_written = 0;
 
+    const auto write_vfs_buf_sync = [&](const uint8_t *_buf, uint32_t _len) -> std::optional<StepResult> {
+        uint32_t left_to_write = _len;
+        uint32_t has_written = 0;
+        int write_loops = 0;
+        while( left_to_write > 0 ) {
+            const int64_t n_written =
+                write(destination_fd, _buf + has_written, std::min(left_to_write, dst_preffered_io_size));
+            if( n_written > 0 ) {
+                has_written += static_cast<uint32_t>(n_written);
+                left_to_write -= static_cast<uint32_t>(n_written);
+                destination_bytes_written += static_cast<uint64_t>(n_written);
+            }
+            else if( n_written < 0 || (++write_loops > max_io_loops) ) {
+                const int write_err = n_written < 0 ? errno : EIO;
+                if( write_err == EINTR )
+                    continue;
+                switch( m_OnDestinationFileWriteError(Error{Error::POSIX, write_err}, _dst_path, _dst_host) ) {
+                    case DestinationFileWriteErrorResolution::Skip:
+                        return StepResult::Skipped;
+                    case DestinationFileWriteErrorResolution::Stop:
+                        return StepResult::Stop;
+                    case DestinationFileWriteErrorResolution::Retry:
+                        continue;
+                }
+            }
+        }
+        return std::nullopt;
+    };
+
     // read from source within current thread and write to destination within secondary queue
     while( src_stat_buffer.size != destination_bytes_written ) {
 
@@ -1727,48 +1889,22 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
         if( BlockIfPaused(); IsStopped() )
             return StepResult::Stop;
 
-        // <<<--- writing in secondary thread --->>>
-        std::optional<StepResult> write_return; // optional storage for error returning
-        m_IOGroup.Run([this,
-                       bytes_to_write,
-                       destination_fd,
-                       write_buffer,
-                       dst_preffered_io_size,
-                       &destination_bytes_written,
-                       &write_return,
-                       &_dst_path,
-                       &_dst_host] {
-            uint32_t left_to_write = bytes_to_write;
-            uint32_t has_written = 0; // amount of bytes written into destination this time
-            int write_loops = 0;
-            while( left_to_write > 0 ) {
-                const int64_t n_written =
-                    write(destination_fd, write_buffer + has_written, std::min(left_to_write, dst_preffered_io_size));
-                if( n_written > 0 ) {
-                    has_written += n_written;
-                    left_to_write -= n_written;
-                    destination_bytes_written += n_written;
-                }
-                else if( n_written < 0 || (++write_loops > max_io_loops) ) {
-                    switch( m_OnDestinationFileWriteError(Error{Error::POSIX, errno}, _dst_path, _dst_host) ) {
-                        case DestinationFileWriteErrorResolution::Skip:
-                            write_return = StepResult::Skipped;
-                            return;
-                        case DestinationFileWriteErrorResolution::Stop:
-                            write_return = StepResult::Stop;
-                            return;
-                        case DestinationFileWriteErrorResolution::Retry:
-                            continue;
-                    }
-                }
-            }
-        });
+        uint32_t to_read = static_cast<uint32_t>(m_BufferSize);
+        if( src_stat_buffer.size - source_bytes_read < to_read )
+            to_read = static_cast<uint32_t>(src_stat_buffer.size - source_bytes_read);
+
+        const bool async_write = (bytes_to_write > 0 && to_read > 0);
+        std::optional<StepResult> write_return;
+        if( async_write ) {
+            m_IOGroup.Run([&write_vfs_buf_sync, write_buffer, bytes_to_write, &write_return] {
+                write_return = write_vfs_buf_sync(write_buffer, bytes_to_write);
+            });
+        }
+        else if( bytes_to_write > 0 ) {
+            write_return = write_vfs_buf_sync(write_buffer, bytes_to_write);
+        }
 
         // <<<--- reading in current thread --->>>
-        // here we handle the case in which source io size is much smaller than dest's io size
-        uint32_t to_read = std::max(src_preffered_io_size, dst_preffered_io_size);
-        if( src_stat_buffer.size - source_bytes_read < to_read )
-            to_read = uint32_t(src_stat_buffer.size - source_bytes_read);
         uint32_t has_read = 0;                 // amount of bytes read into buffer this time
         int read_loops = 0;                    // amount of zero-resulting reads
         std::optional<StepResult> read_return; // optional storage for error returning
@@ -1798,7 +1934,8 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
             }
         }
 
-        m_IOGroup.Wait();
+        if( async_write )
+            m_IOGroup.Wait();
 
         // if something bad happened in reading or writing - return from this routine
         if( write_return )
@@ -1806,18 +1943,48 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
         if( read_return )
             return *read_return;
 
-        Statistics().CommitProcessed(Statistics::SourceType::Bytes, bytes_to_write);
+        if( bytes_to_write > 0 )
+            Statistics().CommitProcessed(Statistics::SourceType::Bytes, bytes_to_write);
 
-        // swap buffers ang go again
+        // swap buffers and go again
         bytes_to_write = has_read;
         std::swap(read_buffer, write_buffer);
+    }
+
+    if( !m_Options.docopy ) {
+        if( const auto cur_src = _src_vfs.Stat(_src_path, 0);
+            !cur_src || cur_src->size != src_stat_buffer.size ||
+            cur_src->mtime.tv_sec != src_stat_buffer.mtime.tv_sec ||
+            cur_src->mtime.tv_nsec != src_stat_buffer.mtime.tv_nsec ) {
+            switch( m_OnSourceFileReadError(Error{Error::POSIX, EBUSY}, _src_path, _src_vfs) ) {
+                case SourceFileReadErrorResolution::Skip:
+                case SourceFileReadErrorResolution::Retry:
+                    return StepResult::Skipped;
+                case SourceFileReadErrorResolution::Stop:
+                    return StepResult::Stop;
+            }
+        }
     }
 
     // copy xattrs from src to dst
     if( m_Options.copy_xattrs && do_copy_xattrs && src_file->XAttrCount() > 0 )
         CopyXattrsFromVFSFileToNativeFD(*src_file, destination_fd);
 
-    if( is_new_or_staged ) {
+    // do times things #1 before chown
+    if( m_Options.copy_file_times && do_set_times && m_DestinationNativeFSInfo->mount_flags.local ) {
+        copying::AdjustFileTimesForNativeFD(destination_fd, src_stat_buffer);
+        do_set_times = false;
+    }
+
+    // change ownership before fchmod so S_ISUID / S_ISGID bits are preserved
+    if( m_Options.copy_unix_owners ) {
+        if( io.isrouted() )
+            io.lchown(write_target_path.c_str(), src_stat_buffer.uid, src_stat_buffer.gid);
+        else
+            fchown(destination_fd, src_stat_buffer.uid, src_stat_buffer.gid);
+    }
+
+    if( is_new_or_staged && apply_explicit_mode ) {
         if( fchmod(destination_fd, target_mode) != 0 && io.isrouted() )
             std::ignore = io.lchmod(write_target_path.c_str(), target_mode);
     }
@@ -1829,7 +1996,7 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
         const uint32_t safe_pre_rename_flags = dst_flags & ~static_cast<uint32_t>(UF_IMMUTABLE | SF_IMMUTABLE);
         if( safe_pre_rename_flags != 0 ) {
             if( io.isrouted() )
-                io.chflags(write_target_path.c_str(), safe_pre_rename_flags);
+                io.lchflags(write_target_path.c_str(), safe_pre_rename_flags);
             else
                 fchflags(destination_fd, safe_pre_rename_flags);
         }
@@ -1837,27 +2004,58 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
             deferred_immutable_flags = dst_flags;
     }
 
-    // change ownage
-    if( m_Options.copy_unix_owners ) {
-        if( io.isrouted() )
-            io.lchown(write_target_path.c_str(), src_stat_buffer.uid, src_stat_buffer.gid);
-        else
-            fchown(destination_fd, src_stat_buffer.uid, src_stat_buffer.gid);
-    }
-
-    // do times things #1
-    if( m_Options.copy_file_times && do_set_times && m_DestinationNativeFSInfo->mount_flags.local ) {
-        copying::AdjustFileTimesForNativeFD(destination_fd, src_stat_buffer);
-        do_set_times = false;
-    }
-
-    if( m_Options.verification == ChecksumVerification::Always ) {
-        if( fcntl(destination_fd, F_FULLFSYNC) != 0 && fcntl(destination_fd, F_BARRIERFSYNC) != 0 )
-            std::ignore = fsync(destination_fd);
-    }
-    else if( !m_Options.docopy ) {
-        if( fcntl(destination_fd, F_BARRIERFSYNC) != 0 )
-            std::ignore = fsync(destination_fd);
+    const bool need_full_sync = (m_Options.verification == ChecksumVerification::Always) ||
+                                (!m_Options.docopy && m_Options.verification == ChecksumVerification::WhenMoves);
+    if( need_full_sync || !m_Options.docopy ) {
+        const auto is_sync_unsupported = [](int _e) noexcept {
+            return _e == ENOTSUP || _e == EOPNOTSUPP || _e == EINVAL || _e == ENOTTY;
+        };
+        while( true ) {
+            int sync_rc = 0;
+            int sync_err = 0;
+            if( need_full_sync ) {
+                if( fcntl(destination_fd, F_FULLFSYNC) != 0 ) {
+                    sync_err = errno;
+                    if( is_sync_unsupported(sync_err) ) {
+                        if( fcntl(destination_fd, F_BARRIERFSYNC) != 0 ) {
+                            sync_err = errno;
+                            if( is_sync_unsupported(sync_err) ) {
+                                sync_rc = fsync(destination_fd);
+                                sync_err = (sync_rc != 0) ? errno : 0;
+                            }
+                            else {
+                                sync_rc = -1;
+                            }
+                        }
+                    }
+                    else {
+                        sync_rc = -1;
+                    }
+                }
+            }
+            else {
+                if( fcntl(destination_fd, F_BARRIERFSYNC) != 0 ) {
+                    sync_err = errno;
+                    if( is_sync_unsupported(sync_err) ) {
+                        sync_rc = fsync(destination_fd);
+                        sync_err = (sync_rc != 0) ? errno : 0;
+                    }
+                    else {
+                        sync_rc = -1;
+                    }
+                }
+            }
+            if( sync_rc == 0 )
+                break;
+            switch( m_OnDestinationFileWriteError(Error{Error::POSIX, sync_err}, _dst_path, _dst_host) ) {
+                case DestinationFileWriteErrorResolution::Skip:
+                    return StepResult::Skipped;
+                case DestinationFileWriteErrorResolution::Stop:
+                    return StepResult::Stop;
+                case DestinationFileWriteErrorResolution::Retry:
+                    continue;
+            }
+        }
     }
 
     clean_destination.disengage();
@@ -1869,6 +2067,9 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
         if( do_unlink_on_stop ) {
             io.unlink(write_target_path.c_str());
             staging_committed = true;
+        }
+        else {
+            std::ignore = ::truncate(write_target_path.c_str(), dst_size_on_stop);
         }
         switch( m_OnDestinationFileWriteError(Error{Error::POSIX, close_errno}, _dst_path, _dst_host) ) {
             case DestinationFileWriteErrorResolution::Skip:
@@ -1993,18 +2194,53 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToVFSFile(VFSHost &_src_vfs,
         dst_size_on_stop = 0;
     };
 
+    const std::string_view dst_tag =
+        m_DestinationHost->Tag() != nullptr ? std::string_view{m_DestinationHost->Tag()} : std::string_view{};
+    // ArchiveHost, ArchiveRawHost, and XAttrHost already stage writes atomically until Close() and
+    // discard on destruction without Close(); sibling temp-file staging breaks ArchiveRawHost and
+    // exceeds XAttrHost's 127-byte name limit.
+    const bool host_stages_atomically =
+        (dst_tag == "arc_libarchive_raw" || dst_tag == "arc_libarchive" || dst_tag == "xattr");
+
+    bool is_staged_vfs_overwrite = false;
     // stat destination without following symlinks
     if( const std::expected<VFSStat, Error> exp_dst_stat_buffer =
             m_DestinationHost->Stat(_dst_path, VFSFlags::F_NoFollow) ) {
         // file already exist. what should we do now?
         const VFSStat &dst_stat_buffer = *exp_dst_stat_buffer;
+        if( S_ISDIR(dst_stat_buffer.mode) ) {
+            switch( m_OnCantOpenDestinationFile(Error{Error::POSIX, EISDIR}, _dst_path, *m_DestinationHost) ) {
+                case CantOpenDestinationFileResolution::Skip:
+                    return StepResult::Skipped;
+                case CantOpenDestinationFileResolution::Stop:
+                    return StepResult::Stop;
+                case CantOpenDestinationFileResolution::Retry:
+                    break;
+            }
+        }
         const auto setup_overwrite = [&] {
-            dst_open_flags = VFSFlags::OF_Write | VFSFlags::OF_Truncate |
-                             (m_Options.disable_system_caches ? VFSFlags::OF_NoCache : 0);
-            do_unlink_on_stop = true;
-            dst_size_on_stop = 0;
-            do_erase_xattrs = true;
-            need_dst_truncate = src_stat_buffer.size < dst_stat_buffer.size;
+            if( host_stages_atomically ) {
+                is_staged_vfs_overwrite = false;
+                dst_open_flags = VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_Truncate |
+                                 (m_Options.disable_system_caches ? VFSFlags::OF_NoCache : 0);
+                // Do not unlink existing archive/xattr entry on cancel: dropping dst_file without
+                // Close() discards the staged write while preserving the existing entry intact.
+                do_unlink_on_stop = false;
+                dst_size_on_stop = 0;
+                do_erase_xattrs = false;
+                need_dst_truncate = false;
+            }
+            else {
+                // Stage overwrite into a sibling temp path so abort/read-error never destroys the
+                // user's existing destination file on network/generic VFS hosts.
+                is_staged_vfs_overwrite = true;
+                dst_open_flags = VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_NoExist |
+                                 (m_Options.disable_system_caches ? VFSFlags::OF_NoCache : 0);
+                do_unlink_on_stop = true;
+                dst_size_on_stop = 0;
+                do_erase_xattrs = false;
+                need_dst_truncate = false;
+            }
         };
         const auto setup_append = [&] {
             dst_open_flags =
@@ -2046,10 +2282,13 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToVFSFile(VFSHost &_src_vfs,
         setup_new();
     }
 
-    // open file object for destination
+    std::string write_target_path = is_staged_vfs_overwrite ? copying::MakeSiblingStagingPath(_dst_path) : _dst_path;
+
+    // open file object for destination (or sibling staging file on overwrite)
     VFSFilePtr dst_file;
     while( true ) {
-        const std::expected<std::shared_ptr<VFSFile>, Error> exp_dst_file = m_DestinationHost->CreateFile(_dst_path);
+        const std::expected<std::shared_ptr<VFSFile>, Error> exp_dst_file =
+            m_DestinationHost->CreateFile(write_target_path);
         if( exp_dst_file ) {
             dst_file = *exp_dst_file;
             break;
@@ -2071,6 +2310,13 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToVFSFile(VFSHost &_src_vfs,
         const std::expected<void, Error> rc = dst_file->Open(dst_open_flags);
         if( rc )
             break;
+        if( is_staged_vfs_overwrite && rc.error() == Error{Error::POSIX, EEXIST} ) {
+            write_target_path = copying::MakeSiblingStagingPath(_dst_path);
+            if( auto exp_retry_file = m_DestinationHost->CreateFile(write_target_path) ) {
+                dst_file = *exp_retry_file;
+                continue;
+            }
+        }
         switch( m_OnCantOpenDestinationFile(rc.error(), _dst_path, *m_DestinationHost) ) {
             case CantOpenDestinationFileResolution::Skip:
                 return StepResult::Skipped;
@@ -2081,18 +2327,13 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToVFSFile(VFSHost &_src_vfs,
         }
     }
 
-    // for some circumstances we have to clean up remains if anything goes wrong
-    // and do it BEFORE close_destination fires
+    // Never call dst_file->Close() on abort/error cleanup: ArcLA and ArcLARaw commit staged writes
+    // inside Close() and discard cleanly in ~File(). Always unlink temp/new targets even if the VFS
+    // closed the handle internally upon a write error.
     auto clean_destination = at_scope_end([&] {
-        if( dst_file && dst_file->IsOpened() ) {
-            // we need to revert what we've done
-            std::ignore = dst_file->Close();
-            dst_file.reset();
-            if( do_unlink_on_stop ) {
-                // TODO: we do why ignore the result of this unlinking?
-                std::ignore = m_DestinationHost->Unlink(_dst_path);
-            }
-        }
+        dst_file.reset();
+        if( do_unlink_on_stop )
+            std::ignore = m_DestinationHost->Unlink(write_target_path);
     });
 
     // tell upload-only vfs'es how much we're going to write
@@ -2124,6 +2365,33 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToVFSFile(VFSHost &_src_vfs,
     uint64_t source_bytes_read = 0;
     uint64_t destination_bytes_written = 0;
 
+    const auto write_vfs_to_vfs_sync = [&](const uint8_t *_buf, uint32_t _len) -> std::optional<StepResult> {
+        uint32_t left_to_write = _len;
+        uint32_t has_written = 0;
+        int write_loops = 0;
+        while( left_to_write > 0 ) {
+            const std::expected<size_t, Error> n_written =
+                dst_file->Write(_buf + has_written, std::min(left_to_write, dst_preffered_io_size));
+            if( n_written && *n_written > 0 ) {
+                has_written += static_cast<uint32_t>(*n_written);
+                left_to_write -= static_cast<uint32_t>(*n_written);
+                destination_bytes_written += *n_written;
+            }
+            else if( !n_written || (++write_loops > max_io_loops) ) {
+                switch( m_OnDestinationFileWriteError(
+                    n_written.error_or(Error{Error::POSIX, EIO}), _dst_path, *m_DestinationHost) ) {
+                    case DestinationFileWriteErrorResolution::Skip:
+                        return StepResult::Skipped;
+                    case DestinationFileWriteErrorResolution::Stop:
+                        return StepResult::Stop;
+                    case DestinationFileWriteErrorResolution::Retry:
+                        continue;
+                }
+            }
+        }
+        return std::nullopt;
+    };
+
     // read from source within current thread and write to destination within secondary queue
     while( src_stat_buffer.size != destination_bytes_written ) {
 
@@ -2131,48 +2399,22 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToVFSFile(VFSHost &_src_vfs,
         if( BlockIfPaused(); IsStopped() )
             return StepResult::Stop;
 
-        // <<<--- writing in secondary thread --->>>
-        std::optional<StepResult> write_return; // optional storage for error returning
-        m_IOGroup.Run([this,
-                       bytes_to_write,
-                       &dst_file,
-                       write_buffer,
-                       dst_preffered_io_size,
-                       &destination_bytes_written,
-                       &write_return,
-                       &_dst_path] {
-            uint32_t left_to_write = bytes_to_write;
-            uint32_t has_written = 0; // amount of bytes written into destination this time
-            int write_loops = 0;
-            while( left_to_write > 0 ) {
-                const std::expected<size_t, Error> n_written =
-                    dst_file->Write(write_buffer + has_written, std::min(left_to_write, dst_preffered_io_size));
-                if( n_written && *n_written > 0 ) {
-                    has_written += *n_written;
-                    left_to_write -= *n_written;
-                    destination_bytes_written += *n_written;
-                }
-                else if( !n_written || (++write_loops > max_io_loops) ) {
-                    switch( m_OnDestinationFileWriteError(
-                        n_written.error_or(Error{Error::POSIX, EIO}), _dst_path, *m_DestinationHost) ) {
-                        case DestinationFileWriteErrorResolution::Skip:
-                            write_return = StepResult::Skipped;
-                            return;
-                        case DestinationFileWriteErrorResolution::Stop:
-                            write_return = StepResult::Stop;
-                            return;
-                        case DestinationFileWriteErrorResolution::Retry:
-                            continue;
-                    }
-                }
-            }
-        });
-
-        // <<<--- reading in current thread --->>>
-        // here we handle the case in which source io size is much smaller than dest's io size
         uint32_t to_read = std::max(src_preffered_io_size, dst_preffered_io_size);
         if( src_stat_buffer.size - source_bytes_read < to_read )
-            to_read = uint32_t(src_stat_buffer.size - source_bytes_read);
+            to_read = static_cast<uint32_t>(src_stat_buffer.size - source_bytes_read);
+
+        const bool async_write = (bytes_to_write > 0 && to_read > 0);
+        std::optional<StepResult> write_return;
+        if( async_write ) {
+            m_IOGroup.Run([&write_vfs_to_vfs_sync, write_buffer, bytes_to_write, &write_return] {
+                write_return = write_vfs_to_vfs_sync(write_buffer, bytes_to_write);
+            });
+        }
+        else if( bytes_to_write > 0 ) {
+            write_return = write_vfs_to_vfs_sync(write_buffer, bytes_to_write);
+        }
+
+        // <<<--- reading in current thread --->>>
         uint32_t has_read = 0;                 // amount of bytes read into buffer this time
         int read_loops = 0;                    // amount of zero-resulting reads
         std::optional<StepResult> read_return; // optional storage for error returning
@@ -2201,7 +2443,8 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToVFSFile(VFSHost &_src_vfs,
             }
         }
 
-        m_IOGroup.Wait();
+        if( async_write )
+            m_IOGroup.Wait();
 
         // if something bad happened in reading or writing - return from this routine
         if( write_return )
@@ -2209,41 +2452,78 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToVFSFile(VFSHost &_src_vfs,
         if( read_return )
             return *read_return;
 
-        Statistics().CommitProcessed(Statistics::SourceType::Bytes, bytes_to_write);
+        if( bytes_to_write > 0 )
+            Statistics().CommitProcessed(Statistics::SourceType::Bytes, bytes_to_write);
 
         // swap buffers ang go again
         bytes_to_write = has_read;
         std::swap(read_buffer, write_buffer);
     }
 
+    if( !m_Options.docopy ) {
+        if( const auto cur_src = _src_vfs.Stat(_src_path, 0);
+            !cur_src || cur_src->size != src_stat_buffer.size ||
+            cur_src->mtime.tv_sec != src_stat_buffer.mtime.tv_sec ||
+            cur_src->mtime.tv_nsec != src_stat_buffer.mtime.tv_nsec ) {
+            switch( m_OnSourceFileReadError(Error{Error::POSIX, EBUSY}, _src_path, _src_vfs) ) {
+                case SourceFileReadErrorResolution::Skip:
+                case SourceFileReadErrorResolution::Retry:
+                    return StepResult::Skipped;
+                case SourceFileReadErrorResolution::Stop:
+                    return StepResult::Stop;
+            }
+        }
+    }
+
     // we're ok, turn off destination cleaning
     clean_destination.disengage();
 
-    // TODO:
-    // xattrs
-    // owners
-    // flags
-
-    while( true ) {
-        const std::expected<void, Error> close_rc = dst_file->Close();
-        if( close_rc )
-            break;
+    // Never call Close() a second time on failure (implementations invalidate their handle on first Close).
+    const std::expected<void, Error> close_rc = dst_file->Close();
+    dst_file.reset();
+    if( !close_rc ) {
+        if( do_unlink_on_stop )
+            std::ignore = m_DestinationHost->Unlink(write_target_path);
         switch( m_OnDestinationFileWriteError(close_rc.error(), _dst_path, *m_DestinationHost) ) {
             case DestinationFileWriteErrorResolution::Skip:
-                dst_file.reset();
-                if( do_unlink_on_stop )
-                    std::ignore = m_DestinationHost->Unlink(_dst_path);
+            case DestinationFileWriteErrorResolution::Retry:
                 return StepResult::Skipped;
             case DestinationFileWriteErrorResolution::Stop:
-                dst_file.reset();
-                if( do_unlink_on_stop )
-                    std::ignore = m_DestinationHost->Unlink(_dst_path);
                 return StepResult::Stop;
-            case DestinationFileWriteErrorResolution::Retry:
-                continue;
         }
     }
-    dst_file.reset();
+
+    if( is_staged_vfs_overwrite ) {
+        while( true ) {
+            auto rename_rc = m_DestinationHost->Rename(write_target_path, _dst_path);
+            if( !rename_rc && m_DestinationHost->Exists(_dst_path) ) {
+                // Non-POSIX VFS (e.g. legacy SFTP without posix-rename, FTP RNTO): swap via backup
+                // so the existing destination can still be restored if the second rename fails.
+                const std::string bak_path = copying::MakeSiblingStagingPath(_dst_path);
+                if( m_DestinationHost->Rename(_dst_path, bak_path) ) {
+                    rename_rc = m_DestinationHost->Rename(write_target_path, _dst_path);
+                    if( rename_rc ) {
+                        std::ignore = m_DestinationHost->Unlink(bak_path);
+                    }
+                    else {
+                        std::ignore = m_DestinationHost->Rename(bak_path, _dst_path);
+                    }
+                }
+            }
+            if( rename_rc )
+                break;
+            switch( m_OnDestinationFileWriteError(rename_rc.error(), _dst_path, *m_DestinationHost) ) {
+                case DestinationFileWriteErrorResolution::Skip:
+                    std::ignore = m_DestinationHost->Unlink(write_target_path);
+                    return StepResult::Skipped;
+                case DestinationFileWriteErrorResolution::Stop:
+                    std::ignore = m_DestinationHost->Unlink(write_target_path);
+                    return StepResult::Stop;
+                case DestinationFileWriteErrorResolution::Retry:
+                    continue;
+            }
+        }
+    }
 
     if( m_Options.copy_file_times && do_set_times && m_DestinationHost->Features() & vfs::HostFeatures::SetTimes ) {
         // TODO: currently silently ignoring the result of chtime, that's wrong
@@ -2446,17 +2726,26 @@ CopyingJob::StepResult CopyingJob::CopyNativeDirectoryToNativeDirectory(vfs::Nat
 
     if( m_Options.copy_unix_flags ) {
         const mode_t mode = src_stat.st_mode & copying::g_ChModMask;
-        if( mode != copying::g_NewDirectoryMode )
-            m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path}, .mode = mode});
+        // Always record permission fixup because mkdir() is masked by process umask.
+        m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path}, .mode = mode});
 
         fchflags(dst_fd, src_stat.st_flags & ~static_cast<uint32_t>(UF_IMMUTABLE | SF_IMMUTABLE));
+        if( (src_stat.st_flags & UF_IMMUTABLE) != 0 ) {
+            m_TargetFlagsFixupEpilogue.push_back(
+                {.path = std::filesystem::path{_dst_path},
+                 .flags = src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | SF_IMMUTABLE)});
+        }
+        if( acl_t acl = acl_get_fd_np(src_fd, ACL_TYPE_EXTENDED) ) {
+            const auto free_acl = at_scope_end([acl] { acl_free(acl); });
+            std::ignore = acl_set_fd_np(dst_fd, acl, ACL_TYPE_EXTENDED);
+        }
     }
-
-    if( m_Options.copy_unix_owners )
-        io.lchown(_dst_path.c_str(), src_stat.st_uid, src_stat.st_gid);
 
     if( m_Options.copy_xattrs )
         CopyXattrsFromNativeFDToNativeFD(src_fd, dst_fd);
+
+    if( m_Options.copy_unix_owners )
+        io.lchown(_dst_path.c_str(), src_stat.st_uid, src_stat.st_gid);
 
     if( m_Options.copy_file_times ) {
         m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path},
@@ -2674,7 +2963,8 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToVFSDirectory(VFSHost &_src_
 std::pair<CopyingJob::StepResult, CopyingJob::SourceItemAftermath>
 CopyingJob::RenameNativeDirectory(vfs::NativeHost &_native_host,
                                   const std::string &_src_path,
-                                  const std::string &_dst_path) const
+                                  const std::string &_dst_path,
+                                  const RequestNonexistentDst &_new_dst_callback) const
 {
     auto &io = routedio::RoutedIO::Default;
 
@@ -2746,6 +3036,7 @@ CopyingJob::RenameNativeDirectory(vfs::NativeHost &_native_host,
         // need to pass this call down to the fs level
 
         if( !same_inode ) {
+            bool keep_both = false;
             if( !dst_dir_is_dummy ) {
                 const auto res = m_OnRenameDestinationAlreadyExists(src_stat_buffer, dst_stat_buffer, _dst_path);
                 switch( res ) {
@@ -2757,41 +3048,70 @@ CopyingJob::RenameNativeDirectory(vfs::NativeHost &_native_host,
                         [[fallthrough]];
                     case RenameDestExistsResolution::Overwrite:
                         break;
+                    case RenameDestExistsResolution::KeepBoth: {
+                        const auto orig_dst = _dst_path;
+                        _new_dst_callback();
+                        if( IsStopped() || _dst_path == orig_dst )
+                            return {StepResult::Stop, SourceItemAftermath::NoChanges};
+                        keep_both = true;
+                        break;
+                    }
                     default:
                         return {StepResult::Stop, SourceItemAftermath::NoChanges};
                 }
             }
 
-            // just copy attributes from the source directory to the existing target directory
-            int src_fd = io.open(_src_path.c_str(), O_RDONLY);
-            if( src_fd == -1 )
-                return {StepResult::Ok, SourceItemAftermath::NoChanges};
-            const auto clean_src_fd = at_scope_end([&] { close(src_fd); });
+            if( !keep_both ) {
+                // just copy attributes from the source directory to the existing target directory
+                int src_fd = io.open(_src_path.c_str(), O_RDONLY);
+                if( src_fd == -1 )
+                    return {StepResult::Ok, SourceItemAftermath::NoChanges};
+                const auto clean_src_fd = at_scope_end([&] { close(src_fd); });
 
-            int dst_fd = io.open(_dst_path.c_str(), O_RDONLY); // strangely this works
-            if( dst_fd == -1 )
-                return {StepResult::Ok, SourceItemAftermath::NoChanges};
-            const auto clean_dst_fd = at_scope_end([&] { close(dst_fd); });
+                int dst_fd = io.open(_dst_path.c_str(), O_RDONLY); // strangely this works
+                if( dst_fd == -1 )
+                    return {StepResult::Ok, SourceItemAftermath::NoChanges};
+                const auto clean_dst_fd = at_scope_end([&] { close(dst_fd); });
 
-            struct stat src_stat;
-            if( fstat(src_fd, &src_stat) != 0 )
-                return {StepResult::Ok, SourceItemAftermath::NoChanges};
+                struct stat src_stat;
+                if( fstat(src_fd, &src_stat) != 0 )
+                    return {StepResult::Ok, SourceItemAftermath::NoChanges};
 
-            if( m_Options.copy_unix_flags ) {
-                fchmod(dst_fd, src_stat.st_mode);
-                fchflags(dst_fd, src_stat.st_flags);
+                if( m_Options.copy_xattrs )
+                    CopyXattrsFromNativeFDToNativeFD(src_fd, dst_fd);
+
+                if( m_Options.copy_unix_flags ) {
+                    const mode_t mode = src_stat.st_mode & copying::g_ChModMask;
+                    m_TargetPermissionsFixupEpilogue.push_back(
+                        {.path = std::filesystem::path{_dst_path}, .mode = mode});
+                    const uint32_t safe_flags =
+                        src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | UF_IMMUTABLE | SF_IMMUTABLE);
+                    if( safe_flags != 0 ) {
+                        if( io.isrouted() )
+                            std::ignore = io.lchflags(_dst_path.c_str(), safe_flags);
+                        else
+                            std::ignore = fchflags(dst_fd, safe_flags);
+                    }
+                    if( (src_stat.st_flags & UF_IMMUTABLE) != 0 ) {
+                        m_TargetFlagsFixupEpilogue.push_back(
+                            {.path = std::filesystem::path{_dst_path},
+                             .flags = src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | SF_IMMUTABLE)});
+                    }
+                }
+
+                if( m_Options.copy_unix_owners )
+                    io.lchown(_dst_path.c_str(), src_stat.st_uid, src_stat.st_gid);
+
+                if( m_Options.copy_file_times ) {
+                    m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path},
+                                                              .atime = src_stat.st_atimespec,
+                                                              .mtime = src_stat.st_mtimespec,
+                                                              .ctime = src_stat.st_ctimespec,
+                                                              .btime = src_stat.st_birthtimespec});
+                }
+
+                return {StepResult::Ok, SourceItemAftermath::NeedsToBeDeleted};
             }
-
-            if( m_Options.copy_unix_owners )
-                io.chown(_dst_path.c_str(), src_stat.st_uid, src_stat.st_gid);
-
-            if( m_Options.copy_xattrs )
-                CopyXattrsFromNativeFDToNativeFD(src_fd, dst_fd);
-
-            if( m_Options.copy_file_times )
-                copying::AdjustFileTimesForNativeFD(dst_fd, src_stat);
-
-            return {StepResult::Ok, SourceItemAftermath::NeedsToBeDeleted};
         }
     }
 
@@ -2830,7 +3150,10 @@ CopyingJob::RenameNativeDirectory(vfs::NativeHost &_native_host,
 }
 
 std::pair<CopyingJob::StepResult, CopyingJob::SourceItemAftermath>
-CopyingJob::RenameVFSDirectory(VFSHost &_common_host, const std::string &_src_path, const std::string &_dst_path) const
+CopyingJob::RenameVFSDirectory(VFSHost &_common_host,
+                               const std::string &_src_path,
+                               const std::string &_dst_path,
+                               const RequestNonexistentDst &_new_dst_callback) const
 {
     // check if a destination item already exists
     const std::expected<VFSStat, Error> exp_dst_stat_buffer = _common_host.Stat(_dst_path, VFSFlags::F_NoFollow);
@@ -2902,6 +3225,7 @@ CopyingJob::RenameVFSDirectory(VFSHost &_common_host, const std::string &_src_pa
                 }
             }
 
+            bool keep_both = false;
             if( !dst_dir_is_dummy ) {
                 // renaming into _dst_path will erase it. need to ask user what to do
                 const auto res =
@@ -2915,39 +3239,49 @@ CopyingJob::RenameVFSDirectory(VFSHost &_common_host, const std::string &_src_pa
                         [[fallthrough]];
                     case RenameDestExistsResolution::Overwrite:
                         break;
+                    case RenameDestExistsResolution::KeepBoth: {
+                        const auto orig_dst = _dst_path;
+                        _new_dst_callback();
+                        if( IsStopped() || _dst_path == orig_dst )
+                            return {StepResult::Stop, SourceItemAftermath::NoChanges};
+                        keep_both = true;
+                        break;
+                    }
                     default:
                         return {StepResult::Stop, SourceItemAftermath::NoChanges};
                 }
             }
 
-            // copy attributes and sentence the source to death
+            if( !keep_both ) {
+                // copy attributes and sentence the source to death
 
-            if( m_Options.copy_file_times && m_DestinationHost->Features() & vfs::HostFeatures::SetTimes ) {
-                // TODO: currently silently ignoring the result of chtime, that's wrong
-                // NOLINTBEGIN(bugprone-unused-return-value)
-                m_DestinationHost->SetTimes(_dst_path,
-                                            src_stat.btime.tv_sec,
-                                            src_stat.mtime.tv_sec,
-                                            src_stat.ctime.tv_sec,
-                                            src_stat.atime.tv_sec);
-                // NOLINTEND(bugprone-unused-return-value)
+                if( m_Options.copy_file_times && m_DestinationHost->Features() & vfs::HostFeatures::SetTimes ) {
+                    // TODO: currently silently ignoring the result of chtime, that's wrong
+                    // NOLINTBEGIN(bugprone-unused-return-value)
+                    m_DestinationHost->SetTimes(_dst_path,
+                                                src_stat.btime.tv_sec,
+                                                src_stat.mtime.tv_sec,
+                                                src_stat.ctime.tv_sec,
+                                                src_stat.atime.tv_sec);
+                    // NOLINTEND(bugprone-unused-return-value)
+                }
+
+                if( m_Options.copy_unix_owners && m_DestinationHost->Features() & vfs::HostFeatures::SetOwnership ) {
+                    // TODO: currently silently ignoring the result of chown, that's wrong
+                    // NOLINTBEGIN(bugprone-unused-return-value)
+                    m_DestinationHost->SetOwnership(_dst_path, src_stat.uid, src_stat.gid);
+                    // NOLINTEND(bugprone-unused-return-value)
+                }
+
+                if( m_Options.copy_unix_flags && m_DestinationHost->Features() & vfs::HostFeatures::SetPermissions ) {
+                    // TODO: currently silently ignoring the result of chmod, that's wrong
+                    // NOLINTBEGIN(bugprone-unused-return-value)
+                    m_DestinationHost->SetPermissions(_dst_path, src_stat.mode);
+                    // NOLINTEND(bugprone-unused-return-value)
+                }
+
+                return {StepResult::Ok, SourceItemAftermath::NeedsToBeDeleted};
             }
-
-            if( m_Options.copy_unix_owners && m_DestinationHost->Features() & vfs::HostFeatures::SetOwnership ) {
-                // TODO: currently silently ignoring the result of chown, that's wrong
-                // NOLINTBEGIN(bugprone-unused-return-value)
-                m_DestinationHost->SetOwnership(_dst_path, src_stat.uid, src_stat.gid);
-                // NOLINTEND(bugprone-unused-return-value)
-            }
-
-            if( m_Options.copy_unix_flags && m_DestinationHost->Features() & vfs::HostFeatures::SetPermissions ) {
-                // TODO: currently silently ignoring the result of chmod, that's wrong
-                // NOLINTBEGIN(bugprone-unused-return-value)
-                m_DestinationHost->SetPermissions(_dst_path, src_stat.mode);
-                // NOLINTEND(bugprone-unused-return-value)
-            }
-
-            return {StepResult::Ok, SourceItemAftermath::NeedsToBeDeleted};
         }
     }
 
@@ -3207,20 +3541,56 @@ void CopyingJob::RecordMovedDestinationParentDir(const std::string &_dst_path)
         m_MovedDestinationParentDirs.emplace_back(parent_sv);
 }
 
-void CopyingJob::SyncMovedDestinationParentDirs()
+std::expected<void, std::pair<Error, std::string>> CopyingJob::SyncMovedDestinationParentDirs()
 {
     if( m_MovedDestinationParentDirs.empty() )
-        return;
+        return {};
     std::ranges::sort(m_MovedDestinationParentDirs);
     const auto [first_dup, end] = std::ranges::unique(m_MovedDestinationParentDirs);
     m_MovedDestinationParentDirs.erase(first_dup, end);
 
+    const auto is_sync_unsupported = [](int _e) noexcept {
+        return _e == ENOTSUP || _e == EOPNOTSUPP || _e == EINVAL || _e == ENOTTY || _e == EBADF;
+    };
+
     auto &io = routedio::RoutedIO::Default;
     for( const auto &dir_path : m_MovedDestinationParentDirs ) {
-        if( const int fd = io.open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); fd >= 0 ) {
-            std::ignore = fsync(fd);
-            close(fd);
+        const int fd = io.open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if( fd < 0 )
+            return std::unexpected(std::pair{Error{Error::POSIX, errno}, dir_path});
+        int sync_rc = 0;
+        int sync_err = 0;
+        if( fcntl(fd, F_FULLFSYNC) != 0 ) {
+            sync_err = errno;
+            if( is_sync_unsupported(sync_err) ) {
+                sync_rc = fsync(fd);
+                sync_err = (sync_rc != 0) ? errno : 0;
+                if( sync_rc != 0 && is_sync_unsupported(sync_err) ) {
+                    // SMB/NFS/FUSE/exFAT mounts may not support directory fsync.
+                    sync_rc = 0;
+                }
+            }
+            else {
+                sync_rc = -1;
+            }
         }
+        close(fd);
+        if( sync_rc != 0 )
+            return std::unexpected(std::pair{Error{Error::POSIX, sync_err}, dir_path});
+    }
+    return {};
+}
+
+void CopyingJob::ApplyFlagsFixups()
+{
+    if( !m_IsDestinationHostNative || m_TargetFlagsFixupEpilogue.empty() )
+        return;
+    auto &io = routedio::RoutedIO::Default;
+    for( const auto &i : std::ranges::reverse_view(m_TargetFlagsFixupEpilogue) ) {
+        if( io.isrouted() )
+            std::ignore = io.lchflags(i.path.c_str(), i.flags);
+        else
+            std::ignore = ::lchflags(i.path.c_str(), i.flags);
     }
 }
 
@@ -3230,9 +3600,13 @@ void CopyingJob::ApplyPermissionFixups()
     if( m_IsDestinationHostNative ) {
         auto &io = routedio::RoutedIO::Default;
         for( const auto &i : std::ranges::reverse_view(m_TargetPermissionsFixupEpilogue) ) {
-            if( const int fd = io.open(i.path.c_str(), O_RDONLY); fd >= 0 ) {
+            if( const int fd = io.open(i.path.c_str(), O_RDONLY | O_CLOEXEC); fd >= 0 ) {
                 const auto close_fd = at_scope_end([fd] { close(fd); });
-                fchmod(fd, i.mode);
+                if( fchmod(fd, i.mode) != 0 && io.isrouted() )
+                    std::ignore = io.lchmod(i.path.c_str(), i.mode);
+            }
+            else if( io.isrouted() ) {
+                std::ignore = io.lchmod(i.path.c_str(), i.mode);
             }
         }
     }
@@ -3286,8 +3660,8 @@ CopyingJob::StepResult CopyingJob::VerifyCopiedFile(const copying::ChecksumExpec
         }
     }
 
-    const auto open_flags =
-        VFSFlags::OF_Read | VFSFlags::OF_ShLock | (m_Options.disable_system_caches ? VFSFlags::OF_NoCache : 0);
+    const auto open_flags = VFSFlags::OF_Read | VFSFlags::OF_ShLock |
+                            ((m_Options.disable_system_caches || m_IsDestinationHostNative) ? VFSFlags::OF_NoCache : 0);
     if( const std::expected<void, Error> rc = file->Open(open_flags); !rc )
         switch( m_OnDestinationFileReadError(rc.error(), _exp.destination_path, *m_DestinationHost) ) {
             case DestinationFileReadErrorResolution::Skip:
@@ -3345,7 +3719,7 @@ CopyingJob::StepResult CopyingJob::CopyNativeSymlinkToNative(vfs::NativeHost &_n
 
     char linkpath[MAXPATHLEN];
     while( true ) {
-        const auto sz = io.readlink(_src_path.c_str(), linkpath, MAXPATHLEN);
+        const auto sz = io.readlink(_src_path.c_str(), linkpath, sizeof(linkpath) - 1);
         if( sz >= 0 ) {
             linkpath[sz] = 0;
             break;

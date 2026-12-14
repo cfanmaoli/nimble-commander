@@ -21,8 +21,10 @@ namespace CopyingTests {
 
 using nc::Error;
 using nc::ops::Copying;
+using nc::ops::CopyingJobCallbacks;
 using nc::ops::CopyingOptions;
 using nc::ops::OperationState;
+using nc::ops::Statistics;
 using namespace nc::vfs;
 
 static std::vector<std::byte> MakeNoise(size_t _size);
@@ -1760,6 +1762,266 @@ TEST_CASE(PREFIX "Dereferencing symlinks breaks directory symlink cycles cleanly
     op.Wait();
     // Default m_OnCantAccessSourceItem stops on ELOOP rather than recursing infinitely.
     CHECK(op.State() == OperationState::Stopped);
+}
+
+TEST_CASE(PREFIX "VFS-to-VFS overwrite preserves existing destination on mid-transfer read error")
+{
+    struct FailingSourceFile final : VFSFile {
+        FailingSourceFile(std::string_view _path, const VFSHostPtr &_host, std::shared_ptr<VFSFile> _inner)
+            : VFSFile(_path, _host), m_Inner(std::move(_inner))
+        {
+        }
+        std::expected<void, Error> Open(unsigned long _open_flags, const VFSCancelChecker &_cancel_checker) override
+        {
+            return m_Inner->Open(_open_flags, _cancel_checker);
+        }
+        bool IsOpened() const override { return m_Inner->IsOpened(); }
+        std::expected<void, Error> Close() override { return m_Inner->Close(); }
+        ReadParadigm GetReadParadigm() const override { return m_Inner->GetReadParadigm(); }
+        std::expected<size_t, Error> Read(void *_buffer, size_t _size) override
+        {
+            if( m_Reads++ > 0 )
+                return std::unexpected(Error{Error::POSIX, EIO});
+            return m_Inner->Read(_buffer, std::min<size_t>(_size, 64));
+        }
+        std::expected<uint64_t, Error> Size() const override { return m_Inner->Size(); }
+        std::expected<uint64_t, Error> Pos() const override { return m_Inner->Pos(); }
+        std::expected<uint64_t, Error> Seek(off_t _off, int _basis) override { return m_Inner->Seek(_off, _basis); }
+        bool Eof() const override { return m_Inner->Eof(); }
+
+    private:
+        std::shared_ptr<VFSFile> m_Inner;
+        int m_Reads = 0;
+    };
+    struct NonNativeHost final : NativeHost {
+        bool fail_source_reads = false;
+        using NativeHost::NativeHost;
+        bool IsNativeFS() const noexcept override { return false; }
+        std::expected<std::shared_ptr<VFSFile>, Error> CreateFile(std::string_view _path,
+                                                                  const VFSCancelChecker &_cancel_checker) override
+        {
+            auto inner = NativeHost::CreateFile(_path, _cancel_checker);
+            if( !inner )
+                return inner;
+            if( fail_source_reads )
+                return std::make_shared<FailingSourceFile>(_path, SharedPtr(), std::move(*inner));
+            return inner;
+        }
+    };
+
+    const TempTestDir src_dir;
+    const TempTestDir dst_dir;
+    const auto src_host = std::make_shared<NonNativeHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+    src_host->fail_source_reads = true;
+    const auto dst_host = std::make_shared<NonNativeHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+
+    REQUIRE(Save(src_dir.directory / "doc.bin", MakeNoise(4096)));
+    const auto original_dst = MakeNoise(512);
+    REQUIRE(Save(dst_dir.directory / "doc.bin", original_dst));
+    REQUIRE(Save(dst_dir.directory / "doc.ref", original_dst));
+
+    CopyingOptions opts;
+    opts.docopy = true;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
+    Copying op(FetchItems(src_dir.directory, {"doc.bin"}, *src_host), dst_dir.directory.native() + "/", dst_host, opts);
+    op.Start();
+    op.Wait();
+    CHECK(op.State() == OperationState::Stopped);
+    CHECK(easy::VFSEasyCompareFiles((dst_dir.directory / "doc.bin").c_str(),
+                                    TestEnv().vfs_native,
+                                    (dst_dir.directory / "doc.ref").c_str(),
+                                    TestEnv().vfs_native) == 0);
+}
+
+TEST_CASE(PREFIX "VFS-to-VFS copy does not retry or mask destination Close() failure")
+{
+    struct FailingCloseHost final : NativeHost {
+        std::atomic<int> total_close_calls{0};
+        using NativeHost::NativeHost;
+        bool IsNativeFS() const noexcept override { return false; }
+        std::expected<std::shared_ptr<VFSFile>, Error> CreateFile(std::string_view _path,
+                                                                  const VFSCancelChecker &_cancel_checker) override
+        {
+            auto inner = NativeHost::CreateFile(_path, _cancel_checker);
+            if( !inner )
+                return inner;
+            struct Wrapper final : VFSFile {
+                std::atomic<int> &counter;
+                std::shared_ptr<VFSFile> inner;
+                Wrapper(std::string_view _p, const VFSHostPtr &_h, std::shared_ptr<VFSFile> _i, std::atomic<int> &_c)
+                    : VFSFile(_p, _h), counter(_c), inner(std::move(_i))
+                {
+                }
+                std::expected<void, Error> Open(unsigned long _f, const VFSCancelChecker &_c) override
+                {
+                    return inner->Open(_f, _c);
+                }
+                bool IsOpened() const override { return inner->IsOpened(); }
+                std::expected<void, Error> Close() override
+                {
+                    const int call = ++counter;
+                    std::ignore = inner->Close();
+                    if( call == 1 )
+                        return std::unexpected(Error{Error::POSIX, ENOSPC});
+                    return {};
+                }
+                ReadParadigm GetReadParadigm() const override { return inner->GetReadParadigm(); }
+                WriteParadigm GetWriteParadigm() const override { return inner->GetWriteParadigm(); }
+                std::expected<size_t, Error> Read(void *_b, size_t _s) override { return inner->Read(_b, _s); }
+                std::expected<size_t, Error> Write(const void *_b, size_t _s) override { return inner->Write(_b, _s); }
+                std::expected<uint64_t, Error> Size() const override { return inner->Size(); }
+                std::expected<uint64_t, Error> Pos() const override { return inner->Pos(); }
+                std::expected<uint64_t, Error> Seek(off_t _o, int _b) override { return inner->Seek(_o, _b); }
+                bool Eof() const override { return inner->Eof(); }
+            };
+            return std::make_shared<Wrapper>(_path, SharedPtr(), std::move(*inner), total_close_calls);
+        }
+    };
+
+    const TempTestDir src_dir;
+    const TempTestDir dst_dir;
+    const auto dst_host = std::make_shared<FailingCloseHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+    REQUIRE(Save(src_dir.directory / "item.bin", MakeNoise(1024)));
+
+    CopyingOptions opts;
+    opts.docopy = true;
+    Copying op(FetchItems(src_dir.directory, {"item.bin"}, *TestEnv().vfs_native),
+               dst_dir.directory.native() + "/",
+               dst_host,
+               opts);
+    op.Start();
+    op.Wait();
+    CHECK(op.State() == OperationState::Stopped);
+    CHECK(dst_host->total_close_calls.load() == 1);
+    CHECK(!std::filesystem::exists(dst_dir.directory / "item.bin"));
+}
+
+TEST_CASE(PREFIX "Copy preserves UF_IMMUTABLE directory by deferring flag until after children are copied")
+{
+    const TempTestDir src_dir;
+    const TempTestDir dst_dir;
+    const auto host = TestEnv().vfs_native;
+    const auto locked_dir = src_dir.directory / "locked";
+    REQUIRE(mkdir(locked_dir.c_str(), 0755) == 0);
+    REQUIRE(Save(locked_dir / "child.txt", MakeNoise(128)));
+    REQUIRE(chflags(locked_dir.c_str(), UF_IMMUTABLE) == 0);
+    const auto unlock_cleanup = at_scope_end([&] {
+        chflags(locked_dir.c_str(), 0);
+        chflags((dst_dir.directory / "locked").c_str(), 0);
+    });
+
+    CopyingOptions opts;
+    opts.docopy = true;
+    opts.copy_unix_flags = true;
+    Copying op(FetchItems(src_dir.directory, {"locked"}, *host), dst_dir.directory.native() + "/", host, opts);
+    RunOperationAndCheckSuccess(op);
+
+    CHECK(std::filesystem::exists(dst_dir.directory / "locked" / "child.txt"));
+    struct stat st{};
+    REQUIRE(stat((dst_dir.directory / "locked").c_str(), &st) == 0);
+    CHECK((st.st_flags & UF_IMMUTABLE) != 0);
+}
+
+TEST_CASE(PREFIX "renaming directory to existing directory with KeepBoth renames whole directory without merging")
+{
+    const TempTestDir tmp_dir;
+    const auto dst_root = tmp_dir.directory / "DirA";
+    const auto src_root = tmp_dir.directory / "DirB";
+    std::filesystem::create_directories(dst_root / "folder");
+    std::filesystem::create_directories(src_root / "folder" / "sub");
+
+    const auto dst_bytes = MakeNoise(128);
+    const auto src_bytes = MakeNoise(256);
+    const auto deep_bytes = MakeNoise(64);
+    REQUIRE(Save(dst_root / "folder" / "existing.txt", dst_bytes));
+    REQUIRE(Save(src_root / "folder" / "new.txt", src_bytes));
+    REQUIRE(Save(src_root / "folder" / "sub" / "deep.txt", deep_bytes));
+
+    CopyingOptions opts;
+    opts.docopy = false;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::KeepBoth;
+    const auto host = TestEnv().vfs_native;
+    Copying op(FetchItems(src_root, {"folder"}, *host), dst_root.native() + "/", host, opts);
+
+    RunOperationAndCheckSuccess(op);
+
+    CHECK(std::filesystem::exists(dst_root / "folder" / "existing.txt"));
+    CHECK_FALSE(std::filesystem::exists(dst_root / "folder" / "new.txt"));
+    CHECK(std::filesystem::exists(dst_root / "folder 2" / "new.txt"));
+    CHECK(std::filesystem::exists(dst_root / "folder 2" / "sub" / "deep.txt"));
+    CHECK_FALSE(std::filesystem::exists(src_root / "folder"));
+    CHECK(op.FirstWrittenDestinationPath() == (dst_root / "folder 2").native());
+    CHECK(op.Statistics().DoneFraction(Statistics::SourceType::Bytes) == Catch::Approx(1.0));
+}
+
+TEST_CASE(PREFIX "renaming nested directory supports merging parent while keeping both on conflicting child dir")
+{
+    const TempTestDir tmp_dir;
+    const auto dst_root = tmp_dir.directory / "DirA";
+    const auto src_root = tmp_dir.directory / "DirB";
+    std::filesystem::create_directories(dst_root / "outer" / "inner");
+    std::filesystem::create_directories(src_root / "outer" / "inner" / "deep");
+
+    REQUIRE(Save(dst_root / "outer" / "inner" / "dst.txt", MakeNoise(32)));
+    REQUIRE(Save(src_root / "outer" / "inner" / "src.txt", MakeNoise(48)));
+    REQUIRE(Save(src_root / "outer" / "inner" / "deep" / "leaf.txt", MakeNoise(16)));
+    REQUIRE(Save(src_root / "outer" / "sibling.txt", MakeNoise(64)));
+
+    CopyingOptions opts;
+    opts.docopy = false;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::Ask;
+    CopyingJobCallbacks callbacks;
+    callbacks.m_OnRenameDestinationAlreadyExists =
+        [](const struct stat &, const struct stat &, const std::string &_path) {
+            if( _path.ends_with("/outer") )
+                return CopyingJobCallbacks::RenameDestExistsResolution::Overwrite;
+            return CopyingJobCallbacks::RenameDestExistsResolution::KeepBoth;
+        };
+
+    const auto host = TestEnv().vfs_native;
+    Copying op(FetchItems(src_root, {"outer"}, *host), dst_root.native() + "/", host, opts);
+    op.SetCallbackHooks(&callbacks);
+
+    RunOperationAndCheckSuccess(op);
+
+    CHECK(std::filesystem::exists(dst_root / "outer" / "inner" / "dst.txt"));
+    CHECK_FALSE(std::filesystem::exists(dst_root / "outer" / "inner" / "src.txt"));
+    CHECK(std::filesystem::exists(dst_root / "outer" / "inner 2" / "src.txt"));
+    CHECK(std::filesystem::exists(dst_root / "outer" / "inner 2" / "deep" / "leaf.txt"));
+    CHECK(std::filesystem::exists(dst_root / "outer" / "sibling.txt"));
+    CHECK_FALSE(std::filesystem::exists(src_root / "outer"));
+    CHECK(op.Statistics().DoneFraction(Statistics::SourceType::Bytes) == Catch::Approx(1.0));
+}
+
+TEST_CASE(PREFIX "renaming VFS directory to existing directory with KeepBoth renames whole directory without merging")
+{
+    struct NonNativeHost final : NativeHost {
+        using NativeHost::NativeHost;
+        bool IsNativeFS() const noexcept override { return false; }
+    };
+
+    const TempTestDir tmp_dir;
+    const auto dst_root = tmp_dir.directory / "DirA";
+    const auto src_root = tmp_dir.directory / "DirB";
+    std::filesystem::create_directories(dst_root / "folder");
+    std::filesystem::create_directories(src_root / "folder" / "sub");
+    REQUIRE(Save(dst_root / "folder" / "existing.txt", MakeNoise(32)));
+    REQUIRE(Save(src_root / "folder" / "new.txt", MakeNoise(64)));
+    REQUIRE(Save(src_root / "folder" / "sub" / "deep.txt", MakeNoise(16)));
+
+    const auto host = std::make_shared<NonNativeHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+    CopyingOptions opts;
+    opts.docopy = false;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::KeepBoth;
+    Copying op(FetchItems(src_root, {"folder"}, *host), dst_root.native() + "/", host, opts);
+
+    RunOperationAndCheckSuccess(op);
+
+    CHECK(std::filesystem::exists(dst_root / "folder" / "existing.txt"));
+    CHECK_FALSE(std::filesystem::exists(dst_root / "folder" / "new.txt"));
+    CHECK(std::filesystem::exists(dst_root / "folder 2" / "new.txt"));
+    CHECK(std::filesystem::exists(dst_root / "folder 2" / "sub" / "deep.txt"));
+    CHECK_FALSE(std::filesystem::exists(src_root / "folder"));
 }
 
 static std::vector<std::byte> MakeNoise(size_t _size)

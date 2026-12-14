@@ -80,12 +80,16 @@ void AttrsChangingJob::ScanItem(unsigned _origin_item)
     if( m_Command.apply_to_subdirs && is_real_dir ) {
         std::vector<std::string> dir_entries;
         while( true ) {
+            if( BlockIfPaused(); IsStopped() )
+                return;
             const auto callback = [&](const VFSDirEnt &_entry) {
+                if( IsStopped() )
+                    return false;
                 dir_entries.emplace_back(_entry.name);
                 return true;
             };
             const std::expected<void, Error> list_rc = vfs.IterateDirectoryListing(path, callback);
-            if( list_rc )
+            if( list_rc || IsStopped() )
                 break;
             switch( m_OnSourceAccessError(list_rc.error(), path, vfs) ) {
                 case SourceAccessErrorResolution::Stop:
@@ -99,8 +103,11 @@ void AttrsChangingJob::ScanItem(unsigned _origin_item)
         }
 
         const auto prefix = &m_Filenames.back();
-        for( auto &dirent : dir_entries )
+        for( auto &dirent : dir_entries ) {
+            if( BlockIfPaused(); IsStopped() )
+                return;
             ScanItem(fmt::format("{}/{}", path, dirent), dirent, _origin_item, prefix);
+        }
     }
 }
 
@@ -109,6 +116,8 @@ void AttrsChangingJob::ScanItem(const std::string &_full_path,
                                 unsigned _origin_item,
                                 const base::chained_strings::node *_prefix)
 {
+    if( BlockIfPaused(); IsStopped() )
+        return;
     const auto &item = m_Command.items[_origin_item];
     auto &vfs = *item.Host();
 
@@ -141,12 +150,16 @@ void AttrsChangingJob::ScanItem(const std::string &_full_path,
     if( m_Command.apply_to_subdirs && is_real_dir ) {
         std::vector<std::string> dir_entries;
         while( true ) {
+            if( BlockIfPaused(); IsStopped() )
+                return;
             const auto callback = [&](const VFSDirEnt &_entry) {
+                if( IsStopped() )
+                    return false;
                 dir_entries.emplace_back(_entry.name);
                 return true;
             };
             const std::expected<void, Error> list_rc = vfs.IterateDirectoryListing(_full_path, callback);
-            if( list_rc )
+            if( list_rc || IsStopped() )
                 break;
             switch( m_OnSourceAccessError(list_rc.error(), _full_path, vfs) ) {
                 case SourceAccessErrorResolution::Stop:
@@ -159,8 +172,11 @@ void AttrsChangingJob::ScanItem(const std::string &_full_path,
             }
         }
         const auto prefix = &m_Filenames.back();
-        for( auto &dirent : dir_entries )
+        for( auto &dirent : dir_entries ) {
+            if( BlockIfPaused(); IsStopped() )
+                return;
             ScanItem(fmt::format("{}/{}", _full_path, dirent), dirent, _origin_item, prefix);
+        }
     }
 }
 
@@ -189,20 +205,30 @@ void AttrsChangingJob::DoChange()
 
 bool AttrsChangingJob::AlterSingleItem(const std::string &_path, VFSHost &_vfs, const VFSStat &_stat)
 {
-    if( m_ChmodCommand )
-        if( !ChmodSingleItem(_path, _vfs, _stat) )
+    // If clearing immutable flags, clear them BEFORE ownage/chmod/times; if setting immutable flags,
+    // apply flags LAST so ownage/chmod/times succeed first. Also apply ownage BEFORE chmod so POSIX
+    // chown does not strip S_ISUID / S_ISGID bits.
+    const bool clearing_immutable =
+        m_ChflagCommand && ((m_ChflagCommand->second & ~m_ChflagCommand->first & (UF_IMMUTABLE | SF_IMMUTABLE)) != 0);
+    if( clearing_immutable ) {
+        if( !ChflagSingleItem(_path, _vfs, _stat) )
             return false;
+    }
 
     if( m_Command.ownage )
         if( !ChownSingleItem(_path, _vfs, _stat) )
             return false;
 
-    if( m_ChflagCommand )
-        if( !ChflagSingleItem(_path, _vfs, _stat) )
+    if( m_ChmodCommand )
+        if( !ChmodSingleItem(_path, _vfs, _stat) )
             return false;
 
     if( m_Command.times )
         if( !ChtimesSingleItem(_path, _vfs, _stat) )
+            return false;
+
+    if( m_ChflagCommand && !clearing_immutable )
+        if( !ChflagSingleItem(_path, _vfs, _stat) )
             return false;
 
     return true;

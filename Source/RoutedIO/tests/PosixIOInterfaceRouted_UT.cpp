@@ -253,11 +253,10 @@ TEST_CASE(PREFIX "escalated requests carry the expected parameters")
     CHECK(io.symlink("target", p("lnk").c_str()) == 0);
     CHECK(io.link(p("file").c_str(), p("hard").c_str()) == 0);
 
-    const std::string uid = std::to_string(::getuid());
+    // Ownership of mkdir'd directories is handed back atomically inside the helper via lchown (no
+    // separate follow-up symlink-following chown RPC).
     const std::vector<std::string> expected = {
         "mkdir path=d mode=489",
-        // a directory created by root is handed back to the user
-        "chown path=d uid=" + uid + " gid=" + std::to_string(static_cast<gid_t>(-1)),
         "rmdir path=d",
         "unlink path=file",
         "rename oldpath=a newpath=b",

@@ -9,7 +9,9 @@
 #include <RoutedIO/RoutedIO.h>
 #include <Utility/PathManip.h>
 #include <algorithm>
+#include <cstdlib>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <thread>
 #include <vector>
@@ -390,14 +392,20 @@ int Fetching::ReadDirAttributesBulk(routedio::PosixIOInterface &_io,
     constexpr size_t attr_buf_size = size_t{1024} * 1024;
     constexpr size_t helper_buf_size = size_t{512} * 1024;
     const size_t call_buf_size = (_prefer_helper || _io.isrouted()) ? helper_buf_size : attr_buf_size;
-    // A per-thread scratch buffer: the flat view enumerates hundreds of thousands of small
-    // directories, and allocating (and zeroing) a megabyte for each of them dominated the scan.
-    // It is deliberately never freed - one buffer per worker thread for the lifetime of the
-    // process, and a thread-local pointer keeps the exit-time destructor out of the picture.
-    thread_local char *tls_attr_buf = nullptr;
-    if( tls_attr_buf == nullptr )
-        tls_attr_buf = new char[attr_buf_size];
-    char *const attr_buf = tls_attr_buf;
+    // A per-thread scratch buffer reused across calls on the same thread and automatically freed
+    // via pthread TLS destructor when ephemeral worker threads (e.g. BuildColumnarListing) exit.
+    static const pthread_key_t attr_buf_key = [] {
+        pthread_key_t k = 0;
+        pthread_key_create(&k, std::free);
+        return k;
+    }();
+    auto *attr_buf = static_cast<char *>(pthread_getspecific(attr_buf_key));
+    if( attr_buf == nullptr ) {
+        attr_buf = static_cast<char *>(std::malloc(attr_buf_size));
+        if( attr_buf == nullptr )
+            return ENOMEM;
+        pthread_setspecific(attr_buf_key, attr_buf);
+    }
     size_t processed_entries = 0;
     CallbackParams params;
     while( true ) {

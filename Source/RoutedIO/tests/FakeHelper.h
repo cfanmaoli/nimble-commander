@@ -21,7 +21,7 @@ class FakeHelper
 public:
     enum class Mode : uint8_t {
         Healthy,         // replies to everything like the current helper
-        Outdated,        // replies like an older helper (protocol 3)
+        Outdated,        // replies like an older helper (protocol 4)
         Silent,          // never replies - like a Mach port held by launchd that cannot spawn the helper
         SilentHeartbeat, // answers the handshake but never the heartbeat
         Drop             // cancels the peer connection on the first message
@@ -44,6 +44,7 @@ public:
               const std::lock_guard lock{m_Lock};
               m_Peers.push_back(static_cast<xpc_connection_t>(xpc_retain(peer)));
           }
+          xpc_connection_set_target_queue(peer, m_Queue);
           xpc_connection_set_event_handler(peer, ^(xpc_object_t _message) {
             if( xpc_get_type(_message) == XPC_TYPE_DICTIONARY )
                 Handle(peer, _message);
@@ -138,7 +139,7 @@ private:
         }
         else if( what == "heartbeat" ) {
             xpc_dictionary_set_bool(reply, "ok", true);
-            xpc_dictionary_set_int64(reply, "protocol", mode == Mode::Outdated ? 3 : 4);
+            xpc_dictionary_set_int64(reply, "protocol", mode == Mode::Outdated ? 4 : 5);
             xpc_dictionary_set_string(reply,
                                       "path",
                                       "/Applications/Nimble Commander-Fork.app/Contents/Library/LaunchServices/"

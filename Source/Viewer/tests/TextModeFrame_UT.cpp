@@ -77,6 +77,55 @@ TEST_CASE(PREFIX "Properly selects text by words")
     CHECK(frame->WordRangeForPosition({100., 100.}).second == 11);
 }
 
+TEST_CASE(PREFIX "Lazy CTLine materialization and LRU cache handle large frames accurately")
+{
+    const auto font = CTFontCreateWithName(CFSTR("Menlo-Regular"), 13., nullptr);
+    const auto release_font = at_scope_end([&] { CFRelease(font); });
+    std::u16string text;
+    text.reserve(800 * 24);
+    for( int i = 0; i < 800; ++i ) {
+        text.append(u"0123456789abcdef");
+        if( i == 400 )
+            text.append(u"_widest_line_here");
+        text.push_back(u'\n');
+    }
+    const auto ws = ProduceWorkingSet(text.data(), static_cast<int>(text.size()));
+    const auto frame = ProduceFrame(ws, 10000., 4, font);
+    REQUIRE(frame->LinesNumber() == 800);
+    // Bounds width should reflect the widest line (line 400) even without materializing all 800 lines up front.
+    CHECK(frame->Bounds().width == Catch::Approx(frame->LineWidth(400)).margin(1.0));
+    // Materializing more than kMaxCachedCTLines (512) lines evicts cleanly and still supports re-materializing line 0.
+    for( int i = 0; i < 700; ++i )
+        REQUIRE(frame->MaterializeLine(i).get() != nullptr);
+    REQUIRE(frame->MaterializeLine(0).get() != nullptr);
+    // Hit testing on a line beyond the cache window returns working-set-global char index.
+    const double line650_y = (650.5) * frame->FontGeometryInfo().LineHeight();
+    const int hit = frame->CharIndexForPosition({0., line650_y});
+    CHECK(hit == frame->Line(650).UniCharsStart());
+}
+
+TEST_CASE(PREFIX "Handles narrow wrapping widths and empty working sets safely")
+{
+    const auto font = CTFontCreateWithName(CFSTR("Menlo-Regular"), 13., nullptr);
+    const auto release_font = at_scope_end([&] { CFRelease(font); });
+
+    // Empty working set must not crash or return invalid range on WordRangeForPosition.
+    const auto empty_ws = ProduceWorkingSet(u"", 0);
+    const auto empty_frame = ProduceFrame(empty_ws, 100., 4, font);
+    CHECK(empty_frame->LinesNumber() == 0);
+    const auto empty_word = empty_frame->WordRangeForPosition({0., 0.});
+    CHECK(empty_word.first == 0);
+    CHECK(empty_word.second == 0);
+
+    // Wrapping width narrower than a single glyph must still advance by at least 1 character per line.
+    const auto narrow_str = u"abcdef";
+    const auto narrow_ws = ProduceWorkingSet(narrow_str, 6);
+    const auto narrow_frame = ProduceFrame(narrow_ws, 1.0, 4, font);
+    CHECK(narrow_frame->LinesNumber() >= 6);
+    for( int i = 0; i < narrow_frame->LinesNumber(); ++i )
+        CHECK(narrow_frame->MaterializeLine(i).get() != nullptr);
+}
+
 static std::shared_ptr<const TextModeFrame> ProduceFrame(std::shared_ptr<const TextModeWorkingSet> _working_set,
                                                          double _wrapping_width,
                                                          int _tab_spaces,
@@ -94,14 +143,15 @@ static std::shared_ptr<const TextModeFrame> ProduceFrame(std::shared_ptr<const T
 
 static std::shared_ptr<const TextModeWorkingSet> ProduceWorkingSet(const char16_t *_chars, const int _chars_number)
 {
-    std::vector<int> offsets(_chars_number, 0);
-    std::ranges::generate(offsets, [offset = -2]() mutable { return offset += 2; });
+    std::vector<int> offsets(static_cast<size_t>(std::max(_chars_number, 1)), 0);
+    for( int i = 0; i < _chars_number; ++i )
+        offsets[static_cast<size_t>(i)] = i * 2;
     TextModeWorkingSet::Source source;
     source.unprocessed_characters = _chars;
     source.mapping_to_byte_offsets = offsets.data();
     source.characters_number = _chars_number;
     source.bytes_offset = 0;
-    source.bytes_offset = static_cast<long>(_chars_number) * 2l;
+    source.bytes_length = _chars_number * 2;
     return std::make_shared<TextModeWorkingSet>(source);
 }
 

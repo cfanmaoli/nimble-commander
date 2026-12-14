@@ -35,7 +35,7 @@ public:
     void SetupTiming();
     void ReportSleptDelta(std::chrono::nanoseconds _time_delta);
 
-    const std::vector<TimePoint> &Data() const;
+    std::vector<TimePoint> Data() const;
 
 public:
     std::atomic_ulong m_Estimated;

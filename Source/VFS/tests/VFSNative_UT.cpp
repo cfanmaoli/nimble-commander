@@ -2,6 +2,7 @@
 #include "Tests.h"
 #include "TestEnv.h"
 #include <NativeSpecialDirectories.h>
+#include <VFS/ColumnarListing.h>
 #include <Base/algo.h>
 #include "../source/Native/Fetching.h"
 #include "../../RoutedIO/source/RoutedIOInterfaces.h"
@@ -927,6 +928,42 @@ TEST_CASE(PREFIX "CalculateDirectorySize sums nested regular files and symlink b
     const auto missing = host().CalculateDirectorySize((tmp.directory / "no_such_dir").native());
     REQUIRE(!missing);
     CHECK(missing.error() == Error{Error::POSIX, ENOENT});
+
+    // Hardlink inside the same subtree must only be counted once.
+    REQUIRE(::link((root / "a.bin").c_str(), (root / "sub2" / "a_hardlink.bin").c_str()) == 0);
+    const auto with_hardlink = host().CalculateDirectorySize(root.native());
+    REQUIRE(with_hardlink);
+    CHECK(*with_hardlink == expected_bytes);
+}
+
+TEST_CASE(PREFIX "BuildColumnarListing handles exact item budget without false truncation")
+{
+    const TestDir tmp;
+    const auto root = tmp.directory / "columnar_exact";
+    REQUIRE(std::filesystem::create_directories(root / "sub"));
+    for( int i = 0; i < 4; ++i ) {
+        std::ofstream f(root / ("f" + std::to_string(i) + ".txt"));
+        f << "x";
+    }
+    for( int i = 0; i < 3; ++i ) {
+        std::ofstream f(root / "sub" / ("s" + std::to_string(i) + ".txt"));
+        f << "y";
+    }
+    // Total entries = 1 dir ("sub") + 4 root files + 3 sub files = 8
+    const auto exact = BuildColumnarListing(TestEnv().vfs_native, root.native(), {}, 8, 100, 4, 10.0, {});
+    CHECK(exact.items == 8);
+    CHECK_FALSE(exact.truncated);
+    REQUIRE(exact.listing != nullptr);
+    CHECK(exact.listing->Count() == 8);
+
+    const auto capped = BuildColumnarListing(TestEnv().vfs_native, root.native(), {}, 7, 100, 4, 10.0, {});
+    CHECK(capped.items == 7);
+    CHECK(capped.truncated);
+
+    // Immediate cancellation across multiple workers must return promptly without deadlocking on queue_cv.
+    const auto cancelled =
+        BuildColumnarListing(TestEnv().vfs_native, root.native(), [] { return true; }, 1000, 100, 4, 10.0, {});
+    CHECK(cancelled.listing == nullptr);
 }
 } // namespace VFSNativeTests
 

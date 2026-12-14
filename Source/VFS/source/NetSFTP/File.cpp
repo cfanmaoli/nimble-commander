@@ -58,12 +58,22 @@ std::expected<void, Error> File::Open(unsigned long _open_flags, const VFSCancel
         }
     }
 
+    std::unique_ptr<Session> old_conn;
+    std::optional<Handle> old_handle;
     {
         const std::lock_guard lock{m_IOLock};
+        old_conn = std::move(m_Connection);
+        old_handle = m_Handle;
         m_Connection = std::move(*conn);
         m_Handle = *handle;
         m_Position = 0;
-        m_Size = static_cast<ssize_t>(attrs->size);
+        m_Size = static_cast<ssize_t>(
+            std::min<uint64_t>(attrs->size, static_cast<uint64_t>(std::numeric_limits<ssize_t>::max())));
+    }
+    if( old_conn ) {
+        if( old_handle )
+            std::ignore = old_conn->Close(*old_handle);
+        sftp_host->ReturnConnection(std::move(old_conn));
     }
 
     return {};
@@ -159,10 +169,16 @@ std::expected<size_t, Error> File::ReadAt(off_t _pos, void *_buf, size_t _size)
     if( !IsOpenedUnlocked() )
         return std::unexpected(Error{Error::POSIX, EINVAL});
 
-    if( _pos >= m_Size || _size == 0 )
+    if( _size == 0 )
         return size_t{0};
 
-    return m_Connection->Read(*m_Handle, static_cast<uint64_t>(_pos), _buf, _size);
+    const auto rc = m_Connection->Read(*m_Handle, static_cast<uint64_t>(_pos), _buf, _size);
+    if( rc && *rc > 0 ) {
+        const ssize_t end_pos = static_cast<ssize_t>(_pos) + static_cast<ssize_t>(*rc);
+        if( end_pos > m_Size )
+            m_Size = end_pos;
+    }
+    return rc;
 }
 
 std::expected<size_t, Error> File::Write(const void *_buf, size_t _size)

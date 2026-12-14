@@ -22,7 +22,8 @@ TextModeIndexedTextLine::TextModeIndexedTextLine(const TextModeIndexedTextLine &
     : m_UniCharsStart(_rhs.m_UniCharsStart), m_UniCharsLen(_rhs.m_UniCharsLen), m_BytesStart(_rhs.m_BytesStart),
       m_BytesLen(_rhs.m_BytesLen), m_Line(_rhs.m_Line)
 {
-    CFRetain(m_Line);
+    if( m_Line != nullptr )
+        CFRetain(m_Line);
 }
 
 TextModeIndexedTextLine::TextModeIndexedTextLine(TextModeIndexedTextLine &&_rhs) noexcept
@@ -53,7 +54,8 @@ TextModeIndexedTextLine &TextModeIndexedTextLine::operator=(const TextModeIndexe
     m_BytesStart = _rhs.m_BytesStart;
     m_BytesLen = _rhs.m_BytesLen;
     m_Line = _rhs.m_Line;
-    CFRetain(m_Line);
+    if( m_Line != nullptr )
+        CFRetain(m_Line);
     return *this;
 }
 

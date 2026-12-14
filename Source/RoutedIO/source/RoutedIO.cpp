@@ -26,7 +26,7 @@ PosixIOInterface &RoutedIO::Default = IOWrappedCreateProxy();
 
 static const char *g_HelperLabel = "info.filesmanager.Files.PrivilegedIOHelperV3";
 static const char *g_HelperPlistName = "info.filesmanager.Files.PrivilegedIOHelperV3.plist";
-static constexpr int64_t g_ExpectedHelperProtocolVersion = 4;
+static constexpr int64_t g_ExpectedHelperProtocolVersion = 5;
 static constexpr std::string_view g_ExpectedHelperPathSuffix =
     "/Contents/Library/LaunchServices/info.filesmanager.Files.PrivilegedIOHelperV3";
 static const char *g_LegacyHelperLabel = "info.filesmanager.Files.PrivilegedIOHelperV2";
@@ -142,25 +142,35 @@ public:
             return false;
         }
 
-        m_AuthRef = auth_ref;
         std::array<std::byte, 32> ext_bytes{};
         memcpy(ext_bytes.data(), &ext_form, sizeof(ext_form));
-        m_AuthExternal = ext_bytes;
+        {
+            const std::lock_guard<std::mutex> lock(m_AuthLock);
+            if( m_AuthRef != nullptr )
+                AuthorizationFree(m_AuthRef, kAuthorizationFlagDefaults);
+            m_AuthRef = auth_ref;
+            m_AuthExternal = ext_bytes;
+        }
         return true;
     }
 
     [[nodiscard]] std::optional<std::array<std::byte, 32>> ExternalizedAuth() const noexcept override
     {
+        const std::lock_guard<std::mutex> lock(m_AuthLock);
         return m_AuthExternal;
     }
 
     void ClearAuth() noexcept override
     {
-        m_AuthExternal.reset();
-        if( m_AuthRef != nullptr ) {
-            AuthorizationFree(m_AuthRef, kAuthorizationFlagDefaults);
+        AuthorizationRef old_ref = nullptr;
+        {
+            const std::lock_guard<std::mutex> lock(m_AuthLock);
+            m_AuthExternal.reset();
+            old_ref = m_AuthRef;
             m_AuthRef = nullptr;
         }
+        if( old_ref != nullptr )
+            AuthorizationFree(old_ref, kAuthorizationFlagDefaults);
     }
 
     xpc_connection_t CreateHelperConnection() override
@@ -173,6 +183,7 @@ public:
     HelperTimeouts Timeouts() override { return {}; }
 
 private:
+    mutable std::mutex m_AuthLock;
     AuthorizationRef m_AuthRef = nullptr;
     std::optional<std::array<std::byte, 32>> m_AuthExternal;
 };
@@ -186,7 +197,11 @@ std::shared_ptr<RoutedIOBackend> MakeSystemRoutedIOBackend()
 
 struct RoutedIO::ConnectionState {
     std::mutex lock;
+    std::mutex connect_lock;
     xpc_connection_t connection = nullptr;
+    uint64_t connection_id = 0;
+    uint64_t next_connection_id = 1;
+    uint64_t disconnect_generation = 0;
 };
 
 static PosixIOInterface &IODirectCreateProxy()
@@ -339,8 +354,10 @@ void RoutedIO::Disconnect() noexcept
     xpc_connection_t connection = nullptr;
     {
         const std::lock_guard<std::mutex> guard(m_ConnectionState->lock);
+        ++m_ConnectionState->disconnect_generation;
         connection = m_ConnectionState->connection;
         m_ConnectionState->connection = nullptr;
+        m_ConnectionState->connection_id = 0;
     }
     if( connection ) {
         xpc_connection_cancel(connection);
@@ -440,10 +457,10 @@ void RoutedIO::TurnOff()
     const std::lock_guard<std::mutex> lifecycle_guard(m_LifecycleLock);
     Log::Info("RoutedIO::Turnoff() called");
 
-    Disconnect();
     m_Enabled = false;
     m_RequiresApproval = false;
     m_AuthenticatedAsAdmin = false;
+    Disconnect();
     m_Backend->ClearAuth();
 
     Log::Info("RoutedIO enabled={}", m_Enabled.load());
@@ -503,8 +520,17 @@ bool RoutedIO::Connect(bool *_timed_out)
     if( _timed_out )
         *_timed_out = false;
 
-    if( ConnectionAvailable() )
-        return true;
+    const std::lock_guard<std::mutex> connect_guard(m_ConnectionState->connect_lock);
+
+    uint64_t start_generation = 0;
+    uint64_t conn_id = 0;
+    {
+        const std::lock_guard<std::mutex> guard(m_ConnectionState->lock);
+        if( m_ConnectionState->connection != nullptr )
+            return true;
+        start_generation = m_ConnectionState->disconnect_generation;
+        conn_id = m_ConnectionState->next_connection_id++;
+    }
 
     if( !m_AuthenticatedAsAdmin ) {
         Log::Error("RoutedIO::Connect() was called without being authenticated as admin");
@@ -517,15 +543,29 @@ bool RoutedIO::Connect(bool *_timed_out)
         return false;
     }
 
-    // The handler must not touch `this`: XPC may deliver the invalidation after RoutedIO is gone.
+    // The handler must not touch `this`: XPC may deliver events after RoutedIO is gone.
+    // Both XPC_ERROR_CONNECTION_INTERRUPTED (helper exited/respawned with fresh unauthenticated
+    // ConnectionContext) and XPC_ERROR_CONNECTION_INVALID must tear down the stale connection so
+    // the next RPC cleanly reconnects and re-authenticates.
     const std::shared_ptr<ConnectionState> state = m_ConnectionState;
+    const auto invalidated = std::make_shared<std::atomic<bool>>(false);
     xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
-      if( xpc_get_type(event) == XPC_TYPE_ERROR && event == XPC_ERROR_CONNECTION_INVALID ) {
-          // Only forget the dead connection; callers of Connection() may still hold the raw pointer,
-          // so it is deliberately not released here.
-          const std::lock_guard<std::mutex> guard(state->lock);
-          if( state->connection == connection )
-              state->connection = nullptr;
+      if( xpc_get_type(event) == XPC_TYPE_ERROR &&
+          (event == XPC_ERROR_CONNECTION_INVALID || event == XPC_ERROR_CONNECTION_INTERRUPTED) ) {
+          invalidated->store(true, std::memory_order_release);
+          xpc_connection_t to_release = nullptr;
+          {
+              const std::lock_guard<std::mutex> guard(state->lock);
+              if( state->connection_id == conn_id && state->connection != nullptr ) {
+                  to_release = state->connection;
+                  state->connection = nullptr;
+                  state->connection_id = 0;
+              }
+          }
+          if( to_release != nullptr ) {
+              xpc_connection_cancel(to_release);
+              xpc_release(to_release);
+          }
       }
     });
 
@@ -540,7 +580,19 @@ bool RoutedIO::Connect(bool *_timed_out)
 
     {
         const std::lock_guard<std::mutex> guard(m_ConnectionState->lock);
+        if( invalidated->load(std::memory_order_acquire) ||
+            m_ConnectionState->disconnect_generation != start_generation || !m_AuthenticatedAsAdmin ) {
+            xpc_connection_cancel(connection);
+            xpc_release(connection);
+            return false;
+        }
+        if( m_ConnectionState->connection != nullptr ) {
+            xpc_connection_cancel(connection);
+            xpc_release(connection);
+            return true;
+        }
         m_ConnectionState->connection = connection;
+        m_ConnectionState->connection_id = conn_id;
     }
     return true;
 }

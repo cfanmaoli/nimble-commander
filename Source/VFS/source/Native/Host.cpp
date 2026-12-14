@@ -39,12 +39,19 @@
 
 namespace nc::vfs {
 
+struct NativeHost::UnmountBridge {
+    std::mutex mutex;
+    bool alive = true;
+    nc::utility::FSEventsFileUpdate *file_update = nullptr;
+};
+
 struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::DirectoryCache> {
     static constexpr size_t kDefaultMinEntries = 10'000;
     static constexpr size_t kMaxEntries = 8;
     static constexpr size_t kMaxTotalBytes = size_t{256} * 1024 * 1024;
+    static constexpr size_t kWarnTrimBytes = size_t{64} * 1024 * 1024;
     static constexpr size_t kMaxDirtyNames = 256;
-    static constexpr auto kTTL = std::chrono::minutes{5};
+    static constexpr auto kTTL = std::chrono::minutes{30};
 
     struct Entry {
         std::string directory;
@@ -60,40 +67,142 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
     std::atomic<size_t> min_entries{kDefaultMinEntries};
     std::mutex mutex;
     std::list<Entry> entries; // MRU at front
+    uint64_t invalidation_epoch = 0;
     dispatch_source_t memory_pressure_source = nullptr;
+    dispatch_source_t expiry_timer_source = nullptr;
 
-    void StartMemoryPressureMonitor()
+    struct PressureCtx {
+        std::weak_ptr<DirectoryCache> cache;
+        dispatch_source_t source = nullptr;
+    };
+
+    void StartMonitors()
     {
-        if( memory_pressure_source != nullptr )
-            return;
-        auto *ctx = new std::weak_ptr<DirectoryCache>(shared_from_this());
-        memory_pressure_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE,
-                                                        0,
-                                                        DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
-                                                        dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+        const std::lock_guard<std::mutex> lock(mutex);
         if( memory_pressure_source == nullptr ) {
-            delete ctx;
-            return;
+            memory_pressure_source =
+                dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE,
+                                       0,
+                                       DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
+                                       dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+            if( memory_pressure_source != nullptr ) {
+                auto *ctx = new PressureCtx{.cache = shared_from_this(), .source = memory_pressure_source};
+                dispatch_set_context(memory_pressure_source, ctx);
+                dispatch_source_set_event_handler_f(memory_pressure_source, [](void *_p) {
+                    auto *const ctx = static_cast<PressureCtx *>(_p);
+                    if( auto self = ctx->cache.lock() ) {
+                        const unsigned long flags = dispatch_source_get_data(ctx->source);
+                        if( (flags & DISPATCH_MEMORYPRESSURE_CRITICAL) != 0 )
+                            self->Clear();
+                        else
+                            self->TrimForWarning();
+                    }
+                });
+                dispatch_source_set_cancel_handler_f(memory_pressure_source,
+                                                     [](void *_p) { delete static_cast<PressureCtx *>(_p); });
+                dispatch_resume(memory_pressure_source);
+            }
         }
-        dispatch_set_context(memory_pressure_source, ctx);
-        dispatch_source_set_event_handler_f(memory_pressure_source, [](void *_p) {
-            if( auto self = static_cast<std::weak_ptr<DirectoryCache> *>(_p)->lock() )
-                self->Clear();
-        });
-        dispatch_source_set_cancel_handler_f(memory_pressure_source,
-                                             [](void *_p) { delete static_cast<std::weak_ptr<DirectoryCache> *>(_p); });
-        dispatch_resume(memory_pressure_source);
+        if( expiry_timer_source == nullptr ) {
+            auto *ctx = new std::weak_ptr<DirectoryCache>(shared_from_this());
+            expiry_timer_source = dispatch_source_create(
+                DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+            if( expiry_timer_source == nullptr ) {
+                delete ctx;
+            }
+            else {
+                constexpr uint64_t kIntervalNs = uint64_t{300} * NSEC_PER_SEC; // 5 min sweep
+                constexpr uint64_t kLeewayNs = uint64_t{60} * NSEC_PER_SEC;
+                dispatch_source_set_timer(
+                    expiry_timer_source, dispatch_time(DISPATCH_TIME_NOW, kIntervalNs), kIntervalNs, kLeewayNs);
+                dispatch_set_context(expiry_timer_source, ctx);
+                dispatch_source_set_event_handler_f(expiry_timer_source, [](void *_p) {
+                    if( auto self = static_cast<std::weak_ptr<DirectoryCache> *>(_p)->lock() )
+                        self->EvictExpired();
+                });
+                dispatch_source_set_cancel_handler_f(
+                    expiry_timer_source, [](void *_p) { delete static_cast<std::weak_ptr<DirectoryCache> *>(_p); });
+                dispatch_resume(expiry_timer_source);
+            }
+        }
     }
 
-    void StopMemoryPressureMonitor()
+    void StopMonitors()
     {
-        if( memory_pressure_source != nullptr ) {
-            dispatch_source_cancel(memory_pressure_source);
-#if !OS_OBJECT_USE_OBJC
-            dispatch_release(memory_pressure_source);
-#endif
+        dispatch_source_t pressure = nullptr;
+        dispatch_source_t timer = nullptr;
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            pressure = memory_pressure_source;
             memory_pressure_source = nullptr;
+            timer = expiry_timer_source;
+            expiry_timer_source = nullptr;
         }
+        if( pressure != nullptr ) {
+            dispatch_source_cancel(pressure);
+#if !OS_OBJECT_USE_OBJC
+            dispatch_release(pressure);
+#endif
+        }
+        if( timer != nullptr ) {
+            dispatch_source_cancel(timer);
+#if !OS_OBJECT_USE_OBJC
+            dispatch_release(timer);
+#endif
+        }
+    }
+
+    uint64_t CurrentEpoch()
+    {
+        const std::lock_guard<std::mutex> lock(mutex);
+        return invalidation_epoch;
+    }
+
+    void TrimForWarning()
+    {
+        std::vector<uint64_t> tickets;
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            size_t kept_bytes = 0;
+            for( auto it = entries.begin(); it != entries.end(); ) {
+                const size_t entry_bytes = it->listing ? it->listing->ApproximateMemoryFootprint() : 0;
+                const bool keep =
+                    !it->invalidated && it->listing != nullptr && (kept_bytes + entry_bytes <= kWarnTrimBytes);
+                if( keep ) {
+                    kept_bytes += entry_bytes;
+                    ++it;
+                }
+                else if( it->patching ) {
+                    ++it;
+                }
+                else {
+                    if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                        tickets.push_back(it->watch_ticket);
+                    it = entries.erase(it);
+                }
+            }
+        }
+        UnregisterTickets(tickets);
+    }
+
+    void EvictExpired()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        std::vector<uint64_t> tickets;
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            for( auto it = entries.begin(); it != entries.end(); ) {
+                if( it->invalidated || !it->listing || (!it->patching && (now - it->last_used) > kTTL) ) {
+                    if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                        tickets.push_back(it->watch_ticket);
+                    it = entries.erase(it);
+                }
+                else {
+                    ++it;
+                }
+            }
+        }
+        UnregisterTickets(tickets);
     }
 
     static unsigned long NormalizeFlags(const unsigned long _flags) noexcept
@@ -114,6 +223,7 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         std::vector<uint64_t> tickets;
         {
             const std::lock_guard<std::mutex> lock(mutex);
+            ++invalidation_epoch;
             tickets.reserve(entries.size());
             for( const auto &e : entries )
                 if( e.watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
@@ -129,6 +239,7 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         std::vector<uint64_t> tickets;
         {
             const std::lock_guard<std::mutex> lock(mutex);
+            ++invalidation_epoch;
             for( auto it = entries.begin(); it != entries.end(); ) {
                 if( it->directory == dir ) {
                     if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
@@ -151,6 +262,7 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         std::vector<uint64_t> tickets;
         {
             const std::lock_guard<std::mutex> lock(mutex);
+            ++invalidation_epoch;
             for( auto it = entries.begin(); it != entries.end(); ) {
                 if( it->directory.starts_with(prefix) ) {
                     if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
@@ -177,20 +289,30 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         const std::string_view name = trimmed.substr(slash + 1);
         if( name.empty() )
             return;
-        const std::lock_guard<std::mutex> lock(mutex);
-        for( auto &e : entries ) {
-            if( e.directory == parent && !e.invalidated ) {
-                e.dirty_names.emplace_back(name);
-                if( e.dirty_names.size() > kMaxDirtyNames ) {
-                    e.invalidated = true;
-                    e.listing.reset();
-                    e.dirty_names.clear();
+        std::vector<uint64_t> tickets;
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            ++invalidation_epoch;
+            for( auto it = entries.begin(); it != entries.end(); ) {
+                if( it->directory == parent && !it->invalidated ) {
+                    it->dirty_names.emplace_back(name);
+                    if( it->dirty_names.size() > kMaxDirtyNames ) {
+                        if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                            tickets.push_back(it->watch_ticket);
+                        it = entries.erase(it);
+                        continue;
+                    }
                 }
+                ++it;
             }
         }
+        UnregisterTickets(tickets);
     }
 
-    void Store(const std::string &_directory, const unsigned long _flags, VFSListingPtr _listing)
+    void Store(const std::string &_directory,
+               const unsigned long _flags,
+               VFSListingPtr _listing,
+               const std::optional<uint64_t> _captured_epoch = std::nullopt)
     {
         if( !_listing || !_listing->IsUniform() || !_listing->HasCommonHost() || !_listing->HasCommonDirectory() )
             return;
@@ -201,8 +323,12 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
             return;
 
         const unsigned long norm_flags = NormalizeFlags(_flags);
+        uint64_t start_epoch = 0;
         {
             const std::lock_guard<std::mutex> lock(mutex);
+            if( _captured_epoch && invalidation_epoch != *_captured_epoch )
+                return; // Mutation/invalidation occurred while enumerating this directory.
+            start_epoch = _captured_epoch.value_or(invalidation_epoch);
             for( auto it = entries.begin(); it != entries.end(); ++it ) {
                 if( it->directory == _directory && it->flags == norm_flags && !it->invalidated && !it->patching &&
                     it->listing == _listing ) {
@@ -218,25 +344,32 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
                 const auto self = weak_self.lock();
                 if( !self )
                     return;
-                const std::lock_guard<std::mutex> lock(self->mutex);
-                for( auto &e : self->entries ) {
-                    if( e.directory != dir || e.flags != norm_flags || e.invalidated )
-                        continue;
-                    if( _changed_names.empty() ) {
-                        e.invalidated = true;
-                        e.listing.reset();
-                        e.dirty_names.clear();
-                    }
-                    else {
-                        for( const auto &name : _changed_names )
-                            e.dirty_names.push_back(name);
-                        if( e.dirty_names.size() > kMaxDirtyNames ) {
-                            e.invalidated = true;
-                            e.listing.reset();
-                            e.dirty_names.clear();
+                std::vector<uint64_t> drop_tickets;
+                {
+                    const std::lock_guard<std::mutex> lock(self->mutex);
+                    for( auto it = self->entries.begin(); it != self->entries.end(); ) {
+                        if( it->directory != dir || it->flags != norm_flags || it->invalidated ) {
+                            ++it;
+                            continue;
                         }
+                        if( _changed_names.empty() ) {
+                            if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                                drop_tickets.push_back(it->watch_ticket);
+                            it = self->entries.erase(it);
+                            continue;
+                        }
+                        for( const auto &name : _changed_names )
+                            it->dirty_names.push_back(name);
+                        if( it->dirty_names.size() > kMaxDirtyNames ) {
+                            if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                                drop_tickets.push_back(it->watch_ticket);
+                            it = self->entries.erase(it);
+                            continue;
+                        }
+                        ++it;
                     }
                 }
+                UnregisterTickets(drop_tickets);
             });
         if( ticket == nc::utility::FSEventsDirUpdate::no_ticket )
             return;
@@ -244,38 +377,44 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         std::vector<uint64_t> old_tickets;
         {
             const std::lock_guard<std::mutex> lock(mutex);
-            for( auto it = entries.begin(); it != entries.end(); ) {
-                if( (it->directory == _directory && it->flags == norm_flags) || it->invalidated ) {
-                    if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
-                        old_tickets.push_back(it->watch_ticket);
-                    it = entries.erase(it);
-                }
-                else {
-                    ++it;
-                }
+            if( invalidation_epoch != start_epoch ) {
+                // Volume unmount or Clear() happened while AddWatchPath was running; drop this entry.
+                old_tickets.push_back(ticket);
             }
-            entries.push_front(Entry{
-                .directory = _directory,
-                .flags = norm_flags,
-                .listing = std::move(_listing),
-                .watch_ticket = ticket,
-                .last_used = std::chrono::steady_clock::now(),
-                .dirty_names = {},
-                .invalidated = false,
-                .patching = false,
-            });
+            else {
+                for( auto it = entries.begin(); it != entries.end(); ) {
+                    if( (it->directory == _directory && it->flags == norm_flags) || it->invalidated ) {
+                        if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                            old_tickets.push_back(it->watch_ticket);
+                        it = entries.erase(it);
+                    }
+                    else {
+                        ++it;
+                    }
+                }
+                entries.push_front(Entry{
+                    .directory = _directory,
+                    .flags = norm_flags,
+                    .listing = std::move(_listing),
+                    .watch_ticket = ticket,
+                    .last_used = std::chrono::steady_clock::now(),
+                    .dirty_names = {},
+                    .invalidated = false,
+                    .patching = false,
+                });
 
-            auto total_bytes = [&] {
-                size_t sum = 0;
-                for( const auto &e : entries )
-                    if( e.listing )
-                        sum += e.listing->ApproximateMemoryFootprint();
-                return sum;
-            };
-            while( entries.size() > 1 && (entries.size() > kMaxEntries || total_bytes() > kMaxTotalBytes) ) {
-                if( entries.back().watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
-                    old_tickets.push_back(entries.back().watch_ticket);
-                entries.pop_back();
+                auto total_bytes = [&] {
+                    size_t sum = 0;
+                    for( const auto &e : entries )
+                        if( e.listing )
+                            sum += e.listing->ApproximateMemoryFootprint();
+                    return sum;
+                };
+                while( entries.size() > 1 && (entries.size() > kMaxEntries || total_bytes() > kMaxTotalBytes) ) {
+                    if( entries.back().watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                        old_tickets.push_back(entries.back().watch_ticket);
+                    entries.pop_back();
+                }
             }
         }
         UnregisterTickets(old_tickets);
@@ -369,19 +508,22 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         const auto finish_patching = at_scope_end([&] {
             if( !started_patching )
                 return;
-            const std::lock_guard<std::mutex> lock(mutex);
-            for( auto &e : entries ) {
-                if( e.directory == _directory && e.flags == norm_flags && e.listing == base ) {
-                    e.patching = false;
-                    if( !patch_resolved ) {
-                        // Do not expose an unpatched base after dirty_names were already drained.
-                        e.invalidated = true;
-                        e.listing.reset();
-                        e.dirty_names.clear();
+            std::vector<uint64_t> drop_tickets;
+            {
+                const std::lock_guard<std::mutex> lock(mutex);
+                for( auto it = entries.begin(); it != entries.end(); ++it ) {
+                    if( it->directory == _directory && it->flags == norm_flags && it->listing == base ) {
+                        it->patching = false;
+                        if( !patch_resolved ) {
+                            if( it->watch_ticket != nc::utility::FSEventsDirUpdate::no_ticket )
+                                drop_tickets.push_back(it->watch_ticket);
+                            entries.erase(it);
+                        }
+                        break;
                     }
-                    break;
                 }
             }
+            UnregisterTickets(drop_tickets);
         });
 
         if( !base )
@@ -537,24 +679,43 @@ VFSMeta NativeHost::Meta()
 NativeHost::NativeHost(nc::utility::NativeFSManager &_native_fs_man,
                        nc::utility::FSEventsFileUpdate &_fsevents_file_update)
     : Host("", nullptr, UniqueTag), m_NativeFSManager(_native_fs_man), m_FSEventsFileUpdate(_fsevents_file_update),
-      m_DirectoryCache(std::make_shared<DirectoryCache>())
+      m_DirectoryCache(std::make_shared<DirectoryCache>()), m_UnmountBridge(std::make_shared<UnmountBridge>())
 {
     AddFeatures(HostFeatures::FetchUsers | HostFeatures::FetchGroups | HostFeatures::SetOwnership |
                 HostFeatures::SetFlags | HostFeatures::SetPermissions | HostFeatures::SetTimes);
-    m_DirectoryCache->StartMemoryPressureMonitor();
-    m_UnmountObserverTicket = m_NativeFSManager.AddWillUnmountObserver([this](const std::string &_mount_path) {
-        if( m_DirectoryCache )
-            m_DirectoryCache->InvalidateVolume(_mount_path);
-        m_FSEventsFileUpdate.OnVolumeWillUnmount(_mount_path);
-    });
+    m_UnmountBridge->file_update = &_fsevents_file_update;
+    m_DirectoryCache->StartMonitors();
+    std::weak_ptr<DirectoryCache> weak_cache = m_DirectoryCache;
+    std::shared_ptr<UnmountBridge> bridge = m_UnmountBridge;
+    m_UnmountObserverTicket =
+        m_NativeFSManager.AddWillUnmountObserver([weak_cache, bridge](const std::string &_mount_path) {
+            if( auto cache = weak_cache.lock() )
+                cache->InvalidateVolume(_mount_path);
+            auto notify_file_update = [bridge, _mount_path] {
+                const std::lock_guard<std::mutex> lock(bridge->mutex);
+                if( bridge->alive && bridge->file_update != nullptr )
+                    bridge->file_update->OnVolumeWillUnmount(_mount_path);
+            };
+            // OnVolumeWillUnmount requires the main queue; never hold bridge->mutex across a
+            // cross-thread dispatch_sync(main) to avoid AB-BA deadlock with main-thread ~NativeHost().
+            if( dispatch_is_main_queue() )
+                notify_file_update();
+            else
+                dispatch_to_main_queue(std::move(notify_file_update));
+        });
 }
 
 NativeHost::~NativeHost()
 {
+    if( m_UnmountBridge ) {
+        const std::lock_guard<std::mutex> lock(m_UnmountBridge->mutex);
+        m_UnmountBridge->alive = false;
+        m_UnmountBridge->file_update = nullptr;
+    }
     if( m_UnmountObserverTicket != 0 )
         m_NativeFSManager.RemoveWillUnmountObserver(m_UnmountObserverTicket);
     if( m_DirectoryCache ) {
-        m_DirectoryCache->StopMemoryPressureMonitor();
+        m_DirectoryCache->StopMonitors();
         m_DirectoryCache->Clear();
     }
 }
@@ -579,6 +740,12 @@ void NativeHost::ClearDirectoryCache()
 {
     if( m_DirectoryCache )
         m_DirectoryCache->Clear();
+}
+
+void NativeHost::InvalidateDirectoryCacheFor(const std::string_view _directory)
+{
+    if( m_DirectoryCache && !_directory.empty() )
+        m_DirectoryCache->InvalidateVolume(_directory);
 }
 
 void NativeHost::NotifyPathMutated(const std::string_view _path)
@@ -660,6 +827,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
             return std::unexpected(Error{Error::POSIX, ECANCELED});
     }
 
+    const uint64_t fetch_epoch = m_DirectoryCache ? m_DirectoryCache->CurrentEpoch() : 0;
     const auto need_to_add_dot_dot = !(_flags & VFSFlags::F_NoDotDot) && _path != "/";
     auto &io = routedio::RoutedIO::InterfaceForAccess(path.c_str(), R_OK);
     int fd = routedio::RoutedIO::Direct.open(path.c_str(), O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC);
@@ -799,10 +967,10 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
                 };
                 // read an actual link path
                 char linkpath[MAXPATHLEN];
-                ssize_t sz = opened_via_helper ? io.readlink(make_full_path().c_str(), linkpath, MAXPATHLEN)
-                                               : readlinkat(fd, filename_c, linkpath, MAXPATHLEN);
+                ssize_t sz = opened_via_helper ? io.readlink(make_full_path().c_str(), linkpath, sizeof(linkpath) - 1)
+                                               : readlinkat(fd, filename_c, linkpath, sizeof(linkpath) - 1);
                 if( !opened_via_helper && sz < 0 && (errno == EACCES || errno == EPERM) && io.isrouted() ) {
-                    sz = io.readlink(make_full_path().c_str(), linkpath, MAXPATHLEN);
+                    sz = io.readlink(make_full_path().c_str(), linkpath, sizeof(linkpath) - 1);
                 }
                 if( sz >= 0 ) {
                     linkpath[sz] = 0;
@@ -832,17 +1000,15 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
             // Fetch FinderTags if they were requested AND
             // if an entry doesn't have an EF_NO_XATTRS flag (to do less unnecessary syscalls).
             if( chunk_tags_enabled && (ext_flags.empty() || !(ext_flags[n] & EF_NO_XATTRS)) ) {
-                // TODO: is it worth routing the I/O here? guess not atm
-                const int entry_fd = openat(fd, filename_c, O_RDONLY | O_NONBLOCK | O_SYMLINK | O_CLOEXEC);
-                if( entry_fd >= 0 ) {
-                    const auto close_entry_fd = at_scope_end([entry_fd] { close(entry_fd); });
+                std::string full;
+                full.reserve(directory_path.size() + filename.size());
+                full.append(directory_path);
+                full.append(filename);
+                if( auto tags = utility::Tags::ReadTags(std::filesystem::path{full}); !tags.empty() ) {
+                    Log::Debug("Extracted the tags of the file '{}': {}", filename, fmt::join(tags, ", "));
 
-                    if( auto tags = utility::Tags::ReadTags(entry_fd); !tags.empty() ) {
-                        Log::Debug("Extracted the tags of the file '{}': {}", filename, fmt::join(tags, ", "));
-
-                        const std::lock_guard<std::mutex> lock(listing_source_tags_mut);
-                        listing_source.tags.emplace(n, std::move(tags));
-                    }
+                    const std::lock_guard<std::mutex> lock(listing_source_tags_mut);
+                    listing_source.tags.emplace(n, std::move(tags));
                 }
             }
         };
@@ -994,7 +1160,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     // And, finally, compose the listing source into a compact immutable listing object.
     VFSListingPtr listing = VFSListing::Build(std::move(listing_source));
     if( !opened_via_helper && m_DirectoryCache )
-        m_DirectoryCache->Store(directory_path, _flags, listing);
+        m_DirectoryCache->Store(directory_path, _flags, listing, fetch_epoch);
 
     if( std::getenv("NC_PERF_LOG") != nullptr ) {
         using namespace std::chrono;
@@ -1104,7 +1270,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchSingleItemListing(std::stri
     if( listing_source.unix_types[0] == DT_LNK ) {
         // read an actual link path
         char linkpath[MAXPATHLEN];
-        const ssize_t sz = io.readlink(path.c_str(), linkpath, MAXPATHLEN);
+        const ssize_t sz = io.readlink(path.c_str(), linkpath, sizeof(linkpath) - 1);
         if( sz != -1 ) {
             linkpath[sz] = 0;
             listing_source.symlinks.insert(0, linkpath);
@@ -1220,44 +1386,115 @@ static std::expected<void, Error> CalculateDirectoriesSizesHelper(std::string &_
     return {};
 }
 
+static int OpenDirectoryLongPath(std::string_view _path) noexcept
+{
+    std::string path_str(_path);
+    int fd = ::open(path_str.c_str(), O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC);
+    if( fd >= 0 || errno != ENAMETOOLONG || _path.empty() || _path[0] != '/' )
+        return fd;
+
+    // Walk components with openat() so paths longer than PATH_MAX still open cleanly.
+    int cur = ::open("/", O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC);
+    if( cur < 0 )
+        return -1;
+    size_t pos = 1;
+    while( pos < _path.size() ) {
+        while( pos < _path.size() && _path[pos] == '/' )
+            ++pos;
+        if( pos >= _path.size() )
+            break;
+        size_t next_slash = _path.find('/', pos);
+        if( next_slash == std::string_view::npos )
+            next_slash = _path.size();
+        const std::string comp(_path.substr(pos, next_slash - pos));
+        const int next_fd = ::openat(cur, comp.c_str(), O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC);
+        const int saved_errno = (next_fd < 0) ? errno : 0;
+        ::close(cur);
+        if( next_fd < 0 ) {
+            errno = saved_errno;
+            return -1;
+        }
+        cur = next_fd;
+        pos = next_slash + 1;
+    }
+    return cur;
+}
+
 static std::optional<std::expected<uint64_t, Error>>
 TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChecker &_cancel_checker)
 {
-    if( routedio::RoutedIO::Instance().Enabled() )
-        return std::nullopt;
-
     std::string root_dir(_path);
-    const int root_fd = ::open(root_dir.c_str(), O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC);
-    if( root_fd < 0 )
+    const int root_fd = OpenDirectoryLongPath(root_dir);
+    if( root_fd < 0 ) {
+        if( (errno == EACCES || errno == EPERM) && routedio::RoutedIO::Instance().Enabled() )
+            return std::nullopt;
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
+    }
 
     attrlist al{};
     al.bitmapcount = ATTR_BIT_MAP_COUNT;
-    al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_OBJTYPE;
-    al.fileattr = ATTR_FILE_DATALENGTH;
+    al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_OBJTYPE | ATTR_CMN_FILEID;
+    al.fileattr = ATTR_FILE_LINKCOUNT | ATTR_FILE_DATALENGTH;
     constexpr uint64_t bulk_opts = FSOPT_NOFOLLOW;
+    constexpr size_t kBulkBufSize = size_t{256} * 1024;
 
     std::atomic_bool cancelled{false};
     std::atomic_uint64_t total_size{0};
 
-    auto scan_opened_dir =
-        [&](int _dir_fd, const std::string &_dir_path, std::vector<std::string> &_subdirs, bool _probe_root) -> int {
-        alignas(8) thread_local char tls_buf[65536];
+    // Deduplicate hardlinks (nlink > 1) within the same traversal using (st_dev, file_id).
+    struct HardlinkKey {
+        dev_t dev = 0;
+        uint64_t file_id = 0;
+        bool operator==(const HardlinkKey &) const noexcept = default;
+    };
+    struct HardlinkHash {
+        using is_avalanching = void;
+        size_t operator()(const HardlinkKey &_k) const noexcept
+        {
+            const uint64_t h1 = ankerl::unordered_dense::hash<uint64_t>{}(static_cast<uint64_t>(_k.dev));
+            const uint64_t h2 = ankerl::unordered_dense::hash<uint64_t>{}(_k.file_id);
+            return static_cast<size_t>(h1 ^ (h2 * 0x9e3779b97f4a7c15ULL));
+        }
+    };
+    std::mutex hardlink_mutex;
+    ankerl::unordered_dense::set<HardlinkKey, HardlinkHash> seen_hardlinks;
+    auto should_count_hardlink = [&](dev_t _dev, uint64_t _file_id) -> bool {
+        if( _file_id == 0 )
+            return true;
+        const std::lock_guard lock{hardlink_mutex};
+        return seen_hardlinks.emplace(HardlinkKey{.dev = _dev, .file_id = _file_id}).second;
+    };
+
+    auto is_bulk_fallback_errno = [](int _err) noexcept {
+        return _err == ENOTSUP || _err == EOPNOTSUPP || _err == ENOSYS || _err == EINVAL || _err == EACCES ||
+               _err == EPERM;
+    };
+
+    auto scan_opened_dir = [&](int _dir_fd,
+                               const std::string &_dir_path,
+                               std::vector<char> &_buf,
+                               std::vector<std::string> &_subdirs) -> int {
+        struct stat dir_st{};
+        const dev_t dir_dev = (::fstat(_dir_fd, &dir_st) == 0) ? dir_st.st_dev : 0;
+
         std::string prefix = _dir_path;
         if( prefix.empty() || prefix.back() != '/' )
             prefix.push_back('/');
 
         uint64_t local_size = 0;
         bool first_batch = true;
+        const char *const buf_end = _buf.data() + _buf.size();
         while( true ) {
             if( cancelled.load(std::memory_order_relaxed) || (_cancel_checker && _cancel_checker()) ) {
                 cancelled.store(true, std::memory_order_relaxed);
                 break;
             }
-            const int count = ::getattrlistbulk(_dir_fd, &al, tls_buf, sizeof(tls_buf), bulk_opts);
+            const int count = ::getattrlistbulk(_dir_fd, &al, _buf.data(), _buf.size(), bulk_opts);
             if( count < 0 ) {
                 const int err = errno;
-                if( _probe_root && first_batch && (err == ENOTSUP || err == EINVAL || err == EACCES || err == EPERM) )
+                if( err == EINTR )
+                    continue;
+                if( first_batch && is_bulk_fallback_errno(err) )
                     return err;
                 break;
             }
@@ -1265,15 +1502,17 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
             if( count == 0 )
                 break;
 
-            const char *entry_start = tls_buf;
+            const char *entry_start = _buf.data();
             for( int i = 0; i < count; ++i ) {
-                const char *field = entry_start;
-                uint32_t length = 0;
-                std::memcpy(&length, field, sizeof(length));
-                if( length == 0 )
+                if( entry_start + sizeof(uint32_t) > buf_end )
                     break;
-                entry_start += length;
-                field += sizeof(length);
+                uint32_t length = 0;
+                std::memcpy(&length, entry_start, sizeof(length));
+                if( length < sizeof(uint32_t) + sizeof(attribute_set_t) || entry_start + length > buf_end )
+                    break;
+                const char *const entry_end = entry_start + length;
+                const char *field = entry_start + sizeof(length);
+                entry_start = entry_end;
 
                 attribute_set_t returned{};
                 std::memcpy(&returned, field, sizeof(returned));
@@ -1284,9 +1523,15 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
 
                 const char *name = nullptr;
                 if( (returned.commonattr & ATTR_CMN_NAME) != 0 ) {
+                    if( field + sizeof(attrreference_t) > entry_end )
+                        continue;
                     attrreference_t ref{};
                     std::memcpy(&ref, field, sizeof(ref));
-                    name = field + ref.attr_dataoffset;
+                    const char *const cand = field + ref.attr_dataoffset;
+                    if( ref.attr_dataoffset < 0 || ref.attr_length == 0 || cand < field ||
+                        cand + ref.attr_length > entry_end || cand[ref.attr_length - 1] != '\0' )
+                        continue;
+                    name = cand;
                     field += sizeof(ref);
                 }
                 else {
@@ -1298,13 +1543,33 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
 
                 fsobj_type_t obj_type = VNON;
                 if( (returned.commonattr & ATTR_CMN_OBJTYPE) != 0 ) {
+                    if( field + sizeof(obj_type) > entry_end )
+                        continue;
                     std::memcpy(&obj_type, field, sizeof(obj_type));
                     field += sizeof(obj_type);
+                }
+
+                uint64_t file_id = 0;
+                if( (returned.commonattr & ATTR_CMN_FILEID) != 0 ) {
+                    if( field + sizeof(file_id) > entry_end )
+                        continue;
+                    std::memcpy(&file_id, field, sizeof(file_id));
+                    field += sizeof(file_id);
+                }
+
+                uint32_t link_count = 1;
+                if( (returned.fileattr & ATTR_FILE_LINKCOUNT) != 0 ) {
+                    if( field + sizeof(link_count) > entry_end )
+                        continue;
+                    std::memcpy(&link_count, field, sizeof(link_count));
+                    field += sizeof(link_count);
                 }
 
                 off_t data_len = -1;
                 bool has_data_len = false;
                 if( (returned.fileattr & ATTR_FILE_DATALENGTH) != 0 ) {
+                    if( field + sizeof(data_len) > entry_end )
+                        continue;
                     std::memcpy(&data_len, field, sizeof(data_len));
                     field += sizeof(data_len);
                     has_data_len = true;
@@ -1317,12 +1582,17 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
                 }
                 else if( obj_type == VREG || obj_type == VLNK ) {
                     if( has_data_len && data_len >= 0 ) {
+                        if( obj_type == VREG && link_count > 1 && !should_count_hardlink(dir_dev, file_id) )
+                            continue;
                         local_size += static_cast<uint64_t>(data_len);
                     }
                     else {
                         struct stat st{};
-                        if( ::fstatat(_dir_fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 )
+                        if( ::fstatat(_dir_fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 ) {
+                            if( S_ISREG(st.st_mode) && st.st_nlink > 1 && !should_count_hardlink(st.st_dev, st.st_ino) )
+                                continue;
                             local_size += static_cast<uint64_t>(std::max<off_t>(st.st_size, 0));
+                        }
                     }
                 }
                 else if( obj_type == VNON ) {
@@ -1334,6 +1604,8 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
                             _subdirs.emplace_back(std::move(sub));
                         }
                         else if( S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ) {
+                            if( S_ISREG(st.st_mode) && st.st_nlink > 1 && !should_count_hardlink(st.st_dev, st.st_ino) )
+                                continue;
                             local_size += static_cast<uint64_t>(std::max<off_t>(st.st_size, 0));
                         }
                     }
@@ -1345,8 +1617,9 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
         return 0;
     };
 
+    std::vector<char> root_buf(kBulkBufSize);
     std::vector<std::string> initial_subdirs;
-    const int probe_err = scan_opened_dir(root_fd, root_dir, initial_subdirs, true);
+    const int probe_err = scan_opened_dir(root_fd, root_dir, root_buf, initial_subdirs);
     ::close(root_fd);
     if( probe_err != 0 )
         return std::nullopt; // Fall back to RoutedIO / opendir+lstat helper
@@ -1355,16 +1628,25 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
     if( initial_subdirs.empty() )
         return total_size.load(std::memory_order_relaxed);
 
+    auto fallback_scan_subtree = [&](std::string _sub_path) {
+        dispatch_queue stat_queue("VFSNativeHost.CalculateDirectoriesSizes.SubFallback");
+        std::atomic_uint64_t sub_size{0};
+        std::ignore = CalculateDirectoriesSizesHelper(_sub_path, cancelled, _cancel_checker, stat_queue, sub_size);
+        stat_queue.sync([] {});
+        if( const uint64_t sz = sub_size.load(std::memory_order_relaxed); sz > 0 )
+            total_size.fetch_add(sz, std::memory_order_relaxed);
+    };
+
     std::mutex queue_mutex;
     std::condition_variable queue_cv;
     std::deque<std::string> dir_queue(std::make_move_iterator(initial_subdirs.begin()),
                                       std::make_move_iterator(initial_subdirs.end()));
     size_t active_workers = 0;
 
-    const unsigned max_workers = std::min<unsigned>(8u, std::max(1u, std::thread::hardware_concurrency()));
-    const unsigned worker_count = std::min<unsigned>(max_workers, static_cast<unsigned>(dir_queue.size() + 1));
+    const unsigned worker_count = std::min<unsigned>(8u, std::max(1u, std::thread::hardware_concurrency()));
 
     auto worker_fn = [&] {
+        std::vector<char> buf(kBulkBufSize);
         std::vector<std::string> subdirs;
         while( true ) {
             std::string next_dir;
@@ -1373,10 +1655,11 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
                 queue_cv.wait(lock, [&] {
                     return cancelled.load(std::memory_order_relaxed) || !dir_queue.empty() || active_workers == 0;
                 });
-                if( cancelled.load(std::memory_order_relaxed) )
+                if( cancelled.load(std::memory_order_relaxed) || dir_queue.empty() ) {
+                    lock.unlock();
+                    queue_cv.notify_all();
                     return;
-                if( dir_queue.empty() )
-                    return;
+                }
                 // LIFO pop keeps traversal depth-first so dir_queue memory stays O(depth * fanout)
                 next_dir = std::move(dir_queue.back());
                 dir_queue.pop_back();
@@ -1384,10 +1667,21 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
             }
 
             subdirs.clear();
-            const int fd = ::open(next_dir.c_str(), O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC);
+            int fd = -1;
+            int open_err = 0;
+            do {
+                fd = OpenDirectoryLongPath(next_dir);
+                open_err = (fd < 0) ? errno : 0;
+            } while( fd < 0 && open_err == EINTR );
             if( fd >= 0 ) {
-                scan_opened_dir(fd, next_dir, subdirs, false);
+                const int sub_err = scan_opened_dir(fd, next_dir, buf, subdirs);
                 ::close(fd);
+                if( sub_err != 0 && !cancelled.load(std::memory_order_relaxed) )
+                    fallback_scan_subtree(next_dir);
+            }
+            else if( open_err == EMFILE || open_err == ENFILE ||
+                     ((open_err == EACCES || open_err == EPERM) && routedio::RoutedIO::Instance().Enabled()) ) {
+                fallback_scan_subtree(next_dir);
             }
 
             {

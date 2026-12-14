@@ -315,10 +315,11 @@ static const double g_HexModeViewTopInset = 1.;
     }
     else {
         // nope, we need to perform I/O to move the file window
-        const auto desired_wnd_pos =
-            std::clamp(_offset - (static_cast<int64_t>(m_Backend->RawSize()) / 2),
-                       static_cast<int64_t>(0),
-                       static_cast<int64_t>(m_Backend->FileSize()) - static_cast<int64_t>(m_Backend->RawSize()));
+        const int64_t max_wnd_pos = (m_Backend->FileSize() > m_Backend->RawSize())
+                                        ? static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize())
+                                        : int64_t{0};
+        const auto desired_wnd_pos = std::clamp(
+            _offset - (static_cast<int64_t>(m_Backend->RawSize()) / 2), static_cast<int64_t>(0), max_wnd_pos);
 
         const auto rc = [self.delegate hexModeView:self requestsSyncBackendWindowMovementAt:desired_wnd_pos];
         if( !rc )
@@ -408,11 +409,14 @@ static const double g_HexModeViewTopInset = 1.;
         const auto old_anchor_glob_offset =
             static_cast<long>(old_frame->RowAtIndex(old_anchor_row_index).BytesStart()) +
             old_frame->WorkingSet().GlobalOffset();
+        const int64_t max_wnd_pos = (m_Backend->FileSize() > m_Backend->RawSize())
+                                        ? static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize())
+                                        : int64_t{0};
         const auto desired_window_offset =
             std::clamp(old_anchor_glob_offset - static_cast<int64_t>(m_Backend->RawSize()) +
                            (static_cast<int64_t>(m_Backend->RawSize()) / 4),
                        static_cast<int64_t>(0),
-                       static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize()));
+                       max_wnd_pos);
 
         const auto rc = [self.delegate hexModeView:self requestsSyncBackendWindowMovementAt:desired_window_offset];
         if( !rc )
@@ -453,8 +457,10 @@ static const double g_HexModeViewTopInset = 1.;
         const auto raw_desired =
             std::max<int64_t>(old_anchor_glob_offset - (static_cast<int64_t>(m_Backend->RawSize()) / 4),
                               static_cast<int64_t>(m_Backend->FilePos()) + 16);
-        const auto desired_window_offset = std::clamp(
-            raw_desired, static_cast<int64_t>(0), static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize()));
+        const int64_t max_wnd_pos = (m_Backend->FileSize() > m_Backend->RawSize())
+                                        ? static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize())
+                                        : int64_t{0};
+        const auto desired_window_offset = std::clamp(raw_desired, static_cast<int64_t>(0), max_wnd_pos);
 
         if( desired_window_offset <= static_cast<int64_t>(m_Backend->FilePos()) )
             return false; // singular situation. don't handle for now.
@@ -467,7 +473,7 @@ static const double g_HexModeViewTopInset = 1.;
 
         auto new_offset =
             nc::viewer::HexModeLayout::FindEqualVerticalOffsetForRebuiltFrame(*old_frame, scroll_offset.row, *m_Frame);
-        if( scroll_offset.row + m_Layout->RowsInView() < m_Frame->NumberOfRows() )
+        if( new_offset + m_Layout->RowsInView() < m_Frame->NumberOfRows() )
             new_offset++;
 
         m_Layout->SetOffset({.row = new_offset, .smooth = scroll_offset.smooth});

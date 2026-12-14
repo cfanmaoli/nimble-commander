@@ -10,6 +10,9 @@
 #include <list>
 #include <mutex>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace nc::utility {
 class TemporaryFileStorage;
@@ -39,6 +42,10 @@ public:
     // Removes all cached extracted temporary files/directories from disk immediately.
     void Purge() noexcept;
 
+    // Pins/unpins an active local preview path so LRU eviction never unlinks a file currently open in QuickLook.
+    void PinPath(const std::filesystem::path &_local_path) noexcept;
+    void UnpinPath(const std::filesystem::path &_local_path) noexcept;
+
     [[nodiscard]] size_t CachedItemsCount() const noexcept;
     [[nodiscard]] uint64_t CachedBytes() const noexcept;
 
@@ -53,6 +60,9 @@ private:
         std::filesystem::path local_path;
         uint64_t disk_bytes = 0;
     };
+
+    bool IsPinnedLocked(const std::filesystem::path &_local_path) const noexcept;
+    void ScheduleRemovalLocked(std::filesystem::path _local_path, std::vector<std::filesystem::path> &_to_remove);
 
     NSURL *LookupCached(const VFSHostPtr &_host,
                         const std::string &_path,
@@ -75,6 +85,9 @@ private:
     size_t m_MaxCachedItems;
     mutable std::mutex m_CacheLock;
     std::list<CacheEntry> m_Cache; // MRU at front
+    std::vector<std::filesystem::path> m_UncachedTempPaths;
+    std::unordered_map<std::string, size_t> m_PinnedPaths;
+    std::unordered_set<std::string> m_DeferredRemovals;
     uint64_t m_TotalCachedBytes = 0;
 };
 

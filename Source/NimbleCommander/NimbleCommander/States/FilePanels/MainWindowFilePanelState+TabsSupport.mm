@@ -31,6 +31,7 @@ using namespace nc::panel;
     if( const auto panel_view = nc::objc_cast<PanelView>(tabViewItem.view) ) {
         [self.window makeFirstResponder:panel_view];
         if( PanelController *const pc = nc::objc_cast<PanelController>(panel_view.delegate) ) {
+            [pc triggerDeferredInitialLoadIfNeeded];
             const auto side = [self isLeftController:pc] ? NCPanelOverlaySideLeft : NCPanelOverlaySideRight;
             [m_OverlayHost handleTabSwitchToPanel:pc onSide:side];
             [self synchronizeTerminalInOppositePanelWithPanel:pc];
@@ -48,6 +49,7 @@ using namespace nc::panel;
             return;
         [self.window makeFirstResponder:panel_view];
         if( PanelController *const pc = nc::objc_cast<PanelController>(panel_view.delegate) ) {
+            [pc triggerDeferredInitialLoadIfNeeded];
             const auto side = [self isLeftController:pc] ? NCPanelOverlaySideLeft : NCPanelOverlaySideRight;
             [m_OverlayHost handleTabSwitchToPanel:pc onSide:side];
             [self synchronizeTerminalInOppositePanelWithPanel:pc];
@@ -98,6 +100,15 @@ using namespace nc::panel;
 
 static std::string TabNameForController(PanelController *_controller)
 {
+    if( !_controller.data.IsLoaded() && _controller.pendingInitialLocation ) {
+        const std::filesystem::path p = _controller.pendingInitialLocation->path;
+        if( p == "/" )
+            return "/";
+        std::string name = p.filename().native();
+        if( name.empty() )
+            name = p.parent_path().filename().native();
+        return name.empty() ? "/" : name;
+    }
     const std::filesystem::path p = _controller.currentDirectoryPath;
     std::string name = p == "/" ? p.native() : p.parent_path().filename().native();
     if( name == "/" && _controller.isUniform && _controller.vfs->Parent() ) {

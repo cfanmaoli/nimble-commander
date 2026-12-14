@@ -14,8 +14,16 @@
 #include <sys/stat.h>
 
 static const std::chrono::nanoseconds g_DebounceDelay = std::chrono::milliseconds{16};
-static const std::chrono::nanoseconds g_NativeDebounceDelay = std::chrono::milliseconds{30};
-static const std::chrono::nanoseconds g_RapidNativeScrubWindow = std::chrono::milliseconds{80};
+static const std::chrono::nanoseconds g_VFSDebounceDelay = std::chrono::milliseconds{130};
+static const std::chrono::nanoseconds g_NativeDebounceDelay = std::chrono::milliseconds{110};
+static const std::chrono::nanoseconds g_RapidNativeScrubWindow = std::chrono::milliseconds{200};
+
+static dispatch_queue_t GalleryVFSSerialQueue() noexcept
+{
+    static dispatch_queue_t q =
+        dispatch_queue_create("com.magnumbytes.NimbleCommander.GalleryVFS", DISPATCH_QUEUE_SERIAL);
+    return q;
+}
 
 static bool IsGalleryPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
 {
@@ -48,10 +56,11 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     NSColor *m_BackgroundColor;
     QLPreviewView *m_QLView;
     NSImageView *m_FallbackImageView;
-    std::atomic_ullong m_CurrentTicket;
+    std::shared_ptr<std::atomic_ullong> m_CurrentTicket;
     std::chrono::steady_clock::time_point m_LastPreviewSwitchTime;
 
     std::filesystem::path m_CurrentPath;
+    std::filesystem::path m_PinnedVFSPath;
     VFSHostWeakPtr m_CurrentHost;
 
     // It's a workaround for the macOS bug reported in FB9809109/FB5352643.
@@ -73,7 +82,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     m_UTIDB = &_UTIDB;
     m_VFSBridge = &_ql_vfs_bridge;
     m_CurrentPreviewIsHazardous = false;
-    m_CurrentTicket = 0;
+    m_CurrentTicket = std::make_shared<std::atomic_ullong>(0);
     m_LastPreviewSwitchTime = {};
 
     self.translatesAutoresizingMaskIntoConstraints = false;
@@ -121,10 +130,30 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
 
 - (void)dealloc
 {
-    ++m_CurrentTicket;
+    m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
     [NSNotificationCenter.defaultCenter removeObserver:self];
     m_QLView.previewItem = nil;
     [m_QLView close];
+    if( !m_PinnedVFSPath.empty() && m_VFSBridge != nullptr ) {
+        m_VFSBridge->UnpinPath(m_PinnedVFSPath);
+        m_PinnedVFSPath.clear();
+    }
+}
+
+- (void)updatePinnedVFSURL:(NSURL *)_url
+{
+    std::filesystem::path next_path;
+    if( _url != nil && _url.isFileURL ) {
+        if( const char *const fs_rep = _url.fileSystemRepresentation )
+            next_path = fs_rep;
+    }
+    if( next_path == m_PinnedVFSPath )
+        return;
+    if( !next_path.empty() && m_VFSBridge != nullptr )
+        m_VFSBridge->PinPath(next_path);
+    if( !m_PinnedVFSPath.empty() && m_VFSBridge != nullptr )
+        m_VFSBridge->UnpinPath(m_PinnedVFSPath);
+    m_PinnedVFSPath = std::move(next_path);
 }
 
 - (void)volumeWillUnmount:(NSNotification *)_notification
@@ -138,10 +167,11 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
         return;
     const std::string mount_path = mount_ns.fileSystemRepresentationSafe;
     if( IsGalleryPathUnderMount(m_CurrentPath.native(), mount_path) ) {
-        ++m_CurrentTicket;
+        m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
         m_CurrentPath.clear();
         m_CurrentHost.reset();
         m_QLView.previewItem = nil;
+        [self updatePinnedVFSURL:nil];
         m_CurrentPreviewIsHazardous = false;
     }
 }
@@ -169,7 +199,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     const bool potentially_ql = [self couldBeSupportedByQuickLook:_item];
 
     // Regardless of the following logic, a new request means cancelling any previous ones
-    const uint64_t ticket = ++m_CurrentTicket;
+    const uint64_t ticket = m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
     const auto now = std::chrono::steady_clock::now();
     const bool rapid_scrub = (now - m_LastPreviewSwitchTime) < g_RapidNativeScrubWindow;
     m_LastPreviewSwitchTime = now;
@@ -203,7 +233,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
 - (void)commitNativeQL:(const std::string &)_path ticket:(uint64_t)_ticket
 {
     dispatch_assert_main_queue();
-    if( _ticket != m_CurrentTicket )
+    if( _ticket != m_CurrentTicket->load(std::memory_order_acquire) )
         return;
     if( NSString *const ns_path = [NSString stringWithUTF8StdString:_path] ) {
         if( NSURL *const url = [NSURL fileURLWithPath:ns_path] ) {
@@ -211,6 +241,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
             if( m_CurrentPreviewIsHazardous )
                 m_QLView.previewItem = nil; // to prevent an ObjC exception from inside QL - reset the view first
             m_QLView.previewItem = url;
+            [self updatePinnedVFSURL:nil];
             m_CurrentPreviewIsHazardous = [self isHazardousPath:_path];
         }
     }
@@ -237,12 +268,13 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
 {
     dispatch_assert_main_queue();
     assert(_item);
-    if( _ticket != m_CurrentTicket )
+    if( _ticket != m_CurrentTicket->load(std::memory_order_acquire) )
         return; // Expired request
 
     [self ensureQLVisible];
     if( m_CurrentPreviewIsHazardous )
         m_QLView.previewItem = nil; // to prevent an ObjC exception from inside QL - reset the view first
+    [self updatePinnedVFSURL:_url];
     m_QLView.previewItem = _url;
     m_CurrentPreviewIsHazardous = [self isHazardousPath:_item.Path()];
 }
@@ -255,11 +287,11 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     const NSRect bounds = self.bounds;
 
     __weak NCPanelGalleryCentralView *const weak_self = self;
+    const auto ticket_ref = m_CurrentTicket;
     const std::string path = _item.Path();
-    auto worker = [weak_self, path, _ticket, bounds] {
+    auto worker = [weak_self, ticket_ref, path, _ticket, bounds] {
         dispatch_assert_background_queue();
-        if( NCPanelGalleryCentralView *const strong_self = weak_self;
-            strong_self == nil || _ticket != strong_self->m_CurrentTicket )
+        if( _ticket != ticket_ref->load(std::memory_order_acquire) )
             return; // Expired request
 
         NSString *const ns_path = [NSString stringWithUTF8StdString:path];
@@ -269,8 +301,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
         // Produce the icon. It can be a (very) lazy NSImage, which is completely opaque and system-dependent.
         NSImage *const image = [[NSWorkspace sharedWorkspace] iconForFile:ns_path];
 
-        if( NCPanelGalleryCentralView *const strong_self = weak_self;
-            strong_self == nil || _ticket != strong_self->m_CurrentTicket )
+        if( _ticket != ticket_ref->load(std::memory_order_acquire) )
             return; // Expired request
 
         // Force image rendering at ~ desired size, here at the background, instead of the main thread.
@@ -287,7 +318,6 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
         });
     };
 
-    // Debounce expensive requests by delaying them slightly + relying on ticketing that discards previous requests.
     dispatch_after(g_DebounceDelay, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), worker);
 }
 
@@ -297,19 +327,19 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     assert(_item);
 
     __weak NCPanelGalleryCentralView *const weak_self = self;
+    const auto ticket_ref = m_CurrentTicket;
 
-    auto worker = [weak_self, _item, _ticket, bridge = m_VFSBridge] {
+    auto worker = [weak_self, ticket_ref, _item, _ticket, bridge = m_VFSBridge] {
         dispatch_assert_background_queue();
-        NCPanelGalleryCentralView *const strong_self = weak_self;
-        if( strong_self == nil || _ticket != strong_self->m_CurrentTicket )
+        if( _ticket != ticket_ref->load(std::memory_order_acquire) )
             return; // Expired request
 
         const std::string path = _item.Path();
 
-        NSURL *const url =
-            bridge->FetchItem(path, *_item.Host(), [&] { return _ticket != strong_self->m_CurrentTicket; });
+        NSURL *const url = bridge->FetchItem(
+            path, *_item.Host(), [&] { return _ticket != ticket_ref->load(std::memory_order_acquire); });
 
-        if( _ticket != strong_self->m_CurrentTicket )
+        if( _ticket != ticket_ref->load(std::memory_order_acquire) )
             return;
 
         if( url == nil ) {
@@ -328,8 +358,8 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
         });
     };
 
-    // Debounce expensive requests by delaying them slightly + relying on ticketing that discards previous requests.
-    dispatch_after(g_DebounceDelay, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), worker);
+    // Debounce expensive VFS extractions (130 ms) on a single-flight serial queue.
+    dispatch_after(g_VFSDebounceDelay, GalleryVFSSerialQueue(), worker);
 }
 
 - (void)previewVFSIcon:(const VFSListingItem &)_item ticket:(uint64_t)_ticket
@@ -338,6 +368,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     assert(_item);
 
     __weak NCPanelGalleryCentralView *const weak_self = self;
+    const auto ticket_ref = m_CurrentTicket;
     const NSRect bounds = self.bounds;
 
     if( _item.IsDir() && !_item.HasExtension() ) {
@@ -346,17 +377,16 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
         return;
     }
 
-    auto worker = [weak_self, _item, _ticket, bounds, bridge = m_VFSBridge] {
+    auto worker = [weak_self, ticket_ref, _item, _ticket, bounds, bridge = m_VFSBridge] {
         dispatch_assert_background_queue();
-        NCPanelGalleryCentralView *const strong_self = weak_self;
-        if( strong_self == nil || _ticket != strong_self->m_CurrentTicket )
+        if( _ticket != ticket_ref->load(std::memory_order_acquire) )
             return; // Expired request
 
         const std::string path = _item.Path();
-        NSURL *const url =
-            bridge->FetchItem(path, *_item.Host(), [&] { return _ticket != strong_self->m_CurrentTicket; });
+        NSURL *const url = bridge->FetchItem(
+            path, *_item.Host(), [&] { return _ticket != ticket_ref->load(std::memory_order_acquire); });
 
-        if( _ticket != strong_self->m_CurrentTicket )
+        if( _ticket != ticket_ref->load(std::memory_order_acquire) )
             return; // Expired request
 
         if( url == nil ) {
@@ -373,7 +403,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
                                                            encoding:NSUTF8StringEncoding];
         NSImage *const image = [[NSWorkspace sharedWorkspace] iconForFile:ns_path];
 
-        if( _ticket != strong_self->m_CurrentTicket )
+        if( _ticket != ticket_ref->load(std::memory_order_acquire) )
             return; // Expired request
 
         // Force image rendering at ~ desired size, here at the background, instead of the main thread.
@@ -390,14 +420,15 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
         });
     };
 
-    // Debounce expensive requests by delaying them slightly + relying on ticketing that discards previous requests.
-    dispatch_after(g_DebounceDelay, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), worker);
+    // Debounce VFS icon extractions on the same serial queue as VFS QL previews so rapid scrolling
+    // never spawns concurrent archive/SFTP extractions.
+    dispatch_after(g_VFSDebounceDelay, GalleryVFSSerialQueue(), worker);
 }
 
 - (void)commitPreviewedIcon:(NSImage *)_image ticket:(uint64_t)_ticket
 {
     dispatch_assert_main_queue();
-    if( _ticket != m_CurrentTicket )
+    if( _ticket != m_CurrentTicket->load(std::memory_order_acquire) )
         return; // Expired request
     [self ensureFallbackVisible];
     m_FallbackImageView.image = _image;
@@ -417,6 +448,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
         m_QLView.hidden = true;
     if( m_QLView.previewItem != nil )
         m_QLView.previewItem = nil; // NB! Without resetting the preview to nil, it somehow manages to completely freeze
+    [self updatePinnedVFSURL:nil];
     if( m_FallbackImageView.hidden )
         m_FallbackImageView.hidden = false;
 }
@@ -448,11 +480,12 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
 - (void)viewDidMoveToSuperview
 {
     [super viewDidMoveToSuperview];
-    ++m_CurrentTicket; // Better safe than sorry
+    m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel); // Better safe than sorry
     if( self.superview == nil ) {
         m_CurrentPath.clear();
         m_CurrentHost.reset();
         m_QLView.previewItem = nil;
+        [self updatePinnedVFSURL:nil];
         m_CurrentPreviewIsHazardous = false;
     }
 }
@@ -460,7 +493,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
 - (void)viewDidMoveToWindow
 {
     [super viewDidMoveToWindow];
-    ++m_CurrentTicket; // Better safe than sorry
+    m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel); // Better safe than sorry
 }
 
 - (void)setBackgroundColor:(NSColor *)_background_color

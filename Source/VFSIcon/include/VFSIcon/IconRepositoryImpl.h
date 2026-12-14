@@ -27,6 +27,20 @@ struct IconRepositoryImplBase {
         virtual ~LimitedConcurrentQueue() = default;
         virtual void Execute(std::function<void()> _block) = 0;
         [[nodiscard]] virtual int QueueLength() const = 0;
+        // Evicts the oldest awaiting (not-yet-started) block to make room for newer viewport requests.
+        // Returns true if a block was evicted, false if unsupported or empty.
+        virtual bool EvictOldest() { return false; }
+        // Discards all awaiting (not-yet-started) blocks without blocking on running blocks.
+        virtual void CancelPending() {}
+        // Atomically enqueues `_block`, evicting the oldest awaiting block if the awaiting queue is
+        // at or above `_max_queue_length`. Returns false only when full and eviction is unsupported.
+        virtual bool ExecuteBounded(std::function<void()> _block, int _max_queue_length)
+        {
+            if( QueueLength() >= _max_queue_length && !EvictOldest() )
+                return false;
+            Execute(std::move(_block));
+            return true;
+        }
     };
     class GCDLimitedConcurrentQueue final : public LimitedConcurrentQueue
     {
@@ -35,6 +49,9 @@ struct IconRepositoryImplBase {
         ~GCDLimitedConcurrentQueue() override;
         void Execute(std::function<void()> _block) override;
         int QueueLength() const override;
+        bool EvictOldest() override;
+        void CancelPending() override;
+        bool ExecuteBounded(std::function<void()> _block, int _max_queue_length) override;
 
     private:
         void RunBlock(const std::function<void()> &_client_block);

@@ -55,6 +55,18 @@ struct HardFilter {
     bool operator!=(const HardFilter &_r) const noexcept = default;
 };
 
+// Pre-parsed textual filter constructed once per listing pass so pure-ASCII queries do not
+// re-extract and lowercase NSString bytes on every item of a million-entry directory.
+struct PreparedTextualFilter {
+    explicit PreparedTextualFilter(const TextualFilter &_filter) noexcept;
+    bool IsValidItem(const VFSListingItem &_item, QuickSearchHighlight &_found_range) const;
+
+    const TextualFilter &filter;
+    char lower_needle[256] = {};
+    size_t needle_len = 0;
+    bool has_ascii_needle = false;
+};
+
 std::optional<QuickSearchHighlight> FuzzySearch(NSString *_filename, NSString *_text) noexcept;
 
 /**

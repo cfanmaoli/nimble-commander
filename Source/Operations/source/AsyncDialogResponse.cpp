@@ -25,11 +25,8 @@ void AsyncDialogResponse::Commit(long _response) noexcept
 
 void AsyncDialogResponse::Wait() noexcept
 {
-    const auto pred = [this] { return static_cast<bool>(response); };
-    if( pred() )
-        return;
     std::unique_lock<std::mutex> lck{lock};
-    blocker.wait(lck, pred);
+    blocker.wait(lck, [this] { return static_cast<bool>(response); });
 }
 
 void AsyncDialogResponse::SetApplyToAll(bool _v)

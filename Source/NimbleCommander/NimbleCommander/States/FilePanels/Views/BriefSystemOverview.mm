@@ -55,8 +55,9 @@ static NSTextField *CreateStockTF()
     std::shared_ptr<VFSHost> m_TargetVFSHost;
     bool m_IsRight;
     bool m_OverviewLoaded;
-    std::atomic_bool m_Detached;
-    std::atomic_bool m_RefreshInFlight;
+    bool m_PendingForceRefresh;
+    bool m_RefreshInFlight;
+    std::shared_ptr<std::atomic_bool> m_Detached;
     std::atomic_ullong m_TargetGeneration;
     NSTimer *m_UpdateTimer;
     NSNumberFormatter *m_BytesFormatter;
@@ -78,8 +79,9 @@ static NSTextField *CreateStockTF()
 
         m_IsRight = true;
         m_OverviewLoaded = false;
-        m_Detached = false;
+        m_PendingForceRefresh = false;
         m_RefreshInFlight = false;
+        m_Detached = std::make_shared<std::atomic_bool>(true);
         m_TargetGeneration = 0;
         memset(&m_MemoryInfo, 0, sizeof(m_MemoryInfo));
         memset(&m_CPULoad, 0, sizeof(m_CPULoad));
@@ -87,17 +89,16 @@ static NSTextField *CreateStockTF()
 
         [self createControls];
         [self updateControls];
-        [self scheduleAsyncRefreshForce:true];
-
-        m_UpdateTimer = [NSTimer scheduledTimerWithTimeInterval:2. // 2 sec update
-                                                         target:self
-                                                       selector:@selector(updateByTimer:)
-                                                       userInfo:nil
-                                                        repeats:YES];
-        [m_UpdateTimer setDefaultTolerance];
         self.wantsLayer = true;
     }
     return self;
+}
+
+- (void)dealloc
+{
+    m_Detached->store(true, std::memory_order_release);
+    [m_UpdateTimer invalidate];
+    m_UpdateTimer = nil;
 }
 
 - (BOOL)isOpaque
@@ -121,12 +122,21 @@ static NSTextField *CreateStockTF()
 - (void)viewDidMoveToSuperview
 {
     if( self.superview == nil ) {
-        m_Detached = true;
+        m_Detached->store(true, std::memory_order_release);
         [m_UpdateTimer invalidate];
         m_UpdateTimer = nil;
     }
     else {
-        m_Detached = false;
+        m_Detached->store(false, std::memory_order_release);
+        if( m_UpdateTimer == nil ) {
+            m_UpdateTimer = [NSTimer scheduledTimerWithTimeInterval:2. // 2 sec update
+                                                             target:self
+                                                           selector:@selector(updateByTimer:)
+                                                           userInfo:nil
+                                                            repeats:YES];
+            [m_UpdateTimer setDefaultTolerance];
+        }
+        [self scheduleAsyncRefreshForce:true];
     }
 }
 
@@ -644,40 +654,43 @@ static NSTextField *CreateStockTF()
 - (void)scheduleAsyncRefreshForce:(bool)_force
 {
     dispatch_assert_main_queue();
-    if( m_Detached )
+    if( m_Detached->load(std::memory_order_acquire) )
         return;
-    if( !_force && m_RefreshInFlight.exchange(true) )
+    if( m_RefreshInFlight ) {
+        if( _force )
+            m_PendingForceRefresh = true;
         return;
-    if( _force )
-        m_RefreshInFlight.store(true);
+    }
+    m_RefreshInFlight = true;
 
     const std::string target_path = m_TargetVFSPath;
     const std::shared_ptr<VFSHost> target_host = m_TargetVFSHost;
-    const uint64_t generation = m_TargetGeneration.load();
+    const uint64_t generation = m_TargetGeneration.load(std::memory_order_acquire);
     const bool need_overview = !m_OverviewLoaded;
+    const auto detached = m_Detached;
 
     __weak BriefSystemOverview *const weak_self = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
-                   [weak_self, target_path, target_host, generation, need_overview] {
-                       BriefSystemOverview *const me = weak_self;
-                       if( me == nil || me->m_Detached ) {
-                           if( me != nil )
-                               me->m_RefreshInFlight.store(false);
-                           return;
+                   [weak_self, detached, target_path, target_host, generation, need_overview] {
+                       const bool ran = !detached->load(std::memory_order_acquire);
+                       std::optional<nc::utility::MemoryInfo> mem;
+                       std::optional<nc::utility::CPULoad> cpuload;
+                       std::chrono::seconds uptime{};
+                       nc::utility::SystemOverview overview;
+                       VFSStatFS stat_fs{};
+
+                       if( ran ) {
+                           mem = nc::utility::GetMemoryInfo();
+                           cpuload = nc::utility::GetCPULoad();
+                           uptime = nc::utility::GetUptime();
+                           if( need_overview )
+                               nc::utility::GetSystemOverview(overview);
+                           if( !target_path.empty() && target_host )
+                               stat_fs = target_host->StatFS(target_path).value_or(VFSStatFS{});
                        }
 
-                       const auto mem = nc::utility::GetMemoryInfo();
-                       const auto cpuload = nc::utility::GetCPULoad();
-                       const auto uptime = nc::utility::GetUptime();
-                       nc::utility::SystemOverview overview;
-                       if( need_overview )
-                           nc::utility::GetSystemOverview(overview);
-
-                       VFSStatFS stat_fs{};
-                       if( !target_path.empty() && target_host )
-                           stat_fs = target_host->StatFS(target_path).value_or(VFSStatFS{});
-
                        dispatch_to_main_queue([weak_self,
+                                               ran,
                                                mem,
                                                cpuload,
                                                uptime,
@@ -688,23 +701,29 @@ static NSTextField *CreateStockTF()
                            BriefSystemOverview *const main_me = weak_self;
                            if( main_me == nil )
                                return;
-                           main_me->m_RefreshInFlight.store(false);
-                           if( main_me->m_Detached )
+                           main_me->m_RefreshInFlight = false;
+                           if( main_me->m_Detached->load(std::memory_order_acquire) )
                                return;
 
-                           if( mem )
-                               main_me->m_MemoryInfo = *mem;
-                           if( cpuload )
-                               main_me->m_CPULoad = *cpuload;
-                           main_me->m_Uptime = uptime;
-                           if( need_overview ) {
-                               main_me->m_Overview = overview;
-                               main_me->m_OverviewLoaded = true;
-                           }
-                           if( generation == main_me->m_TargetGeneration.load() )
-                               main_me->m_StatFS = stat_fs;
+                           if( ran ) {
+                               if( mem )
+                                   main_me->m_MemoryInfo = *mem;
+                               if( cpuload )
+                                   main_me->m_CPULoad = *cpuload;
+                               main_me->m_Uptime = uptime;
+                               if( need_overview ) {
+                                   main_me->m_Overview = overview;
+                                   main_me->m_OverviewLoaded = true;
+                               }
+                               if( generation == main_me->m_TargetGeneration.load(std::memory_order_acquire) )
+                                   main_me->m_StatFS = stat_fs;
 
-                           [main_me updateControls];
+                               [main_me updateControls];
+                           }
+                           if( main_me->m_PendingForceRefresh ) {
+                               main_me->m_PendingForceRefresh = false;
+                               [main_me scheduleAsyncRefreshForce:true];
+                           }
                        });
                    });
 }
@@ -729,10 +748,10 @@ static NSTextField *CreateStockTF()
     m_TextMemCache.stringValue = f.ToNSString(m_MemoryInfo.file_cache, ByteCountFormatter::Adaptive8);
     m_TextMemSwap.stringValue = f.ToNSString(m_MemoryInfo.swap, ByteCountFormatter::Adaptive8);
 
-    m_TextComputerName.stringValue = [NSString stringWithUTF8StdString:m_Overview.computer_name];
-    m_TextUserName.stringValue = [NSString stringWithUTF8StdString:m_Overview.user_full_name];
+    m_TextComputerName.stringValue = [NSString stringWithUTF8StdString:m_Overview.computer_name] ?: @"";
+    m_TextUserName.stringValue = [NSString stringWithUTF8StdString:m_Overview.user_full_name] ?: @"";
     if( !m_StatFS.volume_name.empty() )
-        m_TextVolumeName.stringValue = [NSString stringWithUTF8String:m_StatFS.volume_name.c_str()];
+        m_TextVolumeName.stringValue = [NSString stringWithUTF8StdString:m_StatFS.volume_name] ?: @"";
     else
         m_TextVolumeName.stringValue = NSLocalizedString(@"N/A", "");
 
@@ -750,8 +769,10 @@ static NSTextField *CreateStockTF()
     m_TargetVFSPath = _path;
     m_TargetVFSHost = _host;
     ++m_TargetGeneration;
-    m_StatFS = {};
-    [self updateControls];
+    if( !_host || _path.empty() ) {
+        m_StatFS = {};
+        [self updateControls];
+    }
     [self scheduleAsyncRefreshForce:true];
 }
 
@@ -782,14 +803,14 @@ static NSTextField *CreateStockTF()
 
 - (void)overlayDidDetach
 {
-    m_Detached = true;
+    m_Detached->store(true, std::memory_order_release);
     [m_UpdateTimer invalidate];
     m_UpdateTimer = nil;
 }
 
 - (void)teardownOverlay
 {
-    m_Detached = true;
+    m_Detached->store(true, std::memory_order_release);
     [m_UpdateTimer invalidate];
     m_UpdateTimer = nil;
 }

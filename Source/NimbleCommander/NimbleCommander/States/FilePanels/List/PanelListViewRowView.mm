@@ -491,6 +491,8 @@ static NSPoint g_LastMouseDownPos = {};
     if( my_index < 0 )
         return NSDragOperationNone;
 
+    [self.listView.panelView panelDragHoverItemView:self containerView:self.superview];
+
     if( [self validateDropHitTest:sender] ) {
         const auto op = [self.listView.panelView panelItem:my_index operationForDragging:sender];
         if( op != NSDragOperationNone ) {
@@ -514,7 +516,14 @@ static NSPoint g_LastMouseDownPos = {};
     if( self.dropTarget ) {
         self.dropTarget = false;
     }
+    [self.listView.panelView panelDragExitView:self];
     [self.superview draggingExited:sender];
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>) [[maybe_unused]] sender
+{
+    self.dropTarget = false;
+    [self.listView.panelView panelDragEnded];
 }
 
 - (BOOL)prepareForDragOperation:(id<NSDraggingInfo>) [[maybe_unused]] sender
@@ -529,12 +538,14 @@ static NSPoint g_LastMouseDownPos = {};
     if( my_index < 0 )
         return false;
 
-    if( self.dropTarget ) {
+    if( self.dropTarget && !self.listView.panelView.isDragFolderShieldActive ) {
         self.dropTarget = false;
         return [self.listView.panelView panelItem:my_index performDragOperation:sender];
     }
-    else
+    else {
+        self.dropTarget = false;
         return [self.superview performDragOperation:sender];
+    }
 }
 
 - (bool)dropTarget

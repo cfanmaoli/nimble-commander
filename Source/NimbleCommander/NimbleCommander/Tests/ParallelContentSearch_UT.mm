@@ -208,3 +208,63 @@ TEST_CASE(PREFIX "finds matches straddling 256 KiB sliding-window boundaries and
 
     std::filesystem::remove_all(root);
 }
+
+TEST_CASE(PREFIX "invalid RegEx filename mask yields zero matches and case-insensitive memchr matches mixed case")
+{
+    const auto root = std::filesystem::temp_directory_path() / ("nc_content_ci_regex_" + std::to_string(::getpid()));
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    std::ofstream(root / "sample.txt", std::ios::binary) << "prefix MiXeD_CaSe_ToKeN suffix";
+
+    // Invalid RegEx filename mask must return zero matches
+    {
+        nc::core::ParallelContentSearch search;
+        nc::core::ParallelContentSearch::Filter filter;
+        filter.text = "mixed_case_token";
+        filter.filename_mask = "[invalid";
+        filter.filename_mask_type = nc::utility::FileMask::Type::RegEx;
+        filter.case_sensitive = false;
+        std::vector<std::string> hits;
+        REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { hits.push_back(_h.name); }, nullptr));
+        search.Wait();
+        CHECK(hits.empty());
+    }
+
+    // Valid mask + case-insensitive SIMD memchr scan finds mixed-case token
+    {
+        nc::core::ParallelContentSearch search;
+        nc::core::ParallelContentSearch::Filter filter;
+        filter.text = "mixed_case_token";
+        filter.filename_mask = "*.txt";
+        filter.case_sensitive = false;
+        std::vector<nc::core::ParallelContentSearch::Hit> hits;
+        REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { hits.push_back(_h); }, nullptr));
+        search.Wait();
+        REQUIRE(hits.size() == 1);
+        CHECK(hits[0].offset == 7);
+    }
+
+    // Worst-case dual-case memchr input (256 KiB of 'a' searching for "aZ") must stay linear-time.
+    {
+        std::string repeated(size_t{256} * 1024, 'a');
+        repeated.append("aZ");
+        std::ofstream(root / "repeated.dat", std::ios::binary) << repeated;
+
+        nc::core::ParallelContentSearch search;
+        nc::core::ParallelContentSearch::Filter filter;
+        filter.text = "az";
+        filter.filename_mask = "repeated.dat";
+        filter.case_sensitive = false;
+        std::vector<nc::core::ParallelContentSearch::Hit> hits;
+        const auto t0 = std::chrono::steady_clock::now();
+        REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { hits.push_back(_h); }, nullptr));
+        search.Wait();
+        const auto elapsed_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        REQUIRE(hits.size() == 1);
+        CHECK(hits[0].offset == size_t{256} * 1024);
+        CHECK(elapsed_ms < 2000);
+    }
+
+    std::filesystem::remove_all(root);
+}

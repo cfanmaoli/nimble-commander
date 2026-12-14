@@ -347,10 +347,32 @@ TEST_CASE(PREFIX "QuickLookVFSBridge caches unchanged items, evicts LRU within b
     REQUIRE(url1_updated != nil);
     CHECK(std::filesystem::file_size(url1_updated.fileSystemRepresentation) == 120);
 
+    // Pinning an active preview path must protect it from LRU eviction until unpinned.
+    NSURL *const pinned_url1 = bridge.FetchItem(f1.native(), *Env().host);
+    REQUIRE(pinned_url1 != nil);
+    const std::filesystem::path pinned_p1{pinned_url1.fileSystemRepresentation};
+    bridge.PinPath(pinned_p1);
+
+    // Fetch f2 and f3 to exceed the 2-item / 250 B budget while f1 is pinned.
+    NSURL *const url2_pin = bridge.FetchItem(f2.native(), *Env().host);
+    REQUIRE(url2_pin != nil);
+    NSURL *const url3_pin = bridge.FetchItem(f3.native(), *Env().host);
+    REQUIRE(url3_pin != nil);
+    CHECK(std::filesystem::exists(pinned_p1));
+
+    // Mutate f1 while pinned -> replacement defers unlinking old pinned_p1 until UnpinPath.
+    std::ofstream(f1, std::ios::trunc) << std::string(130, 'y');
+    NSURL *const url1_mut = bridge.FetchItem(f1.native(), *Env().host);
+    REQUIRE(url1_mut != nil);
+    CHECK(std::filesystem::exists(pinned_p1));
+    bridge.UnpinPath(pinned_p1);
+    CHECK_FALSE(std::filesystem::exists(pinned_p1));
+
     // Purge deletes all remaining cached temp files immediately
     bridge.Purge();
     CHECK(bridge.CachedItemsCount() == 0);
     CHECK(bridge.CachedBytes() == 0);
     CHECK_FALSE(std::filesystem::exists(cached_p3));
     CHECK_FALSE(std::filesystem::exists(url1_updated.fileSystemRepresentation));
+    CHECK_FALSE(std::filesystem::exists(url1_mut.fileSystemRepresentation));
 }

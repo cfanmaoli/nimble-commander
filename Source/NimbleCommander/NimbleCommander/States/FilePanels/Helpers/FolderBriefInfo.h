@@ -37,6 +37,7 @@ struct FolderDirectContents {
     size_t symlink_count = 0;
     std::vector<PreviewItem> preview_items;
     bool truncated = false;
+    bool count_capped = false;
     bool unreadable = false;
 };
 

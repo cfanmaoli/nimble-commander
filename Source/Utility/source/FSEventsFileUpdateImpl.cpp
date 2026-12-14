@@ -59,13 +59,23 @@ FSEventsFileUpdateImpl::FSEventsFileUpdateImpl()
 
 FSEventsFileUpdateImpl::~FSEventsFileUpdateImpl()
 {
-    dispatch_is_main_queue();
-    // there's no need to lock here because at this point no one can touch this object anymore
+    dispatch_assert_main_queue();
+    // Invalidate the async context and drain any in-flight kickstart block on m_KickstartQueue
+    // before tearing down m_Watches / m_Lock to eliminate destructor UAF.
+    m_AsyncContext.reset();
+    if( m_KickstartQueue != nullptr ) {
+        dispatch_sync(m_KickstartQueue,
+                      ^{
+                      });
+    }
     for( const auto &watch : m_Watches ) {
         DeleteEventStream(watch.second.stream);
     }
     Log::Trace("FSEventsFileUpdateImpl destroyed");
-    dispatch_release(m_KickstartQueue);
+    if( m_KickstartQueue != nullptr ) {
+        dispatch_release(m_KickstartQueue);
+        m_KickstartQueue = nullptr;
+    }
 }
 
 uint64_t FSEventsFileUpdateImpl::AddWatchPath(const std::filesystem::path &_path, std::function<void()> _handler)
@@ -90,7 +100,13 @@ uint64_t FSEventsFileUpdateImpl::AddWatchPath(const std::filesystem::path &_path
     // A caller on another queue takes the file's first snapshot itself beforehand, so a slow volume
     // doesn't block the main queue; the background scanner catches a change made before the stream starts.
     const bool on_main_queue = dispatch_is_main_queue();
-    const auto snapshot = on_main_queue ? std::nullopt : GetStat(_path); // sync I/O here :(
+    const auto snapshot = on_main_queue ? std::nullopt : GetStat(_path); // sync I/O off main thread
+    std::string bg_canonical_path;
+    if( !on_main_queue ) {
+        std::error_code canon_ec;
+        const auto canonical = std::filesystem::weakly_canonical(_path, canon_ec);
+        bg_canonical_path = canon_ec ? _path.native() : canonical.native();
+    }
     bool added = false;
     const auto add_watch = [&] {
         {
@@ -104,8 +120,18 @@ uint64_t FSEventsFileUpdateImpl::AddWatchPath(const std::filesystem::path &_path
         const auto stream = CreateEventStream(_path);
         if( stream == nullptr )
             return;
+        std::string canonical_path;
+        if( on_main_queue ) {
+            std::error_code canon_ec;
+            const auto canonical = std::filesystem::weakly_canonical(_path, canon_ec);
+            canonical_path = canon_ec ? _path.native() : canonical.native();
+        }
+        else {
+            canonical_path = std::move(bg_canonical_path);
+        }
         Watch watch;
         watch.stream = stream;
+        watch.canonical_path = std::move(canonical_path);
         watch.handlers.emplace(token, std::move(_handler));
         watch.stat = on_main_queue ? GetStat(_path) : snapshot; // sync I/O here :(
         watch.snapshot_time = base::machtime();
@@ -144,6 +170,8 @@ void FSEventsFileUpdateImpl::RemoveWatchPathWithToken(uint64_t _token)
                 break;
             }
         }
+        if( !found && m_UnmountedTokens.erase(_token) != 0 )
+            return;
     }
     if( !found ) {
         Log::Warn("Unable to remove a watch for stray token: {}", _token);
@@ -166,9 +194,11 @@ void FSEventsFileUpdateImpl::OnVolumeWillUnmount(const std::string &_on_path)
     {
         const auto lock = std::lock_guard{m_Lock};
         for( auto it = m_Watches.begin(); it != m_Watches.end(); ) {
-            if( IsPathOnVolume(it->first.native(), _on_path) ) {
+            if( IsPathOnVolume(it->first.native(), _on_path) || IsPathOnVolume(it->second.canonical_path, _on_path) ) {
                 if( it->second.stream != nullptr )
                     streams_to_delete.push_back(it->second.stream);
+                for( const auto &[tok, _] : it->second.handlers )
+                    m_UnmountedTokens.insert(tok);
                 it = m_Watches.erase(it);
             }
             else {

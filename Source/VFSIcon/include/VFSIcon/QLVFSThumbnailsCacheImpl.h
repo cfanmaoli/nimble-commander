@@ -4,7 +4,7 @@
 #include "QLVFSThumbnailsCache.h"
 #include <Utility/BriefOnDiskStorage.h>
 #include <Base/LRUCache.h>
-#include <Base/spinlock.h>
+#include <mutex>
 
 namespace nc::vfsicon {
 
@@ -35,7 +35,7 @@ private:
     static std::expected<std::vector<uint8_t>, Error> ReadEntireFile(const std::string &_path, VFSHost &_host);
 
     Container m_Thumbnails;
-    mutable spinlock m_Lock;
+    mutable std::mutex m_Lock;
     std::shared_ptr<utility::BriefOnDiskStorage> m_TempStorage;
 };
 

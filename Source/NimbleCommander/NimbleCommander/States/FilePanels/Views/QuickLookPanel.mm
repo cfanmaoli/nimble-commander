@@ -11,9 +11,16 @@
 #include <chrono>
 #include <sys/stat.h>
 
-static const std::chrono::nanoseconds g_Delay = std::chrono::milliseconds{100};
-static const std::chrono::nanoseconds g_NativeDebounceDelay = std::chrono::milliseconds{30};
-static const std::chrono::nanoseconds g_RapidScrubThreshold = std::chrono::milliseconds{80};
+static const std::chrono::nanoseconds g_Delay = std::chrono::milliseconds{130};
+static const std::chrono::nanoseconds g_NativeDebounceDelay = std::chrono::milliseconds{110};
+static const std::chrono::nanoseconds g_RapidScrubThreshold = std::chrono::milliseconds{200};
+
+static dispatch_queue_t QuickLookPanelVFSSerialQueue() noexcept
+{
+    static dispatch_queue_t q =
+        dispatch_queue_create("com.magnumbytes.NimbleCommander.QuickLookPanelVFS", DISPATCH_QUEUE_SERIAL);
+    return q;
+}
 
 static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
 {
@@ -29,8 +36,11 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
 
 @implementation NCPanelQLPanelAdaptor {
     std::string m_CurrentPath;
+    std::filesystem::path m_PinnedVFSPath;
     VFSHostWeakPtr m_CurrentHost;
-    std::atomic_ullong m_CurrentTicket;
+    uint32_t m_CurrentUnixFlags;
+    bool m_CurrentHasFlags;
+    std::shared_ptr<std::atomic_ullong> m_CurrentTicket;
     std::chrono::steady_clock::time_point m_LastPreviewSwitchTime;
     NSURL *m_URL;
     __weak id m_Owner;
@@ -41,7 +51,9 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
 {
     self = [super init];
     if( self ) {
-        m_CurrentTicket = 0;
+        m_CurrentUnixFlags = 0;
+        m_CurrentHasFlags = false;
+        m_CurrentTicket = std::make_shared<std::atomic_ullong>(0);
         m_LastPreviewSwitchTime = {};
         m_VFSBridge = &_vfs_bridge;
 
@@ -59,7 +71,40 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
 
 - (void)dealloc
 {
+    m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
     [NSNotificationCenter.defaultCenter removeObserver:self];
+    if( !m_PinnedVFSPath.empty() && m_VFSBridge != nullptr ) {
+        m_VFSBridge->UnpinPath(m_PinnedVFSPath);
+        m_PinnedVFSPath.clear();
+    }
+}
+
+- (void)updatePinnedVFSURL:(NSURL *)_url
+{
+    std::filesystem::path next_path;
+    if( _url != nil && _url.isFileURL ) {
+        if( const char *const fs_rep = _url.fileSystemRepresentation )
+            next_path = fs_rep;
+    }
+    if( next_path == m_PinnedVFSPath )
+        return;
+    if( !next_path.empty() && m_VFSBridge != nullptr )
+        m_VFSBridge->PinPath(next_path);
+    if( !m_PinnedVFSPath.empty() && m_VFSBridge != nullptr )
+        m_VFSBridge->UnpinPath(m_PinnedVFSPath);
+    m_PinnedVFSPath = std::move(next_path);
+}
+
+- (void)clearPreview
+{
+    dispatch_assert_main_queue();
+    m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
+    m_CurrentPath.clear();
+    m_CurrentHost.reset();
+    m_CurrentUnixFlags = 0;
+    m_CurrentHasFlags = false;
+    [self updatePinnedVFSURL:nil];
+    [self setPreviewURL:nil];
 }
 
 - (instancetype)init
@@ -79,10 +124,7 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
         return;
     const std::string mount_path = mount_ns.fileSystemRepresentationSafe;
     if( IsPathUnderMount(m_CurrentPath, mount_path) ) {
-        ++m_CurrentTicket;
-        m_CurrentPath.clear();
-        m_CurrentHost.reset();
-        [self setPreviewURL:nil];
+        [self clearPreview];
     }
 }
 
@@ -90,10 +132,23 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
 {
     dispatch_assert_main_queue();
 
-    if( !_path.Host() || _path.Path().empty() )
+    if( !_path.Host() || _path.Path().empty() ) {
+        [self clearPreview];
         return;
+    }
 
-    if( _path.Path() == m_CurrentPath && _path.Host() == m_CurrentHost.lock() )
+    uint32_t unix_flags = 0;
+    bool has_flags = false;
+    if( _path.Host()->IsNativeFS() && _panel != nil ) {
+        const auto item = _panel.view.item;
+        if( item && item.Host() == _path.Host() && item.Path() == _path.Path() ) {
+            unix_flags = item.UnixFlags();
+            has_flags = true;
+        }
+    }
+
+    if( _path.Path() == m_CurrentPath && _path.Host() == m_CurrentHost.lock() && has_flags == m_CurrentHasFlags &&
+        (!has_flags || unix_flags == m_CurrentUnixFlags) )
         return;
 
     const auto now = std::chrono::steady_clock::now();
@@ -102,18 +157,11 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
 
     m_CurrentPath = _path.Path();
     m_CurrentHost = _path.Host();
-    const uint64_t ticket = ++m_CurrentTicket;
+    m_CurrentUnixFlags = unix_flags;
+    m_CurrentHasFlags = has_flags;
+    const uint64_t ticket = m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
 
     if( _path.Host()->IsNativeFS() ) {
-        uint32_t unix_flags = 0;
-        bool has_flags = false;
-        if( _panel != nil ) {
-            const auto item = _panel.view.item;
-            if( item && item.Host() == _path.Host() && item.Path() == _path.Path() ) {
-                unix_flags = item.UnixFlags();
-                has_flags = true;
-            }
-        }
         [self doNativePreview:_path.Path() ticket:ticket unixFlags:unix_flags hasFlags:has_flags debounce:rapid_scrub];
     }
     else {
@@ -128,20 +176,22 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
                debounce:(bool)_debounce
 {
     if( _has_flags && (_unix_flags & SF_DATALESS) != 0 ) {
+        [self updatePinnedVFSURL:nil];
         [self setPreviewURL:nil];
         return;
     }
 
     if( !_debounce && _has_flags ) {
+        [self updatePinnedVFSURL:nil];
         if( const auto path = [NSString stringWithUTF8StdString:_path] )
             [self setPreviewURL:[NSURL fileURLWithPath:path]];
         return;
     }
 
     __weak NCPanelQLPanelAdaptor *const weak_self = self;
-    auto check_and_commit = [weak_self, _path, _ticket, _has_flags, _unix_flags] {
-        NCPanelQLPanelAdaptor *const me = weak_self;
-        if( me == nil || _ticket != me->m_CurrentTicket )
+    const auto ticket_ref = m_CurrentTicket;
+    auto check_and_commit = [weak_self, ticket_ref, _path, _ticket, _has_flags, _unix_flags] {
+        if( _ticket != ticket_ref->load(std::memory_order_acquire) )
             return;
 
         uint32_t flags = _unix_flags;
@@ -151,10 +201,13 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
                 flags = st.st_flags;
         }
         const bool dataless = (flags & SF_DATALESS) != 0;
-        dispatch_to_main_queue([weak_self, _path, _ticket, dataless] {
-            NCPanelQLPanelAdaptor *const main_me = weak_self;
-            if( main_me == nil || _ticket != main_me->m_CurrentTicket )
+        dispatch_to_main_queue([weak_self, ticket_ref, _path, _ticket, dataless] {
+            if( _ticket != ticket_ref->load(std::memory_order_acquire) )
                 return;
+            NCPanelQLPanelAdaptor *const main_me = weak_self;
+            if( main_me == nil )
+                return;
+            [main_me updatePinnedVFSURL:nil];
             if( dataless ) {
                 [main_me setPreviewURL:nil];
                 return;
@@ -174,28 +227,29 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
 - (void)doVFSPreview:(const std::string &)_path host:(const VFSHostPtr &)_host ticket:(uint64_t)_ticket
 {
     __weak NCPanelQLPanelAdaptor *const weak_self = self;
-    auto refresh = [weak_self, _path, _host, _ticket, bridge = m_VFSBridge] {
-        NCPanelQLPanelAdaptor *const me = weak_self;
-        if( me == nil || _ticket != me->m_CurrentTicket )
+    const auto ticket_ref = m_CurrentTicket;
+    auto refresh = [weak_self, ticket_ref, _path, _host, _ticket, bridge = m_VFSBridge] {
+        const auto is_cancelled = [&] { return _ticket != ticket_ref->load(std::memory_order_acquire); };
+        if( is_cancelled() )
             return;
 
-        const auto url = bridge->FetchItem(_path, *_host, [weak_self, _ticket] {
-            NCPanelQLPanelAdaptor *const strong_me = weak_self;
-            return strong_me == nil || _ticket != strong_me->m_CurrentTicket;
-        });
+        const auto url = bridge->FetchItem(_path, *_host, is_cancelled);
 
-        if( NCPanelQLPanelAdaptor *const after_me = weak_self; after_me == nil || _ticket != after_me->m_CurrentTicket )
+        if( is_cancelled() )
             return;
 
-        dispatch_to_main_queue([weak_self, _ticket, url] {
-            NCPanelQLPanelAdaptor *const main_me = weak_self;
-            if( main_me == nil || _ticket != main_me->m_CurrentTicket )
+        dispatch_to_main_queue([weak_self, ticket_ref, _ticket, url] {
+            if( _ticket != ticket_ref->load(std::memory_order_acquire) )
                 return;
+            NCPanelQLPanelAdaptor *const main_me = weak_self;
+            if( main_me == nil )
+                return;
+            [main_me updatePinnedVFSURL:url];
             [main_me setPreviewURL:url];
         });
     };
 
-    dispatch_after(g_Delay, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), std::move(refresh));
+    dispatch_after(g_Delay, QuickLookPanelVFSSerialQueue(), std::move(refresh));
 }
 
 - (bool)registerExistingQLPreviewPanelFor:(id)_controller
@@ -219,9 +273,7 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
         return false;
 
     m_Owner = nil;
-    m_CurrentPath = "";
-    m_CurrentHost.reset();
-    [self setPreviewURL:nil];
+    [self clearPreview];
 
     return true;
 }

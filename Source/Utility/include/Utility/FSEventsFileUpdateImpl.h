@@ -29,6 +29,7 @@ public:
 private:
     struct Watch {
         FSEventStreamRef stream;
+        std::string canonical_path;
         std::optional<struct stat> stat;
         std::chrono::nanoseconds snapshot_time;
         ankerl::unordered_dense::map<uint64_t, std::function<void()>> handlers;
@@ -70,6 +71,7 @@ private:
                             const FSEventStreamEventId _ids[]);
 
     ankerl::unordered_dense::map<std::filesystem::path, Watch, PathHash, PathEqual> m_Watches;
+    ankerl::unordered_dense::set<uint64_t> m_UnmountedTokens;
     mutable std::mutex m_Lock;
     dispatch_queue_t m_KickstartQueue;
     uint64_t m_NextTicket = 1;

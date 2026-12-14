@@ -541,6 +541,55 @@ TEST_CASE("GCDLimitedConcurrentQueue prioritizes most recent queued blocks in LI
     CHECK(execution_order[2] == 2);
 }
 
+TEST_CASE("GCDLimitedConcurrentQueue EvictOldest drops front stale block and preserves newest block")
+{
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool worker_entered = false;
+    bool allow_first_finish = false;
+    std::vector<int> executed;
+
+    {
+        base::GCDLimitedConcurrentQueue queue{1};
+        queue.Execute([&] {
+            std::unique_lock lock{mutex};
+            worker_entered = true;
+            executed.push_back(1);
+            cv.notify_all();
+            cv.wait(lock, [&] { return allow_first_finish; });
+        });
+        {
+            std::unique_lock lock{mutex};
+            REQUIRE(cv.wait_for(lock, std::chrono::seconds{5}, [&] { return worker_entered; }));
+        }
+
+        queue.Execute([&] {
+            const std::lock_guard lock{mutex};
+            executed.push_back(2);
+        });
+        queue.Execute([&] {
+            const std::lock_guard lock{mutex};
+            executed.push_back(3);
+        });
+        REQUIRE(queue.QueueLength() == 2);
+        CHECK(queue.EvictOldest());
+        CHECK(queue.QueueLength() == 1);
+        queue.Execute([&] {
+            const std::lock_guard lock{mutex};
+            executed.push_back(4);
+        });
+
+        {
+            const std::lock_guard lock{mutex};
+            allow_first_finish = true;
+        }
+        cv.notify_all();
+    }
+
+    // Block 2 (oldest awaiting) was evicted; blocks 1, 4 (LIFO newest), 3 ran.
+    REQUIRE(executed == std::vector<int>{1, 4, 3});
+}
+
 static IconBuilder::BuildResult CookSomeBuildResult()
 {
     IconBuilder::BuildResult br;

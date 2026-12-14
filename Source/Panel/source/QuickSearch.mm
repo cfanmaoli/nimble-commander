@@ -15,6 +15,8 @@ using namespace std::literals;
 namespace nc::panel::QuickSearch {
 
 static const std::chrono::nanoseconds g_SoftFilteringTimeout = std::chrono::seconds{4};
+static constexpr int g_LargeListingDebounceThreshold = 20'000;
+static constexpr std::chrono::milliseconds g_LargeListingDebounceDelay{30};
 
 static KeyModif KeyModifFromInt(int _k);
 static bool IsQuickSearchModifier(NSUInteger _modif, KeyModif _mode);
@@ -41,6 +43,8 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
     nc::config::Config *m_Config;
     std::array<nc::config::Token, 5> m_ConfigObservers;
     NSCharacterSet *m_IgnoreCharacters;
+    uint64_t m_DebounceGeneration;
+    NSString *m_PendingDebouncedText;
 }
 
 - (instancetype)initWithData:(nc::panel::data::Model &)_data
@@ -95,14 +99,31 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
         return;
     }
 
+    ++m_DebounceGeneration;
+    m_PendingDebouncedText = nil;
     if( m_IsSoftFiltering )
         [self setSoftFiltering:_request];
     else
         [self setHardFiltering:_request];
 }
 
+- (void)flushPendingDebounce
+{
+    if( m_PendingDebouncedText == nil )
+        return;
+    NSString *const text = m_PendingDebouncedText;
+    ++m_DebounceGeneration;
+    m_PendingDebouncedText = nil;
+    if( m_IsSoftFiltering )
+        [self setSoftFiltering:text];
+    else
+        [self setHardFiltering:text];
+}
+
 - (NSString *)searchCriteria
 {
+    if( m_PendingDebouncedText != nil )
+        return m_PendingDebouncedText;
     if( m_IsSoftFiltering )
         return m_Data->SoftFiltering().text;
     else
@@ -111,6 +132,8 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
 
 - (void)discardFiltering
 {
+    ++m_DebounceGeneration;
+    m_PendingDebouncedText = nil;
     const auto pers = CursorBackup{[m_Delegate quickSearchNeedsCursorPosition:self], *m_Data};
     const auto any_changed = m_Data->ClearTextFiltering();
     [self setPanelHeaderPrompt:nil withMatchesCount:0];
@@ -144,7 +167,8 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
         return view::BiddingPriority::Default;
 
     bool empty_now =
-        m_IsSoftFiltering ? m_Data->SoftFiltering().text.length == 0 : m_Data->HardFiltering().text.text.length == 0;
+        m_PendingDebouncedText.length == 0 &&
+        (m_IsSoftFiltering ? m_Data->SoftFiltering().text.length == 0 : m_Data->HardFiltering().text.text.length == 0);
 
     if( !empty_now ) {
         if( IsBackspace(character) )
@@ -177,7 +201,7 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
 - (void)eatKeydownForHardFiltering:(NSEvent *)_event
 {
     const auto key = _event.charactersIgnoringModifiers.decomposedStringWithCanonicalMapping;
-    const auto current = m_Data->HardFiltering().text.text;
+    const auto current = m_PendingDebouncedText != nil ? m_PendingDebouncedText : m_Data->HardFiltering().text.text;
     const auto replace = ModifyStringByKeyDownString(current, key);
 
     if( replace == nil || replace.length == 0 ) {
@@ -185,6 +209,24 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
         return;
     }
 
+    if( m_Data->RawEntriesCount() >= g_LargeListingDebounceThreshold ) {
+        m_PendingDebouncedText = replace;
+        if( m_ShowTyping )
+            [self setPanelHeaderPrompt:replace withMatchesCount:m_Data->SortedEntriesCount()];
+        const uint64_t gen = ++m_DebounceGeneration;
+        __weak NCPanelQuickSearch *weak_self = self;
+        dispatch_to_main_queue_after(g_LargeListingDebounceDelay, [weak_self, gen, replace] {
+            if( NCPanelQuickSearch *const strong_self = weak_self;
+                strong_self != nil && strong_self->m_DebounceGeneration == gen ) {
+                strong_self->m_PendingDebouncedText = nil;
+                [strong_self setHardFiltering:replace];
+            }
+        });
+        return;
+    }
+
+    ++m_DebounceGeneration;
+    m_PendingDebouncedText = nil;
     [self setHardFiltering:replace];
 }
 
@@ -192,24 +234,29 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
 {
     const auto key = _event.charactersIgnoringModifiers.decomposedStringWithCanonicalMapping;
     if( IsDown(key) ) {
+        [self flushPendingDebounce];
         [self moveToNextSoftFilteredItem];
         return;
     }
     if( IsUp(key) ) {
+        [self flushPendingDebounce];
         [self moveToPreviousSoftFilteredItem];
         return;
     }
     if( IsLeft(key) ) {
+        [self flushPendingDebounce];
         [self moveToFirstSoftFilteredItem];
         return;
     }
     if( IsRight(key) ) {
+        [self flushPendingDebounce];
         [self moveToLastSoftFilteredItem];
         return;
     }
 
     const auto is_in_progress = m_SoftFilteringLastAction + g_SoftFilteringTimeout >= nc::base::machtime();
-    const auto current = is_in_progress ? m_Data->SoftFiltering().text : static_cast<NSString *>(nil);
+    NSString *const base_str = m_PendingDebouncedText != nil ? m_PendingDebouncedText : m_Data->SoftFiltering().text;
+    const auto current = is_in_progress ? base_str : static_cast<NSString *>(nil);
     const auto replace = ModifyStringByKeyDownString(current, key);
 
     if( replace == nil || replace.length == 0 ) {
@@ -217,6 +264,25 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
         return;
     }
 
+    if( m_Data->RawEntriesCount() >= g_LargeListingDebounceThreshold ) {
+        m_PendingDebouncedText = replace;
+        m_SoftFilteringLastAction = nc::base::machtime();
+        if( m_ShowTyping )
+            [self setPanelHeaderPrompt:replace withMatchesCount:m_Data->SoftFilteredCount()];
+        const uint64_t gen = ++m_DebounceGeneration;
+        __weak NCPanelQuickSearch *weak_self = self;
+        dispatch_to_main_queue_after(g_LargeListingDebounceDelay, [weak_self, gen, replace] {
+            if( NCPanelQuickSearch *const strong_self = weak_self;
+                strong_self != nil && strong_self->m_DebounceGeneration == gen ) {
+                strong_self->m_PendingDebouncedText = nil;
+                [strong_self setSoftFiltering:replace];
+            }
+        });
+        return;
+    }
+
+    ++m_DebounceGeneration;
+    m_PendingDebouncedText = nil;
     [self setSoftFiltering:replace];
 }
 
@@ -360,6 +426,12 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
 {
     if( !m_ShowTyping )
         return;
+
+    if( m_PendingDebouncedText != nil ) {
+        const int count = m_IsSoftFiltering ? m_Data->SoftFilteredCount() : m_Data->SortedEntriesCount();
+        [self setPanelHeaderPrompt:m_PendingDebouncedText withMatchesCount:count];
+        return;
+    }
 
     if( m_IsSoftFiltering ) {
         const auto filtering = m_Data->SoftFiltering();

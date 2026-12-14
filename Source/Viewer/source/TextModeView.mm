@@ -18,7 +18,7 @@ static const auto g_TextModeWrappingWidth = 10000.;
 static const auto g_TextModeTopInset = 4.;
 static const auto g_TextModeLeftInset = 4.;
 static const auto g_TextModeRightInset = 4.;
-static const auto g_TextModeSyncHighlightingThreshold = std::chrono::milliseconds{2};
+static const auto g_TextModeSyncHighlightingThreshold = std::chrono::milliseconds{0};
 
 struct TextModeScrollPosition {
     double position = 0.;
@@ -307,6 +307,8 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         if( line_no < 0 || line_no >= m_Frame->LinesNumber() )
             continue;
         auto &line = m_Frame->Line(line_no);
+        const auto ctline_holder = m_Frame->MaterializeLine(line_no);
+        const CTLineRef ctline = ctline_holder.get();
         const auto text_origin = CGPointMake(line_pos.x, line_pos.y + m_FontInfo.LineHeight() - m_FontInfo.Descent());
 
         // draw the selection background
@@ -315,15 +317,16 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
             double x1 = 0;
             double x2 = -1;
             if( line.UniCharsStart() <= selection.location && line.UniCharsEnd() > selection.location ) {
-                x1 = line_pos.x + CTLineGetOffsetForStringIndex(line.Line(), selection.location, nullptr);
+                x1 = line_pos.x +
+                     CTLineGetOffsetForStringIndex(ctline, selection.location - line.UniCharsStart(), nullptr);
                 x2 = ((selection_end <= line.UniCharsEnd())
-                          ? line_pos.x + CTLineGetOffsetForStringIndex(line.Line(), selection_end, nullptr)
+                          ? line_pos.x +
+                                CTLineGetOffsetForStringIndex(ctline, selection_end - line.UniCharsStart(), nullptr)
                           : view_width);
             }
             else if( selection_end > line.UniCharsStart() && selection_end <= line.UniCharsEnd() ) {
                 x1 = line_pos.x;
-                x2 = line_pos.x +
-                     CTLineGetOffsetForStringIndex(line.Line(), selection.location + selection.length, nullptr);
+                x2 = line_pos.x + CTLineGetOffsetForStringIndex(ctline, selection_end - line.UniCharsStart(), nullptr);
             }
             else if( selection.location < line.UniCharsStart() && selection_end > line.UniCharsEnd() ) {
                 x1 = line_pos.x;
@@ -341,7 +344,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 
         // draw the text line itself
         CGContextSetTextPosition(context, text_origin.x, text_origin.y);
-        CTLineDraw(line.Line(), context);
+        CTLineDraw(ctline, context);
     }
 }
 
@@ -368,11 +371,14 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         const auto old_anchor_line_index = std::clamp(m_VerticalLineOffset, 0, old_frame->LinesNumber() - 1);
         const auto old_anchor_glob_offset = static_cast<long>(old_frame->Line(old_anchor_line_index).BytesStart()) +
                                             old_frame->WorkingSet().GlobalOffset();
+        const int64_t max_wnd_pos = (m_Backend->FileSize() > m_Backend->RawSize())
+                                        ? static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize())
+                                        : int64_t{0};
         const auto desired_window_offset =
             std::clamp(old_anchor_glob_offset - static_cast<int64_t>(m_Backend->RawSize()) +
                            (static_cast<int64_t>(m_Backend->RawSize()) / 4),
                        static_cast<int64_t>(0),
-                       static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize()));
+                       max_wnd_pos);
 
         const auto rc = [self.delegate textModeView:self requestsSyncBackendWindowMovementAt:desired_window_offset];
         if( !rc )
@@ -414,10 +420,13 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         const auto old_anchor_line_index = std::clamp(m_VerticalLineOffset, 0, old_frame->LinesNumber() - 1);
         const auto old_anchor_glob_offset = static_cast<long>(old_frame->Line(old_anchor_line_index).BytesStart()) +
                                             old_frame->WorkingSet().GlobalOffset();
+        const int64_t max_wnd_pos = (m_Backend->FileSize() > m_Backend->RawSize())
+                                        ? static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize())
+                                        : int64_t{0};
         const auto desired_window_offset =
             std::clamp(old_anchor_glob_offset - (static_cast<int64_t>(m_Backend->RawSize()) / 4),
                        static_cast<int64_t>(0),
-                       static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize()));
+                       max_wnd_pos);
         if( desired_window_offset <= static_cast<int64_t>(m_Backend->FilePos()) )
             return false; // singular situation. don't handle for now.
 
@@ -688,10 +697,11 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         if( !self.delegate )
             return false;
 
-        const auto desired_wnd_pos =
-            std::clamp(_offset - (static_cast<int64_t>(m_Backend->RawSize()) / 2),
-                       static_cast<int64_t>(0),
-                       static_cast<int64_t>(m_Backend->FileSize()) - static_cast<int64_t>(m_Backend->RawSize()));
+        const int64_t max_wnd_pos = (m_Backend->FileSize() > m_Backend->RawSize())
+                                        ? static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize())
+                                        : int64_t{0};
+        const auto desired_wnd_pos = std::clamp(
+            _offset - (static_cast<int64_t>(m_Backend->RawSize()) / 2), static_cast<int64_t>(0), max_wnd_pos);
 
         const auto rc = [self.delegate textModeView:self requestsSyncBackendWindowMovementAt:desired_wnd_pos];
         if( !rc )

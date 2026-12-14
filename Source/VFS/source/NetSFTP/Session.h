@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -61,6 +62,11 @@ struct OpenFlags {
     static constexpr uint32_t Exclusive = 0x00000020;
 };
 
+struct SymlinkResolution {
+    std::optional<std::string> target;
+    std::optional<Attributes> target_attrs;
+};
+
 // An opaque token for an open file or directory, valid only within the session that produced it.
 using Handle = uint64_t;
 
@@ -111,6 +117,10 @@ public:
     virtual std::expected<void, Error> RemoveDirectory(std::string_view _path) = 0;
 
     virtual std::expected<std::string, Error> ReadLink(std::string_view _path) = 0;
+
+    // Resolves symlink targets and target attributes for a batch of paths.
+    // Pipelined implementations overlap SSH_FXP_READLINK and SSH_FXP_STAT across the batch.
+    virtual std::vector<SymlinkResolution> ResolveSymlinks(std::span<const std::string> _paths);
 
     // Creates a symlink at _link_path pointing to _link_value.
     // The session takes care of servers which have the order of SSH_FXP_SYMLINK arguments reversed.

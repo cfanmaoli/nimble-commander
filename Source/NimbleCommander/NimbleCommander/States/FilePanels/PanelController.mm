@@ -535,6 +535,9 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
     nc::vfs::NativeHost *m_NativeHost;
 
     unsigned long m_DataGeneration;
+    std::function<void()> m_DeferredInitialLoad;
+    std::optional<PersistentLocation> m_DeferredLocation;
+    std::optional<PersistentLocation> m_PendingInitialLocation;
 }
 
 @synthesize view = m_View;
@@ -1218,6 +1221,8 @@ namespace {
 - (int)bidForHandlingKeyDown:(NSEvent *)_event forPanelView:(PanelView *) [[maybe_unused]] _panel_view
 {
     // this is doubtful, actually. need to figure out something clearer:
+    if( m_Data.IsLoaded() )
+        m_PendingInitialLocation.reset();
     [self clearFocusingRequest]; // on any key press we clear entry selection request, if any
 
     const auto keycode = _event.keyCode;
@@ -1319,9 +1324,15 @@ namespace {
                 num_set = m_Data.SetCalculatedSizesForDirectories(filenames, directories, calculated.sizes);
             }
             if( num_set != 0 ) {
-                [m_View dataUpdated];
-                [m_View volatileDataChanged];
-                m_View.curpos = pers.RestoredCursorPosition();
+                const auto sort = m_Data.SortMode().sort;
+                if( sort == data::SortMode::SortBySize || sort == data::SortMode::SortBySizeRev ) {
+                    [m_View dataUpdated];
+                    [m_View volatileDataChanged];
+                    m_View.curpos = pers.RestoredCursorPosition();
+                }
+                else {
+                    [m_View volatileDataChanged];
+                }
                 [self updateAttachedQuickLook];
             }
         };
@@ -1393,9 +1404,15 @@ namespace {
         num_set = m_Data.SetCalculatedSizesForDirectories(filenames, directories, sizes);
     }
     if( num_set != 0 ) {
-        [m_View dataUpdated];
-        [m_View volatileDataChanged];
-        m_View.curpos = pers.RestoredCursorPosition();
+        const auto sort = m_Data.SortMode().sort;
+        if( sort == data::SortMode::SortBySize || sort == data::SortMode::SortBySizeRev ) {
+            [m_View dataUpdated];
+            [m_View volatileDataChanged];
+            m_View.curpos = pers.RestoredCursorPosition();
+        }
+        else {
+            [m_View volatileDataChanged];
+        }
     }
     [self updateAttachedQuickLook];
 }
@@ -1531,8 +1548,9 @@ namespace {
 - (void)deselectItemsAtSortedIndices:(std::span<const int>)_indices
 {
     bool changed = false;
+    const int sorted_count = m_Data.SortedEntriesCount();
     for( const int index : _indices ) {
-        if( index < 0 )
+        if( index < 0 || index >= sorted_count )
             continue;
         if( !m_Data.VolatileDataAtSortPosition(index).is_selected() )
             continue;
@@ -1583,13 +1601,16 @@ namespace {
             self.vfs->ObserveDirectoryChangesWithPaths(current_directory_path, std::move(dir_change_callback));
     }
 
+    if( m_Data.IsLoaded() )
+        m_PendingInitialLocation.reset();
     [self clearFocusingRequest];
     [m_QuickSearch setSearchCriteria:nil];
 
     [self.state PanelPathChanged:self];
     [self onCursorChanged];
     [self updateAttachedBriefSystemOverview];
-    m_History.Put(m_Data.Listing());
+    if( !m_FlatView && (m_Data.Listing().IsUniform() || m_Data.Listing().Count() <= 10'000) )
+        m_History.Put(m_Data.Listing());
 
     [self markRestorableStateAsInvalid];
 }
@@ -2100,6 +2121,7 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                 // the expensive part of the model setup happens here, on the fetching queue
                 auto prepared = std::make_shared<data::Model::PreparedLoad>(data::Model::PrepareLoad(
                     _chunk, data::Model::PanelType::Directory, _sort_mode, _hard_filter, _soft_filter));
+                prepared->preserve_current_view_state = true;
                 *stream_state = data::Model::MakeAppendState(*prepared, _sort_mode);
                 m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
                 dispatch_or_run_in_main_queue([self, stream_id, prepared, _request] {
@@ -2252,6 +2274,9 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         return {};
     }
 
+    m_DeferredInitialLoad = nullptr;
+    m_DeferredLocation.reset();
+
     const uint64_t epoch = m_NavigationEpoch.fetch_add(1) + 1;
     if( _request->LoadingResultEpoch )
         *_request->LoadingResultEpoch = epoch;
@@ -2348,13 +2373,66 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
     [self loadListing:_listing navigationEpoch:_epoch preserveFlatView:false];
 }
 
+- (void)setDeferredInitialLoad:(std::function<void()>)_loader location:(const nc::panel::PersistentLocation &)_location
+{
+    dispatch_assert_main_queue();
+    m_DeferredInitialLoad = std::move(_loader);
+    m_DeferredLocation = _location;
+    m_PendingInitialLocation = _location;
+}
+
+- (void)setPendingInitialLocation:(const nc::panel::PersistentLocation &)_location
+{
+    dispatch_assert_main_queue();
+    m_PendingInitialLocation = _location;
+}
+
+- (void)triggerDeferredInitialLoadIfNeeded
+{
+    dispatch_assert_main_queue();
+    if( !m_DeferredInitialLoad )
+        return;
+    auto loader = std::move(m_DeferredInitialLoad);
+    m_DeferredInitialLoad = nullptr;
+    m_DeferredLocation.reset();
+    // Keep m_PendingInitialLocation intact until a real listing is loaded (in onPathChanged),
+    // so state encoding and tab titles do not lose the tab while its async load is in flight.
+    loader();
+}
+
+- (bool)hasDeferredInitialLoad
+{
+    return static_cast<bool>(m_DeferredInitialLoad);
+}
+
+- (const std::optional<nc::panel::PersistentLocation> &)deferredLocation
+{
+    return m_DeferredLocation;
+}
+
+- (const std::optional<nc::panel::PersistentLocation> &)pendingInitialLocation
+{
+    return m_PendingInitialLocation;
+}
+
 - (void)loadListing:(const VFSListingPtr &)_listing
      navigationEpoch:(uint64_t)_epoch
     preserveFlatView:(bool)_preserve_flat_view
 {
-    dispatch_or_run_in_main_queue([=] {
+    [self loadListing:_listing navigationEpoch:_epoch preserveFlatView:_preserve_flat_view completion:nullptr];
+}
+
+- (void)loadListing:(const VFSListingPtr &)_listing
+     navigationEpoch:(uint64_t)_epoch
+    preserveFlatView:(bool)_preserve_flat_view
+          completion:(std::function<void()>)_completion
+{
+    auto shared_completion = std::make_shared<std::function<void()>>(std::move(_completion));
+    dispatch_or_run_in_main_queue([self, _listing, _epoch, _preserve_flat_view, shared_completion] {
         if( _epoch != m_NavigationEpoch.load() )
             return;
+        m_DeferredInitialLoad = nullptr;
+        m_DeferredLocation.reset();
         [self CancelBackgroundOperations]; // clean running operations if any
         if( !_preserve_flat_view && m_FlatView ) {
             m_FlatView = false;
@@ -2362,19 +2440,61 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
             m_FlatViewRoot.clear();
             ++m_FlatViewGeneration;
         }
+
+        const auto panel_type =
+            _listing->IsUniform() ? data::Model::PanelType::Directory : data::Model::PanelType::Temporary;
+
+        // Offload sorting/indexing of large listings (e.g. Flat View / Find results) off the main thread.
+        if( _listing->Count() >= 20'000 ) {
+            const auto sort_mode = m_Data.SortMode();
+            const auto hard_filter = m_Data.HardFiltering();
+            const auto soft_filter = m_Data.SoftFiltering();
+            auto activity = std::make_shared<ActivityTicket>([self registerExtActivity]);
+            __weak PanelController *weak_self = self;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                           [weak_self,
+                            _listing,
+                            _epoch,
+                            panel_type,
+                            sort_mode,
+                            hard_filter,
+                            soft_filter,
+                            activity,
+                            shared_completion] {
+                               auto prepared = std::make_shared<data::Model::PreparedLoad>(
+                                   data::Model::PrepareLoad(_listing, panel_type, sort_mode, hard_filter, soft_filter));
+                               prepared->preserve_current_view_state = true;
+                               dispatch_to_main_queue(
+                                   [weak_self, _epoch, prepared = std::move(prepared), activity, shared_completion] {
+                                       PanelController *const pc = weak_self;
+                                       if( pc == nil || _epoch != pc->m_NavigationEpoch.load() )
+                                           return;
+                                       [pc setListingIncomplete:false];
+                                       [pc->m_View savePathState];
+                                       pc->m_Data.InstallLoad(std::move(*prepared));
+                                       pc->m_DataGeneration++;
+                                       [pc->m_View dataUpdated];
+                                       [pc->m_View panelChangedWithFocusedFilename:"" loadPreviousState:false];
+                                       [pc onPathChanged];
+                                       if( *shared_completion )
+                                           (*shared_completion)();
+                                   });
+                           });
+            return;
+        }
+
         const auto perf_begin = std::chrono::steady_clock::now();
         [self setListingIncomplete:false];
         [m_View savePathState];
-        if( _listing->IsUniform() )
-            m_Data.Load(_listing, data::Model::PanelType::Directory);
-        else
-            m_Data.Load(_listing, data::Model::PanelType::Temporary);
+        m_Data.Load(_listing, panel_type);
         const auto perf_loaded = std::chrono::steady_clock::now();
         m_DataGeneration++;
         [m_View dataUpdated];
         const auto perf_updated = std::chrono::steady_clock::now();
         [m_View panelChangedWithFocusedFilename:"" loadPreviousState:false];
         [self onPathChanged];
+        if( *shared_completion )
+            (*shared_completion)();
         if( std::getenv("NC_PERF_LOG") != nullptr ) {
             using namespace std::chrono;
             const auto perf_end = steady_clock::now();
@@ -2570,15 +2690,23 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
             if( panel == nil || !panel->m_FlatView || panel->m_FlatViewGeneration != generation )
                 return;
             const uint64_t epoch = [panel beginNavigationEpoch];
-            [panel loadListing:result.listing navigationEpoch:epoch preserveFlatView:true];
-            // report both an incomplete listing and a listing that silently left cloud-synced
-            // directories out
-            if( result.truncated || result.skipped_cloud_directories > 0 )
-                [panel reportFlatViewTruncation:result.scanned_items
+            std::function<void()> on_done;
+            if( result.truncated || result.skipped_cloud_directories > 0 ) {
+                on_done = [weak_self, result, generation] {
+                    PanelController *const p = weak_self;
+                    if( p == nil || !p->m_FlatView || p->m_FlatViewGeneration != generation )
+                        return;
+                    [p reportFlatViewTruncation:result.scanned_items
                                     directories:result.scanned_directories
                                       timed_out:result.timed_out
                                         skipped:result.skipped_cloud_directories
                                       truncated:result.truncated];
+                };
+            }
+            [panel loadListing:result.listing
+                 navigationEpoch:epoch
+                preserveFlatView:true
+                      completion:std::move(on_done)];
         });
     }];
 }
@@ -2651,6 +2779,8 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
     if( nc::base::machtime() > m_DelayedSelection.request_end ) {
         nc::panel::Log::Trace("[PanelController checkAgainstRequestedFocusing] removing a stale request for '{}'",
                               m_DelayedSelection.filename);
+        if( m_Data.IsLoaded() )
+            m_PendingInitialLocation.reset();
         [self clearFocusingRequest];
         return false;
     }
@@ -2676,6 +2806,8 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
     }
 
     // focus requests are one-shot
+    if( m_Data.IsLoaded() )
+        m_PendingInitialLocation.reset();
     [self clearFocusingRequest];
 
     // return 'true' only if the entry was actually focused, regardless if it is present in raw
@@ -2745,9 +2877,10 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
 - (std::unique_ptr<nc::panel::DragReceiver>)panelView:(PanelView *) [[maybe_unused]] _view
                       requestsDragReceiverForDragging:(id<NSDraggingInfo>)_dragging
                                                onItem:(int)_on_sorted_index
+                                     shieldSubfolders:(bool)_shield_subfolders
 {
     return std::make_unique<nc::panel::DragReceiver>(
-        self, _dragging, _on_sorted_index, *m_NativeFSManager, *m_NativeHost);
+        self, _dragging, _on_sorted_index, *m_NativeFSManager, *m_NativeHost, _shield_subfolders);
 }
 
 - (void)hintAboutFilesystemChange

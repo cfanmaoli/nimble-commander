@@ -471,7 +471,7 @@ std::expected<WrittenCDRecord, Error> WriteStagedRegularFile(OutputStream &_out,
                                                              const StagedEntry &_staged,
                                                              const VFSCancelChecker &_cancel)
 {
-    const int fd = ::open(_staged.temp_path.c_str(), O_RDONLY);
+    const int fd = ::open(_staged.temp_path.c_str(), O_RDONLY | O_CLOEXEC);
     if( fd < 0 )
         return std::unexpected(Error{Error::POSIX, errno});
     auto close_fd = at_scope_end([&] { ::close(fd); });
@@ -558,9 +558,9 @@ std::expected<WrittenCDRecord, Error> WriteStagedRegularFile(OutputStream &_out,
     }
 
     // Large files (> 256 KB): stream deflate in O(1) memory with Data Descriptor (bit 3).
-    // Leave a 1 MiB margin below 4 GiB so incompressible deflate block expansion cannot overflow a
-    // 32-bit Data Descriptor when file_size was just under 4 GiB.
-    const bool zip64_dd = file_size >= (kMaxU32 - (1ULL << 20));
+    // Leave a 4 MiB margin below 4 GiB so worst-case incompressible deflate block expansion
+    // (~1.3 MiB for 4 GiB) cannot overflow a 32-bit Data Descriptor.
+    const bool zip64_dd = file_size >= (kMaxU32 - (4ULL << 20));
     const uint16_t ver_needed = zip64_dd ? 45 : 20;
     const uint16_t gp_flags = static_cast<uint16_t>(kFlagUTF8 | kFlagDataDesc);
 
@@ -699,6 +699,26 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
             }
             surviving.emplace(entry.orig_aruid, SurvivingTarget{.norm_path = path, .entry = &entry});
         }
+    }
+
+    // Pre-validate 16-bit header field limits before writing any bytes to _out_file so oversized
+    // names/extras/comments cleanly fall back (std::nullopt) to libarchive full rewrite.
+    if( parsed.archive_comment.size() > kMaxU16 )
+        return std::nullopt;
+    for( const auto &[aruid, target] : surviving ) {
+        const SourceCDEntry &src = parsed.entries[aruid - 1];
+        const bool is_dir = S_ISDIR(target.entry->st.st_mode);
+        const std::string rel_path = ToZipRelPath(target.norm_path, is_dir);
+        constexpr size_t kMaxAddedExtra = 32 + 16; // ZIP64 (up to 28B) + UT ext time (9B) + slack
+        if( rel_path.size() > kMaxU16 || src.comment.size() > kMaxU16 ||
+            src.cd_extra.size() + kMaxAddedExtra > kMaxU16 || src.lfh_extra.size() + kMaxAddedExtra > kMaxU16 ) {
+            return std::nullopt;
+        }
+    }
+    for( const auto &[path, staged] : _overlay.entries ) {
+        const bool is_dir = S_ISDIR(staged.st.st_mode);
+        if( ToZipRelPath(path, is_dir).size() > kMaxU16 )
+            return std::nullopt;
     }
 
     OutputStream out(_out_file, _cancel_checker);

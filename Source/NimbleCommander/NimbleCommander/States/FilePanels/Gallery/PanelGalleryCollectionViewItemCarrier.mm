@@ -440,15 +440,19 @@ static bool HasNoModifiers(NSEvent *_event)
         if( clicked_item && !clicked_item.IsDotDot() ) {
             std::string expected_name{clicked_item.Filename()};
             std::string expected_dir = clicked_item.Directory();
+            const VFSHost *const expected_host = clicked_item.Host().get();
+            const uint64_t expected_gen = pv.dataUpdateGeneration;
             uint64_t renaming_ticket = ++current_ticket;
             __weak PanelView *weak_pv = pv;
             dispatch_to_main_queue_after(
                 delay, [=, expected_name = std::move(expected_name), expected_dir = std::move(expected_dir)] {
                     if( renaming_ticket == current_ticket )
                         [weak_pv panelItem:my_index
-                                  fieldEditor:_event
-                             expectedFilename:expected_name
-                            expectedDirectory:expected_dir];
+                                   fieldEditor:_event
+                              expectedFilename:expected_name
+                             expectedDirectory:expected_dir
+                                  expectedHost:expected_host
+                            expectedGeneration:expected_gen];
                 });
         }
     }
@@ -598,6 +602,8 @@ static bool HasNoModifiers(NSEvent *_event)
     if( my_index < 0 )
         return NSDragOperationNone;
 
+    [m_Controller.galleryView.panelView panelDragHoverItemView:self containerView:self.superview];
+
     if( [self validateDropHitTest:_sender] ) {
         const NSDragOperation op = [m_Controller.galleryView.panelView panelItem:my_index operationForDragging:_sender];
         if( op != NSDragOperationNone ) {
@@ -619,7 +625,14 @@ static bool HasNoModifiers(NSEvent *_event)
 - (void)draggingExited:(id<NSDraggingInfo>)_sender
 {
     self.isDropTarget = false;
+    [m_Controller.galleryView.panelView panelDragExitView:self];
     [self.superview draggingExited:_sender];
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>) [[maybe_unused]] _sender
+{
+    self.isDropTarget = false;
+    [m_Controller.galleryView.panelView panelDragEnded];
 }
 
 - (BOOL)prepareForDragOperation:(id<NSDraggingInfo>) [[maybe_unused]] _sender
@@ -633,12 +646,14 @@ static bool HasNoModifiers(NSEvent *_event)
     if( my_index < 0 )
         return false;
 
-    if( self.isDropTarget ) {
+    if( self.isDropTarget && !m_Controller.galleryView.panelView.isDragFolderShieldActive ) {
         self.isDropTarget = false;
         return [m_Controller.galleryView.panelView panelItem:my_index performDragOperation:_sender];
     }
-    else
+    else {
+        self.isDropTarget = false;
         return [self.superview performDragOperation:_sender];
+    }
 }
 
 @end

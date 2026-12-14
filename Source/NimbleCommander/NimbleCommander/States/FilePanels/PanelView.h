@@ -126,13 +126,21 @@ struct PresentationFactory {
 - (void)panelItem:(int)_sorted_index mouseDown:(NSEvent *)_event;
 - (void)panelItem:(int)_sorted_index mouseDragged:(NSEvent *)_event;
 - (void)panelItem:(int)_sorted_index fieldEditor:(NSEvent *)_event;
+@property(nonatomic, readonly) uint64_t dataUpdateGeneration;
 - (void)panelItem:(int)_sorted_index
-          fieldEditor:(NSEvent *)_event
-     expectedFilename:(const std::string &)_filename
-    expectedDirectory:(const std::string &)_directory;
+           fieldEditor:(NSEvent *)_event
+      expectedFilename:(const std::string &)_filename
+     expectedDirectory:(const std::string &)_directory
+          expectedHost:(const VFSHost *)_host
+    expectedGeneration:(uint64_t)_generation;
 - (void)panelItem:(int)_sorted_index dblClick:(NSEvent *)_event;
 - (NSDragOperation)panelItem:(int)_sorted_index operationForDragging:(id<NSDraggingInfo>)_dragging;
 - (bool)panelItem:(int)_sorted_index performDragOperation:(id<NSDraggingInfo>)_dragging;
+@property(nonatomic, readonly) bool isDragFolderShieldActive;
+- (void)panelDragHoverItemView:(NSView *)_item_view containerView:(NSView *)_container_view;
+- (void)panelDragHoverContainerView:(NSView *)_container_view;
+- (void)panelDragExitView:(NSView *)_view;
+- (void)panelDragEnded;
 - (void)notifyAboutPresentationLayoutChange;
 
 - (NSMenu *)panelItem:(int)_sorted_index menuForForEvent:(NSEvent *)_event;

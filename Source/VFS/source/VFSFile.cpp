@@ -151,6 +151,9 @@ std::expected<std::vector<uint8_t>, nc::Error> VFSFile::ReadFile()
         if( !r ) {
             return std::unexpected(r.error());
         }
+        if( *r == 0 ) {
+            return std::unexpected(nc::Error{nc::Error::POSIX, EIO});
+        }
         szleft -= *r;
         buftmp += *r;
     }
@@ -166,6 +169,8 @@ std::expected<void, nc::Error> VFSFile::WriteFile(const void *_d, size_t _sz)
     const uint8_t *d = static_cast<const uint8_t *>(_d);
     while( _sz > 0 ) {
         if( const std::expected<size_t, nc::Error> r = Write(d, _sz); r ) {
+            if( *r == 0 )
+                return std::unexpected(nc::Error{nc::Error::POSIX, EIO});
             d += *r;
             _sz -= *r;
         }

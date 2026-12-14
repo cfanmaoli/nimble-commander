@@ -732,7 +732,7 @@ bool Tags::WriteTags(int _fd, std::span<const Tag> _tags) noexcept
 
 bool Tags::WriteTags(const std::filesystem::path &_path, std::span<const Tag> _tags) noexcept
 {
-    const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK);
+    const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK | O_SYMLINK | O_CLOEXEC);
     if( fd < 0 )
         return false;
 
@@ -844,7 +844,7 @@ void Tags::ChangeColorOfAllItemsWithTag(std::string_view _tag, Color _color) noe
 {
     const std::vector<std::filesystem::path> paths = GatherAllItemsWithTag(_tag);
     const auto change = [_tag, _color](const std::filesystem::path &_path) {
-        if( const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK); fd >= 0 ) {
+        if( const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK | O_SYMLINK | O_CLOEXEC); fd >= 0 ) {
             if( auto tags = ReadTags(fd); !tags.empty() ) {
                 for( auto &tag : tags ) {
                     if( tag.Label() == _tag ) {
@@ -867,7 +867,7 @@ void Tags::ChangeLabelOfAllItemsWithTag(std::string_view _tag, std::string_view 
     const std::string *const internalized = Tags::Tag::Internalize(_new_name);
     const std::vector<std::filesystem::path> paths = GatherAllItemsWithTag(_tag);
     const auto change = [_tag, internalized](const std::filesystem::path &_path) {
-        if( const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK); fd >= 0 ) {
+        if( const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK | O_SYMLINK | O_CLOEXEC); fd >= 0 ) {
             if( auto tags = ReadTags(fd); !tags.empty() ) {
                 for( auto &tag : tags ) {
                     if( tag.Label() == _tag ) {
@@ -902,7 +902,7 @@ bool Tags::MatchesTag(const Tag &_lhs, const Tag &_rhs) noexcept
 
 bool Tags::AddTag(const std::filesystem::path &_path, const Tag &_new_tag) noexcept
 {
-    const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK);
+    const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK | O_SYMLINK | O_CLOEXEC);
     if( fd < 0 )
         return false;
     const auto cleanup = at_scope_end([fd] { close(fd); });
@@ -927,7 +927,7 @@ bool Tags::AddTag(const std::filesystem::path &_path, const Tag &_new_tag) noexc
 
 bool Tags::RemoveTag(const std::filesystem::path &_path, std::string_view _label) noexcept
 {
-    const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK);
+    const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK | O_SYMLINK | O_CLOEXEC);
     if( fd < 0 )
         return false;
     const auto cleanup = at_scope_end([fd] { close(fd); });
@@ -941,7 +941,7 @@ bool Tags::RemoveTag(const std::filesystem::path &_path, std::string_view _label
 
 bool Tags::RemoveMatchingTag(const std::filesystem::path &_path, const Tag &_tag) noexcept
 {
-    const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK);
+    const int fd = open(_path.c_str(), O_RDONLY | O_NONBLOCK | O_SYMLINK | O_CLOEXEC);
     if( fd < 0 )
         return false;
     const auto cleanup = at_scope_end([fd] { close(fd); });

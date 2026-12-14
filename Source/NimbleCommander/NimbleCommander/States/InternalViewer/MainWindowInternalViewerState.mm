@@ -109,6 +109,15 @@
     m_Controller.nextResponder = nil;
 }
 
+- (void)windowStateWillClose
+{
+    dispatch_assert_main_queue();
+    if( [m_Controller isOpened] ) {
+        [m_Controller saveFileState];
+        [m_Controller clear];
+    }
+}
+
 - (void)cancelOperation:(id) [[maybe_unused]] _sender
 {
     dispatch_assert_main_queue();
