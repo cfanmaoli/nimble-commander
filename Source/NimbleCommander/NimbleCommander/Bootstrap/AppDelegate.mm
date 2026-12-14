@@ -251,6 +251,7 @@ static NCAppDelegate *g_Me = nil;
         m_NativeFSManager = std::make_unique<nc::utility::NativeFSManagerImpl>();
         m_NativeHost = std::make_shared<nc::vfs::NativeHost>(*m_NativeFSManager, *m_FSEventsFileUpdate);
         CheckDefaultsReset();
+        [self migrateLegacyBundleDefaultsIfNeeded];
         m_SupportDirectory = nc::AppDelegate::SupportDirectory();
         // A settings import is staged by the previous run; it has to land on disk before the config
         // objects read their files, which happens in setupConfigs below.

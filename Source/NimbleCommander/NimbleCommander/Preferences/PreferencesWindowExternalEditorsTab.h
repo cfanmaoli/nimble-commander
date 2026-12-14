@@ -7,7 +7,7 @@
 class ExternalEditorsStorage;
 
 @interface PreferencesWindowExternalEditorsTab
-    : NSViewController <PreferencesViewControllerProtocol, NSTableViewDataSource>
+    : NSViewController <PreferencesViewControllerProtocol, NSTableViewDataSource, NSTableViewDelegate>
 
 - (instancetype)initWithEditorsStorage:(ExternalEditorsStorage &)_storage;
 

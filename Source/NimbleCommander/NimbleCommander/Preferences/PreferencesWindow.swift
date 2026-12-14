@@ -19,11 +19,6 @@ private func paneIdentifier(_ pane: SettingsPaneController) -> String {
     (pane as PreferencesViewControllerProtocol).identifier
 }
 
-private struct SidebarIconStyle {
-    let symbolName: String
-    let tintColor: NSColor
-}
-
 private enum SidebarRowItem {
     case sectionHeader(String)
     case pane(SettingsPaneController)
@@ -34,62 +29,242 @@ private func localizedPrefs(_ key: String, comment: String = "") -> String {
     NSLocalizedString(key, tableName: "Preferences", bundle: .main, value: key, comment: comment)
 }
 
-private func iconStyle(for identifier: String) -> SidebarIconStyle? {
+private enum SettingsPalette {
+    static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+            return match == .darkAqua ? dark : light
+        }
+    }
+
+    static let sidebarBackground = dynamic(
+        dark: NSColor(srgbRed: 0.106, green: 0.106, blue: 0.114, alpha: 1.0),
+        light: NSColor(srgbRed: 0.953, green: 0.953, blue: 0.961, alpha: 1.0)
+    )
+
+    static let detailBackground = dynamic(
+        dark: NSColor(srgbRed: 0.086, green: 0.086, blue: 0.094, alpha: 1.0),
+        light: NSColor(srgbRed: 0.969, green: 0.969, blue: 0.976, alpha: 1.0)
+    )
+
+    static let cardBackground = dynamic(
+        dark: NSColor(srgbRed: 0.122, green: 0.122, blue: 0.133, alpha: 1.0),
+        light: NSColor.white
+    )
+
+    static let cardBorder = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.09),
+        light: NSColor.black.withAlphaComponent(0.09)
+    )
+
+    static let divider = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.09),
+        light: NSColor.black.withAlphaComponent(0.09)
+    )
+
+    static let rowSelection = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.11),
+        light: NSColor.black.withAlphaComponent(0.07)
+    )
+
+    static let rowSelectionBorder = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.08),
+        light: NSColor.black.withAlphaComponent(0.05)
+    )
+
+    static let searchBackground = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.06),
+        light: NSColor.white.withAlphaComponent(0.90)
+    )
+
+    static let searchBorder = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.12),
+        light: NSColor.black.withAlphaComponent(0.12)
+    )
+
+    static let textPrimary = dynamic(
+        dark: NSColor(srgbRed: 0.949, green: 0.949, blue: 0.961, alpha: 1.0),
+        light: NSColor(srgbRed: 0.102, green: 0.102, blue: 0.118, alpha: 1.0)
+    )
+
+    static let textSelected = dynamic(
+        dark: NSColor.white,
+        light: NSColor(srgbRed: 0.067, green: 0.067, blue: 0.078, alpha: 1.0)
+    )
+
+    static let textNav = dynamic(
+        dark: NSColor(srgbRed: 0.831, green: 0.831, blue: 0.855, alpha: 1.0),
+        light: NSColor(srgbRed: 0.227, green: 0.227, blue: 0.251, alpha: 1.0)
+    )
+
+    static let iconNav = dynamic(
+        dark: NSColor(srgbRed: 0.659, green: 0.659, blue: 0.698, alpha: 1.0),
+        light: NSColor(srgbRed: 0.345, green: 0.345, blue: 0.384, alpha: 1.0)
+    )
+
+    static let textSecondary = dynamic(
+        dark: NSColor(srgbRed: 0.635, green: 0.635, blue: 0.675, alpha: 1.0),
+        light: NSColor(srgbRed: 0.349, green: 0.349, blue: 0.392, alpha: 1.0)
+    )
+
+    static let textMuted = dynamic(
+        dark: NSColor(srgbRed: 0.518, green: 0.518, blue: 0.565, alpha: 1.0),
+        light: NSColor(srgbRed: 0.439, green: 0.439, blue: 0.486, alpha: 1.0)
+    )
+}
+
+private func symbolName(for identifier: String) -> String? {
     switch identifier {
     case "General", "PreferencesWindowGeneralTab":
-        return SidebarIconStyle(symbolName: "gearshape.fill", tintColor: .systemGray)
+        return "gearshape"
     case "Themes", "PreferencesWindowThemesTab":
-        return SidebarIconStyle(symbolName: "paintbrush.fill", tintColor: .systemPink)
+        return "paintbrush"
     case "Language", "PreferencesWindowLanguageTab":
-        return SidebarIconStyle(symbolName: "globe", tintColor: .systemBlue)
+        return "globe"
     case "Panels", "PreferencesWindowPanelsTab", "PanelsBehaviour", "PreferencesWindowPanelsBehaviourTab":
-        return SidebarIconStyle(symbolName: "slider.horizontal.3", tintColor: .systemBlue)
+        return "slider.horizontal.3"
     case "PanelsLayouts", "PreferencesWindowPanelsLayoutsTab":
-        return SidebarIconStyle(symbolName: "rectangle.3.group.fill", tintColor: .systemIndigo)
+        return "rectangle.3.group"
     case "PanelsPresentation", "PreferencesWindowPanelsPresentationTab":
-        return SidebarIconStyle(symbolName: "eye.fill", tintColor: .systemTeal)
+        return "eye"
     case "PanelsQuickSearch", "PreferencesWindowPanelsQuickSearchTab":
-        return SidebarIconStyle(symbolName: "magnifyingglass", tintColor: .systemPurple)
+        return "magnifyingglass"
     case "PanelsTags", "PreferencesWindowPanelsTagsTab":
-        return SidebarIconStyle(symbolName: "tag.fill", tintColor: .systemOrange)
+        return "tag"
     case "Viewer", "PreferencesWindowViewerTab":
-        return SidebarIconStyle(symbolName: "doc.text.magnifyingglass", tintColor: .systemTeal)
+        return "doc.text.magnifyingglass"
     case "ExternalEditors", "PreferencesWindowExternalEditorsTab":
-        return SidebarIconStyle(symbolName: "pencil.and.outline", tintColor: .systemOrange)
+        return "pencil"
     case "Terminal", "PreferencesWindowTerminalTab":
-        return SidebarIconStyle(symbolName: "terminal.fill", tintColor: NSColor(calibratedWhite: 0.24, alpha: 1.0))
+        return "terminal"
     case "Compression", "PreferencesWindowCompressionTab":
-        return SidebarIconStyle(symbolName: "archivebox.fill", tintColor: .systemBrown)
+        return "archivebox"
     case "Tools", "PreferencesWindowToolsTab":
-        return SidebarIconStyle(symbolName: "wrench.and.screwdriver.fill", tintColor: .systemGreen)
+        return "wrench.and.screwdriver"
     case "Hotkeys", "PreferencesWindowHotkeysTab":
-        return SidebarIconStyle(symbolName: "command", tintColor: .systemRed)
+        return "command"
     default:
         return nil
     }
 }
 
 @MainActor
-private final class SidebarBadgeView: NSView {
-    private let imageView = NSImageView()
-    private var badgeColor: NSColor = .systemGray
+private final class SettingsSurfaceView: NSView {
+    private let fillColor: NSColor
+
+    init(frame frameRect: NSRect = .zero, fillColor: NSColor) {
+        self.fillColor = fillColor
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = fillColor.cgColor
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
+@MainActor
+private final class SettingsSplitView: NSSplitView {
+    override var dividerColor: NSColor {
+        SettingsPalette.divider
+    }
+
+    override var dividerThickness: CGFloat {
+        1.0
+    }
+}
+
+@MainActor
+private final class SettingsSearchFieldContainer: NSView {
+    let iconView = NSImageView()
+    let textField = NSTextField()
+    let clearButton = NSButton()
+    var isFocused: Bool = false {
+        didSet {
+            if isFocused != oldValue {
+                needsDisplay = true
+            }
+        }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 5.5
-        layer?.masksToBounds = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
 
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.imageScaling = .scaleProportionallyDown
-        imageView.contentTintColor = .white
-        addSubview(imageView)
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        if let sym = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) {
+            iconView.image = sym.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .medium))
+        }
+        iconView.contentTintColor = SettingsPalette.textMuted
+        iconView.imageScaling = .scaleProportionallyDown
+
+        textField.translatesAutoresizingMaskIntoConstraints = false
+        textField.isBezeled = false
+        textField.drawsBackground = false
+        textField.focusRingType = .none
+        textField.font = .systemFont(ofSize: 12)
+        textField.textColor = SettingsPalette.textPrimary
+        textField.lineBreakMode = .byTruncatingTail
+        textField.usesSingleLineMode = true
+        textField.cell?.isScrollable = true
+        textField.cell?.wraps = false
+        let placeholderText = localizedPrefs(
+            "Search settings",
+            comment: "Settings sidebar search field placeholder"
+        )
+        textField.placeholderAttributedString = NSAttributedString(
+            string: placeholderText,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 12),
+                .foregroundColor: SettingsPalette.textMuted,
+            ]
+        )
+
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
+        clearButton.isBordered = false
+        clearButton.bezelStyle = .inline
+        clearButton.title = ""
+        if let xmark = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil) {
+            clearButton.image = xmark.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .regular))
+        }
+        clearButton.contentTintColor = SettingsPalette.textMuted
+        clearButton.isHidden = true
+
+        addSubview(iconView)
+        addSubview(textField)
+        addSubview(clearButton)
 
         NSLayoutConstraint.activate([
-            imageView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            imageView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            imageView.widthAnchor.constraint(equalToConstant: 14),
-            imageView.heightAnchor.constraint(equalToConstant: 14),
+            heightAnchor.constraint(equalToConstant: 28),
+
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 14),
+            iconView.heightAnchor.constraint(equalToConstant: 14),
+
+            textField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
+            textField.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -4),
+            textField.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            clearButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            clearButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            clearButton.widthAnchor.constraint(equalToConstant: 16),
+            clearButton.heightAnchor.constraint(equalToConstant: 16),
         ])
     }
 
@@ -100,50 +275,95 @@ private final class SidebarBadgeView: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        layer?.backgroundColor = badgeColor.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = SettingsPalette.searchBackground.cgColor
+            let border = isFocused
+                ? NSColor.controlAccentColor.withAlphaComponent(0.65)
+                : SettingsPalette.searchBorder
+            layer?.borderColor = border.cgColor
+            layer?.borderWidth = 1.0
+            layer?.cornerRadius = 6.0
+        }
     }
 
-    func configure(for identifier: String, fallbackImage: NSImage?) {
-        if let style = iconStyle(for: identifier),
-           let symbol = NSImage(systemSymbolName: style.symbolName, accessibilityDescription: nil) {
-            let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-            imageView.image = symbol.withSymbolConfiguration(config)
-            imageView.contentTintColor = .white
-            badgeColor = style.tintColor
-        } else {
-            imageView.image = fallbackImage
-            imageView.contentTintColor = nil
-            badgeColor = .clear
-        }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
 }
 
 @MainActor
-private final class SidebarPaneCellView: NSTableCellView {
-    let badgeView = SidebarBadgeView(frame: .zero)
+private protocol SidebarSelectableCell: AnyObject {
+    func applySelectedAppearance(_ selected: Bool)
+}
+
+@MainActor
+private final class SidebarRowView: NSTableRowView {
+    override var isEmphasized: Bool {
+        get { false }
+        set {}
+    }
+
+    override var isSelected: Bool {
+        didSet {
+            updateCellAppearance()
+            needsDisplay = true
+        }
+    }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        updateCellAppearance()
+    }
+
+    private func updateCellAppearance() {
+        for subview in subviews {
+            if let cell = subview as? SidebarSelectableCell {
+                cell.applySelectedAppearance(isSelected)
+            }
+        }
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let pillRect = bounds.insetBy(dx: 10, dy: 1)
+        let path = NSBezierPath(roundedRect: pillRect, xRadius: 6, yRadius: 6)
+        SettingsPalette.rowSelection.setFill()
+        path.fill()
+        SettingsPalette.rowSelectionBorder.setStroke()
+        path.lineWidth = 1.0
+        path.stroke()
+    }
+}
+
+@MainActor
+private final class SidebarPaneCellView: NSTableCellView, SidebarSelectableCell {
+    let iconView = NSImageView()
     let titleField = NSTextField(labelWithString: "")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        badgeView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.imageScaling = .scaleProportionallyDown
+
         titleField.translatesAutoresizingMaskIntoConstraints = false
-        titleField.font = .systemFont(ofSize: 13)
+        titleField.font = .systemFont(ofSize: 13, weight: .regular)
+        titleField.textColor = SettingsPalette.textNav
         titleField.lineBreakMode = .byTruncatingTail
         titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        addSubview(badgeView)
+        addSubview(iconView)
         addSubview(titleField)
         textField = titleField
 
         NSLayoutConstraint.activate([
-            badgeView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            badgeView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            badgeView.widthAnchor.constraint(equalToConstant: 20),
-            badgeView.heightAnchor.constraint(equalToConstant: 20),
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 16),
+            iconView.heightAnchor.constraint(equalToConstant: 16),
 
-            titleField.leadingAnchor.constraint(equalTo: badgeView.trailingAnchor, constant: 8),
-            titleField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            titleField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 9),
+            titleField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -151,43 +371,62 @@ private final class SidebarPaneCellView: NSTableCellView {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    func configureIcon(for identifier: String, fallbackImage: NSImage?) {
+        if let name = symbolName(for: identifier),
+           let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil) {
+            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+            iconView.image = symbol.withSymbolConfiguration(config)
+        } else {
+            fallbackImage?.isTemplate = true
+            iconView.image = fallbackImage
+        }
+    }
+
+    func applySelectedAppearance(_ selected: Bool) {
+        iconView.contentTintColor = selected ? SettingsPalette.textSelected : SettingsPalette.iconNav
+        titleField.textColor = selected ? SettingsPalette.textSelected : SettingsPalette.textNav
+        titleField.font = .systemFont(ofSize: 13, weight: selected ? .medium : .regular)
+    }
 }
 
 @MainActor
-private final class SidebarSearchCellView: NSTableCellView {
-    let badgeView = SidebarBadgeView(frame: .zero)
+private final class SidebarSearchCellView: NSTableCellView, SidebarSelectableCell {
+    let iconView = NSImageView()
     let titleField = NSTextField(labelWithString: "")
     let subtitleField = NSTextField(labelWithString: "")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        badgeView.translatesAutoresizingMaskIntoConstraints = false
-        titleField.translatesAutoresizingMaskIntoConstraints = false
-        subtitleField.translatesAutoresizingMaskIntoConstraints = false
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.imageScaling = .scaleProportionallyDown
 
-        titleField.font = .systemFont(ofSize: 12.5, weight: .medium)
+        titleField.translatesAutoresizingMaskIntoConstraints = false
+        titleField.font = .systemFont(ofSize: 13, weight: .medium)
+        titleField.textColor = SettingsPalette.textPrimary
         titleField.lineBreakMode = .byTruncatingTail
         titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        subtitleField.font = .systemFont(ofSize: 10.5)
-        subtitleField.textColor = .secondaryLabelColor
+        subtitleField.translatesAutoresizingMaskIntoConstraints = false
+        subtitleField.font = .systemFont(ofSize: 11)
+        subtitleField.textColor = SettingsPalette.textSecondary
         subtitleField.lineBreakMode = .byTruncatingTail
         subtitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        addSubview(badgeView)
+        addSubview(iconView)
         addSubview(titleField)
         addSubview(subtitleField)
         textField = titleField
 
         NSLayoutConstraint.activate([
-            badgeView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            badgeView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            badgeView.widthAnchor.constraint(equalToConstant: 20),
-            badgeView.heightAnchor.constraint(equalToConstant: 20),
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 15),
+            iconView.heightAnchor.constraint(equalToConstant: 15),
 
-            titleField.leadingAnchor.constraint(equalTo: badgeView.trailingAnchor, constant: 8),
-            titleField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            titleField.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            titleField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 9),
+            titleField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            titleField.topAnchor.constraint(equalTo: topAnchor, constant: 5),
 
             subtitleField.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
             subtitleField.trailingAnchor.constraint(equalTo: titleField.trailingAnchor),
@@ -198,6 +437,23 @@ private final class SidebarSearchCellView: NSTableCellView {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    func configureIcon(for identifier: String, fallbackImage: NSImage?) {
+        if let name = symbolName(for: identifier),
+           let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil) {
+            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+            iconView.image = symbol.withSymbolConfiguration(config)
+        } else {
+            fallbackImage?.isTemplate = true
+            iconView.image = fallbackImage
+        }
+    }
+
+    func applySelectedAppearance(_ selected: Bool) {
+        iconView.contentTintColor = selected ? SettingsPalette.textSelected : SettingsPalette.iconNav
+        titleField.textColor = selected ? SettingsPalette.textSelected : SettingsPalette.textNav
+        subtitleField.textColor = selected ? SettingsPalette.textNav : SettingsPalette.textSecondary
+    }
 }
 
 @MainActor
@@ -207,16 +463,16 @@ private final class SidebarSectionCellView: NSTableCellView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         titleField.translatesAutoresizingMaskIntoConstraints = false
-        titleField.font = .systemFont(ofSize: 11, weight: .semibold)
-        titleField.textColor = .secondaryLabelColor
+        titleField.font = .systemFont(ofSize: 11, weight: .medium)
+        titleField.textColor = SettingsPalette.textMuted
         titleField.lineBreakMode = .byTruncatingTail
         addSubview(titleField)
         textField = titleField
 
         NSLayoutConstraint.activate([
-            titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            titleField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            titleField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            titleField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            titleField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
         ])
     }
 
@@ -227,12 +483,19 @@ private final class SidebarSectionCellView: NSTableCellView {
 
 @MainActor
 private final class SettingsDetailDocumentView: NSView {
+    var onAppearanceChanged: (() -> Void)?
+
     override var isFlipped: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChanged?()
+    }
 }
 
 @MainActor
-private final class SettingsSidebarViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
-    let searchField = NSSearchField()
+private final class SettingsSidebarViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+    private let searchContainer = SettingsSearchFieldContainer()
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
     private let emptyLabel = NSTextField(labelWithString: "")
@@ -247,19 +510,21 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
     var onSelectSearchMatch: ((NCSettingsSearchMatch) -> Void)?
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 216, height: 640))
+        let root = SettingsSurfaceView(
+            frame: NSRect(x: 0, y: 0, width: 212, height: 640),
+            fillColor: SettingsPalette.sidebarBackground
+        )
 
-        searchField.translatesAutoresizingMaskIntoConstraints = false
-        searchField.placeholderString = localizedPrefs("Search", comment: "Settings sidebar search field placeholder")
-        searchField.sendsSearchStringImmediately = true
-        searchField.sendsWholeSearchString = false
-        searchField.delegate = self
+        searchContainer.translatesAutoresizingMaskIntoConstraints = false
+        searchContainer.textField.delegate = self
+        searchContainer.clearButton.target = self
+        searchContainer.clearButton.action = #selector(onClearSearchClicked(_:))
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SidebarColumn"))
         column.resizingMask = .autoresizingMask
         tableView.addTableColumn(column)
         tableView.headerView = nil
-        tableView.style = .sourceList
+        tableView.style = .plain
         tableView.backgroundColor = .clear
         tableView.intercellSpacing = NSSize(width: 0, height: 2)
         tableView.allowsEmptySelection = false
@@ -278,24 +543,23 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         emptyLabel.stringValue = localizedPrefs("No Matching Settings", comment: "Settings search empty state")
         emptyLabel.font = .systemFont(ofSize: 12)
-        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.textColor = SettingsPalette.textSecondary
         emptyLabel.alignment = .center
         emptyLabel.isHidden = true
 
-        root.addSubview(searchField)
+        root.addSubview(searchContainer)
         root.addSubview(scrollView)
         root.addSubview(emptyLabel)
 
-        let topGuide = root.safeAreaLayoutGuide.topAnchor
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: topGuide, constant: 8),
-            searchField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
-            searchField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            searchContainer.topAnchor.constraint(equalTo: root.topAnchor, constant: 36),
+            searchContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            searchContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
 
-            scrollView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
+            scrollView.topAnchor.constraint(equalTo: searchContainer.bottomAnchor, constant: 8),
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
 
             emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
             emptyLabel.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: 32),
@@ -343,7 +607,7 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
     }
 
     func highlightPane(identifier: String) {
-        guard searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard searchContainer.textField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return
         }
         for (index, item) in rows.enumerated() {
@@ -358,21 +622,36 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
     }
 
     func focusSearchField() {
-        view.window?.makeFirstResponder(searchField)
-        searchField.currentEditor()?.selectAll(nil)
+        view.window?.makeFirstResponder(searchContainer.textField)
+        searchContainer.textField.currentEditor()?.selectAll(nil)
     }
 
-    // MARK: - NSSearchFieldDelegate
+    @objc private func onClearSearchClicked(_ sender: Any?) {
+        searchContainer.textField.stringValue = ""
+        searchContainer.clearButton.isHidden = true
+        onSearchTextChanged?("")
+    }
+
+    // MARK: - NSTextFieldDelegate
+
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        searchContainer.isFocused = true
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        searchContainer.isFocused = false
+    }
 
     func controlTextDidChange(_ obj: Notification) {
-        onSearchTextChanged?(searchField.stringValue)
+        let text = searchContainer.textField.stringValue
+        searchContainer.clearButton.isHidden = text.isEmpty
+        onSearchTextChanged?(text)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            if !searchField.stringValue.isEmpty {
-                searchField.stringValue = ""
-                onSearchTextChanged?("")
+            if !searchContainer.textField.stringValue.isEmpty {
+                onClearSearchClicked(nil)
                 return true
             }
             return false
@@ -422,11 +701,12 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
         rows.count
     }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        SidebarRowView()
+    }
+
     func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
-        if case .sectionHeader = rows[row] {
-            return true
-        }
-        return false
+        false
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
@@ -441,13 +721,14 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
         case .sectionHeader:
             return 22
         case .pane:
-            return 28
+            return 27
         case .searchMatch:
-            return 40
+            return 42
         }
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let selected = tableView.selectedRow == row
         switch rows[row] {
         case let .sectionHeader(title):
             let id = NSUserInterfaceItemIdentifier("SidebarSectionCell")
@@ -463,7 +744,8 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
                 ?? SidebarPaneCellView()
             cell.identifier = id
             cell.titleField.stringValue = pane.toolbarItemLabel
-            cell.badgeView.configure(for: paneIdentifier(pane), fallbackImage: pane.toolbarItemImage)
+            cell.configureIcon(for: paneIdentifier(pane), fallbackImage: pane.toolbarItemImage)
+            cell.applySelectedAppearance(selected)
             return cell
 
         case let .searchMatch(match):
@@ -478,7 +760,8 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
                 cell.subtitleField.stringValue = match.paneTitle
             }
             let fallback = panesByIdentifier[match.paneIdentifier]?.toolbarItemImage
-            cell.badgeView.configure(for: match.paneIdentifier, fallbackImage: fallback)
+            cell.configureIcon(for: match.paneIdentifier, fallbackImage: fallback)
+            cell.applySelectedAppearance(selected)
             return cell
         }
     }
@@ -512,8 +795,14 @@ private final class NotificationToken {
 
 @MainActor
 private final class SettingsDetailViewController: NSViewController {
+    private let headerView = NSView()
+    private let rootBreadcrumbLabel = NSTextField(labelWithString: "")
+    private let chevronView = NSImageView()
+    private let pageTitleLabel = NSTextField(labelWithString: "")
+    private let headerDivider = SettingsSurfaceView(fillColor: SettingsPalette.divider)
     private let scrollView = NSScrollView()
     private let documentView = SettingsDetailDocumentView()
+
     private var activeController: SettingsPaneController?
     private var clipFrameObserver: NotificationToken?
     private var paneFrameObserver: NotificationToken?
@@ -521,7 +810,40 @@ private final class SettingsDetailViewController: NSViewController {
     private var lastLayoutSize: NSSize = .zero
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 734, height: 640))
+        let root = SettingsSurfaceView(
+            frame: NSRect(x: 0, y: 0, width: 738, height: 640),
+            fillColor: SettingsPalette.detailBackground
+        )
+
+        headerView.translatesAutoresizingMaskIntoConstraints = false
+
+        rootBreadcrumbLabel.translatesAutoresizingMaskIntoConstraints = false
+        rootBreadcrumbLabel.stringValue = localizedPrefs("Settings", comment: "Settings window breadcrumb root title")
+        rootBreadcrumbLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        rootBreadcrumbLabel.textColor = SettingsPalette.textSecondary
+        rootBreadcrumbLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        chevronView.translatesAutoresizingMaskIntoConstraints = false
+        if let chevron = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil) {
+            chevronView.image = chevron.withSymbolConfiguration(
+                NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
+            )
+        }
+        chevronView.contentTintColor = SettingsPalette.textMuted
+        chevronView.setContentHuggingPriority(.required, for: .horizontal)
+
+        pageTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        pageTitleLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        pageTitleLabel.textColor = SettingsPalette.textPrimary
+        pageTitleLabel.lineBreakMode = .byTruncatingTail
+        pageTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        headerDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        headerView.addSubview(rootBreadcrumbLabel)
+        headerView.addSubview(chevronView)
+        headerView.addSubview(pageTitleLabel)
+        headerView.addSubview(headerDivider)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.drawsBackground = false
@@ -529,12 +851,39 @@ private final class SettingsDetailViewController: NSViewController {
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
-        scrollView.automaticallyAdjustsContentInsets = true
+        scrollView.automaticallyAdjustsContentInsets = false
         scrollView.documentView = documentView
 
+        documentView.onAppearanceChanged = { [weak self] in
+            guard let self, let paneView = self.activeController?.view else { return }
+            self.harmonizeHostedControls(in: paneView)
+        }
+
+        root.addSubview(headerView)
         root.addSubview(scrollView)
+
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: root.topAnchor),
+            headerView.topAnchor.constraint(equalTo: root.topAnchor),
+            headerView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            headerView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            headerView.heightAnchor.constraint(equalToConstant: 44),
+
+            rootBreadcrumbLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 24),
+            rootBreadcrumbLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+
+            chevronView.leadingAnchor.constraint(equalTo: rootBreadcrumbLabel.trailingAnchor, constant: 6),
+            chevronView.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+
+            pageTitleLabel.leadingAnchor.constraint(equalTo: chevronView.trailingAnchor, constant: 6),
+            pageTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerView.trailingAnchor, constant: -24),
+            pageTitleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+
+            headerDivider.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
+            headerDivider.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
+            headerDivider.bottomAnchor.constraint(equalTo: headerView.bottomAnchor),
+            headerDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            scrollView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -561,6 +910,10 @@ private final class SettingsDetailViewController: NSViewController {
         relayoutActivePane()
     }
 
+    func updateHeaderTitle(_ title: String) {
+        pageTitleLabel.stringValue = title
+    }
+
     func show(controller: SettingsPaneController) {
         if activeController === controller {
             relayoutActivePane()
@@ -584,8 +937,9 @@ private final class SettingsDetailViewController: NSViewController {
 
         controller.viewWillAppear()
         documentView.addSubview(paneView)
+        harmonizeHostedControls(in: paneView)
         relayoutActivePane(force: true)
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
+        scrollView.contentView.scroll(to: .zero)
         scrollView.reflectScrolledClipView(scrollView.contentView)
         controller.viewDidAppear()
 
@@ -600,6 +954,48 @@ private final class SettingsDetailViewController: NSViewController {
                 }
             }
         )
+    }
+
+    private func harmonizeHostedControls(in root: NSView) {
+        let appearance = view.effectiveAppearance
+        var stack: [(NSView, Bool)] = [(root, false)]
+        while let (current, insideCard) = stack.popLast() {
+            let nowInsideCard = insideCard || (current is NCSettingsCard)
+            if let sv = current as? NSScrollView, let tv = sv.documentView as? NSTableView {
+                sv.borderType = .noBorder
+                sv.drawsBackground = true
+                sv.backgroundColor = SettingsPalette.cardBackground
+                sv.wantsLayer = true
+                sv.layer?.cornerRadius = nowInsideCard ? 6 : 8
+                sv.layer?.borderWidth = nowInsideCard ? 0 : 1
+                sv.layer?.masksToBounds = true
+                appearance.performAsCurrentDrawingAppearance {
+                    sv.layer?.borderColor = SettingsPalette.cardBorder.cgColor
+                }
+                let isFlatTable = !(tv is NSOutlineView)
+                tv.usesAlternatingRowBackgroundColors = isFlatTable
+                tv.backgroundColor = isFlatTable ? SettingsPalette.cardBackground : .clear
+                tv.gridColor = SettingsPalette.divider
+                if tv.columnAutoresizingStyle == .lastColumnOnlyAutoresizingStyle {
+                    tv.tableColumns.last?.maxWidth = 10000
+                    tv.sizeLastColumnToFit()
+                }
+            }
+            for subview in current.subviews {
+                stack.append((subview, nowInsideCard))
+            }
+        }
+    }
+
+    private func resizeAutoFitTables(in root: NSView) {
+        var stack: [NSView] = [root]
+        while let current = stack.popLast() {
+            if let tv = current as? NSTableView,
+               tv.columnAutoresizingStyle == .lastColumnOnlyAutoresizingStyle {
+                tv.sizeLastColumnToFit()
+            }
+            stack.append(contentsOf: current.subviews)
+        }
     }
 
     private func currentAvailableSize() -> NSSize {
@@ -622,6 +1018,7 @@ private final class SettingsDetailViewController: NSViewController {
                 width: max(availableSize.width, size.width),
                 height: max(availableSize.height, size.height)
             )
+            resizeAutoFitTables(in: paneView)
         } else {
             let size = paneView.frame.size
             let xOffset = max(0.0, floor((availableSize.width - size.width) * 0.5))
@@ -691,12 +1088,25 @@ private final class SettingsDetailViewController: NSViewController {
 @MainActor
 private final class SettingsWindow: NSWindow {
     var onFocusSearch: (() -> Void)?
+    var onNavigateBack: (() -> Void)?
+    var onNavigateForward: (() -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
-            onFocusSearch?()
-            return true
+        if flags == .command {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "f":
+                onFocusSearch?()
+                return true
+            case "[":
+                onNavigateBack?()
+                return true
+            case "]":
+                onNavigateForward?()
+                return true
+            default:
+                break
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -706,13 +1116,8 @@ private final class SettingsWindow: NSWindow {
     }
 }
 
-private extension NSToolbarItem.Identifier {
-    static let settingsBackForward = NSToolbarItem.Identifier("NCSettingsBackForward")
-    static let settingsTitle = NSToolbarItem.Identifier("NCSettingsTitle")
-}
-
 @MainActor
-@objc class PreferencesWindowController: NSWindowController, NSToolbarDelegate {
+@objc class PreferencesWindowController: NSWindowController {
     private let retainedProviders: [NSViewController]
     private let panes: [SettingsPaneController]
     private let panesByIdentifier: [String: SettingsPaneController]
@@ -720,10 +1125,6 @@ private extension NSToolbarItem.Identifier {
     private let splitViewController = NSSplitViewController()
     private let sidebarVC = SettingsSidebarViewController()
     private let detailVC = SettingsDetailViewController()
-
-    private let toolbar = NSToolbar(identifier: "NCSettingsToolbar")
-    private let backForwardControl: NSSegmentedControl
-    private let titleLabel = NSTextField(labelWithString: "")
 
     private let searchIndex = NCSettingsSearchIndex()
     private var searchIndexBuilt = false
@@ -751,18 +1152,6 @@ private extension NSToolbarItem.Identifier {
         }
         self.panesByIdentifier = byId
 
-        let backImage = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")
-            ?? NSImage(named: NSImage.goBackTemplateName)!
-        let forwardImage = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Forward")
-            ?? NSImage(named: NSImage.goForwardTemplateName)!
-        self.backForwardControl = NSSegmentedControl(
-            images: [backImage, forwardImage],
-            trackingMode: .momentary,
-            target: nil,
-            action: nil
-        )
-        self.backForwardControl.segmentStyle = .separated
-
         let window = SettingsWindow(
             contentRect: NSRect(x: 0, y: 0, width: 950, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -771,31 +1160,34 @@ private extension NSToolbarItem.Identifier {
         )
         window.title = title
         window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 860, height: 500)
-        window.toolbarStyle = .unified
 
         super.init(window: window)
         self.shouldCascadeWindows = false
 
-        backForwardControl.target = self
-        backForwardControl.action = #selector(onBackForwardClicked(_:))
-        backForwardControl.setEnabled(false, forSegment: 0)
-        backForwardControl.setEnabled(false, forSegment: 1)
-
-        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-        titleLabel.textColor = .labelColor
-        titleLabel.lineBreakMode = .byTruncatingTail
-
         window.onFocusSearch = { [weak self] in
             self?.sidebarVC.focusSearchField()
         }
+        window.onNavigateBack = { [weak self] in
+            self?.navigateBack()
+        }
+        window.onNavigateForward = { [weak self] in
+            self?.navigateForward()
+        }
 
-        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarVC)
-        sidebarItem.minimumThickness = 190
-        sidebarItem.maximumThickness = 260
+        let customSplit = SettingsSplitView()
+        customSplit.isVertical = true
+        customSplit.dividerStyle = .thin
+        splitViewController.splitView = customSplit
+
+        let sidebarItem = NSSplitViewItem(viewController: sidebarVC)
+        sidebarItem.minimumThickness = 196
+        sidebarItem.maximumThickness = 250
+        sidebarItem.holdingPriority = .defaultHigh
         sidebarItem.canCollapse = false
-        sidebarItem.allowsFullHeightLayout = true
 
         let detailItem = NSSplitViewItem(viewController: detailVC)
         detailItem.minimumThickness = 660
@@ -804,7 +1196,7 @@ private extension NSToolbarItem.Identifier {
         splitViewController.addSplitViewItem(detailItem)
         window.contentViewController = splitViewController
 
-        // Ensure sidebar view is loaded before configuring rows.
+        // Ensure sidebar and detail views are loaded before configuring rows.
         _ = sidebarVC.view
         _ = detailVC.view
 
@@ -818,11 +1210,6 @@ private extension NSToolbarItem.Identifier {
         sidebarVC.onSelectSearchMatch = { [weak self] match in
             self?.navigateToSearchMatch(match)
         }
-
-        toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
-        toolbar.delegate = self
-        window.toolbar = toolbar
 
         if let first = expanded.first {
             selectPane(withIdentifier: paneIdentifier(first), recordHistory: true)
@@ -961,9 +1348,8 @@ private extension NSToolbarItem.Identifier {
         }
 
         selectedPane = controller
+        detailVC.updateHeaderTitle(controller.toolbarItemLabel)
         detailVC.show(controller: controller)
-        titleLabel.stringValue = controller.toolbarItemLabel
-        titleLabel.sizeToFit()
         window?.title = controller.toolbarItemLabel
         sidebarVC.highlightPane(identifier: identifier)
 
@@ -975,20 +1361,6 @@ private extension NSToolbarItem.Identifier {
                 history.append(identifier)
                 historyIndex = history.count - 1
             }
-        }
-        updateNavigationButtons()
-    }
-
-    private func updateNavigationButtons() {
-        backForwardControl.setEnabled(canNavigateBack, forSegment: 0)
-        backForwardControl.setEnabled(canNavigateForward, forSegment: 1)
-    }
-
-    @objc private func onBackForwardClicked(_ sender: NSSegmentedControl) {
-        if sender.selectedSegment == 0 {
-            navigateBack()
-        } else if sender.selectedSegment == 1 {
-            navigateForward()
         }
     }
 
@@ -1017,48 +1389,5 @@ private extension NSToolbarItem.Identifier {
     private func navigateToSearchMatch(_ match: NCSettingsSearchMatch) {
         selectPane(withIdentifier: match.paneIdentifier, recordHistory: true)
         detailVC.reveal(targetView: match.targetView)
-    }
-
-    // MARK: - NSToolbarDelegate
-
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [
-            .sidebarTrackingSeparator,
-            .settingsBackForward,
-            .settingsTitle,
-            .flexibleSpace,
-        ]
-    }
-
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [
-            .sidebarTrackingSeparator,
-            .settingsBackForward,
-            .settingsTitle,
-            .flexibleSpace,
-        ]
-    }
-
-    func toolbar(
-        _ toolbar: NSToolbar,
-        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
-        willBeInsertedIntoToolbar flag: Bool
-    ) -> NSToolbarItem? {
-        switch itemIdentifier {
-        case .settingsBackForward:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.view = backForwardControl
-            item.label = localizedPrefs("Back/Forward", comment: "Settings navigation toolbar item")
-            return item
-
-        case .settingsTitle:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.view = titleLabel
-            item.label = localizedPrefs("Title", comment: "Settings title toolbar item")
-            return item
-
-        default:
-            return nil
-        }
     }
 }

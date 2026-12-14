@@ -6,6 +6,7 @@
 #include "../Bootstrap/AppDelegate.h"
 #include "../Bootstrap/Config.h"
 #include "../Core/SandboxManager.h"
+#include "../Core/SystemIntegration.h"
 #include "../Core/UpstreamSettingsImport.h"
 #include <Base/debug.h>
 
@@ -26,6 +27,8 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 
 @implementation PreferencesWindowGeneralTab {
     NCSettingsBindBag *m_Bindings;
+    NSSwitch *m_FolderHandlerSwitch;
+    NSSwitch *m_FileViewerSwitch;
 }
 
 - (instancetype)init
@@ -42,9 +45,39 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 {
     m_Bindings = [[NCSettingsBindBag alloc] initWithConfig:GlobalConfig()];
 
+    const bool sandboxed = nc::base::AmISandboxed();
     NCSettingsFormView *const form = [[NCSettingsFormView alloc] initWithInitialWidth:560.0];
 
-    // Section 1: External Integration
+    // Section 1: System Integration
+    NCSettingsCard *const integration_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+
+    if( !sandboxed ) {
+        m_FolderHandlerSwitch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+        m_FolderHandlerSwitch.target = self;
+        m_FolderHandlerSwitch.action = @selector(onToggleFolderHandler:);
+        [integration_card
+            addRow:[NCSettingsRow
+                       rowWithTitle:Loc(@"Open folders in Nimble Commander-Fork",
+                                        "General preferences: default folder handler switch")
+                           subtitle:Loc(@"Register as the default handler for folders (public.folder). Log out and "
+                                        @"back in (or restart) for Launch Services to apply; desktop double-clicks "
+                                        @"and system Open/Save dialogs remain handled by Finder.",
+                                        "General preferences: default folder handler subtitle")
+                       trailingView:m_FolderHandlerSwitch]];
+
+        m_FileViewerSwitch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+        m_FileViewerSwitch.target = self;
+        m_FileViewerSwitch.action = @selector(onToggleFileViewer:);
+        [integration_card
+            addRow:[NCSettingsRow
+                       rowWithTitle:Loc(@"Handle “Reveal in Finder” requests",
+                                        "General preferences: NSFileViewer switch")
+                           subtitle:Loc(@"Set macOS NSFileViewer so other apps reveal items here. Already running "
+                                        @"apps may need to be restarted to pick up the change.",
+                                        "General preferences: NSFileViewer subtitle")
+                       trailingView:m_FileViewerSwitch]];
+    }
+
     NSPopUpButton *const reveal_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     reveal_popup.translatesAutoresizingMaskIntoConstraints = NO;
     [reveal_popup.widthAnchor constraintGreaterThanOrEqualToConstant:170.0].active = YES;
@@ -53,7 +86,6 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     AddTaggedItem(reveal_popup, Loc(@"New Window", "General preferences: external reveal option"), 2);
     [m_Bindings bindPopUp:reveal_popup toIntTagKey:"filePanel.general.externalRevealTarget"];
 
-    NCSettingsCard *const integration_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
     [integration_card
         addRow:[NCSettingsRow rowWithTitle:Loc(@"Reveal from other apps in", "General preferences: reveal label")
                                   subtitle:Loc(@"Choose where folders opened from Finder or other apps appear.",
@@ -69,7 +101,6 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
                  target:self
                  action:@selector(ImportUpstreamSettings:)];
 
-    const bool sandboxed = nc::base::AmISandboxed();
     NSButton *const fs_reset_button =
         [NSButton buttonWithTitle:Loc(@"Reset", "General preferences: reset filesystem access button")
                            target:self
@@ -108,6 +139,59 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
                        footer:nil];
 
     self.view = form;
+    [self refreshIntegrationSwitches];
+}
+
+- (void)viewWillAppear
+{
+    [super viewWillAppear];
+    [self refreshIntegrationSwitches];
+}
+
+- (void)refreshIntegrationSwitches
+{
+    if( m_FolderHandlerSwitch != nil ) {
+        m_FolderHandlerSwitch.state =
+            nc::core::SystemIntegration::IsDefaultFolderHandler() ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    if( m_FileViewerSwitch != nil ) {
+        m_FileViewerSwitch.state =
+            nc::core::SystemIntegration::IsDefaultFileViewer() ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+}
+
+- (void)onToggleFolderHandler:(NSSwitch *)_sender
+{
+    const bool turn_on = _sender.state == NSControlStateValueOn;
+    if( !nc::core::SystemIntegration::SetDefaultFolderHandler(turn_on) ) {
+        _sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
+        NSAlert *const alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText =
+            Loc(@"Could not change the default folder handler", "General preferences: folder handler failure title");
+        alert.informativeText = Loc(@"Failed to write the Launch Services folder handler preference.",
+                                    "General preferences: folder handler failure detail");
+        [alert runModal];
+        return;
+    }
+    [self refreshIntegrationSwitches];
+}
+
+- (void)onToggleFileViewer:(NSSwitch *)_sender
+{
+    const bool turn_on = _sender.state == NSControlStateValueOn;
+    if( !nc::core::SystemIntegration::SetDefaultFileViewer(turn_on) ) {
+        _sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
+        NSAlert *const alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText =
+            Loc(@"Could not update macOS NSFileViewer", "General preferences: NSFileViewer error title");
+        alert.informativeText = Loc(@"Failed to write the global NSFileViewer preference.",
+                                    "General preferences: NSFileViewer error detail");
+        [alert runModal];
+        return;
+    }
+    [self refreshIntegrationSwitches];
 }
 
 - (NSString *)identifier

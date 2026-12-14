@@ -76,7 +76,7 @@ xattr -dr com.apple.quarantine "/Applications/Nimble Commander-Fork.app"
 
 ## 管理员模式（Admin Mode）
 
-管理员模式通过内嵌在应用包中的 `SMAppService` 守护进程（`Contents/Library/LaunchDaemons/info.filesmanager.Files.PrivilegedIOHelperV3.plist`）执行需要 root 权限的文件系统操作（例如浏览/修改仅 root 可访问的目录、修改所有者/系统标志或向其他用户的进程发送信号）。
+管理员模式通过内嵌在应用包中的 `SMAppService` 守护进程（`Contents/Library/LaunchDaemons/io.github.cfanmaoli.NCFork.PrivilegedIOHelper.plist`）执行需要 root 权限的文件系统操作（例如浏览/修改仅 root 可访问的目录、修改所有者/系统标志或向其他用户的进程发送信号）。
 
 - 开关路径：菜单栏 `Nimble Commander-Fork > 开启管理员模式`（`Turn Admin Mode On`）/ `关闭管理员模式`。
 - 首次开启时，macOS 会提示你在「系统设置 → 通用 → 登录项与扩展」中允许 **Nimble Commander-Fork**，并进行管理员身份认证。
@@ -881,11 +881,11 @@ Nimble Commander-Fork 会尽可能在后台执行文件操作，保持界面流�
 - 运行时状态文件（由应用管理）：  
   `~/Library/Application Support/Nimble Commander-Fork/State`
 - 窗口状态（由 macOS 管理）：  
-  `~/Library/Saved Application State/info.filesmanager.Files.savedState`
+  `~/Library/Saved Application State/io.github.cfanmaoli.NCFork.savedState`
 - 应用偏好默认设置（由 macOS 管理）：  
-  `~/Library/Preferences/info.filesmanager.Files.plist`
+  `~/Library/Preferences/io.github.cfanmaoli.NCFork.plist`
 - 管理员模式特权守护进程（由 macOS 通过 `SMAppService` 管理）：  
-  内嵌在应用包中（`Contents/Library/LaunchDaemons/info.filesmanager.Files.PrivilegedIOHelperV3.plist` 与 `Contents/Library/LaunchServices/info.filesmanager.Files.PrivilegedIOHelperV3`），可在「系统设置 → 通用 → 登录项与扩展」中管理
+  内嵌在应用包中（`Contents/Library/LaunchDaemons/io.github.cfanmaoli.NCFork.PrivilegedIOHelper.plist` 与 `Contents/Library/LaunchServices/io.github.cfanmaoli.NCFork.PrivilegedIOHelper`），可在「系统设置 → 通用 → 登录项与扩展」中管理
 
 ---
 

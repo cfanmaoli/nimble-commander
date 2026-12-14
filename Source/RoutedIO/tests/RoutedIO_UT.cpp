@@ -81,7 +81,7 @@ public:
 
     void Sleep(std::chrono::milliseconds /*_duration*/) override { Log("sleep"); }
 
-    HelperTimeouts Timeouts() override { return {.auth = 150ms, .heartbeat = 150ms, .exit = 150ms, .cleanup = 150ms}; }
+    HelperTimeouts Timeouts() override { return {.auth = 150ms, .heartbeat = 150ms, .exit = 150ms}; }
 
     std::vector<std::string> Calls() const
     {
@@ -128,7 +128,6 @@ TEST_CASE(PREFIX "TurnOn connects to a healthy helper without touching the regis
     CHECK(f.backend->Count("unregister") == 0);
     CHECK(f.helper.Count("auth") == 1);
     CHECK(f.helper.Count("heartbeat") == 1);
-    CHECK(f.helper.Count("cleanup_legacy_v2") == 1);
     CHECK(f.routed->Connection() != nullptr);
 
     // A second TurnOn is a no-op.

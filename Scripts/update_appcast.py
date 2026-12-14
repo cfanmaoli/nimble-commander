@@ -114,7 +114,7 @@ def read_bundle_versions(dmg):
         for path in Path(mount).glob("*.app/Contents/Info.plist"):
             with open(path, "rb") as file:
                 info = plistlib.load(file)
-            if info.get("CFBundleIdentifier") != "info.filesmanager.Files":
+            if info.get("CFBundleIdentifier") != "io.github.cfanmaoli.NCFork":
                 continue
             return {
                 "version": str(info["CFBundleVersion"]),

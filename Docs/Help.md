@@ -79,7 +79,7 @@ This fork ships a single standalone, non-sandboxed build (see [Building](Buildin
 
 ## Admin Mode
 
-Admin Mode lets Nimble Commander-Fork perform privileged filesystem operations (reading or modifying root-owned directories, changing ownership/flags, or signaling other users' processes) via a bundled `SMAppService` launchd daemon (`Contents/Library/LaunchDaemons/info.filesmanager.Files.PrivilegedIOHelperV3.plist`).
+Admin Mode lets Nimble Commander-Fork perform privileged filesystem operations (reading or modifying root-owned directories, changing ownership/flags, or signaling other users' processes) via a bundled `SMAppService` launchd daemon (`Contents/Library/LaunchDaemons/io.github.cfanmaoli.NCFork.PrivilegedIOHelper.plist`).
 
 - Toggle it from the menu bar: `Nimble Commander-Fork > Turn Admin Mode On` / `Turn Admin Mode Off`.
 - On the first activation, macOS asks you to approve **Nimble Commander-Fork** under `System Settings > General > Login Items & Extensions` and authenticate as an administrator.
@@ -962,11 +962,11 @@ Rendering and behavior for individual file types depend on the Quick Look extens
 - Volatile state file (managed by NC):  
   `~/Library/Application Support/Nimble Commander-Fork/State`
 - Windows state (managed by macOS):  
-  `~/Library/Saved Application State/info.filesmanager.Files.savedState`
+  `~/Library/Saved Application State/io.github.cfanmaoli.NCFork.savedState`
 - Application defaults (managed by macOS):  
-  `~/Library/Preferences/info.filesmanager.Files.plist`
+  `~/Library/Preferences/io.github.cfanmaoli.NCFork.plist`
 - Admin Mode helper daemon (managed by macOS via `SMAppService`):  
-  embedded inside the application bundle (`Contents/Library/LaunchDaemons/info.filesmanager.Files.PrivilegedIOHelperV3.plist` and `Contents/Library/LaunchServices/info.filesmanager.Files.PrivilegedIOHelperV3`) and controlled in `System Settings > General > Login Items & Extensions`
+  embedded inside the application bundle (`Contents/Library/LaunchDaemons/io.github.cfanmaoli.NCFork.PrivilegedIOHelper.plist` and `Contents/Library/LaunchServices/io.github.cfanmaoli.NCFork.PrivilegedIOHelper`) and controlled in `System Settings > General > Login Items & Extensions`
 
 ---
 

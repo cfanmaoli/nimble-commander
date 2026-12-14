@@ -9,6 +9,7 @@
         <customObject id="-2" userLabel="File's Owner" customClass="PreferencesWindowToolsTab">
             <connections>
                 <outlet property="addParameterButton" destination="Mtl-Sr-Edq" id="7VA-UR-Oco"/>
+                <outlet property="chooseApplicationButton" destination="FFZ-gZ-3G4" id="m4N-9k-A2p"/>
                 <outlet property="parametersMenu" destination="KfV-1G-V4r" id="Gdu-uk-iRv"/>
                 <outlet property="toolParameters" destination="ikD-oi-3mc" id="pv8-yb-pHM"/>
                 <outlet property="toolPath" destination="tJK-iz-Vmx" id="6Fx-BB-HJI"/>
@@ -167,13 +168,13 @@
                     </connections>
                 </textField>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="FFZ-gZ-3G4">
-                    <rect key="frame" x="692" y="218" width="18" height="24"/>
-                    <buttonCell key="cell" type="smallSquare" title="..." bezelStyle="smallSquare" imagePosition="overlaps" alignment="center" lineBreakMode="truncatingTail" state="on" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="7vb-zY-kcK">
+                    <rect key="frame" x="678" y="217" width="32" height="24"/>
+                    <buttonCell key="cell" type="push" bezelStyle="rounded" imagePosition="only" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="7vb-zY-kcK">
                         <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
                         <font key="font" metaFont="system"/>
                     </buttonCell>
                     <constraints>
-                        <constraint firstAttribute="height" constant="22" id="Fub-cz-2xk"/>
+                        <constraint firstAttribute="width" constant="32" id="Fub-cz-2xk"/>
                     </constraints>
                     <connections>
                         <action selector="onSetApplicationPathButtonClicked:" target="-2" id="KSc-YT-9vl"/>
@@ -182,14 +183,13 @@
                     </connections>
                 </button>
                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="Mtl-Sr-Edq">
-                    <rect key="frame" x="688" y="162" width="22" height="24"/>
-                    <buttonCell key="cell" type="smallSquare" bezelStyle="smallSquare" image="NSAddTemplate" imagePosition="overlaps" alignment="center" lineBreakMode="truncatingTail" state="on" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="CUA-OB-A9Q">
+                    <rect key="frame" x="678" y="161" width="32" height="24"/>
+                    <buttonCell key="cell" type="push" bezelStyle="rounded" image="NSAddTemplate" imagePosition="only" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="CUA-OB-A9Q">
                         <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
                         <font key="font" metaFont="system"/>
                     </buttonCell>
                     <constraints>
-                        <constraint firstAttribute="height" constant="22" id="19h-FA-AgX"/>
-                        <constraint firstAttribute="width" constant="22" id="SIm-GY-3Oa"/>
+                        <constraint firstAttribute="width" constant="32" id="SIm-GY-3Oa"/>
                     </constraints>
                     <connections>
                         <action selector="onAddParameter:" target="-2" id="abn-Pn-0fj"/>
@@ -239,13 +239,13 @@
                 <constraint firstItem="tJK-iz-Vmx" firstAttribute="leading" secondItem="j8B-4J-nM4" secondAttribute="leading" id="7Ul-9E-gvH"/>
                 <constraint firstItem="5jx-iv-chy" firstAttribute="leading" secondItem="kwM-CZ-EP2" secondAttribute="leading" id="7z9-K6-MbN"/>
                 <constraint firstItem="qe2-8x-UrM" firstAttribute="leading" secondItem="ikD-oi-3mc" secondAttribute="leading" id="92s-i9-Z9q"/>
-                <constraint firstItem="j8B-4J-nM4" firstAttribute="top" secondItem="Erl-hM-Whw" secondAttribute="bottom" constant="8" symbolic="YES" id="AF3-0h-d0j"/>
-                <constraint firstItem="tJK-iz-Vmx" firstAttribute="top" secondItem="j8B-4J-nM4" secondAttribute="bottom" constant="8" symbolic="YES" id="CmG-kd-i3G"/>
-                <constraint firstItem="Mtl-Sr-Edq" firstAttribute="top" secondItem="ikD-oi-3mc" secondAttribute="top" id="DjL-UC-NL0"/>
-                <constraint firstItem="TtZ-FY-dXk" firstAttribute="leading" secondItem="kwM-CZ-EP2" secondAttribute="trailing" constant="8" symbolic="YES" id="FNJ-eJ-ttE"/>
-                <constraint firstItem="Erl-hM-Whw" firstAttribute="top" secondItem="TtZ-FY-dXk" secondAttribute="bottom" constant="8" symbolic="YES" id="GcN-uT-3uZ"/>
+                <constraint firstItem="j8B-4J-nM4" firstAttribute="top" secondItem="Erl-hM-Whw" secondAttribute="bottom" constant="14" id="AF3-0h-d0j"/>
+                <constraint firstItem="tJK-iz-Vmx" firstAttribute="top" secondItem="j8B-4J-nM4" secondAttribute="bottom" constant="5" id="CmG-kd-i3G"/>
+                <constraint firstItem="Mtl-Sr-Edq" firstAttribute="centerY" secondItem="ikD-oi-3mc" secondAttribute="centerY" id="DjL-UC-NL0"/>
+                <constraint firstItem="TtZ-FY-dXk" firstAttribute="leading" secondItem="kwM-CZ-EP2" secondAttribute="trailing" constant="18" id="FNJ-eJ-ttE"/>
+                <constraint firstItem="Erl-hM-Whw" firstAttribute="top" secondItem="TtZ-FY-dXk" secondAttribute="bottom" constant="5" id="GcN-uT-3uZ"/>
                 <constraint firstItem="TtZ-FY-dXk" firstAttribute="top" secondItem="kwM-CZ-EP2" secondAttribute="top" id="Jvb-vN-YY4"/>
-                <constraint firstItem="ikD-oi-3mc" firstAttribute="top" secondItem="HGo-IY-2d3" secondAttribute="bottom" constant="8" symbolic="YES" id="Jyj-me-m3F"/>
+                <constraint firstItem="ikD-oi-3mc" firstAttribute="top" secondItem="HGo-IY-2d3" secondAttribute="bottom" constant="5" id="Jyj-me-m3F"/>
                 <constraint firstAttribute="trailing" secondItem="GY2-2T-g6W" secondAttribute="trailing" constant="20" symbolic="YES" id="K6M-r8-bpb"/>
                 <constraint firstAttribute="trailing" secondItem="Erl-hM-Whw" secondAttribute="trailing" constant="20" symbolic="YES" id="MlJ-fA-E3G"/>
                 <constraint firstAttribute="bottom" secondItem="5jx-iv-chy" secondAttribute="bottom" constant="20" symbolic="YES" id="ODK-55-aRF"/>
@@ -255,11 +255,11 @@
                 <constraint firstItem="Erl-hM-Whw" firstAttribute="leading" secondItem="TtZ-FY-dXk" secondAttribute="leading" id="Sjw-Ge-AzQ"/>
                 <constraint firstItem="GY2-2T-g6W" firstAttribute="leading" secondItem="qe2-8x-UrM" secondAttribute="leading" id="d1a-7u-NmB"/>
                 <constraint firstItem="Bm0-Is-ddH" firstAttribute="leading" secondItem="qe2-8x-UrM" secondAttribute="trailing" constant="8" symbolic="YES" id="e3N-5z-LfW"/>
-                <constraint firstItem="FFZ-gZ-3G4" firstAttribute="top" secondItem="tJK-iz-Vmx" secondAttribute="top" id="ejR-Og-oNH"/>
-                <constraint firstItem="HGo-IY-2d3" firstAttribute="top" secondItem="tJK-iz-Vmx" secondAttribute="bottom" constant="8" symbolic="YES" id="fUK-sb-AFH"/>
-                <constraint firstItem="Mtl-Sr-Edq" firstAttribute="leading" secondItem="ikD-oi-3mc" secondAttribute="trailing" constant="8" symbolic="YES" id="kOx-du-6Jj"/>
-                <constraint firstItem="FFZ-gZ-3G4" firstAttribute="leading" secondItem="tJK-iz-Vmx" secondAttribute="trailing" constant="8" symbolic="YES" id="l05-Mo-Uec"/>
-                <constraint firstItem="qe2-8x-UrM" firstAttribute="top" secondItem="ikD-oi-3mc" secondAttribute="bottom" constant="8" symbolic="YES" id="lh2-v6-hlk"/>
+                <constraint firstItem="FFZ-gZ-3G4" firstAttribute="centerY" secondItem="tJK-iz-Vmx" secondAttribute="centerY" id="ejR-Og-oNH"/>
+                <constraint firstItem="HGo-IY-2d3" firstAttribute="top" secondItem="tJK-iz-Vmx" secondAttribute="bottom" constant="14" id="fUK-sb-AFH"/>
+                <constraint firstItem="Mtl-Sr-Edq" firstAttribute="leading" secondItem="ikD-oi-3mc" secondAttribute="trailing" constant="6" id="kOx-du-6Jj"/>
+                <constraint firstItem="FFZ-gZ-3G4" firstAttribute="leading" secondItem="tJK-iz-Vmx" secondAttribute="trailing" constant="6" id="l05-Mo-Uec"/>
+                <constraint firstItem="qe2-8x-UrM" firstAttribute="top" secondItem="ikD-oi-3mc" secondAttribute="bottom" constant="16" id="lh2-v6-hlk"/>
                 <constraint firstItem="HGo-IY-2d3" firstAttribute="leading" secondItem="j8B-4J-nM4" secondAttribute="leading" id="rua-NO-yzG"/>
                 <constraint firstItem="ikD-oi-3mc" firstAttribute="leading" secondItem="j8B-4J-nM4" secondAttribute="leading" id="vhQ-F7-bfh"/>
                 <constraint firstItem="5jx-iv-chy" firstAttribute="top" secondItem="kwM-CZ-EP2" secondAttribute="bottom" constant="1" id="vpQ-ud-dq6"/>

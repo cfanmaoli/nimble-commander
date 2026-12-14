@@ -211,6 +211,14 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     else {
         self.sourceConflictsButton.title = self.sourceConflictsButton.alternateTitle;
     }
+
+    if( NSTableColumn *const flag_col = [self.Table tableColumnWithIdentifier:@"flag"] ) {
+        const bool should_hide = (conflicts_amount == 0);
+        if( flag_col.hidden != should_hide ) {
+            flag_col.hidden = should_hide;
+            [self.Table sizeToFit];
+        }
+    }
 }
 
 - (void)buildSourceNodes
@@ -276,6 +284,9 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         sc_col.width = 92.0;
         sc_col.maxWidth = 120.0;
     }
+    if( NSTableColumn *const flag_col = [self.Table tableColumnWithIdentifier:@"flag"] ) {
+        flag_col.resizingMask = NSTableColumnNoResizing;
+    }
     [self.Table sizeToFit];
 
     NSView *const xib_view = self.view;
@@ -283,6 +294,12 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
                                                                   minimumWidth:640.0
                                                                  minimumHeight:400.0
                                                                         insets:NSEdgeInsetsZero];
+}
+
+- (void)viewDidLayout
+{
+    [super viewDidLayout];
+    [self.Table sizeToFit];
 }
 
 - (NSString *)identifier

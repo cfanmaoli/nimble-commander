@@ -12,7 +12,6 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <unistd.h>
 #include "RoutedIOInterfaces.h"
 #include "Internal.h"
 
@@ -24,14 +23,11 @@ static PosixIOInterface &IOWrappedCreateProxy();
 PosixIOInterface &RoutedIO::Direct = IODirectCreateProxy();
 PosixIOInterface &RoutedIO::Default = IOWrappedCreateProxy();
 
-static const char *g_HelperLabel = "info.filesmanager.Files.PrivilegedIOHelperV3";
-static const char *g_HelperPlistName = "info.filesmanager.Files.PrivilegedIOHelperV3.plist";
+static const char *g_HelperLabel = "io.github.cfanmaoli.NCFork.PrivilegedIOHelper";
+static const char *g_HelperPlistName = "io.github.cfanmaoli.NCFork.PrivilegedIOHelper.plist";
 static constexpr int64_t g_ExpectedHelperProtocolVersion = 5;
 static constexpr std::string_view g_ExpectedHelperPathSuffix =
-    "/Contents/Library/LaunchServices/info.filesmanager.Files.PrivilegedIOHelperV3";
-static const char *g_LegacyHelperLabel = "info.filesmanager.Files.PrivilegedIOHelperV2";
-static const char *g_LegacyPlistPath = "/Library/LaunchDaemons/info.filesmanager.Files.PrivilegedIOHelperV2.plist";
-static const char *g_LegacyBinaryPath = "/Library/PrivilegedHelperTools/info.filesmanager.Files.PrivilegedIOHelperV2";
+    "/Contents/Library/LaunchServices/io.github.cfanmaoli.NCFork.PrivilegedIOHelper";
 
 // backgroundtaskmanagementd coalesces userDataDidChange (~0.5s) and BTMStore persistence (~2-3s)
 // asynchronously after unregisterWithCompletionHandler: fires. Calling register too soon or polling
@@ -318,37 +314,6 @@ bool RoutedIO::ReRegisterHelper()
     return false;
 }
 
-void RoutedIO::CleanupLegacyHelperIfPresent()
-{
-    xpc_connection_t connection = nullptr;
-    {
-        const std::lock_guard<std::mutex> guard(m_ConnectionState->lock);
-        connection = m_ConnectionState->connection;
-        if( connection )
-            xpc_retain(connection);
-    }
-    if( !connection )
-        return;
-    if( m_LegacyCleanupDone ) {
-        xpc_release(connection);
-        return;
-    }
-
-    xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
-    xpc_dictionary_set_string(message, "operation", "cleanup_legacy_v2");
-    xpc_object_t reply = SendMessageWithReplyTimeout(connection, message, m_Backend->Timeouts().cleanup);
-    xpc_release(message);
-    xpc_release(connection);
-    if( !reply )
-        return;
-
-    if( xpc_get_type(reply) != XPC_TYPE_ERROR && xpc_dictionary_get_bool(reply, "ok") ) {
-        m_LegacyCleanupDone = true;
-        Log::Info("Completed legacy SMJobBless V2 helper cleanup check");
-    }
-    xpc_release(reply);
-}
-
 void RoutedIO::Disconnect() noexcept
 {
     xpc_connection_t connection = nullptr;
@@ -368,7 +333,7 @@ void RoutedIO::Disconnect() noexcept
 void RoutedIO::AskStaleHelperToExit()
 {
     // Ask a stale helper instance to exit cleanly before re-registering so launchd starts the
-    // current bundle's PrivilegedIOHelperV3 binary.
+    // current bundle's PrivilegedIOHelper binary.
     xpc_connection_t connection = nullptr;
     {
         const std::lock_guard<std::mutex> guard(m_ConnectionState->lock);
@@ -446,7 +411,6 @@ bool RoutedIO::TurnOn()
     }
 
     m_Enabled = true;
-    CleanupLegacyHelperIfPresent();
 
     Log::Info("RoutedIO enabled={}", m_Enabled.load());
     return m_Enabled;
@@ -734,8 +698,6 @@ void RoutedIO::InstallViaRootCLI()
 
 void RoutedIO::UninstallViaRootCLI()
 {
-    using namespace std::string_literals;
-
     if( utility::IsThisProcessSandboxed() ) {
         std::cerr << "must be not a sandboxed process." << '\n';
         return;
@@ -744,14 +706,6 @@ void RoutedIO::UninstallViaRootCLI()
     const DaemonServiceResult res = UnregisterDaemonService(g_HelperPlistName);
     if( !res.ok )
         std::cerr << "SMAppService unregister: " << res.error << '\n';
-
-    // Also unload and remove any legacy SMJobBless V2 helper left behind by older releases when run
-    // as root, even if its plist and binary were already unlinked while the launchd job stayed loaded.
-    if( geteuid() == 0 ) {
-        system(("launchctl bootout system/"s + g_LegacyHelperLabel + " >/dev/null 2>&1").c_str());
-        unlink(g_LegacyPlistPath);
-        unlink(g_LegacyBinaryPath);
-    }
 }
 
 PosixIOInterface::~PosixIOInterface() = default;

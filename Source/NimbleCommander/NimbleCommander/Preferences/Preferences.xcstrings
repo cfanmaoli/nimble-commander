@@ -930,6 +930,23 @@
         }
       }
     },
+    "Choose Application…" : {
+      "comment" : "Tools preferences: choose application",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Choose Application…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选取应用程序…"
+          }
+        }
+      }
+    },
     "Choose operations…" : {
       "localizations" : {
         "en" : {
@@ -1039,6 +1056,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "压缩"
+          }
+        }
+      }
+    },
+    "Could not change the default folder handler" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Could not change the default folder handler"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更改默认文件夹打开方式"
+          }
+        }
+      }
+    },
+    "Could not update macOS NSFileViewer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Could not update macOS NSFileViewer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更新 macOS NSFileViewer 设置"
           }
         }
       }
@@ -1541,6 +1590,38 @@
         }
       }
     },
+    "Failed to write the global NSFileViewer preference." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Failed to write the global NSFileViewer preference."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写入全局 NSFileViewer 偏好设置失败。"
+          }
+        }
+      }
+    },
+    "Failed to write the Launch Services folder handler preference." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Failed to write the Launch Services folder handler preference."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写入 Launch Services 文件夹默认打开方式偏好设置失败。"
+          }
+        }
+      }
+    },
     "File history" : {
       "localizations" : {
         "en" : {
@@ -1948,6 +2029,22 @@
         }
       }
     },
+    "Handle “Reveal in Finder” requests" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Handle “Reveal in Finder” requests"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接管“在访达中显示”请求"
+          }
+        }
+      }
+    },
     "Header" : {
       "comment" : "Theme settings group title",
       "localizations" : {
@@ -2289,6 +2386,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "初始窗口"
+          }
+        }
+      }
+    },
+    "Insert Parameter…" : {
+      "comment" : "Tools preferences: insert parameter",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Insert Parameter…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "插入参数…"
           }
         }
       }
@@ -2899,6 +3013,22 @@
         }
       }
     },
+    "Open folders in Nimble Commander-Fork" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Open folders in Nimble Commander-Fork"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Nimble Commander-Fork 打开文件夹"
+          }
+        }
+      }
+    },
     "Open shell with" : {
       "localizations" : {
         "en" : {
@@ -3069,6 +3199,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正则表达式"
+          }
+        }
+      }
+    },
+    "Register as the default handler for folders (public.folder). Log out and back in (or restart) for Launch Services to apply; desktop double-clicks and system Open/Save dialogs remain handled by Finder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Register as the default handler for folders (public.folder). Log out and back in (or restart) for Launch Services to apply; desktop double-clicks and system Open/Save dialogs remain handled by Finder."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将本应用注册为文件夹（public.folder）的默认打开方式。退出登录并重新登录（或重启）后由 Launch Services 生效；桌面双击与系统打开/保存对话框仍由访达处理。"
           }
         }
       }
@@ -3516,6 +3662,22 @@
         }
       }
     },
+    "Search settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Search settings"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索设置"
+          }
+        }
+      }
+    },
     "Search for new tags…" : {
       "localizations" : {
         "en" : {
@@ -3712,6 +3874,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "分隔线"
+          }
+        }
+      }
+    },
+    "Set macOS NSFileViewer so other apps reveal items here. Already running apps may need to be restarted to pick up the change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Set macOS NSFileViewer so other apps reveal items here. Already running apps may need to be restarted to pick up the change."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置全局 NSFileViewer，使其他应用的“在访达中显示”直接定位到此处。已打开的应用可能需要重启后生效。"
+          }
+        }
+      }
+    },
+    "Settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Settings"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置"
           }
         }
       }

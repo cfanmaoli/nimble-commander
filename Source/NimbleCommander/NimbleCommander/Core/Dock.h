@@ -30,6 +30,7 @@ private:
     NSDockTile *m_Tile;
     NSImageView *m_ContentView;
     NSProgressIndicator *m_Indicator;
+    NSView *m_AdminBadge;
 };
 
 } // namespace nc::core

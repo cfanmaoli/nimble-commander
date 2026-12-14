@@ -7,18 +7,72 @@
 
 namespace {
 
-constexpr CGFloat kFormHorizontalInset = 20.;
+constexpr CGFloat kFormHorizontalInset = 24.;
 constexpr CGFloat kFormTopInset = 18.;
-constexpr CGFloat kFormBottomInset = 22.;
-constexpr CGFloat kMaxComfortableFormWidth = 780.;
+constexpr CGFloat kFormBottomInset = 24.;
+constexpr CGFloat kMaxComfortableFormWidth = 820.;
 constexpr CGFloat kCardCornerRadius = 10.;
-constexpr CGFloat kRowHorizontalPadding = 14.;
-constexpr CGFloat kRowVerticalPadding = 10.;
-constexpr CGFloat kRowMinHeight = 38.;
+constexpr CGFloat kRowHorizontalPadding = 16.;
+constexpr CGFloat kRowVerticalPadding = 11.;
+constexpr CGFloat kRowMinHeight = 44.;
 constexpr CGFloat kRowTrailingGap = 16.;
-constexpr CGFloat kSectionSpacing = 18.;
-constexpr CGFloat kHeaderToCardSpacing = 6.;
+constexpr CGFloat kSectionSpacing = 20.;
+constexpr CGFloat kHeaderToCardSpacing = 8.;
 constexpr CGFloat kCardToFooterSpacing = 6.;
+
+NSColor *DynamicColor(NSColor *_dark, NSColor *_light)
+{
+    return [NSColor
+          colorWithName:nil
+        dynamicProvider:^NSColor *(NSAppearance *_appearance) {
+          const BOOL is_dark =
+              [_appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
+              NSAppearanceNameDarkAqua;
+          return is_dark ? _dark : _light;
+        }];
+}
+
+NSColor *PrimaryTextColor()
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.949 green:0.949 blue:0.961 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.102 green:0.102 blue:0.118 alpha:1.0]);
+    return c;
+}
+
+NSColor *SectionHeaderTextColor()
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.722 green:0.722 blue:0.761 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.282 green:0.282 blue:0.322 alpha:1.0]);
+    return c;
+}
+
+NSColor *SubtitleTextColor()
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.635 green:0.635 blue:0.675 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.349 green:0.349 blue:0.392 alpha:1.0]);
+    return c;
+}
+
+void StyleTrailingControl(NSView *_view)
+{
+    if( [_view isKindOfClass:NSSwitch.class] ) {
+        static_cast<NSSwitch *>(_view).controlSize = NSControlSizeSmall;
+        return;
+    }
+    if( [_view isKindOfClass:NSPopUpButton.class] ) {
+        NSPopUpButton *const popup = static_cast<NSPopUpButton *>(_view);
+        if( !popup.pullsDown ) {
+            popup.bordered = false;
+            popup.font = [NSFont systemFontOfSize:13.];
+            popup.alignment = NSTextAlignmentRight;
+        }
+        return;
+    }
+    if( [_view isKindOfClass:NSStackView.class] ) {
+        for( NSView *subview in static_cast<NSStackView *>(_view).arrangedSubviews )
+            StyleTrailingControl(subview);
+    }
+}
 
 NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wraps)
 {
@@ -47,8 +101,8 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     label.bordered = false;
     label.drawsBackground = false;
     label.stringValue = _title ?: @"";
-    label.font = [NSFont systemFontOfSize:13. weight:NSFontWeightSemibold];
-    label.textColor = NSColor.labelColor;
+    label.font = [NSFont systemFontOfSize:12. weight:NSFontWeightMedium];
+    label.textColor = SectionHeaderTextColor();
     label.lineBreakMode = NSLineBreakByTruncatingTail;
     label.maximumNumberOfLines = 1;
     [label setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
@@ -68,8 +122,8 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     label.bordered = false;
     label.drawsBackground = false;
     label.stringValue = _text ?: @"";
-    label.font = [NSFont systemFontOfSize:11.];
-    label.textColor = NSColor.secondaryLabelColor;
+    label.font = [NSFont systemFontOfSize:12.];
+    label.textColor = SubtitleTextColor();
     label.lineBreakMode = NSLineBreakByWordWrapping;
     label.maximumNumberOfLines = 0;
     [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
@@ -106,18 +160,19 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     self = [super initWithFrame:NSZeroRect];
     if( self ) {
         self.translatesAutoresizingMaskIntoConstraints = false;
-        self.wantsLayer = true;
 
-        m_TitleLabel = MakeLabel(_title, [NSFont systemFontOfSize:13.], NSColor.labelColor, true);
+        m_TitleLabel = MakeLabel(_title, [NSFont systemFontOfSize:13.], PrimaryTextColor(), true);
         if( _subtitle.length > 0 )
             m_SubtitleLabel = [NCSettingsCaptionLabel captionWithText:_subtitle];
         m_TrailingView = _trailing_view;
+        if( m_TrailingView != nil )
+            StyleTrailingControl(m_TrailingView);
 
         NSStackView *const text_stack = [[NSStackView alloc] initWithFrame:NSZeroRect];
         text_stack.translatesAutoresizingMaskIntoConstraints = false;
         text_stack.orientation = NSUserInterfaceLayoutOrientationVertical;
         text_stack.alignment = NSLayoutAttributeLeading;
-        text_stack.spacing = 2.;
+        text_stack.spacing = 4.;
         [text_stack addArrangedSubview:m_TitleLabel];
         if( m_SubtitleLabel != nil )
             [text_stack addArrangedSubview:m_SubtitleLabel];
@@ -242,17 +297,56 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 
 @end
 
+@interface NCSettingsHairlineView : NSView
+@end
+
+@implementation NCSettingsHairlineView
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        self.translatesAutoresizingMaskIntoConstraints = false;
+        self.wantsLayer = true;
+        self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+    }
+    return self;
+}
+
+- (BOOL)wantsUpdateLayer
+{
+    return true;
+}
+
+- (void)updateLayer
+{
+    NSAppearance *const appearance = self.effectiveAppearance;
+    const BOOL is_dark =
+        [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
+        NSAppearanceNameDarkAqua;
+    [appearance performAsCurrentDrawingAppearance:^{
+      NSColor *const line = is_dark ? [NSColor.whiteColor colorWithAlphaComponent:0.09]
+                                    : [NSColor.blackColor colorWithAlphaComponent:0.09];
+      self.layer.backgroundColor = line.CGColor;
+    }];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    self.needsDisplay = true;
+}
+
+@end
+
 @implementation NCSettingsCard {
     NSStackView *m_Stack;
     NSMutableArray<NSView *> *m_Rows;
 }
 
-+ (NSBox *)hairlineSeparator
++ (NSView *)hairlineSeparator
 {
-    NSBox *const sep = [[NSBox alloc] initWithFrame:NSZeroRect];
-    sep.translatesAutoresizingMaskIntoConstraints = false;
-    sep.boxType = NSBoxSeparator;
-    return sep;
+    return [[NCSettingsHairlineView alloc] initWithFrame:NSZeroRect];
 }
 
 - (instancetype)initWithFrame:(NSRect)_frame
@@ -293,10 +387,10 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
         NSAppearanceNameDarkAqua;
     [appearance performAsCurrentDrawingAppearance:^{
-      NSColor *const bg = is_dark ? [NSColor.whiteColor colorWithAlphaComponent:0.045]
-                                  : [NSColor.blackColor colorWithAlphaComponent:0.025];
+      NSColor *const bg =
+          is_dark ? [NSColor colorWithSRGBRed:0.122 green:0.122 blue:0.133 alpha:1.0] : NSColor.whiteColor;
       NSColor *const border = is_dark ? [NSColor.whiteColor colorWithAlphaComponent:0.09]
-                                      : [NSColor.blackColor colorWithAlphaComponent:0.08];
+                                      : [NSColor.blackColor colorWithAlphaComponent:0.09];
       self.layer.backgroundColor = bg.CGColor;
       self.layer.borderColor = border.CGColor;
       self.layer.borderWidth = 1.;
@@ -315,7 +409,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     if( m_Rows.count > 0 ) {
         NSView *const sep_wrap = [[NSView alloc] initWithFrame:NSZeroRect];
         sep_wrap.translatesAutoresizingMaskIntoConstraints = false;
-        NSBox *const sep = [NCSettingsCard hairlineSeparator];
+        NSView *const sep = [NCSettingsCard hairlineSeparator];
         [sep_wrap addSubview:sep];
         [NSLayoutConstraint activateConstraints:@[
             [sep.leadingAnchor constraintEqualToAnchor:sep_wrap.leadingAnchor constant:kRowHorizontalPadding],

@@ -56,7 +56,6 @@ struct HelperTimeouts {
     std::chrono::milliseconds auth{2000};
     std::chrono::milliseconds heartbeat{2000};
     std::chrono::milliseconds exit{2000};
-    std::chrono::milliseconds cleanup{5000};
 };
 
 // Platform services used by the Admin Mode lifecycle in RoutedIO. The system implementation talks
