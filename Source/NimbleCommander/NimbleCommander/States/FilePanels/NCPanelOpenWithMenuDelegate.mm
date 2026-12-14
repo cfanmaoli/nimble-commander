@@ -52,9 +52,11 @@ void SortAndPurgeDuplicateHandlers(std::vector<LaunchServiceHandler> &_handlers)
 
 FetchResult FetchHandlers(const std::vector<VFSListingItem> &_items, const UTIDB &_db)
 {
+    const auto rep_indices = LauchServicesHandlers::SelectRepresentativeItemIndices(_items);
     std::vector<LauchServicesHandlers> per_item_handlers;
-    per_item_handlers.reserve(_items.size());
-    for( const auto &item : _items ) {
+    per_item_handlers.reserve(rep_indices.size());
+    for( const size_t idx : rep_indices ) {
+        const auto &item = _items[idx];
         if( !item.IsDotDot() )
             per_item_handlers.emplace_back(item, _db);
         else if( const auto parent = LocalParentForDotDot(item); !parent.empty() )
@@ -85,7 +87,7 @@ FetchResult FetchHandlers(const std::vector<VFSListingItem> &_items, const UTIDB
 } // namespace
 
 @implementation NCPanelOpenWithMenuDelegate {
-    std::vector<VFSListingItem> m_ContextItems;
+    std::shared_ptr<const std::vector<VFSListingItem>> m_ContextItems;
     std::vector<LaunchServiceHandler> m_OpenWithHandlers;
     std::string m_DefaultHandlerPath;
     std::string m_ItemsUTI;
@@ -118,7 +120,12 @@ FetchResult FetchHandlers(const std::vector<VFSListingItem> &_items, const UTIDB
 
 - (void)setContextSource:(const std::vector<VFSListingItem> &)_items
 {
-    m_ContextItems = _items;
+    m_ContextItems = std::make_shared<const std::vector<VFSListingItem>>(_items);
+}
+
+- (void)setSharedContextSource:(std::shared_ptr<const std::vector<VFSListingItem>>)_items
+{
+    m_ContextItems = std::move(_items);
 }
 
 - (BOOL)menuHasKeyEquivalent:(NSMenu *) [[maybe_unused]] _menu
@@ -135,9 +142,11 @@ FetchResult FetchHandlers(const std::vector<VFSListingItem> &_items, const UTIDB
         return;
 
     auto source_items =
-        m_ContextItems.empty() && self.target != nil
-            ? std::make_shared<std::vector<VFSListingItem>>(self.target.selectedEntriesOrFocusedEntryWithDotDot)
-            : std::make_shared<std::vector<VFSListingItem>>(m_ContextItems);
+        (!m_ContextItems || m_ContextItems->empty()) && self.target != nil
+            ? std::make_shared<const std::vector<VFSListingItem>>(self.target.selectedEntriesOrFocusedEntryWithDotDot)
+            : m_ContextItems;
+    if( !source_items || source_items->empty() )
+        return;
 
     m_FetchQueue.Run([source_items, self] {
         const auto f = std::make_shared<FetchResult>(FetchHandlers(*source_items, *m_UTIDB));
@@ -320,10 +329,13 @@ static void ShowOpenPanel(NSOpenPanel *_panel, NSWindow *_window, std::function<
 
 - (void)openItemsWithHandler:(const LaunchServiceHandler &)_handler
 {
-    const auto &source_items = m_ContextItems.empty() && self.target != nil
-                                   ? self.target.selectedEntriesOrFocusedEntryWithDotDot
-                                   : m_ContextItems;
-    actions::OpenPanelItems(source_items, self.target, *m_FileOpener, _handler.Path());
+    if( m_ContextItems && !m_ContextItems->empty() ) {
+        actions::OpenPanelItems(*m_ContextItems, self.target, *m_FileOpener, _handler.Path());
+    }
+    else if( self.target != nil ) {
+        const auto source_items = self.target.selectedEntriesOrFocusedEntryWithDotDot;
+        actions::OpenPanelItems(source_items, self.target, *m_FileOpener, _handler.Path());
+    }
 }
 
 @end

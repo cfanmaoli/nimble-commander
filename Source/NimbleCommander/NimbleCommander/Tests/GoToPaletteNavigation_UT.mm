@@ -6,6 +6,7 @@
 #include <NimbleCommander/Core/VFSInstanceManager.h>
 #include <CUI/CommandPopover.h>
 #include <VFS/VFSListingInput.h>
+#include <array>
 #include <chrono>
 
 #define PREFIX "Go To palette navigation "
@@ -105,7 +106,6 @@ bool DrainMainQueue()
 @synthesize isVisible;
 @synthesize isKeyWindow;
 @synthesize attachedSheet;
-
 - (void)makeKeyWindow
 {
     self.isKeyWindow = true;
@@ -183,7 +183,6 @@ bool DrainMainQueue()
 {
     return self.activePanelController ?: self.lastFocusedPanel;
 }
-
 - (bool)isLeftController:(PanelController *)_panel
 {
     return self.containsPanel && static_cast<id>(_panel) == self.targetPanelController;
@@ -273,150 +272,108 @@ struct NavigationContext {
 
 } // namespace
 
-TEST_CASE(PREFIX "Selection restores only after the deferred target check and preserves host and path")
+TEST_CASE(PREFIX "Selection restores after deferred target check, preserves raw bytes, and skips unavailable host")
 {
-    NavigationContext ctx;
-    REQUIRE(ctx.controller != nil);
-    ctx.Choose();
-    CHECK(ctx.panel->tasks.empty());
-    CHECK(ctx.manager.restores == 0);
-    CHECK(ctx.panel->requests.empty());
-    REQUIRE(DrainMainQueue());
-    CHECK(ctx.panel->epoch == 42);
-    REQUIRE(ctx.panel->tasks.size() == 1);
-    CHECK(ctx.manager.restores == 0);
-    ctx.Restore();
-    CHECK(ctx.panel->requests.empty()); // restoration completion also goes through the main queue
-    REQUIRE(DrainMainQueue());
-    CHECK(ctx.manager.restores == 1);
-    REQUIRE(ctx.panel->requests.size() == 1);
-    const auto &request = ctx.panel->requests.front();
-    CHECK(request->RequestedDirectory == ctx.path);
-    CHECK(request->VFS == ctx.manager.host);
-    CHECK(request->PerformAsynchronous);
-    CHECK(request->InitiatedByUser);
-    CHECK(static_cast<bool>(request->LoadingResultCallback));
-    CHECK(ctx.panel->epoch == 43);
+    SECTION("Available host completes navigation")
+    {
+        NavigationContext ctx;
+        REQUIRE(ctx.controller != nil);
+        ctx.Choose();
+        CHECK(ctx.panel->tasks.empty());
+        CHECK(ctx.manager.restores == 0);
+        CHECK(ctx.panel->requests.empty());
+        REQUIRE(DrainMainQueue());
+        CHECK(ctx.panel->epoch == 42);
+        REQUIRE(ctx.panel->tasks.size() == 1);
+        ctx.Restore();
+        CHECK(ctx.panel->requests.empty()); // restoration completion also goes through the main queue
+        REQUIRE(DrainMainQueue());
+        CHECK(ctx.manager.restores == 1);
+        REQUIRE(ctx.panel->requests.size() == 1);
+        const auto &request = ctx.panel->requests.front();
+        CHECK(request->RequestedDirectory == ctx.path);
+        CHECK(request->VFS == ctx.manager.host);
+        CHECK(request->PerformAsynchronous);
+        CHECK(request->InitiatedByUser);
+        CHECK(static_cast<bool>(request->LoadingResultCallback));
+        CHECK(ctx.panel->epoch == 43);
+    }
+
+    SECTION("Unavailable promised host never submits a directory change")
+    {
+        NavigationContext ctx;
+        ctx.manager.return_null = true;
+        ctx.Choose();
+        REQUIRE(DrainMainQueue());
+        ctx.Restore();
+        REQUIRE(DrainMainQueue());
+        CHECK(ctx.manager.restores == 1);
+        CHECK(ctx.panel->requests.empty());
+    }
 }
 
-TEST_CASE(PREFIX "An indexed or typed path navigates on its captured host without restoration")
+TEST_CASE(PREFIX "Indexed/typed path navigates directly and falls back to last focused panel")
 {
-    NavigationContext ctx;
-    ctx.entry.destination = nc::vfs::VFSPath(ctx.manager.host, "/unvisited/");
-    ctx.Choose();
-    CHECK(ctx.panel->requests.empty());
-    REQUIRE(DrainMainQueue());
-    CHECK(ctx.panel->tasks.empty());
-    CHECK(ctx.manager.restores == 0);
-    REQUIRE(ctx.panel->requests.size() == 1);
-    CHECK(ctx.panel->requests.front()->VFS == ctx.manager.host);
-    CHECK(ctx.panel->requests.front()->RequestedDirectory == "/unvisited/");
+    for( const bool use_last_focused : {false, true} ) {
+        CAPTURE(use_last_focused);
+        NavigationContext ctx;
+        if( use_last_focused ) {
+            ctx.state.activePanelController = nil;
+            ctx.state.lastFocusedPanel = ctx.panel;
+        }
+        ctx.entry.destination = nc::vfs::VFSPath(ctx.manager.host, "/unvisited/");
+        ctx.Choose();
+        CHECK(ctx.panel->requests.empty());
+        REQUIRE(DrainMainQueue());
+        CHECK(ctx.panel->tasks.empty());
+        CHECK(ctx.manager.restores == 0);
+        REQUIRE(ctx.panel->requests.size() == 1);
+        CHECK(ctx.panel->requests.front()->VFS == ctx.manager.host);
+        CHECK(ctx.panel->requests.front()->RequestedDirectory == "/unvisited/");
+    }
 }
 
-TEST_CASE(PREFIX "Folder activation uses the last focused panel while the command line has focus")
+TEST_CASE(PREFIX "Target invalidation blocks both deferred activation and late restoration")
 {
-    NavigationContext ctx;
-    ctx.state.activePanelController = nil;
-    ctx.state.lastFocusedPanel = ctx.panel;
-    ctx.entry.destination = nc::vfs::VFSPath(ctx.manager.host, "/unvisited/");
-    ctx.Choose();
-    REQUIRE(DrainMainQueue());
-    REQUIRE(ctx.panel->requests.size() == 1);
-    CHECK(ctx.panel->requests.front()->VFS == ctx.manager.host);
-    CHECK(ctx.panel->requests.front()->RequestedDirectory == "/unvisited/");
-}
+    struct Invalidation {
+        const char *name;
+        void (*apply)(NavigationContext &);
+    };
+    const std::array<Invalidation, 8> cases = {{
+        {.name = "Newer navigation", .apply = [](NavigationContext &_c) { ++_c.panel->epoch; }},
+        {.name = "Window closed", .apply = [](NavigationContext &_c) { _c.window.isVisible = false; }},
+        {.name = "Another window became key", .apply = [](NavigationContext &_c) { _c.window.isKeyWindow = false; }},
+        {.name = "Sheet opened",
+         .apply = [](NavigationContext &_c) { _c.window.attachedSheet = [[NSObject alloc] init]; }},
+        {.name = "Panel removed", .apply = [](NavigationContext &_c) { _c.state.containsPanel = false; }},
+        {.name = "Active panel changed", .apply = [](NavigationContext &_c) { _c.state.activePanelController = nil; }},
+        {.name = "Rename began", .apply = [](NavigationContext &_c) { _c.panel.view.isFieldEditorActive = true; }},
+        {.name = "State moved to another window",
+         .apply = [](NavigationContext &_c) { _c.state.window = [[NCGoToPaletteUTWindow alloc] init]; }},
+    }};
 
-TEST_CASE(PREFIX "A target changed before deferred activation never starts restoration")
-{
-    NavigationContext ctx;
-    ctx.Choose();
-    SECTION("Newer navigation")
-    {
-        ++ctx.panel->epoch;
+    for( const auto &[name, apply] : cases ) {
+        CAPTURE(name);
+        { // Before deferred activation
+            NavigationContext ctx;
+            ctx.Choose();
+            apply(ctx);
+            REQUIRE(DrainMainQueue());
+            CHECK(ctx.manager.restores == 0);
+            CHECK(ctx.panel->tasks.empty());
+            CHECK(ctx.panel->requests.empty());
+        }
+        { // After restoration, before late main-queue completion
+            NavigationContext ctx;
+            ctx.Choose();
+            REQUIRE(DrainMainQueue());
+            ctx.Restore();
+            apply(ctx);
+            REQUIRE(DrainMainQueue());
+            CHECK(ctx.manager.restores == 1);
+            CHECK(ctx.panel->requests.empty());
+        }
     }
-    SECTION("Window closed")
-    {
-        ctx.window.isVisible = false;
-    }
-    SECTION("Another window became key")
-    {
-        ctx.window.isKeyWindow = false;
-    }
-    SECTION("Sheet opened")
-    {
-        ctx.window.attachedSheet = [[NSObject alloc] init];
-    }
-    SECTION("Panel removed")
-    {
-        ctx.state.containsPanel = false;
-    }
-    SECTION("Active panel changed")
-    {
-        ctx.state.activePanelController = nil;
-    }
-    SECTION("Rename began")
-    {
-        ctx.panel.view.isFieldEditorActive = true;
-    }
-    SECTION("State moved to another window")
-    {
-        ctx.state.window = [[NCGoToPaletteUTWindow alloc] init];
-    }
-    REQUIRE(DrainMainQueue());
-    CHECK(ctx.manager.restores == 0);
-    CHECK(ctx.panel->tasks.empty());
-    CHECK(ctx.panel->requests.empty());
-}
-
-TEST_CASE(PREFIX "A late restoration never overwrites a newer navigation or a removed target")
-{
-    NavigationContext ctx;
-    ctx.Choose();
-    REQUIRE(DrainMainQueue());
-    ctx.Restore();
-    SECTION("Newer navigation")
-    {
-        ++ctx.panel->epoch;
-    }
-    SECTION("Window closed")
-    {
-        ctx.window.isVisible = false;
-    }
-    SECTION("Another window became key")
-    {
-        ctx.window.isKeyWindow = false;
-    }
-    SECTION("Sheet opened")
-    {
-        ctx.window.attachedSheet = [[NSObject alloc] init];
-    }
-    SECTION("Panel removed")
-    {
-        ctx.state.containsPanel = false;
-    }
-    SECTION("Active panel changed")
-    {
-        ctx.state.activePanelController = nil;
-    }
-    SECTION("Rename began")
-    {
-        ctx.panel.view.isFieldEditorActive = true;
-    }
-    REQUIRE(DrainMainQueue());
-    CHECK(ctx.manager.restores == 1);
-    CHECK(ctx.panel->requests.empty());
-}
-
-TEST_CASE(PREFIX "An unavailable promised host never submits a directory change")
-{
-    NavigationContext ctx;
-    ctx.manager.return_null = true;
-    ctx.Choose();
-    REQUIRE(DrainMainQueue());
-    ctx.Restore();
-    REQUIRE(DrainMainQueue());
-    CHECK(ctx.manager.restores == 1);
-    CHECK(ctx.panel->requests.empty());
 }
 
 TEST_CASE(PREFIX "Loading callback retains the actual epoch token after its request is released")
@@ -434,92 +391,94 @@ TEST_CASE(PREFIX "Loading callback retains the actual epoch token after its requ
     const std::weak_ptr<DirectoryChangeRequest> weak_request = request;
     const auto callback = request->LoadingResultCallback;
 
-    // A queued request can be submitted again by the real panel. Its independent output token must survive,
-    // and the callback must consult the newest assigned epoch, rather than an assumed restoration epoch + 1.
+    // A re-submitted request updates its independent epoch token without creating a reference cycle.
     REQUIRE([ctx.panel GoToDirWithContext:request]);
     CHECK(*request->LoadingResultEpoch == ctx.panel->epoch);
     CHECK(*request->LoadingResultEpoch == 44);
     ctx.panel->requests.clear();
     request.reset();
     CHECK(weak_request.expired());
-    REQUIRE_FALSE(token.expired()); // the callback owns the token, without owning/cycling the request
+    REQUIRE_FALSE(token.expired());
     CHECK(*token.lock() == 44);
     callback({});
 }
 
-TEST_CASE(PREFIX "Restorer reports a failed host once and suppresses cancelled completions")
+TEST_CASE(PREFIX "Async restorers report failed host once and suppress cancelled completions")
 {
-    NavigationContext ctx;
-    const auto promise = ctx.manager.GetVFSPromiseByPosition(0);
-    actions::AsyncVFSPromiseRestorer restorer(reinterpret_cast<PanelController *>(ctx.panel), ctx.manager);
-    unsigned succeeded = 0;
-    unsigned failed = 0;
-    std::optional<nc::Error> error;
-    bool cancelled = false;
-    unsigned expected_restores = 1;
-    unsigned expected_failures = 0;
-    SECTION("Null host")
+    SECTION("Promise restorer error and cancellation modes")
     {
-        ctx.manager.return_null = true;
-        expected_failures = 1;
+        NavigationContext ctx;
+        const auto promise = ctx.manager.GetVFSPromiseByPosition(0);
+        actions::AsyncVFSPromiseRestorer restorer(reinterpret_cast<PanelController *>(ctx.panel), ctx.manager);
+        unsigned succeeded = 0;
+        unsigned failed = 0;
+        std::optional<nc::Error> error;
+        bool cancelled = false;
+        unsigned expected_restores = 1;
+        unsigned expected_failures = 0;
+        SECTION("Null host")
+        {
+            ctx.manager.return_null = true;
+            expected_failures = 1;
+        }
+        SECTION("Thrown restoration error")
+        {
+            ctx.manager.throw_error = true;
+            expected_failures = 1;
+        }
+        SECTION("Cancelled before work")
+        {
+            cancelled = true;
+            expected_restores = 0;
+        }
+        SECTION("Cancelled while restoring")
+        {
+            ctx.manager.during_restore = [&] { cancelled = true; };
+        }
+        SECTION("Error after cancellation")
+        {
+            ctx.manager.throw_error = true;
+            ctx.manager.during_restore = [&] { cancelled = true; };
+        }
+        restorer.Restore(
+            promise,
+            [&](VFSHostPtr) { ++succeeded; },
+            [&](nc::Error _error) {
+                ++failed;
+                error = std::move(_error);
+            });
+        REQUIRE(ctx.panel->tasks.size() == 1);
+        auto task = std::move(ctx.panel->tasks.front());
+        ctx.panel->tasks.clear();
+        task([&] { return cancelled; });
+        CHECK(ctx.manager.restores == expected_restores);
+        CHECK(succeeded == 0);
+        CHECK(failed == expected_failures);
+        if( expected_failures ) {
+            REQUIRE(error);
+            CHECK(error->Domain() == nc::Error::POSIX);
+            CHECK(error->Code() == EIO);
+        }
     }
-    SECTION("Thrown restoration error")
-    {
-        ctx.manager.throw_error = true;
-        expected_failures = 1;
-    }
-    SECTION("Cancelled before work")
-    {
-        cancelled = true;
-        expected_restores = 0;
-    }
-    SECTION("Cancelled while restoring")
-    {
-        ctx.manager.during_restore = [&] { cancelled = true; };
-    }
-    SECTION("Error after cancellation")
-    {
-        ctx.manager.throw_error = true;
-        ctx.manager.during_restore = [&] { cancelled = true; };
-    }
-    restorer.Restore(
-        promise,
-        [&](VFSHostPtr) { ++succeeded; },
-        [&](nc::Error _error) {
-            ++failed;
-            error = std::move(_error);
-        });
-    REQUIRE(ctx.panel->tasks.size() == 1);
-    auto task = std::move(ctx.panel->tasks.front());
-    ctx.panel->tasks.clear();
-    task([&] { return cancelled; });
-    CHECK(ctx.manager.restores == expected_restores);
-    CHECK(succeeded == 0);
-    CHECK(failed == expected_failures);
-    if( expected_failures ) {
-        REQUIRE(error);
-        CHECK(error->Domain() == nc::Error::POSIX);
-        CHECK(error->Code() == EIO);
-    }
-}
 
-TEST_CASE(PREFIX "A cancelled persistent restore never starts accessing the location")
-{
-    NavigationContext ctx;
-    actions::AsyncPersistentLocationRestorer restorer(
-        reinterpret_cast<PanelController *>(ctx.panel), ctx.manager, ctx.network);
-    PersistentLocation location;
-    location.path = "/unvisited/";
-    unsigned succeeded = 0;
-    unsigned failed = 0;
-    restorer.Restore(location, [&](VFSHostPtr) { ++succeeded; }, [&](nc::Error) { ++failed; });
-    REQUIRE(ctx.panel->tasks.size() == 1);
-    auto task = std::move(ctx.panel->tasks.front());
-    ctx.panel->tasks.clear();
-    task([] { return true; });
-    CHECK(ctx.manager.restores == 0);
-    CHECK(succeeded == 0);
-    CHECK(failed == 0);
+    SECTION("Cancelled persistent restore never accesses the location")
+    {
+        NavigationContext ctx;
+        actions::AsyncPersistentLocationRestorer restorer(
+            reinterpret_cast<PanelController *>(ctx.panel), ctx.manager, ctx.network);
+        PersistentLocation location;
+        location.path = "/unvisited/";
+        unsigned succeeded = 0;
+        unsigned failed = 0;
+        restorer.Restore(location, [&](VFSHostPtr) { ++succeeded; }, [&](nc::Error) { ++failed; });
+        REQUIRE(ctx.panel->tasks.size() == 1);
+        auto task = std::move(ctx.panel->tasks.front());
+        ctx.panel->tasks.clear();
+        task([] { return true; });
+        CHECK(ctx.manager.restores == 0);
+        CHECK(succeeded == 0);
+        CHECK(failed == 0);
+    }
 }
 
 #undef PREFIX

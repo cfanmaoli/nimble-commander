@@ -691,9 +691,9 @@ static void PadWithSpaceForTags(std::span<unsigned short> _widths, const data::M
     for( PanelBriefViewItem *item in m_CollectionView.visibleItems ) {
         if( !NSIntersectsRect(item.view.frame, visible_rect) )
             continue;
-        if( top_item == nil || item.view.frame.origin.y < top_item.view.frame.origin.y ||
-            (item.view.frame.origin.y == top_item.view.frame.origin.y &&
-             item.view.frame.origin.x < top_item.view.frame.origin.x) )
+        if( top_item == nil || item.view.frame.origin.x < top_item.view.frame.origin.x ||
+            (item.view.frame.origin.x == top_item.view.frame.origin.x &&
+             item.view.frame.origin.y < top_item.view.frame.origin.y) )
             top_item = item;
     }
     if( top_item == nil )
@@ -718,7 +718,7 @@ static void PadWithSpaceForTags(std::span<unsigned short> _widths, const data::M
     NSCollectionViewLayoutAttributes *const attrs = [m_CollectionView layoutAttributesForItemAtIndexPath:index_path];
     if( attrs == nil )
         return;
-    [m_ScrollView.contentView scrollPoint:NSMakePoint(m_ScrollView.contentView.bounds.origin.x, attrs.frame.origin.y)];
+    [m_ScrollView.contentView scrollPoint:NSMakePoint(attrs.frame.origin.x, m_ScrollView.contentView.bounds.origin.y)];
 }
 
 - (std::optional<NSRect>)frameOfItemAtIndex:(int)_sorted_item_index

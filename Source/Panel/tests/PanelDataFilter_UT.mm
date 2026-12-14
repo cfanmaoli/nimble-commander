@@ -334,7 +334,8 @@ TEST_CASE(PREFIX "PreparedTextualFilter matches TextualFilter across Anywhere, B
             const PreparedTextualFilter prepared{tf};
             for( unsigned i = 0; i < listing->Count(); ++i ) {
                 const auto item = listing->Item(i);
-                QuickSearchHighlight hl1, hl2;
+                QuickSearchHighlight hl1;
+                QuickSearchHighlight hl2;
                 const bool m1 = tf.IsValidItem(item, hl1);
                 const bool m2 = prepared.IsValidItem(item, hl2);
                 CHECK(m1 == m2);

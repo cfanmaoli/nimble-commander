@@ -1,5 +1,7 @@
 // Copyright (C) 2019-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
+#include <NimbleCommander/Core/LaunchServices.h>
+#include <NimbleCommander/States/FilePanels/Actions/CopyFilePaths.h>
 #include <NimbleCommander/States/FilePanels/DragReceiver.h>
 #include <NimbleCommander/States/FilePanels/DragSender.h>
 #include <NimbleCommander/States/FilePanels/FilesDraggingSource.h>
@@ -83,7 +85,8 @@ VFSListingPtr ProduceListing(const std::string &_directory,
                           uniform:(bool)_uniform
                           entries:(const std::vector<std::pair<std::string, bool>> &)_entries
 {
-    if( self = [super init] ) {
+    self = [super init];
+    if( self ) {
         m_Directory = std::move(_dir);
         m_Host = std::move(_host);
         m_Uniform = _uniform;
@@ -131,7 +134,8 @@ VFSListingPtr ProduceListing(const std::string &_directory,
 
 - (instancetype)initWithTypes:(NSArray<NSPasteboardType> *)_types urls:(NSArray<NSURL *> *)_urls
 {
-    if( self = [super init] ) {
+    self = [super init];
+    if( self ) {
         m_Types = [_types copy];
         m_URLs = [_urls copy];
     }
@@ -178,6 +182,11 @@ static id<NSDraggingInfo> AsDragInfo(id _obj)
 }
 
 static NSPasteboard *AsPasteboard(id _obj)
+{
+    return _obj;
+}
+
+static NSDraggingSession *AsDraggingSession(id _obj)
 {
     return _obj;
 }
@@ -433,6 +442,101 @@ TEST_CASE("DragReceiver subfolder shield mode")
         CHECK(make_receiver(dst_panel, info, subfolder_idx, true, true).Validate() == NSDragOperationNone);
         CHECK(make_receiver(dst_panel, info, dotdot_idx, true, true).Validate() == NSDragOperationNone);
         CHECK(make_receiver(dst_panel, info, -1, true, true).Validate() != NSDragOperationNone);
+    }
+}
+
+TEST_CASE("Large selection (20k) drag source, OpenWith dedup, and JoinItemStrings")
+{
+    const auto &env = NativeEnv();
+    const TempTestDir tmp;
+    const auto src_dir = tmp.directory / "src_20k";
+    const auto dst_dir = tmp.directory / "dst_20k";
+    std::filesystem::create_directories(src_dir);
+    std::filesystem::create_directories(dst_dir);
+    const std::string src_dir_str = src_dir.string() + "/";
+    const std::string dst_dir_str = dst_dir.string() + "/";
+
+    constexpr size_t kItemCount = 20000;
+    std::vector<std::pair<std::string, bool>> entries;
+    entries.reserve(kItemCount);
+    entries.emplace_back("folder_0", true);
+    static constexpr std::array<const char *, 4> kExts = {".txt", ".TXT", ".jpg", ""};
+    for( size_t i = 1; i < kItemCount; ++i ) {
+        entries.emplace_back("file_" + std::to_string(i) + kExts[i % kExts.size()], false);
+    }
+
+    auto *const src_panel = [[DragReceiverTestPanelStub alloc] initWithDirectory:src_dir_str
+                                                                            host:env.host
+                                                                         uniform:true
+                                                                         entries:entries];
+    auto *const dst_panel = [[DragReceiverTestPanelStub alloc] initWithDirectory:dst_dir_str
+                                                                            host:env.host
+                                                                         uniform:true
+                                                                         entries:{{"existing_sub", true}}];
+
+    std::vector<VFSListingItem> all_items;
+    all_items.reserve(kItemCount);
+    for( int i = 0; i < src_panel.data.SortedEntriesCount(); ++i )
+        all_items.emplace_back(src_panel.data.EntryAtSortPosition(i));
+    REQUIRE(all_items.size() == kItemCount);
+
+    SECTION("FilesDraggingSource precomputes O(1) metadata and gates external drops above 2000 items")
+    {
+        NSDraggingSession *const dummy_session = AsDraggingSession([NSObject new]);
+        auto *source = [[FilesDraggingSource alloc] initWithSourceController:AsPanel(src_panel)];
+        [source setItems:all_items allowExternalDrop:(all_items.size() <= DragSender::Impl::kMaxExternalDragItems)];
+
+        CHECK(source.items.size() == kItemCount);
+        CHECK(source.hasCommonDirectory);
+        CHECK(source.commonDirectory == src_dir_str);
+        CHECK(source.areAllHostsNative);
+        CHECK_FALSE(source.allowExternalDrop);
+        CHECK([source draggingSession:dummy_session
+                  sourceOperationMaskForDraggingContext:NSDraggingContextOutsideApplication] == NSDragOperationNone);
+        CHECK([source draggingSession:dummy_session
+                  sourceOperationMaskForDraggingContext:NSDraggingContextWithinApplication] != NSDragOperationNone);
+
+        CHECK([source containsItemInDirectory:src_dir_str host:env.host]);
+        CHECK_FALSE([source containsItemInDirectory:dst_dir_str host:env.host]);
+        CHECK([source containsDraggedDirectoryWithTrailingSlash:(src_dir_str + "folder_0/") host:env.host]);
+        CHECK_FALSE([source containsDraggedDirectoryWithTrailingSlash:(dst_dir_str + "existing_sub/") host:env.host]);
+
+        auto *drag = [DragReceiverTestDraggingInfo new];
+        drag.draggingSource = source;
+        drag.draggingSourceOperationMask = NSDragOperationEvery;
+        drag.draggingPasteboard = AsPasteboard([[DragReceiverTestPasteboard alloc] initWithTypes:@[] urls:@[]]);
+
+        CHECK(DragReceiver(AsPanel(dst_panel), AsDragInfo(drag), -1, *env.fs_man, *env.host, true, true).Validate() ==
+              NSDragOperationMove);
+
+        // Verify <= 2000 items keeps external drop enabled.
+        std::vector<VFSListingItem> small_batch(all_items.begin(), all_items.begin() + 200);
+        auto *small_source = [[FilesDraggingSource alloc] initWithSourceController:AsPanel(src_panel)];
+        [small_source setItems:std::move(small_batch)
+             allowExternalDrop:(200 <= DragSender::Impl::kMaxExternalDragItems)];
+        CHECK(small_source.allowExternalDrop);
+        CHECK([small_source draggingSession:dummy_session
+                  sourceOperationMaskForDraggingContext:NSDraggingContextOutsideApplication] != NSDragOperationNone);
+    }
+
+    SECTION("LauchServicesHandlers deduplicates representative items above threshold")
+    {
+        // <= 32 items: exact 1-to-1 indices.
+        const auto small_span = std::span<const VFSListingItem>{all_items.data(), 20};
+        CHECK(nc::core::LauchServicesHandlers::SelectRepresentativeItemIndices(small_span).size() == 20);
+
+        // 20,000 items with 1 dir + .txt/.TXT (merged case-insensitively) + .jpg + no-ext => 4 reps.
+        const auto reps = nc::core::LauchServicesHandlers::SelectRepresentativeItemIndices(all_items);
+        CHECK(reps.size() == 4);
+    }
+
+    SECTION("JoinItemStrings joins 20,000 items linearly with exact output")
+    {
+        const std::string joined =
+            nc::panel::actions::JoinItemStrings(all_items, "\n", [](const VFSListingItem &_i) { return _i.Path(); });
+        CHECK(std::ranges::count(joined, '\n') == static_cast<ptrdiff_t>(kItemCount - 1));
+        CHECK(joined.starts_with(all_items.front().Path()));
+        CHECK(joined.ends_with(all_items.back().Path()));
     }
 }
 

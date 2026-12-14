@@ -14,7 +14,6 @@
 #include <sys/stat.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <Base/CFPtr.h>
-#include <algorithm>
 #include <unistd.h>
 
 namespace nc::ops {
@@ -58,7 +57,8 @@ std::string NormalizeKeyForPath(const std::string &_path, bool _case_sensitive)
         CFStringGetMaximumSizeForEncoding(CFStringGetLength(cf_mut.get()), kCFStringEncodingUTF8) + 1;
     std::string out(static_cast<size_t>(max_utf8), '\0');
     if( CFStringGetCString(cf_mut.get(), out.data(), max_utf8, kCFStringEncodingUTF8) ) {
-        out.resize(std::strlen(out.c_str()));
+        if( const auto nul = out.find('\0'); nul != std::string::npos )
+            out.resize(nul);
         return out;
     }
     return _path;
@@ -218,8 +218,11 @@ void BatchRenamingJob::Perform()
             std::ignore = RenameSingle(m_Source[start_idx], m_Destination[start_idx], m_Destination[start_idx]);
             done[start_idx] = 1;
             for( const size_t dep : dependents[start_idx] ) {
-                if( done[dep] == 0 && in_degree[dep] > 0 && --in_degree[dep] == 0 )
-                    ready.push_back(dep);
+                if( done[dep] == 0 && in_degree[dep] > 0 ) {
+                    --in_degree[dep];
+                    if( in_degree[dep] == 0 )
+                        ready.push_back(dep);
+                }
             }
             if( !drain_ready() )
                 return;
@@ -346,8 +349,11 @@ void BatchRenamingJob::Perform()
         // Unblock any lollipop tails waiting on items in this cycle.
         for( const size_t c_idx : cycle ) {
             for( const size_t dep : dependents[c_idx] ) {
-                if( done[dep] == 0 && in_degree[dep] > 0 && --in_degree[dep] == 0 )
-                    ready.push_back(dep);
+                if( done[dep] == 0 && in_degree[dep] > 0 ) {
+                    --in_degree[dep];
+                    if( in_degree[dep] == 0 )
+                        ready.push_back(dep);
+                }
             }
         }
         if( !drain_ready() )

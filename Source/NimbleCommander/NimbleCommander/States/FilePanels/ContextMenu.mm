@@ -17,6 +17,7 @@
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
 #include <VFS/VFS.h>
+#include <ankerl/unordered_dense.h>
 #include <algorithm>
 #include <memory>
 #include <pstld/pstld.h>
@@ -51,8 +52,23 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
 
 @end
 
+static constexpr size_t g_MaxShareItems = 200;
+
+static bool AllItemsAreNativeFS(const std::vector<VFSListingItem> &_items)
+{
+    if( _items.empty() )
+        return false;
+    const auto &first_listing = _items.front().Listing();
+    if( first_listing->HasCommonHost() &&
+        std::ranges::all_of(_items, [&](const VFSListingItem &_i) { return _i.Listing() == first_listing; }) ) {
+        return first_listing->Host()->IsNativeFS();
+    }
+    return std::ranges::all_of(_items, [](const auto &_i) { return _i.Host()->IsNativeFS(); });
+}
+
 @implementation NCPanelContextMenu {
-    std::vector<VFSListingItem> m_Items;
+    std::shared_ptr<std::vector<VFSListingItem>> m_Items;
+    bool m_AllAreNative;
     PanelController *m_Panel;
     NCPanelOpenWithMenuDelegate *m_OpenWithDelegate;
     std::unique_ptr<actions::PanelAction> m_CopyAction;
@@ -76,23 +92,27 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
     self = [super init];
     if( self ) {
         m_Panel = _panel;
-        m_Items = std::move(_items);
+        m_Items = std::make_shared<std::vector<VFSListingItem>>(std::move(_items));
+        m_AllAreNative = AllItemsAreNativeFS(*m_Items);
 
         self.delegate = self;
         self.minimumWidth = 230; // hardcoding is bad!
+        // Only expose macOS Services plug-ins for a single file or folder; multi-selection menus
+        // skip plug-ins so AppKit never stalls serializing thousands of URLs over pasteboard XPC.
+        self.allowsContextMenuPlugIns = (m_Items->size() == 1);
         auto &global_config = NCAppDelegate.me.globalConfig;
 
-        m_CopyAction = std::make_unique<actions::context::CopyToPasteboard>(m_Items);
-        m_CopyPathnameAction = std::make_unique<actions::context::CopyPathname>(m_Items);
-        m_MoveToTrashAction = std::make_unique<actions::context::MoveToTrash>(m_Items);
+        m_CopyAction = std::make_unique<actions::context::CopyToPasteboard>(*m_Items);
+        m_CopyPathnameAction = std::make_unique<actions::context::CopyPathname>(*m_Items);
+        m_MoveToTrashAction = std::make_unique<actions::context::MoveToTrash>(*m_Items);
         m_PutBackAction = std::make_unique<actions::PutBack>();
-        m_DeletePermanentlyAction = std::make_unique<actions::context::DeletePermanently>(m_Items);
-        m_DuplicateAction = std::make_unique<actions::context::Duplicate>(global_config, m_Items);
-        m_CompressHereAction = std::make_unique<actions::context::CompressHere>(global_config, m_Items);
-        m_CompressToOppositeAction = std::make_unique<actions::context::CompressToOpposite>(global_config, m_Items);
-        m_OpenFileAction = std::make_unique<actions::context::OpenFileWithDefaultHandler>(m_Items, _file_opener);
+        m_DeletePermanentlyAction = std::make_unique<actions::context::DeletePermanently>(*m_Items);
+        m_DuplicateAction = std::make_unique<actions::context::Duplicate>(global_config, *m_Items);
+        m_CompressHereAction = std::make_unique<actions::context::CompressHere>(global_config, *m_Items);
+        m_CompressToOppositeAction = std::make_unique<actions::context::CompressToOpposite>(global_config, *m_Items);
+        m_OpenFileAction = std::make_unique<actions::context::OpenFileWithDefaultHandler>(*m_Items, _file_opener);
         m_OpenWithDelegate = [[NCPanelOpenWithMenuDelegate alloc] initWithFileOpener:_file_opener utiDB:_uti_db];
-        [m_OpenWithDelegate setContextSource:m_Items];
+        [m_OpenWithDelegate setSharedContextSource:m_Items];
         m_OpenWithDelegate.target = m_Panel;
 
         [self doStuffing];
@@ -107,7 +127,8 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
 
 - (void)doStuffing
 {
-    const bool is_parent = m_Items.size() == 1 && m_Items.front().IsDotDot();
+    const auto &items = *m_Items;
+    const bool is_parent = items.size() == 1 && items.front().IsDotDot();
     //////////////////////////////////////////////////////////////////////
     // regular Open item
     if( !is_parent ) {
@@ -118,7 +139,7 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
         open_item.action = @selector(OnRegularOpen:);
         [self addItem:open_item];
 
-        if( m_Items.size() == 1 && actions::ExecuteInTerminal::CanExecute(m_Items.front()) ) {
+        if( items.size() == 1 && actions::ExecuteInTerminal::CanExecute(items.front()) ) {
             NSMenuItem *const exec_item = [NSMenuItem new];
             exec_item.title = NSLocalizedStringFromTable(
                 @"Execute in Terminal",
@@ -165,13 +186,16 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
             [self addItem:always_openwith];
         }
 
-        if( CanRevealInFinder(m_Items) ) {
+        if( m_AllAreNative ) {
+            const bool can_reveal = CanRevealInFinder(items);
             NSMenuItem *const reveal = [[NSMenuItem alloc]
                 initWithTitle:NSLocalizedString(@"Reveal in Finder", "Reveal selected items in Finder")
                        action:@selector(OnRevealInFinder:)
                 keyEquivalent:@""];
             reveal.target = self;
-            [self addItem:reveal];
+            reveal.enabled = can_reveal;
+            if( can_reveal || items.size() > kMaxRevealInFinderItems )
+                [self addItem:reveal];
         }
 
         if( is_parent )
@@ -252,7 +276,7 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
     //////////////////////////////////////////////////////////////////////
     // Share stuff
     {
-        const bool eligible = std::ranges::all_of(m_Items, [](const auto &_i) { return _i.Host()->IsNativeFS(); });
+        const bool eligible = m_AllAreNative && items.size() <= g_MaxShareItems;
         NSMenuItem *const share_item = [[NSMenuItem alloc]
             initWithTitle:NSLocalizedStringFromTable(@"Share", @"FilePanelsContextMenu", "Share submenu title")
                    action:@selector(OnShare:)
@@ -266,38 +290,75 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
 
     //////////////////////////////////////////////////////////////////////
     // Tags stuff
-    if( const auto eligible = std::ranges::all_of(m_Items, [](const auto &_i) { return _i.Host()->IsNativeFS(); });
-        eligible && NCAppDelegate.me.globalConfig.GetBool("filePanel.FinderTags.enable") ) {
+    if( m_AllAreNative && NCAppDelegate.me.globalConfig.GetBool("filePanel.FinderTags.enable") ) {
         std::vector<nc::utility::Tags::Tag> all_tags = NCAppDelegate.me.tagsStorage.Get();
-        for( const VFSListingItem &_item : m_Items ) {
-            for( const auto &item_tag : _item.Tags() ) {
-                const bool known = std::ranges::any_of(
-                    all_tags, [&](const auto &_t) { return nc::utility::Tags::MatchesTag(_t, item_tag); });
-                if( !known )
-                    all_tags.push_back(item_tag);
+        std::vector<size_t> tag_counts(all_tags.size(), 0);
+        // Cache resolved slot per interned (label_ptr, color) so 20k items only resolve each
+        // distinct tag once instead of O(N * M) nested MatchesTag scans.
+        struct TagKey {
+            const std::string *label;
+            uint8_t color;
+            bool operator==(const TagKey &) const noexcept = default;
+        };
+        struct TagKeyHash {
+            size_t operator()(const TagKey &_k) const noexcept
+            {
+                return std::hash<const void *>{}(_k.label) ^ (static_cast<size_t>(_k.color) * 0x9e3779b97f4a7c15ULL);
+            }
+        };
+        ankerl::unordered_dense::map<TagKey, size_t, TagKeyHash> slot_cache;
+        slot_cache.reserve(all_tags.size() * 2);
+        for( size_t i = 0; i < all_tags.size(); ++i ) {
+            slot_cache.emplace(
+                TagKey{.label = &all_tags[i].Label(), .color = static_cast<uint8_t>(all_tags[i].Color())}, i);
+        }
+
+        auto resolve_slot = [&](const nc::utility::Tags::Tag &_tag) -> size_t {
+            const TagKey key{.label = &_tag.Label(), .color = static_cast<uint8_t>(_tag.Color())};
+            if( const auto it = slot_cache.find(key); it != slot_cache.end() )
+                return it->second;
+            for( size_t i = 0; i < all_tags.size(); ++i ) {
+                if( nc::utility::Tags::MatchesTag(all_tags[i], _tag) ) {
+                    slot_cache.emplace(key, i);
+                    return i;
+                }
+            }
+            const size_t idx = all_tags.size();
+            all_tags.push_back(_tag);
+            tag_counts.push_back(0);
+            slot_cache.emplace(key, idx);
+            return idx;
+        };
+
+        std::vector<size_t> item_slots;
+        for( const VFSListingItem &_item : items ) {
+            const auto item_tags = _item.Tags();
+            if( item_tags.empty() )
+                continue;
+            item_slots.clear();
+            for( const auto &item_tag : item_tags ) {
+                const size_t slot = resolve_slot(item_tag);
+                if( std::ranges::find(item_slots, slot) == item_slots.end() ) {
+                    item_slots.push_back(slot);
+                    ++tag_counts[slot];
+                }
             }
         }
-        auto tag_state = [&](const nc::utility::Tags::Tag &_tag) -> NSControlStateValue {
-            const auto count = std::ranges::count_if(m_Items, [&](const VFSListingItem &_item) -> bool {
-                const auto item_tags = _item.Tags();
-                return std::ranges::any_of(
-                    item_tags, [&](const auto &_existing) { return nc::utility::Tags::MatchesTag(_existing, _tag); });
-            });
-            if( count == 0 )
-                return NSControlStateValueOff;
-            else if( static_cast<size_t>(count) == m_Items.size() )
-                return NSControlStateValueOn;
-            else
-                return NSControlStateValueMixed;
-        };
+
         const auto tags_submenu = [NSMenu new];
-        // TODO: that's O(N*M) complexity, might backfire when there's many tags used
-        for( auto &tag : all_tags ) {
+        for( size_t i = 0; i < all_tags.size(); ++i ) {
+            const auto &tag = all_tags[i];
+            const size_t count = tag_counts[i];
             NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8StdString:tag.Label()]
                                                           action:@selector(onTagItem:)
                                                    keyEquivalent:@""];
             item.image = TagsMenuDisplay::Images().at(std::to_underlying(tag.Color()));
-            item.state = tag_state(tag);
+            if( count == 0 )
+                item.state = NSControlStateValueOff;
+            else if( count == items.size() )
+                item.state = NSControlStateValueOn;
+            else
+                item.state = NSControlStateValueMixed;
             item.representedObject = [[AnyHolder alloc] initWithAny:tag];
             item.target = self;
             [tags_submenu addItem:item];
@@ -333,8 +394,10 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+    if( item.action == @selector(OnRevealInFinder:) )
+        return m_AllAreNative && m_Items->size() <= kMaxRevealInFinderItems && CanRevealInFinder(*m_Items);
     if( item.action == @selector(OnShare:) )
-        return std::ranges::all_of(m_Items, [](const auto &_i) { return _i.Host()->IsNativeFS(); });
+        return m_AllAreNative && m_Items->size() <= g_MaxShareItems;
     if( item.action == @selector(OnCopyPaths:) )
         return m_CopyAction->ValidateMenuItem(m_Panel, item);
     if( item.action == @selector(OnCopyPathname:) )
@@ -364,13 +427,13 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
 
 - (void)OnExecuteInTerminal:(id) [[maybe_unused]] sender
 {
-    if( m_Items.size() == 1 )
-        actions::ExecuteInTerminal::PerformForItem(m_Items.front(), m_Panel);
+    if( m_Items->size() == 1 )
+        actions::ExecuteInTerminal::PerformForItem(m_Items->front(), m_Panel);
 }
 
 - (void)OnRevealInFinder:(id) [[maybe_unused]] _sender
 {
-    RevealInFinder(m_Items);
+    RevealInFinder(*m_Items);
 }
 
 - (void)OnMoveToTrash:(id)sender
@@ -410,14 +473,18 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
 
 - (void)OnShare:(id) [[maybe_unused]] sender
 {
-    if( !std::ranges::all_of(m_Items, [](const auto &_i) { return _i.Host()->IsNativeFS(); }) )
+    if( !m_AllAreNative || m_Items->size() > g_MaxShareItems )
         return;
 
-    NSMutableArray<NSURL *> *const urls = [NSMutableArray arrayWithCapacity:m_Items.size()];
-    for( const auto &item : m_Items )
-        if( NSString *const path = [NSString stringWithUTF8StdString:item.Path()] )
-            if( NSURL *const url = [NSURL fileURLWithPath:path] )
-                [urls addObject:url];
+    NSMutableArray<NSURL *> *const urls = [NSMutableArray arrayWithCapacity:m_Items->size()];
+    for( const auto &item : *m_Items ) {
+        const std::string path = item.Path();
+        if( NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:path.c_str()
+                                                              isDirectory:item.IsDir()
+                                                            relativeToURL:nil] ) {
+            [urls addObject:url];
+        }
+    }
     if( urls.count == 0 )
         return;
 
@@ -462,7 +529,7 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
     const auto tag = std::any_cast<nc::utility::Tags::Tag>(nc::objc_cast<AnyHolder>(it.representedObject).any);
     const auto state = it.state;
     dispatch_to_background([tag, state, items = m_Items] {
-        pstld::for_each(items.begin(), items.end(), [&](const VFSListingItem &_item) {
+        pstld::for_each(items->begin(), items->end(), [&](const VFSListingItem &_item) {
             if( state == NSControlStateValueOn )
                 nc::utility::Tags::RemoveMatchingTag(_item.Path(), tag);
             else
@@ -473,7 +540,7 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
 
 - (std::span<VFSListingItem>)items
 {
-    return m_Items;
+    return *m_Items;
 }
 
 @end

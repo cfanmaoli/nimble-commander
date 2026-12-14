@@ -11,11 +11,16 @@ bool PasteboardSupport::WriteURLSPBoard(const std::vector<VFSListingItem> &_item
         return false;
 
     const auto urls = [[NSMutableArray alloc] initWithCapacity:_items.size()];
-    for( auto &i : _items )
-        if( i.Host()->IsNativeFS() )
-            if( const auto path = [NSString stringWithUTF8StdString:i.Path()] )
-                if( const auto url = [NSURL fileURLWithPath:path] )
-                    [urls addObject:url];
+    for( const auto &i : _items ) {
+        if( i.Host()->IsNativeFS() ) {
+            const std::string path = i.Path();
+            if( NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:path.c_str()
+                                                                  isDirectory:i.IsDir()
+                                                                relativeToURL:nil] ) {
+                [urls addObject:url];
+            }
+        }
+    }
 
     if( urls.count == 0 )
         return false;

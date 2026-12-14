@@ -8,9 +8,12 @@
 #include "../PanelAux.h"
 #include <VFS/VFS.h>
 #include <Utility/ObjCpp.h>
+#include <NimbleCommander/Core/Alert.h>
 #include <algorithm>
 
 namespace nc::panel::actions {
+
+static constexpr size_t g_OpenManyItemsConfirmThreshold = 50;
 
 bool HasOpenablePanelItem(PanelController *_target)
 {
@@ -105,6 +108,23 @@ void OpenFilesWithDefaultHandler::Perform(PanelController *_target, id /*_sender
     OpenPanelItems(entries, _target, m_FileOpener);
 }
 
+static bool ConfirmOpeningManyItems(size_t _count, PanelController *_target)
+{
+    if( _count <= g_OpenManyItemsConfirmThreshold )
+        return true;
+    Alert *const alert = [[Alert alloc] init];
+    alert.messageText = [NSString
+        stringWithFormat:NSLocalizedString(@"Are you sure you want to open %zu items?",
+                                           "Confirmation dialog title when opening many selected items at once"),
+                         _count];
+    alert.informativeText = NSLocalizedString(@"Opening a large number of items at once may slow down your Mac.",
+                                              "Confirmation dialog body when opening many selected items at once");
+    [alert addButtonWithTitle:NSLocalizedString(@"Open", "Confirm button when opening many items")];
+    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
+    (void)_target;
+    return [alert runModal] == NSAlertFirstButtonReturn;
+}
+
 void OpenPanelItems(const std::vector<VFSListingItem> &_items,
                     PanelController *_target,
                     FileOpener &_file_opener,
@@ -114,6 +134,8 @@ void OpenPanelItems(const std::vector<VFSListingItem> &_items,
         return;
 
     if( _items.size() > 1 ) {
+        if( !ConfirmOpeningManyItems(_items.size(), _target) )
+            return;
         const auto same_host =
             std::ranges::all_of(_items, [&](const auto &i) { return i.Host() == _items.front().Host(); });
         if( same_host ) {
@@ -144,6 +166,14 @@ context::OpenFileWithDefaultHandler::OpenFileWithDefaultHandler(const std::vecto
 
 bool context::OpenFileWithDefaultHandler::Predicate([[maybe_unused]] PanelController *_target) const
 {
+    if( m_Items.empty() )
+        return false;
+    const auto &first_listing = m_Items.front().Listing();
+    if( first_listing->HasCommonHost() && first_listing->Host()->IsNativeFS() &&
+        std::ranges::all_of(m_Items, [&](const auto &_i) { return _i.Listing() == first_listing; }) ) {
+        return true;
+    }
+
     const auto has_reg_files = std::ranges::any_of(m_Items, [](auto &_i) { return _i.IsReg(); });
     if( has_reg_files )
         return true;

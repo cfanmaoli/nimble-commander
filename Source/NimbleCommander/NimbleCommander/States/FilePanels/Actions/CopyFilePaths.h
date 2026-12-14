@@ -3,8 +3,16 @@
 
 #include "DefaultAction.h"
 #include <VFS/VFS.h>
+#include <functional>
+#include <span>
+#include <string>
+#include <string_view>
 
 namespace nc::panel::actions {
+
+std::string JoinItemStrings(std::span<const VFSListingItem> _entries,
+                            std::string_view _separator,
+                            const std::function<std::string(const VFSListingItem &)> &_projection);
 
 struct CopyFileName final : PanelAction {
     [[nodiscard]] bool Predicate(PanelController *_source) const override;

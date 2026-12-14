@@ -384,7 +384,7 @@ void RunSearch(SearchContext &_ctx)
     const bool size_filter = _ctx.min_size.has_value() || _ctx.max_size.has_value();
 
     const auto worker = [&] {
-        std::vector<char> bulk_buf(128 * 1024);
+        std::vector<char> bulk_buf(size_t{128} * 1024);
         for( ;; ) {
             std::string dir;
             {

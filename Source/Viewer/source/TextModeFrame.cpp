@@ -46,8 +46,7 @@ TextModeFrame::TextModeFrame(const Source &_source)
             for( int i = 0; i < static_cast<int>(m_Lines.size()); ++i ) {
                 const auto ctline = MaterializeLine(i);
                 const double w = CTLineGetTypographicBounds(ctline.get(), nullptr, nullptr, nullptr);
-                if( w > max_width )
-                    max_width = w;
+                max_width = std::max(max_width, w);
             }
         }
         else {
@@ -77,9 +76,8 @@ TextModeFrame::TextModeFrame(const Source &_source)
                 }
                 if( cols > top.back().est_cols ) {
                     top.back() = {.est_cols = cols, .index = i};
-                    std::sort(top.begin(), top.end(), [](const Candidate &a, const Candidate &b) {
-                        return a.est_cols > b.est_cols;
-                    });
+                    std::ranges::sort(top,
+                                      [](const Candidate &a, const Candidate &b) { return a.est_cols > b.est_cols; });
                 }
             }
             for( const auto &cand : top ) {
@@ -87,8 +85,7 @@ TextModeFrame::TextModeFrame(const Source &_source)
                     continue;
                 const auto ctline = MaterializeLine(cand.index);
                 const double w = CTLineGetTypographicBounds(ctline.get(), nullptr, nullptr, nullptr);
-                if( w > max_width )
-                    max_width = w;
+                max_width = std::max(max_width, w);
             }
         }
     }

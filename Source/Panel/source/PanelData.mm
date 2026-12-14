@@ -217,7 +217,7 @@ struct NonUniformSelectionHash {
     using is_avalanching = void;
     [[nodiscard]] uint64_t operator()(const NonUniformSelectionKey &_k) const noexcept
     {
-        return (*this)(NonUniformSelectionKeyView{_k.host, _k.dir, _k.name});
+        return (*this)(NonUniformSelectionKeyView{.host = _k.host, .dir = _k.dir, .name = _k.name});
     }
     [[nodiscard]] uint64_t operator()(const NonUniformSelectionKeyView &_k) const noexcept
     {
@@ -281,17 +281,15 @@ void Model::InstallLoad(PreparedLoad &&_prepared)
         }
     }
 
-    const struct SortMode preserved_sort = m_CustomSortMode;
-    const HardFilter preserved_hard = m_HardFiltering;
-    const TextualFilter preserved_soft = m_SoftFiltering;
-
     m_Incomplete = false;
     m_CalculatedSizesGeneration = 0;
     m_Listing = std::move(_prepared.listing);
     m_Type = _prepared.type;
-    m_CustomSortMode = need_reapply_sort_or_filter ? preserved_sort : _prepared.custom_sort_mode;
-    m_HardFiltering = need_reapply_sort_or_filter ? preserved_hard : std::move(_prepared.hard_filtering);
-    m_SoftFiltering = need_reapply_sort_or_filter ? preserved_soft : std::move(_prepared.soft_filtering);
+    if( !need_reapply_sort_or_filter ) {
+        m_CustomSortMode = _prepared.custom_sort_mode;
+        m_HardFiltering = std::move(_prepared.hard_filtering);
+        m_SoftFiltering = std::move(_prepared.soft_filtering);
+    }
     m_VolatileData = std::move(_prepared.volatile_data);
     m_EntriesByRawName = std::move(_prepared.entries_by_raw_name);
     m_EntriesByCustomSort = std::move(_prepared.entries_by_custom_sort);

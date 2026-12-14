@@ -9,6 +9,7 @@
 #include "../MainWindowFilePanelState.h"
 #include "../../MainWindowController.h"
 #include <Operations/Copying.h>
+#include <NimbleCommander/Core/Alert.h>
 #include <unordered_set>
 #include <Base/dispatch_cpp.h>
 #include <Config/Config.h>
@@ -22,6 +23,8 @@ using namespace std::literals;
 
 [[clang::no_destroy]] static const auto g_Suffix = "copy"s; // TODO: localize
 static const auto g_DeselectConfigFlag = "filePanel.general.deselectItemsAfterFileOperations";
+static constexpr size_t g_DuplicateManyItemsConfirmThreshold = 100;
+static constexpr size_t g_DuplicateSequentialThreshold = 16;
 
 static ankerl::unordered_dense::set<std::string> ExtractFilenames(const VFSListing &_listing);
 static std::string ProduceFormCLowercase(std::string_view _string);
@@ -48,15 +51,122 @@ bool Duplicate::Predicate(PanelController *_target) const
     return !i.IsDotDot() || _target.data.Stats().selected_entries_amount > 0;
 }
 
+struct DuplicateEntry {
+    VFSListingItem item;
+    std::string target_name;
+};
+
+struct DuplicateSequentialRunner : std::enable_shared_from_this<DuplicateSequentialRunner> {
+    __weak PanelController *panel = nil;
+    std::vector<DuplicateEntry> entries;
+    size_t next_index = 0;
+    bool add_deselector = false;
+
+    void StartNext()
+    {
+        dispatch_assert_main_queue();
+        PanelController *const target = panel;
+        if( target == nil || next_index >= entries.size() ) {
+            if( target != nil )
+                [target hintAboutFilesystemChange];
+            return;
+        }
+
+        const auto entry = entries[next_index++];
+        const auto options = MakeDefaultFileCopyOptions();
+        const auto op = std::make_shared<ops::Copying>(std::vector<VFSListingItem>{entry.item},
+                                                       entry.item.Directory() + entry.target_name,
+                                                       entry.item.Host(),
+                                                       options);
+
+        if( add_deselector ) {
+            const auto deselector = std::make_shared<const DeselectorViaOpNotification>(target);
+            op->SetItemStatusCallback([deselector](nc::ops::ItemStateReport _report) { deselector->Handle(_report); });
+        }
+
+        const auto self_ptr = shared_from_this();
+        const std::weak_ptr<ops::Copying> weak_op = op;
+        op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [self_ptr, weak_op] {
+            const auto finished_op = weak_op.lock();
+            const bool stopped = finished_op && finished_op->State() == ops::OperationState::Stopped;
+            dispatch_to_main_queue([self_ptr, stopped] {
+                if( stopped ) {
+                    if( PanelController *const target = self_ptr->panel )
+                        [target hintAboutFilesystemChange];
+                    return;
+                }
+                self_ptr->StartNext();
+            });
+        });
+
+        [target.mainWindowController enqueueOperation:op];
+    }
+};
+
+static bool ConfirmDuplicatingManyItems(size_t _count)
+{
+    if( _count <= g_DuplicateManyItemsConfirmThreshold )
+        return true;
+    Alert *const alert = [[Alert alloc] init];
+    alert.messageText = [NSString
+        stringWithFormat:NSLocalizedString(@"Are you sure you want to duplicate %zu items?",
+                                           "Confirmation dialog title when duplicating many selected items at once"),
+                         _count];
+    alert.informativeText =
+        NSLocalizedString(@"Duplicating a large number of items may take a while and consume significant disk space.",
+                          "Confirmation dialog body when duplicating many selected items at once");
+    [alert addButtonWithTitle:NSLocalizedString(@"Duplicate", "Confirm button when duplicating many items")];
+    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
+    return [alert runModal] == NSAlertFirstButtonReturn;
+}
+
 static void CommonPerform(PanelController *_target, const std::vector<VFSListingItem> &_items, bool _add_deselector)
 {
+    if( _items.empty() )
+        return;
+
+    if( !ConfirmDuplicatingManyItems(_items.size()) )
+        return;
+
+    if( _items.size() > g_DuplicateSequentialThreshold ) {
+        // Compute target duplicate names off the main thread and chain Copying operations one at
+        // a time so OperationPool is never flooded with tens of thousands of simultaneous ops.
+        const auto listing = _target.data.ListingPtr();
+        auto items_copy = _items;
+        __weak PanelController *weak_panel = _target;
+        dispatch_to_background([listing, items = std::move(items_copy), weak_panel, _add_deselector] {
+            auto directory_filenames = ExtractFilenames(*listing);
+            std::vector<DuplicateEntry> planned;
+            planned.reserve(items.size());
+            for( const auto &item : items ) {
+                const auto duplicate = FindFreeFilenameToDuplicateIn(item, directory_filenames);
+                if( duplicate.empty() )
+                    break;
+                directory_filenames.emplace(ProduceFormCLowercase(duplicate));
+                planned.push_back(DuplicateEntry{.item = item, .target_name = duplicate});
+            }
+            if( planned.empty() )
+                return;
+            dispatch_to_main_queue([weak_panel, planned = std::move(planned), _add_deselector]() mutable {
+                if( weak_panel == nil )
+                    return;
+                auto runner = std::make_shared<DuplicateSequentialRunner>();
+                runner->panel = weak_panel;
+                runner->entries = std::move(planned);
+                runner->add_deselector = _add_deselector;
+                runner->StartNext();
+            });
+        });
+        return;
+    }
+
     auto directory_filenames = ExtractFilenames(_target.data.Listing());
 
     for( const auto &item : _items ) {
         const auto duplicate = FindFreeFilenameToDuplicateIn(item, directory_filenames);
         if( duplicate.empty() )
             return;
-        directory_filenames.emplace(duplicate);
+        directory_filenames.emplace(ProduceFormCLowercase(duplicate));
 
         const auto options = MakeDefaultFileCopyOptions();
 

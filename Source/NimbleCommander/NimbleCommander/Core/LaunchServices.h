@@ -3,17 +3,28 @@
 
 #include <VFS/VFS.h>
 #include <Utility/UTI.h>
+#include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace nc::core {
 
 class LauchServicesHandlers
 {
 public:
+    static constexpr size_t kDeduplicateThreshold = 32;
+
     LauchServicesHandlers();
     LauchServicesHandlers(const VFSListingItem &_item, const nc::utility::UTIDB &_uti_db);
     LauchServicesHandlers(std::string_view _item_path, VFSHost &_host, const nc::utility::UTIDB &_uti_db);
     LauchServicesHandlers(const std::vector<LauchServicesHandlers> &_handlers_to_merge);
+
+    // Selects representative items when _items.size() > kDeduplicateThreshold by deduplicating on
+    // (is_dir, host_is_native, ascii_lowercase_extension) so huge selections avoid thousands of
+    // redundant LaunchServices IPC calls.
+    static std::vector<size_t> SelectRepresentativeItemIndices(std::span<const VFSListingItem> _items);
+    static std::vector<size_t> SelectRepresentativePathIndices(std::span<const std::string> _paths);
 
     [[nodiscard]] const std::vector<std::string> &HandlersPaths() const noexcept;
     [[nodiscard]] const std::string &DefaultHandlerPath() const noexcept; // may be empty after merge

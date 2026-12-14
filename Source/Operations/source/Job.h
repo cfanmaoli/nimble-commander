@@ -2,6 +2,7 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <mutex>
 #include <Base/spinlock.h>
@@ -52,6 +53,7 @@ private:
     std::atomic_bool m_IsPaused;
     std::atomic_bool m_IsCompleted;
     std::atomic_bool m_IsStopped;
+    std::mutex m_PauseLock;
     std::condition_variable m_PauseCV;
 
     std::function<void()> m_OnFinish;

@@ -12,9 +12,20 @@ namespace nc::panel::actions {
 
 bool CopyToPasteboard::Predicate(PanelController *_target) const
 {
-    for( const auto &item : _target.selectedEntriesOrFocusedEntryWithDotDot )
-        if( item.Host()->IsNativeFS() )
-            return true;
+    const auto &data = _target.data;
+    if( data.Stats().selected_entries_amount == 0 ) {
+        const auto item = _target.view.item;
+        return item && item.Host()->IsNativeFS();
+    }
+    if( data.Listing().HasCommonHost() )
+        return data.Listing().Host()->IsNativeFS();
+
+    for( const unsigned ind : data.SortedDirectoryEntries() ) {
+        if( data.VolatileDataAtRawPosition(ind).is_selected() ) {
+            if( const auto item = data.EntryAtRawPosition(ind); item && item.Host()->IsNativeFS() )
+                return true;
+        }
+    }
     return false;
 }
 
