@@ -1732,15 +1732,255 @@ TEST_CASE(PREFIX "Copying directory onto existing regular file respects Overwrit
 
     SECTION("OverwriteAll replaces blocking file with directory and copies contents")
     {
+        std::vector<std::string> processed;
         CopyingOptions opts;
         opts.docopy = true;
         opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
         Copying op(FetchItems(src_parent, {"item"}, *host), dst_parent.native() + "/", host, opts);
+        op.SetItemStatusCallback([&](nc::ops::ItemStateReport _report) {
+            if( _report.status == nc::ops::ItemStatus::Processed )
+                processed.emplace_back(_report.path);
+        });
         RunOperationAndCheckSuccess(op);
         CHECK(std::filesystem::symlink_status(dst_parent / "item").type() == std::filesystem::file_type::directory);
         CHECK(std::filesystem::symlink_status(dst_parent / "item" / "inner.txt").type() ==
               std::filesystem::file_type::regular);
+        CHECK(op.FirstWrittenDestinationPath() == (dst_parent / "item").native());
+        CHECK(std::ranges::find(processed, (src_parent / "item").native()) != processed.end());
+        CHECK(std::ranges::find(processed, (src_parent / "item" / "inner.txt").native()) != processed.end());
+        for( const auto &entry : std::filesystem::directory_iterator(dst_parent) )
+            CHECK(!entry.path().filename().native().starts_with(".nc.tmp."));
     }
+
+    struct FailingChildFile final : VFSFile {
+        FailingChildFile(std::string_view _path, const VFSHostPtr &_host, std::shared_ptr<VFSFile> _inner)
+            : VFSFile(_path, _host), m_Inner(std::move(_inner))
+        {
+        }
+        std::expected<void, Error> Open(unsigned long _open_flags, const VFSCancelChecker &_cancel_checker) override
+        {
+            return m_Inner->Open(_open_flags, _cancel_checker);
+        }
+        bool IsOpened() const override { return m_Inner->IsOpened(); }
+        std::expected<void, Error> Close() override { return m_Inner->Close(); }
+        ReadParadigm GetReadParadigm() const override { return m_Inner->GetReadParadigm(); }
+        std::expected<size_t, Error> Read(void *_buffer, size_t _size) override
+        {
+            if( m_BytesRead >= size_t{64} * 1024 )
+                return std::unexpected(Error{Error::POSIX, EIO});
+            const auto r = m_Inner->Read(_buffer, std::min<size_t>(_size, size_t{64} * 1024));
+            if( r )
+                m_BytesRead += *r;
+            return r;
+        }
+        std::expected<uint64_t, Error> Size() const override { return m_Inner->Size(); }
+        std::expected<uint64_t, Error> Pos() const override { return m_Inner->Pos(); }
+        std::expected<uint64_t, Error> Seek(off_t _off, int _basis) override { return m_Inner->Seek(_off, _basis); }
+        bool Eof() const override { return m_Inner->Eof(); }
+
+    private:
+        std::shared_ptr<VFSFile> m_Inner;
+        size_t m_BytesRead = 0;
+    };
+    struct FailingChildHost final : NativeHost {
+        using NativeHost::NativeHost;
+        bool IsNativeFS() const noexcept override { return false; }
+        std::expected<std::shared_ptr<VFSFile>, Error> CreateFile(std::string_view _path,
+                                                                  const VFSCancelChecker &_cancel_checker) override
+        {
+            auto inner = NativeHost::CreateFile(_path, _cancel_checker);
+            if( !inner )
+                return inner;
+            return std::make_shared<FailingChildFile>(_path, SharedPtr(), std::move(*inner));
+        }
+    };
+
+    SECTION("OverwriteAll preserves blocking file when copying a child fails or is skipped")
+    {
+        REQUIRE(Save(src_parent / "item" / "good.txt", MakeNoise(128)));
+        REQUIRE(Save(src_parent / "item" / "inner.txt", MakeNoise(size_t{256} * 1024)));
+        const auto fail_host =
+            std::make_shared<FailingChildHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+        const bool skip_child = GENERATE(false, true);
+        CAPTURE(skip_child);
+        bool read_error_seen = false;
+        std::vector<std::string> processed;
+        std::vector<std::string> skipped;
+        nc::ops::CopyingJobCallbacks hooks;
+        hooks.m_OnNotADirectory = [](const std::string &, VFSHost &) {
+            return nc::ops::CopyingJobCallbacks::NotADirectoryResolution::Overwrite;
+        };
+        hooks.m_OnSourceFileReadError = [&](Error, const std::string &, VFSHost &) {
+            read_error_seen = true;
+            return skip_child ? nc::ops::CopyingJobCallbacks::SourceFileReadErrorResolution::Skip
+                              : nc::ops::CopyingJobCallbacks::SourceFileReadErrorResolution::Stop;
+        };
+
+        CopyingOptions opts;
+        opts.docopy = true;
+        opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
+        Copying op(FetchItems(src_parent, {"item"}, *fail_host), dst_parent.native() + "/", host, opts);
+        op.SetCallbackHooks(&hooks);
+        op.SetItemStatusCallback([&](nc::ops::ItemStateReport _report) {
+            if( _report.status == nc::ops::ItemStatus::Processed )
+                processed.emplace_back(_report.path);
+            else if( _report.status == nc::ops::ItemStatus::Skipped )
+                skipped.emplace_back(_report.path);
+        });
+        op.Start();
+        op.Wait();
+
+        CHECK(read_error_seen);
+        CHECK(op.State() == (skip_child ? OperationState::Completed : OperationState::Stopped));
+        CHECK(processed.empty());
+        CHECK(!op.FirstWrittenDestinationPath().has_value());
+        if( skip_child ) {
+            CHECK(std::ranges::find(skipped, (src_parent / "item").native()) != skipped.end());
+            CHECK(std::ranges::find(skipped, (src_parent / "item" / "good.txt").native()) != skipped.end());
+        }
+        CHECK(std::filesystem::symlink_status(dst_parent / "item").type() == std::filesystem::file_type::regular);
+        CHECK(easy::VFSEasyCompareFiles(
+                  (dst_parent / "item").c_str(), host, (dir.directory / "blocking_ref").c_str(), host) == 0);
+        for( const auto &entry : std::filesystem::directory_iterator(dst_parent) )
+            CHECK(!entry.path().filename().native().starts_with(".nc.tmp."));
+    }
+
+    SECTION("OverwriteAll preserves blocking file when a nested folder or child stat is skipped during scan")
+    {
+        struct FailingChildStatHost final : NativeHost {
+            using NativeHost::NativeHost;
+            std::expected<VFSStat, Error>
+            Stat(std::string_view _path, unsigned long _flags, const VFSCancelChecker &_cancel_checker) override
+            {
+                if( _path.ends_with("/inner.txt") )
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                return NativeHost::Stat(_path, _flags, _cancel_checker);
+            }
+        };
+
+        const bool fail_stat = GENERATE(false, true);
+        CAPTURE(fail_stat);
+        const auto unreadable = src_parent / "item" / "unreadable";
+        if( !fail_stat ) {
+            REQUIRE(mkdir(unreadable.c_str(), 0755) == 0);
+            REQUIRE(Save(unreadable / "secret.txt", MakeNoise(64)));
+            REQUIRE(chmod(unreadable.c_str(), 0000) == 0);
+        }
+        const VFSHostPtr scan_host = fail_stat
+                                         ? std::static_pointer_cast<VFSHost>(std::make_shared<FailingChildStatHost>(
+                                               *TestEnv().native_fs_man, *TestEnv().fsevents_file_update))
+                                         : host;
+
+        bool scan_skipped = false;
+        nc::ops::CopyingJobCallbacks hooks;
+        hooks.m_OnCantAccessSourceItem = [&](Error, const std::string &, VFSHost &) {
+            scan_skipped = true;
+            return nc::ops::CopyingJobCallbacks::CantAccessSourceItemResolution::Skip;
+        };
+        hooks.m_OnNotADirectory = [](const std::string &, VFSHost &) {
+            return nc::ops::CopyingJobCallbacks::NotADirectoryResolution::Overwrite;
+        };
+
+        CopyingOptions opts;
+        opts.docopy = true;
+        opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
+        Copying op(FetchItems(src_parent, {"item"}, *scan_host), dst_parent.native() + "/", host, opts);
+        op.SetCallbackHooks(&hooks);
+        op.Start();
+        op.Wait();
+        if( !fail_stat )
+            REQUIRE(chmod(unreadable.c_str(), 0755) == 0);
+
+        CHECK(scan_skipped);
+        CHECK(op.State() == OperationState::Completed);
+        CHECK(std::filesystem::symlink_status(dst_parent / "item").type() == std::filesystem::file_type::regular);
+        CHECK(easy::VFSEasyCompareFiles(
+                  (dst_parent / "item").c_str(), host, (dir.directory / "blocking_ref").c_str(), host) == 0);
+        for( const auto &entry : std::filesystem::directory_iterator(dst_parent) )
+            CHECK(!entry.path().filename().native().starts_with(".nc.tmp."));
+    }
+
+    SECTION("OverwriteAll preserves blocking file when staging directory cannot be created")
+    {
+        REQUIRE(chmod(dst_parent.c_str(), 0555) == 0);
+        CopyingOptions opts;
+        opts.docopy = true;
+        opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
+        Copying op(FetchItems(src_parent, {"item"}, *host), dst_parent.native() + "/", host, opts);
+        op.Start();
+        op.Wait();
+        REQUIRE(chmod(dst_parent.c_str(), 0755) == 0);
+
+        CHECK(op.State() == OperationState::Stopped);
+        CHECK(std::filesystem::symlink_status(dst_parent / "item").type() == std::filesystem::file_type::regular);
+        CHECK(easy::VFSEasyCompareFiles(
+                  (dst_parent / "item").c_str(), host, (dir.directory / "blocking_ref").c_str(), host) == 0);
+        for( const auto &entry : std::filesystem::directory_iterator(dst_parent) )
+            CHECK(!entry.path().filename().native().starts_with(".nc.tmp."));
+    }
+}
+
+TEST_CASE(PREFIX "Failed staged directory install and failed backup restore preserves and reports backup path")
+{
+    struct FailingCommitHost final : NativeHost {
+        using NativeHost::NativeHost;
+        bool IsNativeFS() const noexcept override { return false; }
+        std::expected<void, Error>
+        Rename(std::string_view _old_path, std::string_view _new_path, const VFSCancelChecker &_cancel_checker) override
+        {
+            ++rename_calls;
+            if( rename_calls == 1 ) {
+                // Moving original blocking file aside to backup_path succeeds.
+                backup_path = std::string(_new_path);
+                return NativeHost::Rename(_old_path, _new_path, _cancel_checker);
+            }
+            // Both installing staged_path -> dst_path and restoring backup_path -> dst_path fail.
+            return std::unexpected(Error{Error::POSIX, EIO});
+        }
+        int rename_calls = 0;
+        std::string backup_path;
+    };
+
+    const TempTestDir dir;
+    const auto native_host = TestEnv().vfs_native;
+    const auto dst_host =
+        std::make_shared<FailingCommitHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+    const auto src_parent = dir.directory / "src";
+    const auto dst_parent = dir.directory / "dst";
+    REQUIRE(mkdir(src_parent.c_str(), 0755) == 0);
+    REQUIRE(mkdir((src_parent / "item").c_str(), 0755) == 0);
+    REQUIRE(Save(src_parent / "item" / "inner.txt", MakeNoise(128)));
+    REQUIRE(mkdir(dst_parent.c_str(), 0755) == 0);
+    const auto blocking_bytes = MakeNoise(256);
+    REQUIRE(Save(dst_parent / "item", blocking_bytes));
+    REQUIRE(Save(dir.directory / "blocking_ref", blocking_bytes));
+
+    std::vector<std::string> reported_write_errors;
+    nc::ops::CopyingJobCallbacks hooks;
+    hooks.m_OnNotADirectory = [](const std::string &, VFSHost &) {
+        return nc::ops::CopyingJobCallbacks::NotADirectoryResolution::Overwrite;
+    };
+    hooks.m_OnDestinationFileWriteError = [&](Error, const std::string &_path, VFSHost &) {
+        reported_write_errors.push_back(_path);
+        return nc::ops::CopyingJobCallbacks::DestinationFileWriteErrorResolution::Stop;
+    };
+
+    CopyingOptions opts;
+    opts.docopy = true;
+    opts.exist_behavior = CopyingOptions::ExistBehavior::OverwriteAll;
+    Copying op(FetchItems(src_parent, {"item"}, *native_host), dst_parent.native() + "/", dst_host, opts);
+    op.SetCallbackHooks(&hooks);
+    op.Start();
+    op.Wait();
+
+    CHECK(op.State() == OperationState::Stopped);
+    REQUIRE(!dst_host->backup_path.empty());
+    REQUIRE(std::filesystem::exists(dst_host->backup_path));
+    CHECK(easy::VFSEasyCompareFiles(
+              dst_host->backup_path.c_str(), native_host, (dir.directory / "blocking_ref").c_str(), native_host) == 0);
+    REQUIRE(reported_write_errors.size() == 2);
+    CHECK(reported_write_errors[0] == (dst_parent / "item").native());
+    CHECK(reported_write_errors[1] == dst_host->backup_path);
 }
 
 TEST_CASE(PREFIX "Dereferencing symlinks breaks directory symlink cycles cleanly")
