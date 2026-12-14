@@ -1,55 +1,40 @@
-// Copyright (C) 2013-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2013-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
 #include "PreferencesWindowViewerTab.h"
-#include <Utility/FontExtras.h>
-#include <Viewer/History.h>
-#include "Utility/Encodings.h"
+#include "SettingsConfigBinder.h"
+#include "SettingsModernUI.h"
 #include "../Bootstrap/Config.h"
-#include <Utility/ObjCpp.h>
+#include <Base/dispatch_cpp.h>
+#include <Utility/Encodings.h>
+#include <Viewer/History.h>
 
-static const auto g_ConfigDefaultEncoding = "viewer.defaultEncoding";
+namespace {
 
-@interface PreferencesBoolToNumberValueTransformer : NSValueTransformer
-@end
+constexpr auto g_ConfigDefaultEncoding = "viewer.defaultEncoding";
 
-@implementation PreferencesBoolToNumberValueTransformer
-+ (Class)transformedValueClass
+NSString *Loc(NSString *_key, [[maybe_unused]] const char *_comment)
 {
-    return NSNumber.class;
-}
-+ (BOOL)allowsReverseTransformation
-{
-    return true;
+    return NSLocalizedStringFromTable(_key, @"Preferences", _comment);
 }
 
-- (id)transformedValue:(id)value
+void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 {
-    if( auto n = nc::objc_cast<NSNumber>(value) )
-        return [NSNumber numberWithInt:n.boolValue ? 1 : 0];
-    return nil;
+    [_popup addItemWithTitle:_title];
+    _popup.lastItem.tag = _tag;
 }
 
-- (id)reverseTransformedValue:(id)value
-{
-    if( auto n = nc::objc_cast<NSNumber>(value) )
-        return [NSNumber numberWithBool:n.intValue != 0];
-    return nil;
-}
-@end
-
-@interface PreferencesWindowViewerTab ()
-
-@property(nonatomic) IBOutlet NSPopUpButton *DefaultEncoding;
-
-@end
+} // namespace
 
 @implementation PreferencesWindowViewerTab {
     nc::viewer::History *m_History;
+    NCSettingsBindBag *m_Bindings;
+    NSPopUpButton *m_DefaultEncodingPopUp;
+    nc::config::Token m_EncodingToken;
 }
-@synthesize DefaultEncoding;
 
 - (instancetype)initWithHistory:(nc::viewer::History &)_history
 {
-    self = [super initWithNibName:NSStringFromClass(self.class) bundle:nil];
+    self = [super initWithNibName:nil bundle:nil];
     if( self ) {
         m_History = &_history;
     }
@@ -62,34 +47,149 @@ static const auto g_ConfigDefaultEncoding = "viewer.defaultEncoding";
     return nil;
 }
 
-- (void)loadView
+- (void)dealloc
 {
-    [super loadView];
-
-    for( const auto &i : nc::utility::LiteralEncodingsList() )
-        [self.DefaultEncoding addItemWithTitle:(__bridge NSString *)i.second];
-    nc::utility::Encoding default_encoding =
-        nc::utility::EncodingFromName(GlobalConfig().GetString(g_ConfigDefaultEncoding).c_str());
-    if( default_encoding == nc::utility::Encoding::ENCODING_INVALID )
-        default_encoding =
-            nc::utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN; // this should not happen, but just to be sure
-
-    for( const auto &i : nc::utility::LiteralEncodingsList() )
-        if( i.first == default_encoding ) {
-            [self.DefaultEncoding selectItemWithTitle:(__bridge NSString *)i.second];
-            break;
-        }
-
-    [self.view layoutSubtreeIfNeeded];
+    m_EncodingToken = {};
+    [m_Bindings unbindAll];
 }
 
-- (NSToolbarItem *)toolbarItem
+- (void)syncDefaultEncodingFromConfig
 {
-    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:self.identifier];
-    item.image = self.toolbarItemImage;
-    item.label = self.toolbarItemLabel;
-    item.enabled = true;
-    return item;
+    if( m_DefaultEncodingPopUp == nil )
+        return;
+    nc::utility::Encoding encoding =
+        nc::utility::EncodingFromName(GlobalConfig().GetString(g_ConfigDefaultEncoding).c_str());
+    if( encoding == nc::utility::Encoding::ENCODING_INVALID )
+        encoding = nc::utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN;
+    for( const auto &item : nc::utility::LiteralEncodingsList() ) {
+        if( item.first == encoding ) {
+            [m_DefaultEncodingPopUp selectItemWithTitle:(__bridge NSString *)item.second];
+            return;
+        }
+    }
+}
+
+- (void)loadView
+{
+    m_Bindings = [[NCSettingsBindBag alloc] initWithConfig:GlobalConfig()];
+
+    NCSettingsFormView *const form = [[NCSettingsFormView alloc] initWithInitialWidth:560.0];
+
+    // Section 1: Window & Display
+    NSPopUpButton *const show_in_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    show_in_popup.translatesAutoresizingMaskIntoConstraints = NO;
+    [show_in_popup.widthAnchor constraintGreaterThanOrEqualToConstant:180.0].active = YES;
+    AddTaggedItem(show_in_popup, Loc(@"Same window", "Viewer preferences: modal viewer option"), 1);
+    AddTaggedItem(show_in_popup, Loc(@"Separate window", "Viewer preferences: separate window option"), 0);
+    [m_Bindings bindPopUp:show_in_popup toBoolTagKey:"viewer.modalMode" inverted:false onChange:{}];
+
+    NSSwitch *const highlight_switch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    [m_Bindings bindSwitch:highlight_switch toBoolKey:"viewer.enableHighlighting"];
+
+    NSSwitch *const autoreload_switch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    [m_Bindings bindSwitch:autoreload_switch toBoolKey:"viewer.automaticRefresh"];
+
+    NCSettingsCard *const display_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [display_card addRow:[NCSettingsRow rowWithTitle:Loc(@"Show viewer in", "Viewer preferences: show viewer in")
+                                            subtitle:nil
+                                        trailingView:show_in_popup]];
+    [display_card
+        addRow:[NCSettingsRow rowWithTitle:Loc(@"Enable syntax highlighting", "Viewer preferences: syntax highlighting")
+                                  subtitle:nil
+                              trailingView:highlight_switch]];
+    [display_card
+        addRow:[NCSettingsRow rowWithTitle:Loc(@"Reload automatically", "Viewer preferences: automatic reload")
+                                  subtitle:Loc(@"Refresh the viewer when the file changes on disk.",
+                                               "Viewer preferences: automatic reload subtitle")
+                              trailingView:autoreload_switch]];
+    [form addSectionWithTitle:Loc(@"Display", "Viewer preferences: display section title")
+                         card:display_card
+                       footer:nil];
+
+    // Section 2: Encoding & Performance
+    m_DefaultEncodingPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    m_DefaultEncodingPopUp.translatesAutoresizingMaskIntoConstraints = NO;
+    [m_DefaultEncodingPopUp.widthAnchor constraintGreaterThanOrEqualToConstant:210.0].active = YES;
+    for( const auto &item : nc::utility::LiteralEncodingsList() )
+        [m_DefaultEncodingPopUp addItemWithTitle:(__bridge NSString *)item.second];
+    m_DefaultEncodingPopUp.target = self;
+    m_DefaultEncodingPopUp.action = @selector(DefaultEncodingChanged:);
+    [self syncDefaultEncodingFromConfig];
+
+    __weak PreferencesWindowViewerTab *weak_self = self;
+    m_EncodingToken = GlobalConfig().Observe(g_ConfigDefaultEncoding, [weak_self] {
+        dispatch_to_main_queue([weak_self] {
+            if( PreferencesWindowViewerTab *const me = weak_self )
+                [me syncDefaultEncodingFromConfig];
+        });
+    });
+
+    NSSwitch *const autodetect_switch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    [m_Bindings bindSwitch:autodetect_switch toBoolKey:"viewer.autoDetectEncoding"];
+
+    NSSwitch *const xattr_switch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    [m_Bindings bindSwitch:xattr_switch toBoolKey:"viewer.respectComAppleTextEncoding"];
+
+    NSPopUpButton *const window_size_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    window_size_popup.translatesAutoresizingMaskIntoConstraints = NO;
+    [window_size_popup.widthAnchor constraintGreaterThanOrEqualToConstant:150.0].active = YES;
+    [window_size_popup addItemWithTitle:Loc(@"32 Kb", "Viewer preferences: buffer size")];
+    [window_size_popup addItemWithTitle:Loc(@"64 Kb", "Viewer preferences: buffer size")];
+    [window_size_popup addItemWithTitle:Loc(@"128 Kb", "Viewer preferences: buffer size")];
+    [window_size_popup addItemWithTitle:Loc(@"256 Kb", "Viewer preferences: buffer size")];
+    [window_size_popup addItemWithTitle:Loc(@"512 Kb", "Viewer preferences: buffer size")];
+    [window_size_popup addItemWithTitle:Loc(@"1024 Kb", "Viewer preferences: buffer size")];
+    [m_Bindings bindPopUp:window_size_popup toIntIndexKey:"viewer.fileWindowSize"];
+
+    NCSettingsCard *const encoding_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [encoding_card addRow:[NCSettingsRow rowWithTitle:Loc(@"Default encoding", "Viewer preferences: default encoding")
+                                             subtitle:nil
+                                         trailingView:m_DefaultEncodingPopUp]];
+    [encoding_card
+        addRow:[NCSettingsRow rowWithTitle:Loc(@"Auto-detect encoding", "Viewer preferences: auto-detect encoding")
+                                  subtitle:nil
+                              trailingView:autodetect_switch]];
+    [encoding_card addRow:[NCSettingsRow rowWithTitle:Loc(@"Check com.apple.TextEncoding",
+                                                          "Viewer preferences: check text encoding xattr")
+                                             subtitle:nil
+                                         trailingView:xattr_switch]];
+    [encoding_card addRow:[NCSettingsRow rowWithTitle:Loc(@"File window size", "Viewer preferences: file window size")
+                                             subtitle:nil
+                                         trailingView:window_size_popup]];
+    [form addSectionWithTitle:Loc(@"Text Encoding & Buffer", "Viewer preferences: encoding section title")
+                         card:encoding_card
+                       footer:nil];
+
+    // Section 3: File History
+    auto make_switch_row = [&](NSString *_title, const char *_key) -> NCSettingsRow * {
+        NSSwitch *const sw = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+        [m_Bindings bindSwitch:sw toBoolKey:_key];
+        return [NCSettingsRow rowWithTitle:_title subtitle:nil trailingView:sw];
+    };
+
+    NSButton *const clear_button =
+        [NSButton buttonWithTitle:Loc(@"Clear history", "Viewer preferences: clear history button")
+                           target:self
+                           action:@selector(ClearHistory:)];
+
+    NCSettingsCard *const history_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [history_card addRows:@[
+        make_switch_row(Loc(@"Save position", "Viewer preferences: save position"), "viewer.saveFilePosition"),
+        make_switch_row(Loc(@"Save view mode", "Viewer preferences: save view mode"), "viewer.saveFileMode"),
+        make_switch_row(Loc(@"Save encoding", "Viewer preferences: save encoding"), "viewer.saveFileEncoding"),
+        make_switch_row(Loc(@"Save wrapping", "Viewer preferences: save wrapping"), "viewer.saveFileWrapping"),
+        make_switch_row(Loc(@"Save selection", "Viewer preferences: save selection"), "viewer.saveFileSelection"),
+        make_switch_row(Loc(@"Save language", "Viewer preferences: save language"), "viewer.saveFileLanguage"),
+        [NCSettingsRow rowWithTitle:Loc(@"Saved file states", "Viewer preferences: clear saved file states label")
+                           subtitle:Loc(@"Erase stored positions, encodings, selections, and modes.",
+                                        "Viewer preferences: clear saved file states subtitle")
+                       trailingView:clear_button],
+    ]];
+    [form addSectionWithTitle:Loc(@"File history", "Viewer preferences: history section title")
+                         card:history_card
+                       footer:nil];
+
+    self.view = form;
 }
 
 - (NSString *)identifier
@@ -107,22 +207,19 @@ static const auto g_ConfigDefaultEncoding = "viewer.defaultEncoding";
     return NSLocalizedStringFromTable(@"Viewer", @"Preferences", "General preferences tab title");
 }
 
-- (void)changeAttributes:(id) [[maybe_unused]] _sender
-{
-} // wtf, is this necessary?
-
 - (IBAction)DefaultEncodingChanged:(id) [[maybe_unused]] _sender
 {
-    for( const auto &i : nc::utility::LiteralEncodingsList() )
-        if( [(__bridge NSString *)i.second isEqualToString:[[self.DefaultEncoding selectedItem] title]] ) {
-            GlobalConfig().Set(g_ConfigDefaultEncoding, nc::utility::NameFromEncoding(i.first));
+    for( const auto &item : nc::utility::LiteralEncodingsList() ) {
+        if( [(__bridge NSString *)item.second isEqualToString:m_DefaultEncodingPopUp.selectedItem.title] ) {
+            GlobalConfig().Set(g_ConfigDefaultEncoding, nc::utility::NameFromEncoding(item.first));
             break;
         }
+    }
 }
 
 - (IBAction)ClearHistory:(id) [[maybe_unused]] _sender
 {
-    NSAlert *alert = [[NSAlert alloc] init];
+    NSAlert *const alert = [[NSAlert alloc] init];
     alert.messageText =
         NSLocalizedStringFromTable(@"Are you sure you want to clear saved file states?",
                                    @"Preferences",

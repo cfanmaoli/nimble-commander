@@ -2,6 +2,7 @@
 #include <NimbleCommander/States/FilePanels/ExternalEditorInfo.h>
 #include "PreferencesWindowExternalEditorsTabNewEditorSheet.h"
 #include "PreferencesWindowExternalEditorsTab.h"
+#include "SettingsModernUI.h"
 #include <Utility/StringExtras.h>
 #include <Base/debug.h>
 
@@ -72,7 +73,13 @@ static bool AskUserToDeleteEditor()
     self.TableView.doubleAction = @selector(OnTableDoubleClick:);
     self.TableView.dataSource = self;
     [self.TableView registerForDraggedTypes:@[g_TableViewDataType]];
-    [self.view layoutSubtreeIfNeeded];
+    self.TableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    [self.TableView sizeLastColumnToFit];
+    NSView *const xib_view = self.view;
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
+                                                                  minimumWidth:640.0
+                                                                 minimumHeight:360.0
+                                                                        insets:NSEdgeInsetsZero];
 }
 
 - (NSString *)identifier

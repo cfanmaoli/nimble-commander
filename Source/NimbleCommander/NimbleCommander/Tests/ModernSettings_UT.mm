@@ -1,0 +1,404 @@
+// Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
+#include "Tests.h"
+#include <Config/ConfigImpl.h>
+#include <Config/NonPersistentOverwritesStorage.h>
+#include <NimbleCommander/Preferences/SettingsConfigBinder.h>
+#include <NimbleCommander/Preferences/SettingsModernUI.h>
+#include <NimbleCommander/Preferences/SettingsSearch.h>
+#include <swiftToCxx/_SwiftCxxInteroperability.h>
+#include <NimbleCommanderCommon-Swift.h>
+
+#define PREFIX "ModernSettings "
+
+namespace {
+
+std::unique_ptr<nc::config::ConfigImpl> MakeTestConfig(const char *_json)
+{
+    return std::make_unique<nc::config::ConfigImpl>(_json,
+                                                    std::make_shared<nc::config::NonPersistentOverwritesStorage>("{}"));
+}
+
+void DrainMainQueue()
+{
+    __block bool drained = false;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      drained = true;
+    });
+    for( int i = 0; i < 100 && !drained; ++i ) {
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+    }
+    REQUIRE(drained);
+}
+
+void EnsureNSApp()
+{
+    [NSApplication sharedApplication];
+}
+
+} // namespace
+
+@interface NCTestSettingsPaneController : NSViewController <PreferencesViewControllerProtocol>
+@property(nonatomic, copy) NSString *paneId;
+@property(nonatomic, copy) NSString *paneTitle;
+@property(nonatomic, copy) NSString *sectionTitle;
+@property(nonatomic, copy) NSString *rowTitle;
+@property(nonatomic, copy, nullable) NSString *rowSubtitle;
+@property(nonatomic, strong, nullable) NCSettingsRow *builtRow;
+@end
+
+@implementation NCTestSettingsPaneController
+@synthesize paneId;
+@synthesize paneTitle;
+@synthesize sectionTitle;
+@synthesize rowTitle;
+@synthesize rowSubtitle;
+@synthesize builtRow;
+
+- (instancetype)initWithId:(NSString *)_id
+                     title:(NSString *)_title
+                   section:(NSString *)_section
+                       row:(NSString *)_row
+                  subtitle:(nullable NSString *)_subtitle
+{
+    self = [super initWithNibName:nil bundle:nil];
+    if( self ) {
+        self.paneId = _id;
+        self.paneTitle = _title;
+        self.sectionTitle = _section;
+        self.rowTitle = _row;
+        self.rowSubtitle = _subtitle;
+    }
+    return self;
+}
+
+- (void)loadView
+{
+    NCSettingsFormView *const form = [[NCSettingsFormView alloc] initWithInitialWidth:560.0];
+    NCSettingsCard *const card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    NSSwitch *const sw = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    self.builtRow = [NCSettingsRow rowWithTitle:self.rowTitle subtitle:self.rowSubtitle trailingView:sw];
+    [card addRow:self.builtRow];
+    [form addSectionWithTitle:self.sectionTitle card:card footer:nil];
+    self.view = form;
+}
+
+- (NSString *)identifier
+{
+    return self.paneId;
+}
+
+- (NSImage *)toolbarItemImage
+{
+    return [NSImage imageNamed:NSImageNameActionTemplate];
+}
+
+- (NSString *)toolbarItemLabel
+{
+    return self.paneTitle;
+}
+
+@end
+
+@interface NCTestSettingsProviderController
+    : NSViewController <PreferencesViewControllerProtocol, NCSettingsPagesProvider>
+@property(nonatomic, copy) NSArray<NSViewController<PreferencesViewControllerProtocol> *> *pages;
+@end
+
+@implementation NCTestSettingsProviderController
+@synthesize pages;
+
+- (instancetype)initWithPages:(NSArray<NSViewController<PreferencesViewControllerProtocol> *> *)_pages
+{
+    self = [super initWithNibName:nil bundle:nil];
+    if( self ) {
+        self.pages = _pages;
+    }
+    return self;
+}
+
+- (void)loadView
+{
+    self.view = [[NSView alloc] initWithFrame:NSZeroRect];
+}
+
+- (NSArray<NSViewController<PreferencesViewControllerProtocol> *> *)settingsPages
+{
+    return self.pages;
+}
+
+- (NSString *)identifier
+{
+    return @"ProviderWrapper";
+}
+
+- (NSImage *)toolbarItemImage
+{
+    return [NSImage imageNamed:NSImageNameActionTemplate];
+}
+
+- (NSString *)toolbarItemLabel
+{
+    return @"Provider";
+}
+
+@end
+
+TEST_CASE(PREFIX "BindBag two-way sync, inverted bool popup, clamping, and live config observation")
+{
+    EnsureNSApp();
+    auto cfg = MakeTestConfig(R"({
+        "test": {
+            "flag": true,
+            "softFiltering": true,
+            "mode": 2,
+            "index": 1,
+            "count": 5,
+            "name": "initial"
+        }
+    })");
+
+    NCSettingsBindBag *const bag = [[NCSettingsBindBag alloc] initWithConfig:*cfg];
+
+    // 1. Bool switch + onChange + external config mutation
+    NSSwitch *const sw = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    std::vector<bool> flag_events;
+    [bag bindSwitch:sw toBoolKey:"test.flag" onChange:[&](bool v) { flag_events.push_back(v); }];
+    CHECK(sw.state == NSControlStateValueOn);
+    REQUIRE(flag_events.size() == 1);
+    CHECK(flag_events.back() == true);
+
+    sw.state = NSControlStateValueOff;
+    [NSApp sendAction:sw.action to:sw.target from:sw];
+    CHECK(cfg->GetBool("test.flag") == false);
+    CHECK(flag_events.back() == false);
+
+    cfg->Set("test.flag", true);
+    DrainMainQueue();
+    CHECK(sw.state == NSControlStateValueOn);
+    CHECK(flag_events.back() == true);
+
+    // 2. Inverted bool popup (softFiltering: true -> tag 0, false -> tag 1)
+    NSPopUpButton *const soft_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [soft_popup addItemWithTitle:@"Show all items"];
+    soft_popup.lastItem.tag = 0;
+    [soft_popup addItemWithTitle:@"Show only matching items"];
+    soft_popup.lastItem.tag = 1;
+    [bag bindPopUp:soft_popup toBoolTagKey:"test.softFiltering" inverted:true onChange:{}];
+    CHECK(soft_popup.selectedTag == 0);
+
+    [soft_popup selectItemWithTag:1];
+    [NSApp sendAction:soft_popup.action to:soft_popup.target from:soft_popup];
+    CHECK(cfg->GetBool("test.softFiltering") == false);
+
+    cfg->Set("test.softFiltering", true);
+    DrainMainQueue();
+    CHECK(soft_popup.selectedTag == 0);
+
+    // 3. Int tag popup & int index popup
+    NSPopUpButton *const tag_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [tag_popup addItemWithTitle:@"Never"];
+    tag_popup.lastItem.tag = 0;
+    [tag_popup addItemWithTitle:@"Always"];
+    tag_popup.lastItem.tag = 2;
+    [bag bindPopUp:tag_popup toIntTagKey:"test.mode"];
+    CHECK(tag_popup.selectedTag == 2);
+    [tag_popup selectItemWithTag:0];
+    [NSApp sendAction:tag_popup.action to:tag_popup.target from:tag_popup];
+    CHECK(cfg->GetInt("test.mode") == 0);
+
+    NSPopUpButton *const idx_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [idx_popup addItemWithTitle:@"A"];
+    [idx_popup addItemWithTitle:@"B"];
+    [idx_popup addItemWithTitle:@"C"];
+    [bag bindPopUp:idx_popup toIntIndexKey:"test.index"];
+    CHECK(idx_popup.indexOfSelectedItem == 1);
+    [idx_popup selectItemAtIndex:2];
+    [NSApp sendAction:idx_popup.action to:idx_popup.target from:idx_popup];
+    CHECK(cfg->GetInt("test.index") == 2);
+
+    // 4. Int text field clamping
+    NSTextField *const int_tf = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    [bag bindTextField:int_tf toIntKey:"test.count" min:1 max:10];
+    CHECK(int_tf.intValue == 5);
+    int_tf.stringValue = @"999";
+    [NSApp sendAction:int_tf.action to:int_tf.target from:int_tf];
+    CHECK(cfg->GetInt("test.count") == 10);
+    CHECK(int_tf.intValue == 10);
+
+    // 5. Unbind stops observing external mutations
+    [bag unbindAll];
+    cfg->Set("test.flag", false);
+    DrainMainQueue();
+    CHECK(sw.state == NSControlStateValueOn);
+}
+
+TEST_CASE(PREFIX "FormView responsive reflow and flexible height constraint")
+{
+    EnsureNSApp();
+    NCSettingsFormView *const form = [[NCSettingsFormView alloc] initWithInitialWidth:640.0];
+    NCSettingsCard *const card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    NSSwitch *const sw = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    [card addRow:[NCSettingsRow rowWithTitle:@"Very descriptive setting option"
+                                    subtitle:@"This is a deliberately long subtitle designed to wrap onto multiple "
+                                             @"lines when the settings window narrows to a compact width."
+                                trailingView:sw]];
+    [form addSectionWithTitle:@"General" card:card footer:nil];
+
+    [form settingsLayoutForWidth:680.0 minimumHeight:200.0];
+    const CGFloat wide_height = form.frame.size.height;
+    CHECK(form.frame.size.width == Catch::Approx(680.0));
+
+    [form settingsLayoutForWidth:380.0 minimumHeight:200.0];
+    const CGFloat narrow_height = form.frame.size.height;
+    CHECK(form.frame.size.width == Catch::Approx(380.0));
+    CHECK(narrow_height >= wide_height);
+
+    // Flexible height constraint expands when viewport is taller than base content.
+    NSView *const table_stub = [[NSView alloc] initWithFrame:NSZeroRect];
+    table_stub.translatesAutoresizingMaskIntoConstraints = NO;
+    NSLayoutConstraint *const flex = [table_stub.heightAnchor constraintEqualToConstant:120.0];
+    flex.active = YES;
+    [form addFullWidthView:table_stub topSpacing:12.0];
+    [form setFlexibleHeightConstraint:flex minimumHeight:120.0];
+
+    [form settingsLayoutForWidth:560.0 minimumHeight:600.0];
+    CHECK(flex.constant > 120.0);
+    CHECK(form.frame.size.height == Catch::Approx(600.0));
+
+    [form settingsLayoutForWidth:560.0 minimumHeight:200.0];
+    CHECK(flex.constant == Catch::Approx(120.0));
+}
+
+TEST_CASE(PREFIX "SearchIndex matches English and Chinese rows, popup keywords, and ranks exact title matches first")
+{
+    EnsureNSApp();
+    NCSettingsFormView *const form = [[NCSettingsFormView alloc] initWithInitialWidth:560.0];
+    NCSettingsCard *const card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+
+    NSPopUpButton *const popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [popup addItemWithTitle:@"Fuzzy"];
+    [popup addItemWithTitle:@"Regex"];
+    NCSettingsRow *const where_row = [NCSettingsRow rowWithTitle:@"Where to search"
+                                                        subtitle:@"Choose matching algorithm"
+                                                    trailingView:popup];
+
+    NSSwitch *const sw = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    NCSettingsRow *const zh_row = [NCSettingsRow rowWithTitle:@"启用语法高亮"
+                                                     subtitle:@"在内部查看器中为代码着色"
+                                                 trailingView:sw];
+    [card addRows:@[where_row, zh_row]];
+    [form addSectionWithTitle:@"Quick Search" card:card footer:nil];
+
+    NCSettingsSearchIndex *const index = [[NCSettingsSearchIndex alloc] init];
+    [index indexPaneWithIdentifier:@"PanelsQuickSearch" title:@"Quick Search" rootView:form];
+
+    // Keyword inside popup menu matches the owning row
+    NSArray<NCSettingsSearchMatch *> *const regex_matches = [index matchesForQuery:@"regex"];
+    REQUIRE(regex_matches.count == 1);
+    CHECK([regex_matches[0].paneIdentifier isEqualToString:@"PanelsQuickSearch"]);
+    CHECK(regex_matches[0].targetView == where_row);
+
+    // Multi-token query matches across title + subtitle
+    NSArray<NCSettingsSearchMatch *> *const multi_matches = [index matchesForQuery:@"search algorithm"];
+    REQUIRE(multi_matches.count == 1);
+    CHECK(multi_matches[0].targetView == where_row);
+
+    // Chinese query matches Chinese row directly
+    NSArray<NCSettingsSearchMatch *> *const zh_matches = [index matchesForQuery:@"语法高亮"];
+    REQUIRE(zh_matches.count == 1);
+    CHECK(zh_matches[0].targetView == zh_row);
+
+    // Unmatched token returns empty
+    CHECK([index matchesForQuery:@"nonexistent_xyz_setting"].count == 0);
+}
+
+TEST_CASE(PREFIX "PreferencesWindowController expands page providers, tracks navigation history, and searches panes")
+{
+    EnsureNSApp();
+    auto *const general = [[NCTestSettingsPaneController alloc] initWithId:@"General"
+                                                                     title:@"General"
+                                                                   section:@"Integration"
+                                                                       row:@"Reveal from other apps"
+                                                                  subtitle:nil];
+    auto *const behaviour = [[NCTestSettingsPaneController alloc] initWithId:@"PanelsBehaviour"
+                                                                       title:@"Behaviour"
+                                                                     section:@"Notifications"
+                                                                         row:@"Show when NC is active"
+                                                                    subtitle:nil];
+    auto *const quick_search = [[NCTestSettingsPaneController alloc] initWithId:@"PanelsQuickSearch"
+                                                                          title:@"Quick Search"
+                                                                        section:@"Matching"
+                                                                            row:@"Ignore characters"
+                                                                       subtitle:nil];
+    auto *const panels_provider = [[NCTestSettingsProviderController alloc] initWithPages:@[behaviour, quick_search]];
+
+    PreferencesWindowController *const wc =
+        [[PreferencesWindowController alloc] initWithControllers:@[general, panels_provider] title:@"Settings"];
+
+    // Provider expanded into its two child pages
+    NSArray<NSString *> *const ids = wc.allPaneIdentifiers;
+    REQUIRE(ids.count == 3);
+    CHECK([ids[0] isEqualToString:@"General"]);
+    CHECK([ids[1] isEqualToString:@"PanelsBehaviour"]);
+    CHECK([ids[2] isEqualToString:@"PanelsQuickSearch"]);
+
+    // Initial selection + Back/Forward navigation
+    CHECK([wc.selectedPaneIdentifier isEqualToString:@"General"]);
+    CHECK(wc.canNavigateBack == NO);
+    CHECK(wc.canNavigateForward == NO);
+
+    [wc selectPaneWithIdentifier:@"PanelsBehaviour"];
+    [wc selectPaneWithIdentifier:@"PanelsQuickSearch"];
+    CHECK([wc.selectedPaneIdentifier isEqualToString:@"PanelsQuickSearch"]);
+    CHECK(wc.canNavigateBack == YES);
+    CHECK(wc.canNavigateForward == NO);
+
+    [wc navigateBack];
+    CHECK([wc.selectedPaneIdentifier isEqualToString:@"PanelsBehaviour"]);
+    CHECK(wc.canNavigateBack == YES);
+    CHECK(wc.canNavigateForward == YES);
+
+    [wc navigateForward];
+    CHECK([wc.selectedPaneIdentifier isEqualToString:@"PanelsQuickSearch"]);
+    CHECK(wc.canNavigateForward == NO);
+
+    // Branching after back truncates forward stack
+    [wc navigateBack];
+    [wc selectPaneWithIdentifier:@"General"];
+    CHECK([wc.selectedPaneIdentifier isEqualToString:@"General"]);
+    CHECK(wc.canNavigateForward == NO);
+
+    // Global search lazily indexes expanded pages and returns target row
+    NSArray<NCSettingsSearchMatch *> *const matches = [wc performSearchWithQuery:@"Ignore characters"];
+    REQUIRE(matches.count == 1);
+    CHECK([matches[0].paneIdentifier isEqualToString:@"PanelsQuickSearch"]);
+    CHECK(matches[0].targetView == quick_search.builtRow);
+
+    // Scrolling a tall detail pane must not shrink its width (regression test for autohiding legacy scroller jump)
+    auto *const tall = [[NCTestSettingsPaneController alloc] initWithId:@"Tall"
+                                                                  title:@"Tall"
+                                                                section:@"Section"
+                                                                    row:@"Row"
+                                                               subtitle:nil];
+    auto *const tall_form = static_cast<NCSettingsFormView *>(tall.view);
+    for( int i = 0; i < 20; ++i ) {
+        NCSettingsCard *const card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+        [card addRow:[NCSettingsRow rowWithTitle:[NSString stringWithFormat:@"Option %d", i]
+                                        subtitle:nil
+                                    trailingView:[[NSSwitch alloc] initWithFrame:NSZeroRect]]];
+        [tall_form addSectionWithTitle:nil card:card footer:nil];
+    }
+    PreferencesWindowController *const scroll_wc =
+        [[PreferencesWindowController alloc] initWithControllers:@[general, tall] title:@"Settings"];
+    [scroll_wc.window layoutIfNeeded];
+    [scroll_wc selectPaneWithIdentifier:@"Tall"];
+    [scroll_wc.window layoutIfNeeded];
+    const CGFloat width_before_scroll = tall.view.frame.size.width;
+    NSScrollView *const sv = tall.view.enclosingScrollView;
+    REQUIRE(sv != nil);
+    [sv.contentView scrollToPoint:NSMakePoint(0.0, 120.0)];
+    [sv reflectScrolledClipView:sv.contentView];
+    DrainMainQueue();
+    CHECK(tall.view.frame.size.width == Catch::Approx(width_before_scroll));
+}

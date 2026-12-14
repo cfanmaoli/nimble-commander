@@ -1,5 +1,6 @@
 // Copyright (C) 2016-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "PreferencesWindowToolsTab.h"
+#include "SettingsModernUI.h"
 #include <Panel/ExternalTools.h>
 #include <Base/dispatch_cpp.h>
 #include <Utility/StringExtras.h>
@@ -110,6 +111,11 @@ static bool AskUserToDeleteTool()
     });
 
     [self.toolsTable registerForDraggedTypes:@[g_MyPrivateTableViewDataType]];
+    NSView *const xib_view = self.view;
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
+                                                                  minimumWidth:640.0
+                                                                 minimumHeight:360.0
+                                                                        insets:NSEdgeInsetsZero];
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] tableView

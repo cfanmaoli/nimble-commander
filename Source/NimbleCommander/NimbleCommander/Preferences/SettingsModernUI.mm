@@ -1,0 +1,524 @@
+// Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
+#include "SettingsModernUI.h"
+#include <QuartzCore/QuartzCore.h>
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+constexpr CGFloat kFormHorizontalInset = 20.;
+constexpr CGFloat kFormTopInset = 18.;
+constexpr CGFloat kFormBottomInset = 22.;
+constexpr CGFloat kMaxComfortableFormWidth = 780.;
+constexpr CGFloat kCardCornerRadius = 10.;
+constexpr CGFloat kRowHorizontalPadding = 14.;
+constexpr CGFloat kRowVerticalPadding = 10.;
+constexpr CGFloat kRowMinHeight = 38.;
+constexpr CGFloat kRowTrailingGap = 16.;
+constexpr CGFloat kSectionSpacing = 18.;
+constexpr CGFloat kHeaderToCardSpacing = 6.;
+constexpr CGFloat kCardToFooterSpacing = 6.;
+
+NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wraps)
+{
+    NSTextField *const label = [NSTextField labelWithString:_text ?: @""];
+    label.translatesAutoresizingMaskIntoConstraints = false;
+    label.font = _font;
+    label.textColor = _color;
+    label.lineBreakMode = _wraps ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
+    label.maximumNumberOfLines = _wraps ? 0 : 1;
+    [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [label setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+    return label;
+}
+
+} // namespace
+
+@implementation NCSettingsSectionHeader
+
++ (instancetype)headerWithTitle:(NSString *)_title
+{
+    NCSettingsSectionHeader *const label = [[NCSettingsSectionHeader alloc] initWithFrame:NSZeroRect];
+    label.translatesAutoresizingMaskIntoConstraints = false;
+    label.editable = false;
+    label.selectable = false;
+    label.bordered = false;
+    label.drawsBackground = false;
+    label.stringValue = _title ?: @"";
+    label.font = [NSFont systemFontOfSize:13. weight:NSFontWeightSemibold];
+    label.textColor = NSColor.labelColor;
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.maximumNumberOfLines = 1;
+    [label setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+    return label;
+}
+
+@end
+
+@implementation NCSettingsCaptionLabel
+
++ (instancetype)captionWithText:(NSString *)_text
+{
+    NCSettingsCaptionLabel *const label = [[NCSettingsCaptionLabel alloc] initWithFrame:NSZeroRect];
+    label.translatesAutoresizingMaskIntoConstraints = false;
+    label.editable = false;
+    label.selectable = false;
+    label.bordered = false;
+    label.drawsBackground = false;
+    label.stringValue = _text ?: @"";
+    label.font = [NSFont systemFontOfSize:11.];
+    label.textColor = NSColor.secondaryLabelColor;
+    label.lineBreakMode = NSLineBreakByWordWrapping;
+    label.maximumNumberOfLines = 0;
+    [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [label setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+    return label;
+}
+
+@end
+
+@implementation NCSettingsRow {
+    NSTextField *m_TitleLabel;
+    NCSettingsCaptionLabel *m_SubtitleLabel;
+    NSView *m_TrailingView;
+    NSView *m_HighlightOverlay;
+    uint64_t m_HighlightToken;
+}
+
+@synthesize titleLabel = m_TitleLabel;
+@synthesize subtitleLabel = m_SubtitleLabel;
+@synthesize trailingView = m_TrailingView;
+
++ (instancetype)rowWithTitle:(NSString *)_title
+                    subtitle:(nullable NSString *)_subtitle
+                trailingView:(nullable NSView *)_trailing_view
+{
+    return [[NCSettingsRow alloc] initWithTitle:_title subtitle:_subtitle trailingView:_trailing_view];
+}
+
+- (instancetype)initWithTitle:(NSString *)_title
+                     subtitle:(nullable NSString *)_subtitle
+                 trailingView:(nullable NSView *)_trailing_view
+{
+    self = [super initWithFrame:NSZeroRect];
+    if( self ) {
+        self.translatesAutoresizingMaskIntoConstraints = false;
+        self.wantsLayer = true;
+
+        m_TitleLabel = MakeLabel(_title, [NSFont systemFontOfSize:13.], NSColor.labelColor, true);
+        if( _subtitle.length > 0 )
+            m_SubtitleLabel = [NCSettingsCaptionLabel captionWithText:_subtitle];
+        m_TrailingView = _trailing_view;
+
+        NSStackView *const text_stack = [[NSStackView alloc] initWithFrame:NSZeroRect];
+        text_stack.translatesAutoresizingMaskIntoConstraints = false;
+        text_stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+        text_stack.alignment = NSLayoutAttributeLeading;
+        text_stack.spacing = 2.;
+        [text_stack addArrangedSubview:m_TitleLabel];
+        if( m_SubtitleLabel != nil )
+            [text_stack addArrangedSubview:m_SubtitleLabel];
+        [text_stack setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                             forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [self addSubview:text_stack];
+
+        NSMutableArray<NSLayoutConstraint *> *const constraints = [NSMutableArray arrayWithArray:@[
+            [self.heightAnchor constraintGreaterThanOrEqualToConstant:kRowMinHeight],
+            [text_stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:kRowHorizontalPadding],
+            [text_stack.topAnchor constraintGreaterThanOrEqualToAnchor:self.topAnchor constant:kRowVerticalPadding],
+            [self.bottomAnchor constraintGreaterThanOrEqualToAnchor:text_stack.bottomAnchor
+                                                           constant:kRowVerticalPadding],
+            [text_stack.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [m_TitleLabel.widthAnchor constraintLessThanOrEqualToAnchor:text_stack.widthAnchor],
+        ]];
+        if( m_SubtitleLabel != nil ) {
+            [constraints
+                addObject:[m_SubtitleLabel.widthAnchor constraintLessThanOrEqualToAnchor:text_stack.widthAnchor]];
+        }
+
+        if( m_TrailingView != nil ) {
+            m_TrailingView.translatesAutoresizingMaskIntoConstraints = false;
+            [m_TrailingView setContentHuggingPriority:NSLayoutPriorityRequired
+                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
+            [m_TrailingView setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+            [self addSubview:m_TrailingView];
+
+            [constraints addObjectsFromArray:@[
+                [m_TrailingView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor
+                                                              constant:-kRowHorizontalPadding],
+                [m_TrailingView.leadingAnchor constraintGreaterThanOrEqualToAnchor:text_stack.trailingAnchor
+                                                                          constant:kRowTrailingGap],
+                [m_TrailingView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+                [m_TrailingView.topAnchor constraintGreaterThanOrEqualToAnchor:self.topAnchor constant:6.],
+                [self.bottomAnchor constraintGreaterThanOrEqualToAnchor:m_TrailingView.bottomAnchor constant:6.],
+            ]];
+
+            // Link visible label to the trailing control for VoiceOver.
+            if( [m_TrailingView isKindOfClass:NSControl.class] ) {
+                if( m_TrailingView.accessibilityLabel.length == 0 )
+                    m_TrailingView.accessibilityLabel = _title;
+                if( m_SubtitleLabel != nil && m_TrailingView.accessibilityHelp.length == 0 )
+                    m_TrailingView.accessibilityHelp = _subtitle;
+            }
+        }
+        else {
+            [constraints addObject:[text_stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor
+                                                                             constant:-kRowHorizontalPadding]];
+        }
+
+        [NSLayoutConstraint activateConstraints:constraints];
+    }
+    return self;
+}
+
+- (void)updateWrapWidthForRowWidth:(CGFloat)_row_width
+{
+    CGFloat trailing_width = 0.;
+    if( m_TrailingView != nil ) {
+        const CGFloat fitting = m_TrailingView.fittingSize.width;
+        const CGFloat intrinsic = m_TrailingView.intrinsicContentSize.width;
+        trailing_width = std::max(fitting, intrinsic > 0. ? intrinsic : 0.) + kRowTrailingGap;
+    }
+    const CGFloat available = std::max<CGFloat>(120., _row_width - (2. * kRowHorizontalPadding) - trailing_width);
+    m_TitleLabel.preferredMaxLayoutWidth = available;
+    if( m_SubtitleLabel != nil )
+        m_SubtitleLabel.preferredMaxLayoutWidth = available;
+}
+
+- (void)highlightBriefly
+{
+    if( m_HighlightOverlay == nil ) {
+        m_HighlightOverlay = [[NSView alloc] initWithFrame:self.bounds];
+        m_HighlightOverlay.translatesAutoresizingMaskIntoConstraints = false;
+        m_HighlightOverlay.wantsLayer = true;
+        m_HighlightOverlay.layer.cornerRadius = 6.;
+        m_HighlightOverlay.layer.borderWidth = 1.5;
+        [self addSubview:m_HighlightOverlay positioned:NSWindowBelow relativeTo:nil];
+        [NSLayoutConstraint activateConstraints:@[
+            [m_HighlightOverlay.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:2.],
+            [m_HighlightOverlay.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-2.],
+            [m_HighlightOverlay.topAnchor constraintEqualToAnchor:self.topAnchor constant:2.],
+            [m_HighlightOverlay.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-2.],
+        ]];
+    }
+
+    __block CGColorRef fill_color = nullptr;
+    __block CGColorRef border_color = nullptr;
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      fill_color = CGColorRetain([NSColor.controlAccentColor colorWithAlphaComponent:0.16].CGColor);
+      border_color = CGColorRetain([NSColor.controlAccentColor colorWithAlphaComponent:0.65].CGColor);
+    }];
+    m_HighlightOverlay.layer.backgroundColor = fill_color;
+    m_HighlightOverlay.layer.borderColor = border_color;
+    CGColorRelease(fill_color);
+    CGColorRelease(border_color);
+
+    m_HighlightOverlay.alphaValue = 1.;
+    m_HighlightOverlay.hidden = false;
+
+    const uint64_t token = ++m_HighlightToken;
+    __weak NCSettingsRow *const weak_self = self;
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(1.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          NCSettingsRow *const me = weak_self;
+          if( me == nil || me->m_HighlightToken != token )
+              return;
+          [NSAnimationContext
+              runAnimationGroup:^(NSAnimationContext *_ctx) {
+                _ctx.duration = 0.45;
+                me->m_HighlightOverlay.animator.alphaValue = 0.;
+              }
+              completionHandler:^{
+                NCSettingsRow *const inner = weak_self;
+                if( inner != nil && inner->m_HighlightToken == token )
+                    inner->m_HighlightOverlay.hidden = true;
+              }];
+        });
+}
+
+@end
+
+@implementation NCSettingsCard {
+    NSStackView *m_Stack;
+    NSMutableArray<NSView *> *m_Rows;
+}
+
++ (NSBox *)hairlineSeparator
+{
+    NSBox *const sep = [[NSBox alloc] initWithFrame:NSZeroRect];
+    sep.translatesAutoresizingMaskIntoConstraints = false;
+    sep.boxType = NSBoxSeparator;
+    return sep;
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        self.translatesAutoresizingMaskIntoConstraints = false;
+        self.wantsLayer = true;
+        self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+
+        m_Rows = [NSMutableArray array];
+        m_Stack = [[NSStackView alloc] initWithFrame:NSZeroRect];
+        m_Stack.translatesAutoresizingMaskIntoConstraints = false;
+        m_Stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+        m_Stack.alignment = NSLayoutAttributeLeading;
+        m_Stack.spacing = 0.;
+        [self addSubview:m_Stack];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [m_Stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [m_Stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [m_Stack.topAnchor constraintEqualToAnchor:self.topAnchor],
+            [m_Stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        ]];
+    }
+    return self;
+}
+
+- (BOOL)wantsUpdateLayer
+{
+    return true;
+}
+
+- (void)updateLayer
+{
+    NSAppearance *const appearance = self.effectiveAppearance;
+    const BOOL is_dark =
+        [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
+        NSAppearanceNameDarkAqua;
+    [appearance performAsCurrentDrawingAppearance:^{
+      NSColor *const bg = is_dark ? [NSColor.whiteColor colorWithAlphaComponent:0.045]
+                                  : [NSColor.blackColor colorWithAlphaComponent:0.025];
+      NSColor *const border = is_dark ? [NSColor.whiteColor colorWithAlphaComponent:0.09]
+                                      : [NSColor.blackColor colorWithAlphaComponent:0.08];
+      self.layer.backgroundColor = bg.CGColor;
+      self.layer.borderColor = border.CGColor;
+      self.layer.borderWidth = 1.;
+      self.layer.cornerRadius = kCardCornerRadius;
+    }];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    self.needsDisplay = true;
+}
+
+- (void)addRow:(NSView *)_row
+{
+    if( m_Rows.count > 0 ) {
+        NSView *const sep_wrap = [[NSView alloc] initWithFrame:NSZeroRect];
+        sep_wrap.translatesAutoresizingMaskIntoConstraints = false;
+        NSBox *const sep = [NCSettingsCard hairlineSeparator];
+        [sep_wrap addSubview:sep];
+        [NSLayoutConstraint activateConstraints:@[
+            [sep.leadingAnchor constraintEqualToAnchor:sep_wrap.leadingAnchor constant:kRowHorizontalPadding],
+            [sep.trailingAnchor constraintEqualToAnchor:sep_wrap.trailingAnchor constant:-kRowHorizontalPadding],
+            [sep.topAnchor constraintEqualToAnchor:sep_wrap.topAnchor],
+            [sep.bottomAnchor constraintEqualToAnchor:sep_wrap.bottomAnchor],
+            [sep_wrap.heightAnchor constraintEqualToConstant:1.],
+        ]];
+        [m_Stack addArrangedSubview:sep_wrap];
+        [sep_wrap.widthAnchor constraintEqualToAnchor:m_Stack.widthAnchor].active = true;
+    }
+
+    _row.translatesAutoresizingMaskIntoConstraints = false;
+    [m_Rows addObject:_row];
+    [m_Stack addArrangedSubview:_row];
+    [_row.widthAnchor constraintEqualToAnchor:m_Stack.widthAnchor].active = true;
+}
+
+- (void)addRows:(NSArray<NSView *> *)_rows
+{
+    for( NSView *row in _rows )
+        [self addRow:row];
+}
+
+- (void)updateWrapWidthsForCardWidth:(CGFloat)_card_width
+{
+    for( NSView *row in m_Rows ) {
+        if( [row isKindOfClass:NCSettingsRow.class] )
+            [static_cast<NCSettingsRow *>(row) updateWrapWidthForRowWidth:_card_width];
+    }
+}
+
+@end
+
+@implementation NCSettingsFormView {
+    NSStackView *m_Stack;
+    NSLayoutConstraint *m_StackWidthConstraint;
+    NSMutableArray<NCSettingsCard *> *m_Cards;
+    NSMutableArray<NCSettingsCaptionLabel *> *m_Footers;
+    NSLayoutConstraint *m_FlexibleConstraint;
+    CGFloat m_FlexibleMinHeight;
+    CGFloat m_LastWidth;
+    CGFloat m_LastMinHeight;
+}
+
+- (instancetype)initWithInitialWidth:(CGFloat)_width
+{
+    self = [super initWithFrame:NSMakeRect(0., 0., _width, 400.)];
+    if( self ) {
+        m_Cards = [NSMutableArray array];
+        m_Footers = [NSMutableArray array];
+        m_LastWidth = std::max<CGFloat>(360., _width);
+        m_LastMinHeight = 360.;
+
+        m_Stack = [[NSStackView alloc] initWithFrame:NSZeroRect];
+        m_Stack.translatesAutoresizingMaskIntoConstraints = false;
+        m_Stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+        m_Stack.alignment = NSLayoutAttributeLeading;
+        m_Stack.spacing = 0.;
+        [self addSubview:m_Stack];
+
+        const CGFloat content_w = std::min(m_LastWidth - (2. * kFormHorizontalInset), kMaxComfortableFormWidth);
+        m_StackWidthConstraint = [m_Stack.widthAnchor constraintEqualToConstant:std::max<CGFloat>(300., content_w)];
+        [NSLayoutConstraint activateConstraints:@[
+            [m_Stack.topAnchor constraintEqualToAnchor:self.topAnchor constant:kFormTopInset],
+            [m_Stack.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+            m_StackWidthConstraint,
+        ]];
+    }
+    return self;
+}
+
+- (BOOL)isFlipped
+{
+    return true;
+}
+
+- (void)addSectionWithTitle:(nullable NSString *)_title card:(NCSettingsCard *)_card footer:(nullable NSString *)_footer
+{
+    const bool has_existing = m_Stack.arrangedSubviews.count > 0;
+    if( _title.length > 0 ) {
+        NCSettingsSectionHeader *const header = [NCSettingsSectionHeader headerWithTitle:_title];
+        [m_Stack addArrangedSubview:header];
+        if( has_existing )
+            [m_Stack setCustomSpacing:kSectionSpacing
+                            afterView:m_Stack.arrangedSubviews[m_Stack.arrangedSubviews.count - 2]];
+        [m_Stack setCustomSpacing:kHeaderToCardSpacing afterView:header];
+    }
+    else if( has_existing ) {
+        [m_Stack setCustomSpacing:kSectionSpacing afterView:m_Stack.arrangedSubviews.lastObject];
+    }
+
+    [m_Cards addObject:_card];
+    [m_Stack addArrangedSubview:_card];
+    [_card.widthAnchor constraintEqualToAnchor:m_Stack.widthAnchor].active = true;
+
+    if( _footer.length > 0 ) {
+        NCSettingsCaptionLabel *const footer = [NCSettingsCaptionLabel captionWithText:_footer];
+        [m_Footers addObject:footer];
+        [m_Stack setCustomSpacing:kCardToFooterSpacing afterView:_card];
+        [m_Stack addArrangedSubview:footer];
+        [footer.widthAnchor constraintEqualToAnchor:m_Stack.widthAnchor constant:-8.].active = true;
+    }
+}
+
+- (void)addFullWidthView:(NSView *)_view topSpacing:(CGFloat)_top_spacing
+{
+    if( m_Stack.arrangedSubviews.count > 0 && _top_spacing > 0. )
+        [m_Stack setCustomSpacing:_top_spacing afterView:m_Stack.arrangedSubviews.lastObject];
+    _view.translatesAutoresizingMaskIntoConstraints = false;
+    [m_Stack addArrangedSubview:_view];
+    [_view.widthAnchor constraintEqualToAnchor:m_Stack.widthAnchor].active = true;
+}
+
+- (void)setFlexibleHeightConstraint:(NSLayoutConstraint *)_constraint minimumHeight:(CGFloat)_min_height
+{
+    m_FlexibleConstraint = _constraint;
+    m_FlexibleMinHeight = _min_height;
+}
+
+- (void)settingsLayoutForWidth:(CGFloat)_width minimumHeight:(CGFloat)_minimum_height
+{
+    const CGFloat safe_width = std::max<CGFloat>(360., std::floor(_width));
+    const CGFloat safe_min_h = std::max<CGFloat>(200., std::floor(_minimum_height));
+    m_LastWidth = safe_width;
+    m_LastMinHeight = safe_min_h;
+
+    const CGFloat content_width =
+        std::max<CGFloat>(300., std::min(safe_width - (2. * kFormHorizontalInset), kMaxComfortableFormWidth));
+    m_StackWidthConstraint.constant = content_width;
+
+    for( NCSettingsCard *card in m_Cards )
+        [card updateWrapWidthsForCardWidth:content_width];
+    for( NCSettingsCaptionLabel *footer in m_Footers )
+        footer.preferredMaxLayoutWidth = std::max<CGFloat>(160., content_width - 8.);
+
+    if( m_FlexibleConstraint != nil )
+        m_FlexibleConstraint.constant = m_FlexibleMinHeight;
+
+    [m_Stack layoutSubtreeIfNeeded];
+    const CGFloat base_height = std::ceil(m_Stack.fittingSize.height + kFormTopInset + kFormBottomInset);
+
+    if( m_FlexibleConstraint != nil && safe_min_h > base_height ) {
+        m_FlexibleConstraint.constant = m_FlexibleMinHeight + (safe_min_h - base_height);
+        [m_Stack layoutSubtreeIfNeeded];
+    }
+
+    const CGFloat final_height =
+        std::max(safe_min_h, std::ceil(m_Stack.fittingSize.height + kFormTopInset + kFormBottomInset));
+    if( !NSEqualSizes(self.frame.size, NSMakeSize(safe_width, final_height)) )
+        self.frame = NSMakeRect(0., 0., safe_width, final_height);
+    [self layoutSubtreeIfNeeded];
+}
+
+- (void)relayout
+{
+    [self settingsLayoutForWidth:m_LastWidth minimumHeight:m_LastMinHeight];
+}
+
+@end
+
+@implementation NCSettingsResponsiveContainerView {
+    NSView *m_Content;
+    CGFloat m_MinWidth;
+    CGFloat m_MinHeight;
+    NSEdgeInsets m_Insets;
+}
+
+- (instancetype)initWithContentView:(NSView *)_content
+                       minimumWidth:(CGFloat)_min_width
+                      minimumHeight:(CGFloat)_min_height
+                             insets:(NSEdgeInsets)_insets
+{
+    self = [super initWithFrame:NSMakeRect(0., 0., _min_width, _min_height)];
+    if( self ) {
+        m_Content = _content;
+        m_MinWidth = _min_width;
+        m_MinHeight = _min_height;
+        m_Insets = _insets;
+        m_Content.translatesAutoresizingMaskIntoConstraints = false;
+        [self addSubview:m_Content];
+        [NSLayoutConstraint activateConstraints:@[
+            [m_Content.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:_insets.left],
+            [m_Content.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-_insets.right],
+            [m_Content.topAnchor constraintEqualToAnchor:self.topAnchor constant:_insets.top],
+            [m_Content.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-_insets.bottom],
+        ]];
+    }
+    return self;
+}
+
+- (BOOL)isFlipped
+{
+    return true;
+}
+
+- (void)settingsLayoutForWidth:(CGFloat)_width minimumHeight:(CGFloat)_minimum_height
+{
+    const CGFloat w = std::max(m_MinWidth, std::floor(_width));
+    const CGFloat h = std::max(m_MinHeight, std::floor(_minimum_height));
+    if( !NSEqualSizes(self.frame.size, NSMakeSize(w, h)) )
+        self.frame = NSMakeRect(0., 0., w, h);
+    [self layoutSubtreeIfNeeded];
+}
+
+@end

@@ -1,18 +1,20 @@
-// Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
 #include "PreferencesWindowCompressionTab.h"
+#include "SettingsModernUI.h"
 #include "../Bootstrap/Config.h"
+#include <Base/dispatch_cpp.h>
 #include <Operations/Compression.h>
 #include <Utility/ObjCpp.h>
 #include <VFS/RarHelper.h>
-
-#include <algorithm>
+#include <vector>
 
 namespace {
 
-const auto g_ConfigFormat = "compression.format";
-const auto g_ConfigMethod = "compression.method";
-const auto g_ConfigLevel = "compression.level";
-const auto g_ConfigRarSupport = "compression.rarSupport";
+constexpr auto g_ConfigFormat = "compression.format";
+constexpr auto g_ConfigMethod = "compression.method";
+constexpr auto g_ConfigLevel = "compression.level";
+constexpr auto g_ConfigRarSupport = "compression.rarSupport";
 
 NSArray<NSDictionary<NSString *, NSString *> *> *FormatItems()
 {
@@ -71,11 +73,12 @@ void SelectValue(NSPopUpButton *_popup, id _value)
 } // namespace
 
 @interface PreferencesWindowCompressionTab ()
+@property(nonatomic) NCSettingsFormView *formView;
 @property(nonatomic) NSPopUpButton *formatPopUp;
 @property(nonatomic) NSPopUpButton *methodPopUp;
 @property(nonatomic) NSPopUpButton *levelPopUp;
-@property(nonatomic) NSButton *rarSupportCheckbox;
-@property(nonatomic) NSTextField *helperStatusLabel;
+@property(nonatomic) NSSwitch *rarSupportSwitch;
+@property(nonatomic) NCSettingsRow *rarRow;
 
 - (void)buildViews;
 - (void)loadSettings;
@@ -88,38 +91,52 @@ void SelectValue(NSPopUpButton *_popup, id _value)
 - (void)updateHelperStatus;
 @end
 
-@implementation PreferencesWindowCompressionTab
+@implementation PreferencesWindowCompressionTab {
+    std::vector<nc::config::Token> m_Tokens;
+}
+@synthesize formView;
 @synthesize formatPopUp;
 @synthesize methodPopUp;
 @synthesize levelPopUp;
-@synthesize rarSupportCheckbox;
-@synthesize helperStatusLabel;
+@synthesize rarSupportSwitch;
+@synthesize rarRow;
 
 - (instancetype)init
 {
-    return [super init];
+    return [super initWithNibName:nil bundle:nil];
+}
+
+- (void)dealloc
+{
+    m_Tokens.clear();
 }
 
 - (void)loadView
 {
-    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 200)];
     [self buildViews];
     [self loadSettings];
+
+    __weak PreferencesWindowCompressionTab *weak_self = self;
+    for( const char *key : {g_ConfigFormat, g_ConfigMethod, g_ConfigLevel, g_ConfigRarSupport} ) {
+        m_Tokens.push_back(GlobalConfig().Observe(key, [weak_self] {
+            dispatch_to_main_queue([weak_self] {
+                if( PreferencesWindowCompressionTab *const me = weak_self )
+                    [me loadSettings];
+            });
+        }));
+    }
 }
 
 - (void)buildViews
 {
-    NSTextField *title =
-        [NSTextField labelWithString:NSLocalizedStringFromTable(
-                                         @"Defaults", @"Preferences", "Compression preferences: settings group title")];
-    title.font = [NSFont boldSystemFontOfSize:[NSFont systemFontSize]];
+    self.formView = [[NCSettingsFormView alloc] initWithInitialWidth:560.0];
 
     self.formatPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     self.methodPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     self.levelPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     for( NSPopUpButton *popup in @[self.formatPopUp, self.methodPopUp, self.levelPopUp] ) {
         popup.translatesAutoresizingMaskIntoConstraints = NO;
-        [popup.widthAnchor constraintGreaterThanOrEqualToConstant:200].active = YES;
+        [popup.widthAnchor constraintGreaterThanOrEqualToConstant:180.0].active = YES;
     }
 
     for( NSDictionary<NSString *, NSString *> *item in FormatItems() )
@@ -134,67 +151,46 @@ void SelectValue(NSPopUpButton *_popup, id _value)
     self.levelPopUp.target = self;
     self.levelPopUp.action = @selector(levelChanged:);
 
-    self.rarSupportCheckbox =
-        [NSButton checkboxWithTitle:NSLocalizedStringFromTable(@"Use the ncrar-helper component for RAR archives",
+    NCSettingsCard *const defaults_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [defaults_card addRow:[NCSettingsRow rowWithTitle:NSLocalizedStringFromTable(
+                                                          @"Format", @"Preferences", "Compression preferences: format")
+                                             subtitle:nil
+                                         trailingView:self.formatPopUp]];
+    [defaults_card
+        addRow:[NCSettingsRow rowWithTitle:NSLocalizedStringFromTable(
+                                               @"Algorithm", @"Preferences", "Compression preferences: algorithm")
+                                  subtitle:nil
+                              trailingView:self.methodPopUp]];
+    [defaults_card addRow:[NCSettingsRow rowWithTitle:NSLocalizedStringFromTable(
+                                                          @"Level", @"Preferences", "Compression preferences: level")
+                                             subtitle:nil
+                                         trailingView:self.levelPopUp]];
+
+    [self.formView addSectionWithTitle:NSLocalizedStringFromTable(
+                                           @"Defaults", @"Preferences", "Compression preferences: settings group title")
+                                  card:defaults_card
+                                footer:nil];
+
+    self.rarSupportSwitch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    self.rarSupportSwitch.target = self;
+    self.rarSupportSwitch.action = @selector(rarSupportChanged:);
+
+    self.rarRow =
+        [NCSettingsRow rowWithTitle:NSLocalizedStringFromTable(@"Use the ncrar-helper component for RAR archives",
                                                                @"Preferences",
                                                                "Compression preferences: RAR helper checkbox")
-                             target:self
-                             action:@selector(rarSupportChanged:)];
+                           subtitle:@" "
+                       trailingView:self.rarSupportSwitch];
 
-    NSTextField *formatLabel = [NSTextField
-        labelWithString:NSLocalizedStringFromTable(@"Format", @"Preferences", "Compression preferences: format label")];
-    NSTextField *methodLabel =
-        [NSTextField labelWithString:NSLocalizedStringFromTable(
-                                         @"Algorithm", @"Preferences", "Compression preferences: algorithm label")];
-    NSTextField *levelLabel = [NSTextField
-        labelWithString:NSLocalizedStringFromTable(@"Level", @"Preferences", "Compression preferences: level label")];
+    NCSettingsCard *const rar_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [rar_card addRow:self.rarRow];
 
-    NSGridView *grid = [NSGridView gridViewWithViews:@[
-        @[formatLabel, self.formatPopUp],
-        @[methodLabel, self.methodPopUp],
-        @[levelLabel, self.levelPopUp],
-    ]];
-    grid.rowSpacing = 8;
-    grid.columnSpacing = 8;
-    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+    [self.formView addSectionWithTitle:NSLocalizedStringFromTable(
+                                           @"RAR Archives", @"Preferences", "Compression preferences: RAR section")
+                                  card:rar_card
+                                footer:nil];
 
-    NSStackView *stack = [[NSStackView alloc] initWithFrame:NSZeroRect];
-    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    stack.alignment = NSLayoutAttributeLeading;
-    stack.spacing = 10;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    NSBox *separator = [[NSBox alloc] initWithFrame:NSZeroRect];
-    separator.boxType = NSBoxSeparator;
-    separator.translatesAutoresizingMaskIntoConstraints = NO;
-    [separator.heightAnchor constraintEqualToConstant:1].active = YES;
-
-    [stack addArrangedSubview:title];
-    [stack addArrangedSubview:grid];
-    [stack addArrangedSubview:separator];
-    [stack addArrangedSubview:self.rarSupportCheckbox];
-
-    self.helperStatusLabel = [NSTextField labelWithString:@""];
-    self.helperStatusLabel.font = [NSFont systemFontOfSize:11];
-    self.helperStatusLabel.textColor = NSColor.secondaryLabelColor;
-    [stack addArrangedSubview:self.helperStatusLabel];
-
-    [stack setCustomSpacing:14 afterView:grid];
-    [stack setCustomSpacing:4 afterView:self.rarSupportCheckbox];
-    [stack setCustomSpacing:12 afterView:separator];
-    [separator.widthAnchor constraintEqualToAnchor:grid.widthAnchor].active = YES;
-
-    [self.view addSubview:stack];
-    // The other preference tabs centre their content horizontally; keep this one in line.
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [stack.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:18],
-    ]];
-
-    [self.view layoutSubtreeIfNeeded];
-    const NSSize fitting = stack.fittingSize;
-    // All xib-based preference tabs are 730 points wide; matching that keeps the window from
-    // collapsing when this tab is selected.
-    self.view.frame = NSMakeRect(0, 0, std::max(730.0, fitting.width + 40.0), std::max(200.0, fitting.height + 36.0));
+    self.view = self.formView;
 }
 
 - (void)loadSettings
@@ -203,13 +199,13 @@ void SelectValue(NSPopUpButton *_popup, id _value)
     const nc::ops::CompressionOptions options = nc::ops::ResolveCompressionOptions(
         config.GetString(g_ConfigFormat), config.GetString(g_ConfigMethod), config.GetInt(g_ConfigLevel));
 
-    NSString *format = [NSString stringWithUTF8String:nc::ops::CompressionFormatName(options.format)];
+    NSString *const format = [NSString stringWithUTF8String:nc::ops::CompressionFormatName(options.format)];
     SelectValue(self.formatPopUp, format);
     [self rebuildMethodPopUpForFormat:format
                       preferredMethod:[NSString stringWithUTF8String:nc::ops::CompressionMethodName(options.method)]];
     SelectValue(self.levelPopUp, @(options.level));
 
-    self.rarSupportCheckbox.state = config.GetBool(g_ConfigRarSupport) ? NSControlStateValueOn : NSControlStateValueOff;
+    self.rarSupportSwitch.state = config.GetBool(g_ConfigRarSupport) ? NSControlStateValueOn : NSControlStateValueOff;
     [self updateLevelEnabled];
     [self updateHelperStatus];
 }
@@ -230,18 +226,18 @@ void SelectValue(NSPopUpButton *_popup, id _value)
 
 - (void)updateLevelEnabled
 {
-    NSString *method = SelectedValue(self.methodPopUp);
+    NSString *const method = SelectedValue(self.methodPopUp);
     self.levelPopUp.enabled = ![method isEqualToString:@"store"] && ![method isEqualToString:@"none"];
 }
 
 - (void)formatChanged:(id) [[maybe_unused]] _sender
 {
-    NSString *format = SelectedValue(self.formatPopUp);
+    NSString *const format = SelectedValue(self.formatPopUp);
     if( format == nil )
         return;
     GlobalConfig().Set(g_ConfigFormat, format.UTF8String);
 
-    NSString *previous_method = SelectedValue(self.methodPopUp);
+    NSString *const previous_method = SelectedValue(self.methodPopUp);
     [self rebuildMethodPopUpForFormat:format preferredMethod:previous_method];
     GlobalConfig().Set(g_ConfigMethod, SelectedValue(self.methodPopUp).UTF8String);
 }
@@ -259,7 +255,7 @@ void SelectValue(NSPopUpButton *_popup, id _value)
 
 - (void)rarSupportChanged:(id) [[maybe_unused]] _sender
 {
-    const bool enabled = self.rarSupportCheckbox.state == NSControlStateValueOn;
+    const bool enabled = self.rarSupportSwitch.state == NSControlStateValueOn;
     GlobalConfig().Set(g_ConfigRarSupport, enabled);
     nc::vfs::rar::SetHelperEnabled(enabled);
     [self updateHelperStatus];
@@ -267,46 +263,36 @@ void SelectValue(NSPopUpButton *_popup, id _value)
 
 - (void)updateHelperStatus
 {
+    NSString *status = @"";
     if( !nc::vfs::rar::IsHelperEnabled() ) {
-        self.helperStatusLabel.stringValue =
-            NSLocalizedStringFromTable(@"Disabled", @"Preferences", "Compression preferences: RAR helper status");
-        return;
+        status = NSLocalizedStringFromTable(@"Disabled", @"Preferences", "Compression preferences: RAR helper status");
     }
-
-    const std::optional<std::string> path = nc::vfs::rar::HelperPath();
-    if( !path ) {
-        self.helperStatusLabel.stringValue =
-            NSLocalizedStringFromTable(@"Not installed - the built-in RAR reader is used",
-                                       @"Preferences",
-                                       "Compression preferences: RAR helper status");
-        return;
-    }
-
-    NSString *const executable = [NSString stringWithUTF8String:path->c_str()];
-    NSString *const bundle_path = [[[executable stringByDeletingLastPathComponent] stringByDeletingLastPathComponent]
-        stringByDeletingLastPathComponent];
-    NSString *const version =
-        [[NSBundle bundleWithPath:bundle_path] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    if( version.length ) {
-        self.helperStatusLabel.stringValue =
-            [NSString stringWithFormat:NSLocalizedStringFromTable(@"Installed · version %@",
-                                                                  @"Preferences",
-                                                                  "Compression preferences: RAR helper status"),
-                                       version];
+    else if( const std::optional<std::string> path = nc::vfs::rar::HelperPath(); !path ) {
+        status = NSLocalizedStringFromTable(@"Not installed - the built-in RAR reader is used",
+                                            @"Preferences",
+                                            "Compression preferences: RAR helper status");
     }
     else {
-        self.helperStatusLabel.stringValue =
-            NSLocalizedStringFromTable(@"Installed", @"Preferences", "Compression preferences: RAR helper status");
+        NSString *const executable = [NSString stringWithUTF8String:path->c_str()];
+        NSString *const bundle_path = [[[executable stringByDeletingLastPathComponent]
+            stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+        NSString *const version =
+            [[NSBundle bundleWithPath:bundle_path] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+        if( version.length ) {
+            status =
+                [NSString stringWithFormat:NSLocalizedStringFromTable(@"Installed · version %@",
+                                                                      @"Preferences",
+                                                                      "Compression preferences: RAR helper status"),
+                                           version];
+        }
+        else {
+            status =
+                NSLocalizedStringFromTable(@"Installed", @"Preferences", "Compression preferences: RAR helper status");
+        }
     }
-}
 
-- (NSToolbarItem *)toolbarItem
-{
-    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:self.identifier];
-    item.image = self.toolbarItemImage;
-    item.label = self.toolbarItemLabel;
-    item.enabled = true;
-    return item;
+    self.rarRow.subtitleLabel.stringValue = status;
+    [self.formView relayout];
 }
 
 - (NSString *)identifier
@@ -316,7 +302,7 @@ void SelectValue(NSPopUpButton *_popup, id _value)
 
 - (NSImage *)toolbarItemImage
 {
-    NSImage *image = [NSImage imageWithSystemSymbolName:@"doc.zipper" accessibilityDescription:nil];
+    NSImage *const image = [NSImage imageWithSystemSymbolName:@"doc.zipper" accessibilityDescription:nil];
     return image ?: [NSImage imageNamed:NSImageNameAdvanced];
 }
 

@@ -4,6 +4,7 @@
 #include "PreferencesWindowThemesTabAutomaticSwitchingSheet.h"
 #include "PreferencesWindowThemesTabImportSheet.h"
 #include "PreferencesWindowThemesTabModel.h"
+#include "SettingsModernUI.h"
 #include <Config/RapidJSON.h>
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/Config.h>
@@ -128,6 +129,16 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     [self.themesTable selectRowIndexes:[NSIndexSet indexSetWithIndex:m_SelectedTheme] byExtendingSelection:false];
 }
 
+- (void)loadView
+{
+    [super loadView];
+    NSView *const xib_view = self.view;
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
+                                                                  minimumWidth:640.0
+                                                                 minimumHeight:400.0
+                                                                        insets:NSEdgeInsetsZero];
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
@@ -151,11 +162,12 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     self.outlineView.allowsEmptySelection = false;
     self.outlineView.allowsColumnSelection = false;
     self.outlineView.indentationPerLevel = 4.;
+    self.outlineView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
     col = [[NSTableColumn alloc] initWithIdentifier:@"title"];
-    col.width = 210;
-    col.minWidth = 210;
-    col.maxWidth = 210;
-    col.resizingMask = NSTableColumnNoResizing;
+    col.width = 190;
+    col.minWidth = 150;
+    col.maxWidth = 240;
+    col.resizingMask = NSTableColumnUserResizingMask;
     col.editable = false;
     [self.outlineView addTableColumn:col];
     self.outlineView.outlineTableColumn = col;
@@ -163,12 +175,13 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     [self.outlineView removeTableColumn:self.outlineView.tableColumns.firstObject]; // remove original dummy
 
     col = [[NSTableColumn alloc] initWithIdentifier:@"value"];
-    col.width = 300;
-    col.minWidth = 300;
-    col.maxWidth = 300;
-    col.resizingMask = NSTableColumnNoResizing;
+    col.width = 320;
+    col.minWidth = 240;
+    col.maxWidth = 10000;
+    col.resizingMask = NSTableColumnAutoresizingMask;
     col.editable = false;
     [self.outlineView addTableColumn:col];
+    [self.outlineView sizeLastColumnToFit];
 
     [self reloadAll];
 
