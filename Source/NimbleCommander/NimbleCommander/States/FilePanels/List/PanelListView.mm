@@ -58,6 +58,35 @@ static NSString *ToKindIdentifier(PanelListViewColumns _kind) noexcept;
 
 @end
 
+namespace nc::panel {
+
+NSInteger TopVisibleTableRow(NSScrollView *_scroll_view, NSTableView *_table_view)
+{
+    if( _scroll_view == nil || _table_view == nil )
+        return -1;
+    // documentVisibleRect starts behind the floating table header (at -header_height when scrolled
+    // to the very top). Add header_height so we probe the first row actually visible below the
+    // header rather than the row occluded underneath it.
+    const NSRect visible_rect = _scroll_view.documentVisibleRect;
+    const CGFloat header_height = _table_view.headerView ? _table_view.headerView.bounds.size.height : 0.0;
+    const CGFloat top = std::max<CGFloat>(NSMinY(visible_rect) + header_height, 0.0);
+    return [_table_view rowAtPoint:NSMakePoint(0, top + 1)];
+}
+
+void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, NSInteger _row)
+{
+    if( _scroll_view == nil || _table_view == nil || _row < 0 )
+        return;
+    const NSRect item_rect = [_table_view rectOfRow:_row];
+    if( NSEqualRects(item_rect, NSZeroRect) )
+        return;
+    const CGFloat header_height = _table_view.headerView ? _table_view.headerView.bounds.size.height : 0.0;
+    const CGFloat x = _scroll_view.contentView.bounds.origin.x;
+    [_scroll_view.contentView scrollPoint:NSMakePoint(x, item_rect.origin.y - header_height)];
+}
+
+} // namespace nc::panel
+
 @implementation NCPanelListView {
     NSScrollView *m_ScrollView;
     PanelListViewTableView *m_TableView;
@@ -717,11 +746,7 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
 {
     if( m_Data == nullptr )
         return std::nullopt;
-    // The visible rect can start slightly above the content (the scroll view's content insets, or
-    // an elastic overscroll), so clamp the probe point to the first row.
-    const NSRect visible_rect = m_ScrollView.documentVisibleRect;
-    const CGFloat top = std::max<CGFloat>(NSMinY(visible_rect), 0.0);
-    const NSInteger row = [m_TableView rowAtPoint:NSMakePoint(0, top + 1)];
+    const NSInteger row = TopVisibleTableRow(m_ScrollView, m_TableView);
     if( row < 0 || row >= static_cast<NSInteger>(m_Data->SortedEntriesCount()) )
         return std::nullopt;
     return std::string{m_Data->EntryAtSortPosition(static_cast<int>(row)).Filename()};
@@ -734,7 +759,7 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
 
 - (void)restoreViewportScrollPosition:(NSPoint)_position
 {
-    [m_ScrollView.contentView setBoundsOrigin:_position];
+    [m_ScrollView.contentView scrollPoint:_position];
 }
 
 - (void)scrollToTopItemNamed:(std::string_view)_filename
@@ -744,10 +769,7 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
     const int row = m_Data->SortedIndexForName(_filename);
     if( row < 0 )
         return;
-    const NSRect item_rect = [m_TableView rectOfRow:row];
-    if( NSEqualRects(item_rect, NSZeroRect) )
-        return;
-    [m_ScrollView.contentView scrollPoint:NSMakePoint(0, item_rect.origin.y)];
+    ScrollTableRowToTop(m_ScrollView, m_TableView, row);
 }
 
 - (void)ensureItemIsVisible:(int)_item_index

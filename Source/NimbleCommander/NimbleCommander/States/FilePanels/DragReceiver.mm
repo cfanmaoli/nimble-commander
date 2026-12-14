@@ -151,22 +151,13 @@ std::pair<NSDragOperation, int> DragReceiver::ScanLocalSource(FilesDraggingSourc
         operation = BuildOperationForLocal(_source, _dest);
 
     // check that we dont drag an item to the same folder in other panel
-    if( operation != NSDragOperationNone ) {
-        const auto same_folder = any_of(begin(_source.items), end(_source.items), [&](auto &_i) {
-            return _i.item.Directory() == _dest.Path() && _i.item.Host() == _dest.Host();
-        });
-        if( same_folder )
-            operation = NSDragOperationNone;
-    }
+    if( operation != NSDragOperationNone && [_source containsItemInDirectory:_dest.Path() host:_dest.Host()] )
+        operation = NSDragOperationNone;
 
     // check that we dont drag a folder into itself
-    if( operation != NSDragOperationNone && m_DraggingOverDirectory ) {
-        // filenames are stored without trailing slashes, so have to add it
-        for( const auto &item : _source.items )
-            if( item.item.Host() == _dest.Host() && item.item.IsDir() && _dest.Path() == item.item.Path() + "/" ) {
-                operation = NSDragOperationNone;
-                break;
-            }
+    if( operation != NSDragOperationNone && m_DraggingOverDirectory &&
+        [_source containsDraggedDirectoryWithTrailingSlash:_dest.Path() host:_dest.Host()] ) {
+        operation = NSDragOperationNone;
     }
 
     return {operation, valid_items};
@@ -252,7 +243,7 @@ NSDragOperation DragReceiver::BuildOperationForLocal(FilesDraggingSource *_sourc
 
         if( m_DraggingOperationsMask & NSDragOperationGeneric ) {
             const auto v1 = m_NativeFSManager.VolumeFromPath(_destination.Path());
-            const auto v2 = m_NativeFSManager.VolumeFromPath(_source.items.front().item.Directory());
+            const auto v2 = m_NativeFSManager.VolumeFromPath(_source.items.front().Directory());
             const auto same_native_fs = (v1 != nullptr && v1 == v2);
             return same_native_fs ? NSDragOperationMove : NSDragOperationCopy;
         }
@@ -517,10 +508,7 @@ static bool DraggingIntoFoldersAllowed() noexcept
 
 static std::vector<VFSListingItem> ExtractListingItems(FilesDraggingSource *_source)
 {
-    std::vector<VFSListingItem> files;
-    for( PanelDraggingItem *const &item : _source.items )
-        files.emplace_back(item.item);
-    return files;
+    return _source.items;
 }
 
 static NSArray<NSURL *> *ExtractURLs(NSPasteboard *_source)
@@ -572,7 +560,7 @@ static std::expected<std::vector<VFSListingItem>, Error> FetchListingItems(NSArr
 static void AddPanelRefreshIfNecessary(PanelController *_target, ops::Operation &_operation)
 {
     __weak PanelController *cntr = _target;
-    _operation.ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [=] {
+    _operation.ObserveUnticketed(nc::ops::Operation::NotifyAboutFinish, [=] {
         dispatch_to_main_queue([cntr] {
             if( PanelController *const pc = cntr )
                 [pc hintAboutFilesystemChange];

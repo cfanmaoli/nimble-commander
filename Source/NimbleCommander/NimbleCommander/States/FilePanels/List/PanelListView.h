@@ -11,6 +11,13 @@ class PanelListViewGeometry;
 namespace data {
 class Model;
 }
+
+// Returns the index of the first table row actually visible below any floating table header, or -1.
+NSInteger TopVisibleTableRow(NSScrollView *_scroll_view, NSTableView *_table_view);
+
+// Scrolls the table so that `_row` sits flush below any floating table header, preserving the
+// horizontal scroll position.
+void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, NSInteger _row);
 } // namespace nc::panel
 
 @class PanelView;

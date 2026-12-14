@@ -4,6 +4,7 @@
 #include <Config/NonPersistentOverwritesStorage.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
+#include <NimbleCommander/States/FilePanels/List/PanelListView.h>
 #include <NimbleCommander/States/FilePanels/PanelOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/FilePanelMainSplitView.h>
 #include <cmath>
@@ -383,3 +384,118 @@ TEST_CASE(PREFIX "NCPanelOverlayHost enforces slot protection, tab policy, indep
 }
 
 #undef PREFIX
+
+@interface NCScrollAnchorTestDataSource : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@property(nonatomic) NSInteger rowCount;
+@end
+
+@implementation NCScrollAnchorTestDataSource
+@synthesize rowCount;
+- (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _table_view
+{
+    return self.rowCount;
+}
+
+- (NSView *)tableView:(NSTableView *) [[maybe_unused]] _table_view
+    viewForTableColumn:(NSTableColumn *) [[maybe_unused]] _table_column
+                   row:(NSInteger) [[maybe_unused]] _row
+{
+    return [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)];
+}
+@end
+
+TEST_CASE("PanelListView scroll anchor accounts for floating table header")
+{
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+
+        const NSRect frame = NSMakeRect(0, 0, 400, 240);
+        NSScrollView *const scroll_view = [[NSScrollView alloc] initWithFrame:frame];
+        scroll_view.hasVerticalScroller = true;
+        scroll_view.hasHorizontalScroller = true;
+
+        NSTableView *const table_view = [[NSTableView alloc] initWithFrame:frame];
+        table_view.rowHeight = 20.0;
+        table_view.intercellSpacing = NSMakeSize(0, 0);
+        table_view.style = NSTableViewStylePlain;
+        NSTableColumn *const col = [[NSTableColumn alloc] initWithIdentifier:@"A"];
+        col.width = 600.0; // wider than viewport so horizontal scroll is testable
+        [table_view addTableColumn:col];
+        NSTableHeaderView *const header_view = [[NSTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, 400, 24)];
+        table_view.headerView = header_view;
+
+        NCScrollAnchorTestDataSource *const ds = [[NCScrollAnchorTestDataSource alloc] init];
+        ds.rowCount = 200;
+        table_view.dataSource = ds;
+        table_view.delegate = ds;
+        scroll_view.documentView = table_view;
+
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:frame
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:false];
+        window.releasedWhenClosed = false;
+        window.contentView = scroll_view;
+        [scroll_view layoutSubtreeIfNeeded];
+        [table_view reloadData];
+        [scroll_view layoutSubtreeIfNeeded];
+
+        const CGFloat header_height = table_view.headerView.bounds.size.height;
+        REQUIRE(header_height > 0.0);
+
+        // 1. Anchoring on row 0 ("..") must place it directly below the header (origin.y == -header_height),
+        //    NOT at origin.y == 0 where it gets occluded underneath the column header bar.
+        nc::panel::ScrollTableRowToTop(scroll_view, table_view, 0);
+        CHECK(scroll_view.documentVisibleRect.origin.y == Catch::Approx(-header_height));
+        CHECK(nc::panel::TopVisibleTableRow(scroll_view, table_view) == 0);
+
+        // 2. Simulating repeated incremental removals while anchored on row 0 ("..") must keep row 0
+        //    visible below the header on every pass without drifting underneath the header.
+        for( NSInteger remaining : {180, 120, 40, 5, 1} ) {
+            const NSInteger top_before = nc::panel::TopVisibleTableRow(scroll_view, table_view);
+            REQUIRE(top_before == 0);
+            const NSInteger old_count = ds.rowCount;
+            ds.rowCount = remaining;
+            [table_view removeRowsAtIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(remaining,
+                                                                                               old_count - remaining)]
+                              withAnimation:NSTableViewAnimationEffectNone];
+            [scroll_view layoutSubtreeIfNeeded];
+            nc::panel::ScrollTableRowToTop(scroll_view, table_view, top_before);
+            CHECK(scroll_view.documentVisibleRect.origin.y == Catch::Approx(-header_height));
+            CHECK(nc::panel::TopVisibleTableRow(scroll_view, table_view) == 0);
+        }
+
+        // 3. Restore a long list, scroll down to row 30 (with horizontal offset), and verify that
+        //    TopVisibleTableRow + ScrollTableRowToTop round-trip with zero upward drift and preserve x.
+        ds.rowCount = 200;
+        [table_view reloadData];
+        [scroll_view layoutSubtreeIfNeeded];
+
+        [scroll_view.contentView scrollPoint:NSMakePoint(75.0, -header_height)];
+        nc::panel::ScrollTableRowToTop(scroll_view, table_view, 30);
+        const CGFloat row30_y = [table_view rectOfRow:30].origin.y;
+        CHECK(scroll_view.documentVisibleRect.origin.y == Catch::Approx(row30_y - header_height));
+        CHECK(scroll_view.documentVisibleRect.origin.x == Catch::Approx(75.0));
+        CHECK(nc::panel::TopVisibleTableRow(scroll_view, table_view) == 30);
+
+        // Repeating the anchor cycle must stay pinned at row 30 (no 1-row-per-reload upward creep).
+        for( int i = 0; i < 5; ++i ) {
+            const NSInteger top = nc::panel::TopVisibleTableRow(scroll_view, table_view);
+            REQUIRE(top == 30);
+            nc::panel::ScrollTableRowToTop(scroll_view, table_view, top);
+            CHECK(scroll_view.documentVisibleRect.origin.y == Catch::Approx(row30_y - header_height));
+            CHECK(scroll_view.documentVisibleRect.origin.x == Catch::Approx(75.0));
+        }
+
+        // 4. Headerless table (headerView == nil) still anchors cleanly at origin.y == 0.
+        table_view.headerView = nil;
+        [scroll_view layoutSubtreeIfNeeded];
+        nc::panel::ScrollTableRowToTop(scroll_view, table_view, 0);
+        CHECK(scroll_view.documentVisibleRect.origin.y == Catch::Approx(0.0));
+        CHECK(nc::panel::TopVisibleTableRow(scroll_view, table_view) == 0);
+
+        table_view.dataSource = nil;
+        table_view.delegate = nil;
+        [window close];
+    }
+}

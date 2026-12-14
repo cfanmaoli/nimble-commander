@@ -123,10 +123,25 @@ bool Job::IsStopped() const noexcept
 
 void Job::Stop()
 {
-    if( m_IsStopped )
-        return;
-    m_IsStopped = true;
-    Resume();
+    bool was_paused = false;
+    {
+        const auto lock = std::lock_guard{m_PauseLock};
+        if( m_IsStopped )
+            return;
+        m_IsStopped = true;
+        if( m_IsPaused ) {
+            m_IsPaused = false;
+            was_paused = true;
+        }
+    }
+    m_PauseCV.notify_all();
+    if( was_paused ) {
+        m_CallbackLock.lock();
+        const auto callback = m_OnResume;
+        m_CallbackLock.unlock();
+        if( callback )
+            callback();
+    }
     OnStopped();
 }
 
@@ -136,11 +151,25 @@ void Job::OnStopped()
 
 void Job::SetCompleted()
 {
-    if( m_IsCompleted )
-        return;
-
-    Resume();
-    m_IsCompleted = true;
+    bool was_paused = false;
+    {
+        const auto lock = std::lock_guard{m_PauseLock};
+        if( m_IsCompleted )
+            return;
+        if( m_IsPaused ) {
+            m_IsPaused = false;
+            was_paused = true;
+        }
+        m_IsCompleted = true;
+    }
+    if( was_paused ) {
+        m_PauseCV.notify_all();
+        m_CallbackLock.lock();
+        const auto callback = m_OnResume;
+        m_CallbackLock.unlock();
+        if( callback )
+            callback();
+    }
 }
 
 class Statistics &Job::Statistics()
@@ -155,9 +184,12 @@ const class Statistics &Job::Statistics() const
 
 void Job::Pause()
 {
-    if( m_IsPaused || m_IsCompleted || m_IsStopped )
-        return;
-    m_IsPaused = true;
+    {
+        const auto lock = std::lock_guard{m_PauseLock};
+        if( m_IsPaused || m_IsCompleted || m_IsStopped )
+            return;
+        m_IsPaused = true;
+    }
 
     m_CallbackLock.lock();
     const auto callback = m_OnPause;
@@ -168,9 +200,12 @@ void Job::Pause()
 
 void Job::Resume()
 {
-    if( !m_IsPaused )
-        return;
-    m_IsPaused = false;
+    {
+        const auto lock = std::lock_guard{m_PauseLock};
+        if( !m_IsPaused )
+            return;
+        m_IsPaused = false;
+    }
     m_PauseCV.notify_all();
 
     m_CallbackLock.lock();
@@ -187,10 +222,11 @@ bool Job::IsPaused() const noexcept
 
 void Job::BlockIfPaused()
 {
-    if( m_IsPaused && !m_IsStopped ) {
-        [[clang::no_destroy]] static std::mutex mutex; // wtf is this???
-        std::unique_lock<std::mutex> lock{mutex};
-        const auto predicate = [this] { return !m_IsPaused; };
+    if( m_IsPaused.load(std::memory_order_acquire) && !m_IsStopped.load(std::memory_order_acquire) ) {
+        std::unique_lock<std::mutex> lock{m_PauseLock};
+        if( !m_IsPaused || m_IsStopped )
+            return;
+        const auto predicate = [this] { return !m_IsPaused || m_IsStopped; };
 
         m_Stats.PauseTiming();
         m_PauseCV.wait(lock, predicate);

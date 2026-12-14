@@ -2024,6 +2024,75 @@ TEST_CASE(PREFIX "renaming VFS directory to existing directory with KeepBoth ren
     CHECK_FALSE(std::filesystem::exists(src_root / "folder"));
 }
 
+TEST_CASE(PREFIX "same-volume move survives repeated pause and resume without hanging or skipping files")
+{
+    const TempTestDir tmp_dir;
+    const auto src_root = tmp_dir.directory / "Src";
+    const auto dst_root = tmp_dir.directory / "Dst";
+    std::filesystem::create_directories(src_root);
+    std::filesystem::create_directories(dst_root);
+
+    constexpr int kFileCount = 200;
+    std::vector<std::string> names;
+    names.reserve(kFileCount);
+    for( int i = 0; i < kFileCount; ++i ) {
+        auto name = fmt::format("file_{:04d}.txt", i);
+        REQUIRE(Save(src_root / name, MakeNoise(32)));
+        names.emplace_back(std::move(name));
+    }
+
+    auto host = TestEnv().vfs_native;
+    CopyingOptions opts;
+    opts.docopy = false;
+    Copying op(FetchItems(src_root, names, *host), dst_root.native() + "/", host, opts);
+
+    std::mutex cv_mtx;
+    std::condition_variable cv;
+    int processed = 0;
+    bool paused_at_25 = false;
+    bool paused_at_100 = false;
+
+    op.SetItemStatusCallback([&](const nc::ops::ItemStateReport &) {
+        const std::lock_guard lock{cv_mtx};
+        ++processed;
+        if( processed == 25 || processed == 100 ) {
+            op.Pause();
+            if( processed == 25 )
+                paused_at_25 = true;
+            else
+                paused_at_100 = true;
+            cv.notify_all();
+        }
+    });
+
+    op.Start();
+
+    {
+        std::unique_lock lock{cv_mtx};
+        REQUIRE(cv.wait_for(lock, std::chrono::seconds{10}, [&] { return paused_at_25; }));
+    }
+    op.Resume();
+
+    {
+        std::unique_lock lock{cv_mtx};
+        REQUIRE(cv.wait_for(lock, std::chrono::seconds{10}, [&] { return paused_at_100; }));
+    }
+    // Rapid pause/resume toggling to stress condition-variable wakeup synchronization.
+    for( int i = 0; i < 20; ++i ) {
+        op.Resume();
+        op.Pause();
+    }
+    op.Resume();
+
+    REQUIRE(op.Wait(std::chrono::seconds{10}));
+    CHECK(op.State() == OperationState::Completed);
+
+    for( const auto &name : names ) {
+        CHECK_FALSE(std::filesystem::exists(src_root / name));
+        CHECK(std::filesystem::exists(dst_root / name));
+    }
+}
+
 static std::vector<std::byte> MakeNoise(size_t _size)
 {
     std::vector<std::byte> bytes(_size);
