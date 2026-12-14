@@ -152,7 +152,7 @@ static constexpr NSUInteger g_MaxIndexedCandidates = go_to_palette::g_MaxIndexed
     NSString *m_Search;
     NSMetadataQuery *m_MetadataQuery;
     go_to_palette::IndexedMatch m_Match;
-    NSArray<NSURL *> *m_ExactURLs;
+    NSMutableArray<NSURL *> *m_CollectedURLs;
     NSArray<NCCommandPopoverItem *> *m_IndexedItems;
     uint64_t m_SearchGeneration;
     bool m_Searching;
@@ -257,28 +257,29 @@ static constexpr NSUInteger g_MaxIndexedCandidates = go_to_palette::g_MaxIndexed
     }
     [self stopIndexedSearch];
 
-    const bool searching_exact = m_Match == go_to_palette::IndexedMatch::Exact;
-    if( searching_exact )
-        m_ExactURLs = urls;
+    if( m_CollectedURLs == nil )
+        m_CollectedURLs = [NSMutableArray array];
+    [m_CollectedURLs addObjectsFromArray:urls];
 
-    // Preserve the menu items already on screen so a late substring result cannot change
-    // which exact match Return activates.
+    // Preserve the menu items already on screen so a later stage cannot change
+    // which exact or contiguous match Return activates.
     std::unordered_map<std::string, NCCommandPopoverItem *> previous;
     for( NCCommandPopoverItem *item in m_IndexedItems )
         if( const auto *destination = ItemDestination(item) )
             previous.emplace(std::get<nc::vfs::VFSPath>(*destination).Path(), item);
-    NSArray<NSURL *> *const candidates =
-        m_ExactURLs != nil && !searching_exact ? [m_ExactURLs arrayByAddingObjectsFromArray:urls] : urls;
     const auto host = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
     NSMutableArray<NCCommandPopoverItem *> *const items = [NSMutableArray array];
-    for( const auto &entry : go_to_palette::IndexedFolders(candidates, m_Search, host, m_Snapshot) ) {
+    for( const auto &entry : go_to_palette::IndexedFolders(m_CollectedURLs, m_Search, host, m_Snapshot) ) {
         const auto old = previous.find(std::get<nc::vfs::VFSPath>(entry.destination).Path());
         [items addObject:(old != previous.end() ? old->second : [self itemForEntry:entry])];
     }
     m_IndexedItems = items;
-    m_Searching = searching_exact && items.count < go_to_palette::g_MaxIndexedResults;
-    if( m_Searching )
-        [self startIndexedSearch:go_to_palette::IndexedMatch::Substring generation:m_SearchGeneration];
+    const auto next = items.count < go_to_palette::g_MaxIndexedResults
+                          ? go_to_palette::NextIndexedMatch(m_Match, m_Search)
+                          : std::nullopt;
+    m_Searching = next.has_value();
+    if( next )
+        [self startIndexedSearch:*next generation:m_SearchGeneration];
     [self.popover reloadSearchResults];
 }
 
@@ -287,10 +288,17 @@ static constexpr NSUInteger g_MaxIndexedCandidates = go_to_palette::g_MaxIndexed
     if( _generation != m_SearchGeneration )
         return;
 
+    NSPredicate *const predicate = go_to_palette::IndexedFolderPredicate(m_Search, _match);
+    if( predicate == nil ) {
+        m_Searching = false;
+        [self.popover reloadSearchResults];
+        return;
+    }
+
     m_Match = _match;
     m_MetadataQuery = [NSMetadataQuery new];
-    m_MetadataQuery.searchScopes = @[NSMetadataQueryIndexedLocalComputerScope];
-    m_MetadataQuery.predicate = go_to_palette::IndexedFolderPredicate(m_Search, _match);
+    m_MetadataQuery.searchScopes = go_to_palette::IndexedFolderSearchScopes();
+    m_MetadataQuery.predicate = predicate;
     for( NSString *name in
          @[NSMetadataQueryDidFinishGatheringNotification, NSMetadataQueryGatheringProgressNotification] )
         [NSNotificationCenter.defaultCenter addObserver:self
@@ -312,7 +320,7 @@ static constexpr NSUInteger g_MaxIndexedCandidates = go_to_palette::g_MaxIndexed
     m_Search = [_search copy];
     const uint64_t generation = ++m_SearchGeneration;
     [self stopIndexedSearch];
-    m_ExactURLs = nil;
+    m_CollectedURLs = nil;
     m_IndexedItems = nil;
     m_SearchFailed = false;
     NSPredicate *const predicate = go_to_palette::IndexedFolderPredicate(_search, go_to_palette::IndexedMatch::Exact);

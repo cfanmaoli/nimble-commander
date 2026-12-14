@@ -454,6 +454,10 @@ TEST_CASE(PREFIX "Query length boundary and corpus cost budget")
 
 TEST_CASE(PREFIX "Spotlight predicate and indexed folder deduplication and ranking")
 {
+    NSArray<NSString *> *const scopes = IndexedFolderSearchScopes();
+    CHECK([scopes isEqualToArray:@[NSMetadataQueryLocalComputerScope]]);
+    CHECK_FALSE([scopes containsObject:NSMetadataQueryIndexedLocalComputerScope]);
+
     NSPredicate *const substr = IndexedFolderPredicate(@" café* ", IndexedMatch::Substring);
     REQUIRE(substr != nil);
     CHECK([substr
@@ -473,6 +477,30 @@ TEST_CASE(PREFIX "Spotlight predicate and indexed folder deduplication and ranki
     CHECK_FALSE([exact
         evaluateWithObject:@{@"kMDItemContentType": @"public.folder", NSMetadataItemFSNameKey: @"CAFE* reports"}]);
 
+    // Staged multi-word progression: Exact -> Substring -> AllWords (capped at g_MaxIndexedTokens).
+    CHECK(NextIndexedMatch(IndexedMatch::Exact, @"phds") == IndexedMatch::Substring);
+    CHECK(NextIndexedMatch(IndexedMatch::Substring, @"phds") == std::nullopt);
+    CHECK(IndexedFolderPredicate(@"phds", IndexedMatch::AllWords) == nil);
+    CHECK(NextIndexedMatch(IndexedMatch::Exact, @"phds academy") == IndexedMatch::Substring);
+    CHECK(NextIndexedMatch(IndexedMatch::Substring, @"phds academy") == IndexedMatch::AllWords);
+    CHECK(NextIndexedMatch(IndexedMatch::AllWords, @"phds academy") == std::nullopt);
+    CHECK(IndexedFolderPredicate(@"a b c d e f g h i", IndexedMatch::AllWords) == nil);
+
+    NSPredicate *const all_words = IndexedFolderPredicate(@"  phds   academy  ", IndexedMatch::AllWords);
+    REQUIRE(all_words != nil);
+    CHECK([all_words evaluateWithObject:@{
+        @"kMDItemContentType": @"public.folder",
+        NSMetadataItemFSNameKey: @"2025-12-PHDS-Academy"
+    }]);
+    CHECK([all_words
+        evaluateWithObject:@{@"kMDItemContentType": @"public.folder", NSMetadataItemFSNameKey: @"Academy of PHDS"}]);
+    CHECK_FALSE([all_words
+        evaluateWithObject:@{@"kMDItemContentType": @"public.folder", NSMetadataItemFSNameKey: @"2026-12 PHDS"}]);
+    CHECK_FALSE([all_words evaluateWithObject:@{
+        @"kMDItemContentType": @"com.apple.application-bundle",
+        NSMetadataItemFSNameKey: @"2026-12 PHDS Academy"
+    }]);
+
     // Native deduplication with zero VFS calls.
     const auto host = std::make_shared<CountingHost>(VFSNativeHost::UniqueTag);
     Snapshot known;
@@ -491,6 +519,20 @@ TEST_CASE(PREFIX "Spotlight predicate and indexed folder deduplication and ranki
     CHECK((path.Path() == "/unvisited" || path.Path() == "/unvisited/"));
     CHECK(indexed.front().source == Source::Indexed);
     CHECK(host->io_calls == 0);
+
+    // 4-tier ranking: exact -> prefix -> contiguous substring -> split multi-word.
+    NSArray<NSURL *> *const multi_urls = @[
+        [NSURL fileURLWithPath:@"/a/2025-12-PHDS-Academy" isDirectory:YES],
+        [NSURL fileURLWithPath:@"/b/2026-12 PHDS Academy" isDirectory:YES],
+        [NSURL fileURLWithPath:@"/c/PHDS Academy 2026" isDirectory:YES],
+        [NSURL fileURLWithPath:@"/d/PHDS Academy" isDirectory:YES]
+    ];
+    const auto tiered = IndexedFolders(multi_urls, @"phds academy", host, {});
+    REQUIRE(tiered.size() == 4);
+    CHECK([tiered[0].title isEqualToString:@"PHDS Academy"]);
+    CHECK([tiered[1].title isEqualToString:@"PHDS Academy 2026"]);
+    CHECK([tiered[2].title isEqualToString:@"2026-12 PHDS Academy"]);
+    CHECK([tiered[3].title isEqualToString:@"2025-12-PHDS-Academy"]);
 
     // Exact and prefix matches survive the indexed results cap.
     NSMutableArray<NSURL *> *const many = [NSMutableArray array];
