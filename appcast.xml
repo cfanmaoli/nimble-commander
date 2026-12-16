@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Nimble Commander-Fork</title>
+    <title>NC Fork</title>
     <link>https://github.com/cfanmaoli/nimble-commander</link>
-    <description>Update feed for Nimble Commander-Fork. The enclosures point at the DMG assets
+    <description>Update feed for NC Fork. The enclosures point at the DMG assets
       of the tagged GitHub releases of the fork.</description>
     <language>en</language>
     <item>
-      <title>Nimble Commander-Fork 2.0.2</title>
-      <link>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.0.2</link>
-      <pubDate>Mon, 30 Nov 2026 15:48:07 +0000</pubDate>
-      <sparkle:version>4615</sparkle:version>
-      <sparkle:shortVersionString>2.0.2</sparkle:shortVersionString>
+      <title>NC Fork 2.1.0</title>
+      <link>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.1.0</link>
+      <pubDate>Wed, 16 Dec 2026 04:09:06 +0000</pubDate>
+      <sparkle:version>4719</sparkle:version>
+      <sparkle:shortVersionString>2.1.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <sparkle:releaseNotesLink>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.0.2</sparkle:releaseNotesLink>
-      <enclosure url="https://github.com/cfanmaoli/nimble-commander/releases/download/v2.0.2/nimble-commander-fork-2.0.2.dmg"
-                 sparkle:edSignature="SzoZRl7/SG9DsEBLmpOOzghDp1GNrlDcFdK65/VxpSwLMAmpjx+5Q5pPGf78OijZly7Ev25epn6u5O2iW2+oDA=="
-                 length="9030653"
+      <sparkle:releaseNotesLink>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.1.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/cfanmaoli/nimble-commander/releases/download/v2.1.0/nimble-commander-fork-2.1.0.dmg"
+                 sparkle:edSignature="o5YX0rFL46vd8La9aljQ9s6ge7bzxw3RIUYk4QbZa0nzjjIG6VFSSya8Yd8BMVqwon3tiubEt+0d/dqeUelgDA=="
+                 length="12632779"
                  type="application/octet-stream" />
     </item>
   </channel>
