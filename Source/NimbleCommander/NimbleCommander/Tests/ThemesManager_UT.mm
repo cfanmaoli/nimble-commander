@@ -455,14 +455,24 @@ const nc::config::Document &BundledConfigDoc()
     return *doc;
 }
 
-const nc::config::Value &BundledThemesArray()
+const nc::config::Value *BundledThemesArray()
 {
-    return BundledConfigDoc()["themes"]["themes_v1"];
+    const auto &doc = BundledConfigDoc();
+    if( doc.HasParseError() || !doc.IsObject() )
+        return nullptr;
+    const auto themes_it = doc.FindMember("themes");
+    if( themes_it == doc.MemberEnd() || !themes_it->value.IsObject() )
+        return nullptr;
+    const auto v1_it = themes_it->value.FindMember("themes_v1");
+    if( v1_it == themes_it->value.MemberEnd() || !v1_it->value.IsArray() )
+        return nullptr;
+    return &v1_it->value;
 }
 
 double RelativeLuminance(NSColor *_color)
 {
     NSColor *const c = [_color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    REQUIRE(c != nil);
     const auto linear = [](double _v) { return _v <= 0.04045 ? _v / 12.92 : std::pow((_v + 0.055) / 1.055, 2.4); };
     return (0.2126 * linear(c.redComponent)) + (0.7152 * linear(c.greenComponent)) + (0.0722 * linear(c.blueComponent));
 }
@@ -471,6 +481,8 @@ double ContrastRatio(NSColor *_fg, NSColor *_bg)
 {
     NSColor *const fg = [_fg colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     NSColor *const bg = [_bg colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    REQUIRE(fg != nil);
+    REQUIRE(bg != nil);
     const double a = fg.alphaComponent;
     NSColor *const blended = [NSColor colorWithSRGBRed:(fg.redComponent * a) + (bg.redComponent * (1. - a))
                                                  green:(fg.greenComponent * a) + (bg.greenComponent * (1. - a))
@@ -494,9 +506,10 @@ std::string HeaderTextColorValue(const ThemesManager &_manager, const std::strin
 
 TEST_CASE(PREFIX "Bundled themes keep all 18 names and valid default references")
 {
-    REQUIRE(BundledThemesArray().IsArray());
+    const nc::config::Value *const themes = BundledThemesArray();
+    REQUIRE(themes != nullptr);
     std::vector<std::string> names;
-    for( const auto &theme : BundledThemesArray().GetArray() )
+    for( const auto &theme : themes->GetArray() )
         names.emplace_back(theme["themeName"].GetString());
     const std::set<std::string> unique(names.begin(), names.end());
     CHECK(unique.size() == names.size());
@@ -530,8 +543,9 @@ TEST_CASE(PREFIX "Bundled themes keep all 18 names and valid default references"
 
 TEST_CASE(PREFIX "Bundled themes have complete keys, parseable colors/fonts, and readable header contrast")
 {
-    REQUIRE(BundledThemesArray().IsArray());
-    const auto arr = BundledThemesArray().GetArray();
+    const nc::config::Value *const themes = BundledThemesArray();
+    REQUIRE(themes != nullptr);
+    const auto arr = themes->GetArray();
     REQUIRE(!arr.Empty());
 
     std::set<std::string> reference_keys;

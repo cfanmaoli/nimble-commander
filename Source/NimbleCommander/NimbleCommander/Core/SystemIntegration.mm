@@ -306,8 +306,10 @@ bool SystemIntegration::SetDefaultFolderHandler(bool _enable,
                 ForgetFolderHandlerRecord(_defaults);
             return false;
         }
+        if( !BundleIDsEqual(FolderHandlerInHandlers(_read_handlers() ?: @[]), _self_bundle_id) )
+            return false;
         [_defaults removeObjectForKey:@(g_LegacyPreviousFolderHandlerKey)];
-        return BundleIDsEqual(FolderHandlerInHandlers(_read_handlers() ?: @[]), _self_bundle_id);
+        return true;
     }
 
     // Another app has taken over since: leave its choice alone and drop the outdated record.
@@ -374,7 +376,8 @@ bool SystemIntegration::SetDefaultFileViewer(bool _enable,
                                              const FileViewerReader &_read_global,
                                              const FileViewerWriter &_write_global)
 {
-    if( _self_bundle_id.length == 0 || _defaults == nil || !_read_global || !_write_global )
+    if( _self_bundle_id.length == 0 || _defaults == nil || _defaults_domain.length == 0 || !_read_global ||
+        !_write_global )
         return false;
 
     NSString *const current = _read_global();
@@ -382,10 +385,22 @@ bool SystemIntegration::SetDefaultFileViewer(bool _enable,
 
     if( _enable ) {
         // Already the file viewer: keep the record from the first time. A record kept after a failed write that
-        // could not be undone has no own-domain override yet, so set it.
+        // could not be undone has no own-domain override yet, so set it. Also migrate a legacy 2.1.0 record so
+        // NC Fork's own "Reveal in Finder" gets the Finder override.
         if( viewer_is_self ) {
-            if( FileViewerRecord(_defaults) != nil )
+            if( FileViewerRecord(_defaults) != nil ) {
                 [_defaults setObject:@(g_FinderBundleID) forKey:@(g_FileViewerKey)];
+            }
+            else if( NSString *const legacy = [_defaults stringForKey:@(g_LegacyPreviousFileViewerKey)];
+                     legacy.length > 0 ) {
+                NSMutableDictionary *const migrated = [NSMutableDictionary dictionary];
+                migrated[@"global"] = legacy;
+                if( const id own = OwnFileViewerValue(_defaults, _defaults_domain) )
+                    migrated[@"own"] = own;
+                [_defaults setObject:migrated forKey:@(g_FileViewerRecordKey)];
+                [_defaults removeObjectForKey:@(g_LegacyPreviousFileViewerKey)];
+                [_defaults setObject:@(g_FinderBundleID) forKey:@(g_FileViewerKey)];
+            }
             return true;
         }
         // Record before writing, since a failed write may still have changed the global value. An existing record
@@ -410,9 +425,11 @@ bool SystemIntegration::SetDefaultFileViewer(bool _enable,
             }
             return false;
         }
+        if( !BundleIDsEqual(_read_global(), _self_bundle_id) )
+            return false;
         [_defaults removeObjectForKey:@(g_LegacyPreviousFileViewerKey)];
         [_defaults setObject:@(g_FinderBundleID) forKey:@(g_FileViewerKey)];
-        return BundleIDsEqual(_read_global(), _self_bundle_id);
+        return true;
     }
 
     NSDictionary *const record = FileViewerRecord(_defaults);

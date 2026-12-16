@@ -202,19 +202,18 @@ void ChildrenTracker::Drain()
             if( discovered_children > 1 ) {
                 // Multiple children were discovered from a single NOTE_FORK (e.g. rapid consecutive forks where
                 // a subsequent fork added its child before proc_listchildpids() ran while re-arming NOTE_FORK).
-                // Remember the surplus briefly so a follow-up NOTE_FORK with 0 new children does not synthesize
-                // a phantom fork+exit pair.
+                // Since EVFILT_PROC NOTE_FORK is a coalesced bit flag, at most one follow-up NOTE_FORK can be
+                // pending for this burst; remember that briefly so a 0-child follow-up does not synthesize a
+                // phantom fork+exit pair.
                 if( parent_it != m_Tracked.end() && parent_it->pid == pid ) {
-                    if( parent_it->extra_discovered_until < now )
-                        parent_it->extra_discovered_forks = 0;
-                    parent_it->extra_discovered_forks += discovered_children - 1;
+                    parent_it->has_extra_discovered_fork = true;
                     parent_it->extra_discovered_until = now + std::chrono::milliseconds{500};
                 }
             }
             else if( discovered_children == 0 ) {
-                if( parent_it != m_Tracked.end() && parent_it->pid == pid && parent_it->extra_discovered_forks > 0 &&
+                if( parent_it != m_Tracked.end() && parent_it->pid == pid && parent_it->has_extra_discovered_fork &&
                     now <= parent_it->extra_discovered_until ) {
-                    --parent_it->extra_discovered_forks;
+                    parent_it->has_extra_discovered_fork = false;
                     Log::Trace("ChildrenTracker: Ignoring follow-up NOTE_FORK for PID {} already accounted for", pid);
                 }
                 else {

@@ -46,7 +46,7 @@ private:
     struct ProcessInfo {
         pid_t pid = -1;
         uint32_t status = 0; // SIDL | SRUN | SSLEEP | SSTOP | SZOMB
-        unsigned extra_discovered_forks = 0;
+        bool has_extra_discovered_fork = false;
         std::chrono::steady_clock::time_point extra_discovered_until;
     };
 
