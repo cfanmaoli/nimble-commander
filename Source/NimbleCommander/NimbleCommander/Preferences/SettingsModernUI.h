@@ -1,0 +1,79 @@
+// Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
+#pragma once
+
+#include <Cocoa/Cocoa.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+// Protocol implemented by Settings pane views that adapt dynamically to the detail column width and height.
+@protocol NCSettingsResponsiveView <NSObject>
+- (void)settingsLayoutForWidth:(CGFloat)_width minimumHeight:(CGFloat)_minimum_height;
+@end
+
+// Bold section title rendered above an NCSettingsCard; also serves as a search breadcrumb.
+@interface NCSettingsSectionHeader : NSTextField
++ (instancetype)headerWithTitle:(NSString *)_title;
+@end
+
+// Wrapping secondary caption used for row subtitles and card footers.
+@interface NCSettingsCaptionLabel : NSTextField
++ (instancetype)captionWithText:(NSString *)_text;
+@end
+
+// Single full-width row inside an NCSettingsCard: left title (+ optional subtitle), right trailing control.
+@interface NCSettingsRow : NSView
+
+@property(nonatomic, readonly) NSTextField *titleLabel;
+@property(nonatomic, readonly, nullable) NCSettingsCaptionLabel *subtitleLabel;
+@property(nonatomic, readonly, nullable) NSView *trailingView;
+
++ (instancetype)rowWithTitle:(NSString *)_title
+                    subtitle:(nullable NSString *)_subtitle
+                trailingView:(nullable NSView *)_trailing_view;
+
+- (void)updateWrapWidthForRowWidth:(CGFloat)_row_width;
+- (void)highlightBriefly;
+
+@end
+
+// Rounded grouped card matching macOS System Settings, with automatic 1pt inset separators between rows.
+@interface NCSettingsCard : NSView
+
+- (void)addRow:(NSView *)_row;
+- (void)addRows:(NSArray<NSView *> *)_rows;
+- (void)updateWrapWidthsForCardWidth:(CGFloat)_card_width;
++ (NSBox *)hairlineSeparator;
+
+@end
+
+// Flipped responsive vertical form container for modern grouped-card Settings panes.
+@interface NCSettingsFormView : NSView <NCSettingsResponsiveView>
+
+- (instancetype)initWithInitialWidth:(CGFloat)_width;
+
+- (void)addSectionWithTitle:(nullable NSString *)_title
+                       card:(NCSettingsCard *)_card
+                     footer:(nullable NSString *)_footer;
+
+- (void)addFullWidthView:(NSView *)_view topSpacing:(CGFloat)_top_spacing;
+
+- (void)setFlexibleHeightConstraint:(NSLayoutConstraint *)_constraint minimumHeight:(CGFloat)_min_height;
+
+- (void)settingsLayoutForWidth:(CGFloat)_width minimumHeight:(CGFloat)_minimum_height;
+- (void)relayout;
+
+@end
+
+// Wraps full-bleed / master-detail pane views (Themes, Hotkeys, Editors, Tools, etc.) so they fill
+// the detail pane smoothly while respecting minimum bounds and consistent margins.
+@interface NCSettingsResponsiveContainerView : NSView <NCSettingsResponsiveView>
+
+- (instancetype)initWithContentView:(NSView *)_content
+                       minimumWidth:(CGFloat)_min_width
+                      minimumHeight:(CGFloat)_min_height
+                             insets:(NSEdgeInsets)_insets;
+
+@end
+
+NS_ASSUME_NONNULL_END

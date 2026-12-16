@@ -1,5 +1,7 @@
 // Copyright (C) 2016-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+#include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
+#include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include "../MainWindowController.h"
 #include <Viewer/ViewerViewController.h>
 #include <Viewer/Bundle.h>
@@ -20,6 +22,7 @@
     NCViewerViewController *m_Controller;
     NSLayoutConstraint *m_TopLayoutConstraint;
     const nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
+    nc::ThemesManager::ObservationTicket m_ThemeObservation;
 }
 @synthesize internalViewerToolbar;
 @synthesize embeddedFileView;
@@ -50,6 +53,15 @@
                                                                            views:views]];
         m_Controller = _viewer_controller;
         [self hookController];
+
+        __weak MainWindowInternalViewerState *const weak_self = self;
+        m_ThemeObservation = NCAppDelegate.me.themesManager.ObserveChanges(
+            nc::ThemesManager::Notifications::Viewer | nc::ThemesManager::Notifications::Appearance, [weak_self] {
+                if( MainWindowInternalViewerState *const me = weak_self ) {
+                    me.window.backgroundColor = nc::CurrentTheme().ViewerOverlayColor();
+                    [me setNeedsDisplay:true];
+                }
+            });
     }
     return self;
 }
@@ -92,6 +104,8 @@
                                                         multiplier:1
                                                           constant:0];
     m_TopLayoutConstraint.active = true;
+    self.window.backgroundColor = nc::CurrentTheme().ViewerOverlayColor();
+    [self setNeedsDisplay:true];
     [self layoutSubtreeIfNeeded];
 
     m_Controller.nextResponder = self.window.nextResponder;

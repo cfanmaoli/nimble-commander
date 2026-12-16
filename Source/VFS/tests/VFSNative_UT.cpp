@@ -965,6 +965,51 @@ TEST_CASE(PREFIX "BuildColumnarListing handles exact item budget without false t
         BuildColumnarListing(TestEnv().vfs_native, root.native(), [] { return true; }, 1000, 100, 4, 10.0, {});
     CHECK(cancelled.listing == nullptr);
 }
+
+TEST_CASE(PREFIX "FetchDirectoryListing marks dot-dot as a directory when entering a symlinked directory")
+{
+    const TestDir tmp;
+    const auto target_dir = tmp.directory / "real_target_dir";
+    const auto link_dir = tmp.directory / "symlink_dir";
+    REQUIRE(std::filesystem::create_directory(target_dir));
+    std::ofstream{target_dir / "child.txt"} << "hello";
+    REQUIRE_NOTHROW(std::filesystem::create_directory_symlink(target_dir, link_dir));
+
+    struct stat target_st{};
+    REQUIRE(::stat(target_dir.c_str(), &target_st) == 0);
+
+    auto &native_host = host();
+    const auto check_dot_dot = [&](const VFSListingPtr &_listing) {
+        REQUIRE(_listing != nullptr);
+        REQUIRE(_listing->Count() == 2); // ".." + "child.txt"
+        const auto dotdot = _listing->Item(0);
+        CHECK(dotdot.IsDotDot());
+        CHECK(dotdot.IsDir());
+        CHECK_FALSE(dotdot.IsSymlink());
+        CHECK(dotdot.UnixType() == DT_DIR);
+        CHECK(dotdot.Size() == std::numeric_limits<uint64_t>::max());
+        CHECK(dotdot.Inode() == target_st.st_ino);
+    };
+
+    // Both without and with a trailing slash, ".." must describe the target directory rather than the symlink.
+    const auto no_slash = native_host.FetchDirectoryListing(link_dir.native(), 0);
+    REQUIRE(no_slash);
+    check_dot_dot(*no_slash);
+
+    const auto with_slash = native_host.FetchDirectoryListing(link_dir.native() + "/", 0);
+    REQUIRE(with_slash);
+    check_dot_dot(*with_slash);
+
+    // Incremental delivery must match.
+    VFSListingPtr streamed;
+    const auto stream_rc =
+        native_host.FetchDirectoryListingIncremental(link_dir.native(), 0, {}, [&](VFSListingPtr _chunk) {
+            streamed = std::move(_chunk);
+            return true;
+        });
+    REQUIRE(stream_rc);
+    check_dot_dot(streamed);
+}
 } // namespace VFSNativeTests
 
 #undef PREFIX

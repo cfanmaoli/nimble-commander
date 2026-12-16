@@ -452,55 +452,55 @@
       }
     },
     "56.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Nimble Commander-Fork\"; ObjectID = \"56\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"NC Fork\"; ObjectID = \"56\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Nimble Commander-Fork"
+            "value" : "NC Fork"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nimble Commander-Fork"
+            "value" : "NC Fork"
           }
         }
       }
     },
     "57.title" : {
-      "comment" : "Class = \"NSMenu\"; title = \"Nimble Commander-Fork\"; ObjectID = \"57\";",
+      "comment" : "Class = \"NSMenu\"; title = \"NC Fork\"; ObjectID = \"57\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Nimble Commander-Fork"
+            "value" : "NC Fork"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nimble Commander-Fork"
+            "value" : "NC Fork"
           }
         }
       }
     },
     "58.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"About Nimble Commander-Fork\"; ObjectID = \"58\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"About NC Fork\"; ObjectID = \"58\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "About Nimble Commander-Fork"
+            "value" : "About NC Fork"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "关于 Nimble Commander-Fork"
+            "value" : "关于 NC Fork"
           }
         }
       }
@@ -650,37 +650,37 @@
       }
     },
     "134.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Hide Nimble Commander-Fork\"; ObjectID = \"134\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Hide NC Fork\"; ObjectID = \"134\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Hide Nimble Commander-Fork"
+            "value" : "Hide NC Fork"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "隐藏 Nimble Commander-Fork"
+            "value" : "隐藏 NC Fork"
           }
         }
       }
     },
     "136.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Quit Nimble Commander-Fork\"; ObjectID = \"136\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Quit NC Fork\"; ObjectID = \"136\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Quit Nimble Commander-Fork"
+            "value" : "Quit NC Fork"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "退出 Nimble Commander-Fork"
+            "value" : "退出 NC Fork"
           }
         }
       }
@@ -2162,19 +2162,19 @@
       }
     },
     "iBP-LD-aNS.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Nimble Commander-Fork Help\"; ObjectID = \"iBP-LD-aNS\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"NC Fork Help\"; ObjectID = \"iBP-LD-aNS\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Nimble Commander-Fork Help"
+            "value" : "NC Fork Help"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nimble Commander-Fork 帮助"
+            "value" : "NC Fork 帮助"
           }
         }
       }
@@ -2427,24 +2427,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上层文件夹"
-          }
-        }
-      }
-    },
-    "LBa-B1-fXx.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Move Right\"; ObjectID = \"LBa-B1-fXx\";",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Move Right"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "右移"
           }
         }
       }
@@ -2799,24 +2781,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "常访问"
-          }
-        }
-      }
-    },
-    "QN7-b6-kdr.title" : {
-      "comment" : "Class = \"NSMenu\"; title = \"Panels Position\"; ObjectID = \"QN7-b6-kdr\";",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Panels Position"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "面板位置"
           }
         }
       }
@@ -3289,24 +3253,6 @@
         }
       }
     },
-    "xoX-Le-jyi.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Move Left\"; ObjectID = \"xoX-Le-jyi\";",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Move Left"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "左移"
-          }
-        }
-      }
-    },
     "xWO-GF-P20.title" : {
       "comment" : "Class = \"NSMenuItem\"; title = \"9\"; ObjectID = \"xWO-GF-P20\";",
       "extractionState" : "extracted_with_value",
@@ -3357,24 +3303,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "资源库"
-          }
-        }
-      }
-    },
-    "Z21-QA-ACq.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Focus Terminal\"; ObjectID = \"Z21-QA-ACq\";",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Focus Terminal"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "聚焦终端"
           }
         }
       }
@@ -3469,24 +3397,6 @@
         }
       }
     },
-    "zNZ-x6-hcs.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Panels Position\"; ObjectID = \"zNZ-x6-hcs\";",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Panels Position"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "面板位置"
-          }
-        }
-      }
-    },
     "ZYO-Aa-rPi.title" : {
       "comment" : "Class = \"NSMenuItem\"; title = \"Find Next\"; ObjectID = \"ZYO-Aa-rPi\";",
       "extractionState" : "extracted_with_value",
@@ -3506,18 +3416,18 @@
       }
     },
     "CmD-mn-Itm.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Compare Folders in Detail…\"; ObjectID = \"CmD-mn-Itm\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Synchronize Folders…\"; ObjectID = \"CmD-mn-Itm\";",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Compare Folders in Detail…"
+            "value" : "Synchronize Folders…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "详细比较文件夹…"
+            "value" : "同步文件夹…"
           }
         }
       }

@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "CFA539591D433E2A00C562A7"
-               BuildableName = "Nimble Commander-Fork.app"
+               BuildableName = "NC Fork.app"
                BlueprintName = "NimbleCommander-Unsigned"
                ReferencedContainer = "container:NimbleCommander.xcodeproj">
             </BuildableReference>
@@ -31,7 +31,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "CFA539591D433E2A00C562A7"
-            BuildableName = "Nimble Commander-Fork.app"
+            BuildableName = "NC Fork.app"
             BlueprintName = "NimbleCommander-Unsigned"
             ReferencedContainer = "container:NimbleCommander.xcodeproj">
          </BuildableReference>
@@ -42,7 +42,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "CF47A97F186C607B00745C4C"
-               BuildableName = "Nimble Commander-Fork.xctest"
+               BuildableName = "NC Fork.xctest"
                BlueprintName = "NimbleCommander-Tests"
                ReferencedContainer = "container:NimbleCommander.xcodeproj">
             </BuildableReference>
@@ -64,7 +64,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "CFA539591D433E2A00C562A7"
-            BuildableName = "Nimble Commander-Fork.app"
+            BuildableName = "NC Fork.app"
             BlueprintName = "NimbleCommander-Unsigned"
             ReferencedContainer = "container:NimbleCommander.xcodeproj">
          </BuildableReference>
@@ -81,7 +81,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "CFA539591D433E2A00C562A7"
-            BuildableName = "Nimble Commander-Fork.app"
+            BuildableName = "NC Fork.app"
             BlueprintName = "NimbleCommander-Unsigned"
             ReferencedContainer = "container:NimbleCommander.xcodeproj">
          </BuildableReference>

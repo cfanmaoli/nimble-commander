@@ -1,5 +1,6 @@
 // Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "PreferencesWindowHotkeysTab.h"
+#include "SettingsModernUI.h"
 #include <Utility/ActionsShortcutsManager.h>
 #include <Base/debug.h>
 #include <Base/dispatch_cpp.h>
@@ -210,6 +211,14 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     else {
         self.sourceConflictsButton.title = self.sourceConflictsButton.alternateTitle;
     }
+
+    if( NSTableColumn *const flag_col = [self.Table tableColumnWithIdentifier:@"flag"] ) {
+        const bool should_hide = (conflicts_amount == 0);
+        if( flag_col.hidden != should_hide ) {
+            flag_col.hidden = should_hide;
+            [self.Table sizeToFit];
+        }
+    }
 }
 
 - (void)buildSourceNodes
@@ -256,8 +265,39 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         });
     });
 
-    [self buildData];
-    m_SourceNodes = m_FilteredNodes = m_AllNodes;
+    self.Table.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
+    if( NSTableColumn *const action_col = self.Table.tableColumns.firstObject ) {
+        action_col.minWidth = 200.0;
+        action_col.maxWidth = 10000.0;
+        action_col.resizingMask = NSTableColumnAutoresizingMask;
+    }
+    for( NSTableColumn *const sc_col in @[
+             self.firstShortcutColumn,
+             self.secondShortcutColumn,
+             self.thirdShortcutColumn,
+             self.fourthShortcutColumn,
+         ] ) {
+        sc_col.minWidth = 82.0;
+        sc_col.width = 92.0;
+        sc_col.maxWidth = 120.0;
+    }
+    if( NSTableColumn *const flag_col = [self.Table tableColumnWithIdentifier:@"flag"] ) {
+        flag_col.resizingMask = NSTableColumnNoResizing;
+    }
+    [self rebuildAll];
+    [self.Table sizeToFit];
+
+    NSView *const xib_view = self.view;
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
+                                                                  minimumWidth:640.0
+                                                                 minimumHeight:400.0
+                                                                        insets:NSEdgeInsetsZero];
+}
+
+- (void)viewDidLayout
+{
+    [super viewDidLayout];
+    [self.Table sizeToFit];
 }
 
 - (NSString *)identifier

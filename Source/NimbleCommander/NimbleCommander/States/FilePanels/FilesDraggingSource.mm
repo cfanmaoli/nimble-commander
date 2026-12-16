@@ -53,7 +53,7 @@ void ReleasePromiseOperation(const std::shared_ptr<nc::ops::Operation> &_operati
 
 NSError *PromiseCopyError()
 {
-    return [NSError errorWithDomain:@"info.filesmanager.Files.promise"
+    return [NSError errorWithDomain:@"io.github.cfanmaoli.NCFork.promise"
                                code:1
                            userInfo:@{NSLocalizedDescriptionKey: @"Copy failed"}];
 }
@@ -141,7 +141,7 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
 {
     const char *const destination = _url.path.fileSystemRepresentation;
     if( destination == nullptr || *destination == 0 ) {
-        _completion_handler([NSError errorWithDomain:@"info.filesmanager.Files.promise"
+        _completion_handler([NSError errorWithDomain:@"io.github.cfanmaoli.NCFork.promise"
                                                 code:1
                                             userInfo:@{NSLocalizedDescriptionKey: @"Invalid destination URL"}]);
         return;

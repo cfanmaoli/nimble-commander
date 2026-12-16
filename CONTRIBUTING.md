@@ -1,5 +1,5 @@
-# Contributing to Nimble Commander
-First off, thank you for considering contributing to Nimble Commander! Your support, whether it's reporting a bug, suggesting a feature, or submitting a pull request, is invaluable to this project. The reality is that Nimble Commander is maintained and developed by just one person in their free time, so any meaningful help can make a significant difference.
+# Contributing to NC Fork
+First off, thank you for considering contributing to NC Fork! Your support, whether it's reporting a bug, suggesting a feature, or submitting a pull request, is invaluable to this project. The reality is that NC Fork is maintained and developed by just one person in their free time, so any meaningful help can make a significant difference.
 
 ## Table of Contents
 - [Reporting Bugs](#reporting-bugs)
@@ -12,19 +12,19 @@ First off, thank you for considering contributing to Nimble Commander! Your supp
 - [Code Contributions](#code-contributions)
 
 ## Reporting Bugs
-Bug reports are crucial for making Nimble Commander more reliable and user-friendly, as the tool's versatility means use cases can vary significantly.
+Bug reports are crucial for making NC Fork more reliable and user-friendly, as the tool's versatility means use cases can vary significantly.
 Before submitting a new report, please check the [documentation](https://github.com/cfanmaoli/nimble-commander/blob/main/Docs/Help.md), particularly the [F.A.Q. section](https://github.com/cfanmaoli/nimble-commander/blob/main/Docs/Help.md#frequently-asked-questions), to see if your question or issue is already addressed.
 Known bugs are tracked in the [Issues](https://github.com/cfanmaoli/nimble-commander/issues) section.
 If the issue has already been reported, feel free to add your information to the existing report or subscribe to updates.
 Otherwise please provide as detailed a description as possible.
-This includes specifying the versions of Nimble Commander and macOS you're using, along with a step-by-step guide on how to reproduce the issue.
+This includes specifying the versions of NC Fork and macOS you're using, along with a step-by-step guide on how to reproduce the issue.
 Don't hesitate to attach any logs or screenshots if applicable.
 Please be aware that the resources available for maintaining and further developing this project are quite limited, so not all issues can be addressed quickly.
 
 ## Suggesting Enhancements
 Your suggestions for modifying existing functionality and introducing new features are appreciated.
 To ensure these suggestions are effectively considered, please adhere to the following tips:  
-- Start by ensuring you're using the latest version of Nimble Commander, as your enhancement may already be implemented.  
+- Start by ensuring you're using the latest version of NC Fork, as your enhancement may already be implemented.  
 - Review the [Discussions](https://github.com/cfanmaoli/nimble-commander/discussions) and [Issues](https://github.com/cfanmaoli/nimble-commander/issues) sections to see if your idea has already been suggested.
 - If an existing issue matches your suggestion, contribute to that discussion instead of creating a new one.
 - Verify your idea aligns with the project's scope and goals.
@@ -34,17 +34,17 @@ To ensure these suggestions are effectively considered, please adhere to the fol
 - Highlight the current behavior, what you expected instead, and why.
 - Mention any alternatives that didn't meet your needs.
 - Including screenshots can be very helpful to illustrate your points.
-- Share why you think this enhancement will benefit most Nimble Commander users.
+- Share why you think this enhancement will benefit most NC Fork users.
 - If possible, provide examples of this functionality in other applications.
 
 ## Helping Other Users
-Got experience with Nimble Commander or insights on common questions? Your expertise can make a big difference! Consider lending a hand to fellow users. Whether answering questions, sharing tips, or providing feedback on their projects, your knowledge helps build a supportive and vibrant Nimble Commander community. Visit the [Discussions](https://github.com/cfanmaoli/nimble-commander/discussions) section to start helping today.
+Got experience with NC Fork or insights on common questions? Your expertise can make a big difference! Consider lending a hand to fellow users. Whether answering questions, sharing tips, or providing feedback on their projects, your knowledge helps build a supportive and vibrant NC Fork community. Visit the [Discussions](https://github.com/cfanmaoli/nimble-commander/discussions) section to start helping today.
 
 ## Localizations
-Nimble Commander is currently available in two languages—the languages that the original author is fluent in. If you're proficient in another language and interested in helping to make Nimble Commander accessible to more users worldwide, your skills could be invaluable. To participate in translating Nimble Commander into additional languages, please reach out to express your interest.
+NC Fork is currently available in two languages—the languages that the original author is fluent in. If you're proficient in another language and interested in helping to make NC Fork accessible to more users worldwide, your skills could be invaluable. To participate in translating NC Fork into additional languages, please reach out to express your interest.
 
 ## Documentation
-The [user guide](Docs/Help.md) for Nimble Commander is in its early stages, and any help expanding this documentation would greatly benefit the project. If you notice something missing from the documentation or think an explanation could be clearer, your contributions to improve these areas would be highly appreciated.
+The [user guide](Docs/Help.md) for NC Fork is in its early stages, and any help expanding this documentation would greatly benefit the project. If you notice something missing from the documentation or think an explanation could be clearer, your contributions to improve these areas would be highly appreciated.
 
 When writing documentation, benchmarks or issue reports for this repository, keep machine-specific
 details out of it - the documents are published and the measurements are useful without them:
@@ -63,15 +63,15 @@ If an older revision of a document still contains such a path, a fix is welcome 
 request.
 
 ## Sharing
-A single tweet from you can go a long way. You can support this project by sharing information about it. Whether it's mentioning Nimble Commander on forums, submitting reviews, or talking about your experience, every bit of exposure helps.
+A single tweet from you can go a long way. You can support this project by sharing information about it. Whether it's mentioning NC Fork on forums, submitting reviews, or talking about your experience, every bit of exposure helps.
 
 ## Testing
-Help improve Nimble Commander by testing the nightly builds.
+Help improve NC Fork by testing the nightly builds.
 It’s impossible to account for every usage scenario, edge case, or unique setup, so your feedback on these pre-release versions is invaluable for catching issues early and ensuring a smoother experience in the next official release.
 
 ## Code Contributions
 Contributions to the codebase are greatly appreciated, whether they come in the form of bug fixes, feature implementations, or improvements to existing features.
-If you're interested in contributing code to Nimble Commander, here's how to get started: 
+If you're interested in contributing code to NC Fork, here's how to get started: 
   1. Discuss your ideas: If you have an idea for a new feature or a significant change, it's a good idea to discuss it with the project maintainer first.
      This can be done through the [Issues](https://github.com/cfanmaoli/nimble-commander/issues) section or the [Discussions](https://github.com/cfanmaoli/nimble-commander/discussions) forum.
      Getting feedback early on can save time and ensure that your efforts align with the project's direction.

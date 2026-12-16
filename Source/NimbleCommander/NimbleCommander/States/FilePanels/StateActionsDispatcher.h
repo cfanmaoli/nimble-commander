@@ -49,7 +49,6 @@ using StateActionsMap = ankerl::unordered_dense::map<SEL, std::unique_ptr<const 
 - (IBAction)OnFileOpenInOppositePanel:(id)sender;
 - (IBAction)OnFileOpenInNewOppositePanelTab:(id)sender;
 - (IBAction)onExecuteExternalTool:(id)sender;
-- (IBAction)OnViewPanelsPositionFocusOverlappedTerminal:(id)sender;
 - (IBAction)onShowCommandPalette:(id)sender;
 - (IBAction)onShowPanelFolderPalette:(id)sender;
 - (IBAction)onShowGoToPalette:(id)sender;

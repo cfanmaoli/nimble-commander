@@ -1,16 +1,18 @@
 [![Build and Test](https://github.com/cfanmaoli/nimble-commander/actions/workflows/build.yml/badge.svg)](https://github.com/cfanmaoli/nimble-commander/actions/workflows/build.yml)
 
-# Nimble Commander-Fork
+# NC Fork
 
 [**English**](README.md) | [简体中文](README.zh-Hans.md)
 
-Nimble Commander-Fork is a community-maintained fork of
+NC Fork is a community-maintained fork of
 [Nimble Commander](https://github.com/mikekazakov/nimble-commander) — a free dual-pane file manager
 for macOS focused on speed, keyboard-driven navigation and flexibility.
 
-Upstream development stopped after the 1.9.0 release, so this fork continues from that point. The
-user interface, documentation and file formats are inherited from upstream; the application name was
-changed to avoid confusion with the original project.
+Upstream development stopped after the 1.9.0 release, so this fork continues from that point.
+Starting with **2.1.0**, the project was renamed from **Nimble Commander-Fork** to **NC Fork** (with
+a new Bundle ID `io.github.cfanmaoli.NCFork` and a redesigned native macOS app icon) so it is easier
+to read in menus and can coexist side by side with the original app. Existing settings under
+`~/Library/Application Support/Nimble Commander-Fork` are migrated automatically on first launch.
 
 The project website, with downloads and release notes, is
 [cfanmaoli.github.io/nc-website](https://cfanmaoli.github.io/nc-website/).
@@ -19,33 +21,48 @@ The project website, with downloads and release notes, is
 
 ## What this fork changes
 
+- **Synchronize Folders** — `Command > Synchronize Folders…` provides a Total Commander-style
+  dual-pane folder sync dialog with asymmetric mode, subdirectory traversal, optional content
+  comparison, date-ignore, direction filters, directory/filter history, and queued background sync.
+- **System Integration** — set NC Fork as macOS's default folder handler and/or default file viewer
+  directly from *Settings → General*, with safe one-click restore.
+- **Unified Command & Folder Palette** — press `⌘P` for fuzzy command search, `⌃⌘P` for Spotlight
+  folder jumps, and `Esc` for a fast asynchronous *Open With* picker.
+- **Modern `libghostty-vt` Terminal** — opposite-panel overlay terminal powered by `libghostty-vt`
+  with truecolor (`COLORTERM=truecolor`), CJK IME (`NSTextInputClient`), and smooth mouse/wheel
+  support.
+- **Transactional Archive Editing & OpenSSH SFTP** — edit local ZIP, TAR, and unencrypted 7z
+  archives directly inside panels (with zero-recompression ZIP updates), and connect over SFTP using
+  the system OpenSSH client.
+- **Modernized Settings & 18 Audited Themes** — sidebar Settings window with grouped cards and live
+  search, plus 18 WCAG-audited themes (Light, Dark, Classic, Solarized, Nord, Dracula, Gruvbox, One
+  Dark, Tokyo Night, Catppuccin, GitHub, Rosé Pine, Monokai) with synchronized titlebar appearance
+  and one-click reset.
 - **Apple Silicon only** — the app and its bundled Sparkle framework are built for arm64 only;
-  Intel support was dropped.
+  Intel support was dropped (requires macOS 13 Ventura or later).
 - **Language packs** — the app ships English and Simplified Chinese only; translations for other
   languages are collected in [nc-language](https://github.com/cfanmaoli/nc-language) and can be
-  imported at any time. *Preferences → Language* switches between the built-in languages and the
-  imported packs, and can export the current strings as JSON - no Xcode, rebuild or re-sign needed.
+  imported at any time. *Settings → Language* switches between the built-in languages and imported
+  packs, and can export the current strings as JSON — no Xcode, rebuild or re-sign needed.
   See [Tools/language-packs.md](Tools/language-packs.md).
-- **More bundled themes** — Solarized (light/dark), Nord, Dracula, Gruvbox (light/dark), One Dark,
-  Tokyo Night, Catppuccin (Mocha/Latte), GitHub Dark and Monokai, next to the original Light, Dark
-  and Classic themes.
 - **Flat view** — `View > Flat View` (`Option + Command + B`) lists the entire subtree of the
   current directory in one panel, so a deep folder tree can be worked with without navigating in
   and out.
-- **Trash support** — browse `~/.Trash` and the per-volume trashes (`/Volumes/*/.Trashes/<uid>`),
-  empty all of them at once and put items back to their original locations.
+- **Trash browsing & Put Back** — browse `~/.Trash` and per-volume trashes
+  (`/Volumes/*/.Trashes/<uid>`) and put items back to their original locations.
 - **Optional RAR support** — RAR archives are read through libarchive out of the box. If you need
   full RAR support (solid archives, encrypted headers and payloads, multi-volume sets), install the
   separate [ncrar-helper.app](https://github.com/cfanmaoli/ncrar-helper/releases) component: it is
   an independent program whose own code is MIT-licensed, while the UnRAR sources it bundles remain
-  under the UnRAR license - the application itself still contains no proprietary code. Enable it in
-  *Preferences → Compression*, which also shows whether it is installed and which version it is.
+  under the UnRAR license — the application itself still contains no proprietary code. Enable it in
+  *Settings → Compression*, which also shows whether it is installed and which version it is.
   See [Docs/RarSupport.md](Docs/RarSupport.md).
 - **Compression preferences** — the archive format (zip, 7z, tar), the algorithm and the level used
-  by the compress dialog are configurable in *Preferences → Compression*.
-- **Smaller fixes** — cancellable archive scans, pinyin-initial quick filtering, a regular-expression
-  quick filter mode, mouse back/forward navigation, and a privileged helper that keeps working with
-  locally signed builds.
+  by the compress dialog are configurable in *Settings → Compression*.
+- **QuickLook folder brief info & quality-of-life fixes** — Space on a folder displays instant
+  summary info and async size calculation; Shift-drag shields against accidental subfolder drops;
+  cancellable archive scans, pinyin-initial & regex quick filtering, mouse back/forward navigation,
+  and a privileged helper that works with locally signed builds.
 
 
 ## Performance with huge directories
@@ -95,7 +112,7 @@ their arm64 slices. Run `3rd_Party/bootstrap.sh` to rebuild them from their sour
 
 ## Documentation
 
-The user guide lives in [Docs/Help.md](Docs/Help.md).
+The user guide lives in [Docs/Help.md](Docs/Help.md) ([简体中文版](Docs/Help.zh-Hans.md)).
 
 ## Changelog
 
@@ -108,8 +125,8 @@ The fork itself is written by DeepSeek under continuous human supervision and re
 
 ## License
 
-Nimble Commander-Fork is distributed under the GNU General Public License version 3.
-Copyright (C) 2013-2026 Michael Kazakov, and the Nimble Commander-Fork contributors for their changes.
+NC Fork is distributed under the GNU General Public License version 3.
+Copyright (C) 2013-2026 Michael Kazakov, and the NC Fork contributors for their changes.
 
 The optional RAR support component (`ncrar-helper.app`) is a separate program: its own code is
 MIT-licensed and the UnRAR sources it bundles are distributed under the UnRAR license by RARLAB. It

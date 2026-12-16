@@ -82,6 +82,14 @@ private:
         timespec btime = {.tv_sec = 0, .tv_nsec = 0};
     };
 
+    struct StagedDirectoryReplacement {
+        int source_index = -1;
+        std::string dst_path;
+        std::string staged_path;
+        bool has_skipped_descendant = false;
+        std::vector<int> deferred_processed_items;
+    };
+
     void Perform() override;
     void ProcessItems();
     StepResult ProcessItemNo(int _item_number, bool &_subtree_moved);
@@ -169,6 +177,12 @@ private:
     void ClearSourceItem(const std::string &_path, mode_t _mode, VFSHost &_host);
     void RecordMovedDestinationParentDir(const std::string &_dst_path);
     [[nodiscard]] std::expected<void, std::pair<Error, std::string>> SyncMovedDestinationParentDirs();
+    std::string RewriteStagedDestinationPath(std::string _path) const;
+    StagedDirectoryReplacement *FindStagedReplacementForItem(int _source_index) const noexcept;
+    [[nodiscard]] bool IsScanIncomplete(int _source_index) const noexcept;
+    bool CommitStagedDirectoryReplacements();
+    void DeleteStagedDirectory(const std::string &_staged_path) const;
+    void CleanupStagedDirectoryReplacements();
     void ApplyPermissionFixups();
     void ApplyTimestampsFixups();
     void ApplyFlagsFixups();
@@ -200,6 +214,8 @@ private:
     mutable std::vector<PermissionFixup> m_TargetPermissionsFixupEpilogue;
     mutable std::vector<TimestampFixup> m_TargetTimestampFixupEpilogue;
     mutable std::vector<FlagsFixup> m_TargetFlagsFixupEpilogue;
+    mutable std::vector<StagedDirectoryReplacement> m_StagedDirectoryReplacements;
+    std::vector<int> m_ScanIncompleteItemIndices;
     const VFSHostPtr m_DestinationHost;
     const bool m_IsDestinationHostNative;
     std::shared_ptr<const utility::NativeFileSystemInfo> m_DestinationNativeFSInfo; // used only for native vfs

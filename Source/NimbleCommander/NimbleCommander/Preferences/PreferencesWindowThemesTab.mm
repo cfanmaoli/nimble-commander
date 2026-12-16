@@ -4,6 +4,7 @@
 #include "PreferencesWindowThemesTabAutomaticSwitchingSheet.h"
 #include "PreferencesWindowThemesTabImportSheet.h"
 #include "PreferencesWindowThemesTabModel.h"
+#include "SettingsModernUI.h"
 #include <Config/RapidJSON.h>
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/Config.h>
@@ -128,6 +129,16 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     [self.themesTable selectRowIndexes:[NSIndexSet indexSetWithIndex:m_SelectedTheme] byExtendingSelection:false];
 }
 
+- (void)loadView
+{
+    [super loadView];
+    NSView *const xib_view = self.view;
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
+                                                                  minimumWidth:640.0
+                                                                 minimumHeight:400.0
+                                                                        insets:NSEdgeInsetsZero];
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
@@ -151,11 +162,12 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     self.outlineView.allowsEmptySelection = false;
     self.outlineView.allowsColumnSelection = false;
     self.outlineView.indentationPerLevel = 4.;
+    self.outlineView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
     col = [[NSTableColumn alloc] initWithIdentifier:@"title"];
-    col.width = 210;
-    col.minWidth = 210;
-    col.maxWidth = 210;
-    col.resizingMask = NSTableColumnNoResizing;
+    col.width = 190;
+    col.minWidth = 150;
+    col.maxWidth = 240;
+    col.resizingMask = NSTableColumnUserResizingMask;
     col.editable = false;
     [self.outlineView addTableColumn:col];
     self.outlineView.outlineTableColumn = col;
@@ -163,12 +175,13 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     [self.outlineView removeTableColumn:self.outlineView.tableColumns.firstObject]; // remove original dummy
 
     col = [[NSTableColumn alloc] initWithIdentifier:@"value"];
-    col.width = 300;
-    col.minWidth = 300;
-    col.maxWidth = 300;
-    col.resizingMask = NSTableColumnNoResizing;
+    col.width = 320;
+    col.minWidth = 240;
+    col.maxWidth = 10000;
+    col.resizingMask = NSTableColumnAutoresizingMask;
     col.editable = false;
     [self.outlineView addTableColumn:col];
+    [self.outlineView sizeLastColumnToFit];
 
     [self reloadAll];
 
@@ -499,6 +512,23 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     }
 }
 
+- (IBAction)onRevertAllClicked:(id) [[maybe_unused]] sender
+{
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = NSLocalizedString(@"Are you sure you want to revert all built-in themes to their defaults?",
+                                          "Asking user for confirmation on reverting all standard themes - message");
+    alert.informativeText =
+        NSLocalizedString(@"Custom themes will be kept. You can’t undo this action.",
+                          "Asking user for confirmation on reverting all standard themes - informative text");
+    [alert addButtonWithTitle:NSLocalizedString(@"Yes", "")];
+    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
+    if( [alert runModal] == NSAlertFirstButtonReturn ) {
+        if( m_Manager->DiscardAllThemesChanges() ) {
+            [self reloadAll];
+        }
+    }
+}
+
 - (IBAction)onExportClicked:(id) [[maybe_unused]] sender
 {
     const auto &theme_name = m_ThemeNames.at(m_SelectedTheme);
@@ -608,6 +638,8 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
         return false;
     if( _item.action == @selector(onRevertClicked:) )
         return m_SelectedThemeCanBeReverted;
+    if( _item.action == @selector(onRevertAllClicked:) )
+        return m_Manager->HasAnyModifiedDefaultTheme();
     return true;
 }
 

@@ -147,3 +147,71 @@ TEST_CASE("Upstream import rejects files outside the whitelist")
     CHECK(nc::upstream::HasPendingImport(fork));
     CHECK(ReadFile(fork / "Config/Config.json") == R"({"general":{"theme":"current"}})");
 }
+
+TEST_CASE("Legacy fork support directory migrates atomically into NC Fork")
+{
+    TempTestDir temp;
+    const fs::path support_root = temp.directory / "Application Support";
+    const fs::path legacy = support_root / "Nimble Commander-Fork";
+    const fs::path target = support_root / "NC Fork";
+    WriteFile(legacy / "Config/Config.json", R"({"general":{"theme":"Rose Pine"}})");
+    WriteFile(legacy / "State/State.json", R"({"tabs":3})");
+    WriteFile(legacy / "LanguagePacks/custom.json", R"({"format":"nimble-commander-language-pack"})");
+
+    std::string error;
+    REQUIRE(nc::upstream::MigrateLegacyForkSupportDirectory(support_root, target, error));
+    CHECK(error.empty());
+    CHECK_FALSE(fs::exists(legacy));
+    CHECK(ReadFile(target / "Config/Config.json") == R"({"general":{"theme":"Rose Pine"}})");
+    CHECK(ReadFile(target / "State/State.json") == R"({"tabs":3})");
+    CHECK(ReadFile(target / "LanguagePacks/custom.json") == R"({"format":"nimble-commander-language-pack"})");
+}
+
+TEST_CASE("Legacy fork support directory migrates even if target has only empty subdirectories")
+{
+    TempTestDir temp;
+    const fs::path support_root = temp.directory / "Application Support";
+    const fs::path legacy = support_root / "Nimble Commander-Fork";
+    const fs::path target = support_root / "NC Fork";
+    WriteFile(legacy / "Config/Config.json", R"({"general":{"theme":"GitHub Light"}})");
+    fs::create_directories(target / "LanguagePacks");
+
+    std::string error;
+    REQUIRE(nc::upstream::MigrateLegacyForkSupportDirectory(support_root, target, error));
+    CHECK(error.empty());
+    CHECK_FALSE(fs::exists(legacy));
+    CHECK(ReadFile(target / "Config/Config.json") == R"({"general":{"theme":"GitHub Light"}})");
+}
+
+TEST_CASE("Legacy fork support directory migration does not overwrite existing NC Fork data")
+{
+    TempTestDir temp;
+    const fs::path support_root = temp.directory / "Application Support";
+    const fs::path legacy = support_root / "Nimble Commander-Fork";
+    const fs::path target = support_root / "NC Fork";
+    WriteFile(legacy / "Config/Config.json", R"({"general":{"theme":"Old"}})");
+    WriteFile(target / "Config/Config.json", R"({"general":{"theme":"New"}})");
+
+    std::string error;
+    REQUIRE(nc::upstream::MigrateLegacyForkSupportDirectory(support_root, target, error));
+    CHECK(error.empty());
+    CHECK(fs::exists(legacy));
+    CHECK(ReadFile(target / "Config/Config.json") == R"({"general":{"theme":"New"}})");
+}
+
+TEST_CASE("Legacy fork support directory migration ignores symlinks")
+{
+    TempTestDir temp;
+    const fs::path support_root = temp.directory / "Application Support";
+    const fs::path outside = temp.directory / "outside";
+    WriteFile(outside / "Config/Config.json", R"({"secret":true})");
+    fs::create_directories(support_root);
+    fs::create_directory_symlink(outside, support_root / "Nimble Commander-Fork");
+
+    const fs::path target = support_root / "NC Fork";
+    std::string error;
+    REQUIRE(nc::upstream::MigrateLegacyForkSupportDirectory(support_root, target, error));
+    CHECK(error.empty());
+    CHECK_FALSE(fs::exists(target));
+    CHECK(fs::exists(outside / "Config/Config.json"));
+}

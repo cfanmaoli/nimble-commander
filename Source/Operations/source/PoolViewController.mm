@@ -1,5 +1,6 @@
 // Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "PoolViewController.h"
+#include "PoolView.h"
 #include "Pool.h"
 #include "Internal.h"
 #include "BriefOperationViewController.h"
@@ -104,13 +105,22 @@ static const std::chrono::milliseconds g_PoolViewAppearTimeout = std::chrono::mi
 
 - (void)updateIdleViewVisibility
 {
-    if( self.idleView.hidden && m_ShownOperation == nil )
+    const auto set_pool_active = ^(bool _active) {
+      if( NCOpsPoolView *const pv = nc::objc_cast<NCOpsPoolView>(self.view) )
+          pv.active = _active;
+    };
+    if( self.idleView.hidden && m_ShownOperation == nil ) {
         self.idleView.hidden = false;
-    else if( !self.idleView.hidden && m_ShownOperation != nil )
+        set_pool_active(false);
+    }
+    else if( !self.idleView.hidden && m_ShownOperation != nil ) {
         dispatch_to_main_queue_after(g_PoolViewAppearTimeout, [=] {
-            if( m_ShownOperation )
+            if( m_ShownOperation ) {
                 self.idleView.hidden = true;
+                set_pool_active(true);
+            }
         });
+    }
 }
 
 - (void)showBriefView:(NCOpsBriefOperationViewController *)_view

@@ -2,6 +2,7 @@
 #include <NimbleCommander/States/FilePanels/ExternalEditorInfo.h>
 #include "PreferencesWindowExternalEditorsTabNewEditorSheet.h"
 #include "PreferencesWindowExternalEditorsTab.h"
+#include "SettingsModernUI.h"
 #include <Utility/StringExtras.h>
 #include <Base/debug.h>
 
@@ -36,6 +37,7 @@ static bool AskUserToDeleteEditor()
 @implementation PreferencesWindowExternalEditorsTab {
     NSMutableArray *m_Editors;
     ExternalEditorsStorage *m_ExternalEditorsStorage;
+    bool m_ResizingColumns;
 }
 @synthesize ExtEditorsController;
 @synthesize TableView;
@@ -71,8 +73,48 @@ static bool AskUserToDeleteEditor()
     self.TableView.target = self;
     self.TableView.doubleAction = @selector(OnTableDoubleClick:);
     self.TableView.dataSource = self;
+    self.TableView.delegate = self;
     [self.TableView registerForDraggedTypes:@[g_TableViewDataType]];
-    [self.view layoutSubtreeIfNeeded];
+    self.TableView.style = NSTableViewStylePlain;
+    self.TableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    if( self.TableView.tableColumns.count >= 2 ) {
+        NSTableColumn *const name_col = self.TableView.tableColumns.firstObject;
+        name_col.minWidth = 100.0;
+        name_col.maxWidth = 600.0;
+        name_col.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
+
+        NSTableColumn *const mask_col = self.TableView.tableColumns.lastObject;
+        mask_col.minWidth = 80.0;
+        mask_col.maxWidth = 10000.0;
+        // Never allow dragging the trailing edge of the last column inward into dead space.
+        mask_col.resizingMask = NSTableColumnAutoresizingMask;
+    }
+    [self.TableView sizeLastColumnToFit];
+    NSView *const xib_view = self.view;
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
+                                                                  minimumWidth:640.0
+                                                                 minimumHeight:360.0
+                                                                        insets:NSEdgeInsetsZero];
+}
+
+- (void)viewDidLayout
+{
+    [super viewDidLayout];
+    [self fitLastColumn];
+}
+
+- (void)fitLastColumn
+{
+    if( m_ResizingColumns || self.TableView == nil )
+        return;
+    m_ResizingColumns = true;
+    [self.TableView sizeLastColumnToFit];
+    m_ResizingColumns = false;
+}
+
+- (void)tableViewColumnDidResize:(NSNotification *) [[maybe_unused]] _notification
+{
+    [self fitLastColumn];
 }
 
 - (NSString *)identifier

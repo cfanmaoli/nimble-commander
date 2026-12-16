@@ -98,7 +98,6 @@ private:
     bool EnsureHelperRegistered();
     bool ReRegisterHelper();
     void AskStaleHelperToExit();
-    void CleanupLegacyHelperIfPresent();
     bool ConnectionAvailable();
     bool AuthenticateAsAdmin();
     bool SayImAuthenticated(xpc_connection_t _connection, bool *_timed_out = nullptr) noexcept;
@@ -109,7 +108,6 @@ private:
     std::atomic_bool m_Enabled{false};
     std::atomic_bool m_RequiresApproval{false};
     std::atomic_bool m_AuthenticatedAsAdmin{false};
-    std::atomic_bool m_LegacyCleanupDone{false};
     std::mutex m_LifecycleLock;
     bool m_Sandboxed = false;
 };

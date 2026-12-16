@@ -1,5 +1,6 @@
 // Copyright (C) 2026 cfanmaoli. Subject to GNU General Public License version 3.
 #include "LanguagePack.h"
+#include "UpstreamSettingsImport.h"
 #include "LanguagePackFormat.h"
 
 #include <Cocoa/Cocoa.h>
@@ -450,15 +451,20 @@ namespace nc::lang {
 const std::filesystem::path &PacksDirectory()
 {
     [[clang::no_destroy]] static const std::filesystem::path directory = [] {
-        std::filesystem::path path;
+        std::filesystem::path support_root;
         NSArray *const paths =
             NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true);
         if( paths.count )
-            path = std::filesystem::path(static_cast<NSString *>(paths[0]).fileSystemRepresentation);
+            support_root = std::filesystem::path(static_cast<NSString *>(paths[0]).fileSystemRepresentation);
         else
-            path = std::filesystem::temp_directory_path();
-        if( NSString *const executable = NSBundle.mainBundle.infoDictionary[@"CFBundleExecutable"]; executable.length )
+            support_root = std::filesystem::temp_directory_path();
+        std::filesystem::path path = support_root;
+        if( NSString *const executable = NSBundle.mainBundle.infoDictionary[@"CFBundleExecutable"];
+            executable.length ) {
             path /= executable.fileSystemRepresentation;
+            std::string migration_error;
+            nc::upstream::MigrateLegacyForkSupportDirectory(support_root, path, migration_error);
+        }
         path /= "LanguagePacks";
         std::error_code ec;
         std::filesystem::create_directories(path, ec);

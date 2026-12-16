@@ -3,6 +3,7 @@
 #include <Utility/PathManip.h>
 #include <Utility/StringExtras.h>
 #include "AppDelegate.h"
+#include <NimbleCommander/Core/UpstreamSettingsImport.h>
 #include <fmt/format.h>
 
 namespace nc {
@@ -29,8 +30,14 @@ const std::filesystem::path &AppDelegate::SupportDirectory()
             exit(-1);
         }
         NSString *const ns_path = [paths objectAtIndex:0];
-        const std::filesystem::path path = std::filesystem::path(ns_path.fileSystemRepresentation) /
-                                           std::filesystem::path(executableName.fileSystemRepresentation);
+        const std::filesystem::path support_root(ns_path.fileSystemRepresentation);
+        const std::filesystem::path path =
+            support_root / std::filesystem::path(executableName.fileSystemRepresentation);
+
+        std::string migration_error;
+        if( !nc::upstream::MigrateLegacyForkSupportDirectory(support_root, path, migration_error) ) {
+            fmt::println(stderr, "Failed to migrate legacy support directory: {}", migration_error);
+        }
 
         // Create it if it's not there
         std::filesystem::create_directories(path);

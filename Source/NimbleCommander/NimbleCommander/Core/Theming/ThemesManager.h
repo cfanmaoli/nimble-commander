@@ -79,7 +79,7 @@ public:
 
     /**
      * Tries to find a default value for this theme.
-     * If there's no - returns a value for Modern theme.
+     * If there's no - returns a value for Light theme.
      */
     std::shared_ptr<const nc::config::Value> BackupThemeData(const std::string &_theme_name) const;
 
@@ -112,6 +112,17 @@ public:
      * nothing and returns false.
      */
     bool DiscardThemeChanges(const std::string &_theme_name);
+
+    /**
+     * Returns true if at least one built-in default theme has been modified from its default state.
+     */
+    bool HasAnyModifiedDefaultTheme() const noexcept;
+
+    /**
+     * Reverts all modified built-in default themes back to their default values while keeping
+     * custom user-created themes intact. Returns false if no built-in themes had changes.
+     */
+    bool DiscardAllThemesChanges();
 
     /**
      * Deletes specified theme. Only non-default themes can be removed.

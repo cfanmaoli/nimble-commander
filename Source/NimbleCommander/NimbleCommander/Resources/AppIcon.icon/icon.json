@@ -1,0 +1,208 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.94510,0.93725,0.91765,1.00000",
+          "srgb:0.70980,0.71373,0.70588,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.25490,0.28627,0.34902,1.00000",
+          "srgb:0.08235,0.09804,0.13333,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "MetalShutter",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.25
+      },
+      "specular": true,
+      "layers": [
+        {
+          "name": "ShutterLight",
+          "image-name": "shutter-light.png",
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ],
+          "glass": false
+        },
+        {
+          "name": "ShutterDark",
+          "image-name": "shutter-dark.png",
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ],
+          "glass": false
+        },
+        {
+          "name": "ShutterTinted",
+          "image-name": "shutter-tinted.png",
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": false
+            }
+          ],
+          "glass": true
+        }
+      ],
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "PaperLabel",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.2
+      },
+      "specular": true,
+      "layers": [
+        {
+          "name": "LabelLight",
+          "image-name": "label-light.png",
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ],
+          "glass": false
+        },
+        {
+          "name": "LabelDark",
+          "image-name": "label-dark.png",
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ],
+          "glass": false
+        },
+        {
+          "name": "LabelTinted",
+          "image-name": "label-tinted.png",
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": false
+            }
+          ],
+          "glass": true
+        }
+      ],
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "ShellDetails",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "specular": false,
+      "layers": [
+        {
+          "name": "ShellLight",
+          "image-name": "shell-light.png",
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ],
+          "glass": false
+        },
+        {
+          "name": "ShellDark",
+          "image-name": "shell-dark.png",
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ],
+          "glass": false
+        },
+        {
+          "name": "ShellTinted",
+          "image-name": "shell-tinted.png",
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": false
+            }
+          ],
+          "glass": true
+        }
+      ],
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

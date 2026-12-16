@@ -1,4 +1,31 @@
-# What's New in Nimble Commander-Fork
+# What's New in NC Fork
+
+## Version 2.1.0 (15 Dec 2026)
+
+### Rebranding, New Icon & Smooth Transition
+- **Renamed to NC Fork**: The application is now called **NC Fork** (formerly *Nimble Commander-Fork*) with a dedicated Bundle ID (`io.github.cfanmaoli.NCFork`), keeping menus concise and allowing side-by-side installation with the original Nimble Commander.
+- **New Native macOS App Icon**: Replaced the legacy `.icns` icon with a layered native Icon Composer `.icon` 3.5" floppy-disk icon supporting macOS Default (Macintosh Platinum), Dark (Obsidian Graphite), and Clear/Tinted Liquid Glass appearances without triggering macOS icon boxing.
+- **Automatic Settings Migration**: On first launch, existing preferences, saved tabs, network connections, language packs, and syntax overrides under `~/Library/Application Support/Nimble Commander-Fork` are migrated automatically to `~/Library/Application Support/NC Fork`.
+- **Upgrading from 2.0.x**: Because the bundle filename changed to `NC Fork.app`, drag `NC Fork.app` into `/Applications`, launch it to verify your settings migrated, then remove the old `Nimble Commander-Fork.app` and update your Dock pin. Because of the new Bundle ID, macOS will ask once to re-approve Full Disk Access or Admin Mode (`System Settings → General → Login Items & Extensions`) if you use them.
+
+### Features
+- **Synchronize Folders**: Added a Total Commander-style folder synchronization window (`Command → Synchronize Folders…`) with asymmetric sync, subdirectory recursion, optional content comparison, date-ignore, direction filters, directory/filter history, and queued background sync.
+- **System Integration**: Added controls in *Settings → General* to register NC Fork as the default folder handler and/or default file viewer on macOS, with safe one-click restore.
+- **Unified Command & Folder Palette**: Press `⌘P` for fuzzy command search with section navigation, `⌃⌘P` for Spotlight-powered folder jumps, and `Esc` for an asynchronous *Open With* picker.
+- **`libghostty-vt` Integrated Terminal**: Replaced the legacy terminal backend with `libghostty-vt 1.0.2` running cleanly in the opposite panel (`⌥⌘O`), adding truecolor (`COLORTERM=truecolor`), CJK IME (`NSTextInputClient`), and smooth mouse/wheel handling.
+- **Transactional Archive Editing & OpenSSH SFTP**: Edit local ZIP, TAR, and unencrypted 7z archives directly inside panels (with a zero-recompression ZIP fast path); SFTP now runs over the system OpenSSH client, and network shares support custom ports.
+- **Panel Productivity**: Pressing Space on a folder displays instant brief info and async size calculation in the opposite panel; holding Shift while dragging shields against accidental subfolder drops; directory rename now supports *Keep Both*; external paths can open in a configurable tab or window.
+
+### UI & Defaults
+- **Modernized Settings Window**: Redesigned Preferences into a modern sidebar-driven Settings window with grouped cards and live search, and fixed first-open blank hotkeys and column layout glitches.
+- **18 WCAG-Audited Themes & Titlebar Sync**: Re-tuned all 18 bundled themes for crisp Light and Dark contrast, synchronized window titlebar appearance with the active theme, and added a one-click *Revert All Themes* option.
+- **Cleaner Out-of-the-Box Defaults**: Fresh installs now default to a clean 3-column List view (`Name`, `Size`, `Date Modified`), adaptive human-readable sizes (`2.5 MB` / `2.48 MB`), hidden files off, UTF-8 viewer fallback, `/bin/zsh` custom shell fallback, and a modernized toolbar operations status view (`NCOpsPoolView`). Also removed the legacy `View → Panels Position` menu and cleaned up unused config keys.
+
+### Performance, Safety & Stability
+- **Large-Directory & Selection Responsiveness**: Eliminated UI freezes on 20k+ item selections, moved FSEvents and Finder tag reading off the main thread without opening FDs, added a LIFO icon pipeline, stateless native viewer reads, a persistent XPC syntax highlighter, zero-allocation ASCII fuzzy quick-search, parallel bulk directory sizing, and a memory-aware directory cache.
+- **Data Safety & Concurrency Hardening**: Added atomic staged file overwrites, cross-volume move durability, safe batch-rename rollback reporting, hardened RoutedIO XPC/helper lifecycle, and resolved dozens of deadlocks, teardown races, and AppKit background-dealloc issues verified under ASAN and LLVM 23 `clang-tidy`.
+
+This build is signed with an Apple Development certificate (team 359W39ZS37) and is not notarised. On the first launch allow it in System Settings → Privacy & Security ("Open Anyway"), or remove the quarantine attribute (`xattr -dr com.apple.quarantine "/Applications/NC Fork.app"`) after verifying the published SHA256. Administrator Mode works: the privileged helper is signed with the same certificate.
 
 ## Version 2.0.2 (30 Nov 2026)
 

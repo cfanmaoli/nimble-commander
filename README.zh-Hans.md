@@ -1,14 +1,16 @@
 [![Build and Test](https://github.com/cfanmaoli/nimble-commander/actions/workflows/build.yml/badge.svg)](https://github.com/cfanmaoli/nimble-commander/actions/workflows/build.yml)
 
-# Nimble Commander-Fork
+# NC Fork
 
 [English](README.md) | **简体中文**
 
-Nimble Commander-Fork 是 [Nimble Commander](https://github.com/mikekazakov/nimble-commander) 的社区维护分支。
+NC Fork 是 [Nimble Commander](https://github.com/mikekazakov/nimble-commander) 的社区维护分支。
 Nimble Commander 是一款面向 macOS 的免费双栏文件管理器，主打速度、纯键盘操作和可定制性。
 
-上游在 1.9.0 发布后停止维护，本分支从该版本继续。界面、文档和文件格式沿用上游，只改了应用名称，
-以免和原项目混淆。
+上游在 1.9.0 发布后停止维护，本分支从该版本继续。自 **2.1.0** 起，应用由 **Nimble Commander-Fork**
+正式更名为 **NC Fork**，同步启用新 Bundle ID（`io.github.cfanmaoli.NCFork`）与全新原生 macOS 应用图标，
+菜单栏更简洁且可与原版 Nimble Commander 并存。旧版配置目录
+`~/Library/Application Support/Nimble Commander-Fork` 会在首次启动时自动迁移至 `NC Fork`。
 
 项目网站（含下载与更新说明）：[cfanmaoli.github.io/nc-website](https://cfanmaoli.github.io/nc-website/)。
 
@@ -25,29 +27,38 @@ Nimble Commander 是一款面向 macOS 的免费双栏文件管理器，主打�
 - 想参与翻译：语言文件集中放在 [nc-language](https://github.com/cfanmaoli/nc-language) 仓库，
   克隆后修改 `languages/en.json` 并提交 PR；也可以在本机导出 JSON、翻译后导入预览。不需要 Xcode。
 
-尚未翻译的还有 [WHATS_NEW.md](WHATS_NEW.md)、[Docs/Help.md](Docs/Help.md) 用户手册和部分开发文档，欢迎补充。
+用户手册已提供中文版：[Docs/Help.zh-Hans.md](Docs/Help.zh-Hans.md)；尚未翻译的还有 [WHATS_NEW.md](WHATS_NEW.md) 和部分开发文档，欢迎补充。
 
 ## 本分支的改动
 
-- **仅支持 Apple Silicon** —— 应用本身和所有随附的静态库都只构建 arm64，不再支持 Intel。
+- **同步文件夹** —— `命令 > 同步文件夹…` 提供类 Total Commander 风格的双栏目录同步面板，支持不对称模式、
+  递归子目录、按内容比较、忽略日期、方向过滤、目录与过滤器历史记录以及后台队列执行。
+- **系统集成** —— 可在 *设置 → 通用* 一键将 NC Fork 设为 macOS 默认文件夹处理器与默认文件查看器，并随时安全恢复。
+- **统一命令面板与目录跳转** —— `⌘P` 模糊检索命令、`⌃⌘P` Spotlight 快速跳转目录、`Esc` 异步唤出“打开方式”选择器。
+- **现代 `libghostty-vt` 内置终端** —— 对侧面板集成终端升级至 `libghostty-vt` 引擎，支持真彩色（`truecolor`）、
+  中文/CJK 输入法（`NSTextInputClient`）与平滑滚轮交互。
+- **事务式归档编辑与 OpenSSH SFTP** —— 可在面板内直接编辑本地 ZIP、TAR、未加密 7z 归档（ZIP 支持零重压快路径）；
+  SFTP 改用系统 OpenSSH 客户端并支持自定义端口挂载网络共享。
+- **现代化设置窗口与 18 套高可读主题** —— 侧边栏分组卡片式设置界面并支持实时搜索；全面校对 18 套内置主题
+  （Light、Dark、Classic、Solarized、Nord、Dracula、Gruvbox、One Dark、Tokyo Night、Catppuccin、GitHub、
+  Rosé Pine、Monokai），顶栏外观与主题同步，支持一键还原全部主题。
+- **仅支持 Apple Silicon** —— 应用本身和所有随附的静态库都只构建 arm64，不再支持 Intel（需 macOS 13 Ventura 及以上）。
 - **语言包** —— 应用只内置英文和简体中文；其它语言的翻译集中在
-  [nc-language](https://github.com/cfanmaoli/nc-language) 仓库，下载 JSON 后在 *偏好设置 → 语言* 导入即可，
+  [nc-language](https://github.com/cfanmaoli/nc-language) 仓库，下载 JSON 后在 *设置 → 语言* 导入即可，
   不需要 Xcode、重新编译或重新签名。详见 [Tools/language-packs.md](Tools/language-packs.md)。
-- **更多内置主题** —— 在原有的 Light、Dark、Classic 之外，新增 Solarized（亮/暗）、Nord、Dracula、
-  Gruvbox（亮/暗）、One Dark、Tokyo Night、Catppuccin（Mocha/Latte）、GitHub Dark 和 Monokai。
 - **平铺视图** —— `显示 > 平铺`（快捷键 `Option + Command + B`）把当前目录及其所有子目录里的文件和文件夹
   一次性列在同一个面板里，处理层级很深的目录时不用来回进出。
-- **支持废纸篓** —— 可以浏览 `~/.Trash` 和各磁盘的废纸篓（`/Volumes/*/.Trashes/<uid>`），一次清空全部，
-  也可以把条目放回原来的位置。
+- **废纸篓浏览与放回原处** —— 可以浏览 `~/.Trash` 和各卷废纸篓（`/Volumes/*/.Trashes/<uid>`），
+  并将条目放回原来的位置。
 - **可选的 RAR 支持** —— RAR 归档默认通过 libarchive 读取。如果需要完整的 RAR 支持（solid 压缩包、加密头与
   加密数据、多卷），可安装独立的 [ncrar-helper.app](https://github.com/cfanmaoli/ncrar-helper/releases)
   组件：它自己的代码采用 MIT 许可证，内置的 UnRAR 源码仍遵循 UnRAR 许可证；应用本身仍不包含任何专有代码。
-  安装后在 *偏好设置 → 压缩* 中启用，同一面板会显示是否已安装及版本号。详见
+  安装后在 *设置 → 压缩* 中启用，同一面板会显示是否已安装及版本号。详见
   [Docs/RarSupport.md](Docs/RarSupport.md)。
 - **压缩设置** —— 压缩对话框默认使用的归档格式（zip、7z、tar）、算法与级别都可以在
-  *偏好设置 → 压缩* 里设置。
-- **零散修复** —— 归档扫描可取消、快速过滤支持拼音首字母、快速过滤新增正则表达式模式、鼠标侧键前进/后退，
-  以及用本地证书签名后依然可用的特权助手。
+  *设置 → 压缩* 里设置。
+- **文件夹快速预览与体验增强** —— 对文件夹按空格即可在对侧展示摘要信息并异步计算大小；按住 Shift 拖拽防止误入子目录；
+  支持可取消的归档扫描、拼音首字母与正则快速过滤、鼠标侧键前进/后退，以及本地证书签名后依然可用的特权助手。
 
 
 ## 海量目录下的性能
@@ -90,7 +101,7 @@ Nimble Commander 是一款面向 macOS 的免费双栏文件管理器，主打�
 
 ## 文档
 
-用户手册见 [Docs/Help.md](Docs/Help.md)（英文）。
+用户手册见 [Docs/Help.zh-Hans.md](Docs/Help.zh-Hans.md)（简体中文）与 [Docs/Help.md](Docs/Help.md)（英文）。
 
 ## 更新日志
 
@@ -103,8 +114,8 @@ Nimble Commander 是一款面向 macOS 的免费双栏文件管理器，主打�
 
 ## 许可证
 
-Nimble Commander-Fork 以 GNU 通用公共许可证第 3 版发布。
-版权所有 (C) 2013-2026 Michael Kazakov，以及 Nimble Commander-Fork 的各位贡献者对其改动的部分。
+NC Fork 以 GNU 通用公共许可证第 3 版发布。
+版权所有 (C) 2013-2026 Michael Kazakov，以及 NC Fork 的各位贡献者对其改动的部分。
 
 可选的 RAR 支持组件（`ncrar-helper.app`）是独立程序：它自己的代码采用 MIT 许可证，内置的 UnRAR 源码由
 RARLAB 以 UnRAR 许可证分发；它不属于本应用，也不受 GPLv3 约束。

@@ -1,18 +1,18 @@
-// Copyright (C) 2017-2020 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov and Nimble Commander-Fork contributors.
+// Subject to GNU General Public License version 3.
 #include "SyncPanels.h"
 #include "../MainWindowFilePanelState.h"
 #include "../PanelController.h"
 #include <Panel/PanelData.h>
 #include "../Views/FilePanelMainSplitView.h"
-#include <NimbleCommander/Core/Alert.h>
+#include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <Base/dispatch_cpp.h>
 #include <Operations/Operation.h>
 #include <NimbleCommander/States/MainWindowController.h>
+#include <Viewer/InternalViewerWindowController.h>
+#include <Viewer/ViewerViewController.h>
 #include "../Views/DeepCompareWindowController.h"
-#include <Utility/StringExtras.h>
-#include <climits>
-#include <cstdlib>
-#include <sys/stat.h>
+#include <unordered_set>
 
 namespace nc::panel::actions {
 
@@ -72,49 +72,6 @@ bool CompareFoldersInDetail::Predicate(MainWindowFilePanelState *_target) const
     return left && right && left.isUniform && right.isUniform;
 }
 
-// Whether _inner is _outer or a folder inside it, on the native file system: compares the identity of _outer
-// with _inner's real path and each of its parents, so that symlinks, case and Unicode spelling don't matter.
-static bool IsSameOrInsideNative(const std::string &_inner, const std::string &_outer)
-{
-    struct stat outer;
-    if( stat(_outer.c_str(), &outer) != 0 )
-        return false;
-    char buffer[PATH_MAX];
-    if( realpath(_inner.c_str(), buffer) == nullptr )
-        return false;
-    std::string path = buffer;
-    while( true ) {
-        struct stat st;
-        if( stat(path.c_str(), &st) == 0 && st.st_dev == outer.st_dev && st.st_ino == outer.st_ino )
-            return true;
-        const auto slash = path.rfind('/');
-        if( slash == std::string::npos || path == "/" )
-            return false;
-        path = slash == 0 ? std::string("/") : path.substr(0, slash);
-    }
-}
-
-// The same for other file systems, by the paths alone. Compared with trailing slashes, so that "/a/b" is not
-// mistaken for a parent of "/a/bc", and case-folded where the file system ignores case.
-static bool AreNestedByPath(const std::string &_a, const std::string &_b, bool _case_insensitive)
-{
-    const auto normalized = [_case_insensitive](const std::string &_path) {
-        std::string result = _path; // paths that aren't valid UTF-8 are compared byte by byte
-        if( NSString *s = [NSString stringWithUTF8StdString:_path] ) {
-            if( _case_insensitive )
-                s = s.lowercaseString;
-            if( const char *const utf8 = s.precomposedStringWithCanonicalMapping.UTF8String )
-                result = utf8;
-        }
-        if( result.empty() || result.back() != '/' )
-            result += '/';
-        return result;
-    };
-    const std::string a = normalized(_a);
-    const std::string b = normalized(_b);
-    return a.starts_with(b) || b.starts_with(a);
-}
-
 void CompareFoldersInDetail::Perform(MainWindowFilePanelState *_target, id /*_sender*/) const
 {
     if( !Predicate(_target) )
@@ -124,36 +81,30 @@ void CompareFoldersInDetail::Perform(MainWindowFilePanelState *_target, id /*_se
     const std::string left_path = left.currentDirectoryPath;
     const std::string right_path = right.currentDirectoryPath;
 
-    // A folder compared with one of its own subfolders would be copied into itself.
-    bool nested = false;
-    if( left.vfs->IsNativeFS() && right.vfs->IsNativeFS() )
-        nested = IsSameOrInsideNative(left_path, right_path) || IsSameOrInsideNative(right_path, left_path);
-    else if( left.vfs == right.vfs )
-        nested = AreNestedByPath(left_path, right_path, !left.vfs->IsCaseSensitiveAtPath(left_path));
-    if( nested ) {
-        Alert *const alert = [[Alert alloc] init];
-        alert.messageText = NSLocalizedString(@"These folders can't be compared in detail",
-                                              "Compare Folders in Detail: refusing to compare nested folders");
-        alert.informativeText =
-            NSLocalizedString(@"One panel shows the same folder as the other, or a folder inside it.",
-                              "Compare Folders in Detail: refusing to compare nested folders");
-        [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
-        [alert beginSheetModalForWindow:_target.window
-                      completionHandler:^([[maybe_unused]] NSModalResponse _response){
-                      }];
-        return;
-    }
+    // Gather explicitly selected names from both panels for "Only selected in main window".
+    std::vector<std::string> selected_names;
+    std::unordered_set<std::string> seen;
+    const auto append_selected = [&](PanelController *_pc) {
+        for( auto &name : _pc.data.SelectedEntriesFilenames() ) {
+            if( seen.insert(name).second )
+                selected_names.push_back(std::move(name));
+        }
+    };
+    append_selected(left);
+    append_selected(right);
 
-    NCDeepCompareWindowController *const window = [[NCDeepCompareWindowController alloc] initWithLeftHost:left.vfs
-                                                                                                 leftPath:left_path
-                                                                                                rightHost:right.vfs
-                                                                                                rightPath:right_path];
+    NCDeepCompareWindowController *const window =
+        [[NCDeepCompareWindowController alloc] initWithLeftHost:left.vfs
+                                                       leftPath:left_path
+                                                      rightHost:right.vfs
+                                                      rightPath:right_path
+                                                  selectedNames:std::move(selected_names)];
     __weak MainWindowFilePanelState *weak_target = _target;
     window.enqueueOperation = [weak_target](const std::shared_ptr<nc::ops::Operation> &_operation, bool _first) {
         MainWindowFilePanelState *const target = weak_target;
         if( !target || !target.mainWindowController )
             return false;
-        // Refresh both panels when the copy is done, even if the comparison window was closed meanwhile.
+        // Refresh both panels when the operation finishes, even if the sync window was closed meanwhile.
         _operation->ObserveUnticketed(nc::ops::Operation::NotifyAboutFinish, [weak_target] {
             dispatch_to_main_queue([weak_target] {
                 if( MainWindowFilePanelState *const t = weak_target ) {
@@ -163,10 +114,45 @@ void CompareFoldersInDetail::Perform(MainWindowFilePanelState *_target, id /*_se
             });
         });
         [target.mainWindowController enqueueOperation:_operation];
-        // The copy shows its progress and any questions about existing items on the main window.
         if( _first )
             [target.window makeKeyAndOrderFront:nil];
         return true;
+    };
+    window.revealInPanel = [weak_target](bool _left_panel,
+                                         const VFSHostPtr &_host,
+                                         const std::string &_directory,
+                                         const std::string &_filename) {
+        MainWindowFilePanelState *const target = weak_target;
+        if( !target )
+            return;
+        PanelController *const pc = _left_panel ? target.leftPanelController : target.rightPanelController;
+        if( !pc )
+            return;
+        const auto request = std::make_shared<DirectoryChangeRequest>();
+        request->RequestedDirectory = _directory;
+        request->VFS = _host;
+        request->RequestFocusedEntry = _filename;
+        request->PerformAsynchronous = true;
+        request->InitiatedByUser = true;
+        [pc GoToDirWithContext:request];
+        [target.window makeKeyAndOrderFront:nil];
+    };
+    window.viewFile = [](const VFSHostPtr &_host, const std::string &_filepath) {
+        InternalViewerWindowController *const viewer = [NCAppDelegate.me retrieveInternalViewerWindowForPath:_filepath
+                                                                                                       onVFS:_host];
+        if( !viewer )
+            return;
+        if( viewer.internalViewerController.isOpened ) {
+            [viewer showWindow:nil];
+            return;
+        }
+        dispatch_to_background([viewer] {
+            const bool opened = [viewer performBackgrounOpening];
+            dispatch_to_main_queue([viewer, opened] {
+                if( opened )
+                    [viewer showAsFloatingWindow];
+            });
+        });
     };
     [window showOverWindow:_target.window];
 }

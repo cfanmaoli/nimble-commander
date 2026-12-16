@@ -35,6 +35,13 @@ public:
 
     /**
      * will not set .filename field.
+     * Uses fgetattrlist() on an already-open file descriptor to retrieve the data.
+     * returns 0 on success or errno value on error
+     */
+    static int ReadSingleEntryAttributesByFD(int _fd, const Callback &_cb);
+
+    /**
+     * will not set .filename field.
      * Initially, tries to open() path and use fgetattrlist() to retrieve the data.
      * In case of symlinks falls back to lstat() call.
      * returns 0 on success or errno value on error

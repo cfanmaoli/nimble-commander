@@ -1,6 +1,6 @@
 # 百万级文件性能评估
 
-> 评估对象：Nimble Commander-Fork（branch `evil`，commit 9669c1a74）
+> 评估对象：NC Fork（原名 Nimble Commander-Fork；历史基线 branch `evil`，commit 9669c1a74）
 > 评估日期：2026-11-06
 > 环境：macOS 27.2，30 核 Apple Silicon，外置 NVMe（APFS），1.5 TB 空闲
 

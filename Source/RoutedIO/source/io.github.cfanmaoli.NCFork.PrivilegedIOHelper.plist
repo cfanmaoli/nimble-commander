@@ -3,14 +3,14 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>info.filesmanager.Files.PrivilegedIOHelperV3</string>
+	<string>io.github.cfanmaoli.NCFork.PrivilegedIOHelper</string>
 	<key>BundleProgram</key>
-	<string>Contents/Library/LaunchServices/info.filesmanager.Files.PrivilegedIOHelperV3</string>
+	<string>Contents/Library/LaunchServices/io.github.cfanmaoli.NCFork.PrivilegedIOHelper</string>
 	<key>AssociatedBundleIdentifiers</key>
-	<string>info.filesmanager.Files</string>
+	<string>io.github.cfanmaoli.NCFork</string>
 	<key>MachServices</key>
 	<dict>
-		<key>info.filesmanager.Files.PrivilegedIOHelperV3</key>
+		<key>io.github.cfanmaoli.NCFork.PrivilegedIOHelper</key>
 		<true/>
 	</dict>
 </dict>

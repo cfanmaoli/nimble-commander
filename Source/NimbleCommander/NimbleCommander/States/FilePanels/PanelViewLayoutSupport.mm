@@ -242,7 +242,7 @@ const std::shared_ptr<const PanelViewLayout> PanelViewLayoutsStorage::LastResort
 
 const std::shared_ptr<const PanelViewLayout> PanelViewLayoutsStorage::DefaultLayout() const
 {
-    for( int i = 1; i >= 0; --i )
+    for( const int i : {2, 1, 0} )
         if( auto l = GetLayout(i) )
             if( !l->is_disabled() )
                 return l;
@@ -251,7 +251,7 @@ const std::shared_ptr<const PanelViewLayout> PanelViewLayoutsStorage::DefaultLay
 
 int PanelViewLayoutsStorage::DefaultLayoutIndex() const
 {
-    for( int i = 1; i >= 0; --i )
+    for( const int i : {2, 1, 0} )
         if( const auto l = GetLayout(i) )
             if( !l->is_disabled() )
                 return i;

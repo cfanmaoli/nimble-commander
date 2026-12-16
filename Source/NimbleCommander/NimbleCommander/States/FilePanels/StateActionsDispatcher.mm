@@ -81,13 +81,11 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
     struct Tags {
         int FocusLeft = -1;
         int FocusRight = -1;
-        int FocusTerminal = -1;
     };
     static const Tags tags = [&] {
         Tags t;
         t.FocusLeft = m_ActionsShortcutsManager->TagFromAction("panel.focus_left_panel").value();
         t.FocusRight = m_ActionsShortcutsManager->TagFromAction("panel.focus_right_panel").value();
-        t.FocusTerminal = m_ActionsShortcutsManager->TagFromAction("menu.view.panels_position.focusterminal").value();
         return t;
     }();
 
@@ -127,14 +125,6 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
         return true;
     }
 
-    if( hasTerminal ) {
-        if( event_action_tag == tags.FocusTerminal ) {
-            [self executeBySelectorIfValidOrBeep:@selector(OnViewPanelsPositionFocusOverlappedTerminal:)
-                                      withSender:self];
-            return true;
-        }
-    }
-
     return [super performKeyEquivalent:_event];
 }
 
@@ -159,10 +149,6 @@ static void Perform(SEL _sel, const StateActionsMap &_map, MainWindowFilePanelSt
 
 #define PERFORM Perform(_cmd, *m_AM, m_FS, sender)
 
-- (IBAction)OnViewPanelsPositionFocusOverlappedTerminal:(id)sender
-{
-    PERFORM;
-}
 - (IBAction)OnSwapPanels:(id)sender
 {
     PERFORM;

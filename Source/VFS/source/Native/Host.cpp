@@ -1096,7 +1096,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     };
 
     if( need_to_add_dot_dot ) {
-        Fetching::ReadSingleEntryAttributesByPath(io, path, [&](const Fetching::CallbackParams &_params) {
+        Fetching::ReadSingleEntryAttributesByFD(fd, [&](const Fetching::CallbackParams &_params) {
             Fetching::CallbackParams dotdot = _params;
             dotdot.filename = "..";
             cb_param(dotdot);

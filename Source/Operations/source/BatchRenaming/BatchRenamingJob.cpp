@@ -311,23 +311,30 @@ void BatchRenamingJob::Perform()
         }
 
         if( cycle_aborted ) {
-            bool rollback_ok = true;
+            // Roll back in reverse so temp_path never remains stranded on disk. The rollback renames are
+            // exclusive too: a file that appeared at an original name meanwhile must not be overwritten.
+            std::vector<std::pair<Error, std::string>> rollback_failures;
             for( size_t step = completed_in_cycle; step >= 1; --step ) {
                 const size_t c_idx = cycle[step];
-                if( !TryExclusiveOrSameInodeRename(m_Destination[c_idx], m_Source[c_idx]) ) {
-                    rollback_ok = false;
+                if( const auto rc = TryExclusiveOrSameInodeRename(m_Destination[c_idx], m_Source[c_idx]); !rc ) {
+                    rollback_failures.emplace_back(rc.error(), m_Destination[c_idx]);
                     break;
                 }
             }
-            if( rollback_ok ) {
-                if( const auto rb_rc = TryExclusiveOrSameInodeRename(temp_path, m_Source[pivot]); !rb_rc ) {
-                    rollback_ok = false;
-                    if( !IsStopped() )
-                        std::ignore = m_OnRenameError(rb_rc.error(), temp_path, *m_VFS);
-                }
+            if( rollback_failures.empty() ) {
+                if( const auto rb_rc = TryExclusiveOrSameInodeRename(temp_path, m_Source[pivot]); !rb_rc )
+                    rollback_failures.emplace_back(rb_rc.error(), temp_path);
             }
-            else if( !IsStopped() ) {
-                std::ignore = m_OnRenameError(Error{Error::POSIX, EIO}, temp_path, *m_VFS);
+            else {
+                // An earlier rollback step was blocked, so m_Source[pivot] is still occupied and temp_path
+                // remains stranded under its hidden staging name. Report it too for manual recovery.
+                rollback_failures.emplace_back(rollback_failures.front().first, temp_path);
+            }
+            // Report every item that could not be put back — even after cancellation — so hidden
+            // staging paths are never silently left behind.
+            for( const auto &[err, blocked_path] : rollback_failures ) {
+                if( m_OnRenameError(err, blocked_path, *m_VFS) == RenameErrorResolution::Stop )
+                    Stop();
             }
 
             if( done[pivot] == 0 ) {

@@ -3,12 +3,12 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>info.filesmanager.Files.PrivilegedIOHelperV3</string>
+	<string>io.github.cfanmaoli.NCFork.PrivilegedIOHelper</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>PrivilegedIOHelperV3</string>
+	<string>PrivilegedIOHelper</string>
 	<key>CFBundleVersion</key>
-	<string>3.0</string>
+	<string>1.0</string>
 </dict>
 </plist>

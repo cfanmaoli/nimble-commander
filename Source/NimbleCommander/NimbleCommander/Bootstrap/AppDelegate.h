@@ -86,19 +86,19 @@ class NativeHost;
 + (NCAppDelegate *)me;
 
 /**
- * Support dir, ~/Library/Application Support/Nimble Commander-Fork/.
+ * Support dir, ~/Library/Application Support/NC Fork/.
  * Is in Containers for Sandboxes versions
  */
 @property(nonatomic, readonly) const std::filesystem::path &supportDirectory;
 
 /**
- * By default this dir is ~/Library/Application Support/Nimble Commander-Fork/Config/.
+ * By default this dir is ~/Library/Application Support/NC Fork/Config/.
  * May change in the future.
  */
 @property(nonatomic, readonly) const std::filesystem::path &configDirectory;
 
 /**
- * This dir is ~/Library/Application Support/Nimble Commander-Fork/State/.
+ * This dir is ~/Library/Application Support/NC Fork/State/.
  */
 @property(nonatomic, readonly) const std::filesystem::path &stateDirectory;
 

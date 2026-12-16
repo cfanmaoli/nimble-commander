@@ -251,6 +251,7 @@ static NCAppDelegate *g_Me = nil;
         m_NativeFSManager = std::make_unique<nc::utility::NativeFSManagerImpl>();
         m_NativeHost = std::make_shared<nc::vfs::NativeHost>(*m_NativeFSManager, *m_FSEventsFileUpdate);
         CheckDefaultsReset();
+        [self migrateLegacyBundleDefaultsIfNeeded];
         m_SupportDirectory = nc::AppDelegate::SupportDirectory();
         // A settings import is staged by the previous run; it has to land on disk before the config
         // objects read their files, which happens in setupConfigs below.
@@ -383,7 +384,6 @@ static NCAppDelegate *g_Me = nil;
     if( nc::base::AmISandboxed() ) {
         hide("menu.view.show_terminal_in_opposite_panel");
         hide("menu.view.sync_terminal_with_panel");
-        hide("menu.view.panels_position.focusterminal");
         hide("menu.file.execute_in_terminal");
         hide("menu.file.feed_filename_to_terminal");
         hide("menu.file.feed_filenames_to_terminal");
@@ -417,7 +417,7 @@ static NCAppDelegate *g_Me = nil;
         // setup Sparkle updater stuff
         NSMenuItem *item = [[NSMenuItem alloc] init];
         item.title = NSLocalizedString(@"Check for Updates...",
-                                       "Menu item title for check if any Nimble Commander-Fork updates are available");
+                                       "Menu item title for check if any NC Fork updates are available");
         item.target = NCBootstrapSharedSUUpdaterInstance();
         item.action = NCBootstrapSUUpdaterAction();
         [[NSApp.mainMenu itemAtIndex:0].submenu insertItem:item atIndex:1];

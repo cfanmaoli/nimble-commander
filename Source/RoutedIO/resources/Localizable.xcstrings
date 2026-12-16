@@ -7,13 +7,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Please authenticate as an Administrator to provide Nimble Commander-Fork additional rights"
+            "value" : "Please authenticate as an Administrator to provide NC Fork additional rights"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请以管理员身份进行认证，以向 Nimble Commander-Fork 提供额外权限"
+            "value" : "请以管理员身份进行认证，以向 NC Fork 提供额外权限"
           }
         }
       }
@@ -24,13 +24,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Please authenticate as an Administrator to allow Nimble Commander-Fork install additional components."
+            "value" : "Please authenticate as an Administrator to allow NC Fork install additional components."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请以管理员身份进行认证，以允许 Nimble Commander-Fork 安装附加组件。"
+            "value" : "请以管理员身份进行认证，以允许 NC Fork 安装附加组件。"
           }
         }
       }

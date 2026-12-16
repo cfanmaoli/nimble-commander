@@ -27,6 +27,7 @@ namespace fs = std::filesystem;
 
 constexpr auto kPendingDirectoryName = ".pending-upstream-import";
 constexpr auto kOriginalSupportDirectoryName = "Nimble Commander";
+constexpr auto kLegacyForkSupportDirectoryName = "Nimble Commander-Fork";
 constexpr auto kMASContainerSuffix = "Library/Containers/info.filesmanager.Files/Data/Library/Application Support";
 constexpr std::uintmax_t kMaxJSONFileSize = 64ull * 1024 * 1024;
 constexpr std::uintmax_t kMaxImportSize = 512ull * 1024 * 1024;
@@ -219,9 +220,81 @@ bool HasCoreSettings(const fs::path &_root)
     return fs::exists(_root / "Config/Config.json", ec) || fs::exists(_root / "State/State.json", ec);
 }
 
+bool DirectoryContainsOnlyEmptySubdirs(const fs::path &_dir)
+{
+    std::error_code ec;
+    for( fs::recursive_directory_iterator it(_dir, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end;
+         it.increment(ec) ) {
+        const auto st = it->symlink_status(ec);
+        if( ec || !fs::is_directory(st) )
+            return false;
+    }
+    return !ec;
+}
+
 } // namespace
 
 namespace nc::upstream {
+
+bool MigrateLegacyForkSupportDirectory(const fs::path &_app_support_root,
+                                       const fs::path &_target_support_dir,
+                                       std::string &_error)
+{
+    _error.clear();
+    if( _app_support_root.empty() || _target_support_dir.empty() )
+        return true;
+
+    const fs::path legacy = _app_support_root / kLegacyForkSupportDirectoryName;
+    std::error_code ec;
+    const auto legacy_status = fs::symlink_status(legacy, ec);
+    if( ec || fs::is_symlink(legacy_status) || !fs::is_directory(legacy_status) )
+        return true;
+
+    const fs::path target =
+        _target_support_dir.has_filename() ? _target_support_dir : _target_support_dir.parent_path();
+    const auto target_status = fs::symlink_status(target, ec);
+    const bool target_exists = !ec && fs::exists(target_status);
+    if( target_exists ) {
+        if( fs::equivalent(legacy, target, ec) && !ec )
+            return true;
+        if( fs::is_symlink(target_status) || !fs::is_directory(target_status) )
+            return true;
+        if( !DirectoryContainsOnlyEmptySubdirs(target) )
+            return true;
+        fs::remove_all(target, ec);
+        if( ec ) {
+            _error = "unable to clear empty target support directory: " + ec.message();
+            return false;
+        }
+    }
+
+    fs::rename(legacy, target, ec);
+    if( !ec )
+        return true;
+
+    // Cross-device or unexpected rename failure: copy into a staging sibling and swap atomically.
+    const fs::path staging = _app_support_root / ".migrating-nc-fork";
+    fs::remove_all(staging, ec);
+    ec.clear();
+    fs::create_directories(staging, ec);
+    if( ec ) {
+        _error = "unable to create migration staging directory: " + ec.message();
+        return false;
+    }
+    std::uintmax_t total = 0;
+    if( !CopyTree(legacy, staging, total, _error) ) {
+        fs::remove_all(staging, ec);
+        return false;
+    }
+    fs::rename(staging, target, ec);
+    if( ec ) {
+        _error = "unable to finalize support directory migration: " + ec.message();
+        fs::remove_all(staging, ec);
+        return false;
+    }
+    return true;
+}
 
 std::optional<ImportPlan> DiscoverIn(const fs::path &_home, const fs::path &_fork_support_directory)
 {
@@ -511,10 +584,10 @@ void PromptToImport(const fs::path &_fork_support_directory)
         NSAlert *const alert = [[NSAlert alloc] init];
         alert.messageText = NSLocalizedString(@"No Nimble Commander settings found",
                                               "Alert title when the original app's settings cannot be located");
-        alert.informativeText = NSLocalizedString(
-            @"Nimble Commander-Fork looked for the settings of the original Nimble Commander app but didn't "
-            @"find any.",
-            "Alert text when the original app's settings cannot be located");
+        alert.informativeText =
+            NSLocalizedString(@"NC Fork looked for the settings of the original Nimble Commander app but didn't "
+                              @"find any.",
+                              "Alert text when the original app's settings cannot be located");
         [alert addButtonWithTitle:NSLocalizedString(@"OK", "Generic OK button")];
         [alert runModal];
         return;
@@ -528,7 +601,7 @@ void PromptToImport(const fs::path &_fork_support_directory)
         stringWithFormat:NSLocalizedString(@"Settings were found at:\n"
                                            @"%@\n\n"
                                            @"Importing replaces the current preferences and saved tabs; they are "
-                                           @"backed up first. Nimble Commander-Fork then restarts.",
+                                           @"backed up first. NC Fork then restarts.",
                                            "Settings import explanation, %@ is the source path"),
                          FromPath(plan->source_root)];
     [alert

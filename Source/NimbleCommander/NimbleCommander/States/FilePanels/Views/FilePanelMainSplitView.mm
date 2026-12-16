@@ -5,9 +5,7 @@
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include "FilePanelsTabbedHolder.h"
 #include "FilePanelMainSplitView.h"
-#include <Utility/ActionsShortcutsManager.h>
 #include <Utility/ObjCpp.h>
-#include <Base/dispatch_cpp.h>
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -15,7 +13,6 @@
 
 static constexpr double g_MidGuideGap = 24.;
 static constexpr double g_MinPanelWidth = 120.;
-static constexpr double g_ResizingGran = 14.;
 static constexpr double g_DividerThickness = 1.;
 static constexpr double g_DefaultSplitRatio = 0.5;
 
@@ -32,7 +29,6 @@ static constexpr double g_DefaultSplitRatio = 0.5;
     // programmatic setPosition:ofDividerAtIndex:), never during window resize. Consumed in
     // splitViewDidResizeSubviews: so window resizes never feed rounded/clamped widths back into m_SplitRatio.
     bool m_PendingUserDividerMove;
-    const nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
 }
 
 @synthesize splitRatio = m_SplitRatio;
@@ -51,7 +47,6 @@ static constexpr double g_DefaultSplitRatio = 0.5;
 {
     self = [super initWithFrame:_frame];
     if( self ) {
-        m_ActionsShortcutsManager = &_actions_shortcuts_manager;
         m_ActiveRatioKey.clear();
         m_SplitRatio = g_DefaultSplitRatio;
         m_SplitRatios[m_ActiveRatioKey] = m_SplitRatio;
@@ -61,11 +56,11 @@ static constexpr double g_DefaultSplitRatio = 0.5;
         self.delegate = self;
 
         FilePanelsTabbedHolder *th1 = [[FilePanelsTabbedHolder alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
-                                                            actionsShortcutsManager:*m_ActionsShortcutsManager
+                                                            actionsShortcutsManager:_actions_shortcuts_manager
                                                                       themesManager:_themes_manager];
         [self addSubview:th1];
         FilePanelsTabbedHolder *th2 = [[FilePanelsTabbedHolder alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
-                                                            actionsShortcutsManager:*m_ActionsShortcutsManager
+                                                            actionsShortcutsManager:_actions_shortcuts_manager
                                                                       themesManager:_themes_manager];
         [self addSubview:th2];
 
@@ -327,121 +322,6 @@ static constexpr double g_DefaultSplitRatio = 0.5;
 - (bool)isViewOverlayed:(NSView *)_v
 {
     return m_BasicViews[0] == _v || m_BasicViews[1] == _v;
-}
-
-- (BOOL)performKeyEquivalent:(NSEvent *)_event
-{
-    struct Tags {
-        int move_left = -1;
-        int move_right = -1;
-    };
-    static const Tags tags = [&] {
-        Tags t;
-        t.move_left = m_ActionsShortcutsManager->TagFromAction("menu.view.panels_position.move_left").value();
-        t.move_right = m_ActionsShortcutsManager->TagFromAction("menu.view.panels_position.move_right").value();
-        return t;
-    }();
-
-    const std::optional<int> event_action_tag = m_ActionsShortcutsManager->FirstOfActionTagsFromShortcut(
-        {reinterpret_cast<const int *>(&tags), sizeof(tags) / sizeof(int)},
-        nc::utility::ActionShortcut::EventData(_event));
-
-    if( event_action_tag == tags.move_left ) {
-        [self OnViewPanelsPositionMoveLeft:self];
-        return true;
-    }
-
-    if( event_action_tag == tags.move_right ) {
-        [self OnViewPanelsPositionMoveRight:self];
-        return true;
-    }
-
-    return [super performKeyEquivalent:_event];
-}
-
-- (IBAction)OnViewPanelsPositionMoveLeft:(id) [[maybe_unused]] sender
-{
-    dispatch_assert_main_queue();
-    if( self.subviews.count < 2 )
-        return;
-
-    const double available = self.bounds.size.width - g_DividerThickness;
-    if( available < 2. * g_MinPanelWidth ) {
-        NSBeep();
-        return;
-    }
-
-    NSView *const v1 = self.subviews[0];
-    NSView *const v2 = self.subviews[1];
-    NSRect left = v1.frame;
-    NSRect right = v2.frame;
-
-    const double new_left = std::max(g_MinPanelWidth, left.size.width - g_ResizingGran);
-    if( new_left == left.size.width ) {
-        NSBeep();
-        return;
-    }
-
-    left.size.width = new_left;
-    right.origin.x = new_left + g_DividerThickness;
-    right.size.width = available - new_left;
-
-    v1.frame = left;
-    v2.frame = right;
-    [self captureSplitRatioFromSubviews];
-    [self display];
-}
-
-- (IBAction)OnViewPanelsPositionMoveRight:(id) [[maybe_unused]] sender
-{
-    dispatch_assert_main_queue();
-    if( self.subviews.count < 2 )
-        return;
-
-    const double available = self.bounds.size.width - g_DividerThickness;
-    if( available < 2. * g_MinPanelWidth ) {
-        NSBeep();
-        return;
-    }
-
-    NSView *const v1 = self.subviews[0];
-    NSView *const v2 = self.subviews[1];
-    NSRect left = v1.frame;
-    NSRect right = v2.frame;
-
-    const double max_left = available - g_MinPanelWidth;
-    const double new_left = std::min(max_left, left.size.width + g_ResizingGran);
-    if( new_left == left.size.width ) {
-        NSBeep();
-        return;
-    }
-
-    left.size.width = new_left;
-    right.origin.x = new_left + g_DividerThickness;
-    right.size.width = available - new_left;
-
-    v1.frame = left;
-    v2.frame = right;
-    [self captureSplitRatioFromSubviews];
-    [self display];
-}
-
-- (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)_item
-{
-    static const int move_left_tag =
-        m_ActionsShortcutsManager->TagFromAction("menu.view.panels_position.move_left").value();
-    static const int move_right_tag =
-        m_ActionsShortcutsManager->TagFromAction("menu.view.panels_position.move_right").value();
-
-    const long item_tag = _item.tag;
-    if( item_tag == move_left_tag ) {
-        return self.subviews.count >= 2 && self.subviews[0].frame.size.width > g_MinPanelWidth;
-    }
-    if( item_tag == move_right_tag ) {
-        return self.subviews.count >= 2 && self.subviews[1].frame.size.width > g_MinPanelWidth;
-    }
-
-    return true;
 }
 
 - (void)splitViewDidResizeSubviews:(NSNotification *) [[maybe_unused]] _notification

@@ -1,4 +1,4 @@
-# Releasing a new version of Nimble Commander-Fork
+# Releasing a new version of NC Fork
 *This is a checklist of various steps to take to release a new version, after the actual work is done.*
 
 ## Step 1: Update dependencies
@@ -59,7 +59,7 @@ Administrator Mode, with the same wording everywhere:
 
 Every note offers both routes, followed by the command:
 
-    xattr -dr com.apple.quarantine "/Applications/Nimble Commander-Fork.app"
+    xattr -dr com.apple.quarantine "/Applications/NC Fork.app"
 
 (the helper's notes use `/Applications/ncrar-helper.app`). Say that the attribute records where the
 download came from, so it should only be removed after the published SHA256 has been checked. Do
@@ -76,7 +76,7 @@ for the complete matrix, the full `clang-tidy` and the integration tests.
 Create the version tag **before** building, on the exact commit that was tested, and check it out:
 
 ```sh
-git tag -a vX.Y.Z -m "Nimble Commander-Fork vX.Y.Z"
+git tag -a vX.Y.Z -m "NC Fork vX.Y.Z"
 git checkout vX.Y.Z
 ```
 

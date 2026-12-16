@@ -1,5 +1,6 @@
 // Copyright (C) 2016-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "PreferencesWindowToolsTab.h"
+#include "SettingsModernUI.h"
 #include <Panel/ExternalTools.h>
 #include <Base/dispatch_cpp.h>
 #include <Utility/StringExtras.h>
@@ -18,6 +19,7 @@ using nc::panel::ExternalTool;
 @property(nonatomic) IBOutlet NSPopUpButton *toolStartupMode;
 @property(nonatomic) IBOutlet NSSegmentedControl *toolsAddRemove;
 @property(nonatomic) IBOutlet NSMenu *parametersMenu;
+@property(nonatomic) IBOutlet NSButton *chooseApplicationButton;
 @property(nonatomic) IBOutlet NSButton *addParameterButton;
 @property(nonatomic) bool anySelected;
 @property(readonly, nonatomic) bool haveCommandLineTools;
@@ -26,6 +28,33 @@ using nc::panel::ExternalTool;
 @end
 
 static auto g_MyPrivateTableViewDataType = @"com.magnumbytes.nc.pref.PreferencesWindowToolsTabPrivateTableViewDataType";
+
+static void ConfigureAccessoryButton(NSButton *_button,
+                                     NSString *_symbol_name,
+                                     NSString *_fallback_title,
+                                     NSString *_accessibility_label)
+{
+    if( !_button )
+        return;
+    _button.bezelStyle = NSBezelStylePush;
+    _button.controlSize = NSControlSizeRegular;
+    _button.toolTip = _accessibility_label;
+    if( NSImage *symbol = [NSImage imageWithSystemSymbolName:_symbol_name
+                                    accessibilityDescription:_accessibility_label] ) {
+        NSImageSymbolConfiguration *const cfg =
+            [NSImageSymbolConfiguration configurationWithPointSize:12.5 weight:NSFontWeightRegular];
+        symbol = [symbol imageWithSymbolConfiguration:cfg];
+        [symbol setTemplate:true];
+        _button.image = symbol;
+        _button.title = @"";
+        _button.imagePosition = NSImageOnly;
+    }
+    else {
+        _button.image = nil;
+        _button.title = _fallback_title;
+        _button.imagePosition = NSNoImage;
+    }
+}
 
 static bool AskUserToDeleteTool()
 {
@@ -53,6 +82,7 @@ static bool AskUserToDeleteTool()
 @synthesize toolStartupMode;
 @synthesize toolsAddRemove;
 @synthesize parametersMenu;
+@synthesize chooseApplicationButton;
 @synthesize addParameterButton;
 @synthesize anySelected;
 
@@ -110,6 +140,21 @@ static bool AskUserToDeleteTool()
     });
 
     [self.toolsTable registerForDraggedTypes:@[g_MyPrivateTableViewDataType]];
+    ConfigureAccessoryButton(
+        self.chooseApplicationButton,
+        @"folder",
+        @"…",
+        NSLocalizedStringFromTable(@"Choose Application…", @"Preferences", "Tools preferences: choose application"));
+    ConfigureAccessoryButton(
+        self.addParameterButton,
+        @"plus",
+        @"+",
+        NSLocalizedStringFromTable(@"Insert Parameter…", @"Preferences", "Tools preferences: insert parameter"));
+    NSView *const xib_view = self.view;
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
+                                                                  minimumWidth:640.0
+                                                                 minimumHeight:360.0
+                                                                        insets:NSEdgeInsetsZero];
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] tableView

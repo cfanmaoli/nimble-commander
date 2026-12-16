@@ -55,7 +55,7 @@ void InformAboutPrivilegedHelperApprovalRequired()
     const auto msg = NSLocalizedString(@"Approval Required for Admin Mode",
                                        "Alert title when SMAppService privileged daemon requires approval");
     const auto info = NSLocalizedString(
-        @"Enable Nimble Commander-Fork in System Settings \u2192 General \u2192 Login Items & Extensions, then turn "
+        @"Enable NC Fork in System Settings \u2192 General \u2192 Login Items & Extensions, then turn "
         @"Admin Mode on again.",
         "Alert text explaining how to approve the privileged helper daemon in System Settings");
 

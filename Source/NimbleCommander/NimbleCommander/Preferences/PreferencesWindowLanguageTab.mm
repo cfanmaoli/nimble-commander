@@ -1,5 +1,6 @@
-// Copyright (C) 2026 cfanmaoli. Subject to GNU General Public License version 3.
+// Copyright (C) 2026 cfanmaoli and Nimble Commander-Fork contributors. Subject to GNU General Public License version 3.
 #include "PreferencesWindowLanguageTab.h"
+#include "SettingsModernUI.h"
 #include "../Core/LanguagePack.h"
 
 #include <cstdint>
@@ -9,12 +10,12 @@
 
 using namespace std::literals;
 
-static NSString *FromStd(const std::string &_string)
+namespace {
+
+NSString *FromStd(const std::string &_string)
 {
     return [NSString stringWithUTF8String:_string.c_str()];
 }
-
-namespace {
 
 enum class EntryKind : std::uint8_t {
     FollowSystem,
@@ -27,146 +28,120 @@ struct Entry {
     std::string value;
 };
 
+NSStackView *MakeHorizontalGroup(NSArray<NSView *> *_views)
+{
+    NSStackView *const stack = [NSStackView stackViewWithViews:_views];
+    stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    stack.alignment = NSLayoutAttributeCenterY;
+    stack.spacing = 8.0;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    return stack;
+}
+
 } // namespace
 
 @implementation PreferencesWindowLanguageTab {
+    NCSettingsFormView *m_FormView;
     NSPopUpButton *m_LanguagePopup;
     NSButton *m_RestartButton;
     NSPopUpButton *m_PackPopup;
-    NSTextField *m_PackValue;
-    NSTextField *m_Status;
+    NCSettingsRow *m_PackRow;
+    NCSettingsCaptionLabel *m_Status;
     NSButton *m_RemoveButton;
     std::vector<Entry> m_Entries;
     std::vector<nc::lang::PackInfo> m_Packs;
 }
 
+- (instancetype)init
+{
+    return [super initWithNibName:nil bundle:nil];
+}
+
 - (void)loadView
 {
-    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 580, 350)];
+    m_FormView = [[NCSettingsFormView alloc] initWithInitialWidth:560.0];
 
-    NSTextField *const title =
-        [NSTextField labelWithString:NSLocalizedStringFromTable(
-                                         @"Language Packs", @"Preferences", "Language preferences tab title")];
-    title.font = [NSFont boldSystemFontOfSize:13];
-    title.frame = NSMakeRect(20, 314, 540, 18);
-    title.autoresizingMask = NSViewMaxYMargin;
-    [root addSubview:title];
-
-    NSTextField *const description =
-        [NSTextField wrappingLabelWithString:
-                         NSLocalizedStringFromTable(
-                             @"You can translate the interface of Nimble Commander-Fork into another language, or "
-                             @"use a translation made by someone else. Export the current language, replace the "
-                             @"text with your own translation, then import the file back and restart the app.",
-                             @"Preferences",
-                             "Language preferences tab description")];
-    description.font = [NSFont systemFontOfSize:11];
-    description.textColor = NSColor.secondaryLabelColor;
-    description.frame = NSMakeRect(20, 234, 540, 72);
-    description.autoresizingMask = NSViewMaxYMargin;
-    [root addSubview:description];
-
-    NSBox *const separator = [[NSBox alloc] initWithFrame:NSMakeRect(20, 220, 540, 1)];
-    separator.boxType = NSBoxSeparator;
-    separator.autoresizingMask = NSViewMaxYMargin;
-    [root addSubview:separator];
-
-    NSTextField *const language_label =
-        [NSTextField labelWithString:NSLocalizedStringFromTable(
-                                         @"Interface language:", @"Preferences", "Language preferences tab label")];
-    language_label.frame = NSMakeRect(20, 186, 110, 17);
-    [root addSubview:language_label];
-
-    m_LanguagePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(132, 180, 300, 26)];
+    // Section 1: Interface Language
+    m_LanguagePopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    m_LanguagePopup.translatesAutoresizingMaskIntoConstraints = NO;
+    [m_LanguagePopup.widthAnchor constraintGreaterThanOrEqualToConstant:190.0].active = YES;
     m_LanguagePopup.target = self;
     m_LanguagePopup.action = @selector(onLanguageChanged:);
-    [root addSubview:m_LanguagePopup];
 
-    // One click to apply a language change - no "are you sure?" in between.
     m_RestartButton =
         [NSButton buttonWithTitle:NSLocalizedStringFromTable(
                                       @"Restart to Apply", @"Preferences", "Language preferences tab button")
                            target:self
                            action:@selector(onRestart:)];
-    m_RestartButton.frame = NSMakeRect(440, 179, 120, 28);
-    m_RestartButton.autoresizingMask = NSViewMinXMargin;
-    [root addSubview:m_RestartButton];
 
-    NSTextField *const pack_label =
-        [NSTextField labelWithString:NSLocalizedStringFromTable(
-                                         @"Language pack:", @"Preferences", "Language preferences tab label")];
-    pack_label.frame = NSMakeRect(20, 148, 110, 17);
-    [root addSubview:pack_label];
+    NCSettingsCard *const language_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [language_card
+        addRow:[NCSettingsRow rowWithTitle:NSLocalizedStringFromTable(
+                                               @"Interface language", @"Preferences", "Language preferences tab label")
+                                  subtitle:NSLocalizedStringFromTable(
+                                               @"A restart is required for a language change to take effect.",
+                                               @"Preferences",
+                                               "Language preferences tab hint")
+                              trailingView:MakeHorizontalGroup(@[m_LanguagePopup, m_RestartButton])]];
 
-    m_PackPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(132, 142, 320, 26)];
+    [m_FormView
+        addSectionWithTitle:NSLocalizedStringFromTable(
+                                @"Interface Language", @"Preferences", "Language preferences section title")
+                       card:language_card
+                     footer:NSLocalizedStringFromTable(
+                                @"You can translate the interface of NC Fork into another language, or "
+                                @"use a translation made by someone else. Export the current language, replace the "
+                                @"text with your own translation, then import the file back and restart the app.",
+                                @"Preferences",
+                                "Language preferences tab description")];
+
+    // Section 2: Language Packs
+    m_PackPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    m_PackPopup.translatesAutoresizingMaskIntoConstraints = NO;
+    [m_PackPopup.widthAnchor constraintGreaterThanOrEqualToConstant:190.0].active = YES;
     m_PackPopup.target = self;
     m_PackPopup.action = @selector(onPackSelectionChanged:);
-    [root addSubview:m_PackPopup];
-
-    m_PackValue = [NSTextField labelWithString:@""];
-    m_PackValue.font = [NSFont systemFontOfSize:11];
-    m_PackValue.textColor = NSColor.secondaryLabelColor;
-    m_PackValue.frame = NSMakeRect(134, 120, 420, 16);
-    m_PackValue.lineBreakMode = NSLineBreakByTruncatingMiddle;
-    [root addSubview:m_PackValue];
 
     m_RemoveButton = [NSButton
         buttonWithTitle:NSLocalizedStringFromTable(@"Remove", @"Preferences", "Language preferences tab button")
                  target:self
                  action:@selector(onRemove:)];
-    m_RemoveButton.frame = NSMakeRect(480, 138, 80, 30);
-    m_RemoveButton.autoresizingMask = NSViewMinXMargin;
-    [root addSubview:m_RemoveButton];
+
+    m_PackRow = [NCSettingsRow
+        rowWithTitle:NSLocalizedStringFromTable(@"Language pack", @"Preferences", "Language preferences tab label")
+            subtitle:@" "
+        trailingView:MakeHorizontalGroup(@[m_PackPopup, m_RemoveButton])];
 
     NSButton *const export_button =
         [NSButton buttonWithTitle:NSLocalizedStringFromTable(
                                       @"Export Current Language…", @"Preferences", "Language preferences tab button")
                            target:self
                            action:@selector(onExport:)];
-    export_button.frame = NSMakeRect(18, 78, 190, 32);
-    [root addSubview:export_button];
 
     NSButton *const import_button =
         [NSButton buttonWithTitle:NSLocalizedStringFromTable(
                                       @"Import Language File…", @"Preferences", "Language preferences tab button")
                            target:self
                            action:@selector(onImport:)];
-    import_button.frame = NSMakeRect(216, 78, 190, 32);
-    [root addSubview:import_button];
 
-    NSTextField *const hint =
-        [NSTextField wrappingLabelWithString:NSLocalizedStringFromTable(
-                                                 @"A restart is required for a language change to take effect.",
-                                                 @"Preferences",
-                                                 "Language preferences tab hint")];
-    hint.font = [NSFont systemFontOfSize:11];
-    hint.textColor = NSColor.secondaryLabelColor;
-    hint.frame = NSMakeRect(20, 50, 540, 17);
-    [root addSubview:hint];
+    NCSettingsCard *const packs_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [packs_card addRow:m_PackRow];
+    [packs_card
+        addRow:[NCSettingsRow rowWithTitle:NSLocalizedStringFromTable(@"Translation files",
+                                                                      @"Preferences",
+                                                                      "Language preferences: translation files label")
+                                  subtitle:nil
+                              trailingView:MakeHorizontalGroup(@[export_button, import_button])]];
 
-    m_Status = [NSTextField wrappingLabelWithString:@""];
-    m_Status.font = [NSFont systemFontOfSize:11];
-    m_Status.textColor = NSColor.secondaryLabelColor;
-    m_Status.frame = NSMakeRect(20, 8, 540, 38);
-    [root addSubview:m_Status];
+    [m_FormView
+        addSectionWithTitle:NSLocalizedStringFromTable(@"Language Packs", @"Preferences", "Language preferences title")
+                       card:packs_card
+                     footer:nil];
 
-    // All xib-based preference tabs are 730 points wide. Keep this programmatic content at its
-    // natural width but centre it in a root of the same width, so that selecting this tab does not
-    // shrink the preferences window.
-    NSView *const content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 580, 350)];
-    for( NSView *const view in root.subviews.copy )
-        [content addSubview:view];
-    content.translatesAutoresizingMaskIntoConstraints = NO;
-    [root addSubview:content];
-    [NSLayoutConstraint activateConstraints:@[
-        [content.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
-        [content.topAnchor constraintEqualToAnchor:root.topAnchor],
-        [content.widthAnchor constraintEqualToConstant:580],
-        [content.heightAnchor constraintEqualToConstant:350],
-    ]];
-    root.frame = NSMakeRect(0, 0, 730, 350);
+    m_Status = [NCSettingsCaptionLabel captionWithText:@""];
+    [m_FormView addFullWidthView:m_Status topSpacing:10.0];
 
-    self.view = root;
+    self.view = m_FormView;
     [self refresh];
 }
 
@@ -177,7 +152,6 @@ struct Entry {
 
 - (void)refresh
 {
-    // menu indices include the separators, so every real item carries its index into m_Entries
     m_Entries.clear();
     [m_LanguagePopup removeAllItems];
 
@@ -221,8 +195,6 @@ struct Entry {
     }
     [m_LanguagePopup selectItemAtIndex:selected_index < 0 ? 0 : selected_index];
 
-    // The second popup picks *which* installed pack the Remove button applies to, so that a
-    // pack can be deleted without activating it first.
     m_Packs = nc::lang::ListPacks();
     [m_PackPopup removeAllItems];
     NSInteger pack_selection = -1;
@@ -237,7 +209,7 @@ struct Entry {
         [m_PackPopup selectItemAtIndex:0];
         m_PackPopup.enabled = NO;
         m_RemoveButton.enabled = NO;
-        m_PackValue.stringValue = @"";
+        m_PackRow.subtitleLabel.stringValue = @"";
     }
     else {
         m_PackPopup.enabled = YES;
@@ -245,13 +217,15 @@ struct Entry {
         [m_PackPopup selectItemAtIndex:pack_selection < 0 ? 0 : pack_selection];
         [self updatePackInfo];
     }
+    [m_FormView relayout];
 }
 
 - (void)updatePackInfo
 {
     const NSInteger index = m_PackPopup.indexOfSelectedItem;
     if( index < 0 || index >= static_cast<NSInteger>(m_Packs.size()) ) {
-        m_PackValue.stringValue = @"";
+        m_PackRow.subtitleLabel.stringValue = @"";
+        [m_FormView relayout];
         return;
     }
     const nc::lang::PackInfo &pack = m_Packs[static_cast<std::size_t>(index)];
@@ -279,28 +253,14 @@ struct Entry {
         info = [info stringByAppendingFormat:@" · %@",
                                              NSLocalizedStringFromTable(
                                                  @"in use", @"Preferences", "Language preferences tab status")];
-    m_PackValue.stringValue = info;
+    m_PackRow.subtitleLabel.stringValue = info;
+    [m_FormView relayout];
 }
 
 - (void)setStatus:(NSString *)_status
 {
     m_Status.stringValue = _status ?: @"";
-}
-
-- (void)offerRestart
-{
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText =
-        NSLocalizedStringFromTable(@"Restart Required", @"Preferences", "Language preferences tab restart prompt");
-    alert.informativeText =
-        NSLocalizedStringFromTable(@"The interface language will change the next time Nimble Commander-Fork starts.",
-                                   @"Preferences",
-                                   "Language preferences tab restart prompt");
-    [alert addButtonWithTitle:NSLocalizedStringFromTable(
-                                  @"Restart Now", @"Preferences", "Language preferences tab button")];
-    [alert addButtonWithTitle:NSLocalizedStringFromTable(@"Later", @"Preferences", "Language preferences tab button")];
-    if( [alert runModal] == NSAlertFirstButtonReturn )
-        nc::lang::RelaunchApplication();
+    [m_FormView relayout];
 }
 
 - (NSString *)identifier
@@ -310,8 +270,6 @@ struct Entry {
 
 - (NSImage *)toolbarItemImage
 {
-    // deliberately an asset, not an SF Symbol: rasterising a vector glyph while the window is
-    // being laid out during termination trips an assertion inside CoreUI
     return [NSImage imageNamed:@"preferences.toolbar.language"];
 }
 
@@ -337,9 +295,6 @@ struct Entry {
             nc::lang::SetActiveLanguageSelection("pack:" + entry.value);
             break;
     }
-    // Rebuilding the popup while its own action is still being dispatched leaves AppKit looking
-    // at a menu that is being torn down - do it on the next runloop turn. No modal here: the
-    // "Restart to Apply" button next to the popup is the deliberate way to apply the change.
     dispatch_async(dispatch_get_main_queue(), ^{
       [self refresh];
       [self setStatus:NSLocalizedStringFromTable(@"A restart is required for a language change to take effect.",
@@ -350,14 +305,11 @@ struct Entry {
 
 - (void)onRestart:(id) [[maybe_unused]] _sender
 {
-    // the button is the deliberate way to apply a change, so ask once before dropping whatever
-    // the user is doing in the other windows
     NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText = NSLocalizedStringFromTable(@"Restart Nimble Commander-Fork to apply the new language?",
-                                                   @"Preferences",
-                                                   "Language preferences tab restart confirmation");
+    alert.messageText = NSLocalizedStringFromTable(
+        @"Restart NC Fork to apply the new language?", @"Preferences", "Language preferences tab restart confirmation");
     alert.informativeText =
-        NSLocalizedStringFromTable(@"The interface language will change the next time Nimble Commander-Fork starts.",
+        NSLocalizedStringFromTable(@"The interface language will change the next time NC Fork starts.",
                                    @"Preferences",
                                    "Language preferences tab restart prompt");
     [alert addButtonWithTitle:NSLocalizedStringFromTable(
@@ -417,13 +369,12 @@ struct Entry {
     }
 
     NSMutableString *const message = [NSMutableString string];
-    [message
-        appendFormat:NSLocalizedStringFromTable(
-                         @"Imported %@ entries for “%@”.\n\nRestart Nimble Commander-Fork to see the new language.",
-                         @"Preferences",
-                         "Language preferences tab import result"),
-                     @(stats.imported),
-                     FromStd(stats.display_name)];
+    [message appendFormat:NSLocalizedStringFromTable(
+                              @"Imported %@ entries for “%@”.\n\nRestart NC Fork to see the new language.",
+                              @"Preferences",
+                              "Language preferences tab import result"),
+                          @(stats.imported),
+                          FromStd(stats.display_name)];
     if( stats.skipped_empty )
         [message appendFormat:@"\n\n%@",
                               [NSString stringWithFormat:NSLocalizedStringFromTable(
@@ -515,7 +466,6 @@ struct Entry {
         return;
     }
     [self refresh];
-    // only the pack that was actually in use needs a restart to disappear from the UI
     [self setStatus:was_active
                         ? NSLocalizedStringFromTable(@"A restart is required for a language change to take effect.",
                                                      @"Preferences",

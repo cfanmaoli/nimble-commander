@@ -10,8 +10,10 @@
 #include <Utility/PathManip.h>
 #include <Utility/StringExtras.h>
 #include <VFS/Native.h>
+#include <VFS/VFSEasyOps.h>
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <fmt/format.h>
 #include <iostream>
 #include <ranges>
@@ -189,6 +191,7 @@ void CopyingJob::ProcessItems()
     Statistics().CommitEstimated(Statistics::SourceType::Bytes, m_SourceItems.TotalRegBytes());
 
     VFSHost::WriteBatchGuard dst_batch(m_DestinationHost);
+    const auto cleanup_staged_dirs = at_scope_end([this] { CleanupStagedDirectoryReplacements(); });
 
     enum class SubtreeState : uint8_t {
         Normal = 0,
@@ -221,8 +224,19 @@ void CopyingJob::ProcessItems()
         bool subtree_moved = false;
         const auto step_result = ProcessItemNo(index, subtree_moved);
 
-        if( step_result == StepResult::Skipped )
+        if( step_result == StepResult::Skipped ) {
             subtree_state[static_cast<size_t>(index)] = SubtreeState::Skipped;
+            if( !m_StagedDirectoryReplacements.empty() ) {
+                int ancestor = m_SourceItems.ItemParentIndex(index);
+                while( ancestor >= 0 ) {
+                    for( auto &staged : m_StagedDirectoryReplacements ) {
+                        if( staged.source_index == ancestor )
+                            staged.has_skipped_descendant = true;
+                    }
+                    ancestor = m_SourceItems.ItemParentIndex(ancestor);
+                }
+            }
+        }
         else if( subtree_moved )
             subtree_state[static_cast<size_t>(index)] = SubtreeState::Moved;
 
@@ -242,11 +256,6 @@ void CopyingJob::ProcessItems()
 
     // Do a timestamp fixup if required afterwards
     ApplyTimestampsFixups();
-    if( BlockIfPaused(); IsStopped() )
-        return;
-
-    // Re-apply immutable directory flags only after permissions and timestamps are finalized
-    ApplyFlagsFixups();
     if( BlockIfPaused(); IsStopped() )
         return;
 
@@ -280,6 +289,16 @@ void CopyingJob::ProcessItems()
         Stop();
         return;
     }
+
+    if( !CommitStagedDirectoryReplacements() ) {
+        Stop();
+        return;
+    }
+
+    // Re-apply immutable directory flags only after permissions, timestamps, and staged installs are finalized
+    ApplyFlagsFixups();
+    if( BlockIfPaused(); IsStopped() )
+        return;
 
     if( !m_Options.docopy && m_IsDestinationHostNative && !m_SourceItemsToDelete.empty() ) {
         if( const auto sync_rc = SyncMovedDestinationParentDirs(); !sync_rc ) {
@@ -434,6 +453,11 @@ CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number, bool &_subtre
         step_result = ProcessSymlinkItem(source_host, source_path, destination_path, nonexistent_dst_req_handler);
 
     if( step_result == StepResult::Ok ) {
+        if( auto *const staged = FindStagedReplacementForItem(_item_number) ) {
+            // Defer reporting success (and first-written path) until the staged folder is actually installed.
+            staged->deferred_processed_items.push_back(_item_number);
+            return step_result;
+        }
         const auto guard = std::lock_guard{m_FirstWrittenPathLock};
         if( !m_FirstWrittenDestinationPath )
             m_FirstWrittenDestinationPath = destination_path;
@@ -607,7 +631,7 @@ std::string CopyingJob::ComposeDestinationNameForItemInDB(int _src_item_index, c
 
 std::string CopyingJob::ComposeDestinationNameForItem(int _src_item_index) const
 {
-    return ComposeDestinationNameForItemInDB(_src_item_index, m_SourceItems);
+    return RewriteStagedDestinationPath(ComposeDestinationNameForItemInDB(_src_item_index, m_SourceItems));
 }
 
 CopyingJob::PathCompositionType CopyingJob::AnalyzeInitialDestination(std::string &_result_destination,
@@ -709,6 +733,14 @@ CopyingJob::StepResult CopyingJob::BuildDestinationDirectory() const
 std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceItems()
 {
     copying::SourceItems db;
+    m_ScanIncompleteItemIndices.clear();
+    const auto mark_incomplete = [&](int _dir_index) {
+        int cur = _dir_index;
+        while( cur >= 0 ) {
+            m_ScanIncompleteItemIndices.push_back(cur);
+            cur = db.ItemParentIndex(cur);
+        }
+    };
     const auto stat_flags = m_Options.preserve_symlinks ? VFSFlags::F_NoFollow : 0;
 
     for( auto &i : m_VFSListingItems ) {
@@ -722,10 +754,11 @@ std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceI
         std::function<StepResult(int _parent_ind,
                                  const std::string &_full_relative_path,
                                  const std::string &_item_name)> // need function holder for recursion to work
-            scan_item = [this, &db, stat_flags, host_indx, &host, base_dir_indx, &active_dirs, &scan_item](
-                            int _parent_ind,
-                            const std::string &_full_relative_path,
-                            const std::string &_item_name) -> StepResult {
+            scan_item =
+                [this, &db, &mark_incomplete, stat_flags, host_indx, &host, base_dir_indx, &active_dirs, &scan_item](
+                    int _parent_ind,
+                    const std::string &_full_relative_path,
+                    const std::string &_item_name) -> StepResult {
             // compose a full path for current entry
             const std::string path = db.BaseDir(base_dir_indx) + _full_relative_path;
 
@@ -739,6 +772,7 @@ std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceI
                 }
                 switch( m_OnCantAccessSourceItem(exp_st.error(), path, host) ) {
                     case CantAccessSourceItemResolution::Skip:
+                        mark_incomplete(_parent_ind);
                         return StepResult::Skipped;
                     case CantAccessSourceItemResolution::Stop:
                         return StepResult::Stop;
@@ -770,6 +804,7 @@ std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceI
                         switch( m_OnCantAccessSourceItem(Error{Error::POSIX, ELOOP}, path, host) ) {
                             case CantAccessSourceItemResolution::Skip:
                             case CantAccessSourceItemResolution::Retry:
+                                mark_incomplete(_parent_ind);
                                 return StepResult::Skipped;
                             case CantAccessSourceItemResolution::Stop:
                                 return StepResult::Stop;
@@ -827,6 +862,7 @@ std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceI
                             break;
                         switch( m_OnCantAccessSourceItem(rc.error(), path, host) ) {
                             case CantAccessSourceItemResolution::Skip:
+                                mark_incomplete(my_indx);
                                 return StepResult::Skipped;
                             case CantAccessSourceItemResolution::Stop:
                                 return StepResult::Stop;
@@ -2646,6 +2682,7 @@ CopyingJob::StepResult CopyingJob::CopyNativeDirectoryToNativeDirectory(vfs::Nat
 {
     auto &io = routedio::RoutedIO::Default;
 
+    std::string target_path = _dst_path;
     bool need_mkdir = true;
     struct stat dst_stat_buf{};
     if( io.lstat(_dst_path.c_str(), &dst_stat_buf) != -1 ) {
@@ -2658,32 +2695,32 @@ CopyingJob::StepResult CopyingJob::CopyNativeDirectoryToNativeDirectory(vfs::Nat
                 case NotADirectoryResolution::Overwrite:
                     break;
             }
+            if( IsScanIncomplete(m_CurrentlyProcessingSourceItemIndex) ) {
+                // At least one item inside this folder was skipped during scan: do not replace
+                // the existing destination file with an incomplete directory.
+                return StepResult::Skipped;
+            }
+            // Keep the existing file intact until the replacement directory and all of its
+            // children have been copied and verified.
             while( true ) {
-                if( io.unlink(_dst_path.c_str()) == 0 )
+                const std::string candidate = copying::MakeSiblingStagingPath(_dst_path);
+                if( io.mkdir(candidate.c_str(), copying::g_NewDirectoryMode) == 0 ) {
+                    target_path = candidate;
+                    need_mkdir = false;
+                    m_StagedDirectoryReplacements.push_back(
+                        {.source_index = m_CurrentlyProcessingSourceItemIndex,
+                         .dst_path = std::string(utility::PathManip::WithoutTrailingSlashes(_dst_path)),
+                         .staged_path = target_path});
                     break;
-                const Error error{Error::POSIX, errno};
-                if( IsNativeLockedItemNoFollow(error, _dst_path) ) {
-                    switch( m_OnCantDeleteLockedItem(error, _dst_path, _native_host) ) {
-                        case LockedItemResolution::Unlock:
-                            if( const auto step = UnlockNativeItemNoFollow(_dst_path, _native_host);
-                                step == StepResult::Ok )
-                                continue;
-                            else
-                                return step;
-                        case LockedItemResolution::Retry:
-                            continue;
-                        case LockedItemResolution::Skip:
-                            return StepResult::Skipped;
-                        case LockedItemResolution::Stop:
-                            return StepResult::Stop;
-                    }
                 }
-                switch( m_OnCantDeleteDestinationFile(error, _dst_path, _native_host) ) {
-                    case CantDeleteDestinationFileResolution::Skip:
+                if( errno == EEXIST )
+                    continue;
+                switch( m_OnCantCreateDestinationDir(Error{Error::POSIX, errno}, _dst_path, _native_host) ) {
+                    case CantCreateDestinationDirResolution::Skip:
                         return StepResult::Skipped;
-                    case CantDeleteDestinationFileResolution::Stop:
+                    case CantCreateDestinationDirResolution::Stop:
                         return StepResult::Stop;
-                    case CantDeleteDestinationFileResolution::Retry:
+                    case CantCreateDestinationDirResolution::Retry:
                         continue;
                 }
             }
@@ -2695,7 +2732,7 @@ CopyingJob::StepResult CopyingJob::CopyNativeDirectoryToNativeDirectory(vfs::Nat
 
     if( need_mkdir ) {
         while( true ) {
-            const auto rc = io.mkdir(_dst_path.c_str(), copying::g_NewDirectoryMode);
+            const auto rc = io.mkdir(target_path.c_str(), copying::g_NewDirectoryMode);
             if( rc == 0 )
                 break;
             switch( m_OnCantCreateDestinationDir(Error{Error::POSIX, errno}, _dst_path, _native_host) ) {
@@ -2715,7 +2752,7 @@ CopyingJob::StepResult CopyingJob::CopyNativeDirectoryToNativeDirectory(vfs::Nat
         return StepResult::Ok;
     const auto clean_src_fd = at_scope_end([&] { close(src_fd); });
 
-    int dst_fd = io.open(_dst_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int dst_fd = io.open(target_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if( dst_fd == -1 )
         return StepResult::Ok;
     const auto clean_dst_fd = at_scope_end([&] { close(dst_fd); });
@@ -2727,12 +2764,12 @@ CopyingJob::StepResult CopyingJob::CopyNativeDirectoryToNativeDirectory(vfs::Nat
     if( m_Options.copy_unix_flags ) {
         const mode_t mode = src_stat.st_mode & copying::g_ChModMask;
         // Always record permission fixup because mkdir() is masked by process umask.
-        m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path}, .mode = mode});
+        m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{target_path}, .mode = mode});
 
         fchflags(dst_fd, src_stat.st_flags & ~static_cast<uint32_t>(UF_IMMUTABLE | SF_IMMUTABLE));
         if( (src_stat.st_flags & UF_IMMUTABLE) != 0 ) {
             m_TargetFlagsFixupEpilogue.push_back(
-                {.path = std::filesystem::path{_dst_path},
+                {.path = std::filesystem::path{target_path},
                  .flags = src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | SF_IMMUTABLE)});
         }
         if( acl_t acl = acl_get_fd_np(src_fd, ACL_TYPE_EXTENDED) ) {
@@ -2745,10 +2782,10 @@ CopyingJob::StepResult CopyingJob::CopyNativeDirectoryToNativeDirectory(vfs::Nat
         CopyXattrsFromNativeFDToNativeFD(src_fd, dst_fd);
 
     if( m_Options.copy_unix_owners )
-        io.lchown(_dst_path.c_str(), src_stat.st_uid, src_stat.st_gid);
+        io.lchown(target_path.c_str(), src_stat.st_uid, src_stat.st_gid);
 
     if( m_Options.copy_file_times ) {
-        m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path},
+        m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{target_path},
                                                   .atime = src_stat.st_atimespec,
                                                   .mtime = src_stat.st_mtimespec,
                                                   .ctime = src_stat.st_ctimespec,
@@ -2765,6 +2802,7 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToNativeDirectory(VFSHost &_s
 {
     auto &io = routedio::RoutedIO::Default;
 
+    std::string target_path = _dst_path;
     bool need_mkdir = true;
     struct stat dst_stat_buf{};
     if( io.lstat(_dst_path.c_str(), &dst_stat_buf) != -1 ) {
@@ -2777,32 +2815,32 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToNativeDirectory(VFSHost &_s
                 case NotADirectoryResolution::Overwrite:
                     break;
             }
+            if( IsScanIncomplete(m_CurrentlyProcessingSourceItemIndex) ) {
+                // At least one item inside this folder was skipped during scan: do not replace
+                // the existing destination file with an incomplete directory.
+                return StepResult::Skipped;
+            }
+            // Keep the existing file intact until the replacement directory and all of its
+            // children have been copied and verified.
             while( true ) {
-                if( io.unlink(_dst_path.c_str()) == 0 )
+                const std::string candidate = copying::MakeSiblingStagingPath(_dst_path);
+                if( io.mkdir(candidate.c_str(), copying::g_NewDirectoryMode) == 0 ) {
+                    target_path = candidate;
+                    need_mkdir = false;
+                    m_StagedDirectoryReplacements.push_back(
+                        {.source_index = m_CurrentlyProcessingSourceItemIndex,
+                         .dst_path = std::string(utility::PathManip::WithoutTrailingSlashes(_dst_path)),
+                         .staged_path = target_path});
                     break;
-                const Error error{Error::POSIX, errno};
-                if( IsNativeLockedItemNoFollow(error, _dst_path) ) {
-                    switch( m_OnCantDeleteLockedItem(error, _dst_path, _dst_host) ) {
-                        case LockedItemResolution::Unlock:
-                            if( const auto step = UnlockNativeItemNoFollow(_dst_path, _dst_host);
-                                step == StepResult::Ok )
-                                continue;
-                            else
-                                return step;
-                        case LockedItemResolution::Retry:
-                            continue;
-                        case LockedItemResolution::Skip:
-                            return StepResult::Skipped;
-                        case LockedItemResolution::Stop:
-                            return StepResult::Stop;
-                    }
                 }
-                switch( m_OnCantDeleteDestinationFile(error, _dst_path, _dst_host) ) {
-                    case CantDeleteDestinationFileResolution::Skip:
+                if( errno == EEXIST )
+                    continue;
+                switch( m_OnCantCreateDestinationDir(Error{Error::POSIX, errno}, _dst_path, _dst_host) ) {
+                    case CantCreateDestinationDirResolution::Skip:
                         return StepResult::Skipped;
-                    case CantDeleteDestinationFileResolution::Stop:
+                    case CantCreateDestinationDirResolution::Stop:
                         return StepResult::Stop;
-                    case CantDeleteDestinationFileResolution::Retry:
+                    case CantCreateDestinationDirResolution::Retry:
                         continue;
                 }
             }
@@ -2814,7 +2852,7 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToNativeDirectory(VFSHost &_s
 
     if( need_mkdir ) {
         while( true ) {
-            const auto rc = io.mkdir(_dst_path.c_str(), copying::g_NewDirectoryMode);
+            const auto rc = io.mkdir(target_path.c_str(), copying::g_NewDirectoryMode);
             if( rc == 0 )
                 break;
             switch( m_OnCantCreateDestinationDir(Error{Error::POSIX, errno}, _dst_path, _dst_host) ) {
@@ -2839,11 +2877,11 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToNativeDirectory(VFSHost &_s
     if( m_Options.copy_unix_flags ) {
         const mode_t mode = src_stat_buffer.mode & copying::g_ChModMask;
         if( mode != copying::g_NewDirectoryMode )
-            m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path}, .mode = mode});
+            m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{target_path}, .mode = mode});
 
         if( src_stat_buffer.meaning.flags ) {
             std::ignore =
-                _dst_host.SetFlags(_dst_path,
+                _dst_host.SetFlags(target_path,
                                    src_stat_buffer.flags & ~static_cast<uint32_t>(UF_IMMUTABLE | SF_IMMUTABLE),
                                    VFSFlags::F_NoFollow);
         }
@@ -2855,13 +2893,13 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToNativeDirectory(VFSHost &_s
             const auto src_flags = VFSFlags::OF_Read | VFSFlags::OF_Directory | VFSFlags::OF_ShLock;
             if( auto &src_file = **exp_src_file; src_file.Open(src_flags) ) {
                 if( src_file.XAttrCount() > 0 )
-                    CopyXattrsFromVFSFileToPath(src_file, _dst_path.c_str());
+                    CopyXattrsFromVFSFileToPath(src_file, target_path.c_str());
             }
         }
     }
 
     if( m_Options.copy_file_times ) {
-        m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path},
+        m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{target_path},
                                                   .atime = src_stat_buffer.atime,
                                                   .mtime = src_stat_buffer.mtime,
                                                   .ctime = src_stat_buffer.ctime,
@@ -2892,6 +2930,7 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToVFSDirectory(VFSHost &_src_
         }
     }
 
+    std::string target_path = _dst_path;
     bool need_mkdir = true;
     if( const auto dst_st = m_DestinationHost->Stat(_dst_path, VFSFlags::F_NoFollow) ) {
         if( !S_ISDIR(dst_st->mode) ) {
@@ -2903,16 +2942,32 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToVFSDirectory(VFSHost &_src_
                 case NotADirectoryResolution::Overwrite:
                     break;
             }
+            if( IsScanIncomplete(m_CurrentlyProcessingSourceItemIndex) ) {
+                // At least one item inside this folder was skipped during scan: do not replace
+                // the existing destination file with an incomplete directory.
+                return StepResult::Skipped;
+            }
             while( true ) {
-                const std::expected<void, Error> rc = m_DestinationHost->Unlink(_dst_path);
-                if( rc )
+                const std::string candidate = copying::MakeSiblingStagingPath(_dst_path);
+                const std::expected<void, Error> rc =
+                    m_DestinationHost->CreateDirectory(candidate, copying::g_NewDirectoryMode);
+                if( rc ) {
+                    target_path = candidate;
+                    need_mkdir = false;
+                    m_StagedDirectoryReplacements.push_back(
+                        {.source_index = m_CurrentlyProcessingSourceItemIndex,
+                         .dst_path = std::string(utility::PathManip::WithoutTrailingSlashes(_dst_path)),
+                         .staged_path = target_path});
                     break;
-                switch( m_OnCantDeleteDestinationFile(rc.error(), _dst_path, *m_DestinationHost) ) {
-                    case CantDeleteDestinationFileResolution::Skip:
+                }
+                if( rc.error() == Error{Error::POSIX, EEXIST} )
+                    continue;
+                switch( m_OnCantCreateDestinationDir(rc.error(), _dst_path, *m_DestinationHost) ) {
+                    case CantCreateDestinationDirResolution::Skip:
                         return StepResult::Skipped;
-                    case CantDeleteDestinationFileResolution::Stop:
+                    case CantCreateDestinationDirResolution::Stop:
                         return StepResult::Stop;
-                    case CantDeleteDestinationFileResolution::Retry:
+                    case CantCreateDestinationDirResolution::Retry:
                         continue;
                 }
             }
@@ -2925,7 +2980,7 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToVFSDirectory(VFSHost &_src_
     if( need_mkdir ) {
         while( true ) {
             const std::expected<void, Error> rc =
-                m_DestinationHost->CreateDirectory(_dst_path, copying::g_NewDirectoryMode);
+                m_DestinationHost->CreateDirectory(target_path, copying::g_NewDirectoryMode);
             if( rc )
                 break;
             switch( m_OnCantCreateDestinationDir(rc.error(), _dst_path, *m_DestinationHost) ) {
@@ -2943,7 +2998,7 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToVFSDirectory(VFSHost &_src_
         // change unix mode - only schedule if needed
         const mode_t mode = src_st.mode & copying::g_ChModMask;
         if( mode != copying::g_NewDirectoryMode )
-            m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path}, .mode = mode});
+            m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{target_path}, .mode = mode});
 
         // TODO: chflags??
     }
@@ -2953,7 +3008,7 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToVFSDirectory(VFSHost &_src_
         // TODO: currently silently ignoring the result of chtime, that's wrong
         // NOLINTBEGIN(bugprone-unused-return-value)
         m_DestinationHost->SetTimes(
-            _dst_path, src_st.btime.tv_sec, src_st.mtime.tv_sec, src_st.ctime.tv_sec, src_st.atime.tv_sec);
+            target_path, src_st.btime.tv_sec, src_st.mtime.tv_sec, src_st.ctime.tv_sec, src_st.atime.tv_sec);
         // NOLINTEND(bugprone-unused-return-value)
     }
 
@@ -3579,6 +3634,327 @@ std::expected<void, std::pair<Error, std::string>> CopyingJob::SyncMovedDestinat
             return std::unexpected(std::pair{Error{Error::POSIX, sync_err}, dir_path});
     }
     return {};
+}
+
+std::string CopyingJob::RewriteStagedDestinationPath(std::string _path) const
+{
+    for( const auto &staged : m_StagedDirectoryReplacements ) {
+        if( staged.staged_path.empty() )
+            continue;
+        if( _path == staged.dst_path )
+            return staged.staged_path;
+        if( _path.size() > staged.dst_path.size() && _path.starts_with(staged.dst_path) &&
+            _path[staged.dst_path.size()] == '/' ) {
+            _path.replace(0, staged.dst_path.size(), staged.staged_path);
+            return _path;
+        }
+    }
+    return _path;
+}
+
+CopyingJob::StagedDirectoryReplacement *CopyingJob::FindStagedReplacementForItem(int _source_index) const noexcept
+{
+    if( m_StagedDirectoryReplacements.empty() || _source_index < 0 )
+        return nullptr;
+    int cur = _source_index;
+    while( cur >= 0 ) {
+        for( auto &staged : m_StagedDirectoryReplacements ) {
+            if( !staged.staged_path.empty() && staged.source_index == cur )
+                return &staged;
+        }
+        cur = m_SourceItems.ItemParentIndex(cur);
+    }
+    return nullptr;
+}
+
+bool CopyingJob::IsScanIncomplete(int _source_index) const noexcept
+{
+    return _source_index >= 0 &&
+           std::ranges::find(m_ScanIncompleteItemIndices, _source_index) != m_ScanIncompleteItemIndices.end();
+}
+
+bool CopyingJob::CommitStagedDirectoryReplacements()
+{
+    if( m_StagedDirectoryReplacements.empty() )
+        return true;
+
+    const auto rewrite_moved_and_flags = [&](const std::string &_from, const std::string &_to) {
+        for( auto &dir : m_MovedDestinationParentDirs ) {
+            if( dir == _from )
+                dir = _to;
+            else if( dir.size() > _from.size() && dir.starts_with(_from) && dir[_from.size()] == '/' )
+                dir.replace(0, _from.size(), _to);
+        }
+        for( auto &fix : m_TargetFlagsFixupEpilogue ) {
+            std::string p = fix.path.native();
+            if( p == _from )
+                fix.path = std::filesystem::path{_to};
+            else if( p.size() > _from.size() && p.starts_with(_from) && p[_from.size()] == '/' ) {
+                p.replace(0, _from.size(), _to);
+                fix.path = std::filesystem::path{std::move(p)};
+            }
+        }
+    };
+
+    const auto drop_moved_and_flags = [&](const std::string &_prefix) {
+        const auto under_prefix = [&](const std::string &_p) {
+            return _p == _prefix ||
+                   (_p.size() > _prefix.size() && _p.starts_with(_prefix) && _p[_prefix.size()] == '/');
+        };
+        std::erase_if(m_MovedDestinationParentDirs, under_prefix);
+        std::erase_if(m_TargetFlagsFixupEpilogue,
+                      [&](const FlagsFixup &_fix) { return under_prefix(_fix.path.native()); });
+    };
+
+    const auto drop_source_subtree_from_delete = [&](int _root_index) {
+        if( _root_index < 0 )
+            return;
+        std::erase_if(m_SourceItemsToDelete, [&](unsigned _idx) {
+            int cur = static_cast<int>(_idx);
+            while( cur >= 0 ) {
+                if( cur == _root_index )
+                    return true;
+                cur = m_SourceItems.ItemParentIndex(cur);
+            }
+            return false;
+        });
+    };
+
+    const auto report_deferred_items = [&](StagedDirectoryReplacement &_staged, const ItemStatus _status) {
+        if( _status == ItemStatus::Processed ) {
+            const auto guard = std::lock_guard{m_FirstWrittenPathLock};
+            if( !m_FirstWrittenDestinationPath )
+                m_FirstWrittenDestinationPath = _staged.dst_path;
+        }
+        for( const int idx : _staged.deferred_processed_items ) {
+            auto &host = m_SourceItems.ItemHost(idx);
+            const auto path = m_SourceItems.ComposeFullPath(idx);
+            TellItemReport(ItemStateReport{.host = host, .path = std::string_view(path), .status = _status});
+        }
+        _staged.deferred_processed_items.clear();
+    };
+
+    const auto discard_staged = [&](StagedDirectoryReplacement &_staged) {
+        drop_moved_and_flags(_staged.staged_path);
+        drop_source_subtree_from_delete(_staged.source_index);
+        DeleteStagedDirectory(_staged.staged_path);
+        _staged.staged_path.clear();
+        report_deferred_items(_staged, ItemStatus::Skipped);
+    };
+
+    for( auto &staged : m_StagedDirectoryReplacements ) {
+        if( staged.staged_path.empty() )
+            continue;
+        if( BlockIfPaused(); IsStopped() )
+            return false;
+
+        if( staged.has_skipped_descendant || IsScanIncomplete(staged.source_index) ) {
+            // At least one item inside the replacement folder was skipped during scan or copy:
+            // do not replace the original destination file with an incomplete directory.
+            discard_staged(staged);
+            continue;
+        }
+
+        if( m_IsDestinationHostNative ) {
+            auto &io = routedio::RoutedIO::Default;
+            auto &native_host = dynamic_cast<vfs::NativeHost &>(*m_DestinationHost);
+
+            struct stat dst_stat{};
+            const bool dst_exists = io.lstat(staged.dst_path.c_str(), &dst_stat) == 0;
+            if( dst_exists && S_ISDIR(dst_stat.st_mode) ) {
+                std::ignore =
+                    m_OnDestinationFileWriteError(Error{Error::POSIX, EEXIST}, staged.dst_path, *m_DestinationHost);
+                return false;
+            }
+
+            bool swapped = false;
+            if( !dst_exists ) {
+                if( io.rename(staged.staged_path.c_str(), staged.dst_path.c_str()) == 0 ) {
+                    swapped = true;
+                }
+                else {
+                    std::ignore =
+                        m_OnDestinationFileWriteError(Error{Error::POSIX, errno}, staged.dst_path, *m_DestinationHost);
+                    return false;
+                }
+            }
+            else if( !io.isrouted() &&
+                     ::renamex_np(staged.staged_path.c_str(), staged.dst_path.c_str(), RENAME_SWAP) == 0 ) {
+                // Atomically swapped: staged.staged_path now holds the old non-directory file.
+                std::ignore = io.unlink(staged.staged_path.c_str());
+                swapped = true;
+            }
+
+            if( !swapped ) {
+                std::string backup_path;
+                bool has_backup = false;
+                bool skip_this = false;
+                while( true ) {
+                    backup_path = copying::MakeSiblingStagingPath(staged.dst_path);
+                    if( io.rename(staged.dst_path.c_str(), backup_path.c_str()) == 0 ) {
+                        has_backup = true;
+                        break;
+                    }
+                    const int err = errno;
+                    if( err == ENOENT )
+                        break;
+                    if( err == EEXIST )
+                        continue;
+                    const Error error{Error::POSIX, err};
+                    if( IsNativeLockedItemNoFollow(error, staged.dst_path) ) {
+                        switch( m_OnCantDeleteLockedItem(error, staged.dst_path, native_host) ) {
+                            case LockedItemResolution::Unlock:
+                                if( const auto step = UnlockNativeItemNoFollow(staged.dst_path, native_host);
+                                    step == StepResult::Ok )
+                                    continue;
+                                else if( step == StepResult::Skipped ) {
+                                    skip_this = true;
+                                    break;
+                                }
+                                else {
+                                    return false;
+                                }
+                            case LockedItemResolution::Retry:
+                                continue;
+                            case LockedItemResolution::Skip:
+                                skip_this = true;
+                                break;
+                            case LockedItemResolution::Stop:
+                                return false;
+                        }
+                        if( skip_this )
+                            break;
+                    }
+                    switch( m_OnCantDeleteDestinationFile(error, staged.dst_path, native_host) ) {
+                        case CantDeleteDestinationFileResolution::Skip:
+                            skip_this = true;
+                            break;
+                        case CantDeleteDestinationFileResolution::Stop:
+                            return false;
+                        case CantDeleteDestinationFileResolution::Retry:
+                            continue;
+                    }
+                    if( skip_this )
+                        break;
+                }
+                if( skip_this ) {
+                    discard_staged(staged);
+                    continue;
+                }
+
+                if( io.rename(staged.staged_path.c_str(), staged.dst_path.c_str()) != 0 ) {
+                    const int err = errno;
+                    bool restored = false;
+                    int restore_err = 0;
+                    if( has_backup ) {
+                        restored = io.rename(backup_path.c_str(), staged.dst_path.c_str()) == 0;
+                        if( !restored )
+                            restore_err = errno;
+                    }
+                    std::ignore =
+                        m_OnDestinationFileWriteError(Error{Error::POSIX, err}, staged.dst_path, *m_DestinationHost);
+                    if( has_backup && !restored ) {
+                        // Keep backup_path intact and report its exact path so the user can recover the original file.
+                        std::ignore = m_OnDestinationFileWriteError(
+                            Error{Error::POSIX, restore_err}, backup_path, *m_DestinationHost);
+                    }
+                    return false;
+                }
+                if( has_backup )
+                    std::ignore = io.unlink(backup_path.c_str());
+            }
+
+            rewrite_moved_and_flags(staged.staged_path, staged.dst_path);
+            if( !m_Options.docopy )
+                RecordMovedDestinationParentDir(staged.dst_path);
+            staged.staged_path.clear();
+            report_deferred_items(staged, ItemStatus::Processed);
+        }
+        else {
+            std::string backup_path;
+            bool has_backup = false;
+            bool skip_this = false;
+            while( true ) {
+                backup_path = copying::MakeSiblingStagingPath(staged.dst_path);
+                const std::expected<void, Error> rc = m_DestinationHost->Rename(staged.dst_path, backup_path);
+                if( rc ) {
+                    has_backup = true;
+                    break;
+                }
+                if( rc.error() == Error{Error::POSIX, ENOENT} )
+                    break;
+                if( rc.error() == Error{Error::POSIX, EEXIST} )
+                    continue;
+                switch( m_OnCantDeleteDestinationFile(rc.error(), staged.dst_path, *m_DestinationHost) ) {
+                    case CantDeleteDestinationFileResolution::Skip:
+                        skip_this = true;
+                        break;
+                    case CantDeleteDestinationFileResolution::Stop:
+                        return false;
+                    case CantDeleteDestinationFileResolution::Retry:
+                        continue;
+                }
+                if( skip_this )
+                    break;
+            }
+            if( skip_this ) {
+                discard_staged(staged);
+                continue;
+            }
+
+            if( const std::expected<void, Error> rc = m_DestinationHost->Rename(staged.staged_path, staged.dst_path);
+                !rc ) {
+                std::optional<Error> restore_err;
+                if( has_backup ) {
+                    if( const std::expected<void, Error> restore_rc =
+                            m_DestinationHost->Rename(backup_path, staged.dst_path);
+                        !restore_rc ) {
+                        restore_err = restore_rc.error();
+                    }
+                }
+                std::ignore = m_OnDestinationFileWriteError(rc.error(), staged.dst_path, *m_DestinationHost);
+                if( restore_err ) {
+                    // Keep backup_path intact and report its exact path so the user can recover the original file.
+                    std::ignore = m_OnDestinationFileWriteError(*restore_err, backup_path, *m_DestinationHost);
+                }
+                return false;
+            }
+            if( has_backup )
+                std::ignore = m_DestinationHost->Unlink(backup_path);
+            staged.staged_path.clear();
+            report_deferred_items(staged, ItemStatus::Processed);
+        }
+    }
+    return true;
+}
+
+void CopyingJob::DeleteStagedDirectory(const std::string &_staged_path) const
+{
+    if( _staged_path.empty() )
+        return;
+    // Restore write permission on any read-only directories inside the staged tree so cleanup succeeds
+    // even if ApplyPermissionFixups() already ran before verification or commit failed.
+    if( m_IsDestinationHostNative ) {
+        auto &io = routedio::RoutedIO::Default;
+        for( const auto &fix : m_TargetPermissionsFixupEpilogue ) {
+            const std::string p = fix.path.native();
+            if( p == _staged_path ||
+                (p.size() > _staged_path.size() && p.starts_with(_staged_path) && p[_staged_path.size()] == '/') ) {
+                std::ignore = io.lchmod(p.c_str(), copying::g_NewDirectoryMode);
+            }
+        }
+    }
+    std::ignore = vfs::easy::VFSEasyDelete(_staged_path.c_str(), m_DestinationHost);
+}
+
+void CopyingJob::CleanupStagedDirectoryReplacements()
+{
+    for( auto &staged : m_StagedDirectoryReplacements ) {
+        if( staged.staged_path.empty() )
+            continue;
+        DeleteStagedDirectory(staged.staged_path);
+        staged.staged_path.clear();
+    }
 }
 
 void CopyingJob::ApplyFlagsFixups()

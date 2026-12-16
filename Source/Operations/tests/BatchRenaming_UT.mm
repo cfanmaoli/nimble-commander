@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <fstream>
 #include <mutex>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define PREFIX "Operations::BatchRenaming "
@@ -646,6 +647,45 @@ TEST_CASE(PREFIX "BatchRenamingJob - shift chains, swap cycles, and exclusive no
         }
         CHECK(!saw_old);
         CHECK(saw_new);
+    }
+
+    SECTION("Cancelling mid-cycle with blocked rollback still reports stranded paths")
+    {
+        // Cycle a->b, b->c, c->a (reversed execution order: pivot c is staged, b moves to c,
+        // then a->b fails on UF_IMMUTABLE and returns Stop). Rollback of b->c is blocked by an
+        // intruder at b, leaving both c and the hidden staging path stranded.
+        const auto a = tmp_dir.directory / "c1.txt";
+        const auto b = tmp_dir.directory / "c2.txt";
+        const auto c = tmp_dir.directory / "c3.txt";
+        WriteText(a, "first");
+        WriteText(b, "second");
+        WriteText(c, "third");
+        REQUIRE(::chflags(a.c_str(), UF_IMMUTABLE) == 0);
+
+        std::vector<std::string> reported;
+        BatchRenamingJob job({a.native(), b.native(), c.native()}, {b.native(), c.native(), a.native()}, host);
+        job.m_OnRenameError = [&](Error, const std::string &_path, VFSHost &) {
+            if( reported.empty() )
+                WriteText(b, "intruder");
+            reported.push_back(_path);
+            return BatchRenamingJobCallbacks::RenameErrorResolution::Stop;
+        };
+        RunJobAndWait(job);
+        REQUIRE(::chflags(a.c_str(), 0) == 0);
+
+        std::filesystem::path staged_path;
+        for( const auto &entry : std::filesystem::directory_iterator(tmp_dir.directory) )
+            if( entry.path().filename().native().starts_with(".nc.batchtmp.") )
+                staged_path = entry.path();
+        REQUIRE(!staged_path.empty());
+        CHECK(ReadText(staged_path) == "third");
+        CHECK(ReadText(b) == "intruder");
+        CHECK(ReadText(c) == "second");
+        CHECK(ReadText(a) == "first");
+        // Even though the job was already stopped, both the blocked path and the hidden staging file must be reported.
+        REQUIRE(reported.size() == 3);
+        CHECK(reported[1] == c.native());
+        CHECK(reported[2] == staged_path.native());
     }
 }
 

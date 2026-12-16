@@ -58,8 +58,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "CF69CFB31DA209F000992B84"
-               BuildableName = "info.filesmanager.Files.PrivilegedIOHelperV3"
-               BlueprintName = "info.filesmanager.Files.PrivilegedIOHelperV3"
+               BuildableName = "io.github.cfanmaoli.NCFork.PrivilegedIOHelper"
+               BlueprintName = "io.github.cfanmaoli.NCFork.PrivilegedIOHelper"
                ReferencedContainer = "container:../RoutedIO/RoutedIO.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -324,7 +324,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "CFA539591D433E2A00C562A7"
-               BuildableName = "Nimble Commander-Fork.app"
+               BuildableName = "NC Fork.app"
                BlueprintName = "NimbleCommander-Unsigned"
                ReferencedContainer = "container:NimbleCommander.xcodeproj">
             </BuildableReference>
