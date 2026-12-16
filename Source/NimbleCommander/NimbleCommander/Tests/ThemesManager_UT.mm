@@ -1,15 +1,22 @@
 // Copyright (C) 2022-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
+#include <NimbleCommander/Core/Theming/ThemePersistence.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
+#include <Config/RapidJSON.h>
 
 #include <NimbleCommander/Core/Theming/SystemThemeDetector.h>
 
 #include <rapidjson/error/en.h>
 
 #include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <set>
 
 using nc::ThemeAppearance;
 using nc::ThemesManager;
@@ -430,4 +437,177 @@ TEST_CASE(PREFIX "DiscardAllThemesChanges reverts modified defaults while preser
     CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
     CHECK(man.SelectTheme("Custom"));
     CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
+}
+
+namespace {
+
+const nc::config::Document &BundledConfigDoc()
+{
+    [[clang::no_destroy]] static const std::unique_ptr<nc::config::Document> doc = [] {
+        const std::filesystem::path path =
+            std::filesystem::path(__FILE__).parent_path().parent_path() / "Resources" / "Config.json";
+        std::ifstream stream(path);
+        const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+        auto d = std::make_unique<nc::config::Document>();
+        d->Parse<rapidjson::kParseCommentsFlag>(text.c_str());
+        return d;
+    }();
+    return *doc;
+}
+
+const nc::config::Value &BundledThemesArray()
+{
+    return BundledConfigDoc()["themes"]["themes_v1"];
+}
+
+double RelativeLuminance(NSColor *_color)
+{
+    NSColor *const c = [_color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    const auto linear = [](double _v) { return _v <= 0.04045 ? _v / 12.92 : std::pow((_v + 0.055) / 1.055, 2.4); };
+    return (0.2126 * linear(c.redComponent)) + (0.7152 * linear(c.greenComponent)) + (0.0722 * linear(c.blueComponent));
+}
+
+double ContrastRatio(NSColor *_fg, NSColor *_bg)
+{
+    NSColor *const fg = [_fg colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColor *const bg = [_bg colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    const double a = fg.alphaComponent;
+    NSColor *const blended = [NSColor colorWithSRGBRed:(fg.redComponent * a) + (bg.redComponent * (1. - a))
+                                                 green:(fg.greenComponent * a) + (bg.greenComponent * (1. - a))
+                                                  blue:(fg.blueComponent * a) + (bg.blueComponent * (1. - a))
+                                                 alpha:1.];
+    const double l1 = RelativeLuminance(blended);
+    const double l2 = RelativeLuminance(bg);
+    return (std::max(l1, l2) + 0.05) / (std::min(l1, l2) + 0.05);
+}
+
+std::string HeaderTextColorValue(const ThemesManager &_manager, const std::string &_theme)
+{
+    const auto doc = _manager.ThemeData(_theme);
+    if( !doc->IsObject() )
+        return {};
+    const auto it = doc->FindMember("filePanelsHeaderTextColor");
+    return it != doc->MemberEnd() && it->value.IsString() ? it->value.GetString() : std::string{};
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "Bundled themes keep all 18 names and valid default references")
+{
+    REQUIRE(BundledThemesArray().IsArray());
+    std::vector<std::string> names;
+    for( const auto &theme : BundledThemesArray().GetArray() )
+        names.emplace_back(theme["themeName"].GetString());
+    const std::set<std::string> unique(names.begin(), names.end());
+    CHECK(unique.size() == names.size());
+    CHECK(names.size() == 18);
+    for( const char *name : {"Light",
+                             "Dark",
+                             "Classic",
+                             "Solarized Dark",
+                             "Solarized Light",
+                             "Nord",
+                             "Dracula",
+                             "Gruvbox Dark",
+                             "Gruvbox Light",
+                             "One Dark",
+                             "Tokyo Night",
+                             "Catppuccin Mocha",
+                             "Catppuccin Latte",
+                             "GitHub Dark",
+                             "Monokai",
+                             "GitHub Light",
+                             "Rosé Pine",
+                             "Rosé Pine Dawn"} ) {
+        INFO(name);
+        CHECK(unique.contains(name));
+    }
+    CHECK(unique.contains(BundledConfigDoc()["general"]["theme"].GetString()));
+    const auto &switching = BundledConfigDoc()["themes"]["automaticSwitching"];
+    CHECK(unique.contains(switching["light"].GetString()));
+    CHECK(unique.contains(switching["dark"].GetString()));
+}
+
+TEST_CASE(PREFIX "Bundled themes have complete keys, parseable colors/fonts, and readable header contrast")
+{
+    REQUIRE(BundledThemesArray().IsArray());
+    const auto arr = BundledThemesArray().GetArray();
+    REQUIRE(!arr.Empty());
+
+    std::set<std::string> reference_keys;
+    for( auto it = arr[0].MemberBegin(); it != arr[0].MemberEnd(); ++it )
+        reference_keys.emplace(it->name.GetString());
+
+    for( const auto &theme : arr ) {
+        const std::string name = theme["themeName"].GetString();
+        INFO(name);
+        const std::string_view appearance = theme["themeAppearance"].GetString();
+        CHECK((appearance == "light" || appearance == "dark"));
+
+        std::set<std::string> keys;
+        for( auto it = theme.MemberBegin(); it != theme.MemberEnd(); ++it ) {
+            const char *const key = it->name.GetString();
+            keys.emplace(key);
+            if( !it->value.IsString() )
+                continue;
+            const std::string_view key_view{key};
+            if( key_view.contains("Color") ) {
+                INFO(key);
+                CHECK(nc::ThemePersistence::ExtractColor(theme, key) != nil);
+            }
+            else if( key_view.ends_with("Font") ) {
+                INFO(key);
+                CHECK(nc::ThemePersistence::ExtractFont(theme, key) != nil);
+            }
+        }
+        CHECK(keys == reference_keys);
+
+        NSColor *const active_fg = nc::ThemePersistence::ExtractColor(theme, "filePanelsHeaderActiveTextColor");
+        NSColor *const active_bg = nc::ThemePersistence::ExtractColor(theme, "filePanelsHeaderActiveBackgroundColor");
+        REQUIRE(active_fg != nil);
+        REQUIRE(active_bg != nil);
+        CHECK(ContrastRatio(active_fg, active_bg) >= 4.5);
+
+        NSColor *const inactive_fg = nc::ThemePersistence::ExtractColor(theme, "filePanelsHeaderTextColor");
+        NSColor *const inactive_bg =
+            nc::ThemePersistence::ExtractColor(theme, "filePanelsHeaderInactiveBackgroundColor");
+        REQUIRE(inactive_fg != nil);
+        REQUIRE(inactive_bg != nil);
+        CHECK(ContrastRatio(inactive_fg, inactive_bg) >= 3.5);
+    }
+}
+
+TEST_CASE(PREFIX "DiscardAllThemesChanges clears override when no custom themes remain")
+{
+    const auto new_defaults = "\
+    {\
+        'current': 'Light',\
+        'themes': {\
+            'themes_v1': [\
+                {'themeName': 'Light', 'themeAppearance': 'light', 'filePanelsHeaderTextColor': '#525866'},\
+                {'themeName': 'Dark', 'themeAppearance': 'dark', 'filePanelsHeaderTextColor': '#9898A2'},\
+                {'themeName': 'Rosé Pine', 'themeAppearance': 'dark', 'filePanelsHeaderTextColor': '#A39FBE'},\
+                {'themeName': 'GitHub Light', 'themeAppearance': 'light', 'filePanelsHeaderTextColor': '#59636E'}\
+            ]\
+        }\
+    }";
+    const auto saved = "\
+    {\
+        'themes': {\
+            'themes_v1': [\
+                {'themeName': 'Light', 'themeAppearance': 'light', 'filePanelsHeaderTextColor': '#FF0000'},\
+                {'themeName': 'Dark', 'themeAppearance': 'dark', 'filePanelsHeaderTextColor': '#9898A2'},\
+                {'themeName': 'Rosé Pine', 'themeAppearance': 'dark', 'filePanelsHeaderTextColor': '#A39FBE'},\
+                {'themeName': 'GitHub Light', 'themeAppearance': 'light', 'filePanelsHeaderTextColor': '#59636E'}\
+            ]\
+        }\
+    }";
+    ConfigImpl config{ReplQuotes(new_defaults), MakeOverwritesStorage(saved)};
+    ThemesManager man(config, "current", "themes");
+    CHECK(man.HasAnyModifiedDefaultTheme());
+    REQUIRE(man.DiscardAllThemesChanges());
+    CHECK(!man.HasAnyModifiedDefaultTheme());
+    CHECK(HeaderTextColorValue(man, "Light") == "#525866");
+    const bool same = config.Get("themes.themes_v1") == config.GetDefault("themes.themes_v1");
+    CHECK(same);
 }
