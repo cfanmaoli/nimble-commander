@@ -13,7 +13,176 @@
       <sparkle:version>4719</sparkle:version>
       <sparkle:shortVersionString>2.1.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <sparkle:releaseNotesLink>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.1.0</sparkle:releaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.1.0</sparkle:fullReleaseNotesLink>
+      <sparkle:informationalUpdate>
+        <sparkle:belowVersion>4719</sparkle:belowVersion>
+      </sparkle:informationalUpdate>
+      <description xml:lang="en"><![CDATA[
+<style>
+:root { color-scheme: light dark; }
+body {
+  font: 12.5px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  margin: 10px 14px 14px;
+  color: #1d1d1f;
+}
+h2 { font-size: 13.5px; font-weight: 600; margin: 12px 0 5px; }
+h3 { font-size: 12.5px; font-weight: 600; margin: 10px 0 4px; color: #3a3a3c; }
+p { margin: 4px 0 7px; }
+ul { margin: 3px 0 8px; padding-left: 18px; }
+li { margin: 2.5px 0; }
+blockquote {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-left: 3px solid #007aff;
+  border-radius: 6px;
+  background: rgba(0, 122, 255, 0.08);
+}
+blockquote p:last-child, blockquote ul:last-child { margin-bottom: 0; }
+code {
+  font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.14);
+}
+pre {
+  margin: 6px 0 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.12);
+  overflow-x: auto;
+}
+pre code { padding: 0; background: none; }
+a { color: #007aff; text-decoration: none; }
+@media (prefers-color-scheme: dark) {
+  body { color: #f5f5f7; }
+  h3 { color: #d1d1d6; }
+  blockquote { border-left-color: #0a84ff; background: rgba(10, 132, 255, 0.15); }
+  code { background: rgba(255, 255, 255, 0.12); }
+  pre { background: rgba(255, 255, 255, 0.09); }
+  a { color: #409cff; }
+}
+</style>
+<h3>Rebranding, New Icon &amp; Smooth Upgrade</h3>
+<ul>
+<li><strong>Renamed to NC Fork</strong>: Formerly <em>Nimble Commander-Fork</em>, now <strong>NC Fork</strong> with a dedicated Bundle ID (<code>io.github.cfanmaoli.NCFork</code>) and a new layered native macOS 3.5" floppy-disk icon (supporting Default, Dark, and Clear/Tinted Liquid Glass appearances).</li>
+<li><strong>Automatic migration</strong>: Existing data in <code>~/Library/Application Support/Nimble Commander-Fork</code> (settings, tabs, connections, language packs, syntax overrides) is migrated automatically to <code>~/Library/Application Support/NC Fork</code> on first launch.</li>
+<li><strong>Upgrading from 2.0.x</strong>: Drag <code>NC Fork.app</code> into <code>/Applications</code>, launch once to confirm your settings migrated, then remove the old <code>Nimble Commander-Fork.app</code> and update your Dock pin. Because of the new Bundle ID, macOS will ask once to re-approve Admin Mode or Full Disk Access if used.</li>
+</ul>
+<h3>Features</h3>
+<ul>
+<li><strong>Synchronize Folders</strong> (<code>Command → Synchronize Folders…</code>): Total Commander-style dual-pane folder sync with asymmetric mode, subdirectories, optional content comparison, date-ignore, direction filters, history, and background execution.</li>
+<li><strong>System Integration</strong> (<em>Settings → General</em>): Register NC Fork as the default folder handler and/or file viewer with one-click restore.</li>
+<li><strong>Unified Command &amp; Folder Palette</strong>: <code>⌘P</code> fuzzy command launcher, <code>⌃⌘P</code> Spotlight folder jump, and <code>Esc</code> async <em>Open With</em> picker.</li>
+<li><strong><code>libghostty-vt</code> Integrated Terminal</strong>: Opposite-panel terminal (<code>⌥⌘O</code>) upgraded to <code>libghostty-vt 1.0.2</code> with truecolor, CJK IME, and smooth scrolling.</li>
+<li><strong>Archive Editing &amp; OpenSSH SFTP</strong>: Transactional in-panel editing for local ZIP/TAR/7z archives (with zero-recompression ZIP updates), system OpenSSH SFTP client, and custom-port network mounts.</li>
+<li><strong>Productivity</strong>: Space-bar folder brief info + async sizing, Shift-drag subfolder shield, and <em>Keep Both</em> directory rename.</li>
+</ul>
+<h3>UI &amp; Defaults</h3>
+<ul>
+<li><strong>Modernized Settings Window</strong>: Sidebar navigation, grouped cards, and live search.</li>
+<li><strong>18 WCAG-Audited Themes</strong>: Re-tuned Light/Dark readability, theme-synced titlebar appearance, and one-click <em>Revert All Themes</em>.</li>
+<li><strong>Clean Out-of-the-Box Defaults</strong>: Defaults to 3-column List view (<code>Name</code>, <code>Size</code>, <code>Date Modified</code>), human-readable file sizes, hidden files off, UTF-8 viewer fallback, and refreshed toolbar operations indicator.</li>
+</ul>
+<h3>Performance &amp; Stability</h3>
+<ul>
+<li><strong>Responsive at Scale</strong>: Eliminated UI freezes on 20k+ selections; off-main FSEvents and FD-free Finder tag reads; LIFO icon pipeline, stateless viewer reads, persistent XPC highlighter, zero-allocation ASCII fuzzy quick-search, parallel bulk sizing, and memory-aware directory cache.</li>
+<li><strong>Hardened Data Safety</strong>: Atomic staged overwrites, cross-volume move durability, safe batch-rename rollback reporting, and dozens of ASAN &amp; LLVM 23 <code>clang-tidy</code> verified concurrency fixes.</li>
+</ul>
+<h3>Signing &amp; Permissions</h3>
+<p>This build is signed with an Apple Development certificate (team <code>359W39ZS37</code>) and is not notarised. On the first launch allow it in <strong>System Settings → Privacy &amp; Security</strong> ("Open Anyway"), or remove the quarantine attribute after verifying the SHA256 below:</p>
+<pre><code>xattr -dr com.apple.quarantine "/Applications/NC Fork.app"</code></pre>
+<p>Administrator Mode works: the privileged helper is signed with the same certificate.</p>
+<h3>Requirements &amp; Checksum / 系统要求与校验</h3>
+<ul>
+<li>Requires Apple Silicon (ARM64) and macOS 13 Ventura or newer.</li>
+<li><code>nimble-commander-fork-2.1.0.dmg</code> SHA-256: <code>5ef038e8d2a71abba526977bb268b52441e01b90310e7cd8de6716037be986ff</code></li>
+</ul>
+]]></description>
+      <description xml:lang="zh-Hans"><![CDATA[
+<style>
+:root { color-scheme: light dark; }
+body {
+  font: 12.5px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  margin: 10px 14px 14px;
+  color: #1d1d1f;
+}
+h2 { font-size: 13.5px; font-weight: 600; margin: 12px 0 5px; }
+h3 { font-size: 12.5px; font-weight: 600; margin: 10px 0 4px; color: #3a3a3c; }
+p { margin: 4px 0 7px; }
+ul { margin: 3px 0 8px; padding-left: 18px; }
+li { margin: 2.5px 0; }
+blockquote {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-left: 3px solid #007aff;
+  border-radius: 6px;
+  background: rgba(0, 122, 255, 0.08);
+}
+blockquote p:last-child, blockquote ul:last-child { margin-bottom: 0; }
+code {
+  font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.14);
+}
+pre {
+  margin: 6px 0 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.12);
+  overflow-x: auto;
+}
+pre code { padding: 0; background: none; }
+a { color: #007aff; text-decoration: none; }
+@media (prefers-color-scheme: dark) {
+  body { color: #f5f5f7; }
+  h3 { color: #d1d1d6; }
+  blockquote { border-left-color: #0a84ff; background: rgba(10, 132, 255, 0.15); }
+  code { background: rgba(255, 255, 255, 0.12); }
+  pre { background: rgba(255, 255, 255, 0.09); }
+  a { color: #409cff; }
+}
+</style>
+<blockquote>
+<p><strong>更名与图标焕新说明 / Rebranding &amp; Transition Notice</strong></p>
+<p>自 <strong>2.1.0</strong> 起，<strong>Nimble Commander-Fork</strong> 正式更名为 <strong>NC Fork</strong>，同步启用全新原生 macOS 应用图标与独立 Bundle ID（<code>io.github.cfanmaoli.NCFork</code>），菜单栏更简洁，也可与原版 Nimble Commander 和平共存。</p>
+<p><strong>老用户平滑升级指南：</strong></p>
+<ul>
+<li><strong>配置自动迁移</strong>：首次启动 <strong>NC Fork</strong> 时，原 <code>~/Library/Application Support/Nimble Commander-Fork</code> 下的全部配置、标签页、网络连接、语言包与语法高亮会自动迁移至 <code>~/Library/Application Support/NC Fork</code>，无需手动拷贝。</li>
+<li><strong>替换旧应用</strong>：由于 <code>.app</code> 名称变更为 <code>NC Fork.app</code>，拖入 <code>/Applications</code> 后不会直接覆盖旧的 <code>Nimble Commander-Fork.app</code>。启动 <code>NC Fork</code> 确认配置无误后，删除旧应用并在程序坞（Dock）中重新固定即可。</li>
+<li><strong>权限重新授权（按需）</strong>：因 Bundle ID 变更，如果你使用管理员模式（Admin Mode）或完全磁盘访问权限，macOS 会提示重新允许一次 <strong>NC Fork</strong>。</li>
+</ul>
+</blockquote>
+<h3>功能</h3>
+<ul>
+<li><strong>同步文件夹（<code>命令 → 同步文件夹…</code>）</strong>：全新的 Total Commander 风格双栏目录同步面板，支持不对称模式、子目录递归、内容比较、忽略日期、方向过滤、目录/过滤器历史记录及后台队列执行。</li>
+<li><strong>系统集成（<code>设置 → 通用</code>）</strong>：支持一键将 NC Fork 设为 macOS 默认文件夹处理器或默认文件查看器，并随时安全恢复默认设置。</li>
+<li><strong>统一命令面板与目录跳转</strong>：<code>⌘P</code> 模糊搜索命令并支持分区导航，<code>⌃⌘P</code> 调用 Spotlight 快速跳转目录，<code>Esc</code> 异步打开“打开方式”选择器。</li>
+<li><strong><code>libghostty-vt</code> 内置终端</strong>：对侧面板终端（<code>⌥⌘O</code>）全面切换至 <code>libghostty-vt 1.0.2</code>，支持真彩色、中文/CJK 输入法与平滑滚轮交互。</li>
+<li><strong>归档直接编辑与 OpenSSH SFTP</strong>：支持在面板内事务式编辑本地 ZIP / TAR / 未加密 7z 归档（ZIP 具备零重压快路径）；SFTP 切换为系统 OpenSSH 客户端，网络共享支持自定义端口。</li>
+<li><strong>日常效率提升</strong>：对文件夹按空格即时预览摘要并异步计算大小；按住 Shift 拖拽防止误入子目录；目录重命名支持“保留两者”。</li>
+</ul>
+<h3>界面与默认体验</h3>
+<ul>
+<li><strong>全新设置窗口</strong>：侧边栏导航 + 分组卡片 + 实时搜索，修复快捷键页首次空白与编辑器列宽异常等问题。</li>
+<li><strong>18 套 WCAG 校对主题</strong>：全面优化浅色/深色对比度与可读性，窗口顶栏随主题外观自动同步，新增「还原全部主题」。</li>
+<li><strong>更顺手的默认配置</strong>：默认开启 3 列列表视图（名称、大小、修改日期）、人类可读文件大小、隐藏文件默认关闭、默认 UTF-8 查看器编码与 <code>/bin/zsh</code> 备选 Shell，并更新工具栏操作进度胶囊样式。</li>
+</ul>
+<h3>性能与稳定性</h3>
+<ul>
+<li><strong>大目录与大选区零卡顿</strong>：消除 20,000+ 项选择时的界面冻结；FSEvents 监听与 Finder 标签读取移至后台且不占文件描述符；新增 LIFO 图标加载管线、无状态原生查看器读取、常驻 XPC 语法高亮、零分配 ASCII 模糊快筛、并行目录大小计算与内存感知目录缓存。</li>
+<li><strong>数据安全与并发加固</strong>：写入改为原子临时文件暂存覆盖，强化跨卷移动与批量重命名回滚安全，修复数十项并发竞争、死锁与 AppKit 析构隐患（经 ASAN 与 LLVM 23 <code>clang-tidy</code> 验证）。</li>
+</ul>
+<h3>签名与首次启动说明</h3>
+<p>本版本使用 Apple Development 证书签名（团队 <code>359W39ZS37</code>），未经过苹果公证（notarised）。首次启动请在 <strong>系统设置 → 隐私与安全性</strong> 中点击「仍要打开」，或在核对下方 SHA256 后执行：</p>
+<pre><code>xattr -dr com.apple.quarantine "/Applications/NC Fork.app"</code></pre>
+<p>管理员模式（Admin Mode）可正常工作：内置特权助手使用同一证书签名。</p>
+<h3>Requirements &amp; Checksum / 系统要求与校验</h3>
+<ul>
+<li>Requires Apple Silicon (ARM64) and macOS 13 Ventura or newer.</li>
+<li><code>nimble-commander-fork-2.1.0.dmg</code> SHA-256: <code>5ef038e8d2a71abba526977bb268b52441e01b90310e7cd8de6716037be986ff</code></li>
+</ul>
+]]></description>
       <enclosure url="https://github.com/cfanmaoli/nimble-commander/releases/download/v2.1.0/nimble-commander-fork-2.1.0.dmg"
                  sparkle:edSignature="o5YX0rFL46vd8La9aljQ9s6ge7bzxw3RIUYk4QbZa0nzjjIG6VFSSya8Yd8BMVqwon3tiubEt+0d/dqeUelgDA=="
                  length="12632779"
