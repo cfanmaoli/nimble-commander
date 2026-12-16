@@ -67,7 +67,7 @@ void ExecuteInTerminal::PerformForItem(const VFSListingItem &_item, PanelControl
                                                 _item.DisplayNameNS()];
         alert.informativeText =
             NSLocalizedString(@"This file was downloaded from the internet or an external source. Running it in the "
-                              @"built-in terminal bypasses Gatekeeper and inherits Nimble Commander-Fork’s disk "
+                              @"built-in terminal bypasses Gatekeeper and inherits NC Fork’s disk "
                               @"permissions. Run only if you trust this file.",
                               "Quarantine warning explanation before running a script in terminal");
         NSButton *const cancel_btn = [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];

@@ -14,10 +14,10 @@
         <customObject id="-3" userLabel="Application" customClass="NSObject"/>
         <menu title="AMainMenu" systemMenu="main" id="29">
             <items>
-                <menuItem title="Nimble Commander-Fork" id="56">
-                    <menu key="submenu" title="Nimble Commander-Fork" systemMenu="apple" id="57">
+                <menuItem title="NC Fork" id="56">
+                    <menu key="submenu" title="NC Fork" systemMenu="apple" id="57">
                         <items>
-                            <menuItem title="About Nimble Commander-Fork" tag="10000" id="58">
+                            <menuItem title="About NC Fork" tag="10000" id="58">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
                                     <action selector="orderFrontStandardAboutPanel:" target="-2" id="142"/>
@@ -46,7 +46,7 @@
                             <menuItem isSeparatorItem="YES" id="144">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                             </menuItem>
-                            <menuItem title="Hide Nimble Commander-Fork" tag="10020" keyEquivalent="h" id="134">
+                            <menuItem title="Hide NC Fork" tag="10020" keyEquivalent="h" id="134">
                                 <connections>
                                     <action selector="hide:" target="-1" id="367"/>
                                 </connections>
@@ -65,7 +65,7 @@
                             <menuItem isSeparatorItem="YES" id="149">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                             </menuItem>
-                            <menuItem title="Quit Nimble Commander-Fork" tag="10050" keyEquivalent="q" id="136">
+                            <menuItem title="Quit NC Fork" tag="10050" keyEquivalent="q" id="136">
                                 <connections>
                                     <action selector="terminate:" target="-3" id="449"/>
                                 </connections>
@@ -293,13 +293,6 @@ DQ
                                     <action selector="OnMenuInvertSelection:" target="-1" id="PXn-k3-eK1"/>
                                 </connections>
                             </menuItem>
-                            <menuItem isSeparatorItem="YES" id="CmF-sp-Sep"/>
-                            <menuItem title="Compare Folders in Detail…" tag="12070" id="CmD-mn-Itm">
-                                <modifierMask key="keyEquivalentModifierMask"/>
-                                <connections>
-                                    <action selector="OnCompareFoldersInDetail:" target="-1" id="CmD-mn-Act"/>
-                                </connections>
-                            </menuItem>
                         </items>
                     </menu>
                 </menuItem>
@@ -484,31 +477,6 @@ DQ
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="t5L-ik-2nt"/>
-                            <menuItem title="Panels Position" id="zNZ-x6-hcs">
-                                <modifierMask key="keyEquivalentModifierMask"/>
-                                <menu key="submenu" title="Panels Position" id="QN7-b6-kdr">
-                                    <items>
-                                        <menuItem title="Move Left" tag="13220" id="xoX-Le-jyi">
-                                            <modifierMask key="keyEquivalentModifierMask"/>
-                                            <connections>
-                                                <action selector="OnViewPanelsPositionMoveLeft:" target="-1" id="4Ea-ZE-sy8"/>
-                                            </connections>
-                                        </menuItem>
-                                        <menuItem title="Move Right" tag="13230" id="LBa-B1-fXx">
-                                            <modifierMask key="keyEquivalentModifierMask"/>
-                                            <connections>
-                                                <action selector="OnViewPanelsPositionMoveRight:" target="-1" id="qnB-ck-bEc"/>
-                                            </connections>
-                                        </menuItem>
-                                        <menuItem title="Focus Terminal" tag="13250" id="Z21-QA-ACq">
-                                            <modifierMask key="keyEquivalentModifierMask"/>
-                                            <connections>
-                                                <action selector="OnViewPanelsPositionFocusOverlappedTerminal:" target="-1" id="5ZS-OA-RnQ"/>
-                                            </connections>
-                                        </menuItem>
-                                    </items>
-                                </menu>
-                            </menuItem>
                             <menuItem title="Show/Hide Tab Bar" tag="13179" id="NK3-hW-YDx">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
@@ -882,6 +850,12 @@ DQ
                                     <action selector="OnBatchRename:" target="-1" id="RQM-7Z-7oJ"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Synchronize Folders…" tag="12070" id="CmD-mn-Itm">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="OnCompareFoldersInDetail:" target="-1" id="CmD-mn-Act"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Copy To..." tag="15110" keyEquivalent="" id="838">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
@@ -1054,7 +1028,7 @@ CQ
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <menu key="submenu" title="Help" systemMenu="help" id="491">
                         <items>
-                            <menuItem title="Nimble Commander-Fork Help" tag="17000" keyEquivalent="?" id="iBP-LD-aNS">
+                            <menuItem title="NC Fork Help" tag="17000" keyEquivalent="?" id="iBP-LD-aNS">
                                 <connections>
                                     <action selector="OnShowHelp:" target="-1" id="mbF-jF-ZMK"/>
                                 </connections>

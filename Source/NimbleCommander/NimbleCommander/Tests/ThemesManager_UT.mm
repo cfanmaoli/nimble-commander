@@ -387,3 +387,47 @@ TEST_CASE(PREFIX "New themes can be added when there are overwrites already")
     CHECK(man.SelectTheme("Blue"));
     CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Light);
 }
+
+TEST_CASE(PREFIX "DiscardAllThemesChanges reverts modified defaults while preserving custom themes")
+{
+    const auto defaults = "\
+    {\
+        'current': 'Light',\
+        'themes': {\
+            'themes_v1': [\
+                {'themeName': 'Light', 'themeAppearance': 'light'},\
+                {'themeName': 'Dark', 'themeAppearance': 'dark'}\
+            ]\
+        }\
+    }";
+    const auto overwrites = "\
+    {\
+        'current': 'Light',\
+        'themes': {\
+            'themes_v1': [\
+                {'themeName': 'Light', 'themeAppearance': 'dark'},\
+                {'themeName': 'Dark', 'themeAppearance': 'light'},\
+                {'themeName': 'Custom', 'themeAppearance': 'dark'}\
+            ]\
+        }\
+    }";
+    ConfigImpl config{ReplQuotes(defaults), MakeOverwritesStorage(overwrites)};
+    ThemesManager man(config, "current", "themes");
+
+    CHECK(man.HasAnyModifiedDefaultTheme());
+    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
+
+    int notifications = 0;
+    auto ticket = man.ObserveChanges(ThemesManager::Notifications::Appearance, [&] { ++notifications; });
+
+    CHECK(man.DiscardAllThemesChanges());
+    CHECK(!man.HasAnyModifiedDefaultTheme());
+    CHECK(!man.DiscardAllThemesChanges());
+    CHECK(notifications == 1);
+    CHECK(man.ThemeNames() == std::vector<std::string>{"Light", "Dark", "Custom"});
+    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Light);
+    CHECK(man.SelectTheme("Dark"));
+    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
+    CHECK(man.SelectTheme("Custom"));
+    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
+}

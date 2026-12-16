@@ -189,9 +189,9 @@ def main():
         '<?xml version="1.0" encoding="utf-8"?>',
         '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">',
         "  <channel>",
-        "    <title>Nimble Commander-Fork</title>",
+        "    <title>NC Fork</title>",
         f"    <link>https://github.com/{REPO}</link>",
-        "    <description>Update feed for Nimble Commander-Fork. The enclosures point at the DMG assets",
+        "    <description>Update feed for NC Fork. The enclosures point at the DMG assets",
         "      of the tagged GitHub releases of the fork.</description>",
         "    <language>en</language>",
     ]

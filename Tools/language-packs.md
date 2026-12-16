@@ -18,7 +18,7 @@ A **Preferences → Language** tab that
 
 ## Why
 
-Nimble Commander ships English and Simplified Chinese only. Other languages are distributed
+NC Fork ships English and Simplified Chinese only. Other languages are distributed
 separately: translations live in the [nc-language](https://github.com/cfanmaoli/nc-language)
 repository, and a user can download a JSON file and import it - no Xcode, signing or maintainer in
 the loop.
@@ -63,7 +63,7 @@ The **interface language** popup lists *follow the system*, every language the a
 imported pack. Changing it does not take effect until the app restarts — the **Restart to Apply**
 button next to the popup does that, after asking once.
 
-The selection is stored in `~/Library/Application Support/Nimble Commander-Fork/LanguagePacks/active.txt`:
+The selection is stored in `~/Library/Application Support/NC Fork/LanguagePacks/active.txt`:
 
     builtin:zh-Hans one of the bundled languages
     pack:ja         an imported pack
@@ -101,7 +101,7 @@ exist inside the compiled nibs.
 
 We deliberately do **not** write `AppleLanguages`. Running the app under a per-app language
 override makes AppKit assert inside CoreUI while rasterising an SF Symbol
-(`CUINamedVectorGlyph.m:2599`, reproducible with `defaults write info.filesmanager.Files
+(`CUINamedVectorGlyph.m:2599`, reproducible with `defaults write io.github.cfanmaoli.NCFork
 AppleLanguages -array zh-Hans` and any `NSAlert`) — a problem of its own that this feature should not
 step into.
 

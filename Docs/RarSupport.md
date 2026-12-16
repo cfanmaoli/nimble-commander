@@ -1,6 +1,6 @@
 # Optional RAR support
 
-Nimble Commander-Fork reads RAR archives through libarchive by default. Better RAR support --
+NC Fork reads RAR archives through libarchive by default. Better RAR support --
 correct handling of solid archives, encrypted headers and payloads, and automatic following of
 multi-volume sets -- is available through a **separate, optional component**: `ncrar-helper`.
 

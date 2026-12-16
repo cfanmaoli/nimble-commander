@@ -13,11 +13,6 @@
 
 #define PREFIX "FilePanelMainSplitView "
 
-@interface FilePanelMainSplitView (UnitTestActions)
-- (IBAction)OnViewPanelsPositionMoveLeft:(id)sender;
-- (IBAction)OnViewPanelsPositionMoveRight:(id)sender;
-@end
-
 @interface NCTestPanelOverlay : NSObject <NCPanelOverlay>
 @property(nonatomic, strong) NSString *overlayIdentifier;
 @property(nonatomic, strong) NSView *overlayView;
@@ -106,19 +101,9 @@ constexpr auto g_ConfigJSON = R"({
     }
 })";
 
-constexpr std::pair<const char *, int> g_Actions[] = {
-    {"menu.view.panels_position.move_left", 13'180},
-    {"menu.view.panels_position.move_right", 13'190},
-};
-
-constexpr std::pair<const char *, const char *> g_Shortcuts[] = {
-    {"menu.view.panels_position.move_left", ""},
-    {"menu.view.panels_position.move_right", ""},
-};
-
 struct SplitViewFixture {
     nc::config::ConfigImpl config{g_ConfigJSON, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
-    nc::core::ActionsShortcutsManager shortcuts{g_Actions, g_Shortcuts, config};
+    nc::core::ActionsShortcutsManager shortcuts{{}, {}, config};
     nc::ThemesManager themes{config, "current", "themes"};
     std::vector<__weak FilePanelMainSplitView *> created;
 
@@ -250,7 +235,7 @@ TEST_CASE(PREFIX "Preserves custom split ratio inside an Auto Layout window and 
     }
 }
 
-TEST_CASE(PREFIX "Dual-pane only: refuses collapsing and clamps keyboard movement at minimum width")
+TEST_CASE(PREFIX "Dual-pane only: refuses collapsing and clamps divider movement at minimum width")
 {
     SplitViewFixture f;
     @autoreleasepool {
@@ -258,17 +243,15 @@ TEST_CASE(PREFIX "Dual-pane only: refuses collapsing and clamps keyboard movemen
         CHECK([split splitView:split canCollapseSubview:split.subviews[0]] == NO);
         CHECK([split splitView:split canCollapseSubview:split.subviews[1]] == NO);
 
-        // Repeatedly move divider left; it must clamp at 120 pt and never collapse.
-        for( int i = 0; i < 20; ++i )
-            [split OnViewPanelsPositionMoveLeft:nil];
+        // Moving divider past the left minimum clamps at 120 pt and never collapses.
+        [split setPosition:10. ofDividerAtIndex:0];
         CHECK(LeftWidth(split) == 120.);
         CHECK(RightWidth(split) == 280.);
         CHECK(!split.subviews[0].hidden);
         CHECK(split.splitRatio == Catch::Approx(120. / 400.));
 
-        // Repeatedly move divider right; it must clamp right panel at 120 pt and never collapse.
-        for( int i = 0; i < 40; ++i )
-            [split OnViewPanelsPositionMoveRight:nil];
+        // Moving divider past the right minimum clamps right panel at 120 pt and never collapses.
+        [split setPosition:390. ofDividerAtIndex:0];
         CHECK(LeftWidth(split) == 280.);
         CHECK(RightWidth(split) == 120.);
         CHECK(!split.subviews[1].hidden);

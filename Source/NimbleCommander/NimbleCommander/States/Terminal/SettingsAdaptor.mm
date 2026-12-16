@@ -123,14 +123,13 @@ void ConfigureTerminalShell(ShellTask &_shell)
 void ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_shell)
 {
     NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText =
-        NSLocalizedString(@"Nimble Commander-Fork couldn’t start the terminal", "Terminal startup error");
+    alert.messageText = NSLocalizedString(@"NC Fork couldn’t start the terminal", "Terminal startup error");
     alert.informativeText =
-        _supported_shell ? NSLocalizedString(@"Check the shell path in Nimble Commander-Fork Settings → Terminal.",
-                                             "Invalid terminal shell path")
-                         : NSLocalizedString(@"In Nimble Commander-Fork Settings → Terminal, set Command (complete "
-                                             @"path) to /bin/zsh or choose bash or tcsh.",
-                                             "Unsupported terminal shell");
+        _supported_shell
+            ? NSLocalizedString(@"Check the shell path in NC Fork Settings → Terminal.", "Invalid terminal shell path")
+            : NSLocalizedString(@"In NC Fork Settings → Terminal, set Command (complete "
+                                @"path) to /bin/zsh or choose bash or tcsh.",
+                                "Unsupported terminal shell");
     [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
     if( _window )
         [alert beginSheetModalForWindow:_window completionHandler:nil];

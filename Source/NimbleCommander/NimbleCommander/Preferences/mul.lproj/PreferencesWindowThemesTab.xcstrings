@@ -37,6 +37,24 @@
         }
       }
     },
+    "RvA-ll-Thm.title" : {
+      "comment" : "Class = \"NSMenuItem\"; title = \"Revert all themes\"; ObjectID = \"RvA-ll-Thm\";",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Revert all themes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还原所有主题"
+          }
+        }
+      }
+    },
     "WDR-Z2-SLE.title" : {
       "comment" : "Class = \"NSMenuItem\"; title = \"Revert theme\"; ObjectID = \"WDR-Z2-SLE\";",
       "extractionState" : "extracted_with_value",

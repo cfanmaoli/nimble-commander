@@ -20,7 +20,6 @@ Dock::Dock() : m_Tile{NSApplication.sharedApplication.dockTile}
     m_ContentView = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, tile_size.width, tile_size.height)];
     m_ContentView.image = NSApplication.sharedApplication.applicationIconImage;
     m_ContentView.imageScaling = NSImageScaleProportionallyUpOrDown;
-    m_Tile.contentView = m_ContentView;
 
     const auto ind_rect = NSMakeRect(0, 0, tile_size.width, 14);
     m_Indicator = [[NCCoreDockProgressIndicator alloc] initWithFrame:ind_rect];
@@ -58,7 +57,7 @@ void Dock::SetProgress(double _value)
     }
 
     m_Progress = _value;
-    [m_Tile display];
+    UpdateTileContentView();
 }
 
 void Dock::SetAdminBadge(bool _value)
@@ -80,14 +79,32 @@ void Dock::UpdateBadge()
     // relying on NSDockTile.badgeLabel, which macOS silently suppresses unless the app has been
     // granted Notification Center badge authorization.
     m_AdminBadge.hidden = !m_Admin;
-    [m_Tile display];
+    UpdateTileContentView();
 }
 
 void Dock::SetBaseIcon(NSImage *_icon)
 {
     assert(_icon != nil);
+    m_HasCustomBaseIcon = true;
     NSApplication.sharedApplication.applicationIconImage = _icon;
     m_ContentView.image = _icon;
+    UpdateTileContentView();
+}
+
+void Dock::UpdateTileContentView()
+{
+    // Keep dockTile.contentView nil while idle so macOS renders the native AppIcon.icon
+    // (including Tahoe Default/Dark/Clear/Tinted Liquid Glass appearances) without overriding it.
+    const bool needs_overlay = m_Admin || !m_Indicator.hidden || m_HasCustomBaseIcon;
+    if( needs_overlay ) {
+        if( !m_HasCustomBaseIcon )
+            m_ContentView.image = NSApplication.sharedApplication.applicationIconImage;
+        if( m_Tile.contentView != m_ContentView )
+            m_Tile.contentView = m_ContentView;
+    }
+    else if( m_Tile.contentView != nil ) {
+        m_Tile.contentView = nil;
+    }
     [m_Tile display];
 }
 

@@ -24,9 +24,11 @@ public:
 
 private:
     void UpdateBadge();
+    void UpdateTileContentView();
 
     double m_Progress{-1.};
     bool m_Admin{false};
+    bool m_HasCustomBaseIcon{false};
     NSDockTile *m_Tile;
     NSImageView *m_ContentView;
     NSProgressIndicator *m_Indicator;

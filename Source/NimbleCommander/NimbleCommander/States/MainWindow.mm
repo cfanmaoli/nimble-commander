@@ -4,6 +4,8 @@
 #include <Utility/NSMenu+Hierarchical.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include <NimbleCommander/Bootstrap/AppDelegate.h> // TODO: bad, remove me!
+#include <NimbleCommander/Core/Theming/Theme.h>
+#include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include "MainWindowController.h"
 #include <Utility/ObjCpp.h>
 
@@ -16,6 +18,7 @@ static const auto g_InitialWindowContentRect = NSMakeRect(100, 100, 1000, 600);
 
 @implementation NCMainWindow {
     nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
+    nc::ThemesManager::ObservationTicket m_ThemeObservation;
 }
 
 + (NSString *)defaultIdentifier
@@ -43,8 +46,20 @@ static const auto g_InitialWindowContentRect = NSMakeRect(100, 100, 1000, 600);
         self.restorable = true;
         self.identifier = g_Identifier;
         self.title = @"";
+        self.titlebarAppearsTransparent = true;
         self.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
         self.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+        self.backgroundColor = nc::CurrentTheme().FilePanelsGeneralOverlayColor();
+
+        __weak NCMainWindow *const weak_self = self;
+        m_ThemeObservation = NCAppDelegate.me.themesManager.ObserveChanges(
+            nc::ThemesManager::Notifications::FilePanelsGeneral | nc::ThemesManager::Notifications::Appearance,
+            [weak_self] {
+                if( NCMainWindow *const me = weak_self ) {
+                    me.backgroundColor = nc::CurrentTheme().FilePanelsGeneralOverlayColor();
+                    [me.contentView setNeedsDisplay:true];
+                }
+            });
 
         // window placement logic below:
         // (it may be later overwritten by Cocoa's restoration mechanism)

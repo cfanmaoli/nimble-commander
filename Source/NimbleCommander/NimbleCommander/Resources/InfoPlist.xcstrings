@@ -8,13 +8,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Nimble Commander-Fork"
+            "value" : "NC Fork"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nimble Commander-Fork"
+            "value" : "NC Fork"
           }
         }
       }
@@ -26,13 +26,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "An application in Nimble Commander-Fork wants to use AppleScript."
+            "value" : "An application in NC Fork wants to use AppleScript."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nimble Commander-Fork 中的某个应用程序想要使用 AppleScript。"
+            "value" : "NC Fork 中的某个应用程序想要使用 AppleScript。"
           }
         }
       }
@@ -44,13 +44,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The access is needed in order to allow you to browse and manage the items in this folder with Nimble Commander-Fork. This application will not use any of your personal data without your actions."
+            "value" : "The access is needed in order to allow you to browse and manage the items in this folder with NC Fork. This application will not use any of your personal data without your actions."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需要此访问权限，才能允许你使用 Nimble Commander-Fork 浏览和管理此文件夹中的项目。未经你的操作，本应用程序不会使用你的任何个人数据。"
+            "value" : "需要此访问权限，才能允许你使用 NC Fork 浏览和管理此文件夹中的项目。未经你的操作，本应用程序不会使用你的任何个人数据。"
           }
         }
       }
@@ -62,13 +62,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The access is needed in order to allow you to browse and manage the items in this folder with Nimble Commander-Fork. This application will not use any of your personal data without your actions."
+            "value" : "The access is needed in order to allow you to browse and manage the items in this folder with NC Fork. This application will not use any of your personal data without your actions."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需要此访问权限，才能允许你使用 Nimble Commander-Fork 浏览和管理此文件夹中的项目。未经你的操作，本应用程序不会使用你的任何个人数据。"
+            "value" : "需要此访问权限，才能允许你使用 NC Fork 浏览和管理此文件夹中的项目。未经你的操作，本应用程序不会使用你的任何个人数据。"
           }
         }
       }
@@ -80,13 +80,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The access is needed in order to allow you to browse and manage the items in this folder with Nimble Commander-Fork. This application will not use any of your personal data without your actions."
+            "value" : "The access is needed in order to allow you to browse and manage the items in this folder with NC Fork. This application will not use any of your personal data without your actions."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需要此访问权限，才能允许你使用 Nimble Commander-Fork 浏览和管理此文件夹中的项目。未经你的操作，本应用程序不会使用你的任何个人数据。"
+            "value" : "需要此访问权限，才能允许你使用 NC Fork 浏览和管理此文件夹中的项目。未经你的操作，本应用程序不会使用你的任何个人数据。"
           }
         }
       }
@@ -98,13 +98,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Copyright © 2013-2026 Michael Kazakov.\nCopyright © 2026 The Nimble Commander-Fork contributors.\nAll rights reserved."
+            "value" : "Copyright © 2013-2026 Michael Kazakov.\nCopyright © 2026 The NC Fork contributors.\nAll rights reserved."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "版权所有 © 2013-2026 Michael Kazakov。\n版权所有 © 2026 Nimble Commander-Fork 贡献者。\n保留所有权利。"
+            "value" : "版权所有 © 2013-2026 Michael Kazakov。\n版权所有 © 2026 NC Fork 贡献者。\n保留所有权利。"
           }
         }
       }

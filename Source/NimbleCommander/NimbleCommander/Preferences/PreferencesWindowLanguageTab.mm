@@ -89,7 +89,7 @@ NSStackView *MakeHorizontalGroup(NSArray<NSView *> *_views)
                                 @"Interface Language", @"Preferences", "Language preferences section title")
                        card:language_card
                      footer:NSLocalizedStringFromTable(
-                                @"You can translate the interface of Nimble Commander-Fork into another language, or "
+                                @"You can translate the interface of NC Fork into another language, or "
                                 @"use a translation made by someone else. Export the current language, replace the "
                                 @"text with your own translation, then import the file back and restart the app.",
                                 @"Preferences",
@@ -306,11 +306,10 @@ NSStackView *MakeHorizontalGroup(NSArray<NSView *> *_views)
 - (void)onRestart:(id) [[maybe_unused]] _sender
 {
     NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText = NSLocalizedStringFromTable(@"Restart Nimble Commander-Fork to apply the new language?",
-                                                   @"Preferences",
-                                                   "Language preferences tab restart confirmation");
+    alert.messageText = NSLocalizedStringFromTable(
+        @"Restart NC Fork to apply the new language?", @"Preferences", "Language preferences tab restart confirmation");
     alert.informativeText =
-        NSLocalizedStringFromTable(@"The interface language will change the next time Nimble Commander-Fork starts.",
+        NSLocalizedStringFromTable(@"The interface language will change the next time NC Fork starts.",
                                    @"Preferences",
                                    "Language preferences tab restart prompt");
     [alert addButtonWithTitle:NSLocalizedStringFromTable(
@@ -370,13 +369,12 @@ NSStackView *MakeHorizontalGroup(NSArray<NSView *> *_views)
     }
 
     NSMutableString *const message = [NSMutableString string];
-    [message
-        appendFormat:NSLocalizedStringFromTable(
-                         @"Imported %@ entries for “%@”.\n\nRestart Nimble Commander-Fork to see the new language.",
-                         @"Preferences",
-                         "Language preferences tab import result"),
-                     @(stats.imported),
-                     FromStd(stats.display_name)];
+    [message appendFormat:NSLocalizedStringFromTable(
+                              @"Imported %@ entries for “%@”.\n\nRestart NC Fork to see the new language.",
+                              @"Preferences",
+                              "Language preferences tab import result"),
+                          @(stats.imported),
+                          FromStd(stats.display_name)];
     if( stats.skipped_empty )
         [message appendFormat:@"\n\n%@",
                               [NSString stringWithFormat:NSLocalizedStringFromTable(

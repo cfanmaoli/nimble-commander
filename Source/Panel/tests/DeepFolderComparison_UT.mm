@@ -513,4 +513,222 @@ TEST_CASE(PREFIX "copy and sync rules")
     CHECK(PolicyForCopy(Difference::ContentDiffers) == ExistingItemPolicy::Ask);
 }
 
+TEST_CASE(PREFIX "FilterSpec parses TC include and exclude masks")
+{
+    const auto all = FilterSpec::Parse("*.*");
+    CHECK(all.IsUnrestricted());
+    CHECK(all.MatchesFile("Makefile"));
+    CHECK(all.MatchesFile(".DS_Store"));
+    CHECK_FALSE(all.IsDirectoryExcluded("node_modules"));
+
+    const auto media = FilterSpec::Parse("*.jpg; *.png | .DS_Store; build/; thumb_*");
+    CHECK_FALSE(media.IsUnrestricted());
+    CHECK(media.MatchesFile("photo.JPG"));
+    CHECK(media.MatchesFile("icon.png"));
+    CHECK_FALSE(media.MatchesFile("notes.txt"));
+    CHECK_FALSE(media.MatchesFile("thumb_01.jpg"));
+    CHECK_FALSE(media.MatchesFile(".DS_Store"));
+    // Trailing slash excludes directories only, not files with the same name.
+    CHECK(media.IsDirectoryExcluded("build"));
+    CHECK(media.IsDirectoryExcluded(".DS_Store"));
+    CHECK_FALSE(media.IsDirectoryExcluded("photos"));
+
+    const auto dir_only = FilterSpec::Parse("* | build/");
+    CHECK(dir_only.MatchesFile("build"));
+    CHECK(dir_only.IsDirectoryExcluded("build"));
+}
+
+TEST_CASE(PREFIX
+          "compare_contents treats identical bytes as Same even when dates differ, and ignore_date ignores mtime")
+{
+    const TempTestDir dir;
+    const auto left = dir.directory / "l";
+    const auto right = dir.directory / "r";
+    Write(left / "same-bytes-diff-date.txt", "hello", t0 + 500);
+    Write(right / "same-bytes-diff-date.txt", "hello", t0);
+    Write(left / "diff-bytes-diff-date.txt", "hello", t0 + 500);
+    Write(right / "diff-bytes-diff-date.txt", "world", t0);
+    Write(left / "diff-size-diff-date.txt", "hi", t0 + 500);
+    Write(right / "diff-size-diff-date.txt", "hello", t0);
+
+    // Content comparison on, date respected: equal bytes => Same, different bytes => LeftNewer.
+    const auto by_content = Run(left, right, Options{.compare_contents = true, .ignore_date = false});
+    CHECK(by_content.at("same-bytes-diff-date.txt") == Difference::Same);
+    CHECK(by_content.at("diff-bytes-diff-date.txt") == Difference::LeftNewer);
+    CHECK(by_content.at("diff-size-diff-date.txt") == Difference::LeftNewer);
+
+    // Content comparison on, date ignored: different bytes => ContentDiffers, different size => SizeDiffers.
+    const auto by_content_no_date = Run(left, right, Options{.compare_contents = true, .ignore_date = true});
+    CHECK(by_content_no_date.at("same-bytes-diff-date.txt") == Difference::Same);
+    CHECK(by_content_no_date.at("diff-bytes-diff-date.txt") == Difference::ContentDiffers);
+    CHECK(by_content_no_date.at("diff-size-diff-date.txt") == Difference::SizeDiffers);
+
+    // No content comparison, date ignored: equal size => Same regardless of bytes/mtime.
+    const auto no_date = Run(left, right, Options{.compare_contents = false, .ignore_date = true});
+    CHECK(no_date.at("same-bytes-diff-date.txt") == Difference::Same);
+    CHECK(no_date.at("diff-bytes-diff-date.txt") == Difference::Same);
+    CHECK(no_date.at("diff-size-diff-date.txt") == Difference::SizeDiffers);
+}
+
+TEST_CASE(PREFIX "expands single-side folders, prunes excluded dirs, respects subdirs, empty dirs, and selection")
+{
+    const TempTestDir dir;
+    const auto left = dir.directory / "l";
+    const auto right = dir.directory / "r";
+    Write(left / "top.txt", "a", t0);
+    Write(right / "top.txt", "a", t0);
+    Write(left / "only_left" / "a.jpg", "1", t0);
+    Write(left / "only_left" / ".DS_Store", "x", t0);
+    Write(left / "only_left" / "node_modules" / "pkg.js", "y", t0);
+    fs::create_directories(left / "empty_left");
+    fs::create_directories(left / "filtered_not_empty");
+    Write(left / "filtered_not_empty" / "readme.txt", "z", t0);
+    Write(right / "only_right" / "b.jpg", "2", t0);
+    Write(left / "common" / "nested.jpg", "3", t0);
+    fs::create_directories(right / "common");
+
+    // Expanded single-side folders with exclude mask and empty dirs enabled.
+    const auto expanded = Run(left,
+                              right,
+                              Options{.include_subfolders = true,
+                                      .expand_single_side_folders = true,
+                                      .include_empty_dirs = true,
+                                      .filter_mask = "*.jpg | .DS_Store; node_modules/"});
+    CHECK(expanded.at("only_left/a.jpg") == Difference::LeftOnly);
+    CHECK_FALSE(expanded.contains("only_left/.DS_Store"));
+    CHECK_FALSE(expanded.contains("only_left/node_modules/pkg.js"));
+    CHECK(expanded.at("empty_left") == Difference::LeftOnly);
+    // filtered_not_empty contains readme.txt on disk, so it must NOT be misclassified as an empty folder.
+    CHECK_FALSE(expanded.contains("filtered_not_empty"));
+    CHECK(expanded.at("only_right/b.jpg") == Difference::RightOnly);
+    CHECK(expanded.at("common/nested.jpg") == Difference::LeftOnly);
+
+    // Top-level only (include_subfolders = false): does not descend into common/ or only_left/.
+    const auto flat =
+        Run(left,
+            right,
+            Options{.include_subfolders = false, .expand_single_side_folders = true, .include_empty_dirs = true});
+    CHECK(flat.at("top.txt") == Difference::Same);
+    CHECK(flat.at("empty_left") == Difference::LeftOnly);
+    CHECK_FALSE(flat.contains("common/nested.jpg"));
+    CHECK_FALSE(flat.contains("only_left/a.jpg"));
+
+    // Only selected root names.
+    const auto selected = Run(
+        left,
+        right,
+        Options{.include_subfolders = true, .expand_single_side_folders = true, .only_selected_names = {"only_left"}});
+    CHECK(selected.at("only_left/a.jpg") == Difference::LeftOnly);
+    CHECK_FALSE(selected.contains("top.txt"));
+    CHECK_FALSE(selected.contains("only_right/b.jpg"));
+}
+
+TEST_CASE(PREFIX "Folder Sync actions, filtering, grouping, stats, and safety checks")
+{
+    const Entry e_left_only{.path = "a.txt",
+                            .difference = Difference::LeftOnly,
+                            .left = Side{.path = "a.txt", .kind = Kind::RegularFile, .size = 100, .mtime = t0}};
+    const Entry e_right_only{.path = "b.txt",
+                             .difference = Difference::RightOnly,
+                             .right = Side{.path = "b.txt", .kind = Kind::RegularFile, .size = 200, .mtime = t0}};
+    const Entry e_right_newer{.path = "sub/c.txt",
+                              .difference = Difference::RightNewer,
+                              .left = Side{.path = "sub/c.txt", .kind = Kind::RegularFile, .size = 50, .mtime = t0},
+                              .right =
+                                  Side{.path = "sub/c.txt", .kind = Kind::RegularFile, .size = 60, .mtime = t0 + 10}};
+    const Entry e_same{.path = "sub/d.txt",
+                       .difference = Difference::Same,
+                       .left = Side{.path = "sub/d.txt", .kind = Kind::RegularFile, .size = 10, .mtime = t0},
+                       .right = Side{.path = "sub/d.txt", .kind = Kind::RegularFile, .size = 10, .mtime = t0}};
+    const Entry e_diff{.path = "sub/e.txt",
+                       .difference = Difference::SizeDiffers,
+                       .left = Side{.path = "sub/e.txt", .kind = Kind::RegularFile, .size = 10, .mtime = t0},
+                       .right = Side{.path = "sub/e.txt", .kind = Kind::RegularFile, .size = 20, .mtime = t0}};
+
+    // Symmetric defaults.
+    CHECK(DefaultSyncAction(e_left_only, false, true, true) == SyncAction::CopyToRight);
+    CHECK(DefaultSyncAction(e_right_only, false, true, true) == SyncAction::CopyToLeft);
+    CHECK(DefaultSyncAction(e_right_newer, false, true, true) == SyncAction::CopyToLeft);
+    CHECK(DefaultSyncAction(e_same, false, true, true) == SyncAction::None);
+    CHECK(DefaultSyncAction(e_diff, false, true, true) == SyncAction::None);
+    // Read-only right forbids CopyToRight and DeleteRight.
+    CHECK(DefaultSyncAction(e_left_only, false, true, false) == SyncAction::None);
+    CHECK_FALSE(IsActionAllowed(e_right_only, SyncAction::DeleteRight, true, false));
+
+    // Asymmetric strict mirror defaults.
+    CHECK(DefaultSyncAction(e_left_only, true, true, true) == SyncAction::CopyToRight);
+    CHECK(DefaultSyncAction(e_right_only, true, true, true) == SyncAction::DeleteRight);
+    CHECK(DefaultSyncAction(e_right_newer, true, true, true) == SyncAction::CopyToRight);
+    CHECK(DefaultSyncAction(e_diff, true, true, true) == SyncAction::CopyToRight);
+    CHECK(DefaultSyncAction(e_same, true, true, true) == SyncAction::None);
+
+    // NextSyncAction cycling.
+    CHECK(NextSyncAction(e_left_only, SyncAction::CopyToRight, false, true, true) == SyncAction::None);
+    CHECK(NextSyncAction(e_left_only, SyncAction::None, false, true, true) == SyncAction::CopyToRight);
+    CHECK(NextSyncAction(e_right_only, SyncAction::DeleteRight, true, true, true) == SyncAction::None);
+
+    // DisplayFilter & grouping & stats.
+    const std::vector<Entry> entries = {e_left_only, e_right_only, e_right_newer, e_same, e_diff};
+    const std::vector<SyncAction> actions = {SyncAction::CopyToRight,
+                                             SyncAction::DeleteRight,
+                                             SyncAction::CopyToRight,
+                                             SyncAction::None,
+                                             SyncAction::CopyToRight};
+
+    DisplayFilter only_singles;
+    only_singles.show_duplicates = false;
+    CHECK(MatchesDisplayFilter(e_left_only, SyncAction::CopyToRight, only_singles));
+    CHECK(MatchesDisplayFilter(e_right_only, SyncAction::DeleteRight, only_singles));
+    CHECK_FALSE(MatchesDisplayFilter(e_right_newer, SyncAction::CopyToRight, only_singles));
+
+    const auto rows = BuildDisplayRows(entries, actions, DisplayFilter{}, DisplaySortColumn::LeftName, true);
+    // Root has 2 rows (no group header), then "sub" group header + 3 rows = 6 display rows.
+    REQUIRE(rows.size() == 6);
+    CHECK_FALSE(rows[0].is_group_header);
+    CHECK_FALSE(rows[1].is_group_header);
+    CHECK(rows[2].is_group_header);
+    CHECK(rows[2].group_dir == "sub");
+
+    const std::vector<size_t> visible = {0, 1, 2, 3, 4};
+    const SyncStats stats = ComputeSyncStats(entries, actions, visible);
+    CHECK(stats.total_items == 5);
+    CHECK(stats.same_count == 1);
+    CHECK(stats.left_only_count == 1);
+    CHECK(stats.right_only_count == 1);
+    CHECK(stats.different_count == 2);
+    CHECK(stats.copy_to_right_files == 3);
+    CHECK(stats.copy_to_right_bytes == 160);
+    CHECK(stats.delete_right_files == 1);
+    CHECK(stats.delete_right_bytes == 200);
+}
+
+TEST_CASE(PREFIX "StillAsComparedForDelete and TargetPathIsSafeForCreation guard against mutations")
+{
+    const TempTestDir dir;
+    auto &host = *TestEnv().vfs_native;
+    const fs::path root = dir.directory / "root";
+    const fs::path outside = dir.directory / "outside";
+    Write(root / "file.txt", "abc", t0);
+    fs::create_directories(root / "real");
+    fs::create_directories(outside);
+    fs::create_directory_symlink(outside, root / "escape");
+
+    const auto listing =
+        host.FetchDirectoryListing(root.native() + "/", VFSFlags::F_NoDotDot | VFSFlags::F_ForceRefresh);
+    REQUIRE(listing);
+    const FolderSnapshot snap(*listing, true);
+    const Side expected{.path = "file.txt", .kind = Kind::RegularFile, .size = 3, .mtime = t0};
+    CHECK(StillAsComparedForDelete(snap, expected).has_value());
+
+    const Side modified{.path = "file.txt", .kind = Kind::RegularFile, .size = 4, .mtime = t0};
+    CHECK_FALSE(StillAsComparedForDelete(snap, modified).has_value());
+
+    const std::string root_str = root.native() + "/";
+    const auto identity = IdentifyCopyRoot(host, root_str, {});
+    REQUIRE(identity);
+    CHECK(TargetPathIsSafeForCreation(host, root_str, identity, root_str + "real/new/nested/", {}));
+    CHECK_FALSE(TargetPathIsSafeForCreation(host, root_str, identity, root_str + "escape/new/", {}));
+    CHECK_FALSE(TargetPathIsSafeForCreation(host, root_str, identity, root_str + "file.txt/new/", {}));
+}
+
 #undef PREFIX

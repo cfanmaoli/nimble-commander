@@ -20,7 +20,7 @@ down, otherwise the enumeration timings are dominated by the indexing traffic.
 The app prints its timings to stderr when `NC_PERF_LOG` is set:
 
 ```
-NC_PERF_LOG=1 "/Applications/Nimble Commander-Fork.app/Contents/MacOS/Nimble Commander-Fork"
+NC_PERF_LOG=1 "/Applications/NC Fork.app/Contents/MacOS/NC Fork"
 ```
 
 | line | what it measures |

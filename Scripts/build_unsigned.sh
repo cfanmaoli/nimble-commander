@@ -62,7 +62,7 @@ $PBUDDY -c "Set :CFBundleVersion ${BUILD}" "${APP_NAME}/Contents/Info.plist"
 VERSION=$( $PBUDDY -c "Print CFBundleShortVersionString" "${APP_NAME}/Contents/Info.plist" )
 
 create-dmg \
- --volname "Nimble Commander-Fork Unsigned" \
+ --volname "NC Fork Unsigned" \
  --window-pos 200 200 \
  --window-size 610 386 \
  --background "dmg/background.png" \

@@ -158,6 +158,12 @@
                         <action selector="onRevertClicked:" target="-2" id="edS-dc-ANE"/>
                     </connections>
                 </menuItem>
+                <menuItem title="Revert all themes" id="RvA-ll-Thm">
+                    <modifierMask key="keyEquivalentModifierMask"/>
+                    <connections>
+                        <action selector="onRevertAllClicked:" target="-2" id="RvA-ll-Act"/>
+                    </connections>
+                </menuItem>
                 <menuItem title="Import theme..." id="2b4-LP-xK9">
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <connections>

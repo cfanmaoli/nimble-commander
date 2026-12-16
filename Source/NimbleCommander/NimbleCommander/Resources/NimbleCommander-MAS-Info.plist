@@ -5,21 +5,23 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Nimble Commander-Fork</string>
+	<string>NC Fork</string>
 	<key>CFBundleExecutable</key>
 	<string>${EXECUTABLE_NAME}</string>
 	<key>CFBundleIconFile</key>
-	<string>Icon.icns</string>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Nimble Commander-Fork</string>
+	<string>NC Fork</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.2</string>
+	<string>2.1.0</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleVersion</key>
@@ -33,14 +35,14 @@
 	<key>NSAppleScriptEnabled</key>
 	<true/>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>The access is needed in order to allow you to browse and manage the items in this folder with Nimble Commander-Fork. This application will not use any of your personal data without your actions.</string>
+	<string>The access is needed in order to allow you to browse and manage the items in this folder with NC Fork. This application will not use any of your personal data without your actions.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>The access is needed in order to allow you to browse and manage the items in this folder with Nimble Commander-Fork. This application will not use any of your personal data without your actions.</string>
+	<string>The access is needed in order to allow you to browse and manage the items in this folder with NC Fork. This application will not use any of your personal data without your actions.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>The access is needed in order to allow you to browse and manage the items in this folder with Nimble Commander-Fork. This application will not use any of your personal data without your actions.</string>
+	<string>The access is needed in order to allow you to browse and manage the items in this folder with NC Fork. This application will not use any of your personal data without your actions.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2013-2026 Michael Kazakov.
-Copyright © 2026 The Nimble Commander-Fork contributors.
+Copyright © 2026 The NC Fork contributors.
 All rights reserved.</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
@@ -52,12 +54,12 @@ All rights reserved.</string>
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Reveal in Nimble Commander-Fork</string>
+				<string>Reveal in NC Fork</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>revealItemService</string>
 			<key>NSPortName</key>
-			<string>Nimble Commander-Fork</string>
+			<string>NC Fork</string>
 			<key>NSRequiredContext</key>
 			<dict/>
 			<key>NSSendTypes</key>
@@ -70,12 +72,12 @@ All rights reserved.</string>
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Open Folder in Nimble Commander-Fork</string>
+				<string>Open Folder in NC Fork</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>openFolderService</string>
 			<key>NSPortName</key>
-			<string>Nimble Commander-Fork</string>
+			<string>NC Fork</string>
 			<key>NSRequiredContext</key>
 			<dict/>
 			<key>NSSendFileTypes</key>

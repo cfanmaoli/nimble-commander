@@ -265,9 +265,6 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         });
     });
 
-    [self buildData];
-    m_SourceNodes = m_FilteredNodes = m_AllNodes;
-
     self.Table.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
     if( NSTableColumn *const action_col = self.Table.tableColumns.firstObject ) {
         action_col.minWidth = 200.0;
@@ -287,6 +284,7 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     if( NSTableColumn *const flag_col = [self.Table tableColumnWithIdentifier:@"flag"] ) {
         flag_col.resizingMask = NSTableColumnNoResizing;
     }
+    [self rebuildAll];
     [self.Table sizeToFit];
 
     NSView *const xib_view = self.view;

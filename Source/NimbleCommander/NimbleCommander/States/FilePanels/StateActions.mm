@@ -8,7 +8,6 @@
 #include "Actions/ShowTerminal.h"
 #include "Actions/SyncPanels.h"
 #include "Actions/ExecuteExternalTool.h"
-#include "Actions/FocusOverlappedTerminal.h"
 #include "Actions/FocusPanel.h"
 #include "Actions/ShowCommandPalette.h"
 #include "StateActionsDispatcher.h"
@@ -49,7 +48,6 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
     add(@selector(OnFileOpenInOppositePanel:), new RevealInOppositePanel);
     add(@selector(OnFileOpenInNewOppositePanelTab:), new RevealInOppositePanelTab);
     add(@selector(onExecuteExternalTool:), new ExecuteExternalTool{_temp_file_storage});
-    add(@selector(OnViewPanelsPositionFocusOverlappedTerminal:), new FocusOverlappedTerminal);
     add(@selector(onFocusLeftPanel:), new FocusLeftPanel);
     add(@selector(onFocusRightPanel:), new FocusRightPanel);
     add(@selector(onShowCommandPalette:), new ShowCommandPalette{_shortcuts_manager, _file_opener, _net_mgr});

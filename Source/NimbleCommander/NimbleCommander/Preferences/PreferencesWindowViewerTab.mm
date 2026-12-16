@@ -60,7 +60,7 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     nc::utility::Encoding encoding =
         nc::utility::EncodingFromName(GlobalConfig().GetString(g_ConfigDefaultEncoding).c_str());
     if( encoding == nc::utility::Encoding::ENCODING_INVALID )
-        encoding = nc::utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN;
+        encoding = nc::utility::Encoding::ENCODING_UTF8;
     for( const auto &item : nc::utility::LiteralEncodingsList() ) {
         if( item.first == encoding ) {
             [m_DefaultEncodingPopUp selectItemWithTitle:(__bridge NSString *)item.second];

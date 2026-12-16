@@ -4,14 +4,14 @@
 
 ## 简介
 
-Nimble Commander-Fork 是一款面向 macOS 的免费双栏文件管理器，注重速度、纯键盘操作体验与高度可定制性。
+NC Fork 是一款面向 macOS 的免费双栏文件管理器，注重速度、纯键盘操作体验与高度可定制性。
 项目致力于将上世纪八九十年代经典文件管理器的高效交互，与现代 macOS 的原生观感融为一体。
-Nimble Commander-Fork 遵循[正统文件管理器（Orthodox File Managers）](https://en.wikipedia.org/wiki/File_manager#Orthodox_file_managers)的设计理念，特别是经典的双栏布局。
+NC Fork 遵循[正统文件管理器（Orthodox File Managers）](https://en.wikipedia.org/wiki/File_manager#Orthodox_file_managers)的设计理念，特别是经典的双栏布局。
 如果你想深入了解这类软件的设计哲学，可以参考这篇文章：[Less is More: Orthodox File Managers as Sysadmin IDE](https://softpanorama.org/OFM/index.shtml)。
 
 ## 系统要求
 
-当前版本的 Nimble Commander-Fork 支持运行以下任意 macOS 版本的 Apple Silicon Mac：
+当前版本的 NC Fork 支持运行以下任意 macOS 版本的 Apple Silicon Mac：
 
 - macOS 27 Golden Gate
 - macOS 26 Tahoe
@@ -21,7 +21,7 @@ Nimble Commander-Fork 遵循[正统文件管理器（Orthodox File Managers）](
 
 维护目标是持续支持近几代主流 macOS 系统。
 
-Nimble Commander-Fork 2.0 及以上版本仅原生支持 Apple Silicon（ARM64）Mac。
+NC Fork 2.0 及以上版本仅原生支持 Apple Silicon（ARM64）Mac。
 
 各版本兼容性对照表如下：
 
@@ -39,19 +39,19 @@ Nimble Commander-Fork 2.0 及以上版本仅原生支持 Apple Silicon（ARM64�
 
 ## 安装
 
-Nimble Commander-Fork 是绿色便携应用，不需要安装额外组件，可从任意目录运行。
+NC Fork 是绿色便携应用，不需要安装额外组件，可从任意目录运行。
 本分支仅提供独立的 Apple Silicon（ARM64）版本，将 `.dmg` 中的应用图标拖入 `/Applications`（应用程序）文件夹即可完成安装，也可以直接从 `.dmg` 镜像中运行。
 
-![从 DMG 复制 Nimble Commander-Fork](Help-install-dmg.png)
+![从 DMG 复制 NC Fork](Help-install-dmg.png)
 
 ## 启动应用
 
-双击 Nimble Commander-Fork 图标即可启动。
+双击 NC Fork 图标即可启动。
 
 由于本分支发布包未经过 Apple 公证（Notarisation），首次启动从网络下载的版本时 macOS 可能会拦截。你可以在「系统设置 → 隐私与安全性」中点击「仍要打开」，或在核对 Release 页面的 SHA-256 校验值后执行以下命令移除隔离属性：
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/Nimble Commander-Fork.app"
+xattr -dr com.apple.quarantine "/Applications/NC Fork.app"
 ```
 
 ## 访问权限
@@ -78,8 +78,8 @@ xattr -dr com.apple.quarantine "/Applications/Nimble Commander-Fork.app"
 
 管理员模式通过内嵌在应用包中的 `SMAppService` 守护进程（`Contents/Library/LaunchDaemons/io.github.cfanmaoli.NCFork.PrivilegedIOHelper.plist`）执行需要 root 权限的文件系统操作（例如浏览/修改仅 root 可访问的目录、修改所有者/系统标志或向其他用户的进程发送信号）。
 
-- 开关路径：菜单栏 `Nimble Commander-Fork > 开启管理员模式`（`Turn Admin Mode On`）/ `关闭管理员模式`。
-- 首次开启时，macOS 会提示你在「系统设置 → 通用 → 登录项与扩展」中允许 **Nimble Commander-Fork**，并进行管理员身份认证。
+- 开关路径：菜单栏 `NC Fork > 开启管理员模式`（`Turn Admin Mode On`）/ `关闭管理员模式`。
+- 首次开启时，macOS 会提示你在「系统设置 → 通用 → 登录项与扩展」中允许 **NC Fork**，并进行管理员身份认证。
 - 开启管理员模式后，应用会**优先尝试当前进程直接执行 POSIX I/O**，仅在遇到 `EACCES` 或 `EPERM` 权限拒绝时才提权转发给特权守护进程。因此，桌面、下载、文稿与可移动磁盘中的普通文件无需开启「完全磁盘访问权限」即可正常读写和打开（如 RAR 等压缩包）；只有在需要以管理员身份操作位于 TCC 受保护目录中且仅 root 可访问的文件时，才需要额外授予完全磁盘访问权限。
 
 ## 语言包与设置导入
@@ -90,7 +90,7 @@ xattr -dr com.apple.quarantine "/Applications/Nimble Commander-Fork.app"
 # 文件面板
 
 ## 简介
-以下是 Nimble Commander-Fork 的典型界面截图：
+以下是 NC Fork 的典型界面截图：
 
 ![界面示例](Help-main-ui.png)
 
@@ -112,7 +112,7 @@ xattr -dr com.apple.quarantine "/Applications/Nimble Commander-Fork.app"
 - 底部状态栏（Footer）：显示当前焦点条目的文件名、大小、修改时间、面板总条目数以及当前卷的可用空间。
 
 ## 导航
-Nimble Commander-Fork 同时支持鼠标与键盘操作，并优先为键盘流优化。
+NC Fork 同时支持鼠标与键盘操作，并优先为键盘流优化。
 单击条目可移动光标（改变当前焦点项），滚动手势可在不改变光标位置的情况下浏览列表。
 常用导航快捷键如下：
 
@@ -186,7 +186,7 @@ Nimble Commander-Fork 同时支持鼠标与键盘操作，并优先为键盘流�
 ![单栏模式](Help-panel-collapsed.png)
 
 ## 选择条目
-Nimble Commander-Fork 采用正统文件管理器的交互逻辑，将**选择状态**与**光标焦点**分离——移动光标不会取消已选中的条目。下图展示了选中部分条目、同时光标停留在未选中项上的效果：
+NC Fork 采用正统文件管理器的交互逻辑，将**选择状态**与**光标焦点**分离——移动光标不会取消已选中的条目。下图展示了选中部分条目、同时光标停留在未选中项上的效果：
 
 ![选择条目](Help-panel-selection.png)
 
@@ -385,7 +385,7 @@ Nimble Commander-Fork 采用正统文件管理器的交互逻辑，将**选择�
 # 文件操作
 
 ## 简介
-Nimble Commander-Fork 会尽可能在后台执行文件操作，保持界面流畅响应。
+NC Fork 会尽可能在后台执行文件操作，保持界面流畅响应。
 多数操作绑定在发起窗口内，进度条显示在窗口顶部中央，支持随时暂停或取消：
 
 ![文件操作进度](Help-file-operations.png)
@@ -514,7 +514,7 @@ Nimble Commander-Fork 会尽可能在后台执行文件操作，保持界面流�
 - `编辑符号链接`
 
 # 虚拟文件系统（VFS）
-除本地 macOS 文件系统外，Nimble Commander-Fork 还允许像浏览普通目录一样操作多种虚拟资源，包括浏览、搜索、查看与写入（若该 VFS 支持写入）。
+除本地 macOS 文件系统外，NC Fork 还允许像浏览普通目录一样操作多种虚拟资源，包括浏览、搜索、查看与写入（若该 VFS 支持写入）。
 使用外部应用打开 VFS 中的文件时，会先自动复制到临时位置（大文件会弹出确认提示）；若该 VFS 可写，外部编辑器保存修改后会自动回传同步。
 
 当前支持的虚拟文件系统：
@@ -608,31 +608,29 @@ Nimble Commander-Fork 会尽可能在后台执行文件操作，保持界面流�
 按 `F3`（`命令 > 内置查看器`）打开，按 `Esc` 关闭。
 
 # 内置终端（Integrated Terminal）
-内置终端模拟器支持主流 VT100 控制序列、256 色和鼠标交互：
+NC Fork 内置基于 `libghostty-vt` 的终端模拟器，支持真彩色（`COLORTERM=truecolor`）、中文/CJK 输入法与鼠标滚轮交互：
 
 ![内置终端](Help-terminal.png)
 
-终端具备路径上下文感知能力，与当前文件面板双向同步：在终端中执行 `cd` 会同步切换面板目录，在面板中切换目录也会同步更新终端工作目录。
-支持的 Shell 包括 `bash`、`zsh`、`csh` 和 `tcsh`。
+终端默认在对侧面板打开，方便一边浏览文件一边执行命令；支持 `zsh`、`bash`、`csh` 与 `tcsh`。
 
-提供两种使用方式：
-
-- **全窗口模式**：终端占据整个窗口，临时隐藏文件面板。按 `Opt + Cmd + O` 或选择 `显示 > 显示/隐藏终端` 切换。
-- **叠层模式（Overlapped Mode）**：终端位于文件面板下方，两者可同时显示。按 `Ctrl + Opt + Up` 上移面板露出终端，按 `Ctrl + Opt + Down` 收起，按 `Ctrl + Opt + O` 完整隐藏或恢复面板。也可在 `偏好设置 > 面板 > 行为` 中开启“将键盘输入重定向到叠层终端”。
+- 按 `Opt + Cmd + O`（`显示 > 在对侧面板显示终端`）切换对侧终端显示或隐藏。
+- 按 `Opt + Cmd + S`（`显示 > 与面板同步终端目录`）手动同步目录，或在 `设置 > 终端` 中启用自动跟随面板目录。
+- 在文件面板中按 `Tab` 可跳到对侧终端，在终端中按 `Ctrl + Tab` 可切回文件面板。
 
 # 快捷键一览
 以下为默认快捷键，均可在 `偏好设置 > 快捷键` 中自由修改（单个动作最多可绑定 4 组快捷键）。快捷键列为空的操作默认未绑定快捷键，可通过菜单调用或自行设置。
 
 | 操作                                         | 默认快捷键                |
 | -------------------------------------------- | ------------------------- |
-| _**Nimble Commander-Fork 菜单**_             |                           |
-| &nbsp; 关于 Nimble Commander-Fork            |                           |
+| _**NC Fork 菜单**_             |                           |
+| &nbsp; 关于 NC Fork            |                           |
 | &nbsp; 偏好设置…                             | Cmd + ,                   |
 | &nbsp; 开启 / 关闭管理员模式                 |                           |
-| &nbsp; 隐藏 Nimble Commander-Fork            | Cmd + H                   |
+| &nbsp; 隐藏 NC Fork            | Cmd + H                   |
 | &nbsp; 隐藏其他                              | Opt + Cmd + H             |
 | &nbsp; 全部显示                              |                           |
-| &nbsp; 退出 Nimble Commander-Fork            | Cmd + Q                   |
+| &nbsp; 退出 NC Fork            | Cmd + Q                   |
 | _**文件（File）菜单**_                       |                           |
 | &nbsp; 新建窗口                              | Cmd + N                   |
 | &nbsp; 新建文件夹                            | Shift + Cmd + N           |
@@ -663,7 +661,6 @@ Nimble Commander-Fork 会尽可能在后台执行文件操作，保持界面流�
 | &nbsp; 取消全选                              | Opt + Cmd + A             |
 | &nbsp; 反选                                  | Ctrl + Cmd + A            |
 | _**显示（View）菜单**_                       |                           |
-| &nbsp; 切换双栏 / 单栏模式                   | Shift + Cmd + P           |
 | &nbsp; 互换面板                              | Cmd + U                   |
 | &nbsp; 同步面板                              | Opt + Cmd + U             |
 | &nbsp; 刷新                                  | Cmd + R                   |
@@ -689,16 +686,10 @@ Nimble Commander-Fork 会尽可能在后台执行文件操作，保持界面流�
 | &nbsp; &nbsp; 区分大小写比较                 |                           |
 | &nbsp; 显示隐藏文件                          | Shift + Cmd + .           |
 | &nbsp; 平铺视图（Flat View）                 | Opt + Cmd + B             |
-| &nbsp; _**面板位置子菜单**_                  |                           |
-| &nbsp; &nbsp; 向左调整                       | Ctrl + Opt + Left         |
-| &nbsp; &nbsp; 向右调整                       | Ctrl + Opt + Right        |
-| &nbsp; &nbsp; 向上移动                       | Ctrl + Opt + Up           |
-| &nbsp; &nbsp; 向下移动                       | Ctrl + Opt + Down         |
-| &nbsp; &nbsp; 显示 / 隐藏面板                | Ctrl + Opt + O            |
-| &nbsp; &nbsp; 聚焦叠层终端                   | Ctrl + Opt + Tab          |
 | &nbsp; 显示 / 隐藏标签栏                     | Shift + Cmd + T           |
 | &nbsp; 显示 / 隐藏工具栏                     | Opt + Cmd + T             |
-| &nbsp; 显示 / 隐藏终端                       | Opt + Cmd + O             |
+| &nbsp; 在对侧面板显示终端                    | Opt + Cmd + O             |
+| &nbsp; 与面板同步终端目录                    | Opt + Cmd + S             |
 | _**前往（Go）菜单**_                         |                           |
 | &nbsp; 左侧面板...                           | F1                        |
 | &nbsp; 右侧面板...                           | F2                        |
@@ -813,7 +804,7 @@ Nimble Commander-Fork 会尽可能在后台执行文件操作，保持界面流�
 
 # 常见问题（FAQ）
 
-**问**：我有关于 Nimble Commander-Fork 的改进建议！  
+**问**：我有关于 NC Fork 的改进建议！  
 **答**：欢迎在[项目仓库](https://github.com/cfanmaoli/nimble-commander)发起讨论或提交 Pull Request。提交代码前请先阅读 [CONTRIBUTING.md](https://github.com/cfanmaoli/nimble-commander/blob/main/CONTRIBUTING.md)。
 
 ---
@@ -833,13 +824,13 @@ Nimble Commander-Fork 会尽可能在后台执行文件操作，保持界面流�
 
 ---
 
-**问**：Nimble Commander-Fork 支持访问 iCloud 云盘吗？  
+**问**：NC Fork 支持访问 iCloud 云盘吗？  
 **答**：目前没有专门的 CloudKit 集成，但你可以直接跳转到 `~/Library/Mobile Documents/com~apple~CloudDocs` 目录并通过常规文件面板进行操作。
 
 ---
 
 **问**：2.0 版本支持 Intel Mac 或 macOS 12 Monterey 吗？  
-**答**：不支持。自 2.0 版本起，Nimble Commander-Fork 仅支持 Apple Silicon（`arm64`）芯片及 macOS 13 Ventura 及以上系统。如需 Intel（`x64`）或 macOS 12 支持，请从 [GitHub Releases](https://github.com/cfanmaoli/nimble-commander/releases) 下载 1.9.3c 版本。
+**答**：不支持。自 2.0 版本起，NC Fork 仅支持 Apple Silicon（`arm64`）芯片及 macOS 13 Ventura 及以上系统。如需 Intel（`x64`）或 macOS 12 支持，请从 [GitHub Releases](https://github.com/cfanmaoli/nimble-commander/releases) 下载 1.9.3c 版本。
 
 ---
 
@@ -873,13 +864,14 @@ Nimble Commander-Fork 会尽可能在后台执行文件操作，保持界面流�
 
 ---
 
-**问**：Nimble Commander-Fork 将配置和状态保存在哪里？  
+**问**：NC Fork 将配置和状态保存在哪里？  
 **答**：位于以下路径：
 
 - 主配置文件（由应用管理）：  
-  `~/Library/Application Support/Nimble Commander-Fork/Config`
+  `~/Library/Application Support/NC Fork/Config`
 - 运行时状态文件（由应用管理）：  
-  `~/Library/Application Support/Nimble Commander-Fork/State`
+  `~/Library/Application Support/NC Fork/State`
+  （从旧版 `Nimble Commander-Fork` 升级时，原 `~/Library/Application Support/Nimble Commander-Fork` 下的配置与状态会在首次启动时自动迁移。）
 - 窗口状态（由 macOS 管理）：  
   `~/Library/Saved Application State/io.github.cfanmaoli.NCFork.savedState`
 - 应用偏好默认设置（由 macOS 管理）：  

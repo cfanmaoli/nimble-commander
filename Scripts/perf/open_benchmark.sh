@@ -8,7 +8,7 @@
 set -euo pipefail
 
 DIR=${1:?usage: open_benchmark.sh <directory> [app-path]}
-APP=${2:-"/Applications/Nimble Commander-Fork.app/Contents/MacOS/Nimble Commander-Fork"}
+APP=${2:-"/Applications/NC Fork.app/Contents/MacOS/NC Fork"}
 LOG=$(mktemp -t nc_open_benchmark)
 
 pkill -x "$(basename "$APP")" 2>/dev/null || true

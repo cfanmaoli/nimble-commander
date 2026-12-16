@@ -593,6 +593,11 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
         m_FlatTruncationReported = false;
         m_ViewLayoutIndex = m_Layouts->DefaultLayoutIndex();
         m_AssignedViewLayout = m_Layouts->DefaultLayout();
+        {
+            data::HardFilter default_filtering = m_Data.HardFiltering();
+            default_filtering.show_hidden = false;
+            m_Data.SetHardFiltering(default_filtering);
+        }
 
         __weak PanelController *weakself = self;
         auto on_change = [=] {

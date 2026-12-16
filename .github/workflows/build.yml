@@ -292,7 +292,7 @@ jobs:
           echo 'attribute (only after checking the sha256 below):'
           echo
           echo '```sh'
-          echo 'xattr -dr com.apple.quarantine "/Applications/Nimble Commander-Fork.app"'
+          echo 'xattr -dr com.apple.quarantine "/Applications/NC Fork.app"'
           echo '```'
           echo
           echo 'Nightly builds are meant for testing.'

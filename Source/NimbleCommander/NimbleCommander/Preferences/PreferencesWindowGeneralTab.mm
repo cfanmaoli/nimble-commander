@@ -57,7 +57,7 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
         m_FolderHandlerSwitch.action = @selector(onToggleFolderHandler:);
         [integration_card
             addRow:[NCSettingsRow
-                       rowWithTitle:Loc(@"Open folders in Nimble Commander-Fork",
+                       rowWithTitle:Loc(@"Open folders in NC Fork",
                                         "General preferences: default folder handler switch")
                            subtitle:Loc(@"Register as the default handler for folders (public.folder). Log out and "
                                         @"back in (or restart) for Launch Services to apply; desktop double-clicks "
@@ -226,10 +226,10 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
         NSLocalizedStringFromTable(@"Are you sure you want to reset granted filesystem access?",
                                    @"Preferences",
                                    "Message text asking if user really wants to reset current file system access");
-    alert.informativeText = NSLocalizedStringFromTable(
-        @"This will cause Nimble Commander-Fork to ask you for access when necessary.",
-        @"Preferences",
-        "Informative text saying that Nimble Commander-Fork will ask for filesystem access when need it");
+    alert.informativeText =
+        NSLocalizedStringFromTable(@"This will cause NC Fork to ask you for access when necessary.",
+                                   @"Preferences",
+                                   "Informative text saying that NC Fork will ask for filesystem access when need it");
     [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
     [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
     [[alert.buttons objectAtIndex:0] setKeyEquivalent:@""];

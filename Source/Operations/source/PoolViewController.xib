@@ -24,14 +24,8 @@
                     <rect key="frame" x="0.0" y="0.0" width="540" height="38"/>
                 </customView>
                 <customView horizontalHuggingPriority="200" translatesAutoresizingMaskIntoConstraints="NO" id="B4U-QC-TQx">
-                    <rect key="frame" x="24" y="0.0" width="515" height="38"/>
+                    <rect key="frame" x="24" y="0.0" width="510" height="38"/>
                 </customView>
-                <box horizontalHuggingPriority="750" boxType="separator" translatesAutoresizingMaskIntoConstraints="NO" id="RvR-Jq-dpl">
-                    <rect key="frame" x="537" y="0.0" width="5" height="38"/>
-                </box>
-                <box horizontalHuggingPriority="750" boxType="separator" translatesAutoresizingMaskIntoConstraints="NO" id="WYl-Hs-CbZ">
-                    <rect key="frame" x="-2" y="0.0" width="5" height="38"/>
-                </box>
                 <button hidden="YES" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="6qb-FW-bHe">
                     <rect key="frame" x="0.0" y="19" width="24" height="19"/>
                     <buttonCell key="cell" type="bevel" bezelStyle="rounded" image="NSAscendingSortIndicator" imagePosition="only" alignment="center" imageScaling="proportionallyDown" inset="2" id="Md5-UL-FrE">
@@ -62,26 +56,20 @@
                 </button>
             </subviews>
             <constraints>
-                <constraint firstItem="RvR-Jq-dpl" firstAttribute="top" secondItem="ATb-7c-oae" secondAttribute="top" id="1jM-jP-pCD"/>
-                <constraint firstItem="WYl-Hs-CbZ" firstAttribute="top" secondItem="ATb-7c-oae" secondAttribute="top" id="4HA-eV-RUI"/>
                 <constraint firstAttribute="trailing" secondItem="Uxg-px-o5e" secondAttribute="trailing" id="6Gn-fN-CtN"/>
                 <constraint firstItem="B4U-QC-TQx" firstAttribute="leading" secondItem="Amm-UI-EXl" secondAttribute="trailing" id="GBA-Oy-ZnT"/>
-                <constraint firstAttribute="bottom" secondItem="RvR-Jq-dpl" secondAttribute="bottom" id="H83-MA-9ah"/>
                 <constraint firstItem="Uxg-px-o5e" firstAttribute="leading" secondItem="ATb-7c-oae" secondAttribute="leading" id="Hrf-rF-hWl"/>
                 <constraint firstItem="B4U-QC-TQx" firstAttribute="top" secondItem="ATb-7c-oae" secondAttribute="top" id="I30-FX-wB6"/>
                 <constraint firstItem="Amm-UI-EXl" firstAttribute="leading" secondItem="ATb-7c-oae" secondAttribute="leading" id="Jq4-9V-zFv"/>
                 <constraint firstAttribute="height" constant="38" id="MLF-df-BSm"/>
                 <constraint firstItem="B4U-QC-TQx" firstAttribute="leading" secondItem="ATb-7c-oae" secondAttribute="leading" constant="24" id="Mdi-cj-6BF"/>
-                <constraint firstItem="WYl-Hs-CbZ" firstAttribute="leading" secondItem="ATb-7c-oae" secondAttribute="leading" id="Nce-fK-yfe"/>
                 <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="325" id="OwN-pk-M4J"/>
-                <constraint firstAttribute="trailing" secondItem="RvR-Jq-dpl" secondAttribute="trailing" id="T6z-bh-iJm"/>
                 <constraint firstItem="6qb-FW-bHe" firstAttribute="leading" secondItem="ATb-7c-oae" secondAttribute="leading" id="YO4-o6-aht"/>
                 <constraint firstItem="Uxg-px-o5e" firstAttribute="top" secondItem="ATb-7c-oae" secondAttribute="top" id="ZwC-vN-nhs"/>
                 <constraint firstAttribute="bottom" secondItem="Uxg-px-o5e" secondAttribute="bottom" id="fbc-da-XWF"/>
-                <constraint firstAttribute="bottom" secondItem="WYl-Hs-CbZ" secondAttribute="bottom" id="g1i-2m-a0p"/>
                 <constraint firstItem="Amm-UI-EXl" firstAttribute="top" secondItem="6qb-FW-bHe" secondAttribute="bottom" id="hDk-UW-gsQ"/>
                 <constraint firstAttribute="bottom" secondItem="Amm-UI-EXl" secondAttribute="bottom" id="jM3-mG-fva"/>
-                <constraint firstItem="RvR-Jq-dpl" firstAttribute="leading" secondItem="B4U-QC-TQx" secondAttribute="trailing" id="jem-t1-mBw"/>
+                <constraint firstAttribute="trailing" secondItem="B4U-QC-TQx" secondAttribute="trailing" constant="6" id="jem-t1-mBw"/>
                 <constraint firstItem="6qb-FW-bHe" firstAttribute="top" secondItem="ATb-7c-oae" secondAttribute="top" id="ne5-6p-F88"/>
                 <constraint firstAttribute="bottom" secondItem="B4U-QC-TQx" secondAttribute="bottom" id="qVb-xj-nAo"/>
                 <constraint firstAttribute="width" relation="lessThanOrEqual" constant="540" id="zJR-gv-21z"/>

@@ -5,4 +5,6 @@
 
 @interface NCOpsPoolView : NSView
 
+@property(nonatomic) bool active;
+
 @end

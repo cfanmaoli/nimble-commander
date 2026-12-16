@@ -512,6 +512,23 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     }
 }
 
+- (IBAction)onRevertAllClicked:(id) [[maybe_unused]] sender
+{
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = NSLocalizedString(@"Are you sure you want to revert all built-in themes to their defaults?",
+                                          "Asking user for confirmation on reverting all standard themes - message");
+    alert.informativeText =
+        NSLocalizedString(@"Custom themes will be kept. You can’t undo this action.",
+                          "Asking user for confirmation on reverting all standard themes - informative text");
+    [alert addButtonWithTitle:NSLocalizedString(@"Yes", "")];
+    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
+    if( [alert runModal] == NSAlertFirstButtonReturn ) {
+        if( m_Manager->DiscardAllThemesChanges() ) {
+            [self reloadAll];
+        }
+    }
+}
+
 - (IBAction)onExportClicked:(id) [[maybe_unused]] sender
 {
     const auto &theme_name = m_ThemeNames.at(m_SelectedTheme);
@@ -621,6 +638,8 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
         return false;
     if( _item.action == @selector(onRevertClicked:) )
         return m_SelectedThemeCanBeReverted;
+    if( _item.action == @selector(onRevertAllClicked:) )
+        return m_Manager->HasAnyModifiedDefaultTheme();
     return true;
 }
 
