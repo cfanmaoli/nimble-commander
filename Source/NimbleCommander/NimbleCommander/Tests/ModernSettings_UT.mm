@@ -275,6 +275,12 @@ TEST_CASE(PREFIX "FormView responsive reflow and flexible height constraint")
 
     [form settingsLayoutForWidth:560.0 minimumHeight:200.0];
     CHECK(flex.constant == Catch::Approx(120.0));
+
+    // Odd viewport width wider than max comfortable form width (700) must still keep stack on integer X.
+    [form settingsLayoutForWidth:749.0 minimumHeight:200.0];
+    REQUIRE(form.subviews.count > 0);
+    const CGFloat stack_x = form.subviews[0].frame.origin.x;
+    CHECK(stack_x == std::floor(stack_x));
 }
 
 TEST_CASE(PREFIX "SearchIndex matches English and Chinese rows, popup keywords, and ranks exact title matches first")

@@ -66,7 +66,7 @@ NSButton *MakeSourceFilterButton(NSString *_title_key, bool _selected, id _targe
     btn.bezelStyle = NSBezelStyleRecessed;
     btn.buttonType = NSButtonTypePushOnPushOff;
     btn.controlSize = NSControlSizeSmall;
-    btn.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    btn.font = [NSFont systemFontOfSize:12. weight:NSFontWeightMedium];
     btn.refusesFirstResponder = true;
     btn.alternateTitle = title;
     btn.state = _selected ? NSControlStateValueOn : NSControlStateValueOff;
@@ -415,7 +415,7 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
                    target:self
                    action:@selector(onForceFnChanged:)];
     force_fn.translatesAutoresizingMaskIntoConstraints = false;
-    force_fn.font = [NSFont systemFontOfSize:12.5];
+    force_fn.font = [NSFont systemFontOfSize:13.];
     force_fn.state = GlobalConfig().GetBool(g_ConfigForceFn) ? NSControlStateValueOn : NSControlStateValueOff;
     if( nc::base::AmISandboxed() )
         force_fn.hidden = true;
@@ -435,7 +435,7 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
                                                       action:@selector(OnDefaults:)];
     defaults_btn.translatesAutoresizingMaskIntoConstraints = false;
     defaults_btn.bezelStyle = NSBezelStylePush;
-    defaults_btn.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+    defaults_btn.font = [NSFont systemFontOfSize:13. weight:NSFontWeightMedium];
 
     NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 420.)];
     [root addSubview:self.sourceAllButton];

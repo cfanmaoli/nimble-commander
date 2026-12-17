@@ -146,9 +146,11 @@ private func symbolName(for identifier: String) -> String? {
 @MainActor
 private final class SettingsSurfaceView: NSView {
     private let fillColor: NSColor
+    private let isOpaqueSurface: Bool
 
-    init(frame frameRect: NSRect = .zero, fillColor: NSColor) {
+    init(frame frameRect: NSRect = .zero, fillColor: NSColor, isOpaqueSurface: Bool = false) {
         self.fillColor = fillColor
+        self.isOpaqueSurface = isOpaqueSurface
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -158,6 +160,7 @@ private final class SettingsSurfaceView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override var isOpaque: Bool { isOpaqueSurface }
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
@@ -365,7 +368,7 @@ private final class SettingsSearchFieldContainer: NSView {
         shortcutBadgeContainer.layer?.masksToBounds = true
 
         shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
-        shortcutBadge.font = .monospacedSystemFont(ofSize: 9.5, weight: .medium)
+        shortcutBadge.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
         shortcutBadge.textColor = SettingsPalette.textMuted
         shortcutBadge.alignment = .center
         shortcutBadgeContainer.addSubview(shortcutBadge)
@@ -735,7 +738,8 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
     override func loadView() {
         let root = SettingsSurfaceView(
             frame: NSRect(x: 0, y: 0, width: 212, height: 640),
-            fillColor: SettingsPalette.sidebarBackground
+            fillColor: SettingsPalette.sidebarBackground,
+            isOpaqueSurface: true
         )
 
         searchContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -759,7 +763,8 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
         tableView.action = #selector(onSidebarTableClicked(_:))
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.drawsBackground = false
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = SettingsPalette.sidebarBackground
         scrollView.borderType = .noBorder
         scrollView.scrollerStyle = .overlay
         scrollView.hasVerticalScroller = true
@@ -964,7 +969,7 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
         case .sectionHeader:
             return 26
         case .pane:
-            return 27
+            return 28
         case .searchMatch:
             return 42
         }
@@ -1070,7 +1075,8 @@ private final class SettingsDetailViewController: NSViewController {
     override func loadView() {
         let root = SettingsSurfaceView(
             frame: NSRect(x: 0, y: 0, width: 746, height: 650),
-            fillColor: SettingsPalette.detailBackground
+            fillColor: SettingsPalette.detailBackground,
+            isOpaqueSurface: true
         )
 
         headerView.translatesAutoresizingMaskIntoConstraints = false
@@ -1080,21 +1086,21 @@ private final class SettingsDetailViewController: NSViewController {
 
         rootBreadcrumbLabel.translatesAutoresizingMaskIntoConstraints = false
         rootBreadcrumbLabel.stringValue = localizedPrefs("Settings", comment: "Settings window breadcrumb root title")
-        rootBreadcrumbLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        rootBreadcrumbLabel.font = .systemFont(ofSize: 13, weight: .regular)
         rootBreadcrumbLabel.textColor = SettingsPalette.textMuted
         rootBreadcrumbLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         chevronView.translatesAutoresizingMaskIntoConstraints = false
         if let chevron = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil) {
             chevronView.image = chevron.withSymbolConfiguration(
-                NSImage.SymbolConfiguration(pointSize: 9.5, weight: .medium)
+                NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
             )
         }
         chevronView.contentTintColor = SettingsPalette.textMuted
         chevronView.setContentHuggingPriority(.required, for: .horizontal)
 
         pageTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        pageTitleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        pageTitleLabel.font = .systemFont(ofSize: 13, weight: .medium)
         pageTitleLabel.textColor = SettingsPalette.textPrimary
         pageTitleLabel.lineBreakMode = .byTruncatingTail
         pageTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -1109,7 +1115,8 @@ private final class SettingsDetailViewController: NSViewController {
         headerView.addSubview(headerDivider)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.drawsBackground = false
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = SettingsPalette.detailBackground
         scrollView.borderType = .noBorder
         scrollView.scrollerStyle = .overlay
         scrollView.hasVerticalScroller = true
@@ -1490,7 +1497,7 @@ private final class SettingsWindow: NSWindow {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.autorecalculatesKeyViewLoop = true
-        window.minSize = NSSize(width: 861, height: 520)
+        window.minSize = NSSize(width: 862, height: 520)
 
         super.init(window: window)
         self.shouldCascadeWindows = false

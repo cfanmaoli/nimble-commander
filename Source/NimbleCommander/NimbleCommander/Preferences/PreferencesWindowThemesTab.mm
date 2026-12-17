@@ -28,7 +28,7 @@ using nc::ThemePersistence;
 static NSTableCellView *SpawnSectionTitle(NSString *_title)
 {
     NSTextField *const tf = [NSTextField labelWithString:_title ?: @""];
-    tf.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold];
+    tf.font = [NSFont systemFontOfSize:13. weight:NSFontWeightSemibold];
     tf.translatesAutoresizingMaskIntoConstraints = false;
     NSTableCellView *const cv = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
     [cv addSubview:tf];
@@ -43,7 +43,7 @@ static NSTableCellView *SpawnSectionTitle(NSString *_title)
 static NSTableCellView *SpawnEntryTitle(NSString *_title)
 {
     NSTextField *const tf = [NSTextField labelWithString:_title ?: @""];
-    tf.font = [NSFont systemFontOfSize:11.5];
+    tf.font = [NSFont systemFontOfSize:12.];
     tf.lineBreakMode = NSLineBreakByTruncatingTail;
     tf.translatesAutoresizingMaskIntoConstraints = false;
     NSTableCellView *const cv = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
@@ -138,7 +138,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     themes_tbl.style = NSTableViewStylePlain;
     themes_tbl.backgroundColor = NSColor.clearColor;
     themes_tbl.rowSizeStyle = NSTableViewRowSizeStyleCustom;
-    themes_tbl.rowHeight = 25.;
+    themes_tbl.rowHeight = 26.;
     themes_tbl.intercellSpacing = NSMakeSize(0., 1.);
     themes_tbl.allowsMultipleSelection = false;
     themes_tbl.allowsEmptySelection = false;
@@ -303,7 +303,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     NSTableCellView *const cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
     NSTextField *const tf = [NSTextField labelWithString:[self visualTitleForTheme:_row] ?: @""];
     tf.translatesAutoresizingMaskIntoConstraints = false;
-    tf.font = [NSFont systemFontOfSize:12.5];
+    tf.font = [NSFont systemFontOfSize:13.];
     tf.lineBreakMode = NSLineBreakByTruncatingTail;
     [cell addSubview:tf];
     cell.textField = tf;

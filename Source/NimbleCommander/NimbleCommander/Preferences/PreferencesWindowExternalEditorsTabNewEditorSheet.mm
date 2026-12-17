@@ -28,7 +28,7 @@ NSView *MakeLabeledFieldRow(NSString *_label_key, NSView *_field, NSButton *_Nul
 
     NSTextField *const label = [NSTextField labelWithString:NSLocalizedStringFromTable(_label_key, @"Preferences", "")];
     label.translatesAutoresizingMaskIntoConstraints = false;
-    label.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+    label.font = [NSFont systemFontOfSize:13. weight:NSFontWeightMedium];
     label.textColor = NCSettingsPalette.secondaryText;
     label.alignment = NSTextAlignmentRight;
 

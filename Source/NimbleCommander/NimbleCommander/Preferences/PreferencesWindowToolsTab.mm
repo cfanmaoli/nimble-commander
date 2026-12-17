@@ -481,7 +481,7 @@ NSTextField *MakeEditableField(NSFont *_font, id _target, SEL _action)
         cell.identifier = g_ToolTitleColumnID;
         NSTextField *const tf = [NSTextField labelWithString:@""];
         tf.translatesAutoresizingMaskIntoConstraints = false;
-        tf.font = [NSFont systemFontOfSize:12.5];
+        tf.font = [NSFont systemFontOfSize:13.];
         tf.lineBreakMode = NSLineBreakByTruncatingTail;
         [cell addSubview:tf];
         cell.textField = tf;

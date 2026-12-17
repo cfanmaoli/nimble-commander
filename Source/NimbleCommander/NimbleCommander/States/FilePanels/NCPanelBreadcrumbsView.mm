@@ -546,8 +546,10 @@ static CGFloat NCBreadcrumbCenterContainerYForVisualRect(CGFloat stripH, NSRect 
         NSGraphicsContext *const gctx = NSGraphicsContext.currentContext;
         [gctx saveGraphicsState];
         [[NSBezierPath bezierPathWithRect:NSMakeRect(0., 0., boundsW, stripH)] addClip];
-        [m_DrawCacheEll.lm drawGlyphsForGlyphRange:m_DrawCacheEll.glyphRange
-                                           atPoint:NSMakePoint(x, m_DrawCacheEll.yContainer)];
+        [m_DrawCacheEll.lm
+            drawGlyphsForGlyphRange:m_DrawCacheEll.glyphRange
+                            atPoint:NSMakePoint(NCBreadcrumbAlignToPixelGrid(x, backingScale),
+                                                NCBreadcrumbAlignToPixelGrid(m_DrawCacheEll.yContainer, backingScale))];
         [gctx restoreGraphicsState];
         x += m_DrawCacheEll.advance;
     }
@@ -572,7 +574,10 @@ static CGFloat NCBreadcrumbCenterContainerYForVisualRect(CGFloat stripH, NSRect 
             [[NSBezierPath bezierPathWithRect:NSMakeRect(0., 0., boundsW, stripH)] addClip];
             [m_DrawCacheSep.lm
                 drawGlyphsForGlyphRange:m_DrawCacheSep.glyphRange
-                                atPoint:NSMakePoint(x + m_DrawCacheSepSideInset, m_DrawCacheSep.yContainer + sepNudge)];
+                                atPoint:NSMakePoint(
+                                            NCBreadcrumbAlignToPixelGrid(x + m_DrawCacheSepSideInset, backingScale),
+                                            NCBreadcrumbAlignToPixelGrid(m_DrawCacheSep.yContainer + sepNudge,
+                                                                         backingScale))];
             [gctx restoreGraphicsState];
             x += m_DrawCacheSepAdvance;
         }
@@ -604,7 +609,10 @@ static CGFloat NCBreadcrumbCenterContainerYForVisualRect(CGFloat stripH, NSRect 
             NSGraphicsContext *const gctx = NSGraphicsContext.currentContext;
             [gctx saveGraphicsState];
             [[NSBezierPath bezierPathWithRect:NSMakeRect(0., 0., boundsW, stripH)] addClip];
-            [segItem.lm drawGlyphsForGlyphRange:segItem.glyphRange atPoint:NSMakePoint(x, segItem.yContainer)];
+            [segItem.lm
+                drawGlyphsForGlyphRange:segItem.glyphRange
+                                atPoint:NSMakePoint(NCBreadcrumbAlignToPixelGrid(x, backingScale),
+                                                    NCBreadcrumbAlignToPixelGrid(segItem.yContainer, backingScale))];
             [gctx restoreGraphicsState];
         }
 

@@ -45,14 +45,14 @@ void StyleTrailingControl(NSView *_view)
         if( !popup.pullsDown ) {
             popup.bordered = true;
             popup.controlSize = NSControlSizeRegular;
-            popup.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+            popup.font = [NSFont systemFontOfSize:13. weight:NSFontWeightMedium];
         }
         return;
     }
     if( [_view isKindOfClass:NSButton.class] ) {
         NSButton *const button = static_cast<NSButton *>(_view);
         if( button.bordered && button.title.length > 0 && button.imagePosition != NSImageOnly ) {
-            button.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+            button.font = [NSFont systemFontOfSize:13. weight:NSFontWeightMedium];
         }
         return;
     }
@@ -200,8 +200,8 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 
 + (NSColor *)secondaryText
 {
-    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.580 green:0.580 blue:0.627 alpha:1.0],
-                                           [NSColor colorWithSRGBRed:0.373 green:0.376 blue:0.427 alpha:1.0]);
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.640 green:0.640 blue:0.686 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.349 green:0.353 blue:0.396 alpha:1.0]);
     return c;
 }
 
@@ -253,7 +253,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     label.bordered = false;
     label.drawsBackground = false;
     label.stringValue = _text ?: @"";
-    label.font = [NSFont systemFontOfSize:11.5];
+    label.font = [NSFont systemFontOfSize:12.];
     label.textColor = NCSettingsPalette.secondaryText;
     label.lineBreakMode = NSLineBreakByWordWrapping;
     label.maximumNumberOfLines = 0;
@@ -334,7 +334,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         self.title = _title ?: @"";
         self.target = _target;
         self.action = _action;
-        self.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+        self.font = [NSFont systemFontOfSize:13. weight:NSFontWeightMedium];
         [self updateStyledTitle];
     }
     return self;
@@ -424,7 +424,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     self.attributedTitle = [[NSAttributedString alloc]
         initWithString:self.title ?: @""
             attributes:@{
-                NSFontAttributeName: [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium],
+                NSFontAttributeName: [NSFont systemFontOfSize:13. weight:NSFontWeightMedium],
                 NSForegroundColorAttributeName: text_color,
                 NSParagraphStyleAttributeName: para,
             }];
@@ -820,6 +820,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 
 @implementation NCSettingsFormView {
     NSStackView *m_Stack;
+    NSLayoutConstraint *m_StackLeadingConstraint;
     NSLayoutConstraint *m_StackWidthConstraint;
     NCSettingsPageHeaderView *m_PageHeader;
     NSMutableArray<NCSettingsCard *> *m_Cards;
@@ -848,11 +849,15 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         [self addSubview:m_Stack];
         [self setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
 
-        const CGFloat content_w = std::min(m_LastWidth - (2. * kFormHorizontalInset), kMaxComfortableFormWidth);
-        m_StackWidthConstraint = [m_Stack.widthAnchor constraintEqualToConstant:std::max<CGFloat>(300., content_w)];
+        const CGFloat content_w =
+            std::max<CGFloat>(300., std::min(m_LastWidth - (2. * kFormHorizontalInset), kMaxComfortableFormWidth));
+        const CGFloat leading_x = std::max<CGFloat>(0., std::floor((m_LastWidth - content_w) * 0.5));
+        m_StackLeadingConstraint = [m_Stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor
+                                                                         constant:leading_x];
+        m_StackWidthConstraint = [m_Stack.widthAnchor constraintEqualToConstant:content_w];
         [NSLayoutConstraint activateConstraints:@[
             [m_Stack.topAnchor constraintEqualToAnchor:self.topAnchor constant:kFormTopInset],
-            [m_Stack.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+            m_StackLeadingConstraint,
             m_StackWidthConstraint,
         ]];
     }
@@ -946,6 +951,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 
     const CGFloat content_width =
         std::max<CGFloat>(300., std::min(safe_width - (2. * kFormHorizontalInset), kMaxComfortableFormWidth));
+    m_StackLeadingConstraint.constant = std::max<CGFloat>(0., std::floor((safe_width - content_width) * 0.5));
     m_StackWidthConstraint.constant = content_width;
 
     if( m_PageHeader != nil )
