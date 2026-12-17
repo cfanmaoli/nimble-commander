@@ -196,6 +196,9 @@
 		CF0A48722BDDA42200833160 /* PanelViewHeader.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF84C8DE1DB74B3A00B4E888 /* PanelViewHeader.mm */; };
 		CF0A48732BDDA42700833160 /* PanelViewHeaderTheme.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFB2AB672157399E0009EB81 /* PanelViewHeaderTheme.mm */; };
 		CF0A48742BDDA42B00833160 /* PanelViewHeaderThemeImpl.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFB2AB6D21573BE30009EB81 /* PanelViewHeaderThemeImpl.mm */; };
+		CF3A1B2E3D4E5F6000A1B2F9 /* NCPanelPathBarController.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF3A1B2E3D4E5F6000A1B2F4 /* NCPanelPathBarController.mm */; };
+		CF3A1B2E3D4E5F6000A1B2FA /* NCPanelBreadcrumbsView.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF3A1B2E3D4E5F6000A1B2F6 /* NCPanelBreadcrumbsView.mm */; };
+		CF3A1B2E3D4E5F6000A1B2FB /* NCPanelPathBarView.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF3A1B2E3D4E5F6000A1B2F8 /* NCPanelPathBarView.mm */; };
 		CF0A48752BDDA4FE00833160 /* ExternalToolParameterValueSheetController.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF0939541D1BC4DF00D67AC6 /* ExternalToolParameterValueSheetController.mm */; };
 		CF0A48762BDDA50200833160 /* FilePanelMainSplitView.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2E61DFD152C0039A104 /* FilePanelMainSplitView.mm */; };
 		CF0A48772BDDA50800833160 /* FilePanelOverlappedTerminal.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2E81DFD152C0039A104 /* FilePanelOverlappedTerminal.mm */; };
@@ -291,6 +294,7 @@
 		CF764D432587837200D7ED17 /* PanelBriefViewDynamicWidthLayoutEngine_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF764D422587837200D7ED17 /* PanelBriefViewDynamicWidthLayoutEngine_UT.mm */; };
 		CF764D4F258785CC00D7ED17 /* PanelBriefViewFixedNumberLayoutEngine_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF764D4E258785CC00D7ED17 /* PanelBriefViewFixedNumberLayoutEngine_UT.mm */; };
 		CF764D572587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF764D562587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm */; };
+		CF764D592587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF764D582587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm */; };
 		CF7C7CBD1E5C3D84002DB0E2 /* PanelViewHeaderSortPopup.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF7C7CC21E5C3D84002DB0E2 /* PanelViewHeaderSortPopup.xib */; };
 		CF7C7CBE1E5C3D84002DB0E2 /* PanelViewHeaderSortPopup.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF7C7CC21E5C3D84002DB0E2 /* PanelViewHeaderSortPopup.xib */; };
 		CF7C7CBF1E5C3D84002DB0E2 /* PanelViewHeaderSortPopup.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF7C7CC21E5C3D84002DB0E2 /* PanelViewHeaderSortPopup.xib */; };
@@ -1196,6 +1200,7 @@
 		CF764D422587837200D7ED17 /* PanelBriefViewDynamicWidthLayoutEngine_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelBriefViewDynamicWidthLayoutEngine_UT.mm; path = NimbleCommander/Tests/PanelBriefViewDynamicWidthLayoutEngine_UT.mm; sourceTree = "<group>"; };
 		CF764D4E258785CC00D7ED17 /* PanelBriefViewFixedNumberLayoutEngine_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelBriefViewFixedNumberLayoutEngine_UT.mm; path = NimbleCommander/Tests/PanelBriefViewFixedNumberLayoutEngine_UT.mm; sourceTree = "<group>"; };
 		CF764D562587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelBriefViewFixedWidthLayoutEngine_UT.mm; path = NimbleCommander/Tests/PanelBriefViewFixedWidthLayoutEngine_UT.mm; sourceTree = "<group>"; };
+		CF764D582587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelViewHeaderBreadcrumbs_UT.mm; path = NimbleCommander/Tests/PanelViewHeaderBreadcrumbs_UT.mm; sourceTree = "<group>"; };
 		CF7A09941EC2B37000533B07 /* Duplicate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Duplicate.h; path = NimbleCommander/States/FilePanels/Actions/Duplicate.h; sourceTree = SOURCE_ROOT; };
 		CF7A09951EC2B37000533B07 /* Duplicate.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = Duplicate.mm; path = NimbleCommander/States/FilePanels/Actions/Duplicate.mm; sourceTree = SOURCE_ROOT; };
 		CF7C7CC11E5C3D84002DB0E2 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/PanelViewHeaderSortPopup.xib; sourceTree = "<group>"; };
@@ -1287,6 +1292,14 @@
 		CFB2AB672157399E0009EB81 /* PanelViewHeaderTheme.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelViewHeaderTheme.mm; path = NimbleCommander/States/FilePanels/PanelViewHeaderTheme.mm; sourceTree = "<group>"; };
 		CFB2AB6C21573BE30009EB81 /* PanelViewHeaderThemeImpl.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PanelViewHeaderThemeImpl.h; path = NimbleCommander/States/FilePanels/PanelViewHeaderThemeImpl.h; sourceTree = "<group>"; };
 		CFB2AB6D21573BE30009EB81 /* PanelViewHeaderThemeImpl.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelViewHeaderThemeImpl.mm; path = NimbleCommander/States/FilePanels/PanelViewHeaderThemeImpl.mm; sourceTree = "<group>"; };
+		CF3A1B2C3D4E5F6000A1B2C0 /* NCPanelPathBarPresentation.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NCPanelPathBarPresentation.h; path = NimbleCommander/States/FilePanels/NCPanelPathBarPresentation.h; sourceTree = "<group>"; };
+		CF3A1B2E3D4E5F6000A1B2F2 /* NCPanelPathBarTypes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NCPanelPathBarTypes.h; path = NimbleCommander/States/FilePanels/NCPanelPathBarTypes.h; sourceTree = "<group>"; };
+		CF3A1B2E3D4E5F6000A1B2F3 /* NCPanelPathBarController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NCPanelPathBarController.h; path = NimbleCommander/States/FilePanels/NCPanelPathBarController.h; sourceTree = "<group>"; };
+		CF3A1B2E3D4E5F6000A1B2F4 /* NCPanelPathBarController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = NCPanelPathBarController.mm; path = NimbleCommander/States/FilePanels/NCPanelPathBarController.mm; sourceTree = "<group>"; };
+		CF3A1B2E3D4E5F6000A1B2F5 /* NCPanelBreadcrumbsView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NCPanelBreadcrumbsView.h; path = NimbleCommander/States/FilePanels/NCPanelBreadcrumbsView.h; sourceTree = "<group>"; };
+		CF3A1B2E3D4E5F6000A1B2F6 /* NCPanelBreadcrumbsView.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = NCPanelBreadcrumbsView.mm; path = NimbleCommander/States/FilePanels/NCPanelBreadcrumbsView.mm; sourceTree = "<group>"; };
+		CF3A1B2E3D4E5F6000A1B2F7 /* NCPanelPathBarView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NCPanelPathBarView.h; path = NimbleCommander/States/FilePanels/NCPanelPathBarView.h; sourceTree = "<group>"; };
+		CF3A1B2E3D4E5F6000A1B2F8 /* NCPanelPathBarView.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = NCPanelPathBarView.mm; path = NimbleCommander/States/FilePanels/NCPanelPathBarView.mm; sourceTree = "<group>"; };
 		CFB44F0A1F35F0B900E7555E /* UserNotificationsCenter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = UserNotificationsCenter.h; path = NimbleCommander/Core/UserNotificationsCenter.h; sourceTree = SOURCE_ROOT; };
 		CFB44F0B1F35F0B900E7555E /* UserNotificationsCenter.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = UserNotificationsCenter.mm; path = NimbleCommander/Core/UserNotificationsCenter.mm; sourceTree = SOURCE_ROOT; };
 		CFB7006B28B243F6000A1272 /* PreferencesWindowThemesTabAutomaticSwitchingSheet.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = PreferencesWindowThemesTabAutomaticSwitchingSheet.h; path = NimbleCommander/Preferences/PreferencesWindowThemesTabAutomaticSwitchingSheet.h; sourceTree = "<group>"; };
@@ -1555,6 +1568,14 @@
 				CFB2AB672157399E0009EB81 /* PanelViewHeaderTheme.mm */,
 				CFB2AB6C21573BE30009EB81 /* PanelViewHeaderThemeImpl.h */,
 				CFB2AB6D21573BE30009EB81 /* PanelViewHeaderThemeImpl.mm */,
+				CF3A1B2C3D4E5F6000A1B2C0 /* NCPanelPathBarPresentation.h */,
+				CF3A1B2E3D4E5F6000A1B2F2 /* NCPanelPathBarTypes.h */,
+				CF3A1B2E3D4E5F6000A1B2F3 /* NCPanelPathBarController.h */,
+				CF3A1B2E3D4E5F6000A1B2F4 /* NCPanelPathBarController.mm */,
+				CF3A1B2E3D4E5F6000A1B2F5 /* NCPanelBreadcrumbsView.h */,
+				CF3A1B2E3D4E5F6000A1B2F6 /* NCPanelBreadcrumbsView.mm */,
+				CF3A1B2E3D4E5F6000A1B2F7 /* NCPanelPathBarView.h */,
+				CF3A1B2E3D4E5F6000A1B2F8 /* NCPanelPathBarView.mm */,
 				DA5C0B1E0000000000000001 /* CommandPalette.h */,
 				DA5C0B1E0000000000000002 /* CommandPalette.mm */,
 				DA5C0B2E0000000000000001 /* GoToPalette.h */,
@@ -1826,6 +1847,7 @@
 				CF764D422587837200D7ED17 /* PanelBriefViewDynamicWidthLayoutEngine_UT.mm */,
 				CF764D4E258785CC00D7ED17 /* PanelBriefViewFixedNumberLayoutEngine_UT.mm */,
 				CF764D562587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm */,
+				CF764D582587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm */,
 				DA5C0B1E0000000000000007 /* CommandPalette_UT.mm */,
 				DA5C0B2E0000000000000007 /* GoToPalette_UT.mm */,
 				DA5C0B2E0000000000000009 /* CommandPopoverInput_UT.mm */,
@@ -3304,6 +3326,9 @@
 				CF0A47512BDD8DE500833160 /* QuickLookVFSBridge.mm in Sources */,
 				CF0A47562BDD8F0F00833160 /* LocationFormatter.mm in Sources */,
 				CF0A48742BDDA42B00833160 /* PanelViewHeaderThemeImpl.mm in Sources */,
+				CF3A1B2E3D4E5F6000A1B2F9 /* NCPanelPathBarController.mm in Sources */,
+				CF3A1B2E3D4E5F6000A1B2FA /* NCPanelBreadcrumbsView.mm in Sources */,
+				CF3A1B2E3D4E5F6000A1B2FB /* NCPanelPathBarView.mm in Sources */,
 				CF764D1D258782C900D7ED17 /* PanelBriefViewLayoutEngineBase.mm in Sources */,
 				CF0A483C2BDDA1BA00833160 /* GoToFolder.mm in Sources */,
 				CF0A48042BDD9F5B00833160 /* PreferencesWindowExternalEditorsTab.mm in Sources */,
@@ -3372,6 +3397,7 @@
 				C0DE20261117000100000001 /* LanguagePackFormat_UT.mm in Sources */,
 				AB12CD34EF5600000000002B /* ParallelContentSearch_UT.mm in Sources */,
 				CF764D572587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm in Sources */,
+				CF764D592587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm in Sources */,
 				CF371DAA2D18472E0034EB3F /* ActionsShortcutsManager_UT.cpp in Sources */,
 				CF764D4F258785CC00D7ED17 /* PanelBriefViewFixedNumberLayoutEngine_UT.mm in Sources */,
 				CF0A48912BDDA64A00833160 /* SparkleShim.m in Sources */,

@@ -3090,6 +3090,40 @@
         }
       }
     },
+    "Path bar accent" : {
+      "comment" : "Theme settings entry title",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Path bar accent"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "路径栏悬停高亮"
+          }
+        }
+      }
+    },
+    "Path bar separator" : {
+      "comment" : "Theme settings entry title",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Path bar separator"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "路径栏分隔符"
+          }
+        }
+      }
+    },
     "Pictogram" : {
       "comment" : "Theme settings entry title",
       "localizations" : {

@@ -151,6 +151,8 @@ void context::DeletePermanently::Perform(PanelController *_target, id /*_sender*
 
 static bool CommonDeletePredicate(PanelController *_target)
 {
+    if( _target.view.isFieldEditorActive )
+        return false;
     const auto i = _target.view.item;
     if( !i || !i.Host()->IsWritable() )
         return false;

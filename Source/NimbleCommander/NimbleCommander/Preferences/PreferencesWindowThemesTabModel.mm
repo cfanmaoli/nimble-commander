@@ -135,7 +135,11 @@ NSArray *BuildThemeSettingsNodesTree()
         SpawnColorNode(NSLocalizedStringFromTable(@"Inactive background", @"Preferences", "Theme settings entry title"),
                        "filePanelsHeaderInactiveBackgroundColor"),
         SpawnColorNode(NSLocalizedStringFromTable(@"Separator", @"Preferences", "Theme settings entry title"),
-                       "filePanelsHeaderSeparatorColor")
+                       "filePanelsHeaderSeparatorColor"),
+        SpawnColorNode(NSLocalizedStringFromTable(@"Path bar separator", @"Preferences", "Theme settings entry title"),
+                       "filePanelsHeaderPathSeparatorColor"),
+        SpawnColorNode(NSLocalizedStringFromTable(@"Path bar accent", @"Preferences", "Theme settings entry title"),
+                       "filePanelsHeaderPathAccentColor")
     ];
 
     const auto fp_footer_nodes = @[

@@ -3978,6 +3978,23 @@
         }
       }
     },
+    "Open in New Tab" : {
+      "comment" : "Path bar context: open directory in a new tab",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in New Tab"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在新标签页中打开"
+          }
+        }
+      }
+    },
     "Open System Settings" : {
       "extractionState" : "manual",
       "localizations" : {
