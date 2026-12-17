@@ -34,27 +34,6 @@ NSColor *DynamicColor(NSColor *_dark, NSColor *_light)
         }];
 }
 
-NSColor *PrimaryTextColor()
-{
-    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.957 green:0.957 blue:0.965 alpha:1.0],
-                                           [NSColor colorWithSRGBRed:0.078 green:0.078 blue:0.090 alpha:1.0]);
-    return c;
-}
-
-NSColor *SectionHeaderTextColor()
-{
-    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.600 green:0.600 blue:0.651 alpha:1.0],
-                                           [NSColor colorWithSRGBRed:0.365 green:0.369 blue:0.420 alpha:1.0]);
-    return c;
-}
-
-NSColor *SubtitleTextColor()
-{
-    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.580 green:0.580 blue:0.627 alpha:1.0],
-                                           [NSColor colorWithSRGBRed:0.392 green:0.396 blue:0.443 alpha:1.0]);
-    return c;
-}
-
 void StyleTrailingControl(NSView *_view)
 {
     if( [_view isKindOfClass:NSSwitch.class] ) {
@@ -99,6 +78,149 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 
 } // namespace
 
+@implementation NCSettingsPalette
+
++ (NSColor *)sidebarBackground
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.086 green:0.086 blue:0.098 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.957 green:0.957 blue:0.965 alpha:1.0]);
+    return c;
+}
+
++ (NSColor *)detailBackground
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.067 green:0.067 blue:0.078 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.980 green:0.980 blue:0.984 alpha:1.0]);
+    return c;
+}
+
++ (NSColor *)cardBackground
+{
+    static NSColor *const c =
+        DynamicColor([NSColor colorWithSRGBRed:0.098 green:0.098 blue:0.118 alpha:1.0], NSColor.whiteColor);
+    return c;
+}
+
++ (NSColor *)cardBorder
+{
+    static NSColor *const c = DynamicColor([NSColor.whiteColor colorWithAlphaComponent:0.075],
+                                           [NSColor.blackColor colorWithAlphaComponent:0.075]);
+    return c;
+}
+
++ (NSColor *)divider
+{
+    static NSColor *const c = DynamicColor([NSColor.whiteColor colorWithAlphaComponent:0.07],
+                                           [NSColor.blackColor colorWithAlphaComponent:0.075]);
+    return c;
+}
+
++ (NSColor *)accentBar
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.506 green:0.549 blue:0.973 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.145 green:0.388 blue:0.922 alpha:1.0]);
+    return c;
+}
+
++ (NSColor *)rowSelection
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.388 green:0.400 blue:0.945 alpha:0.15],
+                                           [NSColor colorWithSRGBRed:0.145 green:0.388 blue:0.922 alpha:0.09]);
+    return c;
+}
+
++ (NSColor *)rowSelectionBorder
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.388 green:0.400 blue:0.945 alpha:0.26],
+                                           [NSColor colorWithSRGBRed:0.145 green:0.388 blue:0.922 alpha:0.15]);
+    return c;
+}
+
++ (NSColor *)rowHover
+{
+    static NSColor *const c = DynamicColor([NSColor.whiteColor colorWithAlphaComponent:0.045],
+                                           [NSColor.blackColor colorWithAlphaComponent:0.035]);
+    return c;
+}
+
++ (NSColor *)searchBackground
+{
+    static NSColor *const c = DynamicColor([NSColor.whiteColor colorWithAlphaComponent:0.05], NSColor.whiteColor);
+    return c;
+}
+
++ (NSColor *)searchBorder
+{
+    static NSColor *const c = DynamicColor([NSColor.whiteColor colorWithAlphaComponent:0.09],
+                                           [NSColor.blackColor colorWithAlphaComponent:0.095]);
+    return c;
+}
+
++ (NSColor *)badgeBackground
+{
+    static NSColor *const c = DynamicColor([NSColor.whiteColor colorWithAlphaComponent:0.08],
+                                           [NSColor.blackColor colorWithAlphaComponent:0.05]);
+    return c;
+}
+
++ (NSColor *)primaryText
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.957 green:0.957 blue:0.965 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.078 green:0.078 blue:0.090 alpha:1.0]);
+    return c;
+}
+
++ (NSColor *)selectedText
+{
+    static NSColor *const c =
+        DynamicColor(NSColor.whiteColor, [NSColor colorWithSRGBRed:0.114 green:0.306 blue:0.847 alpha:1.0]);
+    return c;
+}
+
++ (NSColor *)selectedIcon
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.506 green:0.549 blue:0.973 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.145 green:0.388 blue:0.922 alpha:1.0]);
+    return c;
+}
+
++ (NSColor *)navText
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.784 green:0.784 blue:0.831 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.208 green:0.212 blue:0.251 alpha:1.0]);
+    return c;
+}
+
++ (NSColor *)navIcon
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.541 green:0.541 blue:0.596 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.408 green:0.412 blue:0.463 alpha:1.0]);
+    return c;
+}
+
++ (NSColor *)secondaryText
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.580 green:0.580 blue:0.627 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.373 green:0.376 blue:0.427 alpha:1.0]);
+    return c;
+}
+
++ (NSColor *)mutedText
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.431 green:0.431 blue:0.486 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.490 green:0.494 blue:0.545 alpha:1.0]);
+    return c;
+}
+
++ (NSColor *)sectionHeaderText
+{
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.600 green:0.600 blue:0.651 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.365 green:0.369 blue:0.420 alpha:1.0]);
+    return c;
+}
+
+@end
+
 @implementation NCSettingsSectionHeader
 
 + (instancetype)headerWithTitle:(NSString *)_title
@@ -111,7 +233,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     label.drawsBackground = false;
     label.stringValue = _title ?: @"";
     label.font = [NSFont systemFontOfSize:12. weight:NSFontWeightSemibold];
-    label.textColor = SectionHeaderTextColor();
+    label.textColor = NCSettingsPalette.sectionHeaderText;
     label.lineBreakMode = NSLineBreakByTruncatingTail;
     label.maximumNumberOfLines = 1;
     [label setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
@@ -132,7 +254,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     label.drawsBackground = false;
     label.stringValue = _text ?: @"";
     label.font = [NSFont systemFontOfSize:11.5];
-    label.textColor = SubtitleTextColor();
+    label.textColor = NCSettingsPalette.secondaryText;
     label.lineBreakMode = NSLineBreakByWordWrapping;
     label.maximumNumberOfLines = 0;
     [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
@@ -154,8 +276,8 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     if( self ) {
         self.translatesAutoresizingMaskIntoConstraints = false;
 
-        m_TitleLabel =
-            MakeLabel(@"", [NSFont systemFontOfSize:18. weight:NSFontWeightSemibold], PrimaryTextColor(), false);
+        m_TitleLabel = MakeLabel(
+            @"", [NSFont systemFontOfSize:18. weight:NSFontWeightSemibold], NCSettingsPalette.primaryText, false);
         [m_TitleLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired
                                                forOrientation:NSLayoutConstraintOrientationVertical];
         m_SubtitleLabel = [NCSettingsCaptionLabel captionWithText:@""];
@@ -237,16 +359,55 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     [self addTrackingArea:m_TrackingArea];
 }
 
+- (void)setTitle:(NSString *)_title
+{
+    [super setTitle:_title ?: @""];
+    [self updateStyledTitle];
+    self.needsDisplay = true;
+}
+
+- (void)setEnabled:(BOOL)_enabled
+{
+    [super setEnabled:_enabled];
+    if( !_enabled )
+        m_IsHovered = false;
+    [self updateStyledTitle];
+    self.needsDisplay = true;
+}
+
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    m_IsHovered = false;
+    [self updateStyledTitle];
+    self.needsDisplay = true;
+}
+
 - (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
 {
+    if( !self.isEnabled )
+        return;
     m_IsHovered = true;
     self.needsDisplay = true;
 }
 
 - (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
 {
+    if( !m_IsHovered )
+        return;
     m_IsHovered = false;
     self.needsDisplay = true;
+}
+
+- (NSRect)focusRingMaskBounds
+{
+    return NSInsetRect(self.bounds, 0.5, 0.5);
+}
+
+- (void)drawFocusRingMask
+{
+    const NSRect rect = NSInsetRect(self.bounds, 0.5, 0.5);
+    [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:6. yRadius:6.] fill];
 }
 
 - (void)updateStyledTitle
@@ -255,8 +416,9 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     const BOOL is_dark =
         [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
         NSAppearanceNameDarkAqua;
-    NSColor *const text_color = is_dark ? [NSColor colorWithSRGBRed:0.973 green:0.443 blue:0.443 alpha:1.0]
-                                        : [NSColor colorWithSRGBRed:0.863 green:0.149 blue:0.149 alpha:1.0];
+    const CGFloat text_alpha = self.isEnabled ? 1.0 : 0.42;
+    NSColor *const text_color = is_dark ? [NSColor colorWithSRGBRed:0.973 green:0.443 blue:0.443 alpha:text_alpha]
+                                        : [NSColor colorWithSRGBRed:0.863 green:0.149 blue:0.149 alpha:text_alpha];
     NSMutableParagraphStyle *const para = [[NSMutableParagraphStyle alloc] init];
     para.alignment = NSTextAlignmentCenter;
     self.attributedTitle = [[NSAttributedString alloc]
@@ -274,17 +436,25 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     const BOOL is_dark =
         [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
         NSAppearanceNameDarkAqua;
-    const BOOL pressed = self.cell.isHighlighted;
+    const BOOL enabled = self.isEnabled;
+    const BOOL pressed = enabled && self.cell.isHighlighted;
     CGFloat bg_alpha = is_dark ? 0.11 : 0.06;
-    if( pressed )
+    if( !enabled )
+        bg_alpha = is_dark ? 0.05 : 0.03;
+    else if( pressed )
         bg_alpha = is_dark ? 0.24 : 0.15;
     else if( m_IsHovered )
         bg_alpha = is_dark ? 0.17 : 0.10;
 
+    CGFloat border_alpha = 0.;
+    if( enabled )
+        border_alpha = is_dark ? 0.24 : 0.20;
+    else
+        border_alpha = is_dark ? 0.12 : 0.10;
     NSColor *const bg = is_dark ? [NSColor colorWithSRGBRed:0.973 green:0.443 blue:0.443 alpha:bg_alpha]
                                 : [NSColor colorWithSRGBRed:0.863 green:0.149 blue:0.149 alpha:bg_alpha];
-    NSColor *const border = is_dark ? [NSColor colorWithSRGBRed:0.973 green:0.443 blue:0.443 alpha:0.24]
-                                    : [NSColor colorWithSRGBRed:0.863 green:0.149 blue:0.149 alpha:0.20];
+    NSColor *const border = is_dark ? [NSColor colorWithSRGBRed:0.973 green:0.443 blue:0.443 alpha:border_alpha]
+                                    : [NSColor colorWithSRGBRed:0.863 green:0.149 blue:0.149 alpha:border_alpha];
 
     const NSRect rect = NSInsetRect(self.bounds, 0.5, 0.5);
     NSBezierPath *const path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:6. yRadius:6.];
@@ -344,8 +514,8 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     if( self ) {
         self.translatesAutoresizingMaskIntoConstraints = false;
 
-        m_TitleLabel =
-            MakeLabel(_title, [NSFont systemFontOfSize:13. weight:NSFontWeightMedium], PrimaryTextColor(), true);
+        m_TitleLabel = MakeLabel(
+            _title, [NSFont systemFontOfSize:13. weight:NSFontWeightMedium], NCSettingsPalette.primaryText, true);
         if( _subtitle.length > 0 )
             m_SubtitleLabel = [NCSettingsCaptionLabel captionWithText:_subtitle];
         m_TrailingView = _trailing_view;
@@ -577,14 +747,10 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
         NSAppearanceNameDarkAqua;
     [appearance performAsCurrentDrawingAppearance:^{
-      NSColor *const bg =
-          is_dark ? [NSColor colorWithSRGBRed:0.098 green:0.098 blue:0.118 alpha:1.0] : NSColor.whiteColor;
-      NSColor *const border = is_dark ? [NSColor.whiteColor colorWithAlphaComponent:0.075]
-                                      : [NSColor.blackColor colorWithAlphaComponent:0.075];
       NSColor *const shadow =
           is_dark ? NSColor.blackColor : [NSColor colorWithSRGBRed:0.059 green:0.090 blue:0.165 alpha:1.0];
-      self.layer.backgroundColor = bg.CGColor;
-      self.layer.borderColor = border.CGColor;
+      self.layer.backgroundColor = NCSettingsPalette.cardBackground.CGColor;
+      self.layer.borderColor = NCSettingsPalette.cardBorder.CGColor;
       self.layer.borderWidth = 1.;
       self.layer.cornerRadius = kCardCornerRadius;
       self.layer.masksToBounds = false;
@@ -598,8 +764,9 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 - (void)layout
 {
     [super layout];
-    if( self.layer != nil && !NSIsEmptyRect(self.bounds) ) {
-        const CGPathRef path = CGPathCreateWithRoundedRect(self.bounds, kCardCornerRadius, kCardCornerRadius, nullptr);
+    if( self.layer != nil && self.bounds.size.width > 0. && self.bounds.size.height > 0. ) {
+        const CGFloat r = std::min({kCardCornerRadius, self.bounds.size.width * 0.5, self.bounds.size.height * 0.5});
+        const CGPathRef path = CGPathCreateWithRoundedRect(self.bounds, r, r, nullptr);
         self.layer.shadowPath = path;
         CGPathRelease(path);
     }
@@ -809,6 +976,76 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 - (void)relayout
 {
     [self settingsLayoutForWidth:m_LastWidth minimumHeight:m_LastMinHeight];
+}
+
+@end
+
+@implementation NCSettingsTableScrollView {
+    CGFloat m_CornerRadius;
+}
+
+@synthesize cornerRadius = m_CornerRadius;
+
+- (instancetype)initWithDocumentView:(NSView *)_document_view
+{
+    self = [super initWithFrame:NSZeroRect];
+    if( self ) {
+        m_CornerRadius = kCardCornerRadius;
+        self.translatesAutoresizingMaskIntoConstraints = false;
+        self.borderType = NSNoBorder;
+        self.drawsBackground = true;
+        self.backgroundColor = NCSettingsPalette.cardBackground;
+        self.scrollerStyle = NSScrollerStyleOverlay;
+        self.hasVerticalScroller = true;
+        self.hasHorizontalScroller = false;
+        self.autohidesScrollers = true;
+        self.documentView = _document_view;
+        if( [_document_view isKindOfClass:NSTableView.class] ) {
+            NSTableView *const tv = static_cast<NSTableView *>(_document_view);
+            tv.gridColor = NCSettingsPalette.divider;
+        }
+        self.wantsLayer = true;
+        [self updateAppearanceColors];
+    }
+    return self;
+}
+
+- (void)setCornerRadius:(CGFloat)_corner_radius
+{
+    m_CornerRadius = _corner_radius;
+    [self updateAppearanceColors];
+}
+
+- (void)updateAppearanceColors
+{
+    self.backgroundColor = NCSettingsPalette.cardBackground;
+    if( !self.layer )
+        return;
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      self.layer.masksToBounds = true;
+      self.layer.cornerRadius = self->m_CornerRadius;
+      self.layer.borderWidth = 1.;
+      self.layer.backgroundColor = NCSettingsPalette.cardBackground.CGColor;
+      self.layer.borderColor = NCSettingsPalette.cardBorder.CGColor;
+    }];
+}
+
+- (void)layout
+{
+    [super layout];
+    [self updateAppearanceColors];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self updateAppearanceColors];
+}
+
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    [self updateAppearanceColors];
 }
 
 @end

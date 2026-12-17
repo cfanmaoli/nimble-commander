@@ -30,107 +30,25 @@ private func localizedPrefs(_ key: String, comment: String = "") -> String {
 }
 
 private enum SettingsPalette {
-    static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
-        NSColor(name: nil) { appearance in
-            let match = appearance.bestMatch(from: [.darkAqua, .aqua])
-            return match == .darkAqua ? dark : light
-        }
-    }
-
-    static let sidebarBackground = dynamic(
-        dark: NSColor(srgbRed: 0.086, green: 0.086, blue: 0.098, alpha: 1.0),
-        light: NSColor(srgbRed: 0.957, green: 0.957, blue: 0.965, alpha: 1.0)
-    )
-
-    static let detailBackground = dynamic(
-        dark: NSColor(srgbRed: 0.067, green: 0.067, blue: 0.078, alpha: 1.0),
-        light: NSColor(srgbRed: 0.980, green: 0.980, blue: 0.984, alpha: 1.0)
-    )
-
-    static let cardBackground = dynamic(
-        dark: NSColor(srgbRed: 0.098, green: 0.098, blue: 0.118, alpha: 1.0),
-        light: NSColor.white
-    )
-
-    static let cardBorder = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.075),
-        light: NSColor.black.withAlphaComponent(0.075)
-    )
-
-    static let divider = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.07),
-        light: NSColor.black.withAlphaComponent(0.075)
-    )
-
-    static let accentBar = dynamic(
-        dark: NSColor(srgbRed: 0.506, green: 0.549, blue: 0.973, alpha: 1.0),
-        light: NSColor(srgbRed: 0.145, green: 0.388, blue: 0.922, alpha: 1.0)
-    )
-
-    static let rowSelection = dynamic(
-        dark: NSColor(srgbRed: 0.388, green: 0.400, blue: 0.945, alpha: 0.15),
-        light: NSColor(srgbRed: 0.145, green: 0.388, blue: 0.922, alpha: 0.09)
-    )
-
-    static let rowSelectionBorder = dynamic(
-        dark: NSColor(srgbRed: 0.388, green: 0.400, blue: 0.945, alpha: 0.26),
-        light: NSColor(srgbRed: 0.145, green: 0.388, blue: 0.922, alpha: 0.15)
-    )
-
-    static let rowHover = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.045),
-        light: NSColor.black.withAlphaComponent(0.035)
-    )
-
-    static let searchBackground = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.05),
-        light: NSColor.white
-    )
-
-    static let searchBorder = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.09),
-        light: NSColor.black.withAlphaComponent(0.095)
-    )
-
-    static let badgeBackground = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.08),
-        light: NSColor.black.withAlphaComponent(0.05)
-    )
-
-    static let textPrimary = dynamic(
-        dark: NSColor(srgbRed: 0.957, green: 0.957, blue: 0.965, alpha: 1.0),
-        light: NSColor(srgbRed: 0.078, green: 0.078, blue: 0.090, alpha: 1.0)
-    )
-
-    static let textSelected = dynamic(
-        dark: NSColor.white,
-        light: NSColor(srgbRed: 0.114, green: 0.306, blue: 0.847, alpha: 1.0)
-    )
-
-    static let iconSelected = dynamic(
-        dark: NSColor(srgbRed: 0.506, green: 0.549, blue: 0.973, alpha: 1.0),
-        light: NSColor(srgbRed: 0.145, green: 0.388, blue: 0.922, alpha: 1.0)
-    )
-
-    static let textNav = dynamic(
-        dark: NSColor(srgbRed: 0.784, green: 0.784, blue: 0.831, alpha: 1.0),
-        light: NSColor(srgbRed: 0.208, green: 0.212, blue: 0.251, alpha: 1.0)
-    )
-
-    static let iconNav = dynamic(
-        dark: NSColor(srgbRed: 0.541, green: 0.541, blue: 0.596, alpha: 1.0),
-        light: NSColor(srgbRed: 0.408, green: 0.412, blue: 0.463, alpha: 1.0)
-    )
-
-    static let textSecondary = dynamic(
-        dark: NSColor(srgbRed: 0.580, green: 0.580, blue: 0.627, alpha: 1.0),
-        light: NSColor(srgbRed: 0.373, green: 0.376, blue: 0.427, alpha: 1.0)
-    )
-
-    static let textMuted = dynamic(
-        dark: NSColor(srgbRed: 0.431, green: 0.431, blue: 0.486, alpha: 1.0),
-        light: NSColor(srgbRed: 0.490, green: 0.494, blue: 0.545, alpha: 1.0)
-    )
+    static var sidebarBackground: NSColor { NCSettingsPalette.sidebarBackground }
+    static var detailBackground: NSColor { NCSettingsPalette.detailBackground }
+    static var cardBackground: NSColor { NCSettingsPalette.cardBackground }
+    static var cardBorder: NSColor { NCSettingsPalette.cardBorder }
+    static var divider: NSColor { NCSettingsPalette.divider }
+    static var accentBar: NSColor { NCSettingsPalette.accentBar }
+    static var rowSelection: NSColor { NCSettingsPalette.rowSelection }
+    static var rowSelectionBorder: NSColor { NCSettingsPalette.rowSelectionBorder }
+    static var rowHover: NSColor { NCSettingsPalette.rowHover }
+    static var searchBackground: NSColor { NCSettingsPalette.searchBackground }
+    static var searchBorder: NSColor { NCSettingsPalette.searchBorder }
+    static var badgeBackground: NSColor { NCSettingsPalette.badgeBackground }
+    static var textPrimary: NSColor { NCSettingsPalette.primaryText }
+    static var textSelected: NSColor { NCSettingsPalette.selectedText }
+    static var iconSelected: NSColor { NCSettingsPalette.selectedIcon }
+    static var textNav: NSColor { NCSettingsPalette.navText }
+    static var iconNav: NSColor { NCSettingsPalette.navIcon }
+    static var textSecondary: NSColor { NCSettingsPalette.secondaryText }
+    static var textMuted: NSColor { NCSettingsPalette.mutedText }
 }
 
 private func pageSubtitle(for identifier: String) -> String? {
@@ -279,8 +197,20 @@ private final class SettingsNavStepperView: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
 
-        configureButton(backButton, symbol: "chevron.left", action: #selector(handleBack))
-        configureButton(forwardButton, symbol: "chevron.right", action: #selector(handleForward))
+        configureButton(
+            backButton,
+            symbol: "chevron.left",
+            label: localizedPrefs("Back", comment: "Settings navigation back button"),
+            tooltip: "\(localizedPrefs("Back", comment: "Settings navigation back button")) (⌘[)",
+            action: #selector(handleBack)
+        )
+        configureButton(
+            forwardButton,
+            symbol: "chevron.right",
+            label: localizedPrefs("Forward", comment: "Settings navigation forward button"),
+            tooltip: "\(localizedPrefs("Forward", comment: "Settings navigation forward button")) (⌘])",
+            action: #selector(handleForward)
+        )
         divider.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(backButton)
@@ -314,12 +244,14 @@ private final class SettingsNavStepperView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func configureButton(_ button: NSButton, symbol: String, action: Selector) {
+    private func configureButton(_ button: NSButton, symbol: String, label: String, tooltip: String, action: Selector) {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.isBordered = false
         button.bezelStyle = .inline
         button.title = ""
-        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+        button.toolTip = tooltip
+        button.setAccessibilityLabel(label)
+        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) {
             button.image = image.withSymbolConfiguration(
                 NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
             )
@@ -358,10 +290,29 @@ private final class SettingsNavStepperView: NSView {
 }
 
 @MainActor
+private final class SettingsSearchTextField: NSTextField {
+    var onFocusChanged: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            onFocusChanged?(true)
+        }
+        return accepted
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        onFocusChanged?(false)
+    }
+}
+
+@MainActor
 private final class SettingsSearchFieldContainer: NSView {
     let iconView = NSImageView()
-    let textField = NSTextField()
+    let textField = SettingsSearchTextField()
     let clearButton = NSButton()
+    private let shortcutBadgeContainer = SettingsSurfaceView(fillColor: SettingsPalette.badgeBackground)
     private let shortcutBadge = NSTextField(labelWithString: "⌘F")
     var isFocused: Bool = false {
         didSet {
@@ -394,6 +345,9 @@ private final class SettingsSearchFieldContainer: NSView {
         textField.usesSingleLineMode = true
         textField.cell?.isScrollable = true
         textField.cell?.wraps = false
+        textField.onFocusChanged = { [weak self] focused in
+            self?.isFocused = focused
+        }
         let placeholderText = localizedPrefs(
             "Search settings",
             comment: "Settings sidebar search field placeholder"
@@ -406,18 +360,24 @@ private final class SettingsSearchFieldContainer: NSView {
             ]
         )
 
+        shortcutBadgeContainer.translatesAutoresizingMaskIntoConstraints = false
+        shortcutBadgeContainer.layer?.cornerRadius = 4.0
+        shortcutBadgeContainer.layer?.masksToBounds = true
+
         shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
         shortcutBadge.font = .monospacedSystemFont(ofSize: 9.5, weight: .medium)
         shortcutBadge.textColor = SettingsPalette.textMuted
         shortcutBadge.alignment = .center
-        shortcutBadge.wantsLayer = true
-        shortcutBadge.layer?.cornerRadius = 4.0
+        shortcutBadgeContainer.addSubview(shortcutBadge)
 
+        let clearLabel = localizedPrefs("Clear search", comment: "Settings search clear button accessibility label")
         clearButton.translatesAutoresizingMaskIntoConstraints = false
         clearButton.isBordered = false
         clearButton.bezelStyle = .inline
         clearButton.title = ""
-        if let xmark = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil) {
+        clearButton.toolTip = clearLabel
+        clearButton.setAccessibilityLabel(clearLabel)
+        if let xmark = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: clearLabel) {
             clearButton.image = xmark.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .regular))
         }
         clearButton.contentTintColor = SettingsPalette.textMuted
@@ -425,7 +385,7 @@ private final class SettingsSearchFieldContainer: NSView {
 
         addSubview(iconView)
         addSubview(textField)
-        addSubview(shortcutBadge)
+        addSubview(shortcutBadgeContainer)
         addSubview(clearButton)
 
         NSLayoutConstraint.activate([
@@ -437,13 +397,16 @@ private final class SettingsSearchFieldContainer: NSView {
             iconView.heightAnchor.constraint(equalToConstant: 14),
 
             textField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
-            textField.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -4),
+            textField.trailingAnchor.constraint(equalTo: shortcutBadgeContainer.leadingAnchor, constant: -4),
             textField.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-            shortcutBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            shortcutBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
-            shortcutBadge.widthAnchor.constraint(equalToConstant: 22),
-            shortcutBadge.heightAnchor.constraint(equalToConstant: 15),
+            shortcutBadgeContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            shortcutBadgeContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
+            shortcutBadgeContainer.widthAnchor.constraint(equalToConstant: 22),
+            shortcutBadgeContainer.heightAnchor.constraint(equalToConstant: 16),
+
+            shortcutBadge.centerXAnchor.constraint(equalTo: shortcutBadgeContainer.centerXAnchor),
+            shortcutBadge.centerYAnchor.constraint(equalTo: shortcutBadgeContainer.centerYAnchor),
 
             clearButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             clearButton.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -459,7 +422,7 @@ private final class SettingsSearchFieldContainer: NSView {
     func updateRightAccessoryVisibility() {
         let hasText = !textField.stringValue.isEmpty
         clearButton.isHidden = !hasText
-        shortcutBadge.isHidden = hasText || isFocused
+        shortcutBadgeContainer.isHidden = hasText || isFocused
     }
 
     override var wantsUpdateLayer: Bool { true }
@@ -473,7 +436,6 @@ private final class SettingsSearchFieldContainer: NSView {
             layer?.borderColor = border.cgColor
             layer?.borderWidth = isFocused ? 1.25 : 1.0
             layer?.cornerRadius = 7.0
-            shortcutBadge.layer?.backgroundColor = SettingsPalette.badgeBackground.cgColor
         }
     }
 
@@ -519,6 +481,19 @@ private final class SidebarRowView: NSTableRowView {
         )
         addTrackingArea(area)
         hoverTrackingArea = area
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isHovered = false
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if isHovered {
+            isHovered = false
+            needsDisplay = true
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -751,6 +726,7 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
     private var normalRows: [SidebarRowItem] = []
     private var panesByIdentifier: [String: SettingsPaneController] = [:]
     private var isUpdatingSelection = false
+    private var selectionChangedDuringClick = false
 
     var onSelectPane: ((String) -> Void)?
     var onSearchTextChanged: ((String) -> Void)?
@@ -779,6 +755,8 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
         tableView.floatsGroupRows = false
         tableView.delegate = self
         tableView.dataSource = self
+        tableView.target = self
+        tableView.action = #selector(onSidebarTableClicked(_:))
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.drawsBackground = false
@@ -838,6 +816,7 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
     }
 
     func showSearchResults(_ matches: [NCSettingsSearchMatch], activeQuery: Bool) {
+        selectionChangedDuringClick = false
         if !activeQuery {
             rows = normalRows
             emptyLabel.isHidden = true
@@ -872,6 +851,18 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
     func focusSearchField() {
         view.window?.makeFirstResponder(searchContainer.textField)
         searchContainer.textField.currentEditor()?.selectAll(nil)
+    }
+
+    @objc private func onSidebarTableClicked(_ sender: Any?) {
+        if selectionChangedDuringClick {
+            selectionChangedDuringClick = false
+            return
+        }
+        let row = tableView.clickedRow
+        guard row >= 0 && row < rows.count else { return }
+        if case let .searchMatch(match) = rows[row] {
+            onSelectSearchMatch?(match)
+        }
     }
 
     @objc private func onClearSearchClicked(_ sender: Any?) {
@@ -1020,6 +1011,10 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isUpdatingSelection else { return }
+        selectionChangedDuringClick = true
+        DispatchQueue.main.async { [weak self] in
+            self?.selectionChangedDuringClick = false
+        }
         let row = tableView.selectedRow
         guard row >= 0 && row < rows.count else { return }
         switch rows[row] {
@@ -1216,10 +1211,8 @@ private final class SettingsDetailViewController: NSViewController {
         paneFrameObserver = nil
 
         if let current = activeController {
-            current.viewWillDisappear()
             current.view.removeFromSuperview()
             current.removeFromParent()
-            current.viewDidDisappear()
         }
 
         activeController = controller
@@ -1236,14 +1229,13 @@ private final class SettingsDetailViewController: NSViewController {
         }
 
         hasExplicitScrollTarget = false
-        controller.viewWillAppear()
         documentView.addSubview(paneView)
         harmonizeHostedControls(in: paneView)
         relayoutActivePane(force: true)
         scrollView.contentView.setBoundsOrigin(.zero)
         scrollView.reflectScrolledClipView(scrollView.contentView)
         updateHeaderDividerVisibility()
-        controller.viewDidAppear()
+        view.window?.recalculateKeyViewLoop()
 
         DispatchQueue.main.async { [weak self, weak paneView] in
             guard let self, !self.hasExplicitScrollTarget, self.activeController?.view === paneView else { return }
@@ -1271,27 +1263,34 @@ private final class SettingsDetailViewController: NSViewController {
         while let (current, insideCard) = stack.popLast() {
             let nowInsideCard = insideCard || (current is NCSettingsCard)
             if let sv = current as? NSScrollView, let tv = sv.documentView as? NSTableView {
-                sv.borderType = .noBorder
-                sv.drawsBackground = true
-                sv.backgroundColor = SettingsPalette.cardBackground
-                sv.scrollerStyle = .overlay
-                sv.wantsLayer = true
-                sv.layer?.cornerRadius = nowInsideCard ? 7 : 10
-                sv.layer?.borderWidth = nowInsideCard ? 0 : 1
-                sv.layer?.masksToBounds = true
-                appearance.performAsCurrentDrawingAppearance {
-                    sv.layer?.borderColor = SettingsPalette.cardBorder.cgColor
-                }
-                let isFlatTable = !(tv is NSOutlineView)
-                if isFlatTable {
-                    tv.style = .plain
-                }
-                tv.usesAlternatingRowBackgroundColors = isFlatTable && tv.tableColumns.count > 1
-                tv.backgroundColor = isFlatTable ? SettingsPalette.cardBackground : .clear
-                tv.gridColor = SettingsPalette.divider
-                if tv.columnAutoresizingStyle == .lastColumnOnlyAutoresizingStyle {
-                    tv.tableColumns.last?.maxWidth = 10000
-                    tv.sizeLastColumnToFit()
+                if sv is NCSettingsTableScrollView {
+                    if tv.columnAutoresizingStyle == .lastColumnOnlyAutoresizingStyle {
+                        tv.tableColumns.last?.maxWidth = 10000
+                        tv.sizeLastColumnToFit()
+                    }
+                } else {
+                    sv.borderType = .noBorder
+                    sv.drawsBackground = true
+                    sv.backgroundColor = SettingsPalette.cardBackground
+                    sv.scrollerStyle = .overlay
+                    sv.wantsLayer = true
+                    sv.layer?.cornerRadius = nowInsideCard ? 7 : 10
+                    sv.layer?.borderWidth = nowInsideCard ? 0 : 1
+                    sv.layer?.masksToBounds = true
+                    appearance.performAsCurrentDrawingAppearance {
+                        sv.layer?.borderColor = SettingsPalette.cardBorder.cgColor
+                    }
+                    let isFlatTable = !(tv is NSOutlineView)
+                    if isFlatTable {
+                        tv.style = .plain
+                    }
+                    tv.usesAlternatingRowBackgroundColors = isFlatTable && tv.tableColumns.count > 1
+                    tv.backgroundColor = isFlatTable ? SettingsPalette.cardBackground : .clear
+                    tv.gridColor = SettingsPalette.divider
+                    if tv.columnAutoresizingStyle == .lastColumnOnlyAutoresizingStyle {
+                        tv.tableColumns.last?.maxWidth = 10000
+                        tv.sizeLastColumnToFit()
+                    }
                 }
             }
             for subview in current.subviews {
@@ -1414,6 +1413,10 @@ private final class SettingsWindow: NSWindow {
     var onNavigateForward: (() -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Let active responders (e.g. GTMHotKeyFieldEditor recording shortcuts) handle key equivalents first.
+        if super.performKeyEquivalent(with: event) {
+            return true
+        }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags == .command {
             switch event.charactersIgnoringModifiers?.lowercased() {
@@ -1430,7 +1433,7 @@ private final class SettingsWindow: NSWindow {
                 break
             }
         }
-        return super.performKeyEquivalent(with: event)
+        return false
     }
 
     @objc func performFindPanelAction(_ sender: Any?) {
@@ -1486,7 +1489,8 @@ private final class SettingsWindow: NSWindow {
         window.backgroundColor = SettingsPalette.detailBackground
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 860, height: 520)
+        window.autorecalculatesKeyViewLoop = true
+        window.minSize = NSSize(width: 861, height: 520)
 
         super.init(window: window)
         self.shouldCascadeWindows = false

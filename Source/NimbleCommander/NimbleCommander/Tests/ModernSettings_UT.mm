@@ -3,9 +3,16 @@
 #include "Tests.h"
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
+#include <NimbleCommander/Preferences/PreferencesWindowExternalEditorsTabNewEditorSheet.h>
+#include <NimbleCommander/Preferences/PreferencesWindowPanelsTabColoringFilterSheet.h>
+#include <NimbleCommander/Preferences/PreferencesWindowPanelsTabOperationsConcurrencySheet.h>
+#include <NimbleCommander/Preferences/PreferencesWindowThemesTabAutomaticSwitchingSheet.h>
+#include <NimbleCommander/Preferences/PreferencesWindowThemesTabImportSheet.h>
+#include <NimbleCommander/Preferences/PreferencesWindowToolsTab.h>
 #include <NimbleCommander/Preferences/SettingsConfigBinder.h>
 #include <NimbleCommander/Preferences/SettingsModernUI.h>
 #include <NimbleCommander/Preferences/SettingsSearch.h>
+#include <Panel/ExternalTools.h>
 #include <swiftToCxx/_SwiftCxxInteroperability.h>
 #include <NimbleCommanderCommon-Swift.h>
 
@@ -405,4 +412,257 @@ TEST_CASE(PREFIX "PreferencesWindowController expands page providers, tracks nav
     DrainMainQueue();
     CHECK(sv.scrollerStyle == NSScrollerStyleLegacy);
     CHECK(tall.view.frame.size.width == Catch::Approx(width_before_scroll));
+}
+
+namespace {
+
+void CollectSubviewsOfClass(NSView *_root, Class _cls, NSMutableArray *_out)
+{
+    if( [_root isKindOfClass:_cls] )
+        [_out addObject:_root];
+    for( NSView *sub in _root.subviews )
+        CollectSubviewsOfClass(sub, _cls, _out);
+}
+
+NSButton *FindButtonByKeyEquivalent(NSView *_root, NSString *_key)
+{
+    NSMutableArray<NSButton *> *const buttons = [NSMutableArray array];
+    CollectSubviewsOfClass(_root, NSButton.class, buttons);
+    for( NSButton *b in buttons ) {
+        if( [b.keyEquivalent isEqualToString:_key] )
+            return b;
+    }
+    return nil;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "Programmatic settings sheets load without XIBs, validate inputs, and commit state")
+{
+    EnsureNSApp();
+
+    // 1. ThemesTabImportSheet: radio mutual exclusion, button enablement, and commit
+    {
+        auto *const sheet = [[PreferencesWindowThemesTabImportSheet alloc] init];
+        sheet.importAsName = @"My Custom Theme";
+        NSWindow *const w = sheet.window;
+        REQUIRE(w != nil);
+        REQUIRE(w.contentView != nil);
+        [w layoutIfNeeded];
+
+        NSMutableArray<NSTextField *> *const fields = [NSMutableArray array];
+        CollectSubviewsOfClass(w.contentView, NSTextField.class, fields);
+        NSTextField *name_field = nil;
+        for( NSTextField *tf in fields ) {
+            if( tf.isEditable ) {
+                name_field = tf;
+                break;
+            }
+        }
+        REQUIRE(name_field != nil);
+        NSButton *const import_btn = FindButtonByKeyEquivalent(w.contentView, @"\r");
+        REQUIRE(import_btn != nil);
+
+        CHECK(sheet.overwriteCurrentTheme == true);
+        CHECK(sheet.importAsNewTheme == false);
+        CHECK(name_field.isEnabled == false);
+        CHECK([name_field.stringValue isEqualToString:@"My Custom Theme"]);
+        CHECK(import_btn.isEnabled == true);
+
+        // Switching to "Import as a new theme" enables name field; empty name disables Import
+        sheet.importAsNewTheme = true;
+        CHECK(sheet.overwriteCurrentTheme == false);
+        CHECK(name_field.isEnabled == true);
+        sheet.importAsName = @"";
+        CHECK(import_btn.isEnabled == false);
+        sheet.importAsName = @"Nord Custom";
+        CHECK(import_btn.isEnabled == true);
+
+        // Strict mutual exclusion when setting false directly
+        sheet.importAsNewTheme = false;
+        CHECK(sheet.overwriteCurrentTheme == true);
+        CHECK(sheet.importAsNewTheme == false);
+    }
+
+    // 2. ThemesTabAutomaticSwitchingSheet: populates popups, toggles enablement, commits on OK
+    {
+        nc::ThemesManager::AutoSwitchingSettings initial;
+        initial.enabled = false;
+        initial.light = "Light";
+        initial.dark = "Dark";
+        const std::vector<std::string> names = {"Light", "Dark", "Nord"};
+        auto *const sheet = [[PreferencesWindowThemesTabAutomaticSwitchingSheet alloc] initWithSwitchingSettings:initial
+                                                                                                   andThemeNames:names];
+        NSWindow *const w = sheet.window;
+        REQUIRE(w != nil);
+        [w layoutIfNeeded];
+
+        NSMutableArray<NSPopUpButton *> *const popups = [NSMutableArray array];
+        CollectSubviewsOfClass(w.contentView, NSPopUpButton.class, popups);
+        REQUIRE(popups.count == 2);
+        CHECK(popups[0].numberOfItems == 3);
+        CHECK(popups[1].numberOfItems == 3);
+        CHECK(popups[0].isEnabled == false);
+        CHECK(popups[1].isEnabled == false);
+
+        // Toggle checkbox on, pick Nord for dark theme, and trigger OK
+        NSMutableArray<NSButton *> *const buttons = [NSMutableArray array];
+        CollectSubviewsOfClass(w.contentView, NSButton.class, buttons);
+        NSButton *toggle = nil;
+        for( NSButton *b in buttons ) {
+            if( b.keyEquivalent.length == 0 && ![b isKindOfClass:NSPopUpButton.class] ) {
+                toggle = b;
+                break;
+            }
+        }
+        REQUIRE(toggle != nil);
+        toggle.state = NSControlStateValueOn;
+        [NSApp sendAction:toggle.action to:toggle.target from:toggle];
+        CHECK(popups[0].isEnabled == true);
+        CHECK(popups[1].isEnabled == true);
+        [popups[1] selectItemWithTitle:@"Nord"];
+
+        NSButton *const ok_btn = FindButtonByKeyEquivalent(w.contentView, @"\r");
+        REQUIRE(ok_btn != nil);
+        [NSApp sendAction:ok_btn.action to:ok_btn.target from:ok_btn];
+        CHECK(sheet.settings.enabled == true);
+        CHECK(sheet.settings.light == "Light");
+        CHECK(sheet.settings.dark == "Nord");
+    }
+
+    // 3. PanelsTabOperationsConcurrencySheet: parses exclusions into checkboxes and serializes back
+    {
+        auto *const sheet = [[PreferencesWindowPanelsTabOperationsConcurrencySheet alloc]
+            initWithConcurrencyExclusionList:"copy, link"];
+        NSWindow *const w = sheet.window;
+        REQUIRE(w != nil);
+        [w layoutIfNeeded];
+
+        NSMutableArray<NSButton *> *const buttons = [NSMutableArray array];
+        CollectSubviewsOfClass(w.contentView, NSButton.class, buttons);
+        int on_count = 0;
+        int off_count = 0;
+        for( NSButton *b in buttons ) {
+            if( b.keyEquivalent.length == 0 ) {
+                if( b.state == NSControlStateValueOn )
+                    ++on_count;
+                else if( b.state == NSControlStateValueOff )
+                    ++off_count;
+            }
+        }
+        CHECK(on_count == 5);
+        CHECK(off_count == 2);
+
+        NSButton *const ok_btn = FindButtonByKeyEquivalent(w.contentView, @"\r");
+        REQUIRE(ok_btn != nil);
+        [NSApp sendAction:ok_btn.action to:ok_btn.target from:ok_btn];
+        CHECK(sheet.exclusionList.find("copy") != std::string::npos);
+        CHECK(sheet.exclusionList.find("link") != std::string::npos);
+    }
+
+    // 4. PanelsTabColoringFilterSheet: tri-state checkboxes & extension-to-wildcard normalization on OK
+    {
+        nc::panel::PresentationItemsColoringFilter f;
+        f.directory = true;
+        f.hidden = false;
+        f.executable = nc::base::indeterminate;
+        f.mask = nc::utility::FileMask("*.cpp");
+        auto *const sheet = [[PreferencesWindowPanelsTabColoringFilterSheet alloc] initWithFilter:f];
+        NSWindow *const w = sheet.window;
+        REQUIRE(w != nil);
+        [w layoutIfNeeded];
+
+        NSMutableArray<NSTextField *> *const fields = [NSMutableArray array];
+        CollectSubviewsOfClass(w.contentView, NSTextField.class, fields);
+        NSTextField *mask_field = nil;
+        for( NSTextField *tf in fields ) {
+            if( tf.isEditable ) {
+                mask_field = tf;
+                break;
+            }
+        }
+        REQUIRE(mask_field != nil);
+        CHECK([mask_field.stringValue isEqualToString:@"*.cpp"]);
+
+        // Entering bare extension "rs" normalizes to "*.rs" on OK
+        mask_field.stringValue = @"rs";
+        NSButton *const ok_btn = FindButtonByKeyEquivalent(w.contentView, @"\r");
+        REQUIRE(ok_btn != nil);
+        [NSApp sendAction:ok_btn.action to:ok_btn.target from:ok_btn];
+        CHECK(sheet.filter.directory == true);
+        CHECK(sheet.filter.hidden == false);
+        CHECK(nc::base::indeterminate(sheet.filter.executable));
+        CHECK(sheet.filter.mask.Mask() == "*.rs");
+    }
+
+    // 5. ExternalEditorsTabNewEditorSheet: validation, hasTerminal gating, and wildcard normalization
+    {
+        auto *const sheet = [[PreferencesWindowExternalEditorsTabNewEditorSheet alloc] init];
+        sheet.hasTerminal = false;
+        sheet.Info = [ExternalEditorInfo new];
+        sheet.Info.name = @"";
+        sheet.Info.path = @"/Applications/Visual Studio Code.app";
+        sheet.Info.mask = @"swift";
+        sheet.Info.only_files = true;
+        sheet.Info.terminal = true;
+        NSWindow *const w = sheet.window;
+        REQUIRE(w != nil);
+        [w layoutIfNeeded];
+
+        NSButton *const ok_btn = FindButtonByKeyEquivalent(w.contentView, @"\r");
+        REQUIRE(ok_btn != nil);
+        // Empty name disables OK
+        CHECK(ok_btn.isEnabled == false);
+
+        NSMutableArray<NSTextField *> *const fields = [NSMutableArray array];
+        CollectSubviewsOfClass(w.contentView, NSTextField.class, fields);
+        NSMutableArray<NSTextField *> *const editable = [NSMutableArray array];
+        for( NSTextField *tf in fields ) {
+            if( tf.isEditable )
+                [editable addObject:tf];
+        }
+        REQUIRE(editable.count == 4);
+        // Arguments field (4th) disabled when hasTerminal == false
+        CHECK(editable[3].isEnabled == false);
+
+        // Filling name enables OK and commits normalized mask "*.swift"
+        editable[0].stringValue = @"VS Code";
+        [NSNotificationCenter.defaultCenter postNotificationName:NSControlTextDidChangeNotification object:editable[0]];
+        CHECK(ok_btn.isEnabled == true);
+
+        [NSApp sendAction:ok_btn.action to:ok_btn.target from:ok_btn];
+        CHECK([sheet.Info.name isEqualToString:@"VS Code"]);
+        CHECK([sheet.Info.mask isEqualToString:@"*.swift"]);
+        CHECK(sheet.Info.terminal == false);
+    }
+}
+
+TEST_CASE(PREFIX "Programmatic ToolsTab, NCSettingsCard tiny bounds, and destructive button state")
+{
+    EnsureNSApp();
+
+    // ToolsTab loads cleanly with empty storage (no negative-index OOB on empty selection)
+    auto cfg = MakeTestConfig(R"({"externalTools": {"tools_v1": []}})");
+    nc::panel::ExternalToolsStorage storage{"externalTools.tools_v1", *cfg};
+    PreferencesWindowToolsTab *const tools_tab = [[PreferencesWindowToolsTab alloc]
+        initWithToolsStorage:[&]() -> nc::panel::ExternalToolsStorage & { return storage; }];
+    NSView *const tools_view = tools_tab.view;
+    REQUIRE(tools_view != nil);
+    [tools_view layoutSubtreeIfNeeded];
+    NSTableView *const dummy_table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    CHECK([tools_tab numberOfRowsInTableView:dummy_table] == 0);
+
+    // NCSettingsCard clamps shadowPath radius safely on tiny/zero bounds
+    NCSettingsCard *const card = [[NCSettingsCard alloc] initWithFrame:NSMakeRect(0., 0., 4., 4.)];
+    [card layout];
+    card.frame = NSZeroRect;
+    [card layout];
+
+    // NCSettingsDestructiveButton respects enabled toggle without crashing
+    NSButton *const destructive = [NCSettingsRow destructiveButtonWithTitle:@"Reset" target:nil action:nil];
+    REQUIRE(destructive != nil);
+    destructive.enabled = false;
+    CHECK(destructive.isEnabled == false);
+    destructive.enabled = true;
+    CHECK(destructive.isEnabled == true);
 }

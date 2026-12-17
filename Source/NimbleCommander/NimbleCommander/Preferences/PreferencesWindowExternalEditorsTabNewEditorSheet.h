@@ -1,4 +1,5 @@
-// Copyright (C) 2014-2020 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2014-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
 #pragma once
 
 #include <Utility/SheetController.h>
@@ -9,9 +10,5 @@
 
 @property(nonatomic, strong) ExternalEditorInfo *Info;
 @property(nonatomic, readwrite) bool hasTerminal;
-
-- (IBAction)OnClose:(id)sender;
-- (IBAction)OnOK:(id)sender;
-- (IBAction)OnChoosePath:(id)sender;
 
 @end

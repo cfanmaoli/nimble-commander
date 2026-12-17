@@ -6,6 +6,30 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// Single source of truth for Settings panel colors (shared between Swift shell and ObjC++ panes).
+@interface NCSettingsPalette : NSObject
+@property(class, nonatomic, readonly) NSColor *sidebarBackground;
+@property(class, nonatomic, readonly) NSColor *detailBackground;
+@property(class, nonatomic, readonly) NSColor *cardBackground;
+@property(class, nonatomic, readonly) NSColor *cardBorder;
+@property(class, nonatomic, readonly) NSColor *divider;
+@property(class, nonatomic, readonly) NSColor *accentBar;
+@property(class, nonatomic, readonly) NSColor *rowSelection;
+@property(class, nonatomic, readonly) NSColor *rowSelectionBorder;
+@property(class, nonatomic, readonly) NSColor *rowHover;
+@property(class, nonatomic, readonly) NSColor *searchBackground;
+@property(class, nonatomic, readonly) NSColor *searchBorder;
+@property(class, nonatomic, readonly) NSColor *badgeBackground;
+@property(class, nonatomic, readonly) NSColor *primaryText;
+@property(class, nonatomic, readonly) NSColor *selectedText;
+@property(class, nonatomic, readonly) NSColor *selectedIcon;
+@property(class, nonatomic, readonly) NSColor *navText;
+@property(class, nonatomic, readonly) NSColor *navIcon;
+@property(class, nonatomic, readonly) NSColor *secondaryText;
+@property(class, nonatomic, readonly) NSColor *mutedText;
+@property(class, nonatomic, readonly) NSColor *sectionHeaderText;
+@end
+
 // Protocol implemented by Settings pane views that adapt dynamically to the detail column width and height.
 @protocol NCSettingsResponsiveView <NSObject>
 - (void)settingsLayoutForWidth:(CGFloat)_width minimumHeight:(CGFloat)_minimum_height;
@@ -73,6 +97,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)settingsLayoutForWidth:(CGFloat)_width minimumHeight:(CGFloat)_minimum_height;
 - (void)relayout;
 
+@end
+
+// Rounded Studio-styled scroll view for tables/outlines that updates card background and border
+// dynamically across Light and Dark appearances.
+@interface NCSettingsTableScrollView : NSScrollView
+@property(nonatomic) CGFloat cornerRadius;
+- (instancetype)initWithDocumentView:(NSView *)_document_view;
 @end
 
 // Wraps full-bleed / master-detail pane views (Themes, Hotkeys, Editors, Tools, etc.) so they fill

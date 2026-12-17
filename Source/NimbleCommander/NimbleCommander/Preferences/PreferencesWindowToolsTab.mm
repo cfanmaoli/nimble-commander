@@ -1,4 +1,5 @@
-// Copyright (C) 2016-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2016-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
 #include "PreferencesWindowToolsTab.h"
 #include "SettingsModernUI.h"
 #include <Panel/ExternalTools.h>
@@ -6,33 +7,118 @@
 #include <Utility/StringExtras.h>
 #include <Utility/ObjCpp.h>
 #include <Base/debug.h>
+#include <algorithm>
+#include <vector>
 
 using namespace std::literals;
 using nc::panel::ExternalTool;
 
-@interface PreferencesWindowToolsTab ()
+static NSString *const g_MyPrivateTableViewDataType =
+    @"com.magnumbytes.nc.pref.PreferencesWindowToolsTabPrivateTableViewDataType";
 
-@property(nonatomic) IBOutlet NSTableView *toolsTable;
-@property(nonatomic) IBOutlet NSTextField *toolTitle;
-@property(nonatomic) IBOutlet NSTextField *toolPath;
-@property(nonatomic) IBOutlet NSTextField *toolParameters;
-@property(nonatomic) IBOutlet NSPopUpButton *toolStartupMode;
-@property(nonatomic) IBOutlet NSSegmentedControl *toolsAddRemove;
-@property(nonatomic) IBOutlet NSMenu *parametersMenu;
-@property(nonatomic) IBOutlet NSButton *chooseApplicationButton;
-@property(nonatomic) IBOutlet NSButton *addParameterButton;
-@property(nonatomic) bool anySelected;
-@property(readonly, nonatomic) bool haveCommandLineTools;
-@property(readonly, nonatomic) std::shared_ptr<const ExternalTool> selectedTool;
+static const NSUserInterfaceItemIdentifier g_ToolTitleColumnID = @"tool.title";
 
-@end
+namespace {
 
-static auto g_MyPrivateTableViewDataType = @"com.magnumbytes.nc.pref.PreferencesWindowToolsTabPrivateTableViewDataType";
+struct ParameterMenuEntry {
+    NSString *title;
+    NSString *token; // nil means separator
+};
 
-static void ConfigureAccessoryButton(NSButton *_button,
-                                     NSString *_symbol_name,
-                                     NSString *_fallback_title,
-                                     NSString *_accessibility_label)
+NSMenuItem *
+MakeParameterSubmenu(NSString *_title, const std::vector<ParameterMenuEntry> &_entries, id _target, SEL _action)
+{
+    NSString *const localized_title = NSLocalizedStringFromTable(_title, @"Preferences", "");
+    NSMenuItem *const parent = [[NSMenuItem alloc] initWithTitle:localized_title action:nil keyEquivalent:@""];
+    NSMenu *const sub = [[NSMenu alloc] initWithTitle:localized_title];
+    for( const auto &entry : _entries ) {
+        if( entry.token == nil ) {
+            [sub addItem:NSMenuItem.separatorItem];
+            continue;
+        }
+        NSMenuItem *const item =
+            [[NSMenuItem alloc] initWithTitle:NSLocalizedStringFromTable(entry.title, @"Preferences", "")
+                                       action:_action
+                                keyEquivalent:@""];
+        item.target = _target;
+        item.representedObject = entry.token;
+        [sub addItem:item];
+    }
+    parent.submenu = sub;
+    return parent;
+}
+
+NSMenu *BuildParametersMenu(id _target, SEL _action)
+{
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+
+    [menu addItem:MakeParameterSubmenu(@"Insert Current Item",
+                                       {
+                                           {.title = @"%p\tSource item path", .token = @"%p"},
+                                           {.title = @"%f\tSource item filename", .token = @"%f"},
+                                           {.title = @"%n\tSource item filename without extension", .token = @"%n"},
+                                           {.title = @"%e\tSource item extension", .token = @"%e"},
+                                           {.title = @"%r\tSource panel path", .token = @"%r"},
+                                           {.title = nil, .token = nil},
+                                           {.title = @"%-p\tTarget item path", .token = @"%-p"},
+                                           {.title = @"%-f\tTarget item filename", .token = @"%-f"},
+                                           {.title = @"%-n\tTarget item filename without extension", .token = @"%-n"},
+                                           {.title = @"%-e\tTarget item extension", .token = @"%-e"},
+                                           {.title = @"%-r\tTarget panel path", .token = @"%-r"},
+                                       },
+                                       _target,
+                                       _action)];
+
+    [menu addItem:MakeParameterSubmenu(
+                      @"Insert Selected Items",
+                      {
+                          {.title = @"%P\t\tSource filepaths as parameters", .token = @"%P"},
+                          {.title = @"%10P\tSource filepaths as parameters, limited", .token = @"%10P"},
+                          {.title = @"%LP\t\tSource filepaths in a text file", .token = @"%LP"},
+                          {.title = @"%10LP \tSource filepaths in a text file, limited", .token = @"%10LP"},
+                          {.title = @"%F\t\tSource filenames as parameters", .token = @"%F"},
+                          {.title = @"%10F\tSource filenames as parameters, limited", .token = @"%10F"},
+                          {.title = @"%LF\t\tSource filenames in a text file", .token = @"%LF"},
+                          {.title = @"%10LF \tSource filenames in a text file, limited", .token = @"%10LF"},
+                          {.title = nil, .token = nil},
+                          {.title = @"%-P \tTarget filepaths as parameters", .token = @"%-P"},
+                          {.title = @"%-10P \tTarget filepaths as parameters, limited", .token = @"%-10P"},
+                          {.title = @"%-LP \tTarget filepaths in a text file", .token = @"%-LP"},
+                          {.title = @"%-10LP \tTarget filepaths in a text file, limited", .token = @"%-10LP"},
+                          {.title = @"%-F \tTarget filenames as parameters", .token = @"%-F"},
+                          {.title = @"%-10F \tTarget filenames as parameters, limited", .token = @"%-10F"},
+                          {.title = @"%-LF \tTarget filenames in a text file", .token = @"%-LF"},
+                          {.title = @"%-10LF \tTarget filenames in a text file, limited", .token = @"%-10LF"},
+                      },
+                      _target,
+                      _action)];
+
+    [menu addItem:MakeParameterSubmenu(@"Ask For Value",
+                                       {
+                                           {.title = @"%? Enter the value of the parameter", .token = @"%?"},
+                                           {.title = @"%\"Option name\"? Enter the value of the parameter named",
+                                            .token = @"%\"Option name\"?"},
+                                       },
+                                       _target,
+                                       _action)];
+
+    [menu addItem:MakeParameterSubmenu(
+                      @"Other",
+                      {
+                          {.title = @"%% Insert the % character", .token = @"%%"},
+                          {.title = @"%- Use left/right panels instead of source/target", .token = @"%-"},
+                          {.title = @"%5T Limit the total number of output files", .token = @"%5T"},
+                      },
+                      _target,
+                      _action)];
+
+    return menu;
+}
+
+void ConfigureAccessoryButton(NSButton *_button,
+                              NSString *_symbol_name,
+                              NSString *_fallback_title,
+                              NSString *_accessibility_label)
 {
     if( !_button )
         return;
@@ -56,7 +142,7 @@ static void ConfigureAccessoryButton(NSButton *_button,
     }
 }
 
-static bool AskUserToDeleteTool()
+bool AskUserToDeleteTool()
 {
     NSAlert *const alert = [[NSAlert alloc] init];
     alert.messageText = NSLocalizedString(@"Are you sure you want to remove this tool?",
@@ -70,58 +156,7 @@ static bool AskUserToDeleteTool()
     return [alert runModal] == NSAlertFirstButtonReturn;
 }
 
-@implementation PreferencesWindowToolsTab {
-    std::function<nc::panel::ExternalToolsStorage &()> m_ToolsStorage;
-    std::vector<std::shared_ptr<const ExternalTool>> m_Tools;
-    nc::panel::ExternalToolsStorage::ObservationTicket m_ToolsObserver;
-}
-@synthesize toolsTable;
-@synthesize toolTitle;
-@synthesize toolPath;
-@synthesize toolParameters;
-@synthesize toolStartupMode;
-@synthesize toolsAddRemove;
-@synthesize parametersMenu;
-@synthesize chooseApplicationButton;
-@synthesize addParameterButton;
-@synthesize anySelected;
-
-- (id)initWithToolsStorage:(std::function<nc::panel::ExternalToolsStorage &()>)_tool_storage
-{
-    assert(_tool_storage);
-    self = [super init];
-    if( self ) {
-        self.anySelected = false;
-        m_ToolsStorage = _tool_storage;
-    }
-    return self;
-}
-
-- (NSToolbarItem *)toolbarItem
-{
-    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:self.identifier];
-    item.image = self.toolbarItemImage;
-    item.label = self.toolbarItemLabel;
-    item.enabled = true;
-    return item;
-}
-
-- (NSString *)identifier
-{
-    return NSStringFromClass(self.class);
-}
-
-- (NSImage *)toolbarItemImage
-{
-    return [NSImage imageNamed:@"preferences.toolbar.tools"];
-}
-
-- (NSString *)toolbarItemLabel
-{
-    return NSLocalizedStringFromTable(@"Tools", @"Preferences", "Tools preferences tab title");
-}
-
-static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nullable _accessory)
+NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nullable _accessory)
 {
     NSView *const row = [[NSView alloc] initWithFrame:NSZeroRect];
     row.translatesAutoresizingMaskIntoConstraints = false;
@@ -129,7 +164,7 @@ static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nul
     NSTextField *const label = [NSTextField labelWithString:_title ?: @""];
     label.translatesAutoresizingMaskIntoConstraints = false;
     label.font = [NSFont systemFontOfSize:12. weight:NSFontWeightMedium];
-    label.textColor = NSColor.secondaryLabelColor;
+    label.textColor = NCSettingsPalette.secondaryText;
 
     _field.translatesAutoresizingMaskIntoConstraints = false;
     [row addSubview:label];
@@ -164,83 +199,201 @@ static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nul
     return row;
 }
 
+NSTextField *MakeEditableField(NSFont *_font, id _target, SEL _action)
+{
+    NSTextField *const field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    field.translatesAutoresizingMaskIntoConstraints = false;
+    field.font = _font;
+    field.editable = true;
+    field.selectable = true;
+    field.bezeled = true;
+    field.bezelStyle = NSTextFieldRoundedBezel;
+    field.usesSingleLineMode = true;
+    field.cell.scrollable = true;
+    field.cell.sendsActionOnEndEditing = true;
+    field.target = _target;
+    field.action = _action;
+    return field;
+}
+
+} // namespace
+
+@interface PreferencesWindowToolsTab ()
+
+@property(nonatomic) NSTableView *toolsTable;
+@property(nonatomic) NSTextField *toolTitle;
+@property(nonatomic) NSTextField *toolPath;
+@property(nonatomic) NSTextField *toolParameters;
+@property(nonatomic) NSPopUpButton *toolStartupMode;
+@property(nonatomic) NSSegmentedControl *toolsAddRemove;
+@property(nonatomic) NSMenu *parametersMenu;
+@property(nonatomic) NSButton *chooseApplicationButton;
+@property(nonatomic) NSButton *addParameterButton;
+@property(nonatomic) bool anySelected;
+@property(readonly, nonatomic) bool haveCommandLineTools;
+@property(readonly, nonatomic) std::shared_ptr<const ExternalTool> selectedTool;
+
+@end
+
+@implementation PreferencesWindowToolsTab {
+    std::function<nc::panel::ExternalToolsStorage &()> m_ToolsStorage;
+    std::vector<std::shared_ptr<const ExternalTool>> m_Tools;
+    nc::panel::ExternalToolsStorage::ObservationTicket m_ToolsObserver;
+}
+
+@synthesize toolsTable;
+@synthesize toolTitle;
+@synthesize toolPath;
+@synthesize toolParameters;
+@synthesize toolStartupMode;
+@synthesize toolsAddRemove;
+@synthesize parametersMenu;
+@synthesize chooseApplicationButton;
+@synthesize addParameterButton;
+@synthesize anySelected;
+
+- (id)initWithToolsStorage:(std::function<nc::panel::ExternalToolsStorage &()>)_tool_storage
+{
+    assert(_tool_storage);
+    self = [super initWithNibName:nil bundle:nil];
+    if( self ) {
+        self.anySelected = false;
+        m_ToolsStorage = std::move(_tool_storage);
+    }
+    return self;
+}
+
+- (NSString *)identifier
+{
+    return NSStringFromClass(self.class);
+}
+
+- (NSImage *)toolbarItemImage
+{
+    return [NSImage imageNamed:@"preferences.toolbar.tools"];
+}
+
+- (NSString *)toolbarItemLabel
+{
+    return NSLocalizedStringFromTable(@"Tools", @"Preferences", "Tools preferences tab title");
+}
+
 - (void)loadView
 {
-    [super loadView];
     m_Tools = m_ToolsStorage().GetAllTools();
-    m_ToolsObserver = m_ToolsStorage().ObserveChanges([=] {
-        dispatch_to_main_queue([=] {
-            m_Tools = m_ToolsStorage().GetAllTools();
+    __weak PreferencesWindowToolsTab *weak_self = self;
+    m_ToolsObserver = m_ToolsStorage().ObserveChanges([weak_self] {
+        dispatch_to_main_queue([weak_self] {
+            PreferencesWindowToolsTab *const strong_self = weak_self;
+            if( !strong_self )
+                return;
+            strong_self->m_Tools = strong_self->m_ToolsStorage().GetAllTools();
 
-            if( static_cast<long>(m_Tools.size()) != self.toolsTable.numberOfRows )
-                [self.toolsTable noteNumberOfRowsChanged];
-            [self.toolsTable
-                reloadDataForRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, m_Tools.size())]
+            if( static_cast<NSInteger>(strong_self->m_Tools.size()) != strong_self.toolsTable.numberOfRows )
+                [strong_self.toolsTable noteNumberOfRowsChanged];
+            [strong_self.toolsTable
+                reloadDataForRowIndexes:[NSIndexSet
+                                            indexSetWithIndexesInRange:NSMakeRange(0, strong_self->m_Tools.size())]
                           columnIndexes:[NSIndexSet indexSetWithIndex:0]];
 
-            [self tableViewSelectionDidChange:[NSNotification notificationWithName:@"" object:nil]];
+            [strong_self tableViewSelectionDidChange:[NSNotification notificationWithName:@"" object:nil]];
         });
     });
 
-    [self.toolsTable registerForDraggedTypes:@[g_MyPrivateTableViewDataType]];
-    self.toolsTable.rowSizeStyle = NSTableViewRowSizeStyleCustom;
-    self.toolsTable.rowHeight = 26.;
-    self.toolsTable.intercellSpacing = NSMakeSize(0., 1.);
+    NSTableView *const table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    table.style = NSTableViewStylePlain;
+    table.backgroundColor = NSColor.clearColor;
+    table.headerView = nil;
+    table.usesAlternatingRowBackgroundColors = false;
+    table.allowsMultipleSelection = false;
+    table.allowsColumnReordering = false;
+    table.allowsTypeSelect = true;
+    table.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    table.rowSizeStyle = NSTableViewRowSizeStyleCustom;
+    table.rowHeight = 26.;
+    table.intercellSpacing = NSMakeSize(0., 1.);
+    [table registerForDraggedTypes:@[g_MyPrivateTableViewDataType]];
 
+    NSTableColumn *const col = [[NSTableColumn alloc] initWithIdentifier:g_ToolTitleColumnID];
+    col.width = 220.;
+    col.minWidth = 100.;
+    col.resizingMask = NSTableColumnAutoresizingMask;
+    [table addTableColumn:col];
+    self.toolsTable = table;
+    table.dataSource = self;
+    table.delegate = self;
+
+    NCSettingsTableScrollView *const table_scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:table];
+
+    NSImage *const add_img = [NSImage imageNamed:NSImageNameAddTemplate];
+    NSImage *const remove_img = [NSImage imageNamed:NSImageNameRemoveTemplate];
+    NSSegmentedControl *const add_remove =
+        [NSSegmentedControl segmentedControlWithImages:@[add_img, remove_img]
+                                          trackingMode:NSSegmentSwitchTrackingMomentary
+                                                target:self
+                                                action:@selector(onPlusMinusButton:)];
+    add_remove.translatesAutoresizingMaskIntoConstraints = false;
+    add_remove.segmentStyle = NSSegmentStyleSmallSquare;
+    [add_remove setWidth:26. forSegment:0];
+    [add_remove setWidth:26. forSegment:1];
+    self.toolsAddRemove = add_remove;
+
+    self.toolTitle = MakeEditableField([NSFont systemFontOfSize:13.], self, @selector(onToolTitleChanged:));
+    self.toolPath = MakeEditableField([NSFont systemFontOfSize:13.], self, @selector(onToolPathChanged:));
+    self.toolParameters = MakeEditableField(
+        [NSFont monospacedSystemFontOfSize:12. weight:NSFontWeightRegular], self, @selector(onToolParametersChanged:));
+
+    NSButton *const choose_btn = [NSButton buttonWithTitle:@""
+                                                    target:self
+                                                    action:@selector(onSetApplicationPathButtonClicked:)];
     ConfigureAccessoryButton(
-        self.chooseApplicationButton,
+        choose_btn,
         @"folder",
         @"…",
         NSLocalizedStringFromTable(@"Choose Application…", @"Preferences", "Tools preferences: choose application"));
+    self.chooseApplicationButton = choose_btn;
+
+    NSButton *const add_param_btn = [NSButton buttonWithTitle:@"" target:self action:@selector(onAddParameter:)];
     ConfigureAccessoryButton(
-        self.addParameterButton,
+        add_param_btn,
         @"plus",
         @"+",
         NSLocalizedStringFromTable(@"Insert Parameter…", @"Preferences", "Tools preferences: insert parameter"));
+    self.addParameterButton = add_param_btn;
 
-    // Reparent the XIB's bound controls into a clean two-column Studio layout (master list card + detail form card).
-    NSScrollView *const table_scroll = self.toolsTable.enclosingScrollView;
-    NSSegmentedControl *const add_remove = self.toolsAddRemove;
-    NSTextField *const title_field = self.toolTitle;
-    NSTextField *const path_field = self.toolPath;
-    NSTextField *const params_field = self.toolParameters;
-    NSPopUpButton *const startup_popup = self.toolStartupMode;
-    NSButton *const choose_btn = self.chooseApplicationButton;
-    NSButton *const add_param_btn = self.addParameterButton;
+    self.parametersMenu = BuildParametersMenu(self, @selector(onAddParametersMenuItemClicked:));
 
-    for( NSView *v in @[
-             table_scroll,
-             add_remove,
-             title_field,
-             path_field,
-             params_field,
-             startup_popup,
-             choose_btn,
-             add_param_btn
-         ] ) {
-        [v removeFromSuperview];
-        [v removeConstraints:v.constraints];
-        v.translatesAutoresizingMaskIntoConstraints = false;
-    }
-
-    title_field.font = [NSFont systemFontOfSize:13.];
-    path_field.font = [NSFont systemFontOfSize:13.];
-    params_field.font = [NSFont monospacedSystemFontOfSize:12. weight:NSFontWeightRegular];
+    NSPopUpButton *const startup_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    startup_popup.translatesAutoresizingMaskIntoConstraints = false;
+    startup_popup.target = self;
+    startup_popup.action = @selector(onStartupModeChanged:);
+    auto add_mode = [&](NSString *_title, ExternalTool::StartupMode _mode) {
+        NSMenuItem *const item =
+            [[NSMenuItem alloc] initWithTitle:NSLocalizedStringFromTable(_title, @"Preferences", "")
+                                       action:nil
+                                keyEquivalent:@""];
+        item.tag = static_cast<NSInteger>(_mode);
+        [startup_popup.menu addItem:item];
+    };
+    add_mode(@"Automatic", ExternalTool::StartupMode::Automatic);
+    add_mode(@"Run in Terminal", ExternalTool::StartupMode::RunInTerminal);
+    add_mode(@"Run Detached", ExternalTool::StartupMode::RunDeatached);
+    self.toolStartupMode = startup_popup;
 
     NCSettingsCard *const detail_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
     [detail_card setContentHuggingPriority:NSLayoutPriorityRequired
                             forOrientation:NSLayoutConstraintOrientationVertical];
     [detail_card addRow:MakeToolFieldRow(NSLocalizedStringFromTable(
                                              @"Tool title", @"Preferences", "Tools preferences: tool title label"),
-                                         title_field,
+                                         self.toolTitle,
                                          nil)];
     [detail_card addRow:MakeToolFieldRow(NSLocalizedStringFromTable(
                                              @"Application", @"Preferences", "Tools preferences: application label"),
-                                         path_field,
+                                         self.toolPath,
                                          choose_btn)];
     [detail_card addRow:MakeToolFieldRow(NSLocalizedStringFromTable(
                                              @"Parameters", @"Preferences", "Tools preferences: parameters label"),
-                                         params_field,
+                                         self.toolParameters,
                                          add_param_btn)];
     [detail_card
         addRow:[NCSettingsRow rowWithTitle:NSLocalizedStringFromTable(
@@ -279,6 +432,7 @@ static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nul
             [note.leadingAnchor constraintEqualToAnchor:detail_card.leadingAnchor constant:4.],
             [note.trailingAnchor constraintEqualToAnchor:detail_card.trailingAnchor constant:-4.],
             [note.topAnchor constraintEqualToAnchor:detail_card.bottomAnchor constant:8.],
+            [note.bottomAnchor constraintLessThanOrEqualToAnchor:root.bottomAnchor],
         ]];
     }
 
@@ -286,45 +440,67 @@ static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nul
                                                                   minimumWidth:620.0
                                                                  minimumHeight:360.0
                                                                         insets:NSEdgeInsetsMake(10., 24., 20., 24.)];
+
+    [self.toolsTable reloadData];
+    [self.toolsTable sizeLastColumnToFit];
     if( !m_Tools.empty() ) {
         [self.toolsTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
     }
+    [self updateControlsEnabled];
 }
 
-- (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] tableView
+- (void)updateControlsEnabled
 {
-    return m_Tools.size();
+    const bool enabled = self.anySelected;
+    self.toolTitle.enabled = enabled;
+    self.toolPath.enabled = enabled;
+    self.toolParameters.enabled = enabled;
+    self.chooseApplicationButton.enabled = enabled;
+    self.addParameterButton.enabled = enabled;
+    self.toolStartupMode.enabled = enabled;
+    [self.toolsAddRemove setEnabled:enabled forSegment:1];
 }
 
-- (NSView *)tableView:(NSTableView *) [[maybe_unused]] tableView
-    viewForTableColumn:(NSTableColumn *) [[maybe_unused]] tableColumn
-                   row:(NSInteger)row
+- (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _table_view
 {
-    if( row >= static_cast<long>(m_Tools.size()) )
+    return static_cast<NSInteger>(m_Tools.size());
+}
+
+- (NSView *)tableView:(NSTableView *)_table_view
+    viewForTableColumn:(NSTableColumn *) [[maybe_unused]] _table_column
+                   row:(NSInteger)_row
+{
+    if( _row < 0 || _row >= static_cast<NSInteger>(m_Tools.size()) )
         return nil;
 
-    auto &tool = m_Tools[row];
+    const auto &tool = m_Tools[_row];
 
-    NSTableCellView *const cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
-    NSTextField *const tf = [NSTextField labelWithString:[NSString stringWithUTF8StdString:tool->m_Title] ?: @""];
-    tf.translatesAutoresizingMaskIntoConstraints = false;
-    tf.font = [NSFont systemFontOfSize:12.5];
-    tf.lineBreakMode = NSLineBreakByTruncatingTail;
-    [cell addSubview:tf];
-    cell.textField = tf;
-    [NSLayoutConstraint activateConstraints:@[
-        [tf.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:10.],
-        [tf.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-10.],
-        [tf.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
-    ]];
+    NSTableCellView *cell = [_table_view makeViewWithIdentifier:g_ToolTitleColumnID owner:self];
+    if( !cell ) {
+        cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+        cell.identifier = g_ToolTitleColumnID;
+        NSTextField *const tf = [NSTextField labelWithString:@""];
+        tf.translatesAutoresizingMaskIntoConstraints = false;
+        tf.font = [NSFont systemFontOfSize:12.5];
+        tf.lineBreakMode = NSLineBreakByTruncatingTail;
+        [cell addSubview:tf];
+        cell.textField = tf;
+        [NSLayoutConstraint activateConstraints:@[
+            [tf.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:10.],
+            [tf.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-10.],
+            [tf.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+        ]];
+    }
+    cell.textField.stringValue = [NSString stringWithUTF8StdString:tool->m_Title] ?: @"";
     return cell;
 }
 
-- (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] notification
+- (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] _notification
 {
-    NSInteger row = self.toolsTable.selectedRow;
-    self.anySelected = row >= 0;
-    if( row >= 0 )
+    const NSInteger row = self.toolsTable.selectedRow;
+    self.anySelected = row >= 0 && row < static_cast<NSInteger>(m_Tools.size());
+    [self updateControlsEnabled];
+    if( self.anySelected )
         [self fillFields];
     else
         [self clearFields];
@@ -332,12 +508,13 @@ static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nul
 
 - (void)fillFields
 {
-    auto t = self.selectedTool;
-    assert(t);
-    self.toolTitle.stringValue = [NSString stringWithUTF8StdString:t->m_Title];
-    self.toolPath.stringValue = [NSString stringWithUTF8StdString:t->m_ExecutablePath];
-    self.toolParameters.stringValue = [NSString stringWithUTF8StdString:t->m_Parameters];
-    [self.toolStartupMode selectItemWithTag:static_cast<int>(t->m_StartupMode)];
+    const auto t = self.selectedTool;
+    if( !t )
+        return;
+    self.toolTitle.stringValue = [NSString stringWithUTF8StdString:t->m_Title] ?: @"";
+    self.toolPath.stringValue = [NSString stringWithUTF8StdString:t->m_ExecutablePath] ?: @"";
+    self.toolParameters.stringValue = [NSString stringWithUTF8StdString:t->m_Parameters] ?: @"";
+    [self.toolStartupMode selectItemWithTag:static_cast<NSInteger>(t->m_StartupMode)];
 }
 
 - (void)clearFields
@@ -345,110 +522,118 @@ static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nul
     self.toolTitle.stringValue = @"";
     self.toolPath.stringValue = @"";
     self.toolParameters.stringValue = @"";
-    [self.toolStartupMode selectItemWithTag:static_cast<int>(ExternalTool::StartupMode::Automatic)];
+    [self.toolStartupMode selectItemWithTag:static_cast<NSInteger>(ExternalTool::StartupMode::Automatic)];
 }
 
 - (std::shared_ptr<const ExternalTool>)selectedTool
 {
-    NSInteger row = self.toolsTable.selectedRow;
-    return row < static_cast<long>(m_Tools.size()) ? m_Tools[row] : nullptr;
+    const NSInteger row = self.toolsTable.selectedRow;
+    return (row >= 0 && row < static_cast<NSInteger>(m_Tools.size())) ? m_Tools[row] : nullptr;
 }
 
 - (void)commitToolChanges:(const ExternalTool &)_et
 {
-    NSInteger row = self.toolsTable.selectedRow;
-    assert(row >= 0);
-
+    const NSInteger row = self.toolsTable.selectedRow;
+    if( row < 0 || row >= static_cast<NSInteger>(m_Tools.size()) )
+        return;
     m_ToolsStorage().ReplaceTool(_et, row);
 }
 
-- (IBAction)onToolTitleChanged:(id) [[maybe_unused]] sender
+- (void)onToolTitleChanged:(id) [[maybe_unused]] _sender
 {
-    if( auto t = self.selectedTool ) {
-        if( t->m_Title != self.toolTitle.stringValue.UTF8String ) {
+    if( const auto t = self.selectedTool ) {
+        const std::string value = self.toolTitle.stringValue.UTF8String ?: "";
+        if( t->m_Title != value ) {
             ExternalTool changed_tool = *t;
-            changed_tool.m_Title = self.toolTitle.stringValue.UTF8String;
+            changed_tool.m_Title = value;
             [self commitToolChanges:changed_tool];
         }
     }
 }
 
-- (IBAction)onToolPathChanged:(id) [[maybe_unused]] sender
+- (void)onToolPathChanged:(id) [[maybe_unused]] _sender
 {
-    if( auto t = self.selectedTool ) {
-        if( t->m_ExecutablePath != self.toolPath.stringValue.UTF8String ) {
+    if( const auto t = self.selectedTool ) {
+        const std::string value = self.toolPath.stringValue.UTF8String ?: "";
+        if( t->m_ExecutablePath != value ) {
             ExternalTool changed_tool = *t;
-            changed_tool.m_ExecutablePath = self.toolPath.stringValue.UTF8String;
+            changed_tool.m_ExecutablePath = value;
             [self commitToolChanges:changed_tool];
         }
     }
 }
 
-- (IBAction)onToolParametersChanged:(id) [[maybe_unused]] sender
+- (void)onToolParametersChanged:(id) [[maybe_unused]] _sender
 {
-    if( auto t = self.selectedTool ) {
-        if( t->m_Parameters != self.toolParameters.stringValue.UTF8String ) {
+    if( const auto t = self.selectedTool ) {
+        const std::string value = self.toolParameters.stringValue.UTF8String ?: "";
+        if( t->m_Parameters != value ) {
             ExternalTool changed_tool = *t;
-            changed_tool.m_Parameters = self.toolParameters.stringValue.UTF8String;
+            changed_tool.m_Parameters = value;
             [self commitToolChanges:changed_tool];
 
-            auto parsed = nc::panel::ExternalToolsParametersParser::Parse(changed_tool.m_Parameters);
+            const auto parsed = nc::panel::ExternalToolsParametersParser::Parse(changed_tool.m_Parameters);
             if( !parsed ) {
-                NSHelpManager *helpManager = [NSHelpManager sharedHelpManager];
-                [helpManager setContextHelp:[[NSAttributedString alloc]
-                                                initWithString:[NSString stringWithUTF8StdString:parsed.error()]]
-                                  forObject:self.toolParameters];
-                [helpManager showContextHelpForObject:self.toolParameters locationHint:NSEvent.mouseLocation];
-                [helpManager removeContextHelpForObject:self.toolParameters];
+                NSHelpManager *const help_manager = [NSHelpManager sharedHelpManager];
+                [help_manager setContextHelp:[[NSAttributedString alloc]
+                                                 initWithString:[NSString stringWithUTF8StdString:parsed.error()]]
+                                   forObject:self.toolParameters];
+                [help_manager showContextHelpForObject:self.toolParameters locationHint:NSEvent.mouseLocation];
+                [help_manager removeContextHelpForObject:self.toolParameters];
             }
         }
     }
 }
 
-- (IBAction)onPlusMinusButton:(id) [[maybe_unused]] sender
+- (void)onPlusMinusButton:(id) [[maybe_unused]] _sender
 {
-    const auto segment = self.toolsAddRemove.selectedSegment;
+    const NSInteger segment = self.toolsAddRemove.selectedSegment;
     if( segment == 0 ) {
         ExternalTool new_tool;
         new_tool.m_UUID = nc::base::UUID::Generate();
         new_tool.m_Title = m_ToolsStorage().NewTitle();
         m_ToolsStorage().InsertTool(new_tool);
-        dispatch_to_main_queue_after(10ms, [=] {
-            if( const long rows = self.toolsTable.numberOfRows; rows > 0 ) {
-                const long new_row = rows - 1;
-                [self.toolsTable selectRowIndexes:[NSIndexSet indexSetWithIndex:new_row] byExtendingSelection:false];
-                [self.toolsTable scrollRowToVisible:new_row];
-                [self.view.window makeFirstResponder:self.toolTitle];
+        __weak PreferencesWindowToolsTab *weak_self = self;
+        dispatch_to_main_queue_after(10ms, [weak_self] {
+            PreferencesWindowToolsTab *const strong_self = weak_self;
+            if( !strong_self )
+                return;
+            if( const NSInteger rows = strong_self.toolsTable.numberOfRows; rows > 0 ) {
+                const NSInteger new_row = rows - 1;
+                [strong_self.toolsTable selectRowIndexes:[NSIndexSet indexSetWithIndex:new_row]
+                                    byExtendingSelection:false];
+                [strong_self.toolsTable scrollRowToVisible:new_row];
+                [strong_self.view.window makeFirstResponder:strong_self.toolTitle];
             }
         });
     }
     else if( segment == 1 ) {
-        const auto row = self.toolsTable.selectedRow;
-        if( row < 0 )
+        const NSInteger row = self.toolsTable.selectedRow;
+        if( row < 0 || row >= static_cast<NSInteger>(m_Tools.size()) )
             return;
         if( AskUserToDeleteTool() )
             m_ToolsStorage().RemoveTool(row);
     }
 }
 
-- (IBAction)onAddParameter:(id) [[maybe_unused]] sender
+- (void)onAddParameter:(id) [[maybe_unused]] _sender
 {
-    const auto rect = self.addParameterButton.bounds;
+    const NSRect rect = self.addParameterButton.bounds;
     [self.parametersMenu popUpMenuPositioningItem:nil
                                        atLocation:NSMakePoint(NSMinX(rect), NSMaxY(rect) + 4.0)
                                            inView:self.addParameterButton];
 }
 
-- (IBAction)onAddParametersMenuItemClicked:(id)sender
+- (void)onAddParametersMenuItemClicked:(id)_sender
 {
-    if( auto t = nc::objc_cast<NSMenuItem>(sender) )
+    if( auto t = nc::objc_cast<NSMenuItem>(_sender) )
         if( auto s = nc::objc_cast<NSString>(t.representedObject) )
             [self insertStringIntoParameters:s];
 }
 
-- (IBAction)onStartupModeChanged:(id) [[maybe_unused]] sender
+- (void)onStartupModeChanged:(id) [[maybe_unused]] _sender
 {
-    if( auto t = self.selectedTool ) {
+    if( const auto t = self.selectedTool ) {
         const auto mode = static_cast<ExternalTool::StartupMode>(self.toolStartupMode.selectedTag);
         if( t->m_StartupMode != mode ) {
             ExternalTool changed_tool = *t;
@@ -460,9 +645,9 @@ static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nul
 
 - (void)insertStringIntoParameters:(NSString *)_str
 {
-    NSString *current_parameters = self.toolParameters.stringValue ? self.toolParameters.stringValue : @"";
+    NSString *current_parameters = self.toolParameters.stringValue ?: @"";
     if( self.toolParameters.currentEditor ) {
-        NSRange range = self.toolParameters.currentEditor.selectedRange;
+        const NSRange range = self.toolParameters.currentEditor.selectedRange;
         current_parameters = [current_parameters stringByReplacingCharactersInRange:range withString:_str];
     }
     else
@@ -493,18 +678,19 @@ static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nul
 - (void)setNewTitleString:(NSString *)_str
 {
     [self.toolTitle.undoManager registerUndoWithTarget:self
-                                              selector:@selector(setNewPathString:)
+                                              selector:@selector(setNewTitleString:)
                                                 object:self.toolTitle.stringValue];
     self.toolTitle.stringValue = _str;
     [self onToolTitleChanged:self.toolTitle];
 }
 
-- (IBAction)onSetApplicationPathButtonClicked:(id) [[maybe_unused]] sender
+- (void)onSetApplicationPathButtonClicked:(id) [[maybe_unused]] _sender
 {
-    if( !self.selectedTool )
+    const auto selected = self.selectedTool;
+    if( !selected )
         return;
 
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    NSOpenPanel *const panel = [NSOpenPanel openPanel];
     panel.resolvesAliases = false;
     panel.canChooseDirectories = true;
     panel.canChooseFiles = true;
@@ -512,63 +698,78 @@ static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nul
     panel.showsHiddenFiles = true;
     panel.treatsFilePackagesAsDirectories = true;
 
-    if( !self.selectedTool->m_ExecutablePath.empty() )
-        if( auto u = [NSURL fileURLWithPath:[NSString stringWithUTF8StdString:self.selectedTool->m_ExecutablePath]] )
+    if( !selected->m_ExecutablePath.empty() )
+        if( NSURL *const u = [NSURL fileURLWithPath:[NSString stringWithUTF8StdString:selected->m_ExecutablePath]] )
             panel.directoryURL = u;
 
     if( [panel runModal] == NSModalResponseOK )
-        if( panel.URL ) {
-            [self setNewPathString:panel.URL.path];
+        if( NSString *const chosen_path = panel.URL.path ) {
+            [self setNewPathString:chosen_path];
 
-            dispatch_to_main_queue_after(1ms, [=] {
-                if( const auto t = self.selectedTool )
+            __weak PreferencesWindowToolsTab *weak_self = self;
+            dispatch_to_main_queue_after(1ms, [weak_self, chosen_path] {
+                PreferencesWindowToolsTab *const strong_self = weak_self;
+                if( !strong_self )
+                    return;
+                if( const auto t = strong_self.selectedTool )
                     if( t->m_Title.empty() )
-                        if( NSString *const name = [NSFileManager.defaultManager displayNameAtPath:panel.URL.path] )
-                            [self setNewTitleString:name];
+                        if( NSString *const name = [NSFileManager.defaultManager displayNameAtPath:chosen_path] )
+                            [strong_self setNewTitleString:name];
             });
         }
 }
 
-- (NSDragOperation)tableView:(NSTableView *) [[maybe_unused]] aTableView
-                validateDrop:(id<NSDraggingInfo>) [[maybe_unused]] info
-                 proposedRow:(NSInteger) [[maybe_unused]] row
-       proposedDropOperation:(NSTableViewDropOperation)operation
+- (NSDragOperation)tableView:(NSTableView *) [[maybe_unused]] _table_view
+                validateDrop:(id<NSDraggingInfo>) [[maybe_unused]] _info
+                 proposedRow:(NSInteger) [[maybe_unused]] _row
+       proposedDropOperation:(NSTableViewDropOperation)_operation
 {
-    return operation == NSTableViewDropOn ? NSDragOperationNone : NSDragOperationMove;
+    return _operation == NSTableViewDropOn ? NSDragOperationNone : NSDragOperationMove;
 }
 
-- (nullable id<NSPasteboardWriting>)tableView:(NSTableView *)_table_view pasteboardWriterForRow:(NSInteger)_row
+- (nullable id<NSPasteboardWriting>)tableView:(NSTableView *) [[maybe_unused]] _table_view
+                       pasteboardWriterForRow:(NSInteger)_row
 {
-    auto data = [NSKeyedArchiver archivedDataWithRootObject:[NSNumber numberWithInteger:_row]
-                                      requiringSecureCoding:false
-                                                      error:nil];
-    NSPasteboardItem *pbitem = [[NSPasteboardItem alloc] init];
+    NSData *const data = [NSKeyedArchiver archivedDataWithRootObject:@(_row) requiringSecureCoding:true error:nil];
+    if( !data )
+        return nil;
+    NSPasteboardItem *const pbitem = [[NSPasteboardItem alloc] init];
     [pbitem setData:data forType:g_MyPrivateTableViewDataType];
     return pbitem;
 }
 
-- (BOOL)tableView:(NSTableView *) [[maybe_unused]] aTableView
-       acceptDrop:(id<NSDraggingInfo>)info
-              row:(NSInteger)drag_to
-    dropOperation:(NSTableViewDropOperation) [[maybe_unused]] operation
+- (BOOL)tableView:(NSTableView *) [[maybe_unused]] _table_view
+       acceptDrop:(id<NSDraggingInfo>)_info
+              row:(NSInteger)_drag_to
+    dropOperation:(NSTableViewDropOperation) [[maybe_unused]] _operation
 {
-    NSData *data = [info.draggingPasteboard dataForType:g_MyPrivateTableViewDataType];
-    NSNumber *ind = [NSKeyedUnarchiver unarchivedObjectOfClass:NSNumber.class fromData:data error:nil];
-    NSInteger drag_from = ind.integerValue;
+    NSData *const data = [_info.draggingPasteboard dataForType:g_MyPrivateTableViewDataType];
+    if( !data )
+        return false;
+    NSNumber *const ind = [NSKeyedUnarchiver unarchivedObjectOfClass:NSNumber.class fromData:data error:nil];
+    if( !ind )
+        return false;
 
-    if( drag_to == drag_from ||    // same index, above
-        drag_to == drag_from + 1 ) // same index, below
+    const NSInteger count = static_cast<NSInteger>(m_Tools.size());
+    const NSInteger drag_from = ind.integerValue;
+    if( drag_from < 0 || drag_from >= count )
+        return false;
+
+    if( _drag_to == drag_from ||    // same index, above
+        _drag_to == drag_from + 1 ) // same index, below
         return false;
 
     const bool selected = [self.toolsTable isRowSelected:drag_from];
 
-    if( drag_from < drag_to )
-        drag_to--;
+    NSInteger target = _drag_to;
+    if( drag_from < target )
+        target--;
+    target = std::clamp<NSInteger>(target, 0, count - 1);
 
-    m_ToolsStorage().MoveTool(drag_from, drag_to);
+    m_ToolsStorage().MoveTool(drag_from, target);
 
     if( selected ) {
-        [self.toolsTable selectRowIndexes:[NSIndexSet indexSetWithIndex:drag_to] byExtendingSelection:false];
+        [self.toolsTable selectRowIndexes:[NSIndexSet indexSetWithIndex:target] byExtendingSelection:false];
     }
 
     return true;
