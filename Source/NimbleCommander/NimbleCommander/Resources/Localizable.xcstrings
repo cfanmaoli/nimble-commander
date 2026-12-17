@@ -1405,6 +1405,23 @@
         }
       }
     },
+    "Containing text:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Containing text:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "包含文本："
+          }
+        }
+      }
+    },
     "Contents:": {
       "comment": "Folder brief info contents label",
       "localizations": {
@@ -2866,6 +2883,57 @@
         }
       }
     },
+    "Filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件名"
+          }
+        }
+      }
+    },
+    "Files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件"
+          }
+        }
+      }
+    },
+    "Files and folders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files and folders"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件和文件夹"
+          }
+        }
+      }
+    },
     "Files are equal": {
       "comment": "Synchronize Folders: action tooltip",
       "localizations": {
@@ -2956,6 +3024,23 @@
         }
       }
     },
+    "Folders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folders"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件夹"
+          }
+        }
+      }
+    },
     "Folders count:": {
       "extractionState": "manual",
       "localizations": {
@@ -3040,6 +3125,23 @@
         }
       }
     },
+    "Gb": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gb"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GB"
+          }
+        }
+      }
+    },
     "General": {
       "comment": "Brief System Information general box title",
       "localizations": {
@@ -3058,6 +3160,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Go"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往"
+          }
+        }
+      }
+    },
+    "Go To": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go To"
           }
         },
         "zh-Hans": {
@@ -3379,6 +3498,23 @@
         }
       }
     },
+    "Items found:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Items found:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找到的项目："
+          }
+        }
+      }
+    },
     "Items found: %zu (Same: %zu, Different: %zu, Left only: %zu, Right only: %zu)": {
       "comment": "Synchronize Folders: summary status",
       "localizations": {
@@ -3414,6 +3550,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "跳转到当前分组的开头或末尾"
+          }
+        }
+      }
+    },
+    "Kb": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kb"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KB"
           }
         }
       }
@@ -3564,6 +3717,40 @@
         }
       }
     },
+    "Look in archives": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look in archives"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在压缩包中查找"
+          }
+        }
+      }
+    },
+    "Look in subdirectories": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look in subdirectories"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在子目录中查找"
+          }
+        }
+      }
+    },
     "Mac Model:": {
       "comment": "Brief System Information mac model label title",
       "extractionState": "stale",
@@ -3666,6 +3853,23 @@
         }
       }
     },
+    "Mb": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mb"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MB"
+          }
+        }
+      }
+    },
     "Min. allocation:": {
       "extractionState": "manual",
       "localizations": {
@@ -3764,6 +3968,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "修改时间："
+          }
+        }
+      }
+    },
+    "Modify time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modify time"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改时间"
           }
         }
       }
@@ -4558,6 +4779,23 @@
         }
       }
     },
+    "Panel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panel"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "面板"
+          }
+        }
+      }
+    },
     "Panel Folder": {
       "comment": "Palette target",
       "localizations": {
@@ -5218,6 +5456,23 @@
         }
       }
     },
+    "Search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索"
+          }
+        }
+      }
+    },
     "Search commands, apps, and folders": {
       "comment": "Quick actions search field",
       "localizations": {
@@ -5225,6 +5480,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索命令、应用和文件夹"
+          }
+        }
+      }
+    },
+    "Search for items using mask:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search for items using mask:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用掩码搜索项目："
+          }
+        }
+      }
+    },
+    "Search for:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search for:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索内容："
           }
         }
       }
@@ -6280,6 +6569,23 @@
         }
       }
     },
+    "The filename mask is invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The filename mask is invalid"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件名掩码无效"
+          }
+        }
+      }
+    },
     "The flat view is incomplete": {
       "comment": "Title of the alert shown when the flat view had to drop entries because the subtree is too big",
       "extractionState": "manual",
@@ -6999,6 +7305,23 @@
         }
       }
     },
+    "View": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示"
+          }
+        }
+      }
+    },
     "View Left": {
       "comment": "Synchronize Folders: context menu",
       "localizations": {
@@ -7177,6 +7500,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "联动："
+          }
+        }
+      }
+    },
+    "With size:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With size:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大小："
           }
         }
       }
@@ -7606,6 +7946,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "自动"
+          }
+        }
+      }
+    },
+    "b": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "b"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "B"
           }
         }
       }

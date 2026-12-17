@@ -92,6 +92,40 @@
         }
       }
     },
+    "Access time:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access time:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "访问时间："
+          }
+        }
+      }
+    },
+    "Additional access rights": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Additional access rights"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附加访问权限"
+          }
+        }
+      }
+    },
     "Advanced options": {
       "extractionState": "manual",
       "localizations": {
@@ -164,6 +198,23 @@
         }
       }
     },
+    "Append-only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Append-only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅追加"
+          }
+        }
+      }
+    },
     "Apply to all": {
       "comment": "Checkbox title in operation error dialogs",
       "localizations": {
@@ -171,6 +222,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部应用"
+          }
+        }
+      }
+    },
+    "Archived": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已归档"
           }
         }
       }
@@ -254,6 +322,40 @@
         }
       }
     },
+    "Capitalize Each Word": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capitalize Each Word"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每个单词首字母大写"
+          }
+        }
+      }
+    },
+    "Change Case": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Case"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更改大小写"
+          }
+        }
+      }
+    },
     "Change file attributes for %@ selected items": {
       "comment": "Title for file attributes sheet, multiple items",
       "localizations": {
@@ -272,6 +374,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "更改“%@”的文件属性"
+          }
+        }
+      }
+    },
+    "Change time:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change time:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更改时间："
           }
         }
       }
@@ -358,6 +477,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "将“%@”压缩到："
+          }
+        }
+      }
+    },
+    "Compressed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compressed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已压缩"
           }
         }
       }
@@ -583,6 +719,23 @@
         }
       }
     },
+    "Create time:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create time:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建时间："
+          }
+        }
+      }
+    },
     "Creating a directory “%@”": {
       "comment": "Creating a directory “%@”",
       "localizations": {
@@ -610,6 +763,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在新建符号链接"
+          }
+        }
+      }
+    },
+    "Data vault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data vault"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "数据保险库"
+          }
+        }
+      }
+    },
+    "Dataless": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dataless"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无数据"
+          }
+        }
+      }
+    },
+    "Define counter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Define counter"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定义计数器"
           }
         }
       }
@@ -643,6 +847,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在删除“%@”"
+          }
+        }
+      }
+    },
+    "Digits:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Digits:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位数："
           }
         }
       }
@@ -744,6 +965,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "错误："
+          }
+        }
+      }
+    },
+    "Exec": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exec"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行"
           }
         }
       }
@@ -1039,6 +1277,57 @@
         }
       }
     },
+    "Firmlink": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Firmlink"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Firmlink"
+          }
+        }
+      }
+    },
+    "Group:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "群组："
+          }
+        }
+      }
+    },
+    "Hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hidden"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏"
+          }
+        }
+      }
+    },
     "Hide": {
       "extractionState": "manual",
       "localizations": {
@@ -1084,6 +1373,142 @@
         }
       }
     },
+    "Immutable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Immutable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不可变"
+          }
+        }
+      }
+    },
+    "Insert Counter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Counter"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入计数器"
+          }
+        }
+      }
+    },
+    "Insert Extension": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入扩展名"
+          }
+        }
+      }
+    },
+    "Insert Filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入文件名"
+          }
+        }
+      }
+    },
+    "Insert Grandparent Filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Grandparent Filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入祖父文件名"
+          }
+        }
+      }
+    },
+    "Insert Name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入名称"
+          }
+        }
+      }
+    },
+    "Insert Parent Filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Parent Filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入父文件名"
+          }
+        }
+      }
+    },
+    "Insert Time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Time"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入时间"
+          }
+        }
+      }
+    },
     "Item is not a directory": {
       "localizations": {
         "zh-Hans": {
@@ -1107,6 +1532,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "保留两者"
+          }
+        }
+      }
+    },
+    "Modify time:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modify time:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改时间："
           }
         }
       }
@@ -1167,6 +1609,40 @@
         }
       }
     },
+    "No dump": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No dump"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不转储"
+          }
+        }
+      }
+    },
+    "No unlink": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No unlink"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不可移除链接"
+          }
+        }
+      }
+    },
     "OK": {
       "extractionState": "manual",
       "localizations": {
@@ -1191,6 +1667,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "只有 Zip 格式可以用密码保护归档。"
+          }
+        }
+      }
+    },
+    "Opaque": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opaque"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不透明"
+          }
+        }
+      }
+    },
+    "Original": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原始"
+          }
+        }
+      }
+    },
+    "Other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他"
+          }
+        }
+      }
+    },
+    "Others:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Others:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他："
           }
         }
       }
@@ -1235,6 +1779,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "覆盖较旧的"
+          }
+        }
+      }
+    },
+    "Owner:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Owner:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有者："
           }
         }
       }
@@ -1307,6 +1868,23 @@
         }
       }
     },
+    "Process subfolders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Process subfolders"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "处理子文件夹"
+          }
+        }
+      }
+    },
     "Protect with password:": {
       "extractionState": "manual",
       "localizations": {
@@ -1324,6 +1902,40 @@
         }
       }
     },
+    "Read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取"
+          }
+        }
+      }
+    },
+    "Remove Item": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Item"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除项目"
+          }
+        }
+      }
+    },
     "Rename": {
       "extractionState": "manual",
       "localizations": {
@@ -1337,6 +1949,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "重命名"
+          }
+        }
+      }
+    },
+    "Rename pattern": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename pattern"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名模式"
           }
         }
       }
@@ -1363,12 +1992,97 @@
         }
       }
     },
+    "Renamed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renamed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已重命名"
+          }
+        }
+      }
+    },
+    "Replace with:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace with:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换为："
+          }
+        }
+      }
+    },
+    "Restricted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restricted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "受限制"
+          }
+        }
+      }
+    },
     "Retry": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "重试"
+          }
+        }
+      }
+    },
+    "Search & replace": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search & replace"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索并替换"
+          }
+        }
+      }
+    },
+    "Search for:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search for:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索内容："
           }
         }
       }
@@ -1386,6 +2100,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择要插入的字符："
+          }
+        }
+      }
+    },
+    "Set GID on execution": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set GID on execution"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行时设置 GID"
+          }
+        }
+      }
+    },
+    "Set UID on execution": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set UID on execution"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行时设置 UID"
           }
         }
       }
@@ -1427,6 +2175,57 @@
         }
       }
     },
+    "Start at:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start at:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起始于："
+          }
+        }
+      }
+    },
+    "Step by:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Step by:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "步长："
+          }
+        }
+      }
+    },
+    "Sticky bit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sticky bit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘滞位"
+          }
+        }
+      }
+    },
     "Symbolic link '%@' points at:": {
       "localizations": {
         "zh-Hans": {
@@ -1454,12 +2253,114 @@
         }
       }
     },
+    "System flags": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System flags"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统标志"
+          }
+        }
+      }
+    },
+    "Tracked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tracked"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "受跟踪"
+          }
+        }
+      }
+    },
+    "UPPERCASE": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UPPERCASE"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大写"
+          }
+        }
+      }
+    },
+    "Unchanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unchanged"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持不变"
+          }
+        }
+      }
+    },
     "Unlock": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "解锁"
+          }
+        }
+      }
+    },
+    "Uppercase/lowercase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uppercase/lowercase"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大写/小写"
+          }
+        }
+      }
+    },
+    "User flags": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "User flags"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户标志"
           }
         }
       }
@@ -1514,6 +2415,1383 @@
           "stringUnit": {
             "state": "translated",
             "value": "移动时"
+          }
+        }
+      }
+    },
+    "Write": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写入"
+          }
+        }
+      }
+    },
+    "[A x-y] Characters from the xth to the yth, padded with spaces": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A x-y] Characters from the xth to the yth, padded with spaces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A x-y] 从第 x 到第 y 个字符，用空格填充"
+          }
+        }
+      }
+    },
+    "[A-x,y] y characters starting from the xth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A-x,y] y characters starting from the xth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A-x,y] 从倒数第 x 个字符开始的 y 个字符"
+          }
+        }
+      }
+    },
+    "[A-x-] Characters starting from the xth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A-x-] Characters starting from the xth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A-x-] 从倒数第 x 个字符开始的字符"
+          }
+        }
+      }
+    },
+    "[A-x-y] Characters from the xth-last to the yth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A-x-y] Characters from the xth-last to the yth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A-x-y] 从倒数第 x 到倒数第 y 个字符"
+          }
+        }
+      }
+    },
+    "[A0x-y] Characters from the xth to the yth, padded with zeros": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A0x-y] Characters from the xth to the yth, padded with zeros"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A0x-y] 从第 x 到第 y 个字符，用零填充"
+          }
+        }
+      }
+    },
+    "[A] Filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A] Filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[A] 文件名"
+          }
+        }
+      }
+    },
+    "[Ax,y] y characters starting from the xth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ax,y] y characters starting from the xth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ax,y] 从第 x 个字符开始的 y 个字符"
+          }
+        }
+      }
+    },
+    "[Ax--y] Characters from the xth to the yth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ax--y] Characters from the xth to the yth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ax--y] 从第 x 个到倒数第 y 个字符"
+          }
+        }
+      }
+    },
+    "[Ax-] Characters starting from the xth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ax-] Characters starting from the xth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ax-] 从第 x 个字符开始的字符"
+          }
+        }
+      }
+    },
+    "[Ax-y] Characters from the xth to the yth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ax-y] Characters from the xth to the yth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ax-y] 从第 x 到第 y 个字符"
+          }
+        }
+      }
+    },
+    "[Ax] xth character of the filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ax] xth character of the filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ax] 文件名的第 x 个字符"
+          }
+        }
+      }
+    },
+    "[C] Counter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[C] Counter"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[C] 计数器"
+          }
+        }
+      }
+    },
+    "[C] Default counter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[C] Default counter"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[C] 默认计数器"
+          }
+        }
+      }
+    },
+    "[Cx+y/z:w] -\"\"-, with width w": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Cx+y/z:w] -\"\"-, with width w"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Cx+y/z:w] -\"\"-，宽度为 w"
+          }
+        }
+      }
+    },
+    "[Cx+y/z] -\"\"-, every z files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Cx+y/z] -\"\"-, every z files"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Cx+y/z] -\"\"-，每 z 个文件"
+          }
+        }
+      }
+    },
+    "[Cx+y] -\"\"-, stepping by y ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Cx+y] -\"\"-, stepping by y "
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Cx+y] -\"\"-，步长为 y "
+          }
+        }
+      }
+    },
+    "[Cx] Counter starting at x": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Cx] Counter starting at x"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Cx] 从 x 开始的计数器"
+          }
+        }
+      }
+    },
+    "[D] Day in 2-digit format": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[D] Day in 2-digit format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[D] 两位数的日"
+          }
+        }
+      }
+    },
+    "[E x-y] Characters from the xth to the yth, padded with spaces": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E x-y] Characters from the xth to the yth, padded with spaces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E x-y] 从第 x 到第 y 个字符，用空格填充"
+          }
+        }
+      }
+    },
+    "[E-x,y] y characters starting from the xth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E-x,y] y characters starting from the xth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E-x,y] 从倒数第 x 个字符开始的 y 个字符"
+          }
+        }
+      }
+    },
+    "[E-x-] Characters starting from the xth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E-x-] Characters starting from the xth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E-x-] 从倒数第 x 个字符开始的字符"
+          }
+        }
+      }
+    },
+    "[E-x-y] Characters from the xth-last to the yth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E-x-y] Characters from the xth-last to the yth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E-x-y] 从倒数第 x 到倒数第 y 个字符"
+          }
+        }
+      }
+    },
+    "[E0x-y] Characters from the xth to the yth, padded with zeros": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E0x-y] Characters from the xth to the yth, padded with zeros"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E0x-y] 从第 x 到第 y 个字符，用零填充"
+          }
+        }
+      }
+    },
+    "[E] Extension": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E] Extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[E] 扩展名"
+          }
+        }
+      }
+    },
+    "[Ex,y] y characters starting from the xth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ex,y] y characters starting from the xth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ex,y] 从第 x 个字符开始的 y 个字符"
+          }
+        }
+      }
+    },
+    "[Ex--y] Characters from the xth to the yth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ex--y] Characters from the xth to the yth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ex--y] 从第 x 个到倒数第 y 个字符"
+          }
+        }
+      }
+    },
+    "[Ex-] Characters starting from the xth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ex-] Characters starting from the xth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ex-] 从第 x 个字符开始的字符"
+          }
+        }
+      }
+    },
+    "[Ex-y] Characters from the xth to the yth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ex-y] Characters from the xth to the yth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ex-y] 从第 x 到第 y 个字符"
+          }
+        }
+      }
+    },
+    "[Ex] xth character of the extension": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ex] xth character of the extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ex] 扩展名的第 x 个字符"
+          }
+        }
+      }
+    },
+    "[F] Capitalize Each Word": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[F] Capitalize Each Word"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[F] 每个单词首字母大写"
+          }
+        }
+      }
+    },
+    "[G x-y] Characters from the xth to the yth, padded with spaces": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G x-y] Characters from the xth to the yth, padded with spaces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G x-y] 从第 x 到第 y 个字符，用空格填充"
+          }
+        }
+      }
+    },
+    "[G-x,y] y characters starting from the xth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G-x,y] y characters starting from the xth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G-x,y] 从倒数第 x 个字符开始的 y 个字符"
+          }
+        }
+      }
+    },
+    "[G-x-] Characters starting from the xth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G-x-] Characters starting from the xth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G-x-] 从倒数第 x 个字符开始的字符"
+          }
+        }
+      }
+    },
+    "[G-x-y] Characters from the xth-last to the yth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G-x-y] Characters from the xth-last to the yth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G-x-y] 从倒数第 x 到倒数第 y 个字符"
+          }
+        }
+      }
+    },
+    "[G0x-y] Characters from the xth to the yth, padded with zeros": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G0x-y] Characters from the xth to the yth, padded with zeros"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G0x-y] 从第 x 到第 y 个字符，用零填充"
+          }
+        }
+      }
+    },
+    "[G] Grandparent filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G] Grandparent filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[G] 祖父文件名"
+          }
+        }
+      }
+    },
+    "[Gx,y] y characters starting from the xth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Gx,y] y characters starting from the xth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Gx,y] 从第 x 个字符开始的 y 个字符"
+          }
+        }
+      }
+    },
+    "[Gx--y] Characters from the xth to the yth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Gx--y] Characters from the xth to the yth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Gx--y] 从第 x 个到倒数第 y 个字符"
+          }
+        }
+      }
+    },
+    "[Gx-] Characters starting from the xth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Gx-] Characters starting from the xth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Gx-] 从第 x 个字符开始的字符"
+          }
+        }
+      }
+    },
+    "[Gx-y] Characters from the xth to the yth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Gx-y] Characters from the xth to the yth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Gx-y] 从第 x 到第 y 个字符"
+          }
+        }
+      }
+    },
+    "[Gx] xth character of the filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Gx] xth character of the filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Gx] 文件名的第 x 个字符"
+          }
+        }
+      }
+    },
+    "[L] lowercase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[L] lowercase"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[L] 小写"
+          }
+        }
+      }
+    },
+    "[M] Month in 2-digit format": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[M] Month in 2-digit format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[M] 两位数的月份"
+          }
+        }
+      }
+    },
+    "[N x-y] Characters from the xth to the yth, padded with spaces": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N x-y] Characters from the xth to the yth, padded with spaces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N x-y] 从第 x 到第 y 个字符，用空格填充"
+          }
+        }
+      }
+    },
+    "[N#-#] Range": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N#-#] Range"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N#-#] 范围"
+          }
+        }
+      }
+    },
+    "[N-x,y] y characters starting from the xth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N-x,y] y characters starting from the xth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N-x,y] 从倒数第 x 个字符开始的 y 个字符"
+          }
+        }
+      }
+    },
+    "[N-x-] Characters starting from the xth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N-x-] Characters starting from the xth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N-x-] 从倒数第 x 个字符开始的字符"
+          }
+        }
+      }
+    },
+    "[N-x-y] Characters from the x-last to the y-last character": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N-x-y] Characters from the x-last to the y-last character"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N-x-y] 从倒数第 x 到倒数第 y 个字符"
+          }
+        }
+      }
+    },
+    "[N0x-y] Characters from the xth to the yth, padded with zeros": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N0x-y] Characters from the xth to the yth, padded with zeros"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N0x-y] 从第 x 到第 y 个字符，用零填充"
+          }
+        }
+      }
+    },
+    "[N] Name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N] Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[N] 名称"
+          }
+        }
+      }
+    },
+    "[Nx,y] y characters starting from the xth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Nx,y] y characters starting from the xth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Nx,y] 从第 x 个字符开始的 y 个字符"
+          }
+        }
+      }
+    },
+    "[Nx--y] Characters from the xth to the yth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Nx--y] Characters from the xth to the yth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Nx--y] 从第 x 个到倒数第 y 个字符"
+          }
+        }
+      }
+    },
+    "[Nx-] Characters starting from the xth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Nx-] Characters starting from the xth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Nx-] 从第 x 个字符开始的字符"
+          }
+        }
+      }
+    },
+    "[Nx-y] Characters from the xth to the yth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Nx-y] Characters from the xth to the yth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Nx-y] 从第 x 到第 y 个字符"
+          }
+        }
+      }
+    },
+    "[Nx] The xth character of the name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Nx] The xth character of the name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Nx] 名称的第 x 个字符"
+          }
+        }
+      }
+    },
+    "[P x-y] Characters from the xth to the yth, padded with spaces": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P x-y] Characters from the xth to the yth, padded with spaces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P x-y] 从第 x 到第 y 个字符，用空格填充"
+          }
+        }
+      }
+    },
+    "[P-x,y] y characters starting from the xth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P-x,y] y characters starting from the xth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P-x,y] 从倒数第 x 个字符开始的 y 个字符"
+          }
+        }
+      }
+    },
+    "[P-x-] Characters starting from the xth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P-x-] Characters starting from the xth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P-x-] 从倒数第 x 个字符开始的字符"
+          }
+        }
+      }
+    },
+    "[P-x-y] Characters from the xth-last to the yth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P-x-y] Characters from the xth-last to the yth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P-x-y] 从倒数第 x 到倒数第 y 个字符"
+          }
+        }
+      }
+    },
+    "[P0x-y] Characters from the xth to the yth, padded with zeros": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P0x-y] Characters from the xth to the yth, padded with zeros"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P0x-y] 从第 x 到第 y 个字符，用零填充"
+          }
+        }
+      }
+    },
+    "[P] Parent filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P] Parent filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[P] 父文件名"
+          }
+        }
+      }
+    },
+    "[Px,y] y characters starting from the xth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Px,y] y characters starting from the xth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Px,y] 从第 x 个字符开始的 y 个字符"
+          }
+        }
+      }
+    },
+    "[Px--y] Characters from the xth to the yth-last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Px--y] Characters from the xth to the yth-last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Px--y] 从第 x 个到倒数第 y 个字符"
+          }
+        }
+      }
+    },
+    "[Px-] Characters starting from the xth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Px-] Characters starting from the xth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Px-] 从第 x 个字符开始的字符"
+          }
+        }
+      }
+    },
+    "[Px-y] Characters from the xth to the yth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Px-y] Characters from the xth to the yth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Px-y] 从第 x 到第 y 个字符"
+          }
+        }
+      }
+    },
+    "[Px] xth character of the filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Px] xth character of the filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Px] 文件名的第 x 个字符"
+          }
+        }
+      }
+    },
+    "[U] UPPERCASE": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[U] UPPERCASE"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[U] 大写"
+          }
+        }
+      }
+    },
+    "[YMD] Date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[YMD] Date"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[YMD] 日期"
+          }
+        }
+      }
+    },
+    "[Y] Year in 4-digit format": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Y] Year in 4-digit format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Y] 四位数的年份"
+          }
+        }
+      }
+    },
+    "[[ Opening square bracket": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[[ Opening square bracket"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[[ 左方括号"
+          }
+        }
+      }
+    },
+    "[d] Localized date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[d] Localized date"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[d] 本地化日期"
+          }
+        }
+      }
+    },
+    "[h] Hours in 2-digit, 24-hour format": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[h] Hours in 2-digit, 24-hour format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[h] 两位数的 24 小时制小时"
+          }
+        }
+      }
+    },
+    "[hms] Time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[hms] Time"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[hms] 时间"
+          }
+        }
+      }
+    },
+    "[m] Minutes in 2-digit format": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[m] Minutes in 2-digit format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[m] 两位数的分钟"
+          }
+        }
+      }
+    },
+    "[n] Original case": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[n] Original case"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[n] 原始大小写"
+          }
+        }
+      }
+    },
+    "[s] Seconds in 2-digit format": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[s] Seconds in 2-digit format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[s] 两位数的秒"
+          }
+        }
+      }
+    },
+    "[t] Localized time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[t] Localized time"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[t] 本地化时间"
+          }
+        }
+      }
+    },
+    "[y] Year in 2-digit format": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[y] Year in 2-digit format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[y] 两位数的年份"
+          }
+        }
+      }
+    },
+    "]] Closing square bracket": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "]] Closing square bracket"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "]] 右方括号"
+          }
+        }
+      }
+    },
+    "lowercase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "lowercase"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小写"
           }
         }
       }

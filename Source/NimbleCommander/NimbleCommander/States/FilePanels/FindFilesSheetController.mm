@@ -204,23 +204,27 @@ private:
 @property(nonatomic) bool didAnySearchStarted;
 @property(nonatomic) bool searchingNow;
 
-@property(nonatomic) IBOutlet NSButton *CloseButton;
-@property(nonatomic) IBOutlet NSButton *SearchButton;
-@property(nonatomic) IBOutlet NSButton *GoToButton;
-@property(nonatomic) IBOutlet NSButton *ViewButton;
-@property(nonatomic) IBOutlet NSButton *PanelButton;
-@property(nonatomic) IBOutlet NSSearchField *maskSearchField;
-@property(nonatomic) IBOutlet NSSearchField *textSearchField;
-@property(nonatomic) IBOutlet NSTextField *LookingIn;
-@property(nonatomic) IBOutlet NSTableView *TableView;
-@property(nonatomic) IBOutlet NSArrayController *ArrayController;
-@property(nonatomic) IBOutlet NSPopUpButton *SizeRelationPopUp;
-@property(nonatomic) IBOutlet NSTextField *SizeTextField;
+@property(nonatomic) NSButton *CloseButton;
+@property(nonatomic) NSButton *SearchButton;
+@property(nonatomic) NSButton *GoToButton;
+@property(nonatomic) NSButton *ViewButton;
+@property(nonatomic) NSButton *PanelButton;
+@property(nonatomic) NSSearchField *maskSearchField;
+@property(nonatomic) NSSearchField *textSearchField;
+@property(nonatomic) NSTextField *LookingIn;
+@property(nonatomic) NSTableView *TableView;
+@property(nonatomic) NSArrayController *ArrayController;
+@property(nonatomic) NSPopUpButton *SizeRelationPopUp;
+@property(nonatomic) NSTextField *SizeTextField;
 @property(nonatomic) NSString *SizeTextFieldValue;
-@property(nonatomic) IBOutlet NSPopUpButton *SizeMetricPopUp;
-@property(nonatomic) IBOutlet NSButton *SearchInSubDirsButton;
-@property(nonatomic) IBOutlet NSButton *SearchInArchivesButton;
-@property(nonatomic) IBOutlet NSPopUpButton *searchForPopup;
+@property(nonatomic) NSPopUpButton *SizeMetricPopUp;
+@property(nonatomic) NSButton *SearchInSubDirsButton;
+@property(nonatomic) NSButton *SearchInArchivesButton;
+@property(nonatomic) NSPopUpButton *searchForPopup;
+@property(nonatomic) NSTextField *itemsFoundLabel;
+@property(nonatomic) NSTextField *itemsFoundCountLabel;
+@property(nonatomic) NSProgressIndicator *progressIndicator;
+@property(nonatomic) NSTextField *invalidMaskWarningLabel;
 @property(nonatomic) NSMutableArray *FoundItems;
 @property(nonatomic) FindFilesSheetFoundItem *focusedItem; // may be nullptr
 @property(nonatomic) bool focusedItemIsReg;
@@ -241,7 +245,14 @@ private:
     NSDateFormatter *m_DateFormatter;
 
     bool m_UIChanged;
+    bool m_DidAnySearchStarted;
+    bool m_SearchingNow;
+    bool m_FocusedItemIsReg;
+    bool m_FilenameMaskIsOk;
+    FindFilesSheetFoundItem *m_FocusedItem;
     NSMutableArray *m_FoundItems; // is controlled by ArrayController
+    FindFilesSheetSizeToStringTransformer *m_SizeTransformer;
+    FindFilesSheetTimeToStringTransformer *m_TimeTransformer;
 
     bool m_RegexSearch;
     bool m_CaseSensitiveTextSearch;
@@ -274,8 +285,8 @@ private:
 @synthesize onPanelize = m_OnPanelize;
 @synthesize onView = m_OnView;
 @synthesize vfsInstanceManager;
-@synthesize didAnySearchStarted;
-@synthesize searchingNow;
+@synthesize didAnySearchStarted = m_DidAnySearchStarted;
+@synthesize searchingNow = m_SearchingNow;
 @synthesize CloseButton;
 @synthesize SearchButton;
 @synthesize GoToButton;
@@ -293,9 +304,13 @@ private:
 @synthesize SearchInSubDirsButton;
 @synthesize SearchInArchivesButton;
 @synthesize searchForPopup;
-@synthesize focusedItem;
-@synthesize focusedItemIsReg;
-@synthesize filenameMaskIsOk;
+@synthesize itemsFoundLabel;
+@synthesize itemsFoundCountLabel;
+@synthesize progressIndicator;
+@synthesize invalidMaskWarningLabel;
+@synthesize focusedItem = m_FocusedItem;
+@synthesize focusedItemIsReg = m_FocusedItemIsReg;
+@synthesize filenameMaskIsOk = m_FilenameMaskIsOk;
 
 - (instancetype)init
 {
@@ -304,6 +319,8 @@ private:
         m_FileSearch = std::make_unique<SearchForFiles>();
         m_FoundItems = [[NSMutableArray alloc] initWithCapacity:4096];
         m_FoundItemsBatch = [[NSMutableArray alloc] initWithCapacity:4096];
+        m_SizeTransformer = [[FindFilesSheetSizeToStringTransformer alloc] init];
+        m_TimeTransformer = [[FindFilesSheetTimeToStringTransformer alloc] init];
         m_QueuedResultsCount.store(0, std::memory_order_relaxed);
         m_RegexSearch = false;
         m_CaseSensitiveTextSearch = false;
@@ -313,13 +330,464 @@ private:
         m_MaskHistory = nc::panel::LoadFindFilesMasks(StateConfig(), g_StateMaskHistory);
         m_TextHistory = std::make_unique<FindFilesSheetComboHistory>(16, g_StateTextHistory);
         m_UIChanged = true;
-        self.focusedItem = nil;
-        self.focusedItemIsReg = false;
-        self.didAnySearchStarted = false;
-        self.searchingNow = false;
-        self.filenameMaskIsOk = true;
+        m_FocusedItem = nil;
+        m_FocusedItemIsReg = false;
+        m_DidAnySearchStarted = false;
+        m_SearchingNow = false;
+        m_FilenameMaskIsOk = true;
     }
     return self;
+}
+
+- (void)setDidAnySearchStarted:(bool)_started
+{
+    m_DidAnySearchStarted = _started;
+    if( self.isWindowLoaded )
+        [self syncUIState];
+}
+
+- (void)setSearchingNow:(bool)_searching
+{
+    m_SearchingNow = _searching;
+    if( self.isWindowLoaded )
+        [self syncUIState];
+}
+
+- (void)setFocusedItem:(FindFilesSheetFoundItem *)_item
+{
+    m_FocusedItem = _item;
+    if( self.isWindowLoaded )
+        [self syncUIState];
+}
+
+- (void)setFocusedItemIsReg:(bool)_is_reg
+{
+    m_FocusedItemIsReg = _is_reg;
+    if( self.isWindowLoaded )
+        [self syncUIState];
+}
+
+- (void)setFilenameMaskIsOk:(bool)_ok
+{
+    m_FilenameMaskIsOk = _ok;
+    if( self.isWindowLoaded )
+        [self syncUIState];
+}
+
+- (void)syncUIState
+{
+    const bool searching = m_SearchingNow;
+    const NSUInteger count = [self.ArrayController.arrangedObjects count];
+
+    self.SearchButton.title = searching ? NSLocalizedString(@"Stop", "Find files stop button title")
+                                        : NSLocalizedString(@"Search", "Find files search button title");
+    if( searching )
+        [self.progressIndicator startAnimation:nil];
+    else
+        [self.progressIndicator stopAnimation:nil];
+
+    self.itemsFoundLabel.hidden = !m_DidAnySearchStarted;
+    self.itemsFoundCountLabel.hidden = !m_DidAnySearchStarted;
+    self.itemsFoundCountLabel.stringValue = [NSString stringWithFormat:@"%lu", static_cast<unsigned long>(count)];
+
+    self.ViewButton.enabled = (m_FocusedItem != nil) && m_FocusedItemIsReg;
+    self.GoToButton.enabled = (m_FocusedItem != nil);
+    self.PanelButton.enabled = (count > 0) && !searching;
+    self.invalidMaskWarningLabel.hidden = m_FilenameMaskIsOk;
+
+    self.SearchInSubDirsButton.enabled = !searching;
+    self.SearchInArchivesButton.enabled = !searching;
+    self.searchForPopup.enabled = !searching;
+    self.maskSearchField.enabled = !searching;
+    self.textSearchField.enabled = !searching;
+    self.SizeRelationPopUp.enabled = !searching;
+    self.SizeTextField.enabled = !searching;
+    self.SizeMetricPopUp.enabled = !searching;
+}
+
+- (void)loadWindow
+{
+    const auto style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+                       NSWindowStyleMaskResizable;
+    NCSheetWithHotkeys *const win = [[NCSheetWithHotkeys alloc] initWithContentRect:NSMakeRect(0., 0., 622., 696.)
+                                                                          styleMask:style
+                                                                            backing:NSBackingStoreBuffered
+                                                                              defer:true];
+    win.minSize = NSMakeSize(480., 400.);
+    win.releasedWhenClosed = false;
+    win.allowsToolTipsWhenApplicationIsInactive = false;
+    win.autorecalculatesKeyViewLoop = false;
+    win.frameAutosaveName = @"FindFilesSheet";
+
+    NSView *const content = win.contentView;
+
+    NSArrayController *const ac = [[NSArrayController alloc] init];
+    ac.objectClass = FindFilesSheetFoundItem.class;
+    ac.editable = false;
+    ac.selectsInsertedObjects = false;
+    ac.avoidsEmptySelection = false;
+    ac.automaticallyRearrangesObjects = true;
+    ac.content = m_FoundItems;
+    self.ArrayController = ac;
+
+    auto make_right_label = ^(NSString *title) {
+      NSTextField *const tf = [NSTextField labelWithString:title];
+      tf.translatesAutoresizingMaskIntoConstraints = false;
+      tf.alignment = NSTextAlignmentRight;
+      [tf setContentHuggingPriority:NSLayoutPriorityDefaultLow + 1.
+                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+      [content addSubview:tf];
+      return tf;
+    };
+
+    NSTextField *const mask_lbl =
+        make_right_label(NSLocalizedString(@"Search for items using mask:", "Find files mask field label"));
+
+    NSSearchField *const mask_sf = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    mask_sf.translatesAutoresizingMaskIntoConstraints = false;
+    mask_sf.focusRingType = NSFocusRingTypeNone;
+    mask_sf.toolTip = @"^M";
+    mask_sf.usesSingleLineMode = true;
+    mask_sf.sendsWholeSearchString = true;
+    mask_sf.continuous = true;
+    mask_sf.delegate = self;
+    [content addSubview:mask_sf];
+    self.maskSearchField = mask_sf;
+
+    NSTextField *const warn_lbl = [NSTextField labelWithString:@"\u26A0\uFE0F"];
+    warn_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    warn_lbl.toolTip = NSLocalizedString(@"The filename mask is invalid", "Find files invalid mask warning tooltip");
+    warn_lbl.hidden = true;
+    [content addSubview:warn_lbl];
+    self.invalidMaskWarningLabel = warn_lbl;
+
+    NSButton *const subdirs_cb = [NSButton checkboxWithTitle:NSLocalizedString(@"Look in subdirectories", "")
+                                                      target:self
+                                                      action:@selector(onSearchSettingsUIChanged:)];
+    subdirs_cb.translatesAutoresizingMaskIntoConstraints = false;
+    subdirs_cb.controlSize = NSControlSizeSmall;
+    subdirs_cb.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    subdirs_cb.state = NSControlStateValueOn;
+    [content addSubview:subdirs_cb];
+    self.SearchInSubDirsButton = subdirs_cb;
+
+    NSButton *const archives_cb = [NSButton checkboxWithTitle:NSLocalizedString(@"Look in archives", "")
+                                                       target:self
+                                                       action:@selector(onSearchSettingsUIChanged:)];
+    archives_cb.translatesAutoresizingMaskIntoConstraints = false;
+    archives_cb.controlSize = NSControlSizeSmall;
+    archives_cb.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    archives_cb.state = NSControlStateValueOff;
+    [content addSubview:archives_cb];
+    self.SearchInArchivesButton = archives_cb;
+
+    NSTextField *const search_for_lbl = [NSTextField labelWithString:NSLocalizedString(@"Search for:", "")];
+    search_for_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    search_for_lbl.controlSize = NSControlSizeSmall;
+    search_for_lbl.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    [content addSubview:search_for_lbl];
+
+    NSPopUpButton *const search_for_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    search_for_popup.translatesAutoresizingMaskIntoConstraints = false;
+    search_for_popup.controlSize = NSControlSizeSmall;
+    search_for_popup.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    search_for_popup.target = self;
+    search_for_popup.action = @selector(onSearchSettingsUIChanged:);
+    auto add_menu_item = ^(NSPopUpButton *popup, NSString *title, NSInteger tag) {
+      NSMenuItem *const it = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+      it.tag = tag;
+      [popup.menu addItem:it];
+    };
+    add_menu_item(search_for_popup, NSLocalizedString(@"Files and folders", ""), 0);
+    add_menu_item(search_for_popup, NSLocalizedString(@"Files", ""), 1);
+    add_menu_item(search_for_popup, NSLocalizedString(@"Folders", ""), 2);
+    [content addSubview:search_for_popup];
+    self.searchForPopup = search_for_popup;
+
+    NSTextField *const text_lbl = make_right_label(NSLocalizedString(@"Containing text:", ""));
+
+    NSSearchField *const text_sf = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    text_sf.translatesAutoresizingMaskIntoConstraints = false;
+    text_sf.focusRingType = NSFocusRingTypeNone;
+    text_sf.toolTip = @"^T";
+    text_sf.usesSingleLineMode = true;
+    text_sf.sendsWholeSearchString = true;
+    text_sf.continuous = true;
+    text_sf.delegate = self;
+    [content addSubview:text_sf];
+    self.textSearchField = text_sf;
+
+    NSTextField *const size_lbl = make_right_label(NSLocalizedString(@"With size:", ""));
+
+    NSPopUpButton *const size_rel = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    size_rel.translatesAutoresizingMaskIntoConstraints = false;
+    size_rel.target = self;
+    size_rel.action = @selector(onSearchSettingsUIChanged:);
+    add_menu_item(size_rel, @"\u2265", 0);
+    add_menu_item(size_rel, @"=", 1);
+    add_menu_item(size_rel, @"\u2264", 2);
+    [content addSubview:size_rel];
+    self.SizeRelationPopUp = size_rel;
+
+    NSTextField *const size_tf = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    size_tf.translatesAutoresizingMaskIntoConstraints = false;
+    size_tf.focusRingType = NSFocusRingTypeNone;
+    size_tf.toolTip = @"^S";
+    size_tf.alignment = NSTextAlignmentRight;
+    size_tf.placeholderString = @"0";
+    size_tf.usesSingleLineMode = true;
+    size_tf.continuous = true;
+    size_tf.delegate = self;
+    [content addSubview:size_tf];
+    self.SizeTextField = size_tf;
+
+    NSPopUpButton *const size_metric = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    size_metric.translatesAutoresizingMaskIntoConstraints = false;
+    size_metric.target = self;
+    size_metric.action = @selector(onSearchSettingsUIChanged:);
+    add_menu_item(size_metric, NSLocalizedString(@"b", "Find files size unit bytes"), 0);
+    add_menu_item(size_metric, NSLocalizedString(@"Kb", "Find files size unit kilobytes"), 1);
+    add_menu_item(size_metric, NSLocalizedString(@"Mb", "Find files size unit megabytes"), 2);
+    add_menu_item(size_metric, NSLocalizedString(@"Gb", "Find files size unit gigabytes"), 3);
+    [content addSubview:size_metric];
+    self.SizeMetricPopUp = size_metric;
+
+    NSProgressIndicator *const spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0., 0., 16., 16.)];
+    spinner.translatesAutoresizingMaskIntoConstraints = false;
+    spinner.style = NSProgressIndicatorStyleSpinning;
+    spinner.controlSize = NSControlSizeSmall;
+    spinner.indeterminate = true;
+    spinner.displayedWhenStopped = false;
+    [content addSubview:spinner];
+    self.progressIndicator = spinner;
+
+    // Results table
+    NSScrollView *const scroll_view = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    scroll_view.translatesAutoresizingMaskIntoConstraints = false;
+    scroll_view.borderType = NSBezelBorder;
+    scroll_view.hasVerticalScroller = true;
+    scroll_view.hasHorizontalScroller = true;
+    scroll_view.autohidesScrollers = true;
+
+    NSTableView *const tv = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    tv.toolTip = @"^I";
+    tv.usesAlternatingRowBackgroundColors = true;
+    tv.allowsColumnSelection = true;
+    tv.allowsMultipleSelection = false;
+    tv.gridStyleMask = NSTableViewSolidVerticalGridLineMask;
+    tv.intercellSpacing = NSMakeSize(3., 2.);
+    tv.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    tv.target = self;
+    tv.doubleAction = @selector(doubleClick:);
+    tv.delegate = self;
+    tv.dataSource = self;
+
+    auto add_col =
+        ^(NSString *ident, NSString *title, CGFloat width, CGFloat min_w, CGFloat max_w, NSTextAlignment align) {
+          NSTableColumn *const col = [[NSTableColumn alloc] initWithIdentifier:ident];
+          col.title = title;
+          col.width = width;
+          col.minWidth = min_w;
+          col.maxWidth = max_w;
+          col.editable = false;
+          col.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+          col.headerCell.alignment = align;
+          NSTextFieldCell *const data_cell = nc::objc_cast<NSTextFieldCell>(col.dataCell);
+          data_cell.alignment = align;
+          data_cell.lineBreakMode = NSLineBreakByTruncatingTail;
+          col.sortDescriptorPrototype = [NSSortDescriptor sortDescriptorWithKey:ident ascending:YES];
+          [tv addTableColumn:col];
+        };
+    add_col(@"location",
+            NSLocalizedString(@"Location", "Find files table column Location"),
+            116.,
+            40.,
+            1000.,
+            NSTextAlignmentLeft);
+    add_col(@"filename",
+            NSLocalizedString(@"Filename", "Find files table column Filename"),
+            100.,
+            40.,
+            1000.,
+            NSTextAlignmentLeft);
+    add_col(@"size", NSLocalizedString(@"Size", "Find files table column Size"), 60., 60., 60., NSTextAlignmentRight);
+    add_col(@"mdate",
+            NSLocalizedString(@"Modify time", "Find files table column Modify time"),
+            80.,
+            80.,
+            80.,
+            NSTextAlignmentRight);
+
+    scroll_view.documentView = tv;
+    [content addSubview:scroll_view];
+    self.TableView = tv;
+
+    NSTextField *const looking_in = [NSTextField labelWithString:@""];
+    looking_in.translatesAutoresizingMaskIntoConstraints = false;
+    looking_in.controlSize = NSControlSizeSmall;
+    looking_in.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    looking_in.lineBreakMode = NSLineBreakByTruncatingHead;
+    looking_in.enabled = false;
+    [looking_in setContentCompressionResistancePriority:100. forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [content addSubview:looking_in];
+    self.LookingIn = looking_in;
+
+    NSTextField *const found_lbl = [NSTextField labelWithString:NSLocalizedString(@"Items found:", "")];
+    found_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    found_lbl.controlSize = NSControlSizeSmall;
+    found_lbl.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    found_lbl.hidden = true;
+    [content addSubview:found_lbl];
+    self.itemsFoundLabel = found_lbl;
+
+    NSTextField *const found_cnt = [NSTextField labelWithString:@"0"];
+    found_cnt.translatesAutoresizingMaskIntoConstraints = false;
+    found_cnt.controlSize = NSControlSizeSmall;
+    found_cnt.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    found_cnt.hidden = true;
+    [found_cnt setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                        forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [content addSubview:found_cnt];
+    self.itemsFoundCountLabel = found_cnt;
+
+    auto make_btn = ^(NSString *title, SEL action, NSString *tooltip, NSString *key_eq) {
+      NSButton *const btn = [NSButton buttonWithTitle:title target:self action:action];
+      btn.translatesAutoresizingMaskIntoConstraints = false;
+      btn.bezelStyle = NSBezelStyleRounded;
+      if( tooltip )
+          btn.toolTip = tooltip;
+      if( key_eq )
+          btn.keyEquivalent = key_eq;
+      [content addSubview:btn];
+      return btn;
+    };
+
+    NSButton *const panel_btn = make_btn(NSLocalizedString(@"Panel", ""), @selector(OnPanelize:), @"^P", nil);
+    NSButton *const view_btn = make_btn(NSLocalizedString(@"View", ""), @selector(OnFileView:), @"^V", nil);
+    NSButton *const goto_btn = make_btn(NSLocalizedString(@"Go To", ""), @selector(OnGoToFile:), @"^G", nil);
+    NSButton *const search_btn = make_btn(NSLocalizedString(@"Search", ""), @selector(OnSearch:), nil, @"\r");
+    NSButton *const close_btn = make_btn(NSLocalizedString(@"Close", ""), @selector(OnClose:), @"\u238B", @"\x1b");
+
+    self.PanelButton = panel_btn;
+    self.ViewButton = view_btn;
+    self.GoToButton = goto_btn;
+    self.SearchButton = search_btn;
+    self.CloseButton = close_btn;
+
+    // Key view loop
+    mask_sf.nextKeyView = subdirs_cb;
+    subdirs_cb.nextKeyView = archives_cb;
+    archives_cb.nextKeyView = search_for_popup;
+    search_for_popup.nextKeyView = text_sf;
+    text_sf.nextKeyView = size_rel;
+    size_rel.nextKeyView = size_tf;
+    size_tf.nextKeyView = size_metric;
+    size_metric.nextKeyView = tv;
+    tv.nextKeyView = panel_btn;
+    panel_btn.nextKeyView = view_btn;
+    view_btn.nextKeyView = goto_btn;
+    goto_btn.nextKeyView = search_btn;
+    search_btn.nextKeyView = close_btn;
+    close_btn.nextKeyView = mask_sf;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [mask_sf.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [mask_sf.centerXAnchor constraintEqualToAnchor:content.centerXAnchor constant:64.],
+        [mask_sf.widthAnchor constraintEqualToConstant:250.],
+
+        [mask_lbl.trailingAnchor constraintEqualToAnchor:mask_sf.leadingAnchor constant:-8.],
+        [mask_lbl.leadingAnchor constraintGreaterThanOrEqualToAnchor:content.leadingAnchor constant:20.],
+        [mask_lbl.firstBaselineAnchor constraintEqualToAnchor:mask_sf.firstBaselineAnchor],
+
+        [warn_lbl.leadingAnchor constraintEqualToAnchor:mask_sf.trailingAnchor constant:8.],
+        [warn_lbl.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+        [warn_lbl.firstBaselineAnchor constraintEqualToAnchor:mask_sf.firstBaselineAnchor],
+
+        [subdirs_cb.topAnchor constraintEqualToAnchor:mask_sf.bottomAnchor constant:4.],
+        [subdirs_cb.leadingAnchor constraintEqualToAnchor:mask_sf.leadingAnchor constant:6.],
+        [subdirs_cb.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [archives_cb.topAnchor constraintEqualToAnchor:subdirs_cb.bottomAnchor constant:4.],
+        [archives_cb.leadingAnchor constraintEqualToAnchor:subdirs_cb.leadingAnchor],
+        [archives_cb.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [search_for_popup.topAnchor constraintEqualToAnchor:archives_cb.bottomAnchor constant:4.],
+        [search_for_popup.leadingAnchor constraintEqualToAnchor:search_for_lbl.trailingAnchor constant:8.],
+        [search_for_popup.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [search_for_lbl.leadingAnchor constraintEqualToAnchor:archives_cb.leadingAnchor],
+        [search_for_lbl.firstBaselineAnchor constraintEqualToAnchor:search_for_popup.firstBaselineAnchor],
+
+        [text_sf.topAnchor constraintEqualToAnchor:search_for_popup.bottomAnchor constant:6.],
+        [text_sf.leadingAnchor constraintEqualToAnchor:mask_sf.leadingAnchor],
+        [text_sf.trailingAnchor constraintEqualToAnchor:mask_sf.trailingAnchor],
+
+        [text_lbl.trailingAnchor constraintEqualToAnchor:text_sf.leadingAnchor constant:-8.],
+        [text_lbl.leadingAnchor constraintGreaterThanOrEqualToAnchor:content.leadingAnchor constant:20.],
+        [text_lbl.firstBaselineAnchor constraintEqualToAnchor:text_sf.firstBaselineAnchor],
+
+        [size_rel.topAnchor constraintEqualToAnchor:text_sf.bottomAnchor constant:6.],
+        [size_rel.leadingAnchor constraintEqualToAnchor:text_sf.leadingAnchor],
+        [size_rel.widthAnchor constraintGreaterThanOrEqualToConstant:40.],
+
+        [size_lbl.trailingAnchor constraintEqualToAnchor:size_rel.leadingAnchor constant:-8.],
+        [size_lbl.leadingAnchor constraintGreaterThanOrEqualToAnchor:content.leadingAnchor constant:20.],
+        [size_lbl.firstBaselineAnchor constraintEqualToAnchor:size_rel.firstBaselineAnchor],
+
+        [size_tf.leadingAnchor constraintEqualToAnchor:size_rel.trailingAnchor constant:8.],
+        [size_tf.firstBaselineAnchor constraintEqualToAnchor:size_rel.firstBaselineAnchor],
+        [size_tf.widthAnchor constraintEqualToConstant:60.],
+
+        [size_metric.leadingAnchor constraintEqualToAnchor:size_tf.trailingAnchor constant:8.],
+        [size_metric.centerYAnchor constraintEqualToAnchor:size_rel.centerYAnchor],
+        [size_metric.widthAnchor constraintGreaterThanOrEqualToConstant:52.],
+        [size_metric.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [spinner.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [spinner.centerYAnchor constraintEqualToAnchor:size_metric.centerYAnchor],
+
+        [scroll_view.topAnchor constraintEqualToAnchor:size_rel.bottomAnchor constant:16.],
+        [scroll_view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [scroll_view.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [scroll_view.widthAnchor constraintGreaterThanOrEqualToConstant:100.],
+        [scroll_view.heightAnchor constraintGreaterThanOrEqualToConstant:100.],
+
+        [looking_in.leadingAnchor constraintEqualToAnchor:scroll_view.leadingAnchor],
+        [looking_in.trailingAnchor constraintEqualToAnchor:scroll_view.trailingAnchor],
+
+        [found_lbl.topAnchor constraintEqualToAnchor:looking_in.bottomAnchor constant:4.],
+        [found_lbl.leadingAnchor constraintEqualToAnchor:scroll_view.leadingAnchor],
+        [found_lbl.firstBaselineAnchor constraintEqualToAnchor:view_btn.firstBaselineAnchor],
+
+        [found_cnt.leadingAnchor constraintEqualToAnchor:found_lbl.trailingAnchor constant:4.],
+        [found_cnt.firstBaselineAnchor constraintEqualToAnchor:found_lbl.firstBaselineAnchor],
+        [found_cnt.widthAnchor constraintGreaterThanOrEqualToConstant:20.],
+
+        [panel_btn.leadingAnchor constraintGreaterThanOrEqualToAnchor:found_cnt.trailingAnchor constant:8.],
+        [panel_btn.firstBaselineAnchor constraintEqualToAnchor:search_btn.firstBaselineAnchor],
+        [panel_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [view_btn.leadingAnchor constraintEqualToAnchor:panel_btn.trailingAnchor constant:12.],
+        [view_btn.firstBaselineAnchor constraintEqualToAnchor:search_btn.firstBaselineAnchor],
+        [view_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [goto_btn.leadingAnchor constraintEqualToAnchor:view_btn.trailingAnchor constant:12.],
+        [goto_btn.firstBaselineAnchor constraintEqualToAnchor:search_btn.firstBaselineAnchor],
+        [goto_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [search_btn.topAnchor constraintEqualToAnchor:scroll_view.bottomAnchor constant:20.],
+        [search_btn.leadingAnchor constraintEqualToAnchor:goto_btn.trailingAnchor constant:12.],
+        [search_btn.firstBaselineAnchor constraintEqualToAnchor:close_btn.firstBaselineAnchor],
+        [search_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [close_btn.leadingAnchor constraintEqualToAnchor:search_btn.trailingAnchor constant:12.],
+        [close_btn.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [close_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
+        [close_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+    ]];
+
+    win.initialFirstResponder = mask_sf;
+    self.window = win;
 }
 
 - (void)dealloc
@@ -359,6 +827,41 @@ private:
     sheet.onCtrlP = [sheet makeClickHotkey:self.PanelButton];
     sheet.onCtrlG = [sheet makeClickHotkey:self.GoToButton];
     sheet.onCtrlV = [sheet makeClickHotkey:self.ViewButton];
+
+    [self syncUIState];
+}
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _table_view
+{
+    return static_cast<NSInteger>([self.ArrayController.arrangedObjects count]);
+}
+
+- (id)tableView:(NSTableView *) [[maybe_unused]] _table_view
+    objectValueForTableColumn:(NSTableColumn *)_table_column
+                          row:(NSInteger)_row
+{
+    NSArray *const arranged = self.ArrayController.arrangedObjects;
+    if( _row < 0 || static_cast<NSUInteger>(_row) >= arranged.count )
+        return nil;
+    FindFilesSheetFoundItem *const item = arranged[_row];
+    NSString *const ident = _table_column.identifier;
+    if( [ident isEqualToString:@"location"] )
+        return item.location;
+    if( [ident isEqualToString:@"filename"] )
+        return item.filename;
+    if( [ident isEqualToString:@"size"] )
+        return [m_SizeTransformer transformedValue:@(item.size)];
+    if( [ident isEqualToString:@"mdate"] )
+        return [m_TimeTransformer transformedValue:@(item.mdate)];
+    return nil;
+}
+
+- (void)tableView:(NSTableView *)_table_view
+    sortDescriptorsDidChange:(NSArray<NSSortDescriptor *> *) [[maybe_unused]] _old_descriptors
+{
+    self.ArrayController.sortDescriptors = _table_view.sortDescriptors;
+    [self.ArrayController rearrangeObjects];
+    [_table_view reloadData];
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item
@@ -450,6 +953,8 @@ private:
         self.searchingNow = false;
         self.ArrayController.automaticallyRearrangesObjects = YES;
         [self.ArrayController rearrangeObjects];
+        [self.TableView reloadData];
+        [self syncUIState];
 
         [m_LookingInPathUpdateTimer invalidate];
         m_LookingInPathUpdateTimer = nil;
@@ -486,7 +991,8 @@ private:
 
 - (SearchForFiles::FilterSize)searchFilterSizeFromUI
 {
-    uint64_t value = self.SizeTextFieldValue.integerValue;
+    NSString *const raw = self.SizeTextField ? self.SizeTextField.stringValue : self.SizeTextFieldValue;
+    uint64_t value = raw.integerValue;
     switch( self.SizeMetricPopUp.selectedTag ) {
         case 1:
             value *= 1024ULL;
@@ -639,6 +1145,10 @@ private:
 
     NSRange range_all = NSMakeRange(0, [self.ArrayController.arrangedObjects count]);
     [self.ArrayController removeObjectsAtArrangedObjectIndexes:[NSIndexSet indexSetWithIndexesInRange:range_all]];
+    [self.TableView reloadData];
+    self.focusedItem = nil;
+    self.focusedItemIsReg = false;
+    [self syncUIState];
     m_QueuedResultsCount.store(0, std::memory_order_relaxed);
     m_BatchQueue.Run([self] { [m_FoundItemsBatch removeAllObjects]; });
     m_BatchQueue.Wait();
@@ -824,6 +1334,8 @@ private:
             if( m_SearchGeneration.load(std::memory_order_acquire) != _generation )
                 return;
             [self.ArrayController addObjects:temp];
+            [self.TableView reloadData];
+            [self syncUIState];
         });
     });
 }
@@ -929,17 +1441,8 @@ private:
 
 - (void)controlTextDidChange:(NSNotification *)_notification
 {
-    if( nc::objc_cast<NSTextField>(_notification.object) == self.textSearchField ) {
-        // For some reason when:
-        // 1) the Enabled property of this text field is bound; AND
-        // 2) the listener of this notification does not query the string value. THEN
-        // => the value of `self.textSearchField.stringValue` is not updated upon a mouse click on the Search button
-        // and later, once the text field is disabled, the field editor discards the input completely.
-        // To work around this bug, let's query the value just for the sake of it.
-        // This situation doesn't make much sense and a proper fix with a better understanding is required.
-        // See the GitHub issue #482 for details.
-        (void)self.textSearchField.stringValue;
-    }
+    if( nc::objc_cast<NSTextField>(_notification.object) == self.SizeTextField )
+        self.SizeTextFieldValue = self.SizeTextField.stringValue ?: @"";
 
     [self onSearchSettingsUIChanged:_notification.object];
 }

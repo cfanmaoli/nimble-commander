@@ -5,7 +5,7 @@
 
 @interface SheetController : NSWindowController
 
-- (instancetype)init; // uses class name as a NIB name
+- (instancetype)init; // subclasses build their window in -loadWindow
 - (instancetype)initWithWindowNibPath:(NSString *)_window_nib_path owner:(id)_owner;
 
 - (void)beginSheetForWindow:(NSWindow *)_wnd completionHandler:(void (^)(NSModalResponse returnCode))_handler;
