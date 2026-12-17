@@ -5,7 +5,7 @@
 #include <Utility/StringExtras.h>
 #include "DetailedVolumeInformationSheetController.h"
 
-@interface DetailedVolumeInformationSheetController ()
+@interface DetailedVolumeInformationSheetController () <NSWindowDelegate>
 
 @property(nonatomic) IBOutlet NSButton *OkButton;
 @property(nonatomic) IBOutlet NSTextField *NameTextField;
@@ -67,6 +67,168 @@ static NSString *Bool2ToString(const bool b[2])
         m_NativeFSManager = &_native_fs_manager;
     }
     return self;
+}
+
+- (void)loadWindow
+{
+    NSPanel *const panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0., 0., 390., 514.)
+                                                      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:true];
+    panel.releasedWhenClosed = false;
+    panel.allowsToolTipsWhenApplicationIsInactive = false;
+    panel.delegate = self;
+
+    NSView *const content = panel.contentView;
+
+    NSTextField *const header = [NSTextField labelWithString:NSLocalizedString(@"Detailed Volume Information", "")];
+    header.translatesAutoresizingMaskIntoConstraints = false;
+    header.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
+    header.alignment = NSTextAlignmentCenter;
+    [content addSubview:header];
+
+    NSTabView *const tab_view = [[NSTabView alloc] initWithFrame:NSZeroRect];
+    tab_view.translatesAutoresizingMaskIntoConstraints = false;
+    [content addSubview:tab_view];
+
+    // Basic tab
+    NSView *const basic_view = [[NSView alloc] initWithFrame:NSZeroRect];
+    auto make_row = [&](NSString *_label_text,
+                        NSTextField *__strong &_out_value) -> std::pair<NSTextField *, NSTextField *> {
+        NSTextField *const lbl = [NSTextField labelWithString:_label_text];
+        lbl.translatesAutoresizingMaskIntoConstraints = false;
+        lbl.alignment = NSTextAlignmentRight;
+        lbl.textColor = NSColor.secondaryLabelColor;
+        [basic_view addSubview:lbl];
+
+        NSTextField *const val = [NSTextField labelWithString:@""];
+        val.translatesAutoresizingMaskIntoConstraints = false;
+        val.selectable = true;
+        val.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [basic_view addSubview:val];
+        _out_value = val;
+        return {lbl, val};
+    };
+
+    NSTextField *name_tf = nil, *mounted_tf = nil, *device_tf = nil, *format_tf = nil;
+    NSTextField *total_tf = nil, *free_tf = nil, *avail_tf = nil, *used_tf = nil;
+    NSTextField *objs_tf = nil, *files_tf = nil, *folders_tf = nil, *max_objs_tf = nil;
+    NSTextField *io_tf = nil, *min_alloc_tf = nil, *clump_tf = nil;
+
+    const std::vector<std::pair<NSTextField *, NSTextField *>> rows = {
+        make_row(NSLocalizedString(@"Name:", ""), name_tf),
+        make_row(NSLocalizedString(@"Mounted at:", ""), mounted_tf),
+        make_row(NSLocalizedString(@"Device:", ""), device_tf),
+        make_row(NSLocalizedString(@"Format:", ""), format_tf),
+        make_row(NSLocalizedString(@"Total bytes:", ""), total_tf),
+        make_row(NSLocalizedString(@"Free bytes:", ""), free_tf),
+        make_row(NSLocalizedString(@"Available bytes:", ""), avail_tf),
+        make_row(NSLocalizedString(@"Used bytes:", ""), used_tf),
+        make_row(NSLocalizedString(@"Objects count:", ""), objs_tf),
+        make_row(NSLocalizedString(@"Files count:", ""), files_tf),
+        make_row(NSLocalizedString(@"Folders count:", ""), folders_tf),
+        make_row(NSLocalizedString(@"Maximum objects:", ""), max_objs_tf),
+        make_row(NSLocalizedString(@"I/O block size:", ""), io_tf),
+        make_row(NSLocalizedString(@"Min. allocation:", ""), min_alloc_tf),
+        make_row(NSLocalizedString(@"Allocation clump:", ""), clump_tf),
+    };
+
+    self.NameTextField = name_tf;
+    self.MountedAtTextField = mounted_tf;
+    self.DeviceTextField = device_tf;
+    self.FormatTextField = format_tf;
+    self.TotalBytesTextField = total_tf;
+    self.FreeBytesTextField = free_tf;
+    self.AvailableBytesTextField = avail_tf;
+    self.UsedBytesTextField = used_tf;
+    self.ObjectsCountTextField = objs_tf;
+    self.FileCountTextField = files_tf;
+    self.FoldersCountTextField = folders_tf;
+    self.MaxObjectsTextField = max_objs_tf;
+    self.IOBlockSizeTextField = io_tf;
+    self.MinAllocationTextField = min_alloc_tf;
+    self.AllocationClumpTextField = clump_tf;
+
+    NSMutableArray<NSLayoutConstraint *> *const bc = [NSMutableArray array];
+    NSView *prev_val = nil;
+    for( size_t i = 0; i < rows.size(); ++i ) {
+        NSTextField *const lbl = rows[i].first;
+        NSTextField *const val = rows[i].second;
+        const CGFloat top_gap = (i == 0) ? 14. : ((i == 4 || i == 8 || i == 12) ? 14. : 6.);
+        [bc addObjectsFromArray:@[
+            prev_val ? [val.topAnchor constraintEqualToAnchor:prev_val.bottomAnchor constant:top_gap]
+                     : [val.topAnchor constraintEqualToAnchor:basic_view.topAnchor constant:top_gap],
+            [lbl.leadingAnchor constraintEqualToAnchor:basic_view.leadingAnchor constant:12.],
+            [lbl.widthAnchor constraintEqualToConstant:130.],
+            [lbl.firstBaselineAnchor constraintEqualToAnchor:val.firstBaselineAnchor],
+            [val.leadingAnchor constraintEqualToAnchor:lbl.trailingAnchor constant:8.],
+            [val.trailingAnchor constraintEqualToAnchor:basic_view.trailingAnchor constant:-12.],
+        ]];
+        prev_val = val;
+    }
+    [NSLayoutConstraint activateConstraints:bc];
+
+    NSTabViewItem *const basic_tab = [[NSTabViewItem alloc] initWithIdentifier:@"Basic"];
+    basic_tab.label = NSLocalizedString(@"Basic", "");
+    basic_tab.view = basic_view;
+    [tab_view addTabViewItem:basic_tab];
+
+    // Advanced tab
+    NSScrollView *const adv_scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0., 0., 330., 380.)];
+    adv_scroll.hasVerticalScroller = true;
+    adv_scroll.hasHorizontalScroller = false;
+    adv_scroll.autohidesScrollers = true;
+    adv_scroll.borderType = NSBezelBorder;
+
+    NSTextView *const adv_tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0., 0., 330., 380.)];
+    adv_tv.minSize = NSMakeSize(0., 0.);
+    adv_tv.maxSize = NSMakeSize(FLT_MAX, FLT_MAX);
+    adv_tv.verticallyResizable = true;
+    adv_tv.horizontallyResizable = false;
+    adv_tv.autoresizingMask = NSViewWidthSizable;
+    adv_tv.textContainer.widthTracksTextView = true;
+    adv_tv.editable = false;
+    adv_tv.selectable = true;
+    adv_tv.font = [NSFont monospacedSystemFontOfSize:11. weight:NSFontWeightRegular];
+    adv_scroll.documentView = adv_tv;
+    self.AdvancedTextView = adv_tv;
+
+    NSTabViewItem *const adv_tab = [[NSTabViewItem alloc] initWithIdentifier:@"Advanced"];
+    adv_tab.label = NSLocalizedString(@"Advanced", "");
+    adv_tab.view = adv_scroll;
+    [tab_view addTabViewItem:adv_tab];
+
+    NSButton *const ok_btn = [NSButton buttonWithTitle:NSLocalizedString(@"OK", "")
+                                                target:self
+                                                action:@selector(OnOK:)];
+    ok_btn.translatesAutoresizingMaskIntoConstraints = false;
+    ok_btn.bezelStyle = NSBezelStyleRounded;
+    ok_btn.keyEquivalent = @"\r";
+    [content addSubview:ok_btn];
+    self.OkButton = ok_btn;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [header.topAnchor constraintEqualToAnchor:content.topAnchor constant:18.],
+        [header.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [header.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [tab_view.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.],
+        [tab_view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [tab_view.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [ok_btn.topAnchor constraintEqualToAnchor:tab_view.bottomAnchor constant:14.],
+        [ok_btn.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [ok_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-18.],
+        [ok_btn.widthAnchor constraintGreaterThanOrEqualToConstant:84.],
+    ]];
+
+    panel.initialFirstResponder = ok_btn;
+    self.window = panel;
+}
+
+- (void)cancelOperation:(id)_sender
+{
+    [self OnOK:_sender];
 }
 
 - (void)UpdateByTimer:(NSTimer *) [[maybe_unused]] _the_timer
@@ -365,7 +527,25 @@ static NSString *Bool2ToString(const bool b[2])
 - (IBAction)OnOK:(id) [[maybe_unused]] sender
 {
     [m_UpdateTimer invalidate];
+    m_UpdateTimer = nil;
     [self endSheet:NSModalResponseOK];
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)_sender
+{
+    if( _sender.sheetParent != nil ) {
+        [self OnOK:nil];
+        return NO;
+    }
+    [m_UpdateTimer invalidate];
+    m_UpdateTimer = nil;
+    return YES;
+}
+
+- (void)windowWillClose:(NSNotification *) [[maybe_unused]] _notification
+{
+    [m_UpdateTimer invalidate];
+    m_UpdateTimer = nil;
 }
 
 @end

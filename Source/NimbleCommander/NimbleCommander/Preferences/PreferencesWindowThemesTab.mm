@@ -1,4 +1,5 @@
-// Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
 #include "PreferencesWindowThemesTab.h"
 #include "PreferencesWindowThemesControls.h"
 #include "PreferencesWindowThemesTabAutomaticSwitchingSheet.h"
@@ -13,7 +14,6 @@
 #include <Panel/UI/PanelViewPresentationItemsColoringFilter.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
-#include <Utility/VerticallyCenteredTextFieldCell.h>
 #include <algorithm>
 #include <fstream>
 #include <rapidjson/error/en.h>
@@ -27,72 +27,54 @@ using nc::ThemePersistence;
 
 static NSTableCellView *SpawnSectionTitle(NSString *_title)
 {
-    NSTextField *const tf = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    tf.stringValue = _title;
-    tf.bordered = false;
-    tf.editable = false;
-    tf.drawsBackground = false;
-    tf.font = [NSFont labelFontOfSize:13];
+    NSTextField *const tf = [NSTextField labelWithString:_title ?: @""];
+    tf.font = [NSFont systemFontOfSize:13. weight:NSFontWeightSemibold];
     tf.translatesAutoresizingMaskIntoConstraints = false;
-    NSTableCellView *const cv = [[NSTableCellView alloc] initWithFrame:NSRect()];
+    NSTableCellView *const cv = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
     [cv addSubview:tf];
-    [cv addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-(0)-[tf]-(0)-|"
-                                                               options:0
-                                                               metrics:nil
-                                                                 views:NSDictionaryOfVariableBindings(tf)]];
-    [cv addConstraint:[NSLayoutConstraint constraintWithItem:tf
-                                                   attribute:NSLayoutAttributeCenterY
-                                                   relatedBy:NSLayoutRelationEqual
-                                                      toItem:cv
-                                                   attribute:NSLayoutAttributeCenterY
-                                                  multiplier:1.
-                                                    constant:0.]];
+    [NSLayoutConstraint activateConstraints:@[
+        [tf.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor],
+        [tf.trailingAnchor constraintEqualToAnchor:cv.trailingAnchor],
+        [tf.centerYAnchor constraintEqualToAnchor:cv.centerYAnchor],
+    ]];
     return cv;
 }
 
 static NSTableCellView *SpawnEntryTitle(NSString *_title)
 {
-    NSTextField *const tf = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    tf.stringValue = _title;
-    tf.bordered = false;
-    tf.editable = false;
-    tf.drawsBackground = false;
-    tf.font = [NSFont labelFontOfSize:11];
+    NSTextField *const tf = [NSTextField labelWithString:_title ?: @""];
+    tf.font = [NSFont systemFontOfSize:13.];
     tf.lineBreakMode = NSLineBreakByTruncatingTail;
     tf.translatesAutoresizingMaskIntoConstraints = false;
-    NSTableCellView *const cv = [[NSTableCellView alloc] initWithFrame:NSRect()];
+    NSTableCellView *const cv = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
     [cv addSubview:tf];
-    [cv addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-(0)-[tf]-(0)-|"
-                                                               options:0
-                                                               metrics:nil
-                                                                 views:NSDictionaryOfVariableBindings(tf)]];
-    [cv addConstraint:[NSLayoutConstraint constraintWithItem:tf
-                                                   attribute:NSLayoutAttributeCenterY
-                                                   relatedBy:NSLayoutRelationEqual
-                                                      toItem:cv
-                                                   attribute:NSLayoutAttributeCenterY
-                                                  multiplier:1.
-                                                    constant:0.]];
+    [NSLayoutConstraint activateConstraints:@[
+        [tf.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor],
+        [tf.trailingAnchor constraintEqualToAnchor:cv.trailingAnchor],
+        [tf.centerYAnchor constraintEqualToAnchor:cv.centerYAnchor],
+    ]];
     return cv;
 }
 
 @interface PreferencesWindowThemesTab ()
-@property(nonatomic) IBOutlet NSMenu *tableAdditionalMenu;
-@property(nonatomic) IBOutlet NSSegmentedControl *tableButtons;
-@property(nonatomic) IBOutlet NSTableView *themesTable;
-@property(nonatomic) IBOutlet NSOutlineView *outlineView;
+@property(nonatomic) NSMenu *tableAdditionalMenu;
+@property(nonatomic) NSSegmentedControl *tableButtons;
+@property(nonatomic) NSTableView *themesTable;
+@property(nonatomic) NSOutlineView *outlineView;
 @end
 
 @implementation PreferencesWindowThemesTab {
     NSArray *m_Nodes;
     nc::config::Document m_Doc;
     nc::ThemesManager *m_Manager;
+    nc::ThemesManager::ObservationTicket m_ThemeObserver;
     std::vector<std::string> m_ThemeNames;
     size_t m_SelectedTheme;
     bool m_IgnoreThemeCursorChange;
     bool m_SelectedThemeCanBeRemoved;
     bool m_SelectedThemeCanBeReverted;
 }
+
 @synthesize tableAdditionalMenu;
 @synthesize tableButtons;
 @synthesize themesTable;
@@ -100,7 +82,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
 - (instancetype)init
 {
-    self = [super init];
+    self = [super initWithNibName:nil bundle:nil];
     if( self ) {
         m_IgnoreThemeCursorChange = false;
         m_SelectedThemeCanBeRemoved = false;
@@ -109,12 +91,14 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
         [self loadThemesNames];
         [self loadSelectedDocument];
 
-        [[clang::no_destroy]] static auto token = m_Manager->ObserveChanges(
-            nc::ThemesManager::Notifications::Name, [self] { [self onThemeManagerThemeChanged]; });
+        __weak PreferencesWindowThemesTab *weak_self = self;
+        m_ThemeObserver = m_Manager->ObserveChanges(nc::ThemesManager::Notifications::Name, [weak_self] {
+            if( PreferencesWindowThemesTab *const strong_self = weak_self )
+                [strong_self onThemeManagerThemeChanged];
+        });
 
         m_Nodes = BuildThemeSettingsNodesTree();
     }
-
     return self;
 }
 
@@ -123,82 +107,161 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     m_ThemeNames = m_Manager->ThemeNames();
     assert(!m_ThemeNames.empty()); // there should be at least 3 default themes!
     m_SelectedTheme = 0;
-    auto it = std::ranges::find(m_ThemeNames, m_Manager->SelectedThemeName());
+    const auto it = std::ranges::find(m_ThemeNames, m_Manager->SelectedThemeName());
     if( it != std::end(m_ThemeNames) )
         m_SelectedTheme = static_cast<size_t>(std::distance(std::begin(m_ThemeNames), it));
-    [self.themesTable selectRowIndexes:[NSIndexSet indexSetWithIndex:m_SelectedTheme] byExtendingSelection:false];
+}
+
+- (NSMenu *)buildAdditionalMenu
+{
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+    auto add_item = [&](NSString *_title_key, SEL _action) {
+        NSMenuItem *const item =
+            [[NSMenuItem alloc] initWithTitle:NSLocalizedStringFromTable(_title_key, @"Preferences", "")
+                                       action:_action
+                                keyEquivalent:@""];
+        item.target = self;
+        [menu addItem:item];
+    };
+    add_item(@"Revert theme", @selector(onRevertClicked:));
+    add_item(@"Revert all themes", @selector(onRevertAllClicked:));
+    add_item(@"Import theme...", @selector(onImportClicked:));
+    add_item(@"Export theme...", @selector(onExportClicked:));
+    [menu addItem:NSMenuItem.separatorItem];
+    add_item(@"Configure automatic switching...", @selector(onConfigureAutomaticSwitching:));
+    return menu;
 }
 
 - (void)loadView
 {
-    [super loadView];
-    NSView *const xib_view = self.view;
-    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
-                                                                  minimumWidth:640.0
+    NSTableView *const themes_tbl = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    themes_tbl.style = NSTableViewStylePlain;
+    themes_tbl.backgroundColor = NSColor.clearColor;
+    themes_tbl.rowSizeStyle = NSTableViewRowSizeStyleCustom;
+    themes_tbl.rowHeight = 26.;
+    themes_tbl.intercellSpacing = NSMakeSize(0., 1.);
+    themes_tbl.allowsMultipleSelection = false;
+    themes_tbl.allowsEmptySelection = false;
+    themes_tbl.allowsColumnSelection = false;
+    themes_tbl.allowsColumnReordering = false;
+    themes_tbl.allowsTypeSelect = false;
+    themes_tbl.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+
+    NSTableColumn *const theme_col = [[NSTableColumn alloc] initWithIdentifier:@"Theme"];
+    theme_col.width = 156.;
+    theme_col.minWidth = 136.;
+    theme_col.maxWidth = 220.;
+    theme_col.title = NSLocalizedString(@"Theme", "Preferences window themes list");
+    theme_col.resizingMask = NSTableColumnAutoresizingMask;
+    theme_col.editable = false;
+    [themes_tbl addTableColumn:theme_col];
+    self.themesTable = themes_tbl;
+    themes_tbl.dataSource = self;
+    themes_tbl.delegate = self;
+
+    NCSettingsTableScrollView *const themes_scroll =
+        [[NCSettingsTableScrollView alloc] initWithDocumentView:themes_tbl];
+
+    NSOutlineView *const outline = [[NSOutlineView alloc] initWithFrame:NSZeroRect];
+    outline.style = NSTableViewStylePlain;
+    outline.backgroundColor = NSColor.clearColor;
+    outline.headerView = nil;
+    outline.allowsMultipleSelection = false;
+    outline.allowsEmptySelection = false;
+    outline.allowsColumnSelection = false;
+    outline.allowsColumnReordering = false;
+    outline.allowsColumnResizing = false;
+    outline.indentationPerLevel = 4.;
+    outline.intercellSpacing = NSMakeSize(3., 2.);
+    outline.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+
+    NSTableColumn *const title_col = [[NSTableColumn alloc] initWithIdentifier:@"title"];
+    title_col.width = 164.;
+    title_col.minWidth = 136.;
+    title_col.maxWidth = 240.;
+    title_col.resizingMask = NSTableColumnUserResizingMask;
+    title_col.editable = false;
+    [outline addTableColumn:title_col];
+    outline.outlineTableColumn = title_col;
+
+    NSTableColumn *const value_col = [[NSTableColumn alloc] initWithIdentifier:@"value"];
+    value_col.width = 320.;
+    value_col.minWidth = 240.;
+    value_col.maxWidth = 10000.;
+    value_col.resizingMask = NSTableColumnAutoresizingMask;
+    value_col.editable = false;
+    [outline addTableColumn:value_col];
+    self.outlineView = outline;
+    outline.dataSource = self;
+    outline.delegate = self;
+
+    NCSettingsTableScrollView *const outline_scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:outline];
+
+    NSImage *const add_img = [NSImage imageNamed:NSImageNameAddTemplate];
+    NSImage *const remove_img = [NSImage imageNamed:NSImageNameRemoveTemplate];
+    NSImage *const action_img = [NSImage imageNamed:NSImageNameActionTemplate];
+    NSSegmentedControl *const buttons =
+        [NSSegmentedControl segmentedControlWithImages:@[add_img, remove_img, action_img]
+                                          trackingMode:NSSegmentSwitchTrackingMomentary
+                                                target:self
+                                                action:@selector(onTableButtonClicked:)];
+    buttons.translatesAutoresizingMaskIntoConstraints = false;
+    buttons.segmentStyle = NSSegmentStyleSmallSquare;
+    [buttons setWidth:26. forSegment:0];
+    [buttons setWidth:26. forSegment:1];
+    [buttons setWidth:26. forSegment:2];
+    self.tableButtons = buttons;
+
+    self.tableAdditionalMenu = [self buildAdditionalMenu];
+
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 420.)];
+    [root addSubview:themes_scroll];
+    [root addSubview:buttons];
+    [root addSubview:outline_scroll];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [themes_scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [themes_scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [themes_scroll.widthAnchor constraintEqualToConstant:158.],
+        [themes_scroll.bottomAnchor constraintEqualToAnchor:buttons.topAnchor constant:-10.],
+
+        [buttons.leadingAnchor constraintEqualToAnchor:themes_scroll.leadingAnchor],
+        [buttons.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+
+        [outline_scroll.leadingAnchor constraintEqualToAnchor:themes_scroll.trailingAnchor constant:12.],
+        [outline_scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [outline_scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [outline_scroll.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+    ]];
+
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:root
+                                                                  minimumWidth:620.0
                                                                  minimumHeight:400.0
-                                                                        insets:NSEdgeInsetsZero];
+                                                                        insets:NSEdgeInsetsMake(10., 24., 20., 24.)];
 }
 
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-
-    self.themesTable.rowSizeStyle = NSTableViewRowSizeStyleCustom;
-    self.themesTable.rowHeight = 19.;
-    self.themesTable.allowsMultipleSelection = false;
-    self.themesTable.allowsEmptySelection = false;
-    self.themesTable.allowsColumnSelection = false;
-
-    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"Theme"];
-    col.width = 140;
-    col.minWidth = 140;
-    col.maxWidth = 140;
-    col.title = NSLocalizedString(@"Theme", "Preferences window themes list");
-    col.resizingMask = NSTableColumnNoResizing;
-    col.editable = false;
-    [self.themesTable addTableColumn:col];
-
-    self.outlineView.allowsMultipleSelection = false;
-    self.outlineView.allowsEmptySelection = false;
-    self.outlineView.allowsColumnSelection = false;
-    self.outlineView.indentationPerLevel = 4.;
-    self.outlineView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
-    col = [[NSTableColumn alloc] initWithIdentifier:@"title"];
-    col.width = 190;
-    col.minWidth = 150;
-    col.maxWidth = 240;
-    col.resizingMask = NSTableColumnUserResizingMask;
-    col.editable = false;
-    [self.outlineView addTableColumn:col];
-    self.outlineView.outlineTableColumn = col;
-
-    [self.outlineView removeTableColumn:self.outlineView.tableColumns.firstObject]; // remove original dummy
-
-    col = [[NSTableColumn alloc] initWithIdentifier:@"value"];
-    col.width = 320;
-    col.minWidth = 240;
-    col.maxWidth = 10000;
-    col.resizingMask = NSTableColumnAutoresizingMask;
-    col.editable = false;
-    [self.outlineView addTableColumn:col];
+    [self.themesTable sizeLastColumnToFit];
     [self.outlineView sizeLastColumnToFit];
-
     [self reloadAll];
-
     [self.outlineView expandItem:nil expandChildren:true];
 }
 
 - (void)onThemeManagerThemeChanged
 {
     const auto new_theme_name = m_Manager->SelectedThemeName();
-    if( new_theme_name == m_ThemeNames[m_SelectedTheme] )
-        return; // no so new, huh?
+    if( m_SelectedTheme < m_ThemeNames.size() && new_theme_name == m_ThemeNames[m_SelectedTheme] )
+        return;
 
-    auto it = std::ranges::find(m_ThemeNames, new_theme_name);
+    const auto it = std::ranges::find(m_ThemeNames, new_theme_name);
     if( it == std::end(m_ThemeNames) )
         return;
     m_SelectedTheme = static_cast<size_t>(std::distance(std::begin(m_ThemeNames), it));
+    m_IgnoreThemeCursorChange = true;
     [self.themesTable selectRowIndexes:[NSIndexSet indexSetWithIndex:m_SelectedTheme] byExtendingSelection:false];
+    m_IgnoreThemeCursorChange = false;
     [self reloadSelectedTheme];
 }
 
@@ -226,9 +289,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
         else
             return ns_name;
     }
-    else {
-        return ns_name;
-    }
+    return ns_name;
 }
 
 - (NSView *)tableView:(NSTableView *) [[maybe_unused]] _table_view
@@ -237,25 +298,31 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 {
     assert(_table_view == self.themesTable);
     assert(_table_column == [self.themesTable.tableColumns objectAtIndex:0]);
-    if( _row >= static_cast<NSInteger>(m_ThemeNames.size()) )
+    if( _row < 0 || _row >= static_cast<NSInteger>(m_ThemeNames.size()) )
         return nil;
-    NSTextField *tf = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    tf.cell = [[VerticallyCenteredTextFieldCell alloc] initTextCell:@""];
-    tf.stringValue = [self visualTitleForTheme:_row];
-    tf.bordered = false;
-    tf.editable = false;
-    tf.drawsBackground = false;
-    return tf;
+    NSTableCellView *const cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+    NSTextField *const tf = [NSTextField labelWithString:[self visualTitleForTheme:_row] ?: @""];
+    tf.translatesAutoresizingMaskIntoConstraints = false;
+    tf.font = [NSFont systemFontOfSize:13.];
+    tf.lineBreakMode = NSLineBreakByTruncatingTail;
+    [cell addSubview:tf];
+    cell.textField = tf;
+    [NSLayoutConstraint activateConstraints:@[
+        [tf.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:8.],
+        [tf.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-8.],
+        [tf.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+    ]];
+    return cell;
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] _notification
 {
     assert(_notification.object == self.themesTable);
     if( m_IgnoreThemeCursorChange )
-        return; // pretend you don't see this nonse...
+        return;
     if( self.themesTable.selectedRow < 0 )
         return;
-    size_t row = static_cast<size_t>(self.themesTable.selectedRow);
+    const size_t row = static_cast<size_t>(self.themesTable.selectedRow);
     if( row >= m_ThemeNames.size() )
         return;
 
@@ -315,7 +382,8 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
         if( [tableColumn.identifier isEqualToString:@"value"] ) {
             if( i.type == PreferencesWindowThemesTabItemType::Color ) {
                 auto v = [[PreferencesWindowThemesTabColorControl alloc] initWithFrame:NSRect{}];
-                v.color = ThemePersistence::ExtractColor(self.selectedThemeFrontend, i.entry.c_str());
+                if( NSColor *color = [self colorForEntry:i.entry.c_str()] )
+                    v.color = color;
                 v.action = @selector(onColorChanged:);
                 v.target = self;
                 return v;
@@ -358,9 +426,15 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
                 return v;
             }
             if( i.type == PreferencesWindowThemesTabItemType::ThemeTitle ) {
-                NSTextField *v = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-                v.stringValue = [NSString stringWithUTF8String:self.selectedThemeFrontend[i.entry.c_str()].GetString()];
+                NSTextField *const v = [[NSTextField alloc] initWithFrame:NSZeroRect];
+                const auto &doc = self.selectedThemeFrontend;
+                const char *const key = i.entry.c_str();
+                NSString *title = @"";
+                if( doc.IsObject() && doc.HasMember(key) && doc[key].IsString() )
+                    title = [NSString stringWithUTF8StdString:doc[key].GetString()] ?: @"";
+                v.stringValue = title;
                 v.bordered = false;
+                v.drawsBackground = false;
                 v.editable = true;
                 v.enabled = m_SelectedThemeCanBeRemoved;
                 v.usesSingleLineMode = true;
@@ -426,13 +500,31 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
 - (const nc::config::Document &)selectedThemeFrontend
 {
-    return m_Doc; // possibly some more logic here
+    return m_Doc;
 }
-/* also theme backend if any */
+
+- (nullable NSColor *)colorForEntry:(const char *)entry
+{
+    if( NSColor *color = ThemePersistence::ExtractColor(self.selectedThemeFrontend, entry) )
+        return color;
+    if( m_SelectedTheme >= m_ThemeNames.size() )
+        return nil;
+    const auto &theme_name = m_ThemeNames[m_SelectedTheme];
+    std::string backup_name = "Light";
+    if( m_Manager->HasDefaultSettings(theme_name) )
+        backup_name = theme_name;
+    else if( ThemePersistence::ExtractAppearance(self.selectedThemeFrontend, "themeAppearance") ==
+             nc::ThemeAppearance::Dark )
+        backup_name = "Dark";
+    if( auto backup = m_Manager->BackupThemeData(backup_name) )
+        return ThemePersistence::ExtractColor(*backup, entry);
+    return nil;
+}
 
 - (void)commitChangedValue:(const nc::config::Value &)_value forKey:(const std::string &)_key
 {
-    // CHECKS!!!
+    if( m_SelectedTheme >= m_ThemeNames.size() )
+        return;
     const auto &theme_name = m_ThemeNames[m_SelectedTheme];
     m_Manager->SetThemeValue(theme_name, _key, _value);
 }
@@ -441,15 +533,16 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 {
     if( auto i = nc::objc_cast<PreferencesWindowThemesTabItemNode>(item) )
         if( i.type == PreferencesWindowThemesTabItemType::ColoringRules )
-            return 140;
+            return 140.;
 
-    return 20.;
+    return 22.;
 }
 
 - (void)loadSelectedDocument
 {
-    // CHECKS!!!
-    const auto &theme_name = m_ThemeNames.at(m_SelectedTheme);
+    if( m_SelectedTheme >= m_ThemeNames.size() )
+        return;
+    const auto &theme_name = m_ThemeNames[m_SelectedTheme];
     m_Doc.CopyFrom(*m_Manager->ThemeData(theme_name), nc::config::g_CrtAllocator);
 
     m_SelectedThemeCanBeRemoved = m_Manager->CanBeRemoved(theme_name);
@@ -457,7 +550,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     [self.tableButtons setEnabled:m_SelectedThemeCanBeRemoved forSegment:1];
 }
 
-- (IBAction)onTableButtonClicked:(id)sender
+- (void)onTableButtonClicked:(id) [[maybe_unused]] sender
 {
     const auto segment = self.tableButtons.selectedSegment;
     if( segment == 0 ) {
@@ -469,7 +562,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
         }
     }
     else if( segment == 1 ) {
-        NSAlert *alert = [[NSAlert alloc] init];
+        NSAlert *const alert = [[NSAlert alloc] init];
         alert.messageText = NSLocalizedString(@"Are you sure you want to remove this theme?",
                                               "Asking user for confirmation on erasing custom theme - message");
         alert.informativeText = NSLocalizedString(
@@ -489,14 +582,14 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
 - (void)onDisplayAdditionalMenu
 {
-    const auto b = self.tableButtons.bounds;
-    const auto origin = NSMakePoint(b.size.width - [self.tableButtons widthForSegment:2] - 3, b.size.height + 3);
+    const NSRect b = self.tableButtons.bounds;
+    const NSPoint origin = NSMakePoint(b.size.width - [self.tableButtons widthForSegment:2] - 3., b.size.height + 3.);
     [self.tableAdditionalMenu popUpMenuPositioningItem:nil atLocation:origin inView:self.tableButtons];
 }
 
-- (IBAction)onRevertClicked:(id) [[maybe_unused]] sender
+- (void)onRevertClicked:(id) [[maybe_unused]] sender
 {
-    NSAlert *alert = [[NSAlert alloc] init];
+    NSAlert *const alert = [[NSAlert alloc] init];
     alert.messageText = NSLocalizedString(@"Are you sure you want to revert the changes of this theme?",
                                           "Asking user for confirmation on reverting a standard theme - message");
     alert.informativeText =
@@ -512,9 +605,9 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     }
 }
 
-- (IBAction)onRevertAllClicked:(id) [[maybe_unused]] sender
+- (void)onRevertAllClicked:(id) [[maybe_unused]] sender
 {
-    NSAlert *alert = [[NSAlert alloc] init];
+    NSAlert *const alert = [[NSAlert alloc] init];
     alert.messageText = NSLocalizedString(@"Are you sure you want to revert all built-in themes to their defaults?",
                                           "Asking user for confirmation on reverting all standard themes - message");
     alert.informativeText =
@@ -529,7 +622,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     }
 }
 
-- (IBAction)onExportClicked:(id) [[maybe_unused]] sender
+- (void)onExportClicked:(id) [[maybe_unused]] sender
 {
     const auto &theme_name = m_ThemeNames.at(m_SelectedTheme);
     if( auto v = m_Manager->ThemeData(theme_name) ) {
@@ -537,7 +630,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
         rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
         v->Accept(writer);
 
-        NSSavePanel *panel = [NSSavePanel savePanel];
+        NSSavePanel *const panel = [NSSavePanel savePanel];
         panel.nameFieldStringValue = [NSString stringWithUTF8StdString:theme_name];
         panel.allowedContentTypes = @[UTTypeJSON];
         panel.allowsOtherFileTypes = false;
@@ -548,7 +641,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
                                                                      error:nil];
         if( [panel runModal] == NSModalResponseOK )
             if( panel.URL != nil ) {
-                auto data = [NSData dataWithBytes:buffer.GetString() length:buffer.GetSize()];
+                NSData *const data = [NSData dataWithBytes:buffer.GetString() length:buffer.GetSize()];
                 [data writeToURL:panel.URL atomically:true];
             }
     }
@@ -556,44 +649,55 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
 - (void)importThemeWithURL:(NSURL *)url
 {
-    if( auto d = [NSData dataWithContentsOfURL:url] ) {
-        std::string str{static_cast<const char *>(d.bytes), d.length};
+    if( NSData *const d = [NSData dataWithContentsOfURL:url] ) {
+        if( d.length == 0 || d.bytes == nullptr )
+            return;
+        const std::string str{static_cast<const char *>(d.bytes), d.length};
 
         auto doc = std::make_shared<rapidjson::Document>();
-        rapidjson::ParseResult ok = doc->Parse<rapidjson::kParseCommentsFlag>(str.c_str());
+        const rapidjson::ParseResult ok = doc->Parse<rapidjson::kParseCommentsFlag>(str.c_str());
         if( !ok )
             return;
 
-        PreferencesWindowThemesTabImportSheet *sheet = [[PreferencesWindowThemesTabImportSheet alloc] init];
+        PreferencesWindowThemesTabImportSheet *const sheet = [[PreferencesWindowThemesTabImportSheet alloc] init];
         sheet.importAsName = url.lastPathComponent.stringByDeletingPathExtension;
 
+        __weak PreferencesWindowThemesTab *weak_self = self;
         [sheet beginSheetForWindow:self.view.window
                  completionHandler:^(NSModalResponse returnCode) {
-                   if( returnCode != NSModalResponseOK )
+                   PreferencesWindowThemesTab *const strong_self = weak_self;
+                   if( !strong_self || returnCode != NSModalResponseOK )
+                       return;
+                   if( sheet.overwriteCurrentTheme && strong_self->m_SelectedTheme >= strong_self->m_ThemeNames.size() )
                        return;
 
-                   auto name = sheet.overwriteCurrentTheme ? self->m_ThemeNames[self->m_SelectedTheme]
-                                                           : sheet.importAsName.UTF8String;
+                   const auto name = sheet.overwriteCurrentTheme
+                                         ? strong_self->m_ThemeNames[strong_self->m_SelectedTheme]
+                                         : std::string(sheet.importAsName.UTF8String ?: "");
 
                    nc::config::Document sdoc;
                    sdoc.CopyFrom(*doc, nc::config::g_CrtAllocator);
-                   bool result = sheet.overwriteCurrentTheme ? self->m_Manager->ImportThemeData(name, sdoc)
-                                                             : self->m_Manager->AddTheme(name, sdoc);
+                   const bool result = sheet.overwriteCurrentTheme ? strong_self->m_Manager->ImportThemeData(name, sdoc)
+                                                                   : strong_self->m_Manager->AddTheme(name, sdoc);
 
                    if( result )
-                       [self reloadAll];
+                       [strong_self reloadAll];
                  }];
     }
 }
 
-- (IBAction)onImportClicked:(id) [[maybe_unused]] sender
+- (void)onImportClicked:(id) [[maybe_unused]] sender
 {
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    NSOpenPanel *const panel = [NSOpenPanel openPanel];
     panel.allowedContentTypes = @[UTTypeJSON];
     panel.allowsOtherFileTypes = false;
     if( [panel runModal] == NSModalResponseOK && panel.URL != nil ) {
-        NSURL *url = panel.URL;
-        dispatch_to_main_queue_after(200ms, [=] { [self importThemeWithURL:url]; });
+        NSURL *const url = panel.URL;
+        __weak PreferencesWindowThemesTab *weak_self = self;
+        dispatch_to_main_queue_after(200ms, [weak_self, url] {
+            if( PreferencesWindowThemesTab *const strong_self = weak_self )
+                [strong_self importThemeWithURL:url];
+        });
     }
 }
 
@@ -615,7 +719,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
 - (void)controlTextDidEndEditing:(NSNotification *)obj
 {
-    NSTextField *tf = obj.object;
+    NSTextField *const tf = nc::objc_cast<NSTextField>(obj.object);
     if( !tf )
         return;
 
@@ -624,7 +728,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     if( const auto node = nc::objc_cast<PreferencesWindowThemesTabItemNode>(item) ) {
         if( node.type == PreferencesWindowThemesTabItemType::ThemeTitle ) {
             const auto theme_name = m_ThemeNames.at(m_SelectedTheme);
-            if( m_Manager->RenameTheme(theme_name, tf.stringValue.UTF8String) )
+            if( m_Manager->RenameTheme(theme_name, tf.stringValue.UTF8String ?: "") )
                 [self reloadAll];
             else
                 tf.stringValue = [NSString stringWithUTF8StdString:theme_name];
@@ -643,24 +747,25 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     return true;
 }
 
-- (IBAction)onConfigureAutomaticSwitching:(id)sender
+- (void)onConfigureAutomaticSwitching:(id) [[maybe_unused]] sender
 {
+    const auto current = m_Manager->AutomaticSwitching();
+    PreferencesWindowThemesTabAutomaticSwitchingSheet *const sheet =
+        [[PreferencesWindowThemesTabAutomaticSwitchingSheet alloc] initWithSwitchingSettings:current
+                                                                               andThemeNames:m_ThemeNames];
 
-    auto current = m_Manager->AutomaticSwitching();
-    auto *sheet = [[PreferencesWindowThemesTabAutomaticSwitchingSheet alloc] initWithSwitchingSettings:current
-                                                                                         andThemeNames:m_ThemeNames];
-
-    auto handler = ^(NSModalResponse _rc) {
-      if( _rc != NSModalResponseOK )
-          return;
-      auto new_settings = sheet.settings;
-      if( new_settings == current )
-          return;
-      self->m_Manager->SetAutomaticSwitching(new_settings);
-      [self reloadAll];
-    };
-
-    [sheet beginSheetForWindow:self.view.window completionHandler:handler];
+    __weak PreferencesWindowThemesTab *weak_self = self;
+    [sheet beginSheetForWindow:self.view.window
+             completionHandler:^(NSModalResponse _rc) {
+               PreferencesWindowThemesTab *const strong_self = weak_self;
+               if( !strong_self || _rc != NSModalResponseOK )
+                   return;
+               const auto new_settings = sheet.settings;
+               if( new_settings == current )
+                   return;
+               strong_self->m_Manager->SetAutomaticSwitching(new_settings);
+               [strong_self reloadAll];
+             }];
 }
 
 @end

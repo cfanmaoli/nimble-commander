@@ -1,38 +1,12 @@
-// Copyright (C) 2014-2024 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2014-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ProcessSheetController.h"
 #include <Base/dispatch_cpp.h>
-#include <Base/CommonPaths.h>
-#include <filesystem>
-#include <cassert>
 
 static const std::chrono::nanoseconds g_ShowDelay = std::chrono::milliseconds{150};
 
-static NSBundle *Bundle() noexcept
-{
-    static NSBundle *const bundle = []() -> NSBundle * {
-        const std::filesystem::path packaged = "Contents/Resources/CUIResources.bundle";
-        const std::filesystem::path non_packaged = "CUIResources.bundle";
-        const std::filesystem::path base = nc::base::CommonPaths::AppBundle();
-
-        if( const auto path = base / packaged; std::filesystem::is_directory(path) ) {
-            // packaged structure
-            NSString *const ns_path = [NSString stringWithUTF8String:path.c_str()];
-            return [NSBundle bundleWithPath:ns_path];
-        }
-        if( const auto path = base / non_packaged; std::filesystem::is_directory(path) ) {
-            // non-packaged structure
-            NSString *const ns_path = [NSString stringWithUTF8String:path.c_str()];
-            return [NSBundle bundleWithPath:ns_path];
-        }
-        return nil;
-    }();
-    assert(bundle != nil);
-    return bundle;
-}
-
-@interface ProcessSheetController ()
-@property(nonatomic) IBOutlet NSTextField *titleTextField;
-@property(nonatomic) IBOutlet NSProgressIndicator *progressIndicator;
+@interface ProcessSheetController () <NSWindowDelegate>
+@property(nonatomic) NSTextField *titleTextField;
+@property(nonatomic) NSProgressIndicator *progressIndicator;
 @end
 
 @implementation ProcessSheetController {
@@ -49,17 +23,14 @@ static NSBundle *Bundle() noexcept
 
 - (id)init
 {
-    // NEED EVEN MOAR GCD HACKS!!
     if( nc::dispatch_is_main_queue() ) {
-        const auto nib_path = [Bundle() pathForResource:@"ProcessSheetController" ofType:@"nib"];
-        self = [super initWithWindowNibPath:nib_path owner:self];
+        self = [super initWithWindowNibName:@""];
         (void)self.window;
     }
     else {
         __block ProcessSheetController *me = self;
         dispatch_sync(dispatch_get_main_queue(), ^{
-          const auto nib_path = [Bundle() pathForResource:@"ProcessSheetController" ofType:@"nib"];
-          me = [super initWithWindowNibPath:nib_path owner:me];
+          me = [super initWithWindowNibName:@""];
           (void)me.window;
         });
         self = me;
@@ -71,6 +42,67 @@ static NSBundle *Bundle() noexcept
         m_ClientClosed = false;
     }
     return self;
+}
+
+- (void)loadWindow
+{
+    NSPanel *const panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0., 0., 348., 113.)
+                                                      styleMask:NSWindowStyleMaskUtilityWindow
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:true];
+    panel.releasedWhenClosed = false;
+    panel.autorecalculatesKeyViewLoop = false;
+    panel.allowsToolTipsWhenApplicationIsInactive = false;
+    panel.delegate = self;
+
+    NSView *const content = panel.contentView;
+
+    NSTextField *const title_tf = [NSTextField labelWithString:@""];
+    title_tf.translatesAutoresizingMaskIntoConstraints = false;
+    title_tf.tag = 777;
+    title_tf.alignment = NSTextAlignmentCenter;
+    title_tf.font = [NSFont systemFontOfSize:NSFont.systemFontSize];
+    title_tf.textColor = NSColor.labelColor;
+    title_tf.lineBreakMode = NSLineBreakByClipping;
+    [title_tf setContentHuggingPriority:251 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [content addSubview:title_tf];
+    self.titleTextField = title_tf;
+
+    NSProgressIndicator *const indicator = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    indicator.translatesAutoresizingMaskIntoConstraints = false;
+    indicator.style = NSProgressIndicatorStyleBar;
+    indicator.minValue = 0.;
+    indicator.maxValue = 1.;
+    [content addSubview:indicator];
+    self.progressIndicator = indicator;
+
+    NSButton *const cancel_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Cancel", "")
+                                                    target:self
+                                                    action:@selector(OnCancel:)];
+    cancel_btn.translatesAutoresizingMaskIntoConstraints = false;
+    cancel_btn.bezelStyle = NSBezelStyleRounded;
+    cancel_btn.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    cancel_btn.refusesFirstResponder = true;
+    cancel_btn.keyEquivalent = @"\x1b";
+    [content addSubview:cancel_btn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [title_tf.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [title_tf.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [title_tf.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [title_tf.widthAnchor constraintGreaterThanOrEqualToConstant:308.],
+
+        [indicator.topAnchor constraintEqualToAnchor:title_tf.bottomAnchor constant:8.],
+        [indicator.leadingAnchor constraintEqualToAnchor:title_tf.leadingAnchor],
+        [indicator.trailingAnchor constraintEqualToAnchor:title_tf.trailingAnchor],
+
+        [cancel_btn.topAnchor constraintEqualToAnchor:indicator.bottomAnchor constant:8.],
+        [cancel_btn.trailingAnchor constraintEqualToAnchor:indicator.trailingAnchor],
+        [cancel_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
+        [cancel_btn.widthAnchor constraintGreaterThanOrEqualToConstant:65.],
+    ]];
+
+    self.window = panel;
 }
 
 - (void)windowDidLoad

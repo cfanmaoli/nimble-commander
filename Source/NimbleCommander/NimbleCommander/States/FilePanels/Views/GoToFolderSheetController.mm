@@ -59,10 +59,90 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
 
 - (id)init
 {
-    self = [super initWithWindowNibName:NSStringFromClass(self.class)];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
     }
     return self;
+}
+
+- (void)loadWindow
+{
+    NSPanel *const panel_win =
+        [[NSPanel alloc] initWithContentRect:NSMakeRect(0., 0., 457., 116.)
+                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                             NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                     backing:NSBackingStoreBuffered
+                                       defer:true];
+    panel_win.releasedWhenClosed = false;
+    panel_win.autorecalculatesKeyViewLoop = true;
+    panel_win.allowsToolTipsWhenApplicationIsInactive = false;
+
+    NSView *const content = panel_win.contentView;
+
+    NSTextField *const label = [NSTextField labelWithString:NSLocalizedString(@"Go to the folder:", "")];
+    label.translatesAutoresizingMaskIntoConstraints = false;
+    [content addSubview:label];
+
+    NSTextField *const text = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    text.translatesAutoresizingMaskIntoConstraints = false;
+    text.usesSingleLineMode = true;
+    text.lineBreakMode = NSLineBreakByClipping;
+    [content addSubview:text];
+    self.Text = text;
+
+    NSTextField *const error_label = [NSTextField labelWithString:@""];
+    error_label.translatesAutoresizingMaskIntoConstraints = false;
+    error_label.textColor = NSColor.systemRedColor;
+    error_label.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    error_label.lineBreakMode = NSLineBreakByTruncatingTail;
+    [error_label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                          forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [content addSubview:error_label];
+    self.Error = error_label;
+
+    NSButton *const go_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Go", "")
+                                                target:self
+                                                action:@selector(OnGo:)];
+    go_btn.translatesAutoresizingMaskIntoConstraints = false;
+    go_btn.bezelStyle = NSBezelStyleRounded;
+    go_btn.keyEquivalent = @"\r";
+    [content addSubview:go_btn];
+    self.GoButton = go_btn;
+
+    NSButton *const cancel_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Cancel", "")
+                                                    target:self
+                                                    action:@selector(OnCancel:)];
+    cancel_btn.translatesAutoresizingMaskIntoConstraints = false;
+    cancel_btn.bezelStyle = NSBezelStyleRounded;
+    cancel_btn.keyEquivalent = @"\x1b";
+    [content addSubview:cancel_btn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [label.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [label.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [label.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [text.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:8.],
+        [text.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [text.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [text.widthAnchor constraintGreaterThanOrEqualToConstant:417.],
+
+        [go_btn.topAnchor constraintEqualToAnchor:text.bottomAnchor constant:16.],
+        [go_btn.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [go_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
+        [go_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [cancel_btn.trailingAnchor constraintEqualToAnchor:go_btn.leadingAnchor constant:-12.],
+        [cancel_btn.centerYAnchor constraintEqualToAnchor:go_btn.centerYAnchor],
+        [cancel_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [error_label.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [error_label.trailingAnchor constraintLessThanOrEqualToAnchor:cancel_btn.leadingAnchor constant:-12.],
+        [error_label.centerYAnchor constraintEqualToAnchor:go_btn.centerYAnchor],
+    ]];
+
+    panel_win.initialFirstResponder = text;
+    self.window = panel_win;
 }
 
 - (void)windowDidLoad

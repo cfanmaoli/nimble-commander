@@ -78,10 +78,11 @@ static constexpr auto g_SmoothScrolling = "filePanel.presentation.smoothScrollin
     m_CollectionView.smoothScrolling = GlobalConfig().GetBool(g_SmoothScrolling);
     [m_CollectionView registerClass:NCPanelGalleryCollectionViewItem.class forItemWithIdentifier:@"GalleryItem"];
 
-    m_CollectionScrollView = [[NSScrollView alloc] initWithFrame:_frame];
+    m_CollectionScrollView = [[NCPanelOverlayScrollView alloc] initWithFrame:_frame];
     m_CollectionScrollView.translatesAutoresizingMaskIntoConstraints = false;
     m_CollectionScrollView.hasVerticalScroller = false;
     m_CollectionScrollView.hasHorizontalScroller = true;
+    m_CollectionScrollView.autohidesScrollers = true;
     m_CollectionScrollView.documentView = m_CollectionView;
     m_CollectionScrollView.drawsBackground = true;
     [self addSubview:m_CollectionScrollView];

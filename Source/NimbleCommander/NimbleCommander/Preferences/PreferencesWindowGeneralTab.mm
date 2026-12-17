@@ -80,7 +80,7 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 
     NSPopUpButton *const reveal_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     reveal_popup.translatesAutoresizingMaskIntoConstraints = NO;
-    [reveal_popup.widthAnchor constraintGreaterThanOrEqualToConstant:170.0].active = YES;
+    [reveal_popup.widthAnchor constraintGreaterThanOrEqualToConstant:128.0].active = YES;
     AddTaggedItem(reveal_popup, Loc(@"New Tab", "General preferences: external reveal option"), 0);
     AddTaggedItem(reveal_popup, Loc(@"Current Tab", "General preferences: external reveal option"), 1);
     AddTaggedItem(reveal_popup, Loc(@"New Window", "General preferences: external reveal option"), 2);
@@ -101,16 +101,10 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
                  target:self
                  action:@selector(ImportUpstreamSettings:)];
 
-    NSButton *const fs_reset_button =
-        [NSButton buttonWithTitle:Loc(@"Reset", "General preferences: reset filesystem access button")
-                           target:self
-                           action:@selector(OnFSAccessReset:)];
-    fs_reset_button.enabled = sandboxed;
-
-    NSButton *const reset_defaults_button =
-        [NSButton buttonWithTitle:Loc(@"Reset to defaults", "General preferences: reset to defaults button")
-                           target:self
-                           action:@selector(ResetToDefaults:)];
+    NSButton *const reset_defaults_button = [NCSettingsRow
+        destructiveButtonWithTitle:Loc(@"Reset to defaults", "General preferences: reset to defaults button")
+                            target:self
+                            action:@selector(ResetToDefaults:)];
 
     NCSettingsCard *const settings_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
     [settings_card
@@ -120,15 +114,17 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
                        subtitle:Loc(@"Import configuration from the original Nimble Commander app.",
                                     "General preferences: import upstream settings subtitle")
                    trailingView:import_button]];
-    [settings_card
-        addRow:[NCSettingsRow
-                   rowWithTitle:Loc(@"Granted filesystem access",
-                                    "General preferences: granted filesystem access label")
-                       subtitle:sandboxed ? Loc(@"Revoke saved folder access permissions.",
-                                                "General preferences: sandbox filesystem access subtitle")
-                                          : Loc(@"Only used in sandboxed builds.",
-                                                "General preferences: non-sandbox filesystem access subtitle")
-                   trailingView:fs_reset_button]];
+    if( sandboxed ) {
+        NSButton *const fs_reset_button =
+            [NSButton buttonWithTitle:Loc(@"Reset", "General preferences: reset filesystem access button")
+                               target:self
+                               action:@selector(OnFSAccessReset:)];
+        [settings_card addRow:[NCSettingsRow rowWithTitle:Loc(@"Granted filesystem access",
+                                                              "General preferences: granted filesystem access label")
+                                                 subtitle:Loc(@"Revoke saved folder access permissions.",
+                                                              "General preferences: sandbox filesystem access subtitle")
+                                             trailingView:fs_reset_button]];
+    }
     [settings_card
         addRow:[NCSettingsRow rowWithTitle:Loc(@"Reset to defaults", "General preferences: reset defaults label")
                                   subtitle:Loc(@"Restore all settings to their factory defaults.",

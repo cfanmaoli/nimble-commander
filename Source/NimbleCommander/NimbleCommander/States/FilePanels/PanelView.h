@@ -151,3 +151,30 @@ struct PresentationFactory {
 - (void)removeKeystrokeSink:(id<NCPanelViewKeystrokeSink>)_sink;
 
 @end
+
+/**
+ * An NSScrollView that enforces translucent overlay scrollbars with autohiding,
+ * preventing space-consuming legacy scrollbar tracks when an external mouse is
+ * attached or system scroller preferences change.
+ */
+@interface NCPanelOverlayScrollView : NSScrollView
+@end
+
+/**
+ * Displays a non-activating, click-through frosted expansion pill revealing the full filename
+ * when hovering over a truncated filename in List, Brief, or Gallery panel views.
+ */
+@interface NCPanelFilenameHoverController : NSObject
+
++ (instancetype)shared;
+
+- (void)scheduleForAnchorView:(NSView *)_anchor_view
+                   anchorRect:(NSRect)_anchor_rect_in_view
+                     filename:(NSString *)_filename
+                         font:(NSFont *)_font
+                   alignAbove:(bool)_align_above;
+
+- (void)cancelForAnchorView:(NSView *)_anchor_view;
+- (void)hideImmediately;
+
+@end

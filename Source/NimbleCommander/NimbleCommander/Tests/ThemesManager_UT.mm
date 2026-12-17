@@ -588,6 +588,11 @@ TEST_CASE(PREFIX "Bundled themes have complete keys, parseable colors/fonts, and
         REQUIRE(inactive_fg != nil);
         REQUIRE(inactive_bg != nil);
         CHECK(ContrastRatio(inactive_fg, inactive_bg) >= 3.5);
+
+        NSColor *const path_sep = nc::ThemePersistence::ExtractColor(theme, "filePanelsHeaderPathSeparatorColor");
+        REQUIRE(path_sep != nil);
+        CHECK(ContrastRatio(path_sep, active_bg) >= 3.0);
+        CHECK(ContrastRatio(path_sep, inactive_bg) >= 3.0);
     }
 }
 

@@ -1,6 +1,8 @@
-// Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2014-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
 #include "PreferencesWindowHotkeysTab.h"
 #include "SettingsModernUI.h"
+#include <NimbleCommander/Bootstrap/Config.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include <Base/debug.h>
 #include <Base/dispatch_cpp.h>
@@ -20,6 +22,8 @@
 using nc::panel::ExternalTool;
 using nc::utility::ActionShortcut;
 using nc::utility::ActionsShortcutsManager;
+
+static const auto g_ConfigForceFn = "general.alwaysUseFnKeysAsFunctional";
 
 static NSString *ComposeVerboseMenuItemTitle(NSMenuItem *_item);
 static NSString *ComposeVerboseNonMenuActionTitle(const std::string &_action);
@@ -54,20 +58,37 @@ enum class SourceType : uint8_t {
     Conflicts
 };
 
+NSButton *MakeSourceFilterButton(NSString *_title_key, bool _selected, id _target, SEL _action)
+{
+    NSString *const title = NSLocalizedStringFromTable(_title_key, @"Preferences", "");
+    NSButton *const btn = [NSButton buttonWithTitle:title target:_target action:_action];
+    btn.translatesAutoresizingMaskIntoConstraints = false;
+    btn.bezelStyle = NSBezelStyleRecessed;
+    btn.buttonType = NSButtonTypePushOnPushOff;
+    btn.controlSize = NSControlSizeSmall;
+    btn.font = [NSFont systemFontOfSize:12. weight:NSFontWeightMedium];
+    btn.refusesFirstResponder = true;
+    btn.alternateTitle = title;
+    btn.state = _selected ? NSControlStateValueOn : NSControlStateValueOff;
+    [btn.widthAnchor constraintGreaterThanOrEqualToConstant:44.].active = true;
+    return btn;
+}
+
 } // namespace
 
-@interface PreferencesWindowHotkeysTab ()
+@interface PreferencesWindowHotkeysTab () <NSMenuItemValidation, NSSearchFieldDelegate>
 
-@property(nonatomic) IBOutlet NSTableView *Table;
-@property(nonatomic) IBOutlet NSButton *forceFnButton;
-@property(nonatomic) IBOutlet NSTextField *filterTextField;
-@property(nonatomic) IBOutlet NSButton *sourceAllButton;
-@property(nonatomic) IBOutlet NSButton *sourceCustomizedButton;
-@property(nonatomic) IBOutlet NSButton *sourceConflictsButton;
-@property(nonatomic) IBOutlet NSTableColumn *firstShortcutColumn;
-@property(nonatomic) IBOutlet NSTableColumn *secondShortcutColumn;
-@property(nonatomic) IBOutlet NSTableColumn *thirdShortcutColumn;
-@property(nonatomic) IBOutlet NSTableColumn *fourthShortcutColumn;
+@property(nonatomic) NSTableView *table;
+@property(nonatomic) NSButton *forceFnButton;
+@property(nonatomic) NSSearchField *filterTextField;
+@property(nonatomic) NSButton *sourceAllButton;
+@property(nonatomic) NSButton *sourceCustomizedButton;
+@property(nonatomic) NSButton *sourceConflictsButton;
+@property(nonatomic) NSTableColumn *firstShortcutColumn;
+@property(nonatomic) NSTableColumn *secondShortcutColumn;
+@property(nonatomic) NSTableColumn *thirdShortcutColumn;
+@property(nonatomic) NSTableColumn *fourthShortcutColumn;
+@property(nonatomic) NSMenu *headerMenu;
 
 @property(nonatomic) SourceType sourceType;
 
@@ -77,16 +98,18 @@ enum class SourceType : uint8_t {
     std::vector<std::pair<std::string, int>> m_Shortcuts;
     std::function<nc::panel::ExternalToolsStorage &()> m_ToolsStorage;
     nc::panel::ExternalToolsStorage::ObservationTicket m_ToolsObserver;
+    nc::config::Token m_ForceFnObserver;
     std::vector<std::shared_ptr<const ExternalTool>> m_Tools;
     std::vector<std::any> m_AllNodes;
     std::vector<std::any> m_SourceNodes;
     std::vector<std::any> m_FilteredNodes;
     SourceType m_SourceType;
     nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
+    NSString *m_LastFilter;
 }
 
 @synthesize sourceType = m_SourceType;
-@synthesize Table;
+@synthesize table;
 @synthesize forceFnButton;
 @synthesize filterTextField;
 @synthesize sourceAllButton;
@@ -96,14 +119,16 @@ enum class SourceType : uint8_t {
 @synthesize secondShortcutColumn;
 @synthesize thirdShortcutColumn;
 @synthesize fourthShortcutColumn;
+@synthesize headerMenu;
 
 - (id)initWithToolsStorage:(std::function<nc::panel::ExternalToolsStorage &()>)_tool_storage
     actionsShortcutsManager:(nc::utility::ActionsShortcutsManager &)_actions_shortcuts_manager
 {
-    self = [super init];
+    self = [super initWithNibName:nil bundle:nil];
     if( self ) {
         m_SourceType = SourceType::All;
-        m_ToolsStorage = _tool_storage;
+        m_LastFilter = @"";
+        m_ToolsStorage = std::move(_tool_storage);
         m_ActionsShortcutsManager = &_actions_shortcuts_manager;
         m_Shortcuts = m_ActionsShortcutsManager->AllShortcuts();
 
@@ -124,7 +149,7 @@ enum class SourceType : uint8_t {
     [self buildData];
     [self buildSourceNodes];
     [self buildFilteredNodes];
-    [self.Table reloadData];
+    [self.table reloadData];
 }
 
 // At this moment Viewer's hotkey mechanism completely bypasses the normal Cocoa menu-driven
@@ -206,17 +231,17 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
 
     if( conflicts_amount ) {
         auto fmt = NSLocalizedString(@"Conflicts (%@)", "");
-        self.sourceConflictsButton.title = [NSString stringWithFormat:fmt, [NSNumber numberWithInt:conflicts_amount]];
+        self.sourceConflictsButton.title = [NSString stringWithFormat:fmt, @(conflicts_amount)];
     }
     else {
         self.sourceConflictsButton.title = self.sourceConflictsButton.alternateTitle;
     }
 
-    if( NSTableColumn *const flag_col = [self.Table tableColumnWithIdentifier:@"flag"] ) {
+    if( NSTableColumn *const flag_col = [self.table tableColumnWithIdentifier:@"flag"] ) {
         const bool should_hide = (conflicts_amount == 0);
         if( flag_col.hidden != should_hide ) {
             flag_col.hidden = should_hide;
-            [self.Table sizeToFit];
+            [self.table sizeToFit];
         }
     }
 }
@@ -250,54 +275,223 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     }
 }
 
+- (NSMenu *)buildHeaderMenu
+{
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+    auto add_col_item = [&](NSTableColumn *_col, NSInteger _tag, bool _enabled) {
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:_col.title
+                                                            action:_enabled ? @selector(onToggleShortcutColumn:) : nil
+                                                     keyEquivalent:@""];
+        item.target = self;
+        item.tag = _tag;
+        item.state = _col.hidden ? NSControlStateValueOff : NSControlStateValueOn;
+        item.enabled = _enabled;
+        [menu addItem:item];
+    };
+    add_col_item(self.firstShortcutColumn, 0, false);
+    add_col_item(self.secondShortcutColumn, 1, true);
+    add_col_item(self.thirdShortcutColumn, 2, true);
+    add_col_item(self.fourthShortcutColumn, 3, true);
+    return menu;
+}
+
+- (NSTableColumn *)shortcutColumnForMenuTag:(NSInteger)_tag
+{
+    switch( _tag ) {
+        case 0:
+            return self.firstShortcutColumn;
+        case 1:
+            return self.secondShortcutColumn;
+        case 2:
+            return self.thirdShortcutColumn;
+        case 3:
+            return self.fourthShortcutColumn;
+        default:
+            return nil;
+    }
+}
+
+- (void)onToggleShortcutColumn:(NSMenuItem *)_sender
+{
+    if( NSTableColumn *const col = [self shortcutColumnForMenuTag:_sender.tag] ) {
+        col.hidden = !col.hidden;
+        [self.table sizeToFit];
+    }
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)_item
+{
+    if( _item.menu != self.headerMenu )
+        return false;
+    if( NSTableColumn *const col = [self shortcutColumnForMenuTag:_item.tag] ) {
+        _item.state = col.hidden ? NSControlStateValueOff : NSControlStateValueOn;
+        return _item.tag != 0;
+    }
+    return false;
+}
+
 - (void)loadView
 {
-    [super loadView];
     m_Tools = m_ToolsStorage().GetAllTools();
 
-    if( nc::base::AmISandboxed() )
-        self.forceFnButton.hidden = true;
-
-    m_ToolsObserver = m_ToolsStorage().ObserveChanges([=] {
-        dispatch_to_main_queue([=] {
-            m_Tools = m_ToolsStorage().GetAllTools();
-            [self rebuildAll];
+    __weak PreferencesWindowHotkeysTab *weak_self = self;
+    m_ToolsObserver = m_ToolsStorage().ObserveChanges([weak_self] {
+        dispatch_to_main_queue([weak_self] {
+            PreferencesWindowHotkeysTab *const strong_self = weak_self;
+            if( !strong_self )
+                return;
+            strong_self->m_Tools = strong_self->m_ToolsStorage().GetAllTools();
+            [strong_self rebuildAll];
         });
     });
 
-    self.Table.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
-    if( NSTableColumn *const action_col = self.Table.tableColumns.firstObject ) {
-        action_col.minWidth = 200.0;
-        action_col.maxWidth = 10000.0;
-        action_col.resizingMask = NSTableColumnAutoresizingMask;
-    }
-    for( NSTableColumn *const sc_col in @[
-             self.firstShortcutColumn,
-             self.secondShortcutColumn,
-             self.thirdShortcutColumn,
-             self.fourthShortcutColumn,
-         ] ) {
-        sc_col.minWidth = 82.0;
-        sc_col.width = 92.0;
-        sc_col.maxWidth = 120.0;
-    }
-    if( NSTableColumn *const flag_col = [self.Table tableColumnWithIdentifier:@"flag"] ) {
-        flag_col.resizingMask = NSTableColumnNoResizing;
-    }
-    [self rebuildAll];
-    [self.Table sizeToFit];
+    self.sourceAllButton = MakeSourceFilterButton(@"All", true, self, @selector(onSourceButtonClicked:));
+    self.sourceCustomizedButton = MakeSourceFilterButton(@"Customized", false, self, @selector(onSourceButtonClicked:));
+    self.sourceConflictsButton = MakeSourceFilterButton(@"Conflicts", false, self, @selector(onSourceButtonClicked:));
 
-    NSView *const xib_view = self.view;
-    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
-                                                                  minimumWidth:640.0
+    NSSearchField *const filter = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    filter.translatesAutoresizingMaskIntoConstraints = false;
+    filter.controlSize = NSControlSizeSmall;
+    filter.font = [NSFont systemFontOfSize:12.];
+    filter.placeholderString = NSLocalizedStringFromTable(@"Filter", @"Preferences", "");
+    filter.sendsWholeSearchString = false;
+    filter.delegate = self;
+    filter.target = self;
+    filter.action = @selector(onFilterChanged:);
+    self.filterTextField = filter;
+
+    NSTableView *const tbl = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    tbl.style = NSTableViewStylePlain;
+    tbl.backgroundColor = NSColor.clearColor;
+    tbl.usesAlternatingRowBackgroundColors = true;
+    tbl.allowsMultipleSelection = false;
+    tbl.allowsColumnReordering = false;
+    tbl.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
+    tbl.rowSizeStyle = NSTableViewRowSizeStyleCustom;
+    tbl.rowHeight = 18.;
+    tbl.intercellSpacing = NSMakeSize(3., 2.);
+
+    NSTableColumn *const action_col = [[NSTableColumn alloc] initWithIdentifier:@"action"];
+    action_col.title = NSLocalizedStringFromTable(@"Action", @"Preferences", "");
+    action_col.width = 400.;
+    action_col.minWidth = 200.;
+    action_col.maxWidth = 10000.;
+    action_col.resizingMask = NSTableColumnAutoresizingMask;
+    [tbl addTableColumn:action_col];
+
+    auto make_shortcut_col = [&](NSString *_ident, NSString *_title_key, bool _hidden) {
+        NSTableColumn *const col = [[NSTableColumn alloc] initWithIdentifier:_ident];
+        col.title = NSLocalizedStringFromTable(_title_key, @"Preferences", "");
+        col.width = 92.;
+        col.minWidth = 82.;
+        col.maxWidth = 120.;
+        col.resizingMask = NSTableColumnNoResizing;
+        col.hidden = _hidden;
+        [tbl addTableColumn:col];
+        return col;
+    };
+    self.firstShortcutColumn = make_shortcut_col(@"first", @"Primary", false);
+    self.secondShortcutColumn = make_shortcut_col(@"second", @"Secondary", false);
+    self.thirdShortcutColumn = make_shortcut_col(@"third", @"Third", true);
+    self.fourthShortcutColumn = make_shortcut_col(@"fourth", @"Fourth", true);
+
+    NSTableColumn *const flag_col = [[NSTableColumn alloc] initWithIdentifier:@"flag"];
+    flag_col.title = @"";
+    flag_col.width = 20.;
+    flag_col.minWidth = 20.;
+    flag_col.maxWidth = 20.;
+    flag_col.resizingMask = NSTableColumnNoResizing;
+    [tbl addTableColumn:flag_col];
+
+    self.headerMenu = [self buildHeaderMenu];
+    tbl.headerView.menu = self.headerMenu;
+    self.table = tbl;
+    tbl.dataSource = self;
+    tbl.delegate = self;
+
+    NCSettingsTableScrollView *const scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:tbl];
+
+    NSButton *const force_fn = [NSButton
+        checkboxWithTitle:NSLocalizedStringFromTable(@"Always use the Fn buttons as F1 ... F19", @"Preferences", "")
+                   target:self
+                   action:@selector(onForceFnChanged:)];
+    force_fn.translatesAutoresizingMaskIntoConstraints = false;
+    force_fn.font = [NSFont systemFontOfSize:13.];
+    force_fn.state = GlobalConfig().GetBool(g_ConfigForceFn) ? NSControlStateValueOn : NSControlStateValueOff;
+    if( nc::base::AmISandboxed() )
+        force_fn.hidden = true;
+    self.forceFnButton = force_fn;
+
+    m_ForceFnObserver = GlobalConfig().Observe(g_ConfigForceFn, [weak_self] {
+        dispatch_to_main_queue([weak_self] {
+            if( PreferencesWindowHotkeysTab *const strong_self = weak_self ) {
+                strong_self.forceFnButton.state =
+                    GlobalConfig().GetBool(g_ConfigForceFn) ? NSControlStateValueOn : NSControlStateValueOff;
+            }
+        });
+    });
+
+    NSButton *const defaults_btn = [NSButton buttonWithTitle:NSLocalizedStringFromTable(@"Defaults", @"Preferences", "")
+                                                      target:self
+                                                      action:@selector(OnDefaults:)];
+    defaults_btn.translatesAutoresizingMaskIntoConstraints = false;
+    defaults_btn.bezelStyle = NSBezelStylePush;
+    defaults_btn.font = [NSFont systemFontOfSize:13. weight:NSFontWeightMedium];
+
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 420.)];
+    [root addSubview:self.sourceAllButton];
+    [root addSubview:self.sourceCustomizedButton];
+    [root addSubview:self.sourceConflictsButton];
+    [root addSubview:filter];
+    [root addSubview:scroll];
+    [root addSubview:force_fn];
+    [root addSubview:defaults_btn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [self.sourceAllButton.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [self.sourceAllButton.centerYAnchor constraintEqualToAnchor:filter.centerYAnchor],
+
+        [self.sourceCustomizedButton.leadingAnchor constraintEqualToAnchor:self.sourceAllButton.trailingAnchor
+                                                                  constant:4.],
+        [self.sourceCustomizedButton.centerYAnchor constraintEqualToAnchor:filter.centerYAnchor],
+
+        [self.sourceConflictsButton.leadingAnchor constraintEqualToAnchor:self.sourceCustomizedButton.trailingAnchor
+                                                                 constant:4.],
+        [self.sourceConflictsButton.centerYAnchor constraintEqualToAnchor:filter.centerYAnchor],
+
+        [filter.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [filter.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [filter.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.sourceConflictsButton.trailingAnchor
+                                                          constant:12.],
+        [filter.widthAnchor constraintEqualToConstant:180.],
+
+        [scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [scroll.topAnchor constraintEqualToAnchor:filter.bottomAnchor constant:10.],
+        [scroll.bottomAnchor constraintEqualToAnchor:defaults_btn.topAnchor constant:-12.],
+
+        [force_fn.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [force_fn.centerYAnchor constraintEqualToAnchor:defaults_btn.centerYAnchor],
+        [force_fn.trailingAnchor constraintLessThanOrEqualToAnchor:defaults_btn.leadingAnchor constant:-12.],
+
+        [defaults_btn.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [defaults_btn.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+        [defaults_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+    ]];
+
+    [self rebuildAll];
+    [self.table sizeToFit];
+
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:root
+                                                                  minimumWidth:620.0
                                                                  minimumHeight:400.0
-                                                                        insets:NSEdgeInsetsZero];
+                                                                        insets:NSEdgeInsetsMake(10., 24., 20., 24.)];
 }
 
 - (void)viewDidLayout
 {
     [super viewDidLayout];
-    [self.Table sizeToFit];
+    [self.table sizeToFit];
 }
 
 - (NSString *)identifier
@@ -317,12 +511,12 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] tableView
 {
-    return m_FilteredNodes.size();
+    return static_cast<NSInteger>(m_FilteredNodes.size());
 }
 
 - (GTMHotKeyTextField *)makeDefaultGTMHotKeyTextField
 {
-    auto text_field = [[GTMHotKeyTextField alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
+    GTMHotKeyTextField *const text_field = [[GTMHotKeyTextField alloc] initWithFrame:NSZeroRect];
     text_field.drawsBackground = false;
     text_field.bordered = false;
     text_field.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeRegular]];
@@ -335,32 +529,37 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     return text_field;
 }
 
-static NSTextField *SpawnLabelForAction(const ActionShortcutNode &_action)
+static NSTableCellView *SpawnActionLabelCell(NSString *_text, NSString *_tooltip)
 {
-    const auto tf = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    tf.toolTip = [NSString stringWithUTF8StdString:_action.tag.first];
-    tf.stringValue = _action.label;
-    tf.bordered = false;
-    tf.editable = false;
-    tf.drawsBackground = false;
+    NSTableCellView *const cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+    NSTextField *const tf = [NSTextField labelWithString:_text ?: @""];
+    tf.translatesAutoresizingMaskIntoConstraints = false;
+    tf.font = [NSFont systemFontOfSize:13.];
+    tf.toolTip = _tooltip;
     tf.lineBreakMode = NSLineBreakByTruncatingTail;
-    return tf;
+    [cell addSubview:tf];
+    cell.textField = tf;
+    [NSLayoutConstraint activateConstraints:@[
+        [tf.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:8.],
+        [tf.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6.],
+        [tf.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+    ]];
+    return cell;
 }
 
-static NSTextField *SpawnLabelForTool(const ToolShortcutNode &_node)
+static NSView *SpawnLabelForAction(const ActionShortcutNode &_action)
 {
-    const auto text_field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    text_field.toolTip = [NSString stringWithUTF8StdString:_node.tool->m_ExecutablePath];
-    text_field.stringValue = _node.label;
-    text_field.bordered = false;
-    text_field.editable = false;
-    text_field.drawsBackground = false;
-    return text_field;
+    return SpawnActionLabelCell(_action.label, [NSString stringWithUTF8StdString:_action.tag.first]);
+}
+
+static NSView *SpawnLabelForTool(const ToolShortcutNode &_node)
+{
+    return SpawnActionLabelCell(_node.label, [NSString stringWithUTF8StdString:_node.tool->m_ExecutablePath]);
 }
 
 static NSImageView *SpawnCautionSign()
 {
-    const auto iv = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
+    NSImageView *const iv = [[NSImageView alloc] initWithFrame:NSZeroRect];
     iv.image = [NSImage imageNamed:@"AlertCaution"];
     return iv;
 }
@@ -369,7 +568,7 @@ static NSImageView *SpawnCautionSign()
     viewForTableColumn:(NSTableColumn *)_table_column
                    row:(NSInteger)_row
 {
-    if( _row >= 0 && _row < static_cast<int>(m_FilteredNodes.size()) ) {
+    if( _row >= 0 && _row < static_cast<NSInteger>(m_FilteredNodes.size()) ) {
         if( auto node = std::any_cast<ActionShortcutNode>(&m_FilteredNodes[_row]) ) {
             if( [_table_column.identifier isEqualToString:@"action"] ) {
                 return SpawnLabelForAction(*node);
@@ -445,18 +644,17 @@ static NSImageView *SpawnCautionSign()
 - (nc::utility::ActionShortcut)shortcutFromGTMHotKey:(GTMHotKey *)_key
 {
     const auto key = _key.key.length > 0 ? [_key.key characterAtIndex:0] : static_cast<uint16_t>(0);
-    const auto hk = ActionsShortcutsManager::Shortcut(key, _key.modifiers);
-    return hk;
+    return ActionsShortcutsManager::Shortcut(key, _key.modifiers);
 }
 
-- (IBAction)onToolHKChanged:(id)sender
+- (void)onToolHKChanged:(id)sender
 {
     if( auto tf = nc::objc_cast<GTMHotKeyTextField>(sender) ) {
         if( auto gtm_hk = nc::objc_cast<GTMHotKeyTextFieldCell>(tf.cell).hotKey ) {
-            const auto tool_index = tf.tag;
+            const NSInteger tool_index = tf.tag;
             const auto hk = [self shortcutFromGTMHotKey:gtm_hk];
-            if( tool_index < static_cast<long>(m_Tools.size()) ) {
-                auto &tool = m_Tools[tool_index];
+            if( tool_index >= 0 && tool_index < static_cast<NSInteger>(m_Tools.size()) ) {
+                const auto &tool = m_Tools[tool_index];
                 if( hk != tool->m_Shorcut ) {
                     ExternalTool changed_tool = *tool;
                     changed_tool.m_Shorcut = hk;
@@ -467,19 +665,19 @@ static NSImageView *SpawnCautionSign()
     }
 }
 
-- (IBAction)onHKChanged:(id)sender
+- (void)onHKChanged:(id)sender
 {
-    GTMHotKeyTextField *tf = nc::objc_cast<GTMHotKeyTextField>(sender);
+    GTMHotKeyTextField *const tf = nc::objc_cast<GTMHotKeyTextField>(sender);
     if( !tf )
         return;
 
-    GTMHotKey *hk = nc::objc_cast<GTMHotKeyTextFieldCell>(tf.cell).hotKey;
+    GTMHotKey *const hk = nc::objc_cast<GTMHotKeyTextFieldCell>(tf.cell).hotKey;
     if( !hk )
         return;
 
     const ActionShortcut updated_shortcut = [self shortcutFromGTMHotKey:hk];
 
-    const long column = [self.Table columnForView:tf];
+    const long column = [self.table columnForView:tf];
     if( column < 1 )
         return;
 
@@ -516,9 +714,9 @@ static NSImageView *SpawnCautionSign()
     [self rebuildAll];
 }
 
-- (IBAction)OnDefaults:(id) [[maybe_unused]] sender
+- (void)OnDefaults:(id) [[maybe_unused]] sender
 {
-    NSAlert *alert = [[NSAlert alloc] init];
+    NSAlert *const alert = [[NSAlert alloc] init];
     alert.messageText =
         NSLocalizedStringFromTable(@"Are you sure you want to reset hotkeys to defaults?",
                                    @"Preferences",
@@ -536,18 +734,34 @@ static NSImageView *SpawnCautionSign()
     }
 }
 
-- (IBAction)onForceFnChanged:(id) [[maybe_unused]] sender
+- (void)onForceFnChanged:(id) [[maybe_unused]] sender
 {
-    if( self.forceFnButton.state == NSControlStateValueOn )
+    const bool enabled = (self.forceFnButton.state == NSControlStateValueOn);
+    GlobalConfig().Set(g_ConfigForceFn, enabled);
+    if( enabled )
         nc::utility::FunctionalKeysPass::Instance().Enable();
     else
         nc::utility::FunctionalKeysPass::Instance().Disable();
 }
 
+- (void)applyFilterIfChanged
+{
+    NSString *const current = self.filterTextField.stringValue ?: @"";
+    if( [current isEqualToString:m_LastFilter] )
+        return;
+    m_LastFilter = [current copy];
+    [self buildFilteredNodes];
+    [self.table reloadData];
+}
+
+- (void)onFilterChanged:(id) [[maybe_unused]] _sender
+{
+    [self applyFilterIfChanged];
+}
+
 - (void)controlTextDidChange:(NSNotification *) [[maybe_unused]] obj
 {
-    [self buildFilteredNodes];
-    [self.Table reloadData];
+    [self applyFilterIfChanged];
 }
 
 static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter)
@@ -562,8 +776,8 @@ static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter)
             return true;
 
         return std::ranges::any_of(node->current_shortcuts, [&](const ActionShortcut &_sc) {
-            const auto prettry_hotkey = _sc.PrettyString();
-            return [prettry_hotkey rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0;
+            const auto pretty_hotkey = _sc.PrettyString();
+            return [pretty_hotkey rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0;
         });
     }
     if( auto node = std::any_cast<ToolShortcutNode>(&_node) ) {
@@ -571,8 +785,8 @@ static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter)
         if( [label rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
             return true;
 
-        const auto prettry_hotkey = node->tool->m_Shorcut.PrettyString();
-        if( [prettry_hotkey rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
+        const auto pretty_hotkey = node->tool->m_Shorcut.PrettyString();
+        if( [pretty_hotkey rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
             return true;
 
         const auto app_path = [NSString stringWithUTF8StdString:node->tool->m_ExecutablePath];
@@ -596,23 +810,26 @@ static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter)
     }
 }
 
-- (IBAction)onSourceButtonClicked:(id)sender
+- (void)onSourceButtonClicked:(id)sender
 {
     SourceType required = SourceType::All;
     if( sender == self.sourceAllButton ) {
         required = SourceType::All;
+        self.sourceAllButton.state = NSControlStateValueOn;
         self.sourceCustomizedButton.state = NSControlStateValueOff;
         self.sourceConflictsButton.state = NSControlStateValueOff;
     }
-    if( sender == self.sourceCustomizedButton ) {
+    else if( sender == self.sourceCustomizedButton ) {
         required = SourceType::Customized;
         self.sourceAllButton.state = NSControlStateValueOff;
+        self.sourceCustomizedButton.state = NSControlStateValueOn;
         self.sourceConflictsButton.state = NSControlStateValueOff;
     }
-    if( sender == self.sourceConflictsButton ) {
+    else if( sender == self.sourceConflictsButton ) {
         required = SourceType::Conflicts;
         self.sourceAllButton.state = NSControlStateValueOff;
         self.sourceCustomizedButton.state = NSControlStateValueOff;
+        self.sourceConflictsButton.state = NSControlStateValueOn;
     }
     self.sourceType = required;
 }
@@ -625,7 +842,7 @@ static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter)
     m_SourceType = sourceType;
     [self buildSourceNodes];
     [self buildFilteredNodes];
-    [self.Table reloadData];
+    [self.table reloadData];
 }
 
 @end

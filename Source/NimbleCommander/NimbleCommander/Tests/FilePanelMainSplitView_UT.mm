@@ -6,6 +6,7 @@
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/States/FilePanels/List/PanelListView.h>
 #include <NimbleCommander/States/FilePanels/PanelOverlay.h>
+#include <NimbleCommander/States/FilePanels/PanelView.h>
 #include <NimbleCommander/States/FilePanels/Views/FilePanelMainSplitView.h>
 #include <cmath>
 #include <utility>
@@ -479,6 +480,143 @@ TEST_CASE("PanelListView scroll anchor accounts for floating table header")
 
         table_view.dataSource = nil;
         table_view.delegate = nil;
+        [window close];
+    }
+}
+
+TEST_CASE("NCPanelOverlayScrollView stays overlay and autohides across legacy resets")
+{
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+
+        const NSRect frame = NSMakeRect(0, 0, 400, 240);
+        NCPanelOverlayScrollView *const scroll_view = [[NCPanelOverlayScrollView alloc] initWithFrame:frame];
+        CHECK(scroll_view.autohidesScrollers);
+        CHECK(scroll_view.scrollerStyle == NSScrollerStyleOverlay);
+
+        scroll_view.hasVerticalScroller = true;
+        scroll_view.hasHorizontalScroller = true;
+        REQUIRE(scroll_view.verticalScroller != nil);
+        REQUIRE(scroll_view.horizontalScroller != nil);
+        CHECK(scroll_view.scrollerStyle == NSScrollerStyleOverlay);
+        CHECK(scroll_view.verticalScroller.scrollerStyle == NSScrollerStyleOverlay);
+        CHECK(scroll_view.horizontalScroller.scrollerStyle == NSScrollerStyleOverlay);
+
+        // Simulate AppKit reverting to legacy scrollers when a mouse is connected.
+        scroll_view.scrollerStyle = NSScrollerStyleLegacy;
+        CHECK(scroll_view.scrollerStyle == NSScrollerStyleOverlay);
+        CHECK(scroll_view.verticalScroller.scrollerStyle == NSScrollerStyleOverlay);
+        CHECK(scroll_view.horizontalScroller.scrollerStyle == NSScrollerStyleOverlay);
+
+        NSView *const doc = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 120)];
+        scroll_view.documentView = doc;
+
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:frame
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:false];
+        window.releasedWhenClosed = false;
+        window.contentView = scroll_view;
+        [scroll_view layoutSubtreeIfNeeded];
+
+        CHECK(scroll_view.scrollerStyle == NSScrollerStyleOverlay);
+        CHECK(scroll_view.contentView.frame.size.width == Catch::Approx(frame.size.width));
+        CHECK(scroll_view.contentView.frame.size.height == Catch::Approx(frame.size.height));
+
+        auto find_floating_bars = [&]() -> std::pair<NSView *, NSView *> {
+            NSView *vbar = nil;
+            NSView *hbar = nil;
+            for( NSView *sub in scroll_view.subviews ) {
+                if( [NSStringFromClass(sub.class) isEqualToString:@"NCPanelFloatingScrollbar"] ) {
+                    if( vbar == nil )
+                        vbar = sub;
+                    else
+                        hbar = sub;
+                }
+            }
+            return {vbar, hbar};
+        };
+
+        auto [vbar, hbar] = find_floating_bars();
+        REQUIRE(vbar != nil);
+        REQUIRE(hbar != nil);
+
+        // No overflow in either axis -> both floating bars stay hidden.
+        CHECK(vbar.isHidden);
+        CHECK(hbar.isHidden);
+
+        // Vertical overflow only -> only vertical floating bar is shown.
+        doc.frame = NSMakeRect(0, 0, 400, 900);
+        [scroll_view layoutSubtreeIfNeeded];
+        CHECK(!vbar.isHidden);
+        CHECK(hbar.isHidden);
+
+        // Horizontal overflow only -> only horizontal floating bar is shown.
+        doc.frame = NSMakeRect(0, 0, 700, 120);
+        [scroll_view layoutSubtreeIfNeeded];
+        CHECK(vbar.isHidden);
+        CHECK(!hbar.isHidden);
+
+        // Both axes overflow -> both floating bars are shown and do not collide at the corner.
+        doc.frame = NSMakeRect(0, 0, 700, 900);
+        [scroll_view layoutSubtreeIfNeeded];
+        CHECK(!vbar.isHidden);
+        CHECK(!hbar.isHidden);
+        CHECK(!NSIntersectsRect(vbar.frame, hbar.frame));
+        CHECK(scroll_view.contentView.frame.size.width == Catch::Approx(frame.size.width));
+        CHECK(scroll_view.contentView.frame.size.height == Catch::Approx(frame.size.height));
+
+        // Clicks on the upper portion of the horizontal bar strip away from the thumb must pass through.
+        const NSPoint off_thumb_upper = NSMakePoint(NSMaxX(hbar.frame) - 10.0, NSMinY(hbar.frame) + 2.0);
+        CHECK([hbar hitTest:off_thumb_upper] == nil);
+        // Clicks on the thumb pill itself must be captured by the scrollbar.
+        const NSPoint on_thumb = NSMakePoint(NSMinX(hbar.frame) + 20.0, NSMaxY(hbar.frame) - 5.0);
+        CHECK([hbar hitTest:on_thumb] == hbar);
+
+        // Bordered scroll views inset floating bars inside clip.frame (never over the bezel border).
+        scroll_view.borderType = NSBezelBorder;
+        [scroll_view layoutSubtreeIfNeeded];
+        CHECK(NSContainsRect(scroll_view.contentView.frame, vbar.frame));
+        CHECK(NSContainsRect(scroll_view.contentView.frame, hbar.frame));
+
+        [window close];
+    }
+}
+
+TEST_CASE("NCPanelFilenameHoverController schedules, cancels, and hides cleanly")
+{
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:false];
+        window.releasedWhenClosed = false;
+        NSView *const anchor_a = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 140, 22)];
+        NSView *const anchor_b = [[NSView alloc] initWithFrame:NSMakeRect(0, 22, 140, 22)];
+        [window.contentView addSubview:anchor_a];
+        [window.contentView addSubview:anchor_b];
+
+        NCPanelFilenameHoverController *const hover = NCPanelFilenameHoverController.shared;
+        REQUIRE(hover != nil);
+        CHECK(hover == NCPanelFilenameHoverController.shared);
+
+        NSFont *const font = [NSFont systemFontOfSize:13.0];
+        [hover scheduleForAnchorView:anchor_a
+                          anchorRect:NSMakeRect(22, 0, 110, 22)
+                            filename:@"VeryLongTruncatedExampleFilename_2026_12_18.xlsx"
+                                font:font
+                          alignAbove:false];
+        [hover cancelForAnchorView:anchor_b];
+        [hover scheduleForAnchorView:anchor_b
+                          anchorRect:NSMakeRect(4, 0, 80, 28)
+                            filename:@"AnotherLongGalleryFilename_2026_12_18.pdf"
+                                font:font
+                          alignAbove:true];
+        [hover cancelForAnchorView:anchor_b];
+        [hover hideImmediately];
+
         [window close];
     }
 }

@@ -5,11 +5,10 @@
 #include <Utility/ObjCpp.h>
 #include "Internal.h"
 
-@interface NCViewerSheet ()
+@interface NCViewerSheet () <NSWindowDelegate>
 
 @property(nonatomic) NCViewerView *view;
 @property(nonatomic) IBOutlet NSView *viewPlaceholder;
-@property(nonatomic) IBOutlet NSPopover *settingsPopover;
 
 - (IBAction)OnClose:(id)sender;
 
@@ -24,17 +23,14 @@
 }
 @synthesize view;
 @synthesize viewPlaceholder;
-@synthesize settingsPopover;
 
 - (id)initWithFilepath:(std::string)path
                     at:(VFSHostPtr)vfs
          viewerFactory:(const std::function<NCViewerView *(NSRect)> &)_viewer_factory
       viewerController:(NCViewerViewController *)_viewer_controller
 {
-    using namespace nc::viewer;
     dispatch_assert_main_queue();
-    auto nib_path = [Bundle() pathForResource:@"NCViewerSheet" ofType:@"nib"];
-    self = [super initWithWindowNibPath:nib_path owner:self];
+    self = [super init];
     if( self ) {
         m_VFS = vfs;
         m_Path = path;
@@ -47,6 +43,91 @@
         self.view.focusRingType = NSFocusRingTypeNone;
     }
     return self;
+}
+
+- (void)loadWindow
+{
+    using namespace nc::viewer;
+    NSPanel *const panel =
+        [[NSPanel alloc] initWithContentRect:NSMakeRect(0., 0., 739., 491.)
+                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                             NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                     backing:NSBackingStoreBuffered
+                                       defer:true];
+    panel.releasedWhenClosed = false;
+    panel.allowsToolTipsWhenApplicationIsInactive = false;
+    panel.minSize = NSMakeSize(300., 491.);
+    panel.frameAutosaveName = @"BigFileViewSheet";
+    panel.delegate = self;
+
+    NSView *const content = panel.contentView;
+
+    NSView *const placeholder = [[NSView alloc] initWithFrame:NSZeroRect];
+    placeholder.translatesAutoresizingMaskIntoConstraints = false;
+    [content addSubview:placeholder];
+    self.viewPlaceholder = placeholder;
+
+    auto make_hsep = [&]() {
+        NSBox *const sep = [[NSBox alloc] initWithFrame:NSMakeRect(0., 0., 100., 1.)];
+        sep.translatesAutoresizingMaskIntoConstraints = false;
+        sep.boxType = NSBoxSeparator;
+        [content addSubview:sep];
+        return sep;
+    };
+    auto make_vsep = [&]() {
+        NSBox *const sep = [[NSBox alloc] initWithFrame:NSMakeRect(0., 0., 1., 100.)];
+        sep.translatesAutoresizingMaskIntoConstraints = false;
+        sep.boxType = NSBoxSeparator;
+        [content addSubview:sep];
+        return sep;
+    };
+    NSBox *const top_sep = make_hsep();
+    NSBox *const bot_sep = make_hsep();
+    NSBox *const left_sep = make_vsep();
+    NSBox *const right_sep = make_vsep();
+
+    NSButton *const close_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Close", "")
+                                                   target:self
+                                                   action:@selector(OnClose:)];
+    close_btn.translatesAutoresizingMaskIntoConstraints = false;
+    close_btn.bezelStyle = NSBezelStyleRounded;
+    close_btn.keyEquivalent = @"\x1b";
+    [content addSubview:close_btn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [top_sep.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [top_sep.leadingAnchor constraintEqualToAnchor:placeholder.leadingAnchor],
+        [top_sep.trailingAnchor constraintEqualToAnchor:placeholder.trailingAnchor],
+        [top_sep.heightAnchor constraintEqualToConstant:1.],
+
+        [left_sep.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [left_sep.topAnchor constraintEqualToAnchor:placeholder.topAnchor constant:-1.],
+        [left_sep.bottomAnchor constraintEqualToAnchor:placeholder.bottomAnchor constant:1.],
+        [left_sep.widthAnchor constraintEqualToConstant:1.],
+
+        [right_sep.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [right_sep.topAnchor constraintEqualToAnchor:placeholder.topAnchor constant:-1.],
+        [right_sep.bottomAnchor constraintEqualToAnchor:placeholder.bottomAnchor constant:1.],
+        [right_sep.widthAnchor constraintEqualToConstant:1.],
+
+        [placeholder.topAnchor constraintEqualToAnchor:top_sep.bottomAnchor],
+        [placeholder.leadingAnchor constraintEqualToAnchor:left_sep.trailingAnchor],
+        [placeholder.trailingAnchor constraintEqualToAnchor:right_sep.leadingAnchor],
+
+        [bot_sep.topAnchor constraintEqualToAnchor:placeholder.bottomAnchor],
+        [bot_sep.leadingAnchor constraintEqualToAnchor:placeholder.leadingAnchor],
+        [bot_sep.trailingAnchor constraintEqualToAnchor:placeholder.trailingAnchor],
+        [bot_sep.heightAnchor constraintEqualToConstant:1.],
+
+        [close_btn.topAnchor constraintEqualToAnchor:bot_sep.bottomAnchor constant:20.],
+        [close_btn.trailingAnchor constraintEqualToAnchor:placeholder.trailingAnchor],
+        [close_btn.leadingAnchor constraintGreaterThanOrEqualToAnchor:content.leadingAnchor constant:20.],
+        [close_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
+        [close_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+    ]];
+
+    panel.initialFirstResponder = placeholder;
+    self.window = panel;
 }
 
 - (void)dealloc
@@ -101,13 +182,6 @@
 - (void)markInitialSelection:(CFRange)_selection searchTerm:(std::string)_request
 {
     [m_Controller markSelection:_selection forSearchTerm:_request];
-}
-
-- (IBAction)onSettingsClicked:(id)sender
-{
-    [self.settingsPopover showRelativeToRect:nc::objc_cast<NSButton>(sender).bounds
-                                      ofView:nc::objc_cast<NSButton>(sender)
-                               preferredEdge:NSMaxYEdge];
 }
 
 @end

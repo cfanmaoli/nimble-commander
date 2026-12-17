@@ -18,6 +18,44 @@ static const auto g_ConfigHistoryPath = "filePanel.findWithSpotlightPopup.querie
 @synthesize handler = m_Handler;
 @synthesize queryComboBox;
 
+- (instancetype)init
+{
+    return [super initWithNibName:nil bundle:nil];
+}
+
+- (void)loadView
+{
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 290., 85.)];
+    root.translatesAutoresizingMaskIntoConstraints = false;
+
+    NSTextField *const label = [NSTextField labelWithString:NSLocalizedString(@"Find with Spotlight:", "")];
+    label.translatesAutoresizingMaskIntoConstraints = false;
+    [root addSubview:label];
+
+    NSComboBox *const combo = [[NSComboBox alloc] initWithFrame:NSZeroRect];
+    combo.translatesAutoresizingMaskIntoConstraints = false;
+    combo.placeholderString = NSLocalizedString(@"Enter search criteria", "");
+    combo.usesSingleLineMode = true;
+    combo.target = self;
+    combo.action = @selector(onQueryComboBox:);
+    [root addSubview:combo];
+    self.queryComboBox = combo;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [label.topAnchor constraintEqualToAnchor:root.topAnchor constant:20.],
+        [label.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20.],
+        [label.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20.],
+
+        [combo.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:8.],
+        [combo.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20.],
+        [combo.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20.],
+        [combo.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-20.],
+        [combo.widthAnchor constraintEqualToConstant:250.],
+    ]];
+
+    self.view = root;
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];

@@ -194,6 +194,7 @@
     const auto current = std::string(_text_view.string.fileSystemRepresentationSafe);
     const auto updated = m_Completion->Complete(current, _directory_name);
     [_text_view setString:[NSString stringWithUTF8StdString:updated]];
+    [_text_view didChangeText];
 }
 
 @end

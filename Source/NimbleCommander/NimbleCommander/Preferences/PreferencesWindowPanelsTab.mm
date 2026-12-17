@@ -279,11 +279,11 @@ NSMenu *BuildTagColorMenu()
     const auto orig_list = GlobalConfig().GetString(path);
     PreferencesWindowPanelsTabOperationsConcurrencySheet *const sheet =
         [[PreferencesWindowPanelsTabOperationsConcurrencySheet alloc] initWithConcurrencyExclusionList:orig_list];
-    __weak PreferencesWindowPanelsTabOperationsConcurrencySheet *weak_sheet = sheet;
     [sheet beginSheetForWindow:self.view.window
-             completionHandler:^([[maybe_unused]] NSModalResponse rc) {
-               if( PreferencesWindowPanelsTabOperationsConcurrencySheet *const strong_sheet = weak_sheet )
-                   GlobalConfig().Set(path, strong_sheet.exclusionList);
+             completionHandler:^(NSModalResponse rc) {
+               if( rc != NSModalResponseOK )
+                   return;
+               GlobalConfig().Set(path, sheet.exclusionList);
              }];
 }
 

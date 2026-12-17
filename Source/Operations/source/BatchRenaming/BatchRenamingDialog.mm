@@ -97,40 +97,27 @@ static NSString *_Nonnull const g_BatchRenamingDialogTableViewDataType =
         {911, @"[G-5-]"},     //
 };
 
-@interface BatchRenameSheetControllerNilNumberValueTransformer : NSValueTransformer
-@end
+@interface NCOpsBatchRenamingDialog () <NSWindowDelegate>
 
-@implementation BatchRenameSheetControllerNilNumberValueTransformer
-+ (Class _Nonnull)transformedValueClass
-{
-    return [NSNumber class];
-}
-- (id _Nullable)transformedValue:(id _Nullable)value
-{
-    if( value == nil )
-        return @0;
-    else
-        return value;
-}
-@end
-
-@interface NCOpsBatchRenamingDialog ()
-
-@property(strong, nonatomic) IBOutlet NSTableView *_Nonnull FilenamesTable;
-@property(strong, nonatomic) IBOutlet NSComboBox *_Nonnull FilenameMask;
-@property(strong, nonatomic) IBOutlet NSComboBox *_Nonnull SearchForComboBox;
-@property(strong, nonatomic) IBOutlet NSComboBox *_Nonnull ReplaceWithComboBox;
-@property(strong, nonatomic) IBOutlet NSButton *_Nonnull SearchCaseSensitive;
-@property(strong, nonatomic) IBOutlet NSButton *_Nonnull SearchOnlyOnce;
-@property(strong, nonatomic) IBOutlet NSButton *_Nonnull SearchInExtension;
-@property(strong, nonatomic) IBOutlet NSButton *_Nonnull SearchWithRegExp;
-@property(strong, nonatomic) IBOutlet NSPopUpButton *_Nonnull CaseProcessing;
-@property(strong, nonatomic) IBOutlet NSButton *_Nonnull CaseProcessingWithExtension;
-@property(strong, nonatomic) IBOutlet NSPopUpButton *_Nonnull CounterDigits;
-@property(strong, nonatomic) IBOutlet NSButton *_Nonnull InsertNameRangePlaceholderButton;
-@property(strong, nonatomic) IBOutlet NSButton *_Nonnull InsertPlaceholderMenuButton;
-@property(strong, nonatomic) IBOutlet NSMenu *_Nonnull InsertPlaceholderMenu;
-@property(strong, nonatomic) IBOutlet NSButton *_Nonnull OkButton;
+@property(strong, nonatomic) NSTableView *_Nonnull FilenamesTable;
+@property(strong, nonatomic) NSComboBox *_Nonnull FilenameMask;
+@property(strong, nonatomic) NSComboBox *_Nonnull SearchForComboBox;
+@property(strong, nonatomic) NSComboBox *_Nonnull ReplaceWithComboBox;
+@property(strong, nonatomic) NSButton *_Nonnull SearchCaseSensitive;
+@property(strong, nonatomic) NSButton *_Nonnull SearchOnlyOnce;
+@property(strong, nonatomic) NSButton *_Nonnull SearchInExtension;
+@property(strong, nonatomic) NSButton *_Nonnull SearchWithRegExp;
+@property(strong, nonatomic) NSPopUpButton *_Nonnull CaseProcessing;
+@property(strong, nonatomic) NSButton *_Nonnull CaseProcessingWithExtension;
+@property(strong, nonatomic) NSPopUpButton *_Nonnull CounterDigits;
+@property(strong, nonatomic) NSTextField *_Nonnull counterStartsAtTextField;
+@property(strong, nonatomic) NSStepper *_Nonnull counterStartsAtStepper;
+@property(strong, nonatomic) NSTextField *_Nonnull counterStepsByTextField;
+@property(strong, nonatomic) NSStepper *_Nonnull counterStepsByStepper;
+@property(strong, nonatomic) NSButton *_Nonnull InsertNameRangePlaceholderButton;
+@property(strong, nonatomic) NSButton *_Nonnull InsertPlaceholderMenuButton;
+@property(strong, nonatomic) NSMenu *_Nonnull InsertPlaceholderMenu;
+@property(strong, nonatomic) NSButton *_Nonnull OkButton;
 @property(nonatomic, readwrite) int CounterStartsAt;
 @property(nonatomic, readwrite) int CounterStepsBy;
 
@@ -168,6 +155,7 @@ using SourceReverseMappingStorage =
     NSPopover *m_Popover;
     int m_CounterStartsAt;
     int m_CounterStepsBy;
+    bool m_IsValidRenaming;
 
     std::vector<std::string> m_ResultSource;
     std::vector<std::string> m_ResultDestination;
@@ -184,7 +172,7 @@ using SourceReverseMappingStorage =
 @synthesize renamePatternDataSource = m_RenamePatternDataSource;
 @synthesize searchForDataSource = m_SearchForDataSource;
 @synthesize replaceWithDataSource = m_ReplaceWithDataSource;
-@synthesize isValidRenaming;
+@synthesize isValidRenaming = m_IsValidRenaming;
 @synthesize FilenamesTable;
 @synthesize FilenameMask;
 @synthesize SearchForComboBox;
@@ -196,6 +184,10 @@ using SourceReverseMappingStorage =
 @synthesize CaseProcessing;
 @synthesize CaseProcessingWithExtension;
 @synthesize CounterDigits;
+@synthesize counterStartsAtTextField;
+@synthesize counterStartsAtStepper;
+@synthesize counterStepsByTextField;
+@synthesize counterStepsByStepper;
 @synthesize InsertNameRangePlaceholderButton;
 @synthesize InsertPlaceholderMenuButton;
 @synthesize InsertPlaceholderMenu;
@@ -203,9 +195,7 @@ using SourceReverseMappingStorage =
 
 - (instancetype _Nonnull)initWithItems:(std::vector<VFSListingItem>)_items
 {
-    using namespace nc::ops;
-    const auto nib_path = [Bundle() pathForResource:@"BatchRenamingDialog" ofType:@"nib"];
-    self = [super initWithWindowNibPath:nib_path owner:self];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         if( _items.empty() )
             throw std::logic_error("empty files list");
@@ -243,8 +233,642 @@ using SourceReverseMappingStorage =
 
         m_CounterStartsAt = 1;
         m_CounterStepsBy = 1;
+        m_IsValidRenaming = true;
     }
     return self;
+}
+
+- (void)setIsValidRenaming:(bool)_valid
+{
+    m_IsValidRenaming = _valid;
+    if( self.isWindowLoaded )
+        self.OkButton.enabled = _valid;
+}
+
+- (NSMenu *_Nonnull)buildInsertPlaceholderMenu
+{
+    using namespace nc::ops;
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+
+    struct Entry {
+        NSInteger tag;
+        NSString *title;
+    };
+
+    auto add_submenu = ^(NSString *title, const Entry *entries, size_t count) {
+      NSMenuItem *const top = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+      NSMenu *const sub = [[NSMenu alloc] initWithTitle:title];
+      for( size_t i = 0; i < count; ++i ) {
+          NSMenuItem *const it = [[NSMenuItem alloc] initWithTitle:entries[i].title
+                                                            action:@selector(OnInsertPlaceholderFromMenu:)
+                                                     keyEquivalent:@""];
+          it.target = self;
+          it.tag = entries[i].tag;
+          [sub addItem:it];
+      }
+      top.submenu = sub;
+      [menu addItem:top];
+    };
+
+    const Entry name_entries[] = {
+        {101, NSLocalizedString(@"[N] Name", "")},
+        {102, NSLocalizedString(@"[Nx] The xth character of the name", "")},
+        {103, NSLocalizedString(@"[Nx-y] Characters from the xth to the yth", "")},
+        {104, NSLocalizedString(@"[Nx,y] y characters starting from the xth", "")},
+        {105, NSLocalizedString(@"[Nx-] Characters starting from the xth", "")},
+        {106, NSLocalizedString(@"[N0x-y] Characters from the xth to the yth, padded with zeros", "")},
+        {107, NSLocalizedString(@"[N x-y] Characters from the xth to the yth, padded with spaces", "")},
+        {108, NSLocalizedString(@"[N-x,y] y characters starting from the xth-last", "")},
+        {109, NSLocalizedString(@"[N-x-y] Characters from the x-last to the y-last character", "")},
+        {110, NSLocalizedString(@"[Nx--y] Characters from the xth to the yth-last", "")},
+        {111, NSLocalizedString(@"[N-x-] Characters starting from the xth-last", "")},
+    };
+    add_submenu(NSLocalizedString(@"Insert Name", ""), name_entries, std::size(name_entries));
+
+    const Entry ext_entries[] = {
+        {201, NSLocalizedString(@"[E] Extension", "")},
+        {202, NSLocalizedString(@"[Ex] xth character of the extension", "")},
+        {203, NSLocalizedString(@"[Ex-y] Characters from the xth to the yth", "")},
+        {204, NSLocalizedString(@"[Ex,y] y characters starting from the xth", "")},
+        {205, NSLocalizedString(@"[Ex-] Characters starting from the xth", "")},
+        {206, NSLocalizedString(@"[E0x-y] Characters from the xth to the yth, padded with zeros", "")},
+        {207, NSLocalizedString(@"[E x-y] Characters from the xth to the yth, padded with spaces", "")},
+        {208, NSLocalizedString(@"[E-x,y] y characters starting from the xth-last", "")},
+        {209, NSLocalizedString(@"[E-x-y] Characters from the xth-last to the yth-last", "")},
+        {210, NSLocalizedString(@"[Ex--y] Characters from the xth to the yth-last", "")},
+        {211, NSLocalizedString(@"[E-x-] Characters starting from the xth-last", "")},
+    };
+    add_submenu(NSLocalizedString(@"Insert Extension", ""), ext_entries, std::size(ext_entries));
+
+    const Entry filename_entries[] = {
+        {701, NSLocalizedString(@"[A] Filename", "")},
+        {702, NSLocalizedString(@"[Ax] xth character of the filename", "")},
+        {703, NSLocalizedString(@"[Ax-y] Characters from the xth to the yth", "")},
+        {704, NSLocalizedString(@"[Ax,y] y characters starting from the xth", "")},
+        {705, NSLocalizedString(@"[Ax-] Characters starting from the xth", "")},
+        {706, NSLocalizedString(@"[A0x-y] Characters from the xth to the yth, padded with zeros", "")},
+        {707, NSLocalizedString(@"[A x-y] Characters from the xth to the yth, padded with spaces", "")},
+        {708, NSLocalizedString(@"[A-x,y] y characters starting from the xth-last", "")},
+        {709, NSLocalizedString(@"[A-x-y] Characters from the xth-last to the yth-last", "")},
+        {710, NSLocalizedString(@"[Ax--y] Characters from the xth to the yth-last", "")},
+        {711, NSLocalizedString(@"[A-x-] Characters starting from the xth-last", "")},
+    };
+    add_submenu(NSLocalizedString(@"Insert Filename", ""), filename_entries, std::size(filename_entries));
+
+    const Entry parent_entries[] = {
+        {801, NSLocalizedString(@"[P] Parent filename", "")},
+        {802, NSLocalizedString(@"[Px] xth character of the filename", "")},
+        {803, NSLocalizedString(@"[Px-y] Characters from the xth to the yth", "")},
+        {804, NSLocalizedString(@"[Px,y] y characters starting from the xth", "")},
+        {805, NSLocalizedString(@"[Px-] Characters starting from the xth", "")},
+        {806, NSLocalizedString(@"[P0x-y] Characters from the xth to the yth, padded with zeros", "")},
+        {807, NSLocalizedString(@"[P x-y] Characters from the xth to the yth, padded with spaces", "")},
+        {808, NSLocalizedString(@"[P-x,y] y characters starting from the xth-last", "")},
+        {809, NSLocalizedString(@"[P-x-y] Characters from the xth-last to the yth-last", "")},
+        {810, NSLocalizedString(@"[Px--y] Characters from the xth to the yth-last", "")},
+        {811, NSLocalizedString(@"[P-x-] Characters starting from the xth-last", "")},
+    };
+    add_submenu(NSLocalizedString(@"Insert Parent Filename", ""), parent_entries, std::size(parent_entries));
+
+    const Entry grandparent_entries[] = {
+        {901, NSLocalizedString(@"[G] Grandparent filename", "")},
+        {902, NSLocalizedString(@"[Gx] xth character of the filename", "")},
+        {903, NSLocalizedString(@"[Gx-y] Characters from the xth to the yth", "")},
+        {904, NSLocalizedString(@"[Gx,y] y characters starting from the xth", "")},
+        {905, NSLocalizedString(@"[Gx-] Characters starting from the xth", "")},
+        {906, NSLocalizedString(@"[G0x-y] Characters from the xth to the yth, padded with zeros", "")},
+        {907, NSLocalizedString(@"[G x-y] Characters from the xth to the yth, padded with spaces", "")},
+        {908, NSLocalizedString(@"[G-x,y] y characters starting from the xth-last", "")},
+        {909, NSLocalizedString(@"[G-x-y] Characters from the xth-last to the yth-last", "")},
+        {910, NSLocalizedString(@"[Gx--y] Characters from the xth to the yth-last", "")},
+        {911, NSLocalizedString(@"[G-x-] Characters starting from the xth-last", "")},
+    };
+    add_submenu(
+        NSLocalizedString(@"Insert Grandparent Filename", ""), grandparent_entries, std::size(grandparent_entries));
+
+    [menu addItem:NSMenuItem.separatorItem];
+
+    const Entry time_entries[] = {
+        {301, NSLocalizedString(@"[d] Localized date", "")},
+        {302, NSLocalizedString(@"[Y] Year in 4-digit format", "")},
+        {303, NSLocalizedString(@"[y] Year in 2-digit format", "")},
+        {304, NSLocalizedString(@"[M] Month in 2-digit format", "")},
+        {305, NSLocalizedString(@"[D] Day in 2-digit format", "")},
+        {306, NSLocalizedString(@"[t] Localized time", "")},
+        {307, NSLocalizedString(@"[h] Hours in 2-digit, 24-hour format", "")},
+        {308, NSLocalizedString(@"[m] Minutes in 2-digit format", "")},
+        {309, NSLocalizedString(@"[s] Seconds in 2-digit format", "")},
+    };
+    add_submenu(NSLocalizedString(@"Insert Time", ""), time_entries, std::size(time_entries));
+
+    const Entry counter_entries[] = {
+        {501, NSLocalizedString(@"[C] Default counter", "")},
+        {502, NSLocalizedString(@"[Cx] Counter starting at x", "")},
+        {503, NSLocalizedString(@"[Cx+y] -\"\"-, stepping by y ", "")},
+        {504, NSLocalizedString(@"[Cx+y/z] -\"\"-, every z files", "")},
+        {505, NSLocalizedString(@"[Cx+y/z:w] -\"\"-, with width w", "")},
+    };
+    add_submenu(NSLocalizedString(@"Insert Counter", ""), counter_entries, std::size(counter_entries));
+
+    const Entry case_entries[] = {
+        {401, NSLocalizedString(@"[U] UPPERCASE", "")},
+        {402, NSLocalizedString(@"[L] lowercase", "")},
+        {403, NSLocalizedString(@"[F] Capitalize Each Word", "")},
+        {404, NSLocalizedString(@"[n] Original case", "")},
+    };
+    add_submenu(NSLocalizedString(@"Change Case", ""), case_entries, std::size(case_entries));
+
+    const Entry other_entries[] = {
+        {602, NSLocalizedString(@"[[ Opening square bracket", "")},
+        {603, NSLocalizedString(@"]] Closing square bracket", "")},
+    };
+    add_submenu(NSLocalizedString(@"Other", ""), other_entries, std::size(other_entries));
+
+    return menu;
+}
+
+- (void)loadWindow
+{
+    using namespace nc::ops;
+    const auto style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+                       NSWindowStyleMaskResizable;
+    NCSheetWithHotkeys *const win = [[NCSheetWithHotkeys alloc] initWithContentRect:NSMakeRect(0., 0., 680., 500.)
+                                                                          styleMask:style
+                                                                            backing:NSBackingStoreBuffered
+                                                                              defer:true];
+    win.minSize = NSMakeSize(640., 420.);
+    win.releasedWhenClosed = false;
+    win.allowsToolTipsWhenApplicationIsInactive = false;
+    win.autorecalculatesKeyViewLoop = false;
+    win.frameAutosaveName = @"BatchRenameSheetController";
+    win.delegate = self;
+
+    NSView *const content = win.contentView;
+    self.InsertPlaceholderMenu = [self buildInsertPlaceholderMenu];
+
+    auto make_header = ^(NSString *title) {
+      NSTextField *const tf = [NSTextField labelWithString:title];
+      tf.translatesAutoresizingMaskIntoConstraints = false;
+      [content addSubview:tf];
+      return tf;
+    };
+    auto make_small_label = ^(NSString *title, NSTextAlignment align) {
+      NSTextField *const tf = [NSTextField labelWithString:title];
+      tf.translatesAutoresizingMaskIntoConstraints = false;
+      tf.controlSize = NSControlSizeSmall;
+      tf.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+      tf.alignment = align;
+      [content addSubview:tf];
+      return tf;
+    };
+    auto make_placeholder_btn = ^(NSString *title, SEL action, NSString *tooltip) {
+      NSButton *const btn = [NSButton buttonWithTitle:title target:self action:action];
+      btn.translatesAutoresizingMaskIntoConstraints = false;
+      btn.bezelStyle = NSBezelStyleRounded;
+      btn.controlSize = NSControlSizeSmall;
+      btn.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+      btn.alignment = NSTextAlignmentLeft;
+      btn.toolTip = tooltip;
+      [content addSubview:btn];
+      return btn;
+    };
+    auto make_small_check = ^(NSString *title, SEL action, NSString *tooltip, bool on) {
+      NSButton *const cb = [NSButton checkboxWithTitle:title target:self action:action];
+      cb.translatesAutoresizingMaskIntoConstraints = false;
+      cb.controlSize = NSControlSizeSmall;
+      cb.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+      cb.state = on ? NSControlStateValueOn : NSControlStateValueOff;
+      if( tooltip )
+          cb.toolTip = tooltip;
+      [content addSubview:cb];
+      return cb;
+    };
+    auto make_hsep = ^(void) {
+      NSBox *const sep = [[NSBox alloc] initWithFrame:NSMakeRect(0., 0., 100., 1.)];
+      sep.translatesAutoresizingMaskIntoConstraints = false;
+      sep.boxType = NSBoxSeparator;
+      [content addSubview:sep];
+      return sep;
+    };
+    auto make_vsep = ^(void) {
+      NSBox *const sep = [[NSBox alloc] initWithFrame:NSMakeRect(0., 0., 1., 100.)];
+      sep.translatesAutoresizingMaskIntoConstraints = false;
+      sep.boxType = NSBoxSeparator;
+      [content addSubview:sep];
+      return sep;
+    };
+
+    // --- Left column: Rename pattern ---
+    NSTextField *const pat_hdr = make_header(NSLocalizedString(@"Rename pattern", ""));
+
+    NSButton *const menu_btn = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameAddTemplate]
+                                                  target:self
+                                                  action:@selector(OnInsertMenu:)];
+    menu_btn.translatesAutoresizingMaskIntoConstraints = false;
+    menu_btn.bordered = false;
+    menu_btn.toolTip = @"^A";
+    [content addSubview:menu_btn];
+    self.InsertPlaceholderMenuButton = menu_btn;
+
+    NSComboBox *const mask_cb = [[NSComboBox alloc] initWithFrame:NSZeroRect];
+    mask_cb.translatesAutoresizingMaskIntoConstraints = false;
+    mask_cb.toolTip = @"^P";
+    mask_cb.delegate = self;
+    mask_cb.target = self;
+    mask_cb.action = @selector(OnFilenameMaskChanged:);
+    [mask_cb setContentHuggingPriority:249. forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [content addSubview:mask_cb];
+    self.FilenameMask = mask_cb;
+
+    NSButton *const ph_name =
+        make_placeholder_btn(NSLocalizedString(@"[N] Name", ""), @selector(OnInsertNamePlaceholder:), @"^N");
+    NSButton *const ph_ext =
+        make_placeholder_btn(NSLocalizedString(@"[E] Extension", ""), @selector(OnInsertExtensionPlaceholder:), @"^E");
+    NSButton *const ph_range =
+        make_placeholder_btn(NSLocalizedString(@"[N#-#] Range", ""), @selector(OnInsertNameRangePlaceholder:), @"^R");
+    self.InsertNameRangePlaceholderButton = ph_range;
+    NSButton *const ph_date =
+        make_placeholder_btn(NSLocalizedString(@"[YMD] Date", ""), @selector(OnInsertDatePlaceholder:), @"^D");
+    NSButton *const ph_counter =
+        make_placeholder_btn(NSLocalizedString(@"[C] Counter", ""), @selector(OnInsertCounterPlaceholder:), @"^C");
+    NSButton *const ph_time =
+        make_placeholder_btn(NSLocalizedString(@"[hms] Time", ""), @selector(OnInsertTimePlaceholder:), @"^T");
+
+    NSBox *const vsep1 = make_vsep();
+
+    // --- Middle column: Search & replace + Uppercase/lowercase ---
+    NSTextField *const sr_hdr = make_header(NSLocalizedString(@"Search & replace", ""));
+    NSTextField *const sf_lbl = make_small_label(NSLocalizedString(@"Search for:", ""), NSTextAlignmentRight);
+    NSTextField *const rw_lbl = make_small_label(NSLocalizedString(@"Replace with:", ""), NSTextAlignmentRight);
+
+    NSComboBox *const sf_cb = [[NSComboBox alloc] initWithFrame:NSZeroRect];
+    sf_cb.translatesAutoresizingMaskIntoConstraints = false;
+    sf_cb.toolTip = @"^S";
+    sf_cb.delegate = self;
+    sf_cb.target = self;
+    sf_cb.action = @selector(OnSearchForChanged:);
+    [sf_cb setContentHuggingPriority:251. forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [content addSubview:sf_cb];
+    self.SearchForComboBox = sf_cb;
+
+    NSComboBox *const rw_cb = [[NSComboBox alloc] initWithFrame:NSZeroRect];
+    rw_cb.translatesAutoresizingMaskIntoConstraints = false;
+    rw_cb.toolTip = @"^W";
+    rw_cb.delegate = self;
+    rw_cb.target = self;
+    rw_cb.action = @selector(OnReplaceWithChanged:);
+    [content addSubview:rw_cb];
+    self.ReplaceWithComboBox = rw_cb;
+
+    self.SearchCaseSensitive = make_small_check(@"Aa", @selector(OnSearchReplaceOptionsChanged:), @"^L", false);
+    self.SearchOnlyOnce = make_small_check(@"1x", @selector(OnSearchReplaceOptionsChanged:), @"^O", false);
+    self.SearchInExtension = make_small_check(@"[E]", @selector(OnSearchReplaceOptionsChanged:), nil, true);
+    self.SearchWithRegExp = make_small_check(@"RegEx", @selector(OnSearchReplaceOptionsChanged:), nil, false);
+
+    NSBox *const hsep_mid = make_hsep();
+
+    NSTextField *const case_hdr = make_header(NSLocalizedString(@"Uppercase/lowercase", ""));
+    self.CaseProcessingWithExtension = make_small_check(@"[E]", @selector(OnCaseProcessingChanged:), nil, false);
+
+    NSPopUpButton *const case_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    case_popup.translatesAutoresizingMaskIntoConstraints = false;
+    case_popup.controlSize = NSControlSizeSmall;
+    case_popup.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    case_popup.toolTip = @"^U";
+    case_popup.target = self;
+    case_popup.action = @selector(OnCaseProcessingChanged:);
+    auto add_popup_item = ^(NSPopUpButton *popup, NSString *title, NSInteger tag) {
+      NSMenuItem *const it = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+      it.tag = tag;
+      [popup.menu addItem:it];
+    };
+    add_popup_item(case_popup, NSLocalizedString(@"Unchanged", ""), 0);
+    add_popup_item(case_popup, NSLocalizedString(@"UPPERCASE", ""), 1);
+    add_popup_item(case_popup, NSLocalizedString(@"lowercase", ""), 2);
+    add_popup_item(case_popup, NSLocalizedString(@"Capitalize Each Word", ""), 3);
+    [content addSubview:case_popup];
+    self.CaseProcessing = case_popup;
+
+    NSBox *const vsep2 = make_vsep();
+
+    // --- Right column: Define counter ---
+    NSTextField *const cnt_hdr = make_header(NSLocalizedString(@"Define counter", ""));
+    NSTextField *const start_lbl = make_small_label(NSLocalizedString(@"Start at:", ""), NSTextAlignmentRight);
+    NSTextField *const step_lbl = make_small_label(NSLocalizedString(@"Step by:", ""), NSTextAlignmentRight);
+    NSTextField *const digits_lbl = make_small_label(NSLocalizedString(@"Digits:", ""), NSTextAlignmentRight);
+
+    auto make_num_tf = ^(int val, SEL action) {
+      NSTextField *const tf = [[NSTextField alloc] initWithFrame:NSZeroRect];
+      tf.translatesAutoresizingMaskIntoConstraints = false;
+      tf.focusRingType = NSFocusRingTypeNone;
+      tf.usesSingleLineMode = true;
+      tf.continuous = true;
+      tf.intValue = val;
+      tf.delegate = self;
+      tf.target = self;
+      tf.action = action;
+      [content addSubview:tf];
+      return tf;
+    };
+    auto make_stepper = ^(int val, SEL action) {
+      NSStepper *const st = [[NSStepper alloc] initWithFrame:NSZeroRect];
+      st.translatesAutoresizingMaskIntoConstraints = false;
+      st.minValue = -1000000.;
+      st.maxValue = 1000000.;
+      st.increment = 1.;
+      st.intValue = val;
+      st.continuous = true;
+      st.target = self;
+      st.action = action;
+      [content addSubview:st];
+      return st;
+    };
+
+    NSTextField *const start_tf = make_num_tf(m_CounterStartsAt, @selector(onCounterStartsAtTextChanged:));
+    NSStepper *const start_st = make_stepper(m_CounterStartsAt, @selector(onCounterStartsAtStepperChanged:));
+    NSTextField *const step_tf = make_num_tf(m_CounterStepsBy, @selector(onCounterStepsByTextChanged:));
+    NSStepper *const step_st = make_stepper(m_CounterStepsBy, @selector(onCounterStepsByStepperChanged:));
+
+    self.counterStartsAtTextField = start_tf;
+    self.counterStartsAtStepper = start_st;
+    self.counterStepsByTextField = step_tf;
+    self.counterStepsByStepper = step_st;
+
+    NSPopUpButton *const digits_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    digits_popup.translatesAutoresizingMaskIntoConstraints = false;
+    digits_popup.target = self;
+    digits_popup.action = @selector(OnCounterSettingsChanged:);
+    for( NSInteger d = 1; d <= 10; ++d )
+        add_popup_item(digits_popup, [NSString stringWithFormat:@"%ld", static_cast<long>(d)], d);
+    [content addSubview:digits_popup];
+    self.CounterDigits = digits_popup;
+
+    // --- Preview Table ---
+    NSScrollView *const scroll_view = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    scroll_view.translatesAutoresizingMaskIntoConstraints = false;
+    scroll_view.toolTip = @"^I";
+    scroll_view.borderType = NSBezelBorder;
+    scroll_view.hasVerticalScroller = true;
+    scroll_view.hasHorizontalScroller = true;
+    scroll_view.autohidesScrollers = true;
+
+    NSTableView *const tv = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    tv.usesAlternatingRowBackgroundColors = true;
+    tv.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
+    tv.allowsMultipleSelection = false;
+    tv.rowHeight = 17.;
+
+    NSTableColumn *const orig_col = [[NSTableColumn alloc] initWithIdentifier:@"original"];
+    orig_col.title = NSLocalizedString(@"Original", "");
+    orig_col.width = 280.;
+    orig_col.minWidth = 150.;
+    orig_col.maxWidth = 1000.;
+    orig_col.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    [tv addTableColumn:orig_col];
+
+    NSTableColumn *const ren_col = [[NSTableColumn alloc] initWithIdentifier:@"renamed"];
+    ren_col.title = NSLocalizedString(@"Renamed", "");
+    ren_col.width = 280.;
+    ren_col.minWidth = 100.;
+    ren_col.maxWidth = 1000.;
+    ren_col.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    [tv addTableColumn:ren_col];
+
+    NSMenu *const ctx_menu = [[NSMenu alloc] initWithTitle:@""];
+    NSMenuItem *const rm_item = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Remove Item", "")
+                                                           action:@selector(onContextMenuRemoveItem:)
+                                                    keyEquivalent:@""];
+    rm_item.target = self;
+    [ctx_menu addItem:rm_item];
+    tv.menu = ctx_menu;
+
+    scroll_view.documentView = tv;
+    tv.delegate = self;
+    tv.dataSource = self;
+    [content addSubview:scroll_view];
+    self.FilenamesTable = tv;
+
+    // --- Bottom Buttons ---
+    NSButton *const cancel_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Cancel", "")
+                                                    target:self
+                                                    action:@selector(OnCancel:)];
+    cancel_btn.translatesAutoresizingMaskIntoConstraints = false;
+    cancel_btn.bezelStyle = NSBezelStyleRounded;
+    cancel_btn.keyEquivalent = @"\x1b";
+    [content addSubview:cancel_btn];
+
+    NSButton *const ok_btn = [NSButton buttonWithTitle:NSLocalizedString(@"OK", "")
+                                                target:self
+                                                action:@selector(OnOK:)];
+    ok_btn.translatesAutoresizingMaskIntoConstraints = false;
+    ok_btn.bezelStyle = NSBezelStyleRounded;
+    ok_btn.keyEquivalent = @"\r";
+    ok_btn.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    ok_btn.toolTip = @"\u2318\u21A9";
+    [content addSubview:ok_btn];
+    self.OkButton = ok_btn;
+
+    // Key view loop
+    mask_cb.nextKeyView = sf_cb;
+    sf_cb.nextKeyView = rw_cb;
+    rw_cb.nextKeyView = self.SearchCaseSensitive;
+    self.SearchCaseSensitive.nextKeyView = self.SearchOnlyOnce;
+    self.SearchOnlyOnce.nextKeyView = self.SearchInExtension;
+    self.SearchInExtension.nextKeyView = self.SearchWithRegExp;
+    self.SearchWithRegExp.nextKeyView = self.CaseProcessingWithExtension;
+    self.CaseProcessingWithExtension.nextKeyView = case_popup;
+    case_popup.nextKeyView = start_tf;
+    start_tf.nextKeyView = step_tf;
+    step_tf.nextKeyView = digits_popup;
+    digits_popup.nextKeyView = tv;
+    tv.nextKeyView = cancel_btn;
+    cancel_btn.nextKeyView = ok_btn;
+    ok_btn.nextKeyView = mask_cb;
+
+    NSLayoutConstraint *const table_top_hug = [scroll_view.topAnchor constraintEqualToAnchor:case_popup.bottomAnchor
+                                                                                    constant:12.];
+    table_top_hug.priority = NSLayoutPriorityDefaultLow;
+
+    [NSLayoutConstraint activateConstraints:@[
+        // Left column
+        [pat_hdr.topAnchor constraintEqualToAnchor:content.topAnchor constant:16.],
+        [pat_hdr.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [menu_btn.leadingAnchor constraintGreaterThanOrEqualToAnchor:pat_hdr.trailingAnchor constant:6.],
+        [menu_btn.trailingAnchor constraintEqualToAnchor:mask_cb.trailingAnchor],
+        [menu_btn.centerYAnchor constraintEqualToAnchor:pat_hdr.centerYAnchor],
+        [menu_btn.widthAnchor constraintEqualToConstant:16.],
+        [menu_btn.heightAnchor constraintEqualToConstant:16.],
+
+        [mask_cb.topAnchor constraintEqualToAnchor:pat_hdr.bottomAnchor constant:8.],
+        [mask_cb.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [mask_cb.widthAnchor constraintGreaterThanOrEqualToConstant:208.],
+
+        [ph_name.topAnchor constraintEqualToAnchor:mask_cb.bottomAnchor constant:10.],
+        [ph_name.leadingAnchor constraintEqualToAnchor:mask_cb.leadingAnchor constant:6.],
+        [ph_name.widthAnchor constraintGreaterThanOrEqualToConstant:92.],
+        [ph_ext.leadingAnchor constraintEqualToAnchor:ph_name.trailingAnchor constant:8.],
+        [ph_ext.trailingAnchor constraintEqualToAnchor:mask_cb.trailingAnchor],
+        [ph_ext.centerYAnchor constraintEqualToAnchor:ph_name.centerYAnchor],
+        [ph_ext.widthAnchor constraintEqualToAnchor:ph_name.widthAnchor],
+
+        [ph_range.topAnchor constraintEqualToAnchor:ph_name.bottomAnchor constant:6.],
+        [ph_range.leadingAnchor constraintEqualToAnchor:ph_name.leadingAnchor],
+        [ph_range.widthAnchor constraintEqualToAnchor:ph_name.widthAnchor],
+        [ph_date.leadingAnchor constraintEqualToAnchor:ph_ext.leadingAnchor],
+        [ph_date.trailingAnchor constraintEqualToAnchor:ph_ext.trailingAnchor],
+        [ph_date.centerYAnchor constraintEqualToAnchor:ph_range.centerYAnchor],
+
+        [ph_counter.topAnchor constraintEqualToAnchor:ph_range.bottomAnchor constant:6.],
+        [ph_counter.leadingAnchor constraintEqualToAnchor:ph_name.leadingAnchor],
+        [ph_counter.widthAnchor constraintEqualToAnchor:ph_name.widthAnchor],
+        [ph_time.leadingAnchor constraintEqualToAnchor:ph_ext.leadingAnchor],
+        [ph_time.trailingAnchor constraintEqualToAnchor:ph_ext.trailingAnchor],
+        [ph_time.centerYAnchor constraintEqualToAnchor:ph_counter.centerYAnchor],
+
+        // Vertical separator 1
+        [vsep1.topAnchor constraintEqualToAnchor:content.topAnchor constant:12.],
+        [vsep1.leadingAnchor constraintEqualToAnchor:mask_cb.trailingAnchor constant:10.],
+        [vsep1.bottomAnchor constraintEqualToAnchor:scroll_view.topAnchor constant:-10.],
+        [vsep1.widthAnchor constraintEqualToConstant:1.],
+
+        // Middle column
+        [sr_hdr.topAnchor constraintEqualToAnchor:pat_hdr.topAnchor],
+        [sr_hdr.leadingAnchor constraintEqualToAnchor:vsep1.trailingAnchor constant:10.],
+
+        [sf_lbl.leadingAnchor constraintEqualToAnchor:sr_hdr.leadingAnchor],
+        [sf_lbl.widthAnchor constraintGreaterThanOrEqualToConstant:72.],
+        [sf_lbl.firstBaselineAnchor constraintEqualToAnchor:sf_cb.firstBaselineAnchor],
+
+        [sf_cb.topAnchor constraintEqualToAnchor:sr_hdr.bottomAnchor constant:8.],
+        [sf_cb.leadingAnchor constraintEqualToAnchor:sf_lbl.trailingAnchor constant:6.],
+        [sf_cb.widthAnchor constraintGreaterThanOrEqualToConstant:136.],
+
+        [rw_lbl.leadingAnchor constraintEqualToAnchor:sf_lbl.leadingAnchor],
+        [rw_lbl.trailingAnchor constraintEqualToAnchor:sf_lbl.trailingAnchor],
+        [rw_lbl.firstBaselineAnchor constraintEqualToAnchor:rw_cb.firstBaselineAnchor],
+
+        [rw_cb.topAnchor constraintEqualToAnchor:sf_cb.bottomAnchor constant:6.],
+        [rw_cb.leadingAnchor constraintEqualToAnchor:sf_cb.leadingAnchor],
+        [rw_cb.trailingAnchor constraintEqualToAnchor:sf_cb.trailingAnchor],
+
+        [self.SearchCaseSensitive.topAnchor constraintEqualToAnchor:rw_cb.bottomAnchor constant:8.],
+        [self.SearchCaseSensitive.leadingAnchor constraintGreaterThanOrEqualToAnchor:sr_hdr.leadingAnchor],
+        [self.SearchOnlyOnce.leadingAnchor constraintEqualToAnchor:self.SearchCaseSensitive.trailingAnchor constant:8.],
+        [self.SearchOnlyOnce.centerYAnchor constraintEqualToAnchor:self.SearchCaseSensitive.centerYAnchor],
+        [self.SearchInExtension.leadingAnchor constraintEqualToAnchor:self.SearchOnlyOnce.trailingAnchor constant:8.],
+        [self.SearchInExtension.centerYAnchor constraintEqualToAnchor:self.SearchCaseSensitive.centerYAnchor],
+        [self.SearchWithRegExp.leadingAnchor constraintEqualToAnchor:self.SearchInExtension.trailingAnchor constant:8.],
+        [self.SearchWithRegExp.centerYAnchor constraintEqualToAnchor:self.SearchCaseSensitive.centerYAnchor],
+        [self.SearchWithRegExp.trailingAnchor constraintEqualToAnchor:rw_cb.trailingAnchor],
+
+        [hsep_mid.topAnchor constraintEqualToAnchor:self.SearchCaseSensitive.bottomAnchor constant:8.],
+        [hsep_mid.leadingAnchor constraintEqualToAnchor:sr_hdr.leadingAnchor],
+        [hsep_mid.trailingAnchor constraintEqualToAnchor:rw_cb.trailingAnchor],
+
+        [case_hdr.topAnchor constraintEqualToAnchor:hsep_mid.bottomAnchor constant:6.],
+        [case_hdr.leadingAnchor constraintEqualToAnchor:sr_hdr.leadingAnchor],
+
+        [self.CaseProcessingWithExtension.leadingAnchor constraintEqualToAnchor:sr_hdr.leadingAnchor constant:8.],
+        [self.CaseProcessingWithExtension.centerYAnchor constraintEqualToAnchor:case_popup.centerYAnchor],
+
+        [case_popup.topAnchor constraintEqualToAnchor:case_hdr.bottomAnchor constant:6.],
+        [case_popup.leadingAnchor constraintEqualToAnchor:self.CaseProcessingWithExtension.trailingAnchor constant:8.],
+        [case_popup.trailingAnchor constraintEqualToAnchor:rw_cb.trailingAnchor],
+        [case_popup.widthAnchor constraintGreaterThanOrEqualToConstant:140.],
+
+        // Vertical separator 2
+        [vsep2.topAnchor constraintEqualToAnchor:vsep1.topAnchor],
+        [vsep2.leadingAnchor constraintEqualToAnchor:sf_cb.trailingAnchor constant:10.],
+        [vsep2.bottomAnchor constraintEqualToAnchor:vsep1.bottomAnchor],
+        [vsep2.widthAnchor constraintEqualToConstant:1.],
+
+        // Right column
+        [cnt_hdr.topAnchor constraintEqualToAnchor:pat_hdr.topAnchor],
+        [cnt_hdr.leadingAnchor constraintEqualToAnchor:vsep2.trailingAnchor constant:10.],
+        [cnt_hdr.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [start_lbl.leadingAnchor constraintEqualToAnchor:cnt_hdr.leadingAnchor],
+        [start_lbl.widthAnchor constraintGreaterThanOrEqualToConstant:52.],
+        [start_lbl.firstBaselineAnchor constraintEqualToAnchor:start_tf.firstBaselineAnchor],
+
+        [start_tf.topAnchor constraintEqualToAnchor:cnt_hdr.bottomAnchor constant:8.],
+        [start_tf.leadingAnchor constraintEqualToAnchor:start_lbl.trailingAnchor constant:6.],
+        [start_tf.widthAnchor constraintEqualToConstant:64.],
+
+        [start_st.leadingAnchor constraintEqualToAnchor:start_tf.trailingAnchor constant:4.],
+        [start_st.centerYAnchor constraintEqualToAnchor:start_tf.centerYAnchor],
+        [start_st.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [step_lbl.leadingAnchor constraintEqualToAnchor:start_lbl.leadingAnchor],
+        [step_lbl.trailingAnchor constraintEqualToAnchor:start_lbl.trailingAnchor],
+        [step_lbl.firstBaselineAnchor constraintEqualToAnchor:step_tf.firstBaselineAnchor],
+
+        [step_tf.topAnchor constraintEqualToAnchor:start_tf.bottomAnchor constant:6.],
+        [step_tf.leadingAnchor constraintEqualToAnchor:start_tf.leadingAnchor],
+        [step_tf.trailingAnchor constraintEqualToAnchor:start_tf.trailingAnchor],
+
+        [step_st.leadingAnchor constraintEqualToAnchor:step_tf.trailingAnchor constant:4.],
+        [step_st.centerYAnchor constraintEqualToAnchor:step_tf.centerYAnchor],
+        [step_st.trailingAnchor constraintEqualToAnchor:start_st.trailingAnchor],
+
+        [digits_lbl.leadingAnchor constraintEqualToAnchor:start_lbl.leadingAnchor],
+        [digits_lbl.trailingAnchor constraintEqualToAnchor:start_lbl.trailingAnchor],
+        [digits_lbl.firstBaselineAnchor constraintEqualToAnchor:digits_popup.firstBaselineAnchor],
+
+        [digits_popup.topAnchor constraintEqualToAnchor:step_tf.bottomAnchor constant:6.],
+        [digits_popup.leadingAnchor constraintEqualToAnchor:start_tf.leadingAnchor],
+        [digits_popup.trailingAnchor constraintEqualToAnchor:start_tf.trailingAnchor],
+
+        // Table view
+        table_top_hug,
+        [scroll_view.topAnchor constraintGreaterThanOrEqualToAnchor:ph_counter.bottomAnchor constant:16.],
+        [scroll_view.topAnchor constraintGreaterThanOrEqualToAnchor:case_popup.bottomAnchor constant:12.],
+        [scroll_view.topAnchor constraintGreaterThanOrEqualToAnchor:digits_popup.bottomAnchor constant:16.],
+        [scroll_view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [scroll_view.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [scroll_view.heightAnchor constraintGreaterThanOrEqualToConstant:140.],
+
+        // Bottom buttons
+        [ok_btn.topAnchor constraintEqualToAnchor:scroll_view.bottomAnchor constant:16.],
+        [ok_btn.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [ok_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
+        [ok_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [cancel_btn.trailingAnchor constraintEqualToAnchor:ok_btn.leadingAnchor constant:-12.],
+        [cancel_btn.centerYAnchor constraintEqualToAnchor:ok_btn.centerYAnchor],
+        [cancel_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+    ]];
+
+    win.initialFirstResponder = mask_cb;
+    self.window = win;
+}
+
+- (IBAction)onCounterStartsAtTextChanged:(id _Nullable) [[maybe_unused]] _sender
+{
+    m_CounterStartsAt = self.counterStartsAtTextField.intValue;
+    self.counterStartsAtStepper.intValue = m_CounterStartsAt;
+    [self updateRenamedFilenames];
+}
+
+- (IBAction)onCounterStartsAtStepperChanged:(id _Nullable) [[maybe_unused]] _sender
+{
+    m_CounterStartsAt = self.counterStartsAtStepper.intValue;
+    self.counterStartsAtTextField.intValue = m_CounterStartsAt;
+    [self updateRenamedFilenames];
+}
+
+- (IBAction)onCounterStepsByTextChanged:(id _Nullable) [[maybe_unused]] _sender
+{
+    m_CounterStepsBy = self.counterStepsByTextField.intValue;
+    self.counterStepsByStepper.intValue = m_CounterStepsBy;
+    [self updateRenamedFilenames];
+}
+
+- (IBAction)onCounterStepsByStepperChanged:(id _Nullable) [[maybe_unused]] _sender
+{
+    m_CounterStepsBy = self.counterStepsByStepper.intValue;
+    self.counterStepsByTextField.intValue = m_CounterStepsBy;
+    [self updateRenamedFilenames];
 }
 
 - (void)windowDidLoad
@@ -255,6 +879,7 @@ using SourceReverseMappingStorage =
     // been loaded from its nib file.
     [self InsertStringIntoMask:@"[N].[E]"];
     self.isValidRenaming = true;
+    [self.FilenamesTable reloadData];
 
     [self.FilenamesTable registerForDraggedTypes:@[g_BatchRenamingDialogTableViewDataType]];
 
@@ -560,6 +1185,10 @@ using SourceReverseMappingStorage =
         [self OnReplaceWithChanged:self.ReplaceWithComboBox];
     else if( nc::objc_cast<NSTextField>(notification.object) == self.SearchForComboBox )
         [self OnSearchForChanged:self.SearchForComboBox];
+    else if( nc::objc_cast<NSTextField>(notification.object) == self.counterStartsAtTextField )
+        [self onCounterStartsAtTextChanged:self.counterStartsAtTextField];
+    else if( nc::objc_cast<NSTextField>(notification.object) == self.counterStepsByTextField )
+        [self onCounterStepsByTextChanged:self.counterStepsByTextField];
     else
         [self updateRenamedFilenames];
 }
@@ -686,7 +1315,7 @@ using SourceReverseMappingStorage =
 - (IBAction)onContextMenuRemoveItem:(id _Nullable) [[maybe_unused]] _sender
 {
     auto clicked_row = self.FilenamesTable.clickedRow;
-    if( clicked_row < 0 && clicked_row >= self.FilenamesTable.numberOfRows )
+    if( clicked_row < 0 || clicked_row >= self.FilenamesTable.numberOfRows )
         return;
 
     [self removeItemAtIndex:static_cast<int>(clicked_row)];

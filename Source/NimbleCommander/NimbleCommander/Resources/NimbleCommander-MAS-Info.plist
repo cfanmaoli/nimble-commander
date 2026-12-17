@@ -44,8 +44,6 @@
 	<string>Copyright © 2013-2026 Michael Kazakov.
 Copyright © 2026 The NC Fork contributors.
 All rights reserved.</string>
-	<key>NSMainNibFile</key>
-	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>Application</string>
 	<key>NSServices</key>

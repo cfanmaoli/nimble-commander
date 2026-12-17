@@ -7,19 +7,23 @@
 
 [[clang::no_destroy]] static const auto g_SSHdir = nc::base::CommonPaths::Home() + ".ssh/";
 
-@interface SFTPConnectionSheetController ()
+@interface SFTPConnectionSheetController () <NSTextFieldDelegate>
 @property(nonatomic) NSString *title;
 @property(nonatomic) NSString *server;
 @property(nonatomic) NSString *username;
 @property(nonatomic) NSString *passwordEntered;
 @property(nonatomic) NSString *port;
 @property(nonatomic) NSString *keypath;
-@property(nonatomic) IBOutlet NSButton *connectButton;
-@property(nonatomic) IBOutlet NSButton *builtinSSHCheckbox;
-@property(nonatomic) IBOutlet NSTextField *serverField;
-@property(nonatomic) IBOutlet NSTextField *usernameField;
-@property(nonatomic) IBOutlet NSTextField *keypathField;
-@property(nonatomic) IBOutlet NSTextField *portField;
+@property(nonatomic) NSButton *connectButton;
+@property(nonatomic) NSButton *builtinSSHCheckbox;
+@property(nonatomic) NSTextField *titleField;
+@property(nonatomic) NSTextField *serverField;
+@property(nonatomic) NSTextField *usernameField;
+@property(nonatomic) NSSecureTextField *passwordField;
+@property(nonatomic) NSTextField *keypathField;
+@property(nonatomic) NSTextField *portField;
+@property(nonatomic) NSImageView *invalidPasswordIcon;
+@property(nonatomic) NSImageView *invalidKeypathIcon;
 @property(nonatomic) bool useBuiltinSSH;
 @property(nonatomic) bool isValid;
 @property(nonatomic) bool invalidPassword;
@@ -46,10 +50,14 @@ static bool ValidateFileExistence(const std::string &_filepath)
 @synthesize keypath;
 @synthesize connectButton;
 @synthesize builtinSSHCheckbox;
+@synthesize titleField;
 @synthesize serverField;
 @synthesize usernameField;
+@synthesize passwordField;
 @synthesize keypathField;
 @synthesize portField;
+@synthesize invalidPasswordIcon;
+@synthesize invalidKeypathIcon;
 @synthesize isValid;
 @synthesize invalidPassword;
 @synthesize invalidKeypath;
@@ -65,6 +73,201 @@ static bool ValidateFileExistence(const std::string &_filepath)
         self.invalidKeypath = false;
     }
     return self;
+}
+
+- (void)loadWindow
+{
+    NSPanel *const panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0., 0., 430., 310.)
+                                                      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:true];
+    panel.releasedWhenClosed = false;
+    panel.autorecalculatesKeyViewLoop = true;
+    panel.allowsToolTipsWhenApplicationIsInactive = false;
+
+    NSView *const content = panel.contentView;
+
+    NSTextField *const header = [NSTextField labelWithString:NSLocalizedString(@"Connect to SFTP server:", "")];
+    header.translatesAutoresizingMaskIntoConstraints = false;
+    header.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
+    [content addSubview:header];
+
+    auto make_label = [&](NSString *_text) {
+        NSTextField *const lbl = [NSTextField labelWithString:_text];
+        lbl.translatesAutoresizingMaskIntoConstraints = false;
+        lbl.alignment = NSTextAlignmentRight;
+        [content addSubview:lbl];
+        return lbl;
+    };
+    auto make_field = [&](NSString *_placeholder, bool _secure) -> NSTextField * {
+        NSTextField *const tf = _secure ? [[NSSecureTextField alloc] initWithFrame:NSZeroRect]
+                                        : [[NSTextField alloc] initWithFrame:NSZeroRect];
+        tf.translatesAutoresizingMaskIntoConstraints = false;
+        tf.placeholderString = _placeholder;
+        tf.usesSingleLineMode = true;
+        tf.delegate = self;
+        [content addSubview:tf];
+        return tf;
+    };
+    auto make_alert_icon = [&]() {
+        NSImageView *const iv = [[NSImageView alloc] initWithFrame:NSZeroRect];
+        iv.translatesAutoresizingMaskIntoConstraints = false;
+        iv.image = [NSImage imageNamed:@"AlertStop"];
+        iv.imageScaling = NSImageScaleProportionallyDown;
+        iv.hidden = true;
+        [content addSubview:iv];
+        return iv;
+    };
+
+    NSTextField *const title_lbl = make_label(NSLocalizedString(@"Title:", ""));
+    NSTextField *const title_tf = make_field(NSLocalizedString(@"arbitrary title", ""), false);
+    self.titleField = title_tf;
+
+    NSTextField *const server_lbl = make_label(NSLocalizedString(@"Server:", ""));
+    NSTextField *const server_tf = make_field(@"", false);
+    self.serverField = server_tf;
+
+    NSTextField *const user_lbl = make_label(NSLocalizedString(@"Username:", ""));
+    NSTextField *const user_tf = make_field(@"", false);
+    self.usernameField = user_tf;
+
+    NSTextField *const pass_lbl = make_label(NSLocalizedString(@"Password:", ""));
+    NSSecureTextField *const pass_tf =
+        static_cast<NSSecureTextField *>(make_field(NSLocalizedString(@"server password or key passphrase", ""), true));
+    self.passwordField = pass_tf;
+    NSImageView *const bad_pass = make_alert_icon();
+    self.invalidPasswordIcon = bad_pass;
+
+    NSTextField *const key_lbl = make_label(NSLocalizedString(@"Key file:", ""));
+    NSTextField *const key_tf = make_field(@"", false);
+    self.keypathField = key_tf;
+    NSButton *const key_btn = [NSButton buttonWithTitle:@"🔑" target:self action:@selector(OnChooseKey:)];
+    key_btn.translatesAutoresizingMaskIntoConstraints = false;
+    key_btn.bezelStyle = NSBezelStyleRounded;
+    [content addSubview:key_btn];
+    NSImageView *const bad_key = make_alert_icon();
+    self.invalidKeypathIcon = bad_key;
+
+    NSTextField *const port_lbl = make_label(NSLocalizedString(@"Remote port:", ""));
+    NSTextField *const port_tf = make_field(@"", false);
+    self.portField = port_tf;
+
+    NSButton *const builtin_cb = [NSButton checkboxWithTitle:@"" target:self action:@selector(onUseBuiltinSSHChanged:)];
+    builtin_cb.translatesAutoresizingMaskIntoConstraints = false;
+    [content addSubview:builtin_cb];
+    self.builtinSSHCheckbox = builtin_cb;
+
+    NSButton *const connect_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Connect", "")
+                                                     target:self
+                                                     action:@selector(OnConnect:)];
+    connect_btn.translatesAutoresizingMaskIntoConstraints = false;
+    connect_btn.bezelStyle = NSBezelStyleRounded;
+    connect_btn.alternateTitle = NSLocalizedString(@"Save", "");
+    connect_btn.keyEquivalent = @"\r";
+    [content addSubview:connect_btn];
+    self.connectButton = connect_btn;
+
+    NSButton *const cancel_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Cancel", "")
+                                                    target:self
+                                                    action:@selector(OnClose:)];
+    cancel_btn.translatesAutoresizingMaskIntoConstraints = false;
+    cancel_btn.bezelStyle = NSBezelStyleRounded;
+    cancel_btn.keyEquivalent = @"\x1b";
+    [content addSubview:cancel_btn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [header.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [header.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [header.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [title_lbl.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [title_lbl.widthAnchor constraintEqualToConstant:105.],
+        [title_lbl.firstBaselineAnchor constraintEqualToAnchor:title_tf.firstBaselineAnchor],
+        [title_tf.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:14.],
+        [title_tf.leadingAnchor constraintEqualToAnchor:title_lbl.trailingAnchor constant:8.],
+        [title_tf.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-28.],
+
+        [server_lbl.leadingAnchor constraintEqualToAnchor:title_lbl.leadingAnchor],
+        [server_lbl.widthAnchor constraintEqualToAnchor:title_lbl.widthAnchor],
+        [server_lbl.firstBaselineAnchor constraintEqualToAnchor:server_tf.firstBaselineAnchor],
+        [server_tf.topAnchor constraintEqualToAnchor:title_tf.bottomAnchor constant:10.],
+        [server_tf.leadingAnchor constraintEqualToAnchor:title_tf.leadingAnchor],
+        [server_tf.trailingAnchor constraintEqualToAnchor:title_tf.trailingAnchor],
+
+        [user_lbl.leadingAnchor constraintEqualToAnchor:title_lbl.leadingAnchor],
+        [user_lbl.widthAnchor constraintEqualToAnchor:title_lbl.widthAnchor],
+        [user_lbl.firstBaselineAnchor constraintEqualToAnchor:user_tf.firstBaselineAnchor],
+        [user_tf.topAnchor constraintEqualToAnchor:server_tf.bottomAnchor constant:10.],
+        [user_tf.leadingAnchor constraintEqualToAnchor:title_tf.leadingAnchor],
+        [user_tf.trailingAnchor constraintEqualToAnchor:title_tf.trailingAnchor],
+
+        [pass_lbl.leadingAnchor constraintEqualToAnchor:title_lbl.leadingAnchor],
+        [pass_lbl.widthAnchor constraintEqualToAnchor:title_lbl.widthAnchor],
+        [pass_lbl.firstBaselineAnchor constraintEqualToAnchor:pass_tf.firstBaselineAnchor],
+        [pass_tf.topAnchor constraintEqualToAnchor:user_tf.bottomAnchor constant:10.],
+        [pass_tf.leadingAnchor constraintEqualToAnchor:title_tf.leadingAnchor],
+        [pass_tf.trailingAnchor constraintEqualToAnchor:title_tf.trailingAnchor],
+
+        [bad_pass.leadingAnchor constraintEqualToAnchor:pass_tf.trailingAnchor constant:4.],
+        [bad_pass.centerYAnchor constraintEqualToAnchor:pass_tf.centerYAnchor],
+        [bad_pass.widthAnchor constraintEqualToConstant:16.],
+        [bad_pass.heightAnchor constraintEqualToConstant:16.],
+
+        [key_lbl.leadingAnchor constraintEqualToAnchor:title_lbl.leadingAnchor],
+        [key_lbl.widthAnchor constraintEqualToAnchor:title_lbl.widthAnchor],
+        [key_lbl.firstBaselineAnchor constraintEqualToAnchor:key_tf.firstBaselineAnchor],
+        [key_tf.topAnchor constraintEqualToAnchor:pass_tf.bottomAnchor constant:10.],
+        [key_tf.leadingAnchor constraintEqualToAnchor:title_tf.leadingAnchor],
+        [key_tf.trailingAnchor constraintEqualToAnchor:key_btn.leadingAnchor constant:-6.],
+
+        [key_btn.trailingAnchor constraintEqualToAnchor:title_tf.trailingAnchor],
+        [key_btn.centerYAnchor constraintEqualToAnchor:key_tf.centerYAnchor],
+        [key_btn.widthAnchor constraintEqualToConstant:26.],
+        [key_btn.heightAnchor constraintEqualToAnchor:key_tf.heightAnchor],
+
+        [bad_key.leadingAnchor constraintEqualToAnchor:key_btn.trailingAnchor constant:4.],
+        [bad_key.centerYAnchor constraintEqualToAnchor:key_tf.centerYAnchor],
+        [bad_key.widthAnchor constraintEqualToConstant:16.],
+        [bad_key.heightAnchor constraintEqualToConstant:16.],
+
+        [port_lbl.leadingAnchor constraintEqualToAnchor:title_lbl.leadingAnchor],
+        [port_lbl.widthAnchor constraintEqualToAnchor:title_lbl.widthAnchor],
+        [port_lbl.firstBaselineAnchor constraintEqualToAnchor:port_tf.firstBaselineAnchor],
+        [port_tf.topAnchor constraintEqualToAnchor:key_tf.bottomAnchor constant:10.],
+        [port_tf.leadingAnchor constraintEqualToAnchor:title_tf.leadingAnchor],
+        [port_tf.widthAnchor constraintEqualToConstant:90.],
+
+        [builtin_cb.topAnchor constraintEqualToAnchor:port_tf.bottomAnchor constant:12.],
+        [builtin_cb.leadingAnchor constraintEqualToAnchor:title_tf.leadingAnchor],
+        [builtin_cb.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [connect_btn.topAnchor constraintEqualToAnchor:builtin_cb.bottomAnchor constant:18.],
+        [connect_btn.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [connect_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
+        [connect_btn.widthAnchor constraintGreaterThanOrEqualToConstant:88.],
+
+        [cancel_btn.trailingAnchor constraintEqualToAnchor:connect_btn.leadingAnchor constant:-12.],
+        [cancel_btn.centerYAnchor constraintEqualToAnchor:connect_btn.centerYAnchor],
+        [cancel_btn.widthAnchor constraintGreaterThanOrEqualToConstant:88.],
+    ]];
+
+    panel.initialFirstResponder = server_tf;
+    self.window = panel;
+}
+
+- (void)syncFieldsToProperties
+{
+    self.title = self.titleField.stringValue ?: @"";
+    self.server = self.serverField.stringValue ?: @"";
+    self.username = self.usernameField.stringValue ?: @"";
+    self.passwordEntered = self.passwordField.stringValue ?: @"";
+    self.keypath = self.keypathField.stringValue ?: @"";
+    self.port = self.portField.stringValue ?: @"";
+}
+
+- (IBAction)onUseBuiltinSSHChanged:(id) [[maybe_unused]] _sender
+{
+    self.useBuiltinSSH = (self.builtinSSHCheckbox.state == NSControlStateValueOn);
 }
 
 - (void)windowDidLoad
@@ -103,6 +306,14 @@ static bool ValidateFileExistence(const std::string &_filepath)
                               "SFTP connection sheet, tooltip for the built-in SSH checkbox in a sandboxed build");
     }
 
+    self.titleField.stringValue = self.title ?: @"";
+    self.serverField.stringValue = self.server ?: @"";
+    self.usernameField.stringValue = self.username ?: @"";
+    self.passwordField.stringValue = self.passwordEntered ?: @"";
+    self.keypathField.stringValue = self.keypath ?: @"";
+    self.portField.stringValue = self.port ?: @"";
+    self.builtinSSHCheckbox.state = m_UseBuiltinSSH ? NSControlStateValueOn : NSControlStateValueOff;
+
     [self updatePlaceholders];
     [self validate];
 }
@@ -112,10 +323,10 @@ static bool ValidateFileExistence(const std::string &_filepath)
     return m_UseBuiltinSSH;
 }
 
-// Set by the checkbox via its binding and from code: the placeholders and the validation always follow.
 - (void)setUseBuiltinSSH:(bool)_use_builtin_ssh
 {
     m_UseBuiltinSSH = _use_builtin_ssh;
+    self.builtinSSHCheckbox.state = m_UseBuiltinSSH ? NSControlStateValueOn : NSControlStateValueOff;
     [self updatePlaceholders];
     [self validate];
 }
@@ -145,6 +356,7 @@ static bool ValidateFileExistence(const std::string &_filepath)
 
 - (IBAction)OnConnect:(id) [[maybe_unused]] _sender
 {
+    [self syncFieldsToProperties];
     if( m_Original )
         m_Connection.uuid = m_Original->Uuid();
     else
@@ -179,6 +391,7 @@ static bool ValidateFileExistence(const std::string &_filepath)
                   completionHandler:^(NSInteger result) {
                     if( result == NSModalResponseOK ) {
                         self.keypath = panel.URL.path;
+                        self.keypathField.stringValue = self.keypath ?: @"";
                         [self validate];
                     }
                   }];
@@ -283,10 +496,14 @@ static bool ValidateFileExistence(const std::string &_filepath)
     const auto valid_password = [self validatePassword];
     const auto valid_keypath = [self validateKeypath];
     self.isValid = valid_server && valid_username && valid_port && valid_password && valid_keypath;
+    self.connectButton.enabled = self.isValid;
+    self.invalidPasswordIcon.hidden = !self.invalidPassword;
+    self.invalidKeypathIcon.hidden = !self.invalidKeypath;
 }
 
 - (void)controlTextDidChange:(NSNotification *) [[maybe_unused]] _obj
 {
+    [self syncFieldsToProperties];
     [self validate];
 }
 

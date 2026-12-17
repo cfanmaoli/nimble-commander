@@ -366,10 +366,95 @@ struct BackgroundFileOpener {
                                                    name:unmount_notif
                                                  object:nil];
 
-        NSNib *mynib = [[NSNib alloc] initWithNibNamed:@"InternalViewerController" bundle:Bundle()];
-        [mynib instantiateWithOwner:self topLevelObjects:nil];
+        [self setupGoToPositionPopover];
     }
     return self;
+}
+
+- (void)setupGoToPositionPopover
+{
+    using namespace nc::viewer;
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 208., 85.)];
+
+    NSTextField *const label = [NSTextField labelWithString:NSLocalizedString(@"Go to", "")];
+    label.translatesAutoresizingMaskIntoConstraints = false;
+    label.focusRingType = NSFocusRingTypeNone;
+    label.font = [NSFont systemFontOfSize:NSFont.systemFontSize];
+    label.textColor = NSColor.labelColor;
+    label.usesSingleLineMode = true;
+    [label setContentHuggingPriority:251 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [root addSubview:label];
+
+    NSPopUpButton *const kind_btn = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    kind_btn.translatesAutoresizingMaskIntoConstraints = false;
+    NSMenuItem *const pct_item = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Percentage (%)", "")
+                                                            action:nil
+                                                     keyEquivalent:@"1"];
+    pct_item.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    pct_item.tag = 0;
+    [kind_btn.menu addItem:pct_item];
+    NSMenuItem *const off_item = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Offset (B)", "")
+                                                            action:nil
+                                                     keyEquivalent:@"2"];
+    off_item.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    off_item.tag = 1;
+    [kind_btn.menu addItem:off_item];
+    [kind_btn selectItemAtIndex:0];
+    [root addSubview:kind_btn];
+    self.goToPositionKindButton = kind_btn;
+
+    NSTextField *const value_tf = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    value_tf.translatesAutoresizingMaskIntoConstraints = false;
+    value_tf.focusRingType = NSFocusRingTypeNone;
+    value_tf.editable = true;
+    value_tf.selectable = true;
+    value_tf.bordered = true;
+    value_tf.bezeled = true;
+    value_tf.drawsBackground = true;
+    value_tf.usesSingleLineMode = true;
+    value_tf.font = [NSFont systemFontOfSize:NSFont.systemFontSize];
+    [root addSubview:value_tf];
+    self.goToPositionValueTextField = value_tf;
+
+    NSButton *const go_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Go", "")
+                                                target:self
+                                                action:@selector(onGoToPositionActionClicked:)];
+    go_btn.translatesAutoresizingMaskIntoConstraints = false;
+    go_btn.bezelStyle = NSBezelStyleRounded;
+    go_btn.keyEquivalent = @"\r";
+    [root addSubview:go_btn];
+
+    kind_btn.nextKeyView = value_tf;
+    value_tf.nextKeyView = go_btn;
+    go_btn.nextKeyView = kind_btn;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [label.topAnchor constraintEqualToAnchor:root.topAnchor constant:20.],
+        [label.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20.],
+
+        [kind_btn.leadingAnchor constraintEqualToAnchor:label.trailingAnchor constant:8.],
+        [kind_btn.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20.],
+        [kind_btn.firstBaselineAnchor constraintEqualToAnchor:label.firstBaselineAnchor],
+
+        [value_tf.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:8.],
+        [value_tf.leadingAnchor constraintGreaterThanOrEqualToAnchor:root.leadingAnchor constant:20.],
+        [value_tf.widthAnchor constraintEqualToConstant:80.],
+
+        [go_btn.leadingAnchor constraintEqualToAnchor:value_tf.trailingAnchor constant:8.],
+        [go_btn.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20.],
+        [go_btn.centerYAnchor constraintEqualToAnchor:value_tf.centerYAnchor],
+        [go_btn.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-20.],
+        [go_btn.widthAnchor constraintGreaterThanOrEqualToConstant:65.],
+    ]];
+
+    NSViewController *const vc = [[NSViewController alloc] init];
+    vc.view = root;
+
+    NSPopover *const popover = [[NSPopover alloc] init];
+    popover.behavior = NSPopoverBehaviorTransient;
+    popover.contentViewController = vc;
+    popover.delegate = self;
+    self.goToPositionPopover = popover;
 }
 
 - (void)dealloc

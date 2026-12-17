@@ -1,24 +1,18 @@
-// Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2014-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
 #include <NimbleCommander/States/FilePanels/ExternalEditorInfo.h>
 #include "PreferencesWindowExternalEditorsTabNewEditorSheet.h"
 #include "PreferencesWindowExternalEditorsTab.h"
 #include "SettingsModernUI.h"
 #include <Utility/StringExtras.h>
 #include <Base/debug.h>
+#include <algorithm>
 
-static const auto g_TableViewDataType =
+static NSString *const g_TableViewDataType =
     @"com.magnumbytes.nc.pref.PreferencesWindowExternalEditorsTabPrivateTableViewDataType";
 
-@interface PreferencesWindowExternalEditorsTab ()
-
-@property(nonatomic) NSMutableArray *ExtEditors;
-@property(nonatomic) IBOutlet NSArrayController *ExtEditorsController;
-@property(nonatomic) IBOutlet NSTableView *TableView;
-@property(nonatomic) IBOutlet NSSegmentedControl *addRemove;
-
-- (IBAction)OnNewEditor:(id)sender;
-
-@end
+static const NSUserInterfaceItemIdentifier g_NameColumnID = @"editor.name";
+static const NSUserInterfaceItemIdentifier g_MaskColumnID = @"editor.mask";
 
 static bool AskUserToDeleteEditor()
 {
@@ -34,24 +28,31 @@ static bool AskUserToDeleteEditor()
     return [alert runModal] == NSAlertFirstButtonReturn;
 }
 
+@interface PreferencesWindowExternalEditorsTab ()
+
+@property(nonatomic) NSTableView *tableView;
+@property(nonatomic) NSSegmentedControl *addRemove;
+
+@end
+
 @implementation PreferencesWindowExternalEditorsTab {
-    NSMutableArray *m_Editors;
+    NSMutableArray<ExternalEditorInfo *> *m_Editors;
     ExternalEditorsStorage *m_ExternalEditorsStorage;
     bool m_ResizingColumns;
 }
-@synthesize ExtEditorsController;
-@synthesize TableView;
+
+@synthesize tableView;
 @synthesize addRemove;
 
 - (instancetype)initWithEditorsStorage:(ExternalEditorsStorage &)_storage
 {
-    self = [super init];
+    self = [super initWithNibName:nil bundle:nil];
     if( self ) {
         m_ExternalEditorsStorage = &_storage;
-        auto v = m_ExternalEditorsStorage->AllExternalEditors();
+        const auto v = m_ExternalEditorsStorage->AllExternalEditors();
         m_Editors = [NSMutableArray new];
         for( const auto &i : v ) {
-            ExternalEditorInfo *ed = [ExternalEditorInfo new];
+            ExternalEditorInfo *const ed = [ExternalEditorInfo new];
             ed.name = [NSString stringWithUTF8StdString:i->Name()];
             ed.path = [NSString stringWithUTF8StdString:i->Path()];
             ed.arguments = [NSString stringWithUTF8StdString:i->Arguments()];
@@ -62,39 +63,100 @@ static bool AskUserToDeleteEditor()
             [m_Editors addObject:ed];
         }
     }
-
     return self;
 }
 
 - (void)loadView
 {
-    [super loadView];
+    NSTableView *const table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    table.style = NSTableViewStylePlain;
+    table.backgroundColor = NSColor.clearColor;
+    table.usesAlternatingRowBackgroundColors = true;
+    table.allowsMultipleSelection = false;
+    table.allowsColumnReordering = false;
+    table.allowsTypeSelect = false;
+    table.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    table.gridStyleMask = NSTableViewSolidVerticalGridLineMask;
+    table.rowHeight = 26.;
+    table.intercellSpacing = NSMakeSize(0., 1.);
+    table.target = self;
+    table.doubleAction = @selector(onTableDoubleClick:);
+    [table registerForDraggedTypes:@[g_TableViewDataType]];
 
-    self.TableView.target = self;
-    self.TableView.doubleAction = @selector(OnTableDoubleClick:);
-    self.TableView.dataSource = self;
-    self.TableView.delegate = self;
-    [self.TableView registerForDraggedTypes:@[g_TableViewDataType]];
-    self.TableView.style = NSTableViewStylePlain;
-    self.TableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
-    if( self.TableView.tableColumns.count >= 2 ) {
-        NSTableColumn *const name_col = self.TableView.tableColumns.firstObject;
-        name_col.minWidth = 100.0;
-        name_col.maxWidth = 600.0;
-        name_col.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
+    NSTableColumn *const name_col = [[NSTableColumn alloc] initWithIdentifier:g_NameColumnID];
+    name_col.title = NSLocalizedStringFromTable(@"External editor", @"Preferences", "");
+    name_col.width = 240.;
+    name_col.minWidth = 120.;
+    name_col.maxWidth = 600.;
+    name_col.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
+    [table addTableColumn:name_col];
 
-        NSTableColumn *const mask_col = self.TableView.tableColumns.lastObject;
-        mask_col.minWidth = 80.0;
-        mask_col.maxWidth = 10000.0;
-        // Never allow dragging the trailing edge of the last column inward into dead space.
-        mask_col.resizingMask = NSTableColumnAutoresizingMask;
-    }
-    [self.TableView sizeLastColumnToFit];
-    NSView *const xib_view = self.view;
-    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
-                                                                  minimumWidth:640.0
+    NSTableColumn *const mask_col = [[NSTableColumn alloc] initWithIdentifier:g_MaskColumnID];
+    mask_col.title = NSLocalizedStringFromTable(@"File mask", @"Preferences", "");
+    mask_col.width = 360.;
+    mask_col.minWidth = 100.;
+    mask_col.maxWidth = 10000.;
+    // Never allow dragging the trailing edge of the last column inward into dead space.
+    mask_col.resizingMask = NSTableColumnAutoresizingMask;
+    [table addTableColumn:mask_col];
+
+    self.tableView = table;
+    table.dataSource = self;
+    table.delegate = self;
+
+    NCSettingsTableScrollView *const scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:table];
+
+    NSImage *const add_img = [NSImage imageNamed:NSImageNameAddTemplate];
+    NSImage *const remove_img = [NSImage imageNamed:NSImageNameRemoveTemplate];
+    NSSegmentedControl *const seg = [NSSegmentedControl segmentedControlWithImages:@[add_img, remove_img]
+                                                                      trackingMode:NSSegmentSwitchTrackingMomentary
+                                                                            target:self
+                                                                            action:@selector(onPlusMinus:)];
+    seg.translatesAutoresizingMaskIntoConstraints = false;
+    seg.segmentStyle = NSSegmentStyleSmallSquare;
+    [seg setWidth:26. forSegment:0];
+    [seg setWidth:26. forSegment:1];
+    self.addRemove = seg;
+
+    NCSettingsCaptionLabel *const caption = [NCSettingsCaptionLabel
+        captionWithText:NSLocalizedStringFromTable(@"When choosing an editor to start, editors are checked in order of "
+                                                   @"appearance in this list.",
+                                                   @"Preferences",
+                                                   "")];
+    caption.alignment = NSTextAlignmentRight;
+    [caption setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                      forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 680., 380.)];
+    [root addSubview:scroll];
+    [root addSubview:seg];
+    [root addSubview:caption];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [scroll.heightAnchor constraintGreaterThanOrEqualToConstant:200.],
+        [scroll.bottomAnchor constraintLessThanOrEqualToAnchor:seg.topAnchor constant:-10.],
+        [scroll.bottomAnchor constraintLessThanOrEqualToAnchor:caption.topAnchor constant:-8.],
+
+        [seg.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
+        [seg.bottomAnchor constraintLessThanOrEqualToAnchor:root.bottomAnchor],
+
+        [caption.leadingAnchor constraintGreaterThanOrEqualToAnchor:seg.trailingAnchor constant:12.],
+        [caption.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor],
+        [caption.centerYAnchor constraintEqualToAnchor:seg.centerYAnchor],
+        [caption.bottomAnchor constraintLessThanOrEqualToAnchor:root.bottomAnchor],
+    ]];
+
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:root
+                                                                  minimumWidth:620.0
                                                                  minimumHeight:360.0
-                                                                        insets:NSEdgeInsetsZero];
+                                                                        insets:NSEdgeInsetsMake(10., 24., 20., 24.)];
+
+    [self.tableView reloadData];
+    [self.tableView sizeLastColumnToFit];
+    [self updateRemoveButtonState];
 }
 
 - (void)viewDidLayout
@@ -105,10 +167,10 @@ static bool AskUserToDeleteEditor()
 
 - (void)fitLastColumn
 {
-    if( m_ResizingColumns || self.TableView == nil )
+    if( m_ResizingColumns || self.tableView == nil )
         return;
     m_ResizingColumns = true;
-    [self.TableView sizeLastColumnToFit];
+    [self.tableView sizeLastColumnToFit];
     m_ResizingColumns = false;
 }
 
@@ -132,110 +194,190 @@ static bool AskUserToDeleteEditor()
     return NSLocalizedStringFromTable(@"Editors", @"Preferences", "General preferences tab title");
 }
 
-- (NSMutableArray *)ExtEditors
+- (void)persistEditors
 {
-    return m_Editors;
-}
-
-- (void)setExtEditors:(NSMutableArray *)ExtEditors
-{
-    m_Editors = ExtEditors;
     std::vector<std::shared_ptr<ExternalEditorStartupInfo>> eds;
+    eds.reserve(m_Editors.count);
     for( ExternalEditorInfo *i in m_Editors )
         eds.emplace_back([i toStartupInfo]);
-
     m_ExternalEditorsStorage->SetExternalEditors(eds);
+}
+
+- (void)updateRemoveButtonState
+{
+    const NSInteger row = self.tableView.selectedRow;
+    const bool has_selection = row >= 0 && row < static_cast<NSInteger>(m_Editors.count);
+    [self.addRemove setEnabled:has_selection forSegment:1];
 }
 
 - (PreferencesWindowExternalEditorsTabNewEditorSheet *)createEditor
 {
-    PreferencesWindowExternalEditorsTabNewEditorSheet *sheet = [PreferencesWindowExternalEditorsTabNewEditorSheet new];
+    PreferencesWindowExternalEditorsTabNewEditorSheet *const sheet =
+        [PreferencesWindowExternalEditorsTabNewEditorSheet new];
     sheet.hasTerminal = !nc::base::AmISandboxed();
-    ;
     return sheet;
 }
 
-- (IBAction)OnNewEditor:(id) [[maybe_unused]] sender
+- (void)onNewEditor:(id) [[maybe_unused]] _sender
 {
-    auto sheet = [self createEditor];
+    PreferencesWindowExternalEditorsTabNewEditorSheet *const sheet = [self createEditor];
     sheet.Info = [ExternalEditorInfo new];
     sheet.Info.mask = @"*";
+    __weak PreferencesWindowExternalEditorsTab *weak_self = self;
     [sheet beginSheetForWindow:self.view.window
              completionHandler:^(NSModalResponse returnCode) {
-               if( returnCode == NSModalResponseOK )
-                   [self.ExtEditorsController insertObject:sheet.Info atArrangedObjectIndex:0];
+               PreferencesWindowExternalEditorsTab *const strong_self = weak_self;
+               if( !strong_self || returnCode != NSModalResponseOK )
+                   return;
+               [strong_self->m_Editors insertObject:sheet.Info atIndex:0];
+               [strong_self persistEditors];
+               [strong_self.tableView reloadData];
+               [strong_self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+               [strong_self updateRemoveButtonState];
              }];
 }
 
-- (void)OnTableDoubleClick:(id) [[maybe_unused]] table
+- (void)onTableDoubleClick:(id) [[maybe_unused]] _sender
 {
-    NSInteger row = [self.TableView clickedRow];
-    if( row >= static_cast<int>([self.ExtEditorsController.arrangedObjects count]) )
+    const NSInteger row = self.tableView.clickedRow;
+    if( row < 0 || row >= static_cast<NSInteger>(m_Editors.count) )
         return;
 
-    ExternalEditorInfo *item = [self.ExtEditorsController.arrangedObjects objectAtIndex:row];
-    auto sheet = [self createEditor];
+    ExternalEditorInfo *const item = m_Editors[row];
+    PreferencesWindowExternalEditorsTabNewEditorSheet *const sheet = [self createEditor];
     sheet.Info = [item copy];
+    __weak PreferencesWindowExternalEditorsTab *weak_self = self;
     [sheet beginSheetForWindow:self.view.window
              completionHandler:^(NSModalResponse returnCode) {
-               if( returnCode == NSModalResponseOK ) {
-                   [self.ExtEditorsController removeObjectAtArrangedObjectIndex:row];
-                   [self.ExtEditorsController insertObject:sheet.Info atArrangedObjectIndex:row];
-               }
+               PreferencesWindowExternalEditorsTab *const strong_self = weak_self;
+               if( !strong_self || returnCode != NSModalResponseOK )
+                   return;
+               if( row < 0 || row >= static_cast<NSInteger>(strong_self->m_Editors.count) )
+                   return;
+               strong_self->m_Editors[row] = sheet.Info;
+               [strong_self persistEditors];
+               [strong_self.tableView reloadData];
+               [strong_self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:false];
+               [strong_self updateRemoveButtonState];
              }];
 }
 
-- (NSDragOperation)tableView:(NSTableView *) [[maybe_unused]] aTableView
-                validateDrop:(id<NSDraggingInfo>) [[maybe_unused]] info
-                 proposedRow:(NSInteger) [[maybe_unused]] row
-       proposedDropOperation:(NSTableViewDropOperation)operation
+- (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _table_view
 {
-    return operation == NSTableViewDropOn ? NSDragOperationNone : NSDragOperationMove;
+    return static_cast<NSInteger>(m_Editors.count);
 }
 
-- (nullable id<NSPasteboardWriting>)tableView:(NSTableView *)_table_view pasteboardWriterForRow:(NSInteger)_row
+- (NSView *)tableView:(NSTableView *)_table_view viewForTableColumn:(NSTableColumn *)_table_column row:(NSInteger)_row
 {
-    auto data = [NSKeyedArchiver archivedDataWithRootObject:[NSNumber numberWithInteger:_row]
-                                      requiringSecureCoding:false
-                                                      error:nil];
-    NSPasteboardItem *pbitem = [[NSPasteboardItem alloc] init];
+    if( _row < 0 || _row >= static_cast<NSInteger>(m_Editors.count) )
+        return nil;
+
+    ExternalEditorInfo *const info = m_Editors[_row];
+    const bool is_mask = [_table_column.identifier isEqualToString:g_MaskColumnID];
+    NSString *const text = is_mask ? (info.mask ?: @"") : (info.name ?: @"");
+
+    NSTableCellView *cell = [_table_view makeViewWithIdentifier:_table_column.identifier owner:self];
+    if( !cell ) {
+        cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+        cell.identifier = _table_column.identifier;
+        NSTextField *const tf = [NSTextField labelWithString:@""];
+        tf.translatesAutoresizingMaskIntoConstraints = false;
+        tf.lineBreakMode = NSLineBreakByTruncatingTail;
+        tf.font = is_mask ? [NSFont monospacedSystemFontOfSize:13. weight:NSFontWeightRegular]
+                          : [NSFont systemFontOfSize:13.];
+        tf.textColor = is_mask ? NSColor.secondaryLabelColor : NSColor.labelColor;
+        [cell addSubview:tf];
+        cell.textField = tf;
+        [NSLayoutConstraint activateConstraints:@[
+            [tf.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:10.],
+            [tf.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-10.],
+            [tf.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+        ]];
+    }
+    cell.textField.stringValue = text;
+    return cell;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] _notification
+{
+    [self updateRemoveButtonState];
+}
+
+- (NSDragOperation)tableView:(NSTableView *) [[maybe_unused]] _table_view
+                validateDrop:(id<NSDraggingInfo>) [[maybe_unused]] _info
+                 proposedRow:(NSInteger) [[maybe_unused]] _row
+       proposedDropOperation:(NSTableViewDropOperation)_operation
+{
+    return _operation == NSTableViewDropOn ? NSDragOperationNone : NSDragOperationMove;
+}
+
+- (nullable id<NSPasteboardWriting>)tableView:(NSTableView *) [[maybe_unused]] _table_view
+                       pasteboardWriterForRow:(NSInteger)_row
+{
+    NSData *const data = [NSKeyedArchiver archivedDataWithRootObject:@(_row) requiringSecureCoding:true error:nil];
+    if( !data )
+        return nil;
+    NSPasteboardItem *const pbitem = [[NSPasteboardItem alloc] init];
     [pbitem setData:data forType:g_TableViewDataType];
     return pbitem;
 }
 
-- (BOOL)tableView:(NSTableView *) [[maybe_unused]] aTableView
-       acceptDrop:(id<NSDraggingInfo>)info
-              row:(NSInteger)drag_to
-    dropOperation:(NSTableViewDropOperation) [[maybe_unused]] operation
+- (BOOL)tableView:(NSTableView *) [[maybe_unused]] _table_view
+       acceptDrop:(id<NSDraggingInfo>)_info
+              row:(NSInteger)_drag_to
+    dropOperation:(NSTableViewDropOperation) [[maybe_unused]] _operation
 {
-    NSData *data = [info.draggingPasteboard dataForType:g_TableViewDataType];
-    NSNumber *ind = [NSKeyedUnarchiver unarchivedObjectOfClass:NSNumber.class fromData:data error:nil];
-    NSInteger drag_from = ind.integerValue;
-
-    if( drag_to == drag_from ||    // same index, above
-        drag_to == drag_from + 1 ) // same index, below
+    NSData *const data = [_info.draggingPasteboard dataForType:g_TableViewDataType];
+    if( !data )
+        return false;
+    NSNumber *const ind = [NSKeyedUnarchiver unarchivedObjectOfClass:NSNumber.class fromData:data error:nil];
+    if( !ind )
         return false;
 
-    assert(drag_from < static_cast<long>([self.ExtEditorsController.arrangedObjects count]));
-    if( drag_from < drag_to )
-        drag_to--;
+    const NSInteger count = static_cast<NSInteger>(m_Editors.count);
+    const NSInteger drag_from = ind.integerValue;
+    if( drag_from < 0 || drag_from >= count )
+        return false;
 
-    ExternalEditorInfo *item = [self.ExtEditorsController.arrangedObjects objectAtIndex:drag_from];
-    [self.ExtEditorsController removeObject:item];
-    [self.ExtEditorsController insertObject:item atArrangedObjectIndex:drag_to];
+    if( _drag_to == drag_from ||    // same index, above
+        _drag_to == drag_from + 1 ) // same index, below
+        return false;
+
+    NSInteger target = _drag_to;
+    if( drag_from < target )
+        target--;
+    target = std::clamp<NSInteger>(target, 0, count - 1);
+
+    ExternalEditorInfo *const item = m_Editors[drag_from];
+    [m_Editors removeObjectAtIndex:drag_from];
+    [m_Editors insertObject:item atIndex:target];
+    [self persistEditors];
+    [self.tableView reloadData];
+    [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:target] byExtendingSelection:false];
+    [self updateRemoveButtonState];
     return true;
 }
 
-- (IBAction)onPlusMinus:(id)sender
+- (void)onPlusMinus:(id)_sender
 {
-    const auto segment = self.addRemove.selectedSegment;
+    const NSInteger segment = self.addRemove.selectedSegment;
     if( segment == 0 ) {
-        [self OnNewEditor:sender];
+        [self onNewEditor:_sender];
     }
     else if( segment == 1 ) {
-        if( self.ExtEditorsController.canRemove )
-            if( AskUserToDeleteEditor() )
-                [self.ExtEditorsController remove:sender];
+        const NSInteger row = self.tableView.selectedRow;
+        if( row < 0 || row >= static_cast<NSInteger>(m_Editors.count) )
+            return;
+        if( AskUserToDeleteEditor() ) {
+            [m_Editors removeObjectAtIndex:row];
+            [self persistEditors];
+            [self.tableView reloadData];
+            if( m_Editors.count > 0 ) {
+                const NSInteger next_row = std::min<NSInteger>(row, static_cast<NSInteger>(m_Editors.count) - 1);
+                [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:next_row] byExtendingSelection:false];
+            }
+            [self updateRemoveButtonState];
+        }
     }
 }
 

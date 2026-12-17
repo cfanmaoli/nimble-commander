@@ -4,8 +4,10 @@
 #include <Panel/UI/PanelViewPresentationItemsColoringFilter.h>
 #include "PreferencesWindowPanelsTabColoringFilterSheet.h"
 #include "PreferencesWindowThemesControls.h"
+#include "SettingsModernUI.h"
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
+#include <algorithm>
 #include <cmath>
 
 using nc::ThemeAppearance;
@@ -106,21 +108,6 @@ using nc::ThemeAppearance;
             [self sendAction:self.action to:self.target];
         }
     }
-}
-
-- (void)observeValueForKeyPath:(NSString *)keyPath
-                      ofObject:(id)object
-                        change:(NSDictionary *) [[maybe_unused]] change
-                       context:(void *) [[maybe_unused]] context
-{
-    if( [keyPath isEqualToString:@"color"] )
-        if( NSColorWell *cw = nc::objc_cast<NSColorWell>(object) ) {
-            if( cw.color != m_Color ) {
-                m_Color = cw.color;
-                m_Description.stringValue = [m_Color toHexString];
-                [self sendAction:self.action to:self.target];
-            }
-        }
 }
 
 - (NSColor *)color
@@ -368,20 +355,18 @@ using nc::ThemeAppearance;
 
 @end
 
-@interface PreferencesWindowThemesTabColoringRulesControl ()
-@property(nonatomic) IBOutlet NSView *carrier;
-@property(nonatomic) IBOutlet NSTableView *table;
-@property(nonatomic) IBOutlet NSSegmentedControl *plusMinus;
-
+@interface PreferencesWindowThemesTabColoringRulesControl () <NSTableViewDataSource, NSTableViewDelegate>
+@property(nonatomic) NSTableView *table;
+@property(nonatomic) NSSegmentedControl *plusMinus;
 @end
 
-static const auto g_PreferencesWindowThemesTabColoringRulesControlDataType =
+static NSString *const g_PreferencesWindowThemesTabColoringRulesControlDataType =
     @"PreferencesWindowThemesTabColoringRulesControlDataType";
 
 @implementation PreferencesWindowThemesTabColoringRulesControl {
     std::vector<nc::panel::PresentationItemsColoringRule> m_Rules;
 }
-@synthesize carrier;
+
 @synthesize table;
 @synthesize plusMinus;
 
@@ -389,25 +374,69 @@ static const auto g_PreferencesWindowThemesTabColoringRulesControlDataType =
 {
     self = [super initWithFrame:frameRect];
     if( self ) {
+        NSTableView *const tbl = [[NSTableView alloc] initWithFrame:NSZeroRect];
+        tbl.style = NSTableViewStylePlain;
+        tbl.backgroundColor = NSColor.clearColor;
+        tbl.usesAlternatingRowBackgroundColors = true;
+        tbl.allowsMultipleSelection = false;
+        tbl.allowsColumnReordering = false;
+        tbl.allowsColumnResizing = false;
+        tbl.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
+        tbl.rowHeight = 20.;
+        tbl.intercellSpacing = NSMakeSize(3., 2.);
+        [tbl registerForDraggedTypes:@[g_PreferencesWindowThemesTabColoringRulesControlDataType]];
 
-        NSNib *nib = [[NSNib alloc] initWithNibNamed:@"PreferencesWindowThemesTabColoringRulesControl" bundle:nil];
-        [nib instantiateWithOwner:self topLevelObjects:nil];
+        auto make_col = [&](NSString *_ident,
+                            NSString *_title_key,
+                            CGFloat _width,
+                            NSTextAlignment _align,
+                            NSTableColumnResizingOptions _mask) {
+            NSTableColumn *const col = [[NSTableColumn alloc] initWithIdentifier:_ident];
+            col.title = NSLocalizedStringFromTable(_title_key, @"Preferences", "");
+            col.headerCell.alignment = _align;
+            col.width = _width;
+            col.minWidth = _mask == NSTableColumnNoResizing ? _width : 50.;
+            col.maxWidth = _mask == NSTableColumnNoResizing ? _width : 1000.;
+            col.resizingMask = _mask;
+            return col;
+        };
+        [tbl addTableColumn:make_col(@"name", @"Name", 88., NSTextAlignmentLeft, NSTableColumnAutoresizingMask)];
+        [tbl addTableColumn:make_col(@"unfocused", @"Regular", 54., NSTextAlignmentCenter, NSTableColumnNoResizing)];
+        [tbl addTableColumn:make_col(@"focused", @"Focused", 54., NSTextAlignmentCenter, NSTableColumnNoResizing)];
+        [tbl addTableColumn:make_col(@"filter", @"Filter", 54., NSTextAlignmentCenter, NSTableColumnNoResizing)];
+        self.table = tbl;
+        tbl.dataSource = self;
+        tbl.delegate = self;
 
-        auto v = self.carrier;
-        v.translatesAutoresizingMaskIntoConstraints = false;
-        [self addSubview:self.carrier];
+        NCSettingsTableScrollView *const scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:tbl];
+        scroll.cornerRadius = 6.;
+        [tbl sizeToFit];
 
-        auto views = NSDictionaryOfVariableBindings(v);
-        [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|[v]|"
-                                                                     options:0
-                                                                     metrics:nil
-                                                                       views:views]];
-        [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|[v]|"
-                                                                     options:0
-                                                                     metrics:nil
-                                                                       views:views]];
+        NSImage *const add_img = [NSImage imageNamed:NSImageNameAddTemplate];
+        NSImage *const remove_img = [NSImage imageNamed:NSImageNameRemoveTemplate];
+        NSSegmentedControl *const seg = [NSSegmentedControl segmentedControlWithImages:@[add_img, remove_img]
+                                                                          trackingMode:NSSegmentSwitchTrackingMomentary
+                                                                                target:self
+                                                                                action:@selector(onPlusMinusButton:)];
+        seg.translatesAutoresizingMaskIntoConstraints = false;
+        seg.controlSize = NSControlSizeSmall;
+        seg.segmentStyle = NSSegmentStyleSmallSquare;
+        [seg setWidth:23. forSegment:0];
+        [seg setWidth:23. forSegment:1];
+        self.plusMinus = seg;
 
-        [self.table registerForDraggedTypes:@[g_PreferencesWindowThemesTabColoringRulesControlDataType]];
+        [self addSubview:scroll];
+        [self addSubview:seg];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [scroll.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [scroll.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [scroll.topAnchor constraintEqualToAnchor:self.topAnchor constant:2.],
+            [scroll.bottomAnchor constraintEqualToAnchor:seg.topAnchor constant:-3.],
+
+            [seg.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [seg.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        ]];
     }
     return self;
 }
@@ -433,15 +462,16 @@ static const auto g_PreferencesWindowThemesTabColoringRulesControlDataType =
 - (void)onColorChanged:(id)sender
 {
     if( NSColorWell *cw = nc::objc_cast<NSColorWell>(sender) ) {
-        if( const long row_no = [self.table rowForView:cw]; row_no >= 0 ) {
+        if( const long row_no = [self.table rowForView:cw];
+            row_no >= 0 && row_no < static_cast<long>(m_Rules.size()) ) {
             const long col_no = [self.table columnForView:cw];
             NSColor *new_color = cw.color;
-            if( col_no == 1 && m_Rules.at(row_no).regular != new_color ) {
-                m_Rules.at(row_no).regular = new_color;
+            if( col_no == 1 && m_Rules[row_no].regular != new_color ) {
+                m_Rules[row_no].regular = new_color;
                 [self commit];
             }
-            if( col_no == 2 && m_Rules.at(row_no).focused != new_color ) {
-                m_Rules.at(row_no).focused = new_color;
+            if( col_no == 2 && m_Rules[row_no].focused != new_color ) {
+                m_Rules[row_no].focused = new_color;
                 [self commit];
             }
         }
@@ -452,7 +482,7 @@ static const auto g_PreferencesWindowThemesTabColoringRulesControlDataType =
     viewForTableColumn:(NSTableColumn *)tableColumn
                    row:(NSInteger)row
 {
-    if( row >= static_cast<int>(m_Rules.size()) )
+    if( row < 0 || row >= static_cast<NSInteger>(m_Rules.size()) )
         return nil;
 
     auto &r = m_Rules[row];
@@ -580,11 +610,11 @@ static const auto g_PreferencesWindowThemesTabColoringRulesControlDataType =
 
 - (void)controlTextDidEndEditing:(NSNotification *)obj
 {
-    NSTextField *tf = obj.object;
+    NSTextField *const tf = nc::objc_cast<NSTextField>(obj.object);
     if( !tf )
         return;
-    if( const long row_no = [self.table rowForView:tf]; row_no >= 0 ) {
-        auto new_value = tf.stringValue ? tf.stringValue.UTF8String : "";
+    if( const long row_no = [self.table rowForView:tf]; row_no >= 0 && row_no < static_cast<long>(m_Rules.size()) ) {
+        const char *const new_value = tf.stringValue.UTF8String ?: "";
         if( m_Rules[row_no].name != new_value ) {
             m_Rules[row_no].name = new_value;
             [self commit];
@@ -595,16 +625,21 @@ static const auto g_PreferencesWindowThemesTabColoringRulesControlDataType =
 - (void)onColoringFilterClicked:(id)sender
 {
     if( auto button = nc::objc_cast<NSButton>(sender) )
-        if( const long row_no = [self.table rowForView:button]; row_no >= 0 ) {
+        if( const long row_no = [self.table rowForView:button];
+            row_no >= 0 && row_no < static_cast<long>(m_Rules.size()) ) {
             auto sheet =
                 [[PreferencesWindowPanelsTabColoringFilterSheet alloc] initWithFilter:m_Rules.at(row_no).filter];
+            __weak PreferencesWindowThemesTabColoringRulesControl *weak_self = self;
             [sheet beginSheetForWindow:self.window
                      completionHandler:^(NSModalResponse returnCode) {
-                       if( returnCode != NSModalResponseOK )
+                       PreferencesWindowThemesTabColoringRulesControl *const strong_self = weak_self;
+                       if( !strong_self || returnCode != NSModalResponseOK )
                            return;
-                       if( sheet.filter != self->m_Rules.at(row_no).filter ) {
-                           self->m_Rules.at(row_no).filter = sheet.filter;
-                           [self commit];
+                       if( row_no < 0 || row_no >= static_cast<long>(strong_self->m_Rules.size()) )
+                           return;
+                       if( sheet.filter != strong_self->m_Rules.at(row_no).filter ) {
+                           strong_self->m_Rules.at(row_no).filter = sheet.filter;
+                           [strong_self commit];
                        }
                      }];
         }
@@ -618,15 +653,15 @@ static const auto g_PreferencesWindowThemesTabColoringRulesControlDataType =
     return operation == NSTableViewDropOn ? NSDragOperationNone : NSDragOperationMove;
 }
 
-- (BOOL)tableView:(NSTableView *) [[maybe_unused]] aTableView
-    writeRowsWithIndexes:(NSIndexSet *)rowIndexes
-            toPasteboard:(NSPasteboard *)pboard
+- (nullable id<NSPasteboardWriting>)tableView:(NSTableView *) [[maybe_unused]] aTableView
+                       pasteboardWriterForRow:(NSInteger)_row
 {
-    NSPasteboardItem *const item = [NSPasteboardItem new];
-    [item setData:[NSKeyedArchiver archivedDataWithRootObject:rowIndexes requiringSecureCoding:false error:nil]
-          forType:g_PreferencesWindowThemesTabColoringRulesControlDataType];
-    [pboard clearContents];
-    return [pboard writeObjects:@[item]];
+    NSData *const data = [NSKeyedArchiver archivedDataWithRootObject:@(_row) requiringSecureCoding:true error:nil];
+    if( !data )
+        return nil;
+    NSPasteboardItem *const item = [[NSPasteboardItem alloc] init];
+    [item setData:data forType:g_PreferencesWindowThemesTabColoringRulesControlDataType];
+    return item;
 }
 
 - (BOOL)tableView:(NSTableView *) [[maybe_unused]] aTableView
@@ -634,27 +669,33 @@ static const auto g_PreferencesWindowThemesTabColoringRulesControlDataType =
               row:(NSInteger)drag_to
     dropOperation:(NSTableViewDropOperation) [[maybe_unused]] operation
 {
-    auto data = [info.draggingPasteboard dataForType:g_PreferencesWindowThemesTabColoringRulesControlDataType];
-    NSIndexSet *inds = [NSKeyedUnarchiver unarchivedObjectOfClass:NSIndexSet.class fromData:data error:nil];
-    NSInteger drag_from = inds.firstIndex;
-
-    if( drag_to == drag_from ||    // same index, above
-        drag_to == drag_from + 1 ) // same index, below
+    NSData *const data = [info.draggingPasteboard dataForType:g_PreferencesWindowThemesTabColoringRulesControlDataType];
+    if( !data )
+        return false;
+    NSNumber *const ind = [NSKeyedUnarchiver unarchivedObjectOfClass:NSNumber.class fromData:data error:nil];
+    if( !ind )
+        return false;
+    const NSInteger count = static_cast<NSInteger>(m_Rules.size());
+    const NSInteger drag_from = ind.integerValue;
+    if( drag_from < 0 || drag_from >= count )
         return false;
 
-    assert(drag_from < static_cast<int>(m_Rules.size()));
+    const NSInteger clamped_to = std::clamp<NSInteger>(drag_to, 0, count);
+    if( clamped_to == drag_from ||    // same index, above
+        clamped_to == drag_from + 1 ) // same index, below
+        return false;
 
     auto i = std::begin(m_Rules);
-    if( drag_from < drag_to )
-        std::rotate(i + drag_from, i + drag_from + 1, i + drag_to);
+    if( drag_from < clamped_to )
+        std::rotate(i + drag_from, i + drag_from + 1, i + clamped_to);
     else
-        std::rotate(i + drag_to, i + drag_from, i + drag_from + 1);
+        std::rotate(i + clamped_to, i + drag_from, i + drag_from + 1);
     [self.table reloadData];
     [self commit];
     return true;
 }
 
-- (IBAction)onPlusMinusButton:(id) [[maybe_unused]] sender
+- (void)onPlusMinusButton:(id) [[maybe_unused]] sender
 {
     const auto segment = self.plusMinus.selectedSegment;
     if( segment == 0 ) {
@@ -664,7 +705,7 @@ static const auto g_PreferencesWindowThemesTabColoringRulesControlDataType =
     }
     else if( segment == 1 ) {
         const auto row = self.table.selectedRow;
-        if( row < 0 )
+        if( row < 0 || row >= static_cast<NSInteger>(m_Rules.size()) )
             return;
         m_Rules.erase(begin(m_Rules) + row);
         [self.table reloadData];

@@ -2,6 +2,7 @@
 // Subject to GNU General Public License version 3.
 #include "DeepCompareWindowController.h"
 #include "../PanelAux.h"
+#include "../PanelView.h"
 #include <Base/dispatch_cpp.h>
 #include <NimbleCommander/Core/Alert.h>
 #include <Operations/Copying.h>
@@ -1805,7 +1806,7 @@ std::pair<NSColor *, NSColor *> ActionBadgeColors(const dc::Entry &_entry, dc::S
           alignment:NSTextAlignmentLeft
            sortable:true];
 
-    NSScrollView *const scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    NSScrollView *const scroll = [[NCPanelOverlayScrollView alloc] initWithFrame:NSZeroRect];
     scroll.translatesAutoresizingMaskIntoConstraints = false;
     scroll.documentView = m_Table;
     scroll.hasVerticalScroller = true;

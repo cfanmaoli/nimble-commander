@@ -34,13 +34,79 @@ static const std::chrono::milliseconds g_PoolViewAppearTimeout = std::chrono::mi
 {
     using namespace nc::ops;
     dispatch_assert_main_queue();
-    self = [super initWithNibName:@"PoolViewController" bundle:Bundle()];
+    self = [super initWithNibName:nil bundle:nil];
     if( self ) {
         m_IndexToShow = -1;
         m_Pool = _pool.shared_from_this();
         m_Pool->ObserveUnticketed(Pool::NotifyAboutChange, nc::objc_callback(self, @selector(poolDidChangeCallback)));
     }
     return self;
+}
+
+- (void)loadView
+{
+    NCOpsPoolView *const root = [[NCOpsPoolView alloc] initWithFrame:NSMakeRect(0., 0., 540., 38.)];
+    root.translatesAutoresizingMaskIntoConstraints = false;
+
+    NSView *const idle_holder = [[NSView alloc] initWithFrame:NSZeroRect];
+    idle_holder.translatesAutoresizingMaskIntoConstraints = false;
+    [root addSubview:idle_holder];
+    self.idleViewHolder = idle_holder;
+
+    NSView *const brief_holder = [[NSView alloc] initWithFrame:NSZeroRect];
+    brief_holder.translatesAutoresizingMaskIntoConstraints = false;
+    [brief_holder setContentHuggingPriority:200 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [root addSubview:brief_holder];
+    self.briefViewHolder = brief_holder;
+
+    auto make_arrow = [&](NSImageName _img, SEL _action) {
+        NSButton *const btn = [[NSButton alloc] initWithFrame:NSZeroRect];
+        btn.translatesAutoresizingMaskIntoConstraints = false;
+        btn.bordered = false;
+        btn.buttonType = NSButtonTypeMomentaryChange;
+        btn.image = [NSImage imageNamed:_img];
+        btn.imagePosition = NSImageOnly;
+        btn.imageScaling = NSImageScaleProportionallyDown;
+        btn.hidden = true;
+        btn.target = self;
+        btn.action = _action;
+        [root addSubview:btn];
+        return btn;
+    };
+
+    NSButton *const up = make_arrow(@"NSAscendingSortIndicator", @selector(onUpButtonClicked:));
+    NSButton *const down = make_arrow(@"NSDescendingSortIndicator", @selector(onDownButtonClicked:));
+    self.upButton = up;
+    self.downButton = down;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [root.heightAnchor constraintEqualToConstant:38.],
+        [root.widthAnchor constraintGreaterThanOrEqualToConstant:325.],
+        [root.widthAnchor constraintLessThanOrEqualToConstant:540.],
+
+        [idle_holder.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [idle_holder.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [idle_holder.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [idle_holder.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+
+        [up.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [up.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [up.widthAnchor constraintEqualToConstant:24.],
+        [up.heightAnchor constraintEqualToConstant:19.],
+
+        [down.topAnchor constraintEqualToAnchor:up.bottomAnchor],
+        [down.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [down.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+        [down.widthAnchor constraintEqualToConstant:24.],
+        [down.heightAnchor constraintEqualToConstant:19.],
+
+        [brief_holder.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [brief_holder.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:24.],
+        [brief_holder.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-6.],
+        [brief_holder.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+    ]];
+
+    self.view = root;
 }
 
 - (void)poolDidChangeCallback

@@ -21,10 +21,13 @@ using namespace std::literals;
 
 static const auto g_FavoritesWindowControllerDragDataType = @"com.magnumbytes.nc.FavoritesWindowControllerDragDataType";
 
-@interface FavoritesWindowController ()
-@property(nonatomic) IBOutlet NSTableView *table;
-@property(nonatomic) IBOutlet NSSegmentedControl *buttons;
-@property(nonatomic) IBOutlet NSMenu *optionsMenu;
+@interface FavoritesWindow : NCSheetWithHotkeys
+@end
+
+@interface FavoritesWindowController () <NSWindowDelegate>
+@property(nonatomic) NSTableView *table;
+@property(nonatomic) NSSegmentedControl *buttons;
+@property(nonatomic) NSMenu *optionsMenu;
 
 @end
 
@@ -45,13 +48,107 @@ static const auto g_FavoritesWindowControllerDragDataType = @"com.magnumbytes.nc
 
 - (id)initWithFavoritesStorage:(std::function<FavoriteLocationsStorage &()>)_favorites_storage
 {
-    self = [super initWithWindowNibName:NSStringFromClass(self.class)];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         m_Storage = _favorites_storage;
         m_Favorites = m_Storage().Favorites();
         m_IsCommitingFavorites = false;
     }
     return self;
+}
+
+- (void)loadWindow
+{
+    FavoritesWindow *const win = [[FavoritesWindow alloc]
+        initWithContentRect:NSMakeRect(0., 0., 556., 382.)
+                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
+                    backing:NSBackingStoreBuffered
+                      defer:true];
+    win.title = NSLocalizedString(@"Favorites", "");
+    win.releasedWhenClosed = false;
+    win.allowsToolTipsWhenApplicationIsInactive = false;
+    win.minSize = NSMakeSize(400., 300.);
+    win.frameAutosaveName = @"Favorites";
+    win.tabbingMode = NSWindowTabbingModeDisallowed;
+    win.delegate = self;
+
+    NSView *const content = win.contentView;
+
+    NSTableView *const tbl = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    tbl.usesAlternatingRowBackgroundColors = true;
+    tbl.allowsMultipleSelection = false;
+    tbl.allowsColumnReordering = false;
+    tbl.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    tbl.rowHeight = 20.;
+    tbl.dataSource = self;
+    tbl.delegate = self;
+
+    NSTableColumn *const title_col = [[NSTableColumn alloc] initWithIdentifier:@"Title"];
+    title_col.title = NSLocalizedString(@"Title", "");
+    title_col.width = 116.;
+    title_col.minWidth = 80.;
+    title_col.maxWidth = 300.;
+    title_col.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
+    [tbl addTableColumn:title_col];
+
+    NSTableColumn *const loc_col = [[NSTableColumn alloc] initWithIdentifier:@"Location"];
+    loc_col.title = NSLocalizedString(@"Location", "");
+    loc_col.width = 383.;
+    loc_col.minWidth = 150.;
+    loc_col.maxWidth = 10000.;
+    loc_col.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
+    [tbl addTableColumn:loc_col];
+
+    NSScrollView *const scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    scroll.translatesAutoresizingMaskIntoConstraints = false;
+    scroll.hasVerticalScroller = true;
+    scroll.hasHorizontalScroller = false;
+    scroll.autohidesScrollers = true;
+    scroll.borderType = NSBezelBorder;
+    scroll.documentView = tbl;
+    [content addSubview:scroll];
+    self.table = tbl;
+
+    NSSegmentedControl *const seg = [NSSegmentedControl segmentedControlWithImages:@[
+        [NSImage imageNamed:NSImageNameAddTemplate],
+        [NSImage imageNamed:NSImageNameRemoveTemplate],
+        [NSImage imageNamed:NSImageNameActionTemplate],
+    ]
+                                                                      trackingMode:NSSegmentSwitchTrackingMomentary
+                                                                            target:self
+                                                                            action:@selector(onButtonClicked:)];
+    seg.translatesAutoresizingMaskIntoConstraints = false;
+    seg.segmentStyle = NSSegmentStyleSmallSquare;
+    [seg setWidth:23. forSegment:0];
+    [seg setWidth:23. forSegment:1];
+    [seg setWidth:23. forSegment:2];
+    [seg setEnabled:false forSegment:1];
+    [seg setToolTip:@"^V" forSegment:0];
+    [seg setToolTip:@"^X" forSegment:1];
+    [seg setToolTip:@"^O" forSegment:2];
+    [content addSubview:seg];
+    self.buttons = seg;
+
+    NSMenu *const opt_menu = [[NSMenu alloc] initWithTitle:@""];
+    NSMenuItem *const reset_item =
+        [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Reset to Default Favorites", "")
+                                   action:@selector(onResetToDefaultFavorites:)
+                            keyEquivalent:@""];
+    reset_item.target = self;
+    [opt_menu addItem:reset_item];
+    self.optionsMenu = opt_menu;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [scroll.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [seg.topAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:8.],
+        [seg.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
+        [seg.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
+    ]];
+
+    self.window = win;
 }
 
 - (void)windowDidLoad
@@ -362,9 +459,6 @@ static const auto g_FavoritesWindowControllerDragDataType = @"com.magnumbytes.nc
     return m_ProvideCurrentUniformPaths;
 }
 
-@end
-
-@interface FavoritesWindow : NCSheetWithHotkeys
 @end
 
 @implementation FavoritesWindow

@@ -12,58 +12,58 @@
 
 // using namespace nc::ops;
 
-@interface NCOpsAttrsChangingDialog ()
+@interface NCOpsAttrsChangingDialog () <NSWindowDelegate>
 
-@property(strong, nonatomic) IBOutlet NSTextField *titleLabel;
+@property(strong, nonatomic) NSTextField *titleLabel;
 
-@property(strong, nonatomic) IBOutlet NSStackView *stackView;
-@property(strong, nonatomic) IBOutlet NSView *permissionsBlockView;
-@property(strong, nonatomic) IBOutlet NSView *ownageBlockView;
-@property(strong, nonatomic) IBOutlet NSView *flagsBlockView;
-@property(strong, nonatomic) IBOutlet NSView *timesBlockView;
+@property(strong, nonatomic) NSStackView *stackView;
+@property(strong, nonatomic) NSView *permissionsBlockView;
+@property(strong, nonatomic) NSView *ownageBlockView;
+@property(strong, nonatomic) NSView *flagsBlockView;
+@property(strong, nonatomic) NSView *timesBlockView;
 
-@property(strong, nonatomic) IBOutlet NSButton *permUsrR;
-@property(strong, nonatomic) IBOutlet NSButton *permUsrW;
-@property(strong, nonatomic) IBOutlet NSButton *permUsrX;
-@property(strong, nonatomic) IBOutlet NSButton *permGrpR;
-@property(strong, nonatomic) IBOutlet NSButton *permGrpW;
-@property(strong, nonatomic) IBOutlet NSButton *permGrpX;
-@property(strong, nonatomic) IBOutlet NSButton *permOthR;
-@property(strong, nonatomic) IBOutlet NSButton *permOthW;
-@property(strong, nonatomic) IBOutlet NSButton *permOthX;
-@property(strong, nonatomic) IBOutlet NSButton *permSUID;
-@property(strong, nonatomic) IBOutlet NSButton *permSGID;
-@property(strong, nonatomic) IBOutlet NSButton *permSticky;
+@property(strong, nonatomic) NSButton *permUsrR;
+@property(strong, nonatomic) NSButton *permUsrW;
+@property(strong, nonatomic) NSButton *permUsrX;
+@property(strong, nonatomic) NSButton *permGrpR;
+@property(strong, nonatomic) NSButton *permGrpW;
+@property(strong, nonatomic) NSButton *permGrpX;
+@property(strong, nonatomic) NSButton *permOthR;
+@property(strong, nonatomic) NSButton *permOthW;
+@property(strong, nonatomic) NSButton *permOthX;
+@property(strong, nonatomic) NSButton *permSUID;
+@property(strong, nonatomic) NSButton *permSGID;
+@property(strong, nonatomic) NSButton *permSticky;
 
-@property(strong, nonatomic) IBOutlet NSPopUpButton *userPopup;
-@property(strong, nonatomic) IBOutlet NSPopUpButton *groupPopup;
+@property(strong, nonatomic) NSPopUpButton *userPopup;
+@property(strong, nonatomic) NSPopUpButton *groupPopup;
 
-@property(strong, nonatomic) IBOutlet NSButton *flagUAppend;
-@property(strong, nonatomic) IBOutlet NSButton *flagUImmutable;
-@property(strong, nonatomic) IBOutlet NSButton *flagUHidden;
-@property(strong, nonatomic) IBOutlet NSButton *flagUNodump;
-@property(strong, nonatomic) IBOutlet NSButton *flagUOpaque;
-@property(strong, nonatomic) IBOutlet NSButton *flagUTracked;
-@property(strong, nonatomic) IBOutlet NSButton *flagUCompressed;
-@property(strong, nonatomic) IBOutlet NSButton *flagUDataVault;
-@property(strong, nonatomic) IBOutlet NSButton *flagSAppend;
-@property(strong, nonatomic) IBOutlet NSButton *flagSImmutable;
-@property(strong, nonatomic) IBOutlet NSButton *flagSArchived;
-@property(strong, nonatomic) IBOutlet NSButton *flagSNounlink;
-@property(strong, nonatomic) IBOutlet NSButton *flagSRestricted;
-@property(strong, nonatomic) IBOutlet NSButton *flagSFirmlink;
-@property(strong, nonatomic) IBOutlet NSButton *flagSDataless;
+@property(strong, nonatomic) NSButton *flagUAppend;
+@property(strong, nonatomic) NSButton *flagUImmutable;
+@property(strong, nonatomic) NSButton *flagUHidden;
+@property(strong, nonatomic) NSButton *flagUNodump;
+@property(strong, nonatomic) NSButton *flagUOpaque;
+@property(strong, nonatomic) NSButton *flagUTracked;
+@property(strong, nonatomic) NSButton *flagUCompressed;
+@property(strong, nonatomic) NSButton *flagUDataVault;
+@property(strong, nonatomic) NSButton *flagSAppend;
+@property(strong, nonatomic) NSButton *flagSImmutable;
+@property(strong, nonatomic) NSButton *flagSArchived;
+@property(strong, nonatomic) NSButton *flagSNounlink;
+@property(strong, nonatomic) NSButton *flagSRestricted;
+@property(strong, nonatomic) NSButton *flagSFirmlink;
+@property(strong, nonatomic) NSButton *flagSDataless;
 
-@property(strong, nonatomic) IBOutlet NSDatePicker *timesATime;
-@property(strong, nonatomic) IBOutlet NSButton *timesATimeCheckbox;
-@property(strong, nonatomic) IBOutlet NSDatePicker *timesMTime;
-@property(strong, nonatomic) IBOutlet NSButton *timesMTimeCheckbox;
-@property(strong, nonatomic) IBOutlet NSDatePicker *timesCTime;
-@property(strong, nonatomic) IBOutlet NSButton *timesCTimeCheckbox;
-@property(strong, nonatomic) IBOutlet NSDatePicker *timesBTime;
-@property(strong, nonatomic) IBOutlet NSButton *timesBTimeCheckbox;
+@property(strong, nonatomic) NSDatePicker *timesATime;
+@property(strong, nonatomic) NSButton *timesATimeCheckbox;
+@property(strong, nonatomic) NSDatePicker *timesMTime;
+@property(strong, nonatomic) NSButton *timesMTimeCheckbox;
+@property(strong, nonatomic) NSDatePicker *timesCTime;
+@property(strong, nonatomic) NSButton *timesCTimeCheckbox;
+@property(strong, nonatomic) NSDatePicker *timesBTime;
+@property(strong, nonatomic) NSButton *timesBTimeCheckbox;
 
-@property(strong, nonatomic) IBOutlet NSButton *processSubfolders;
+@property(strong, nonatomic) NSButton *processSubfolders;
 @end
 
 namespace nc::ops::attr {
@@ -158,8 +158,7 @@ static const auto g_MixedOwnageTitle = @"[???]";
     if( !all_equal(begin(_items), end(_items), [](auto &i) { return i.Host(); }) )
         throw std::invalid_argument("NCOpsAttrsChangingDialog: input items must have a same vfs host");
 
-    const auto nib_path = [Bundle() pathForResource:@"AttrsChangingDialog" ofType:@"nib"];
-    self = [super initWithWindowNibPath:nib_path owner:self];
+    self = [super initWithWindowNibName:@""];
     if( !self )
         return nil;
 
@@ -183,6 +182,513 @@ static const auto g_MixedOwnageTitle = @"[???]";
     return self;
 }
 
+- (NSView *)buildPermissionsBlock
+{
+    using namespace nc::ops;
+    NSView *const block = [[NSView alloc] initWithFrame:NSZeroRect];
+    block.translatesAutoresizingMaskIntoConstraints = false;
+    [block setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+    [block setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                    forOrientation:NSLayoutConstraintOrientationVertical];
+
+    auto make_lbl = ^(NSString *title, NSTextAlignment align) {
+      NSTextField *const tf = [NSTextField labelWithString:title];
+      tf.translatesAutoresizingMaskIntoConstraints = false;
+      tf.alignment = align;
+      [block addSubview:tf];
+      return tf;
+    };
+    auto make_perm_cb = ^(NSString *title) {
+      NSButton *const cb = [NSButton checkboxWithTitle:title target:self action:@selector(onPermCheckbox:)];
+      cb.translatesAutoresizingMaskIntoConstraints = false;
+      cb.allowsMixedState = true;
+      [block addSubview:cb];
+      return cb;
+    };
+
+    NSTextField *const read_lbl = make_lbl(NSLocalizedString(@"Read", ""), NSTextAlignmentCenter);
+    NSTextField *const write_lbl = make_lbl(NSLocalizedString(@"Write", ""), NSTextAlignmentCenter);
+    NSTextField *const exec_lbl = make_lbl(NSLocalizedString(@"Exec", ""), NSTextAlignmentCenter);
+
+    NSTextField *const owner_lbl = make_lbl(NSLocalizedString(@"Owner:", ""), NSTextAlignmentRight);
+    NSTextField *const group_lbl = make_lbl(NSLocalizedString(@"Group:", ""), NSTextAlignmentRight);
+    NSTextField *const others_lbl = make_lbl(NSLocalizedString(@"Others:", ""), NSTextAlignmentRight);
+
+    self.permUsrR = make_perm_cb(@"");
+    self.permUsrW = make_perm_cb(@"");
+    self.permUsrX = make_perm_cb(@"");
+    self.permGrpR = make_perm_cb(@"");
+    self.permGrpW = make_perm_cb(@"");
+    self.permGrpX = make_perm_cb(@"");
+    self.permOthR = make_perm_cb(@"");
+    self.permOthW = make_perm_cb(@"");
+    self.permOthX = make_perm_cb(@"");
+
+    NSTextField *const add_lbl = make_lbl(NSLocalizedString(@"Additional access rights", ""), NSTextAlignmentLeft);
+    self.permSUID = make_perm_cb(NSLocalizedString(@"Set UID on execution", ""));
+    self.permSGID = make_perm_cb(NSLocalizedString(@"Set GID on execution", ""));
+    self.permSticky = make_perm_cb(NSLocalizedString(@"Sticky bit", ""));
+
+    NSBox *const sep = [[NSBox alloc] initWithFrame:NSZeroRect];
+    sep.translatesAutoresizingMaskIntoConstraints = false;
+    sep.boxType = NSBoxSeparator;
+    [block addSubview:sep];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [read_lbl.topAnchor constraintEqualToAnchor:block.topAnchor constant:12.],
+        [write_lbl.firstBaselineAnchor constraintEqualToAnchor:read_lbl.firstBaselineAnchor],
+        [exec_lbl.firstBaselineAnchor constraintEqualToAnchor:read_lbl.firstBaselineAnchor],
+        [write_lbl.leadingAnchor constraintEqualToAnchor:read_lbl.trailingAnchor constant:6.],
+        [exec_lbl.leadingAnchor constraintEqualToAnchor:write_lbl.trailingAnchor constant:6.],
+        [exec_lbl.trailingAnchor constraintEqualToAnchor:block.centerXAnchor constant:-16.],
+
+        [self.permUsrR.topAnchor constraintEqualToAnchor:read_lbl.bottomAnchor constant:8.],
+        [self.permUsrR.centerXAnchor constraintEqualToAnchor:read_lbl.centerXAnchor],
+        [self.permUsrW.centerXAnchor constraintEqualToAnchor:write_lbl.centerXAnchor],
+        [self.permUsrW.centerYAnchor constraintEqualToAnchor:self.permUsrR.centerYAnchor],
+        [self.permUsrX.centerXAnchor constraintEqualToAnchor:exec_lbl.centerXAnchor],
+        [self.permUsrX.centerYAnchor constraintEqualToAnchor:self.permUsrR.centerYAnchor],
+
+        [self.permGrpR.topAnchor constraintEqualToAnchor:self.permUsrR.bottomAnchor constant:6.],
+        [self.permGrpR.centerXAnchor constraintEqualToAnchor:read_lbl.centerXAnchor],
+        [self.permGrpW.centerXAnchor constraintEqualToAnchor:write_lbl.centerXAnchor],
+        [self.permGrpW.centerYAnchor constraintEqualToAnchor:self.permGrpR.centerYAnchor],
+        [self.permGrpX.centerXAnchor constraintEqualToAnchor:exec_lbl.centerXAnchor],
+        [self.permGrpX.centerYAnchor constraintEqualToAnchor:self.permGrpR.centerYAnchor],
+
+        [self.permOthR.topAnchor constraintEqualToAnchor:self.permGrpR.bottomAnchor constant:6.],
+        [self.permOthR.centerXAnchor constraintEqualToAnchor:read_lbl.centerXAnchor],
+        [self.permOthW.centerXAnchor constraintEqualToAnchor:write_lbl.centerXAnchor],
+        [self.permOthW.centerYAnchor constraintEqualToAnchor:self.permOthR.centerYAnchor],
+        [self.permOthX.centerXAnchor constraintEqualToAnchor:exec_lbl.centerXAnchor],
+        [self.permOthX.centerYAnchor constraintEqualToAnchor:self.permOthR.centerYAnchor],
+        [self.permOthR.bottomAnchor constraintEqualToAnchor:block.bottomAnchor constant:-12.],
+
+        [owner_lbl.trailingAnchor constraintEqualToAnchor:self.permUsrR.leadingAnchor constant:-8.],
+        [owner_lbl.centerYAnchor constraintEqualToAnchor:self.permUsrR.centerYAnchor],
+        [owner_lbl.leadingAnchor constraintGreaterThanOrEqualToAnchor:block.leadingAnchor constant:20.],
+        [owner_lbl.widthAnchor constraintGreaterThanOrEqualToConstant:55.],
+
+        [group_lbl.trailingAnchor constraintEqualToAnchor:owner_lbl.trailingAnchor],
+        [group_lbl.centerYAnchor constraintEqualToAnchor:self.permGrpR.centerYAnchor],
+        [group_lbl.leadingAnchor constraintGreaterThanOrEqualToAnchor:block.leadingAnchor constant:20.],
+        [group_lbl.widthAnchor constraintGreaterThanOrEqualToConstant:55.],
+
+        [others_lbl.trailingAnchor constraintEqualToAnchor:owner_lbl.trailingAnchor],
+        [others_lbl.centerYAnchor constraintEqualToAnchor:self.permOthR.centerYAnchor],
+        [others_lbl.leadingAnchor constraintGreaterThanOrEqualToAnchor:block.leadingAnchor constant:20.],
+        [others_lbl.widthAnchor constraintGreaterThanOrEqualToConstant:55.],
+
+        [add_lbl.leadingAnchor constraintEqualToAnchor:block.centerXAnchor constant:16.],
+        [add_lbl.firstBaselineAnchor constraintEqualToAnchor:exec_lbl.firstBaselineAnchor],
+        [add_lbl.trailingAnchor constraintLessThanOrEqualToAnchor:block.trailingAnchor constant:-20.],
+
+        [self.permSUID.leadingAnchor constraintEqualToAnchor:add_lbl.leadingAnchor],
+        [self.permSUID.centerYAnchor constraintEqualToAnchor:self.permUsrX.centerYAnchor],
+        [self.permSUID.trailingAnchor constraintLessThanOrEqualToAnchor:block.trailingAnchor constant:-20.],
+
+        [self.permSGID.leadingAnchor constraintEqualToAnchor:add_lbl.leadingAnchor],
+        [self.permSGID.topAnchor constraintEqualToAnchor:self.permSUID.bottomAnchor constant:6.],
+        [self.permSGID.trailingAnchor constraintLessThanOrEqualToAnchor:block.trailingAnchor constant:-20.],
+
+        [self.permSticky.leadingAnchor constraintEqualToAnchor:add_lbl.leadingAnchor],
+        [self.permSticky.topAnchor constraintEqualToAnchor:self.permSGID.bottomAnchor constant:6.],
+        [self.permSticky.trailingAnchor constraintLessThanOrEqualToAnchor:block.trailingAnchor constant:-20.],
+
+        [sep.leadingAnchor constraintEqualToAnchor:block.leadingAnchor constant:20.],
+        [sep.trailingAnchor constraintEqualToAnchor:block.trailingAnchor constant:-20.],
+        [sep.bottomAnchor constraintEqualToAnchor:block.bottomAnchor],
+    ]];
+
+    return block;
+}
+
+- (NSView *)buildFlagsBlock
+{
+    using namespace nc::ops;
+    NSView *const block = [[NSView alloc] initWithFrame:NSZeroRect];
+    block.translatesAutoresizingMaskIntoConstraints = false;
+    [block setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+    [block setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                    forOrientation:NSLayoutConstraintOrientationVertical];
+
+    NSTextField *const user_hdr = [NSTextField labelWithString:NSLocalizedString(@"User flags", "")];
+    user_hdr.translatesAutoresizingMaskIntoConstraints = false;
+    [block addSubview:user_hdr];
+
+    NSTextField *const sys_hdr = [NSTextField labelWithString:NSLocalizedString(@"System flags", "")];
+    sys_hdr.translatesAutoresizingMaskIntoConstraints = false;
+    [block addSubview:sys_hdr];
+
+    auto make_flag = ^(NSString *title, NSString *tooltip, bool enabled) {
+      NSButton *const cb = [NSButton checkboxWithTitle:title
+                                                target:enabled ? self : nil
+                                                action:enabled ? @selector(onFlagCheckbox:) : nil];
+      cb.translatesAutoresizingMaskIntoConstraints = false;
+      cb.toolTip = tooltip;
+      cb.enabled = enabled;
+      [block addSubview:cb];
+      return cb;
+    };
+
+    self.flagUAppend = make_flag(NSLocalizedString(@"Append-only", ""), @"UF_APPEND", true);
+    self.flagUImmutable = make_flag(NSLocalizedString(@"Immutable", ""), @"UF_IMMUTABLE", true);
+    self.flagUHidden = make_flag(NSLocalizedString(@"Hidden", ""), @"UF_HIDDEN", true);
+    self.flagUNodump = make_flag(NSLocalizedString(@"No dump", ""), @"UF_NODUMP", true);
+    self.flagUOpaque = make_flag(NSLocalizedString(@"Opaque", ""), @"UF_OPAQUE", true);
+    self.flagUTracked = make_flag(NSLocalizedString(@"Tracked", ""), @"UF_TRACKED", true);
+    self.flagUCompressed = make_flag(NSLocalizedString(@"Compressed", ""), @"UF_COMPRESSED", false);
+    self.flagUDataVault = make_flag(NSLocalizedString(@"Data vault", ""), @"UF_DATAVAULT", false);
+
+    self.flagSAppend = make_flag(NSLocalizedString(@"Append-only", ""), @"SF_APPEND", true);
+    self.flagSImmutable = make_flag(NSLocalizedString(@"Immutable", ""), @"SF_IMMUTABLE", true);
+    self.flagSArchived = make_flag(NSLocalizedString(@"Archived", ""), @"SF_ARCHIVED", true);
+    self.flagSNounlink = make_flag(NSLocalizedString(@"No unlink", ""), @"SF_NOUNLINK", true);
+    self.flagSRestricted = make_flag(NSLocalizedString(@"Restricted", ""), @"SF_RESTRICTED", true);
+    self.flagSFirmlink = make_flag(NSLocalizedString(@"Firmlink", ""), @"SF_FIRMLINK", true);
+    self.flagSDataless = make_flag(NSLocalizedString(@"Dataless", ""), @"SF_DATALESS", false);
+
+    NSBox *const sep = [[NSBox alloc] initWithFrame:NSZeroRect];
+    sep.translatesAutoresizingMaskIntoConstraints = false;
+    sep.boxType = NSBoxSeparator;
+    [block addSubview:sep];
+
+    NSArray<NSButton *> *const user_flags = @[
+        self.flagUAppend,
+        self.flagUImmutable,
+        self.flagUHidden,
+        self.flagUNodump,
+        self.flagUOpaque,
+        self.flagUTracked,
+        self.flagUCompressed,
+        self.flagUDataVault,
+    ];
+    NSArray<NSButton *> *const sys_flags = @[
+        self.flagSAppend,
+        self.flagSImmutable,
+        self.flagSArchived,
+        self.flagSNounlink,
+        self.flagSRestricted,
+        self.flagSFirmlink,
+        self.flagSDataless,
+    ];
+
+    NSMutableArray<NSLayoutConstraint *> *const c = [NSMutableArray arrayWithArray:@[
+        [user_hdr.topAnchor constraintEqualToAnchor:block.topAnchor constant:12.],
+        [user_hdr.widthAnchor constraintGreaterThanOrEqualToConstant:100.],
+        [user_hdr.leadingAnchor constraintGreaterThanOrEqualToAnchor:block.leadingAnchor constant:20.],
+        [user_hdr.trailingAnchor constraintEqualToAnchor:block.centerXAnchor constant:-16.],
+
+        [sys_hdr.firstBaselineAnchor constraintEqualToAnchor:user_hdr.firstBaselineAnchor],
+        [sys_hdr.leadingAnchor constraintEqualToAnchor:block.centerXAnchor constant:16.],
+        [sys_hdr.trailingAnchor constraintLessThanOrEqualToAnchor:block.trailingAnchor constant:-20.],
+
+        [sep.topAnchor constraintEqualToAnchor:self.flagUDataVault.bottomAnchor constant:12.],
+        [sep.leadingAnchor constraintEqualToAnchor:block.leadingAnchor constant:20.],
+        [sep.trailingAnchor constraintEqualToAnchor:block.trailingAnchor constant:-20.],
+        [sep.bottomAnchor constraintEqualToAnchor:block.bottomAnchor],
+    ]];
+
+    NSView *prev = user_hdr;
+    for( NSUInteger i = 0; i < user_flags.count; ++i ) {
+        NSButton *const b = user_flags[i];
+        [c addObject:[b.topAnchor constraintEqualToAnchor:prev.bottomAnchor constant:(i == 0 ? 6. : 4.)]];
+        [c addObject:[b.leadingAnchor constraintEqualToAnchor:user_hdr.leadingAnchor]];
+        [c addObject:[b.trailingAnchor constraintLessThanOrEqualToAnchor:block.centerXAnchor constant:-8.]];
+        prev = b;
+    }
+
+    prev = sys_hdr;
+    for( NSUInteger i = 0; i < sys_flags.count; ++i ) {
+        NSButton *const b = sys_flags[i];
+        [c addObject:[b.topAnchor constraintEqualToAnchor:prev.bottomAnchor constant:(i == 0 ? 6. : 4.)]];
+        [c addObject:[b.leadingAnchor constraintEqualToAnchor:sys_hdr.leadingAnchor]];
+        [c addObject:[b.trailingAnchor constraintLessThanOrEqualToAnchor:block.trailingAnchor constant:-20.]];
+        prev = b;
+    }
+
+    [NSLayoutConstraint activateConstraints:c];
+    return block;
+}
+
+- (NSView *)buildOwnageBlock
+{
+    using namespace nc::ops;
+    NSView *const block = [[NSView alloc] initWithFrame:NSZeroRect];
+    block.translatesAutoresizingMaskIntoConstraints = false;
+    [block setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+    [block setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                    forOrientation:NSLayoutConstraintOrientationVertical];
+
+    NSTextField *const owner_lbl = [NSTextField labelWithString:NSLocalizedString(@"Owner:", "")];
+    owner_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    owner_lbl.alignment = NSTextAlignmentRight;
+    [block addSubview:owner_lbl];
+
+    NSTextField *const group_lbl = [NSTextField labelWithString:NSLocalizedString(@"Group:", "")];
+    group_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    group_lbl.alignment = NSTextAlignmentRight;
+    [block addSubview:group_lbl];
+
+    NSPopUpButton *const user_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    user_popup.translatesAutoresizingMaskIntoConstraints = false;
+    user_popup.target = self;
+    user_popup.action = @selector(onOwnagePopup:);
+    [block addSubview:user_popup];
+    self.userPopup = user_popup;
+
+    NSPopUpButton *const group_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    group_popup.translatesAutoresizingMaskIntoConstraints = false;
+    group_popup.target = self;
+    group_popup.action = @selector(onOwnagePopup:);
+    [block addSubview:group_popup];
+    self.groupPopup = group_popup;
+
+    NSBox *const sep = [[NSBox alloc] initWithFrame:NSZeroRect];
+    sep.translatesAutoresizingMaskIntoConstraints = false;
+    sep.boxType = NSBoxSeparator;
+    [block addSubview:sep];
+
+    NSLayoutConstraint *const center_c = [user_popup.centerXAnchor constraintEqualToAnchor:block.centerXAnchor];
+    center_c.priority = NSLayoutPriorityDefaultHigh;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [owner_lbl.leadingAnchor constraintEqualToAnchor:block.leadingAnchor constant:20.],
+        [owner_lbl.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [user_popup.topAnchor constraintEqualToAnchor:block.topAnchor constant:12.],
+        [user_popup.leadingAnchor constraintEqualToAnchor:owner_lbl.trailingAnchor constant:8.],
+        [user_popup.trailingAnchor constraintLessThanOrEqualToAnchor:block.trailingAnchor constant:-20.],
+        [user_popup.firstBaselineAnchor constraintEqualToAnchor:owner_lbl.firstBaselineAnchor],
+        [user_popup.widthAnchor constraintGreaterThanOrEqualToConstant:200.],
+        [user_popup.widthAnchor constraintLessThanOrEqualToConstant:300.],
+        center_c,
+
+        [group_lbl.leadingAnchor constraintEqualToAnchor:block.leadingAnchor constant:20.],
+        [group_lbl.trailingAnchor constraintEqualToAnchor:owner_lbl.trailingAnchor],
+        [group_lbl.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [group_popup.topAnchor constraintEqualToAnchor:user_popup.bottomAnchor constant:10.],
+        [group_popup.leadingAnchor constraintEqualToAnchor:group_lbl.trailingAnchor constant:8.],
+        [group_popup.trailingAnchor constraintEqualToAnchor:user_popup.trailingAnchor],
+        [group_popup.widthAnchor constraintEqualToAnchor:user_popup.widthAnchor],
+        [group_popup.firstBaselineAnchor constraintEqualToAnchor:group_lbl.firstBaselineAnchor],
+        [group_popup.bottomAnchor constraintEqualToAnchor:block.bottomAnchor constant:-12.],
+
+        [sep.leadingAnchor constraintEqualToAnchor:block.leadingAnchor constant:20.],
+        [sep.trailingAnchor constraintEqualToAnchor:block.trailingAnchor constant:-20.],
+        [sep.bottomAnchor constraintEqualToAnchor:block.bottomAnchor],
+    ]];
+
+    return block;
+}
+
+- (NSView *)buildTimesBlock
+{
+    using namespace nc::ops;
+    NSView *const block = [[NSView alloc] initWithFrame:NSZeroRect];
+    block.translatesAutoresizingMaskIntoConstraints = false;
+    [block setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+    [block setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                    forOrientation:NSLayoutConstraintOrientationVertical];
+
+    struct TimeRow {
+        NSString *label;
+        SEL setAction;
+        NSDatePicker *__strong *pickerOut;
+        NSButton *__strong *checkOut;
+    };
+
+    NSDatePicker *a_dp = nil, *m_dp = nil, *c_dp = nil, *b_dp = nil;
+    NSButton *a_cb = nil, *m_cb = nil, *c_cb = nil, *b_cb = nil;
+
+    const TimeRow rows[] = {
+        {NSLocalizedString(@"Access time:", ""), @selector(onTimesSetATime:), &a_dp, &a_cb},
+        {NSLocalizedString(@"Modify time:", ""), @selector(onTimesSetMTime:), &m_dp, &m_cb},
+        {NSLocalizedString(@"Change time:", ""), @selector(onTimesSetCTime:), &c_dp, &c_cb},
+        {NSLocalizedString(@"Create time:", ""), @selector(onTimesSetBTime:), &b_dp, &b_cb},
+    };
+
+    NSMutableArray<NSLayoutConstraint *> *const c = [NSMutableArray array];
+    NSTextField *first_lbl = nil;
+    NSDatePicker *prev_dp = nil;
+
+    for( const auto &row : rows ) {
+        NSTextField *const lbl = [NSTextField labelWithString:row.label];
+        lbl.translatesAutoresizingMaskIntoConstraints = false;
+        lbl.alignment = NSTextAlignmentRight;
+        [block addSubview:lbl];
+
+        NSButton *const cb = [NSButton checkboxWithTitle:@"" target:self action:@selector(onTimesCheckboxClicked:)];
+        cb.translatesAutoresizingMaskIntoConstraints = false;
+        cb.state = NSControlStateValueOn;
+        [block addSubview:cb];
+
+        NSDatePicker *const dp = [[NSDatePicker alloc] initWithFrame:NSZeroRect];
+        dp.translatesAutoresizingMaskIntoConstraints = false;
+        dp.datePickerStyle = NSDatePickerStyleTextField;
+        dp.datePickerElements = NSDatePickerElementFlagYearMonthDay | NSDatePickerElementFlagHourMinuteSecond;
+        dp.bezeled = true;
+        dp.drawsBackground = true;
+        dp.target = self;
+        dp.action = @selector(onTimeChanged:);
+        [block addSubview:dp];
+
+        NSButton *const now_btn = [NSButton buttonWithTitle:@"\u2190" target:self action:row.setAction];
+        now_btn.translatesAutoresizingMaskIntoConstraints = false;
+        now_btn.bezelStyle = NSBezelStyleRounded;
+        [block addSubview:now_btn];
+
+        *row.pickerOut = dp;
+        *row.checkOut = cb;
+
+        [c addObject:[lbl.leadingAnchor constraintGreaterThanOrEqualToAnchor:block.leadingAnchor constant:20.]];
+        [c addObject:[lbl.widthAnchor constraintGreaterThanOrEqualToConstant:90.]];
+        if( first_lbl == nil ) {
+            first_lbl = lbl;
+            [c addObject:[dp.topAnchor constraintEqualToAnchor:block.topAnchor constant:12.]];
+            [c addObject:[dp.centerXAnchor constraintEqualToAnchor:block.centerXAnchor constant:16.]];
+        }
+        else {
+            [c addObject:[lbl.trailingAnchor constraintEqualToAnchor:first_lbl.trailingAnchor]];
+            [c addObject:[dp.topAnchor constraintEqualToAnchor:prev_dp.bottomAnchor constant:4.]];
+            [c addObject:[dp.leadingAnchor constraintEqualToAnchor:prev_dp.leadingAnchor]];
+        }
+
+        [c addObject:[cb.leadingAnchor constraintEqualToAnchor:lbl.trailingAnchor constant:8.]];
+        [c addObject:[dp.leadingAnchor constraintEqualToAnchor:cb.trailingAnchor constant:2.]];
+        [c addObject:[now_btn.leadingAnchor constraintEqualToAnchor:dp.trailingAnchor constant:6.]];
+        [c addObject:[now_btn.trailingAnchor constraintLessThanOrEqualToAnchor:block.trailingAnchor constant:-20.]];
+
+        [c addObject:[lbl.firstBaselineAnchor constraintEqualToAnchor:dp.firstBaselineAnchor]];
+        [c addObject:[cb.centerYAnchor constraintEqualToAnchor:dp.centerYAnchor]];
+        [c addObject:[now_btn.firstBaselineAnchor constraintEqualToAnchor:dp.firstBaselineAnchor]];
+
+        prev_dp = dp;
+    }
+
+    self.timesATime = a_dp;
+    self.timesATimeCheckbox = a_cb;
+    self.timesMTime = m_dp;
+    self.timesMTimeCheckbox = m_cb;
+    self.timesCTime = c_dp;
+    self.timesCTimeCheckbox = c_cb;
+    self.timesBTime = b_dp;
+    self.timesBTimeCheckbox = b_cb;
+
+    NSBox *const sep = [[NSBox alloc] initWithFrame:NSZeroRect];
+    sep.translatesAutoresizingMaskIntoConstraints = false;
+    sep.boxType = NSBoxSeparator;
+    [block addSubview:sep];
+
+    [c addObject:[prev_dp.bottomAnchor constraintEqualToAnchor:block.bottomAnchor constant:-12.]];
+    [c addObject:[sep.leadingAnchor constraintEqualToAnchor:block.leadingAnchor constant:20.]];
+    [c addObject:[sep.trailingAnchor constraintEqualToAnchor:block.trailingAnchor constant:-20.]];
+    [c addObject:[sep.bottomAnchor constraintEqualToAnchor:block.bottomAnchor]];
+
+    [NSLayoutConstraint activateConstraints:c];
+    return block;
+}
+
+- (void)loadWindow
+{
+    using namespace nc::ops;
+    const auto style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
+    NSWindow *const win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0., 0., 400., 120.)
+                                                      styleMask:style
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:true];
+    win.releasedWhenClosed = false;
+    win.allowsToolTipsWhenApplicationIsInactive = false;
+    win.autorecalculatesKeyViewLoop = true;
+    win.delegate = self;
+
+    NSView *const content = win.contentView;
+    content.wantsLayer = true;
+
+    NSTextField *const title = [NSTextField labelWithString:@""];
+    title.translatesAutoresizingMaskIntoConstraints = false;
+    title.alignment = NSTextAlignmentCenter;
+    [content addSubview:title];
+    self.titleLabel = title;
+
+    NSBox *const top_sep = [[NSBox alloc] initWithFrame:NSZeroRect];
+    top_sep.translatesAutoresizingMaskIntoConstraints = false;
+    top_sep.boxType = NSBoxSeparator;
+    [content addSubview:top_sep];
+
+    NSStackView *const stack = [[NSStackView alloc] initWithFrame:NSZeroRect];
+    stack.translatesAutoresizingMaskIntoConstraints = false;
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeCenterX;
+    stack.distribution = NSStackViewDistributionEqualSpacing;
+    stack.spacing = 0.;
+    [stack setHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [stack setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+    [stack setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+    [stack setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                    forOrientation:NSLayoutConstraintOrientationVertical];
+    [content addSubview:stack];
+    self.stackView = stack;
+
+    self.permissionsBlockView = [self buildPermissionsBlock];
+    self.flagsBlockView = [self buildFlagsBlock];
+    self.ownageBlockView = [self buildOwnageBlock];
+    self.timesBlockView = [self buildTimesBlock];
+
+    NSButton *const sub_cb = [NSButton checkboxWithTitle:NSLocalizedString(@"Process subfolders", "")
+                                                  target:self
+                                                  action:@selector(onProcessSubfolder:)];
+    sub_cb.translatesAutoresizingMaskIntoConstraints = false;
+    [content addSubview:sub_cb];
+    self.processSubfolders = sub_cb;
+
+    NSButton *const cancel_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Cancel", "")
+                                                    target:self
+                                                    action:@selector(onCancel:)];
+    cancel_btn.translatesAutoresizingMaskIntoConstraints = false;
+    cancel_btn.bezelStyle = NSBezelStyleRounded;
+    cancel_btn.keyEquivalent = @"\x1b";
+    [content addSubview:cancel_btn];
+
+    NSButton *const ok_btn = [NSButton buttonWithTitle:NSLocalizedString(@"OK", "")
+                                                target:self
+                                                action:@selector(onOK:)];
+    ok_btn.translatesAutoresizingMaskIntoConstraints = false;
+    ok_btn.bezelStyle = NSBezelStyleRounded;
+    ok_btn.keyEquivalent = @"\r";
+    [content addSubview:ok_btn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [title.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [title.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [title.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [top_sep.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:12.],
+        [top_sep.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:12.],
+        [top_sep.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-12.],
+
+        [stack.topAnchor constraintEqualToAnchor:top_sep.bottomAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+
+        [sub_cb.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [sub_cb.firstBaselineAnchor constraintEqualToAnchor:cancel_btn.firstBaselineAnchor],
+
+        [cancel_btn.leadingAnchor constraintGreaterThanOrEqualToAnchor:sub_cb.trailingAnchor constant:8.],
+        [cancel_btn.centerYAnchor constraintEqualToAnchor:ok_btn.centerYAnchor],
+        [cancel_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [ok_btn.topAnchor constraintEqualToAnchor:stack.bottomAnchor constant:12.],
+        [ok_btn.leadingAnchor constraintEqualToAnchor:cancel_btn.trailingAnchor constant:12.],
+        [ok_btn.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [ok_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
+        [ok_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+    ]];
+
+    self.window = win;
+}
+
 - (void)windowDidLoad
 {
     using namespace nc::ops::attr;
@@ -190,16 +696,21 @@ static const auto g_MixedOwnageTitle = @"[???]";
     self.processSubfolders.hidden = !m_ItemsHaveDirectories;
     self.titleLabel.stringValue = Title(m_Items);
 
+    auto add_block = ^(NSView *block) {
+      [self.stackView addArrangedSubview:block];
+      [block.widthAnchor constraintEqualToAnchor:self.stackView.widthAnchor].active = true;
+    };
     if( m_AccessRightsBlockShown )
-        [self.stackView addArrangedSubview:self.permissionsBlockView];
+        add_block(self.permissionsBlockView);
     if( m_FlagsBlockShown )
-        [self.stackView addArrangedSubview:self.flagsBlockView];
+        add_block(self.flagsBlockView);
     if( m_OwnageBlockShown )
-        [self.stackView addArrangedSubview:self.ownageBlockView];
+        add_block(self.ownageBlockView);
     if( m_TimesBlockShown )
-        [self.stackView addArrangedSubview:self.timesBlockView];
+        add_block(self.timesBlockView);
 
     [self.window updateConstraintsIfNeeded];
+    [self.window recalculateKeyViewLoop];
 
     [self populate];
 }

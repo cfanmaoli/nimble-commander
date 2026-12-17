@@ -77,6 +77,8 @@ class NativeHost;
  */
 - (bool)askToResetDefaults;
 
+- (void)attachMainMenuRefsWithRecentlyClosedMenu:(NSMenu *)_recently_closed toolsMenu:(NSMenu *)_tools;
+
 /** Returns all main windows currently present. */
 @property(nonatomic, readonly) const std::vector<NCMainWindowController *> &mainWindowControllers;
 
