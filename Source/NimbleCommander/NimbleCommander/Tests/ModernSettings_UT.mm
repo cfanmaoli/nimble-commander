@@ -281,6 +281,27 @@ TEST_CASE(PREFIX "FormView responsive reflow and flexible height constraint")
     REQUIRE(form.subviews.count > 0);
     const CGFloat stack_x = form.subviews[0].frame.origin.x;
     CHECK(stack_x == std::floor(stack_x));
+
+    // Caption labels round to integral width and even height so trailing controls inside rows with subtitles
+    // never land on half-point Y coordinates.
+    NCSettingsCaptionLabel *const caption = [NCSettingsCaptionLabel captionWithText:@"Supported shells: bash, zsh"];
+    const NSSize cap_size = caption.intrinsicContentSize;
+    CHECK(cap_size.width == std::floor(cap_size.width));
+    CHECK(cap_size.height == std::floor(cap_size.height));
+    CHECK(static_cast<long>(cap_size.height) % 2 == 0);
+
+    NSTextField *const cmd_field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    cmd_field.translatesAutoresizingMaskIntoConstraints = NO;
+    cmd_field.stringValue = @"/bin/zsh";
+    NCSettingsCard *const sub_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [sub_card addRow:[NCSettingsRow rowWithTitle:@"Command"
+                                        subtitle:@"Supported shells: bash, zsh"
+                                    trailingView:cmd_field]];
+    [form addSectionWithTitle:@"Shell" card:sub_card footer:nil];
+    [form settingsLayoutForWidth:749.0 minimumHeight:200.0];
+    const NSRect field_in_form = [cmd_field convertRect:cmd_field.bounds toView:form];
+    CHECK(field_in_form.origin.x == std::floor(field_in_form.origin.x));
+    CHECK(field_in_form.origin.y == std::floor(field_in_form.origin.y));
 }
 
 TEST_CASE(PREFIX "SearchIndex matches English and Chinese rows, popup keywords, and ranks exact title matches first")

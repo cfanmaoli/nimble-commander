@@ -1046,10 +1046,21 @@ private final class NotificationToken {
 }
 
 @MainActor
+private final class IntegralWidthLabel: NSTextField {
+    override var intrinsicContentSize: NSSize {
+        let size = super.intrinsicContentSize
+        return NSSize(
+            width: size.width == NSView.noIntrinsicMetric ? size.width : ceil(size.width),
+            height: size.height == NSView.noIntrinsicMetric ? size.height : ceil(size.height)
+        )
+    }
+}
+
+@MainActor
 private final class SettingsDetailViewController: NSViewController {
     private let headerView = NSView()
     private let navStepper = SettingsNavStepperView()
-    private let rootBreadcrumbLabel = NSTextField(labelWithString: "")
+    private let rootBreadcrumbLabel = IntegralWidthLabel(labelWithString: "")
     private let chevronView = NSImageView()
     private let pageTitleLabel = NSTextField(labelWithString: "")
     private let headerDivider = SettingsSurfaceView(fillColor: SettingsPalette.divider)
@@ -1097,6 +1108,8 @@ private final class SettingsDetailViewController: NSViewController {
             )
         }
         chevronView.contentTintColor = SettingsPalette.textMuted
+        chevronView.imageAlignment = .alignCenter
+        chevronView.imageScaling = .scaleNone
         chevronView.setContentHuggingPriority(.required, for: .horizontal)
 
         pageTitleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1146,6 +1159,7 @@ private final class SettingsDetailViewController: NSViewController {
             rootBreadcrumbLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
             chevronView.leadingAnchor.constraint(equalTo: rootBreadcrumbLabel.trailingAnchor, constant: 5),
+            chevronView.widthAnchor.constraint(equalToConstant: 8),
             chevronView.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
             pageTitleLabel.leadingAnchor.constraint(equalTo: chevronView.trailingAnchor, constant: 5),

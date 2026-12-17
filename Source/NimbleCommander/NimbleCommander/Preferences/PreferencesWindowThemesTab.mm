@@ -43,7 +43,7 @@ static NSTableCellView *SpawnSectionTitle(NSString *_title)
 static NSTableCellView *SpawnEntryTitle(NSString *_title)
 {
     NSTextField *const tf = [NSTextField labelWithString:_title ?: @""];
-    tf.font = [NSFont systemFontOfSize:12.];
+    tf.font = [NSFont systemFontOfSize:13.];
     tf.lineBreakMode = NSLineBreakByTruncatingTail;
     tf.translatesAutoresizingMaskIntoConstraints = false;
     NSTableCellView *const cv = [[NSTableCellView alloc] initWithFrame:NSZeroRect];

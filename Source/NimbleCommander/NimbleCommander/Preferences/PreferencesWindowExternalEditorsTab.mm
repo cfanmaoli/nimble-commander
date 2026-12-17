@@ -283,7 +283,7 @@ static bool AskUserToDeleteEditor()
         NSTextField *const tf = [NSTextField labelWithString:@""];
         tf.translatesAutoresizingMaskIntoConstraints = false;
         tf.lineBreakMode = NSLineBreakByTruncatingTail;
-        tf.font = is_mask ? [NSFont monospacedSystemFontOfSize:12. weight:NSFontWeightRegular]
+        tf.font = is_mask ? [NSFont monospacedSystemFontOfSize:13. weight:NSFontWeightRegular]
                           : [NSFont systemFontOfSize:13.];
         tf.textColor = is_mask ? NSColor.secondaryLabelColor : NSColor.labelColor;
         [cell addSubview:tf];

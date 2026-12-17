@@ -367,7 +367,8 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     tbl.allowsMultipleSelection = false;
     tbl.allowsColumnReordering = false;
     tbl.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
-    tbl.rowSizeStyle = NSTableViewRowSizeStyleDefault;
+    tbl.rowSizeStyle = NSTableViewRowSizeStyleCustom;
+    tbl.rowHeight = 18.;
     tbl.intercellSpacing = NSMakeSize(3., 2.);
 
     NSTableColumn *const action_col = [[NSTableColumn alloc] initWithIdentifier:@"action"];
@@ -533,6 +534,7 @@ static NSTableCellView *SpawnActionLabelCell(NSString *_text, NSString *_tooltip
     NSTableCellView *const cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
     NSTextField *const tf = [NSTextField labelWithString:_text ?: @""];
     tf.translatesAutoresizingMaskIntoConstraints = false;
+    tf.font = [NSFont systemFontOfSize:13.];
     tf.toolTip = _tooltip;
     tf.lineBreakMode = NSLineBreakByTruncatingTail;
     [cell addSubview:tf];

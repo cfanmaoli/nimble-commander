@@ -240,6 +240,18 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     return label;
 }
 
+- (NSSize)intrinsicContentSize
+{
+    NSSize size = [super intrinsicContentSize];
+    if( size.width != NSViewNoIntrinsicMetric )
+        size.width = std::ceil(size.width);
+    if( size.height != NSViewNoIntrinsicMetric ) {
+        const CGFloat h = std::ceil(size.height);
+        size.height = (static_cast<long>(h) % 2 != 0) ? (h + 1.) : h;
+    }
+    return size;
+}
+
 @end
 
 @implementation NCSettingsCaptionLabel
@@ -261,6 +273,18 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
     [label setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
     return label;
+}
+
+- (NSSize)intrinsicContentSize
+{
+    NSSize size = [super intrinsicContentSize];
+    if( size.width != NSViewNoIntrinsicMetric )
+        size.width = std::ceil(size.width);
+    if( size.height != NSViewNoIntrinsicMetric ) {
+        const CGFloat h = std::ceil(size.height);
+        size.height = (static_cast<long>(h) % 2 != 0) ? (h + 1.) : h;
+    }
+    return size;
 }
 
 @end
