@@ -238,14 +238,9 @@
 		B2026121700000000000000A /* MainMenu.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B20261217000000000000006 /* MainMenu.xcstrings */; };
 		CF35C5B42FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.h in Headers */ = {isa = PBXBuildFile; fileRef = CF35C5B22FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.h */; };
 		CF35C5B52FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF35C5B32FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.mm */; };
-		CF36DBE01F6BCDA0004A018E /* WebDAVConnectionSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF36DBE51F6BCDA0004A018E /* WebDAVConnectionSheetController.xib */; };
-		CF36DBE11F6BCDA0004A018E /* WebDAVConnectionSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF36DBE51F6BCDA0004A018E /* WebDAVConnectionSheetController.xib */; };
-		CF36DBE21F6BCDA0004A018E /* WebDAVConnectionSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF36DBE51F6BCDA0004A018E /* WebDAVConnectionSheetController.xib */; };
 		CF371DAA2D18472E0034EB3F /* ActionsShortcutsManager_UT.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CF371DA92D18472E0034EB3F /* ActionsShortcutsManager_UT.cpp */; };
 		CF3FC99E2D99502900878079 /* Layout.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CF3FC99D2D99502900878079 /* Layout.cpp */; };
 		CF3FC99F2D99502900878079 /* Layout.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3FC99C2D99502900878079 /* Layout.h */; };
-		CF45CA2D1D3E3AA70074F04C /* ExternalToolParameterValueSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF45CA311D3E3AA70074F04C /* ExternalToolParameterValueSheetController.xib */; };
-		CF45CA2E1D3E3AA70074F04C /* ExternalToolParameterValueSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF45CA311D3E3AA70074F04C /* ExternalToolParameterValueSheetController.xib */; };
 		CF4AC4F22C10F90300475EDC /* Highlighter.xpc in CopyFiles */ = {isa = PBXBuildFile; fileRef = CF5BF7DD2C0B8D230057C92E /* Highlighter.xpc */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		CF4AC4F62C11067500475EDC /* Highlighter.xpc in CopyFiles */ = {isa = PBXBuildFile; fileRef = CF5BF7DD2C0B8D230057C92E /* Highlighter.xpc */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		CF4AC4F72C1106E100475EDC /* SyntaxHighlighting in Resources */ = {isa = PBXBuildFile; fileRef = CF5BF7EC2C0C8FA30057C92E /* SyntaxHighlighting */; };
@@ -269,8 +264,6 @@
 		AB12CD34EF56000000000027 /* FlatListingBuilder_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = AB12CD34EF56000000000028 /* FlatListingBuilder_UT.mm */; };
 		AB12CD34EF5600000000002B /* ParallelContentSearch_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = AB12CD34EF5600000000002C /* ParallelContentSearch_UT.mm */; };
 		CF6D99A9196676AB0077B146 /* Credits.rtf in Resources */ = {isa = PBXBuildFile; fileRef = CFC5122316C4BD3D00D247EE /* Credits.rtf */; };
-		CF754D4D1C8FE23C00381260 /* AskForPasswordWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF754D511C8FE23C00381260 /* AskForPasswordWindowController.xib */; };
-		CF754D4E1C8FE23C00381260 /* AskForPasswordWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF754D511C8FE23C00381260 /* AskForPasswordWindowController.xib */; };
 		CF764CE2258765E600D7ED17 /* DragReceiver.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFFA95241F47CA760035E606 /* DragReceiver.mm */; };
 		CF764CE72587661300D7ED17 /* DragSender_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF764CE62587661300D7ED17 /* DragSender_UT.mm */; };
 		CF764CF6258766E500D7ED17 /* DragSender.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFFA952E1F4930BA0035E606 /* DragSender.mm */; };
@@ -284,31 +277,13 @@
 		CF764D572587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF764D562587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm */; };
 		CF764D592587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF764D582587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm */; };
 		CF7D7A751C15AAC200ECEBA0 /* Config.json in Resources */ = {isa = PBXBuildFile; fileRef = CF7D7A741C15AAC200ECEBA0 /* Config.json */; };
-		CF8D0CF81D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF8D0CFD1D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib */; };
-		CF8D0CF91D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF8D0CFD1D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib */; };
-		CF8D0CFA1D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF8D0CFD1D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib */; };
 		CF9B07C626FF0CC200D2842B /* PreferencesWindowPanelsTabOperationsConcurrencySheet.h in Headers */ = {isa = PBXBuildFile; fileRef = CF9B07C326FF0CC200D2842B /* PreferencesWindowPanelsTabOperationsConcurrencySheet.h */; };
-		CF9F4B2F1ECD810C00E0AF82 /* FavoritesWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF9F4B341ECD810C00E0AF82 /* FavoritesWindowController.xib */; };
-		CF9F4B301ECD810C00E0AF82 /* FavoritesWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF9F4B341ECD810C00E0AF82 /* FavoritesWindowController.xib */; };
-		CF9F4B311ECD810C00E0AF82 /* FavoritesWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF9F4B341ECD810C00E0AF82 /* FavoritesWindowController.xib */; };
-		CF9F4B3B1ECD814800E0AF82 /* ConnectToServer.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF9F4B401ECD814800E0AF82 /* ConnectToServer.xib */; };
-		CF9F4B3C1ECD814800E0AF82 /* ConnectToServer.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF9F4B401ECD814800E0AF82 /* ConnectToServer.xib */; };
-		CF9F4B3D1ECD814800E0AF82 /* ConnectToServer.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF9F4B401ECD814800E0AF82 /* ConnectToServer.xib */; };
-		CF9F4B411ECD81BC00E0AF82 /* NetworkShareSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF9F4B461ECD81BC00E0AF82 /* NetworkShareSheetController.xib */; };
-		CF9F4B421ECD81BC00E0AF82 /* NetworkShareSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF9F4B461ECD81BC00E0AF82 /* NetworkShareSheetController.xib */; };
-		CF9F4B431ECD81BC00E0AF82 /* NetworkShareSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF9F4B461ECD81BC00E0AF82 /* NetworkShareSheetController.xib */; };
 		CFA3B2A52DECB01F006001F9 /* PanelGalleryCollectionViewItemCarrier.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA3B2A42DECB01F006001F9 /* PanelGalleryCollectionViewItemCarrier.mm */; };
 		CFA3B2A62DECB01F006001F9 /* PanelGalleryCollectionViewItemCarrier.h in Headers */ = {isa = PBXBuildFile; fileRef = CFA3B2A32DECB01F006001F9 /* PanelGalleryCollectionViewItemCarrier.h */; };
 		CFA53A341D433E2A00C562A7 /* Config.json in Resources */ = {isa = PBXBuildFile; fileRef = CF7D7A741C15AAC200ECEBA0 /* Config.json */; };
-		CFA53A351D433E2A00C562A7 /* FTPConnectionSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBBC1A5D687600313845 /* FTPConnectionSheetController.xib */; };
 		CFA53A381D433E2A00C562A7 /* Credits.rtf in Resources */ = {isa = PBXBuildFile; fileRef = CFC5122316C4BD3D00D247EE /* Credits.rtf */; };
-		CFA53A421D433E2A00C562A7 /* DetailedVolumeInformationSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBD01A5E2CFC00313845 /* DetailedVolumeInformationSheetController.xib */; };
 		CFA53A4C1D433E2A00C562A7 /* Media.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CFDF449F1D2B990A0062F7AD /* Media.xcassets */; };
 		CFA53A5A1D433E2A00C562A7 /* State.json in Resources */ = {isa = PBXBuildFile; fileRef = CFD6295C1C2CE3AD0050EC68 /* State.json */; };
-		CFA53A5B1D433E2A00C562A7 /* AskForPasswordWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF754D511C8FE23C00381260 /* AskForPasswordWindowController.xib */; };
-		CFA53A601D433E2A00C562A7 /* SFTPConnectionSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBB21A5D340000313845 /* SFTPConnectionSheetController.xib */; };
-		CFA53A611D433E2A00C562A7 /* GoToFolderSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBC61A5D7F0E00313845 /* GoToFolderSheetController.xib */; };
-		CFA53A641D433E2A00C562A7 /* ExternalToolParameterValueSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF45CA311D3E3AA70074F04C /* ExternalToolParameterValueSheetController.xib */; };
 		CFA7FA751C1D6E06000D039F /* Config.json in Resources */ = {isa = PBXBuildFile; fileRef = CF7D7A741C15AAC200ECEBA0 /* Config.json */; };
 		CFA999F3264F17A800F72E93 /* CLI.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CFA999D9264F17A800F72E93 /* CLI.cpp */; };
 		CFA999F4264F17A800F72E93 /* CLI.h in Headers */ = {isa = PBXBuildFile; fileRef = CFA999F2264F17A800F72E93 /* CLI.h */; };
@@ -358,14 +333,6 @@
 		CFC762A72D3C59C7000498AA /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762A42D3C59C7000498AA /* InfoPlist.xcstrings */; };
 		CFCBA8BB2CC3B1B4009ABD2C /* ShowContextMenu.h in Headers */ = {isa = PBXBuildFile; fileRef = CFCBA8B92CC3B1B4009ABD2C /* ShowContextMenu.h */; };
 		CFCBA8BC2CC3B1B4009ABD2C /* ShowContextMenu.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFCBA8BA2CC3B1B4009ABD2C /* ShowContextMenu.mm */; };
-		CFCCFBAE1A5D340000313845 /* SFTPConnectionSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBB21A5D340000313845 /* SFTPConnectionSheetController.xib */; };
-		CFCCFBAF1A5D340000313845 /* SFTPConnectionSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBB21A5D340000313845 /* SFTPConnectionSheetController.xib */; };
-		CFCCFBB81A5D687600313845 /* FTPConnectionSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBBC1A5D687600313845 /* FTPConnectionSheetController.xib */; };
-		CFCCFBB91A5D687600313845 /* FTPConnectionSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBBC1A5D687600313845 /* FTPConnectionSheetController.xib */; };
-		CFCCFBC21A5D7F0E00313845 /* GoToFolderSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBC61A5D7F0E00313845 /* GoToFolderSheetController.xib */; };
-		CFCCFBC31A5D7F0E00313845 /* GoToFolderSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBC61A5D7F0E00313845 /* GoToFolderSheetController.xib */; };
-		CFCCFBCC1A5E2CFC00313845 /* DetailedVolumeInformationSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBD01A5E2CFC00313845 /* DetailedVolumeInformationSheetController.xib */; };
-		CFCCFBCD1A5E2CFC00313845 /* DetailedVolumeInformationSheetController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFCCFBD01A5E2CFC00313845 /* DetailedVolumeInformationSheetController.xib */; };
 		CFCF44012BA2418100B513C7 /* ConfigBinder.h in Headers */ = {isa = PBXBuildFile; fileRef = CFCF43F22BA2418100B513C7 /* ConfigBinder.h */; };
 		CFD2D27B28A03DC5003C18F9 /* ThemesManager_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFD2D26028A03DC0003C18F9 /* ThemesManager_UT.mm */; };
 		CFD2D27C28A05E1D003C18F9 /* ThemesManager.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF5FE8031E14A08500CD83B4 /* ThemesManager.mm */; };
@@ -1005,7 +972,6 @@
 		CF31F66F1DFE644B005A1A40 /* Layout.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Layout.cpp; path = NimbleCommander/States/FilePanels/Brief/Layout.cpp; sourceTree = SOURCE_ROOT; };
 		CF35C5B22FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = PanelTabBarThemeProviderImpl.h; path = NimbleCommander/States/FilePanels/Views/PanelTabBarThemeProviderImpl.h; sourceTree = "<group>"; };
 		CF35C5B32FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelTabBarThemeProviderImpl.mm; path = NimbleCommander/States/FilePanels/Views/PanelTabBarThemeProviderImpl.mm; sourceTree = "<group>"; };
-		CF36DBE41F6BCDA0004A018E /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/WebDAVConnectionSheetController.xib; sourceTree = "<group>"; };
 		CF371DA92D18472E0034EB3F /* ActionsShortcutsManager_UT.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = ActionsShortcutsManager_UT.cpp; path = NimbleCommander/Tests/ActionsShortcutsManager_UT.cpp; sourceTree = "<group>"; };
 		CF3989C12B44447D006103C1 /* Base.xcodeproj */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; name = Base.xcodeproj; path = ../Base/Base.xcodeproj; sourceTree = "<group>"; };
 		CF3B7F6E201F20D300BF2090 /* PanelControllerActionsDispatcher.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PanelControllerActionsDispatcher.h; path = NimbleCommander/States/FilePanels/PanelControllerActionsDispatcher.h; sourceTree = SOURCE_ROOT; };
@@ -1022,7 +988,6 @@
 		CF41351F1F890709007429B6 /* SettingsAdaptor.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = SettingsAdaptor.mm; path = NimbleCommander/States/Terminal/SettingsAdaptor.mm; sourceTree = SOURCE_ROOT; };
 		CF44D329202D63100083FAF5 /* ExecuteExternalTool.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ExecuteExternalTool.h; path = NimbleCommander/States/FilePanels/Actions/ExecuteExternalTool.h; sourceTree = SOURCE_ROOT; };
 		CF44D32A202D63100083FAF5 /* ExecuteExternalTool.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ExecuteExternalTool.mm; path = NimbleCommander/States/FilePanels/Actions/ExecuteExternalTool.mm; sourceTree = SOURCE_ROOT; };
-		CF45CA301D3E3AA70074F04C /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/ExternalToolParameterValueSheetController.xib; sourceTree = "<group>"; };
 		CF46C23420317FD700A91E2F /* ServicesHandler.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ServicesHandler.h; path = NimbleCommander/Core/ServicesHandler.h; sourceTree = SOURCE_ROOT; };
 		CF46C23520317FD700A91E2F /* ServicesHandler.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ServicesHandler.mm; path = NimbleCommander/Core/ServicesHandler.mm; sourceTree = SOURCE_ROOT; };
 		DA5E7E000000000000000001 /* ExternalReveal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ExternalReveal.h; path = NimbleCommander/Core/ExternalReveal.h; sourceTree = SOURCE_ROOT; };
@@ -1155,7 +1120,6 @@
 		CF6ECDB21E9F4AF3008FA79E /* RenameInPlace.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = RenameInPlace.mm; path = NimbleCommander/States/FilePanels/Actions/RenameInPlace.mm; sourceTree = SOURCE_ROOT; };
 		CF6ECDB41E9F7353008FA79E /* Select.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Select.h; path = NimbleCommander/States/FilePanels/Actions/Select.h; sourceTree = SOURCE_ROOT; };
 		CF6ECDB51E9F7353008FA79E /* Select.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = Select.mm; path = NimbleCommander/States/FilePanels/Actions/Select.mm; sourceTree = SOURCE_ROOT; };
-		CF754D501C8FE23C00381260 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/AskForPasswordWindowController.xib; sourceTree = "<group>"; };
 		CF75E87F1EAF7DC70028C108 /* ConnectionSheetProtocol.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ConnectionSheetProtocol.h; path = NimbleCommander/States/FilePanels/Views/ConnectionSheetProtocol.h; sourceTree = SOURCE_ROOT; };
 		CF764CE62587661300D7ED17 /* DragSender_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = DragSender_UT.mm; path = NimbleCommander/Tests/DragSender_UT.mm; sourceTree = "<group>"; };
 		CF764D422587837200D7ED17 /* PanelBriefViewDynamicWidthLayoutEngine_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelBriefViewDynamicWidthLayoutEngine_UT.mm; path = NimbleCommander/Tests/PanelBriefViewDynamicWidthLayoutEngine_UT.mm; sourceTree = "<group>"; };
@@ -1181,7 +1145,6 @@
 		CF859A8D16FC100F0081183E /* DetailedVolumeInformationSheetController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = DetailedVolumeInformationSheetController.mm; path = NimbleCommander/GeneralUI/DetailedVolumeInformationSheetController.mm; sourceTree = SOURCE_ROOT; };
 		CF8B24361E6FC68D008EB447 /* FavoritesImpl.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = FavoritesImpl.cpp; path = NimbleCommander/States/FilePanels/FavoritesImpl.cpp; sourceTree = SOURCE_ROOT; };
 		CF8B24371E6FC68D008EB447 /* Favorites.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Favorites.h; path = NimbleCommander/States/FilePanels/Favorites.h; sourceTree = SOURCE_ROOT; };
-		CF8D0CFC1D963E1F00ADFF14 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/SpotlightSearchPopupViewController.xib; sourceTree = "<group>"; };
 		CF90C0081EBAE3190056E3B8 /* NetworkConnectionIconProvider.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NetworkConnectionIconProvider.h; path = NimbleCommander/Core/NetworkConnectionIconProvider.h; sourceTree = SOURCE_ROOT; };
 		CF90C0091EBAE3190056E3B8 /* NetworkConnectionIconProvider.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = NetworkConnectionIconProvider.mm; path = NimbleCommander/Core/NetworkConnectionIconProvider.mm; sourceTree = SOURCE_ROOT; };
 		CF90C0B41EC161E70056E3B8 /* NavigateHistory.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NavigateHistory.h; path = NimbleCommander/States/FilePanels/Actions/NavigateHistory.h; sourceTree = SOURCE_ROOT; };
@@ -1205,9 +1168,6 @@
 		CF9F4AEF1ECC015700E0AF82 /* ExecuteInTerminal.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ExecuteInTerminal.mm; path = NimbleCommander/States/FilePanels/Actions/ExecuteInTerminal.mm; sourceTree = SOURCE_ROOT; };
 		CF9F4AF11ECC114F00E0AF82 /* Enter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Enter.h; path = NimbleCommander/States/FilePanels/Actions/Enter.h; sourceTree = SOURCE_ROOT; };
 		CF9F4AF21ECC114F00E0AF82 /* Enter.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = Enter.mm; path = NimbleCommander/States/FilePanels/Actions/Enter.mm; sourceTree = SOURCE_ROOT; };
-		CF9F4B331ECD810C00E0AF82 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/FavoritesWindowController.xib; sourceTree = "<group>"; };
-		CF9F4B3F1ECD814800E0AF82 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/ConnectToServer.xib; sourceTree = "<group>"; };
-		CF9F4B451ECD81BC00E0AF82 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/NetworkShareSheetController.xib; sourceTree = "<group>"; };
 		CFA0B23318693F1100501C35 /* GoToFolderSheetController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = GoToFolderSheetController.h; path = NimbleCommander/States/FilePanels/Views/GoToFolderSheetController.h; sourceTree = SOURCE_ROOT; };
 		CFA0B23418693F1100501C35 /* GoToFolderSheetController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; lineEnding = 0; name = GoToFolderSheetController.mm; path = NimbleCommander/States/FilePanels/Views/GoToFolderSheetController.mm; sourceTree = SOURCE_ROOT; xcLanguageSpecificationIdentifier = xcode.lang.objcpp; };
 		CFA1715B20174C9A00F507D5 /* LocationFormatter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LocationFormatter.h; path = NimbleCommander/States/FilePanels/Helpers/LocationFormatter.h; sourceTree = SOURCE_ROOT; };
@@ -1274,27 +1234,12 @@
 		CFC706462B497F5C0045D2C9 /* Sparkle.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Sparkle.framework; path = ../../../3rd_Party/Sparkle/Sparkle.framework; sourceTree = "<group>"; };
 		CFC762772D3C53B6000498AA /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Localizable.xcstrings; path = NimbleCommander/Resources/Localizable.xcstrings; sourceTree = "<group>"; };
 		CFC7627E2D3C59BD000498AA /* FilePanelsContextMenu.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = FilePanelsContextMenu.xcstrings; path = NimbleCommander/States/FilePanels/FilePanelsContextMenu.xcstrings; sourceTree = "<group>"; };
-		CFC762832D3C59BD000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/SFTPConnectionSheetController.xcstrings; sourceTree = "<group>"; };
-		CFC762842D3C59BE000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/SpotlightSearchPopupViewController.xcstrings; sourceTree = "<group>"; };
 		CFC762882D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = FilePanelsQuickSearch.xcstrings; path = NimbleCommander/States/FilePanels/FilePanelsQuickSearch.xcstrings; sourceTree = "<group>"; };
-		CFC7628D2D3C59C0000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/ConnectToServer.xcstrings; sourceTree = "<group>"; };
-		CFC762932D3C59C2000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/FavoritesWindowController.xcstrings; sourceTree = "<group>"; };
-		CFC762942D3C59C2000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/GoToFolderSheetController.xcstrings; sourceTree = "<group>"; };
-		CFC762952D3C59C2000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/NetworkShareSheetController.xcstrings; sourceTree = "<group>"; };
 		CFC762962D3C59C3000498AA /* Preferences.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Preferences.xcstrings; path = NimbleCommander/Preferences/Preferences.xcstrings; sourceTree = "<group>"; };
-		CFC7629A2D3C59C3000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/AskForPasswordWindowController.xcstrings; sourceTree = "<group>"; };
-		CFC7629B2D3C59C4000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/ExternalToolParameterValueSheetController.xcstrings; sourceTree = "<group>"; };
-		CFC7629C2D3C59C4000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/WebDAVConnectionSheetController.xcstrings; sourceTree = "<group>"; };
 		CFC762A02D3C59C5000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/FindFilesSheetController.xcstrings; sourceTree = "<group>"; };
-		CFC762A12D3C59C6000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/DetailedVolumeInformationSheetController.xcstrings; sourceTree = "<group>"; };
-		CFC762A22D3C59C6000498AA /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/FTPConnectionSheetController.xcstrings; sourceTree = "<group>"; };
 		CFC762A42D3C59C7000498AA /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = InfoPlist.xcstrings; path = NimbleCommander/Resources/InfoPlist.xcstrings; sourceTree = "<group>"; };
 		CFCBA8B92CC3B1B4009ABD2C /* ShowContextMenu.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ShowContextMenu.h; path = NimbleCommander/States/FilePanels/Actions/ShowContextMenu.h; sourceTree = "<group>"; };
 		CFCBA8BA2CC3B1B4009ABD2C /* ShowContextMenu.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = ShowContextMenu.mm; path = NimbleCommander/States/FilePanels/Actions/ShowContextMenu.mm; sourceTree = "<group>"; };
-		CFCCFBB11A5D340000313845 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/SFTPConnectionSheetController.xib; sourceTree = "<group>"; };
-		CFCCFBBB1A5D687600313845 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/FTPConnectionSheetController.xib; sourceTree = "<group>"; };
-		CFCCFBC51A5D7F0E00313845 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/GoToFolderSheetController.xib; sourceTree = "<group>"; };
-		CFCCFBCF1A5E2CFC00313845 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/DetailedVolumeInformationSheetController.xib; sourceTree = "<group>"; };
 		CFCF43F22BA2418100B513C7 /* ConfigBinder.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ConfigBinder.h; path = NimbleCommander/Preferences/ConfigBinder.h; sourceTree = "<group>"; };
 		CFD2D26028A03DC0003C18F9 /* ThemesManager_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ThemesManager_UT.mm; path = NimbleCommander/Tests/ThemesManager_UT.mm; sourceTree = "<group>"; };
 		CFD2D27F28A7876C003C18F9 /* SystemThemeDetector.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SystemThemeDetector.h; path = NimbleCommander/Core/Theming/SystemThemeDetector.h; sourceTree = "<group>"; };
@@ -1666,7 +1611,6 @@
 				C0DE20261203000100000005 /* FolderBriefInfoView.mm */,
 				CF09394B1D196FB500D67AC6 /* ExternalToolParameterValueSheetController.h */,
 				CF0939541D1BC4DF00D67AC6 /* ExternalToolParameterValueSheetController.mm */,
-				CF45CA311D3E3AA70074F04C /* ExternalToolParameterValueSheetController.xib */,
 				CFDAC2E51DFD152C0039A104 /* FilePanelMainSplitView.h */,
 				CFDAC2E61DFD152C0039A104 /* FilePanelMainSplitView.mm */,
 				CFDAC2E71DFD152C0039A104 /* FilePanelOverlappedTerminal.h */,
@@ -1678,7 +1622,6 @@
 				CF4E56DF1D506BA100452912 /* FindFilesSheetController.xib */,
 				CFA0B23318693F1100501C35 /* GoToFolderSheetController.h */,
 				CFA0B23418693F1100501C35 /* GoToFolderSheetController.mm */,
-				CFCCFBC61A5D7F0E00313845 /* GoToFolderSheetController.xib */,
 				CFA7E0141EB83B8D001FE66C /* Network */,
 				CF35C5B22FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.h */,
 				CF35C5B32FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.mm */,
@@ -1690,7 +1633,6 @@
 				CF5E9A651FCE735C005608F5 /* QuickLookVFSBridge.mm */,
 				CFFED0891CC0B41F0059611B /* SpotlightSearchPopupViewController.h */,
 				CFFED08A1CC0B41F0059611B /* SpotlightSearchPopupViewController.mm */,
-				CF8D0CFD1D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib */,
 			);
 			name = Views;
 			sourceTree = "<group>";
@@ -2028,7 +1970,6 @@
 				CF9721F0214FD43100A1B19E /* IconRepositoryCleaner.mm */,
 				CF2C4DEB1C57A00400DEC75A /* AskForPasswordWindowController.h */,
 				CF2C4DEC1C57A00400DEC75A /* AskForPasswordWindowController.mm */,
-				CF754D511C8FE23C00381260 /* AskForPasswordWindowController.xib */,
 				CFB9F106201AEDB800FC65D8 /* ClosedPanelsHistory.h */,
 				CFB9F107201AEDB800FC65D8 /* ClosedPanelsHistoryImpl.cpp */,
 				C0DE20261203000100000001 /* FolderBriefInfo.h */,
@@ -2047,7 +1988,6 @@
 				CFD8CD5A1E7A80D600E4DC53 /* FavoritesMenuDelegate.mm */,
 				CFD8CD381E78F22000E4DC53 /* FavoritesWindowController.h */,
 				CFD8CD391E78F22000E4DC53 /* FavoritesWindowController.mm */,
-				CF9F4B341ECD810C00E0AF82 /* FavoritesWindowController.xib */,
 				CFA1715B20174C9A00F507D5 /* LocationFormatter.h */,
 				CFA1715C20174C9A00F507D5 /* LocationFormatter.mm */,
 				CF90C0081EBAE3190056E3B8 /* NetworkConnectionIconProvider.h */,
@@ -2068,20 +2008,15 @@
 				CF75E87F1EAF7DC70028C108 /* ConnectionSheetProtocol.h */,
 				CF2F43441EAF345400AA031A /* ConnectToServer.h */,
 				CF2F43451EAF345400AA031A /* ConnectToServer.mm */,
-				CF9F4B401ECD814800E0AF82 /* ConnectToServer.xib */,
 				CF4840C71927C8E10066A235 /* FTPConnectionSheetController.h */,
 				CF4840C81927C8E10066A235 /* FTPConnectionSheetController.mm */,
-				CFCCFBBC1A5D687600313845 /* FTPConnectionSheetController.xib */,
 				CFD8CDA51E84CC3B00E4DC53 /* NetworkShareSheetController.h */,
 				CFD8CDA61E84CC3B00E4DC53 /* NetworkShareSheetController.mm */,
 				DA5C0000000000000000B001 /* DeepCompareWindowController.mm */,
-				CF9F4B461ECD81BC00E0AF82 /* NetworkShareSheetController.xib */,
 				CFDB17C119B3075000781976 /* SFTPConnectionSheetController.h */,
 				CFDB17C219B3075000781976 /* SFTPConnectionSheetController.mm */,
-				CFCCFBB21A5D340000313845 /* SFTPConnectionSheetController.xib */,
 				CF3E2F771F5FC24C001BFFCE /* WebDAVConnectionSheetController.h */,
 				CF3E2F781F5FC277001BFFCE /* WebDAVConnectionSheetController.mm */,
-				CF36DBE51F6BCDA0004A018E /* WebDAVConnectionSheetController.xib */,
 			);
 			name = Network;
 			sourceTree = "<group>";
@@ -2359,7 +2294,6 @@
 			children = (
 				CF859A8C16FC100F0081183E /* DetailedVolumeInformationSheetController.h */,
 				CF859A8D16FC100F0081183E /* DetailedVolumeInformationSheetController.mm */,
-				CFCCFBD01A5E2CFC00313845 /* DetailedVolumeInformationSheetController.xib */,
 			);
 			name = GeneralUI;
 			path = NimbleCommander/GeneralUI;
@@ -2873,22 +2807,11 @@
 				CFC706562B497FB20045D2C9 /* PanelResources.bundle in Resources */,
 				CFC706582B497FB90045D2C9 /* ViewerResources.bundle in Resources */,
 				CFC706542B497FAC0045D2C9 /* CUIResources.bundle in Resources */,
-				CF9F4B431ECD81BC00E0AF82 /* NetworkShareSheetController.xib in Resources */,
 				CFC7628B2D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings in Resources */,
-				CF9F4B311ECD810C00E0AF82 /* FavoritesWindowController.xib in Resources */,
 				CF4E56DC1D506BA100452912 /* FindFilesSheetController.xib in Resources */,
 				CF67F1B72952034200B92944 /* AppIcon.icon in Resources */,
-				CF8D0CFA1D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib in Resources */,
-				CF45CA2E1D3E3AA70074F04C /* ExternalToolParameterValueSheetController.xib in Resources */,
 				CFC762A72D3C59C7000498AA /* InfoPlist.xcstrings in Resources */,
-				CF754D4E1C8FE23C00381260 /* AskForPasswordWindowController.xib in Resources */,
-				CF36DBE21F6BCDA0004A018E /* WebDAVConnectionSheetController.xib in Resources */,
-				CF9F4B3D1ECD814800E0AF82 /* ConnectToServer.xib in Resources */,
-				CFCCFBC31A5D7F0E00313845 /* GoToFolderSheetController.xib in Resources */,
 				CFA7FA751C1D6E06000D039F /* Config.json in Resources */,
-				CFCCFBAF1A5D340000313845 /* SFTPConnectionSheetController.xib in Resources */,
-				CFCCFBB91A5D687600313845 /* FTPConnectionSheetController.xib in Resources */,
-				CFCCFBCD1A5E2CFC00313845 /* DetailedVolumeInformationSheetController.xib in Resources */,
 				CFDF44A11D2B990A0062F7AD /* Media.xcassets in Resources */,
 				CFC7627A2D3C53B6000498AA /* Localizable.xcstrings in Resources */,
 				CFD629641C2CE7040050EC68 /* State.json in Resources */,
@@ -2911,28 +2834,17 @@
 				CFC706522B497F9D0045D2C9 /* RoutedIOResources.bundle in Resources */,
 				CFC7064F2B497F950045D2C9 /* CUIResources.bundle in Resources */,
 				CFA53A341D433E2A00C562A7 /* Config.json in Resources */,
-				CFA53A351D433E2A00C562A7 /* FTPConnectionSheetController.xib in Resources */,
 				CFA53A381D433E2A00C562A7 /* Credits.rtf in Resources */,
-				CF8D0CF91D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib in Resources */,
 				CFC7627F2D3C59BD000498AA /* FilePanelsContextMenu.xcstrings in Resources */,
-				CFA53A421D433E2A00C562A7 /* DetailedVolumeInformationSheetController.xib in Resources */,
 				CF4E56DB1D506BA100452912 /* FindFilesSheetController.xib in Resources */,
-				CF9F4B301ECD810C00E0AF82 /* FavoritesWindowController.xib in Resources */,
 				CFC762782D3C53B6000498AA /* Localizable.xcstrings in Resources */,
 				CFA53A4C1D433E2A00C562A7 /* Media.xcassets in Resources */,
-				CF9F4B421ECD81BC00E0AF82 /* NetworkShareSheetController.xib in Resources */,
-				CF9F4B3C1ECD814800E0AF82 /* ConnectToServer.xib in Resources */,
 				CF67F1B52952034200B92944 /* AppIcon.icon in Resources */,
-				CF36DBE11F6BCDA0004A018E /* WebDAVConnectionSheetController.xib in Resources */,
 				CFC762972D3C59C3000498AA /* Preferences.xcstrings in Resources */,
 				B20261217000000000000008 /* MainMenu.xcstrings in Resources */,
 				CFC762892D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings in Resources */,
 				CFA53A5A1D433E2A00C562A7 /* State.json in Resources */,
-				CFA53A5B1D433E2A00C562A7 /* AskForPasswordWindowController.xib in Resources */,
-				CFA53A601D433E2A00C562A7 /* SFTPConnectionSheetController.xib in Resources */,
-				CFA53A611D433E2A00C562A7 /* GoToFolderSheetController.xib in Resources */,
 				CFC762A52D3C59C7000498AA /* InfoPlist.xcstrings in Resources */,
-				CFA53A641D433E2A00C562A7 /* ExternalToolParameterValueSheetController.xib in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2958,27 +2870,16 @@
 				CFC7064B2B497F7B0045D2C9 /* OperationsResources.bundle in Resources */,
 				A1B2C3D40000000000000051 /* UtilityResources.bundle in Resources */,
 				CF7D7A751C15AAC200ECEBA0 /* Config.json in Resources */,
-				CFCCFBB81A5D687600313845 /* FTPConnectionSheetController.xib in Resources */,
-				CF9F4B411ECD81BC00E0AF82 /* NetworkShareSheetController.xib in Resources */,
 				CFC5122516C4BD3D00D247EE /* Credits.rtf in Resources */,
-				CF8D0CF81D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib in Resources */,
 				CFC762802D3C59BD000498AA /* FilePanelsContextMenu.xcstrings in Resources */,
 				CF4E56DA1D506BA100452912 /* FindFilesSheetController.xib in Resources */,
-				CF9F4B2F1ECD810C00E0AF82 /* FavoritesWindowController.xib in Resources */,
-				CFCCFBCC1A5E2CFC00313845 /* DetailedVolumeInformationSheetController.xib in Resources */,
 				CFC762792D3C53B6000498AA /* Localizable.xcstrings in Resources */,
-				CF36DBE01F6BCDA0004A018E /* WebDAVConnectionSheetController.xib in Resources */,
 				CFDF44A01D2B990A0062F7AD /* Media.xcassets in Resources */,
-				CF9F4B3B1ECD814800E0AF82 /* ConnectToServer.xib in Resources */,
 				CFC762982D3C59C3000498AA /* Preferences.xcstrings in Resources */,
 				B20261217000000000000009 /* MainMenu.xcstrings in Resources */,
 				CFC7628A2D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings in Resources */,
 				CFD6295D1C2CE3AD0050EC68 /* State.json in Resources */,
-				CF754D4D1C8FE23C00381260 /* AskForPasswordWindowController.xib in Resources */,
-				CFCCFBAE1A5D340000313845 /* SFTPConnectionSheetController.xib in Resources */,
-				CFCCFBC21A5D7F0E00313845 /* GoToFolderSheetController.xib in Resources */,
 				CFC762A62D3C59C7000498AA /* InfoPlist.xcstrings in Resources */,
-				CF45CA2D1D3E3AA70074F04C /* ExternalToolParameterValueSheetController.xib in Resources */,
 				CF67F1B62952034200B92944 /* AppIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -3466,26 +3367,6 @@
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
-		CF36DBE51F6BCDA0004A018E /* WebDAVConnectionSheetController.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF36DBE41F6BCDA0004A018E /* Base */,
-				CFC7629C2D3C59C4000498AA /* mul */,
-			);
-			name = WebDAVConnectionSheetController.xib;
-			path = NimbleCommander/States/FilePanels/Views;
-			sourceTree = SOURCE_ROOT;
-		};
-		CF45CA311D3E3AA70074F04C /* ExternalToolParameterValueSheetController.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF45CA301D3E3AA70074F04C /* Base */,
-				CFC7629B2D3C59C4000498AA /* mul */,
-			);
-			name = ExternalToolParameterValueSheetController.xib;
-			path = NimbleCommander/States/FilePanels;
-			sourceTree = SOURCE_ROOT;
-		};
 		CF4E56DF1D506BA100452912 /* FindFilesSheetController.xib */ = {
 			isa = PBXVariantGroup;
 			children = (
@@ -3496,56 +3377,6 @@
 			path = NimbleCommander/States/FilePanels;
 			sourceTree = SOURCE_ROOT;
 		};
-		CF754D511C8FE23C00381260 /* AskForPasswordWindowController.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF754D501C8FE23C00381260 /* Base */,
-				CFC7629A2D3C59C3000498AA /* mul */,
-			);
-			name = AskForPasswordWindowController.xib;
-			path = NimbleCommander/GeneralUI;
-			sourceTree = SOURCE_ROOT;
-		};
-		CF8D0CFD1D963E1F00ADFF14 /* SpotlightSearchPopupViewController.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF8D0CFC1D963E1F00ADFF14 /* Base */,
-				CFC762842D3C59BE000498AA /* mul */,
-			);
-			name = SpotlightSearchPopupViewController.xib;
-			path = NimbleCommander/States/FilePanels/Views;
-			sourceTree = SOURCE_ROOT;
-		};
-		CF9F4B341ECD810C00E0AF82 /* FavoritesWindowController.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF9F4B331ECD810C00E0AF82 /* Base */,
-				CFC762932D3C59C2000498AA /* mul */,
-			);
-			name = FavoritesWindowController.xib;
-			path = NimbleCommander/States/FilePanels;
-			sourceTree = SOURCE_ROOT;
-		};
-		CF9F4B401ECD814800E0AF82 /* ConnectToServer.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF9F4B3F1ECD814800E0AF82 /* Base */,
-				CFC7628D2D3C59C0000498AA /* mul */,
-			);
-			name = ConnectToServer.xib;
-			path = NimbleCommander/States/FilePanels/Views;
-			sourceTree = SOURCE_ROOT;
-		};
-		CF9F4B461ECD81BC00E0AF82 /* NetworkShareSheetController.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF9F4B451ECD81BC00E0AF82 /* Base */,
-				CFC762952D3C59C2000498AA /* mul */,
-			);
-			name = NetworkShareSheetController.xib;
-			path = NimbleCommander/States/FilePanels/Views;
-			sourceTree = SOURCE_ROOT;
-		};
 		CFC5122316C4BD3D00D247EE /* Credits.rtf */ = {
 			isa = PBXVariantGroup;
 			children = (
@@ -3553,46 +3384,6 @@
 			);
 			name = Credits.rtf;
 			path = NimbleCommander/Resources;
-			sourceTree = SOURCE_ROOT;
-		};
-		CFCCFBB21A5D340000313845 /* SFTPConnectionSheetController.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CFCCFBB11A5D340000313845 /* Base */,
-				CFC762832D3C59BD000498AA /* mul */,
-			);
-			name = SFTPConnectionSheetController.xib;
-			path = NimbleCommander/States/FilePanels/Views;
-			sourceTree = SOURCE_ROOT;
-		};
-		CFCCFBBC1A5D687600313845 /* FTPConnectionSheetController.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CFCCFBBB1A5D687600313845 /* Base */,
-				CFC762A22D3C59C6000498AA /* mul */,
-			);
-			name = FTPConnectionSheetController.xib;
-			path = NimbleCommander/States/FilePanels/Views;
-			sourceTree = SOURCE_ROOT;
-		};
-		CFCCFBC61A5D7F0E00313845 /* GoToFolderSheetController.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CFCCFBC51A5D7F0E00313845 /* Base */,
-				CFC762942D3C59C2000498AA /* mul */,
-			);
-			name = GoToFolderSheetController.xib;
-			path = NimbleCommander/States/FilePanels/Views;
-			sourceTree = SOURCE_ROOT;
-		};
-		CFCCFBD01A5E2CFC00313845 /* DetailedVolumeInformationSheetController.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CFCCFBCF1A5E2CFC00313845 /* Base */,
-				CFC762A12D3C59C6000498AA /* mul */,
-			);
-			name = DetailedVolumeInformationSheetController.xib;
-			path = NimbleCommander/GeneralUI;
 			sourceTree = SOURCE_ROOT;
 		};
 /* End PBXVariantGroup section */

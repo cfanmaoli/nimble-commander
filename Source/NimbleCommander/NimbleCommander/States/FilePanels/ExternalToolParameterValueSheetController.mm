@@ -5,11 +5,9 @@
 
 @interface ExternalToolParameterValueSheetController ()
 
-@property(nonatomic) IBOutlet NSLayoutConstraint *buttonConstraint;
-@property(nonatomic) IBOutlet NSView *valueBlockView;
-@property(nonatomic) IBOutlet NSButton *okButton;
-@property(nonatomic, strong) IBOutlet NSStackView *stackView;
-@property(nonatomic, strong) IBOutlet NSTextField *promptLabel;
+@property(nonatomic) NSButton *okButton;
+@property(nonatomic, strong) NSStackView *stackView;
+@property(nonatomic, strong) NSTextField *promptLabel;
 
 @end
 
@@ -21,8 +19,6 @@
 }
 
 @synthesize values = m_Values;
-@synthesize buttonConstraint;
-@synthesize valueBlockView;
 @synthesize okButton;
 @synthesize stackView;
 @synthesize promptLabel;
@@ -36,6 +32,75 @@
         m_ToolName = _name;
     }
     return self;
+}
+
+- (void)loadWindow
+{
+    NSWindow *const win =
+        [[NSWindow alloc] initWithContentRect:NSMakeRect(0., 0., 438., 193.)
+                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                              NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                      backing:NSBackingStoreBuffered
+                                        defer:true];
+    win.releasedWhenClosed = false;
+    win.allowsToolTipsWhenApplicationIsInactive = false;
+
+    NSView *const content = win.contentView;
+
+    NSTextField *const prompt = [NSTextField labelWithString:@""];
+    prompt.translatesAutoresizingMaskIntoConstraints = false;
+    prompt.alignment = NSTextAlignmentCenter;
+    prompt.lineBreakMode = NSLineBreakByTruncatingTail;
+    [content addSubview:prompt];
+    self.promptLabel = prompt;
+
+    NSStackView *const stack = [[NSStackView alloc] initWithFrame:NSZeroRect];
+    stack.translatesAutoresizingMaskIntoConstraints = false;
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeLeading;
+    stack.distribution = NSStackViewDistributionFill;
+    stack.spacing = 10.;
+    [content addSubview:stack];
+    self.stackView = stack;
+
+    NSButton *const ok_btn = [NSButton buttonWithTitle:NSLocalizedString(@"OK", "")
+                                                target:self
+                                                action:@selector(onOK:)];
+    ok_btn.translatesAutoresizingMaskIntoConstraints = false;
+    ok_btn.bezelStyle = NSBezelStyleRounded;
+    ok_btn.keyEquivalent = @"\r";
+    [content addSubview:ok_btn];
+    self.okButton = ok_btn;
+
+    NSButton *const cancel_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Cancel", "")
+                                                    target:self
+                                                    action:@selector(onCancel:)];
+    cancel_btn.translatesAutoresizingMaskIntoConstraints = false;
+    cancel_btn.bezelStyle = NSBezelStyleRounded;
+    cancel_btn.keyEquivalent = @"\x1b";
+    [content addSubview:cancel_btn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [prompt.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [prompt.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [prompt.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [stack.topAnchor constraintEqualToAnchor:prompt.bottomAnchor constant:14.],
+        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [stack.widthAnchor constraintGreaterThanOrEqualToConstant:398.],
+
+        [ok_btn.topAnchor constraintEqualToAnchor:stack.bottomAnchor constant:20.],
+        [ok_btn.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [ok_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
+        [ok_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+
+        [cancel_btn.trailingAnchor constraintEqualToAnchor:ok_btn.leadingAnchor constant:-12.],
+        [cancel_btn.centerYAnchor constraintEqualToAnchor:ok_btn.centerYAnchor],
+        [cancel_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+    ]];
+
+    self.window = win;
 }
 
 - (void)windowDidLoad

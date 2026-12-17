@@ -96,6 +96,132 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
     return self;
 }
 
+- (void)loadWindow
+{
+    NCSheetWithHotkeys *const win =
+        [[NCSheetWithHotkeys alloc] initWithContentRect:NSMakeRect(0., 0., 611., 483.)
+                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                                        NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                backing:NSBackingStoreBuffered
+                                                  defer:true];
+    win.releasedWhenClosed = false;
+    win.allowsToolTipsWhenApplicationIsInactive = false;
+    win.minSize = NSMakeSize(611., 483.);
+
+    NSView *const content = win.contentView;
+
+    NSTableView *const tbl = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    tbl.usesAlternatingRowBackgroundColors = true;
+    tbl.allowsMultipleSelection = false;
+    tbl.allowsColumnReordering = false;
+    tbl.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    tbl.rowHeight = 20.;
+    tbl.dataSource = self;
+    tbl.delegate = self;
+    tbl.target = self;
+    tbl.doubleAction = @selector(onEdit:);
+
+    NSTableColumn *const title_col = [[NSTableColumn alloc] initWithIdentifier:@"Title"];
+    title_col.title = NSLocalizedString(@"Title", "");
+    title_col.width = 116.;
+    title_col.minWidth = 80.;
+    title_col.maxWidth = 300.;
+    title_col.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
+    [tbl addTableColumn:title_col];
+
+    NSTableColumn *const path_col = [[NSTableColumn alloc] initWithIdentifier:@"Connection Path"];
+    path_col.title = NSLocalizedString(@"Connection Path", "");
+    path_col.width = 409.;
+    path_col.minWidth = 180.;
+    path_col.maxWidth = 10000.;
+    path_col.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
+    [tbl addTableColumn:path_col];
+
+    NSScrollView *const scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    scroll.translatesAutoresizingMaskIntoConstraints = false;
+    scroll.hasVerticalScroller = true;
+    scroll.hasHorizontalScroller = false;
+    scroll.autohidesScrollers = true;
+    scroll.borderType = NSBezelBorder;
+    scroll.documentView = tbl;
+    [content addSubview:scroll];
+    self.connectionsTable = tbl;
+
+    NSSegmentedControl *const seg = [NSSegmentedControl segmentedControlWithImages:@[
+        [NSImage imageNamed:NSImageNameAddTemplate],
+        [NSImage imageNamed:NSImageNameRemoveTemplate],
+        [NSImage imageNamed:NSImageNameActionTemplate],
+    ]
+                                                                      trackingMode:NSSegmentSwitchTrackingMomentary
+                                                                            target:self
+                                                                            action:@selector(onControlButtonClicked:)];
+    seg.translatesAutoresizingMaskIntoConstraints = false;
+    seg.segmentStyle = NSSegmentStyleSmallSquare;
+    [seg setWidth:23. forSegment:0];
+    [seg setWidth:23. forSegment:1];
+    [seg setWidth:23. forSegment:2];
+    [seg setEnabled:false forSegment:1];
+    [seg setEnabled:false forSegment:2];
+    [seg setToolTip:@"^A" forSegment:0];
+    [seg setToolTip:@"^X, \u232B" forSegment:1];
+    [seg setToolTip:@"^E" forSegment:2];
+    [content addSubview:seg];
+    self.controlButtons = seg;
+
+    NSMenu *const add_menu = [[NSMenu alloc] initWithTitle:@""];
+    add_menu.autoenablesItems = false;
+    auto add_conn_item = [&](NSString *_title, SEL _sel, bool _enabled) {
+        NSMenuItem *const it = [[NSMenuItem alloc] initWithTitle:_title action:_sel keyEquivalent:@""];
+        it.target = self;
+        it.enabled = _enabled;
+        [add_menu addItem:it];
+    };
+    add_conn_item(NSLocalizedString(@"FTP Server", ""), @selector(onAddFTPServer:), true);
+    add_conn_item(NSLocalizedString(@"SFTP Server", ""), @selector(onAddSFTPServer:), true);
+    add_conn_item(NSLocalizedString(@"WebDAV Server", ""), @selector(onAddWebDAVServer:), true);
+    [add_menu addItem:NSMenuItem.separatorItem];
+    add_conn_item(NSLocalizedString(@"Network Share", ""), @selector(onAddNetworkShare:), self.LANSharesEnabled);
+    self.addNewConnectionMenu = add_menu;
+
+    NSButton *const connect_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Connect", "")
+                                                     target:self
+                                                     action:@selector(onConnect:)];
+    connect_btn.translatesAutoresizingMaskIntoConstraints = false;
+    connect_btn.bezelStyle = NSBezelStyleRounded;
+    connect_btn.keyEquivalent = @"\r";
+    connect_btn.enabled = false;
+    [content addSubview:connect_btn];
+    self.connectButton = connect_btn;
+
+    NSButton *const close_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Close", "")
+                                                   target:self
+                                                   action:@selector(onClose:)];
+    close_btn.translatesAutoresizingMaskIntoConstraints = false;
+    close_btn.bezelStyle = NSBezelStyleRounded;
+    close_btn.keyEquivalent = @"\x1b";
+    [content addSubview:close_btn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [scroll.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [seg.topAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:12.],
+        [seg.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
+        [seg.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
+
+        [connect_btn.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor],
+        [connect_btn.centerYAnchor constraintEqualToAnchor:seg.centerYAnchor],
+        [connect_btn.widthAnchor constraintGreaterThanOrEqualToConstant:88.],
+
+        [close_btn.trailingAnchor constraintEqualToAnchor:connect_btn.leadingAnchor constant:-12.],
+        [close_btn.centerYAnchor constraintEqualToAnchor:seg.centerYAnchor],
+        [close_btn.widthAnchor constraintGreaterThanOrEqualToConstant:88.],
+    ]];
+
+    self.window = win;
+}
+
 - (void)windowDidLoad
 {
     [super windowDidLoad];

@@ -146,6 +146,23 @@
         }
       }
     },
+    "...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "…"
+          }
+        }
+      }
+    },
     "0 items": {
       "comment": "Synchronize Folders: count",
       "localizations": {
@@ -298,6 +315,23 @@
         }
       }
     },
+    "Active mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主动模式"
+          }
+        }
+      }
+    },
     "Added Time ↑": {
       "extractionState": "manual",
       "localizations": {
@@ -328,6 +362,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加时间 ↓"
+          }
+        }
+      }
+    },
+    "Advanced": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advanced"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高级"
+          }
+        }
+      }
+    },
+    "Allocation clump:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allocation clump:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分配簇大小："
           }
         }
       }
@@ -505,6 +573,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "不对称"
+          }
+        }
+      }
+    },
+    "Available bytes:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available bytes:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可用字节数："
+          }
+        }
+      }
+    },
+    "Base path:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Base path:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基础路径："
+          }
+        }
+      }
+    },
+    "Basic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Basic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基本信息"
           }
         }
       }
@@ -1179,6 +1298,74 @@
         }
       }
     },
+    "Connect to FTP server:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to FTP server:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接到 FTP 服务器："
+          }
+        }
+      }
+    },
+    "Connect to SFTP server:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to SFTP server:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接到 SFTP 服务器："
+          }
+        }
+      }
+    },
+    "Connect to WebDAV server:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to WebDAV server:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接到 WebDAV 服务器："
+          }
+        }
+      }
+    },
+    "Connect to network share:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to network share:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接到网络共享："
+          }
+        }
+      }
+    },
     "Connect to “%@”?": {
       "comment": "SSH host key confirmation title",
       "localizations": {
@@ -1186,6 +1373,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "是否连接到“%@”？"
+          }
+        }
+      }
+    },
+    "Connection Path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection Path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接路径"
           }
         }
       }
@@ -1584,6 +1788,23 @@
         }
       }
     },
+    "Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认"
+          }
+        }
+      }
+    },
     "Delete Tag": {
       "localizations": {
         "zh-Hans": {
@@ -1692,6 +1913,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "拒绝"
+          }
+        }
+      }
+    },
+    "Detailed Volume Information": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detailed Volume Information"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宗卷详细信息"
+          }
+        }
+      }
+    },
+    "Device:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备："
           }
         }
       }
@@ -2015,6 +2270,23 @@
         }
       }
     },
+    "Enter search criteria": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter search criteria"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入搜索条件"
+          }
+        }
+      }
+    },
     "Enter “%@”": {
       "comment": "Enter a directory",
       "localizations": {
@@ -2095,6 +2367,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无扩展名的文件夹"
+          }
+        }
+      }
+    },
+    "FTP Server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FTP Server"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FTP 服务器"
           }
         }
       }
@@ -2594,6 +2883,40 @@
         }
       }
     },
+    "Files count:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files count:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件数量："
+          }
+        }
+      }
+    },
+    "Find with Spotlight:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find with Spotlight:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用 Spotlight 查找："
+          }
+        }
+      }
+    },
     "First changed item: %@": {
       "comment": "Deep folder comparison error detail",
       "localizations": {
@@ -2633,6 +2956,23 @@
         }
       }
     },
+    "Folders count:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folders count:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件夹数量："
+          }
+        }
+      }
+    },
     "Follow “%@”": {
       "comment": "Follow a symlink",
       "localizations": {
@@ -2644,9 +2984,43 @@
         }
       }
     },
+    "Format:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Format:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "格式："
+          }
+        }
+      }
+    },
     "Free Bytes:": {
       "comment": "Brief System Information free bytes label title",
       "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空闲字节数："
+          }
+        }
+      }
+    },
+    "Free bytes:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free bytes:"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -2677,6 +3051,23 @@
         }
       }
     },
+    "Go": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往"
+          }
+        }
+      }
+    },
     "Go to": {
       "comment": "Goto popup menu title",
       "localizations": {
@@ -2695,6 +3086,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "前往文件夹"
+          }
+        }
+      }
+    },
+    "Go to the folder:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to the folder:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往文件夹："
           }
         }
       }
@@ -2832,6 +3240,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "历史记录"
+          }
+        }
+      }
+    },
+    "I/O block size:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I/O block size:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I/O 块大小："
           }
         }
       }
@@ -2993,6 +3418,23 @@
         }
       }
     },
+    "Key file:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key file:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密钥文件："
+          }
+        }
+      }
+    },
     "Known Folders": {
       "comment": "Palette section",
       "localizations": {
@@ -3084,6 +3526,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在加载…"
+          }
+        }
+      }
+    },
+    "Location": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置"
           }
         }
       }
@@ -3190,6 +3649,40 @@
         }
       }
     },
+    "Maximum objects:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maximum objects:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最大对象数："
+          }
+        }
+      }
+    },
+    "Min. allocation:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Min. allocation:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最小分配大小："
+          }
+        }
+      }
+    },
     "Mirror left to right: files missing on left will be marked for deletion on right.": {
       "comment": "Synchronize Folders: option tooltip",
       "localizations": {
@@ -3271,6 +3764,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "修改时间："
+          }
+        }
+      }
+    },
+    "Mount path:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mount path:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "装载路径："
+          }
+        }
+      }
+    },
+    "Mounted at:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mounted at:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "装载于："
           }
         }
       }
@@ -3452,6 +3979,23 @@
         }
       }
     },
+    "Name:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称："
+          }
+        }
+      }
+    },
     "Natural": {
       "extractionState": "manual",
       "localizations": {
@@ -3465,6 +4009,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "自然"
+          }
+        }
+      }
+    },
+    "Network Share": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Network Share"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网络共享"
           }
         }
       }
@@ -3738,6 +4299,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "好"
+          }
+        }
+      }
+    },
+    "Objects count:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Objects count:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对象数量："
           }
         }
       }
@@ -4052,6 +4630,40 @@
         }
       }
     },
+    "Password Needed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password Needed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要密码"
+          }
+        }
+      }
+    },
+    "Password:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码："
+          }
+        }
+      }
+    },
     "Path": {
       "comment": "Deep folder comparison column",
       "localizations": {
@@ -4082,6 +4694,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "权限："
+          }
+        }
+      }
+    },
+    "Please provide a password for:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please provide a password for:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入以下项目的密码："
           }
         }
       }
@@ -4131,6 +4760,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "进程："
+          }
+        }
+      }
+    },
+    "Protocol:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Protocol:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "协议："
           }
         }
       }
@@ -4235,6 +4881,40 @@
         }
       }
     },
+    "Remote path:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote path:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程路径："
+          }
+        }
+      }
+    },
+    "Remote port:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote port:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程端口："
+          }
+        }
+      }
+    },
     "Rescan": {
       "comment": "Deep folder comparison button",
       "localizations": {
@@ -4248,6 +4928,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新扫描"
+          }
+        }
+      }
+    },
+    "Reset to Default Favorites": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset to Default Favorites"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置为默认收藏夹"
           }
         }
       }
@@ -4380,6 +5077,23 @@
         }
       }
     },
+    "SFTP Server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SFTP Server"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SFTP 服务器"
+          }
+        }
+      }
+    },
     "SFTP connection error:": {
       "comment": "Showing error when connecting to SFTP server",
       "localizations": {
@@ -4465,6 +5179,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "相同"
+          }
+        }
+      }
+    },
+    "Save": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存储"
           }
         }
       }
@@ -4669,6 +5400,23 @@
         }
       }
     },
+    "Server:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器："
+          }
+        }
+      }
+    },
     "Settings were found at:\n%@\n\nImporting replaces the current preferences and saved tabs; they are backed up first. NC Fork then restarts.": {
       "comment": "Settings import explanation, %@ is the source path",
       "localizations": {
@@ -4682,6 +5430,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "在以下位置找到了设置：\n%@\n\n导入会替换当前的偏好设置和已保存的标签页；导入前会先备份。随后 NC Fork 会重启。"
+          }
+        }
+      }
+    },
+    "Share:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享："
           }
         }
       }
@@ -5901,6 +6666,40 @@
         }
       }
     },
+    "Title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Title"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标题"
+          }
+        }
+      }
+    },
+    "Title:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Title:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标题："
+          }
+        }
+      }
+    },
     "Tool #%u": {
       "localizations": {
         "zh-Hans": {
@@ -5924,6 +6723,23 @@
     "Total Bytes:": {
       "comment": "Brief System Information total bytes label title",
       "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "总字节数："
+          }
+        }
+      }
+    },
+    "Total bytes:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total bytes:"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -6116,6 +6932,23 @@
         }
       }
     },
+    "Used bytes:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used bytes:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已用字节数："
+          }
+        }
+      }
+    },
     "Used:": {
       "comment": "Brief System Information used label title",
       "localizations": {
@@ -6145,6 +6978,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "用户："
+          }
+        }
+      }
+    },
+    "Username:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Username:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户名："
           }
         }
       }
@@ -6261,6 +7111,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "宗卷"
+          }
+        }
+      }
+    },
+    "WebDAV Server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WebDAV Server"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WebDAV 服务器"
           }
         }
       }
@@ -6692,6 +7559,23 @@
         }
       }
     },
+    "arbitrary title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "arbitrary title"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任意标题"
+          }
+        }
+      }
+    },
     "auto": {
       "comment": "SFTP port placeholder",
       "localizations": {
@@ -6705,6 +7589,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "自动"
+          }
+        }
+      }
+    },
+    "automatic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "automatic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
+    "e.g. \"dav\", or leave it blank": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g. \"dav\", or leave it blank"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如“dav”，或留空"
           }
         }
       }
@@ -6759,6 +7677,23 @@
         }
       }
     },
+    "guest": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "guest"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "访客"
+          }
+        }
+      }
+    },
     "host or ssh config alias": {
       "comment": "SFTP server placeholder",
       "localizations": {
@@ -6781,6 +7716,23 @@
         }
       }
     },
+    "passwd": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "passwd"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码"
+          }
+        }
+      }
+    },
     "required": {
       "comment": "SFTP username legacy placeholder",
       "localizations": {
@@ -6794,6 +7746,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "必填"
+          }
+        }
+      }
+    },
+    "server password or key passphrase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "server password or key passphrase"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器密码或密钥口令"
           }
         }
       }
