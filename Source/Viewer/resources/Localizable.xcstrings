@@ -1,222 +1,307 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-    "Case-sensitive search" : {
-      "comment" : "Menu item option in internal viewer search",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "区分大小写的搜索"
+  "sourceLanguage": "en",
+  "strings": {
+    "Case-sensitive search": {
+      "comment": "Menu item option in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "区分大小写的搜索"
           }
         }
       }
     },
-    "Clear Recents" : {
-      "comment" : "Menu item title in internal viewer search",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清除最近记录"
+    "Clear Recents": {
+      "comment": "Menu item title in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除最近记录"
           }
         }
       }
     },
-    "File encoding" : {
-      "comment" : "Tooltip for the footer element",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件编码"
+    "Close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
           }
         }
       }
     },
-    "File position" : {
-      "comment" : "Tooltip for the footer element",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件位置"
+    "File View - %@": {
+      "comment": "Window title for internal file viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件查看 - %@"
           }
         }
       }
     },
-    "File size" : {
-      "comment" : "Tooltip for the footer element",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件大小"
+    "File encoding": {
+      "comment": "Tooltip for the footer element",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件编码"
           }
         }
       }
     },
-    "File View - %@" : {
-      "comment" : "Window title for internal file viewer",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件查看 - %@"
+    "File position": {
+      "comment": "Tooltip for the footer element",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件位置"
           }
         }
       }
     },
-    "Find whole phrase" : {
-      "comment" : "Menu item option in internal viewer search",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查找整个短语"
+    "File size": {
+      "comment": "Tooltip for the footer element",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件大小"
           }
         }
       }
     },
-    "Hex" : {
-      "comment" : "Tooltip for menu element",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "十六进制"
+    "Find whole phrase": {
+      "comment": "Menu item option in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找整个短语"
           }
         }
       }
     },
-    "Language highlighting" : {
-      "comment" : "Tooltip for the footer element",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "语言高亮"
+    "Go": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往"
           }
         }
       }
     },
-    "Opening file..." : {
-      "comment" : "Title for process sheet when opening a vfs file",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在打开文件…"
+    "Go to": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往"
           }
         }
       }
     },
-    "Plain Text" : {
-      "comment" : "Menu element of language selection",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "纯文本"
+    "Hex": {
+      "comment": "Tooltip for menu element",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "十六进制"
           }
         }
       }
     },
-    "Preview" : {
-      "comment" : "Tooltip for menu element",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "预览"
+    "Language highlighting": {
+      "comment": "Tooltip for the footer element",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言高亮"
           }
         }
       }
     },
-    "Recent Searches" : {
-      "comment" : "Menu item title in internal viewer search",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近的搜索"
+    "Offset (B)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offset (B)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "偏移量 (B)"
           }
         }
       }
     },
-    "Recents" : {
-      "comment" : "Menu item title in internal viewer search",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近使用"
+    "Opening file...": {
+      "comment": "Title for process sheet when opening a vfs file",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在打开文件…"
           }
         }
       }
     },
-    "Search in file" : {
-      "comment" : "Placeholder for search text field in internal viewer",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在文件中搜索"
+    "Percentage (%)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Percentage (%)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "百分比 (%)"
           }
         }
       }
     },
-    "Text" : {
-      "comment" : "Tooltip for menu element",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文本"
+    "Plain Text": {
+      "comment": "Menu element of language selection",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纯文本"
           }
         }
       }
     },
-    "View mode" : {
-      "comment" : "Tooltip for the footer element",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示模式"
+    "Preview": {
+      "comment": "Tooltip for menu element",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览"
           }
         }
       }
     },
-    "Wrap lines" : {
-      "comment" : "Tooltip for the footer element",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自动换行"
+    "Recent Searches": {
+      "comment": "Menu item title in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近的搜索"
+          }
+        }
+      }
+    },
+    "Recents": {
+      "comment": "Menu item title in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近使用"
+          }
+        }
+      }
+    },
+    "Search in file": {
+      "comment": "Placeholder for search text field in internal viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在文件中搜索"
+          }
+        }
+      }
+    },
+    "Text": {
+      "comment": "Tooltip for menu element",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本"
+          }
+        }
+      }
+    },
+    "View mode": {
+      "comment": "Tooltip for the footer element",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示模式"
+          }
+        }
+      }
+    },
+    "Wrap lines": {
+      "comment": "Tooltip for the footer element",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动换行"
           }
         }
       }
     }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

@@ -36,8 +36,7 @@
          viewerFactory:(const std::function<NCViewerView *(NSRect)> &)_viewer_factory
             controller:(NCViewerViewController *)_controller
 {
-    auto nib_path = [nc::viewer::Bundle() pathForResource:@"InternalViewerWindowController" ofType:@"nib"];
-    self = [super initWithWindowNibPath:nib_path owner:self];
+    self = [super initWithWindow:nil];
     if( self ) {
         m_Controller = _controller;
         [m_Controller setFile:path at:vfs];
@@ -46,6 +45,36 @@
         self.viewerView.translatesAutoresizingMaskIntoConstraints = false;
     }
     return self;
+}
+
+- (void)loadWindow
+{
+    InternalViewerWindow *const win =
+        [[InternalViewerWindow alloc] initWithContentRect:NSMakeRect(0., 0., 520., 400.)
+                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                                          NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:true];
+    win.allowsToolTipsWhenApplicationIsInactive = false;
+    win.autorecalculatesKeyViewLoop = false;
+    win.minSize = NSMakeSize(520., 400.);
+    win.frameAutosaveName = @"InternalViewerFloatingWindow";
+    win.delegate = self;
+
+    NSView *const content = win.contentView;
+    NSView *const placeholder = [[NSView alloc] initWithFrame:content.bounds];
+    placeholder.translatesAutoresizingMaskIntoConstraints = false;
+    [content addSubview:placeholder];
+    self.viewerPlaceholder = placeholder;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [placeholder.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [placeholder.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [placeholder.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [placeholder.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+    ]];
+
+    self.window = win;
 }
 
 - (void)windowDidLoad

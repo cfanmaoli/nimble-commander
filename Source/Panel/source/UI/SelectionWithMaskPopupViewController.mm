@@ -32,7 +32,7 @@ using namespace nc::panel;
                          history:(std::span<const nc::panel::FindFilesMask>)_masks
                       doesSelect:(bool)_select
 {
-    self = [super initWithNibName:@"SelectionWithMaskPopupViewController" bundle:Bundle()];
+    self = [super initWithNibName:nil bundle:nil];
     if( self ) {
         m_DoesSelect = _select;
         m_History.assign(_masks.begin(), _masks.end());
@@ -40,6 +40,49 @@ using namespace nc::panel;
         m_RegexSearch = _initial_mask.type == nc::panel::FindFilesMask::RegEx;
     }
     return self;
+}
+
+- (void)loadView
+{
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 290., 86.)];
+    root.translatesAutoresizingMaskIntoConstraints = false;
+
+    NSTextField *const title_tf = [NSTextField labelWithString:@""];
+    title_tf.translatesAutoresizingMaskIntoConstraints = false;
+    title_tf.focusRingType = NSFocusRingTypeNone;
+    title_tf.font = [NSFont systemFontOfSize:NSFont.systemFontSize];
+    title_tf.textColor = NSColor.labelColor;
+    title_tf.lineBreakMode = NSLineBreakByClipping;
+    [title_tf setContentHuggingPriority:251 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [root addSubview:title_tf];
+    self.titleLabel = title_tf;
+
+    NSSearchField *const sf = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    sf.translatesAutoresizingMaskIntoConstraints = false;
+    sf.wantsLayer = true;
+    sf.focusRingType = NSFocusRingTypeNone;
+    sf.font = [NSFont systemFontOfSize:NSFont.systemFontSize];
+    sf.sendsWholeSearchString = true;
+    sf.usesSingleLineMode = true;
+    sf.target = self;
+    sf.action = @selector(onSearch:);
+    sf.delegate = self;
+    [root addSubview:sf];
+    self.searchField = sf;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [title_tf.topAnchor constraintEqualToAnchor:root.topAnchor constant:20.],
+        [title_tf.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20.],
+        [title_tf.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20.],
+
+        [sf.topAnchor constraintEqualToAnchor:title_tf.bottomAnchor constant:8.],
+        [sf.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20.],
+        [sf.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20.],
+        [sf.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-20.],
+        [sf.widthAnchor constraintEqualToConstant:250.],
+    ]];
+
+    self.view = root;
 }
 
 - (void)viewDidLoad
