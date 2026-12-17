@@ -434,11 +434,54 @@ static bool IsDark(NSColor *_color);
 {
 }
 
+- (NSMenu *)buildSortMenuPopup
+{
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+    auto add_header = [&](NSString *_title) {
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:_title action:nil keyEquivalent:@""];
+        item.enabled = false;
+        [menu addItem:item];
+    };
+    auto add_item = [&](NSString *_title, NSInteger _tag, SEL _action) {
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:_title action:_action keyEquivalent:@""];
+        item.target = self;
+        item.tag = _tag;
+        item.indentationLevel = 1;
+        [menu addItem:item];
+    };
+
+    add_header(NSLocalizedString(@"Sort by", ""));
+    add_item(NSLocalizedString(@"Name ↑", ""), 1, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Name ↓", ""), 2, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Extension ↑", ""), 3, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Extension ↓", ""), 4, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Size ↓", ""), 5, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Size ↑", ""), 6, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Modified Time ↓", ""), 7, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Modified Time ↑", ""), 8, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Created Time ↓", ""), 9, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Created Time ↑", ""), 10, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Added Time ↓", ""), 11, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Added Time ↑", ""), 12, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Accessed Time ↓", ""), 13, @selector(onSortPopupMenuSortByClicked:));
+    add_item(NSLocalizedString(@"Accessed Time ↑", ""), 14, @selector(onSortPopupMenuSortByClicked:));
+
+    add_header(NSLocalizedString(@"Options", ""));
+    add_item(NSLocalizedString(@"Separate Folders from Files", ""), 1, @selector(onSortPopupMenuOptionsClicked:));
+    add_item(NSLocalizedString(@"Extensionless Folders", ""), 2, @selector(onSortPopupMenuOptionsClicked:));
+
+    add_header(NSLocalizedString(@"Comparison", ""));
+    add_item(NSLocalizedString(@"Natural", ""), 3, @selector(onSortPopupMenuOptionsClicked:));
+    add_item(NSLocalizedString(@"Case-Insensitive", ""), 4, @selector(onSortPopupMenuOptionsClicked:));
+    add_item(NSLocalizedString(@"Case-Sensitive", ""), 5, @selector(onSortPopupMenuOptionsClicked:));
+
+    return menu;
+}
+
 - (void)onSortButtonAction:(id) [[maybe_unused]] _sender
 {
     if( !self.sortMenuPopup ) {
-        NSNib *nib = [[NSNib alloc] initWithNibNamed:@"PanelViewHeaderSortPopup" bundle:nil];
-        [nib instantiateWithOwner:self topLevelObjects:nil];
+        self.sortMenuPopup = [self buildSortMenuPopup];
     }
 
     for( NSMenuItem *i in self.sortMenuPopup.itemArray ) {

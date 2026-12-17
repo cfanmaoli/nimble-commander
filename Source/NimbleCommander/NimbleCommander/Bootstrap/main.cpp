@@ -1,9 +1,8 @@
 // Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "CLI.h"
+#include "MainMenuBuilder.h"
 #include <Base/SysLocale.h>
 #include <VFS/NetSFTP.h>
-
-extern "C" int NSApplicationMain(int argc, const char *argv[]);
 
 int main(int argc, char *argv[])
 {
@@ -14,5 +13,5 @@ int main(int argc, char *argv[])
 
     nc::bootstrap::ProcessCLIUsage(argc, argv);
     nc::base::SetSystemLocaleAsCLocale();
-    return NSApplicationMain(argc, const_cast<const char **>(argv));
+    return nc::bootstrap::RunApplication();
 }

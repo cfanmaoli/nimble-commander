@@ -63,6 +63,7 @@
 #include <NimbleCommander/States/FilePanels/FavoritesImpl.h>
 #include <NimbleCommander/States/FilePanels/FavoritesWindowController.h>
 #include <NimbleCommander/States/FilePanels/FavoritesMenuDelegate.h>
+#include <NimbleCommander/States/FilePanels/ToolsMenuDelegate.h>
 #include <NimbleCommander/States/FilePanels/Helpers/ClosedPanelsHistoryImpl.h>
 #include <NimbleCommander/States/FilePanels/Helpers/RecentlyClosedMenuDelegate.h>
 #include <NimbleCommander/Preferences/Preferences.h>
@@ -199,7 +200,8 @@ static NCAppDelegate *g_Me = nil;
 
 @property(nonatomic, readonly) nc::core::Dock &dock;
 
-@property(nonatomic) IBOutlet NSMenu *recentlyClosedMenu;
+@property(nonatomic) NSMenu *recentlyClosedMenu;
+@property(nonatomic) NSMenu *toolsMenu;
 
 @end
 
@@ -238,6 +240,13 @@ static NCAppDelegate *g_Me = nil;
 @synthesize stateDirectory = m_StateDirectory;
 @synthesize supportDirectory = m_SupportDirectory;
 @synthesize recentlyClosedMenu;
+@synthesize toolsMenu;
+
+- (void)attachMainMenuRefsWithRecentlyClosedMenu:(NSMenu *)_recently_closed toolsMenu:(NSMenu *)_tools
+{
+    self.recentlyClosedMenu = _recently_closed;
+    self.toolsMenu = _tools;
+}
 
 - (id)init
 {
@@ -368,6 +377,9 @@ static NCAppDelegate *g_Me = nil;
     static const auto help_delegate = [[NCHelpMenuDelegate alloc] init];
     auto help_menu_item = [NSApp.mainMenu itemWithTagHierarchical:17'000].menu;
     help_menu_item.delegate = help_delegate;
+
+    static const auto tools_delegate = [[ToolsMenuDelegate alloc] init];
+    self.toolsMenu.delegate = tools_delegate;
 }
 
 - (void)updateMainMenuFeaturesByVersionAndState

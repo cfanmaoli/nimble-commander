@@ -1135,14 +1135,22 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
 
 - (NSMenu *)columnsSelectionMenu
 {
-    if( auto nib = [[NSNib alloc] initWithNibNamed:@"PanelListViewColumnsMenu" bundle:nil] ) {
-        NSArray *objects;
-        if( [nib instantiateWithOwner:nil topLevelObjects:&objects] )
-            for( id i in objects )
-                if( auto menu = nc::objc_cast<NSMenu>(i) )
-                    return menu;
-    }
-    return nil;
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+    auto add = [&](NSString *_title, NSString *_ident) {
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:_title
+                                                            action:@selector(onToggleColumnVisibilty:)
+                                                     keyEquivalent:@""];
+        item.identifier = _ident;
+        [menu addItem:item];
+    };
+    add(NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_EXTENSION", ""), @"G");
+    add(NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_DATE_MODIFIED", ""), @"E");
+    add(NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_DATE_CREATED", ""), @"C");
+    add(NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_DATE_ADDED", ""), @"D");
+    add(NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_DATE_ACCESSED", ""), @"F");
+    add(NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_SIZE", ""), @"B");
+    add(NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_TAGS", ""), @"H");
+    return menu;
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)_menu_item
