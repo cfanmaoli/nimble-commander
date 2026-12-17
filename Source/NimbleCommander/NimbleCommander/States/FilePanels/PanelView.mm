@@ -1789,9 +1789,10 @@ static __weak PanelView *&ActiveShieldPanelView() noexcept
     NSTrackingArea *m_TrackingArea;
 }
 
-static constexpr CGFloat kBarStripThickness = 12.0;
+static constexpr CGFloat kBarStripThickness = 15.0;
 static constexpr CGFloat kBarEndPad = 3.0;
-static constexpr CGFloat kBarMinThumbLen = 32.0;
+static constexpr CGFloat kBarMinThumbLen = 40.0;
+static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
 - (instancetype)initWithOwner:(NCPanelOverlayScrollView *)_owner horizontal:(bool)_horizontal
 {
@@ -1873,7 +1874,8 @@ static constexpr CGFloat kBarMinThumbLen = 32.0;
     const NSRect bounds = self.bounds;
     const CGFloat total = m_IsHorizontal ? bounds.size.width : bounds.size.height;
     const CGFloat track = std::max<CGFloat>(0.0, total - 2.0 * kBarEndPad);
-    const CGFloat min_thumb = std::min<CGFloat>(kBarMinThumbLen, track);
+    const CGFloat min_thumb =
+        std::min<CGFloat>(track, std::min<CGFloat>(kBarMinThumbLen, std::max<CGFloat>(16.0, track * 0.35)));
     const CGFloat thumb = std::clamp<CGFloat>(track * m_Proportion, min_thumb, track);
     const CGFloat travel = std::max<CGFloat>(0.0, track - thumb);
     const CGFloat offset = kBarEndPad + travel * m_Fraction;
@@ -1898,8 +1900,8 @@ static constexpr CGFloat kBarMinThumbLen = 32.0;
                              bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
                          NSAppearanceNameDarkAqua;
     const bool expanded = m_Hovered || m_Dragging;
-    const CGFloat pill_thickness = expanded ? 7.5 : 5.0;
-    const CGFloat edge_inset = expanded ? 2.0 : 3.0;
+    const CGFloat pill_thickness = expanded ? 8.0 : 5.0;
+    const CGFloat edge_inset = expanded ? 2.5 : 3.0;
     const NSRect bounds = self.bounds;
 
     if( expanded ) {
@@ -1949,7 +1951,7 @@ static constexpr CGFloat kBarMinThumbLen = 32.0;
     CGFloat drag_start_coord = start_coord;
     CGFloat drag_start_fraction = m_Fraction;
 
-    if( start_coord < thumb_offset || start_coord > thumb_offset + thumb_len ) {
+    if( start_coord < thumb_offset - kBarThumbGrabSlop || start_coord > thumb_offset + thumb_len + kBarThumbGrabSlop ) {
         const CGFloat clicked_fraction =
             std::clamp<CGFloat>((start_coord - kBarEndPad - thumb_len * 0.5) / travel, 0.0, 1.0);
         drag_start_fraction = clicked_fraction;
