@@ -1738,3 +1738,55 @@ static __weak PanelView *&ActiveShieldPanelView() noexcept
 }
 
 @end
+
+@implementation NCPanelOverlayScrollView
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        self.autohidesScrollers = true;
+        [self enforceOverlayScrollerStyle];
+    }
+    return self;
+}
+
+- (void)enforceOverlayScrollerStyle
+{
+    if( super.scrollerStyle != NSScrollerStyleOverlay )
+        [super setScrollerStyle:NSScrollerStyleOverlay];
+    if( self.verticalScroller && self.verticalScroller.scrollerStyle != NSScrollerStyleOverlay )
+        self.verticalScroller.scrollerStyle = NSScrollerStyleOverlay;
+    if( self.horizontalScroller && self.horizontalScroller.scrollerStyle != NSScrollerStyleOverlay )
+        self.horizontalScroller.scrollerStyle = NSScrollerStyleOverlay;
+}
+
+- (void)setScrollerStyle:(NSScrollerStyle) [[maybe_unused]] _scroller_style
+{
+    [super setScrollerStyle:NSScrollerStyleOverlay];
+    if( self.verticalScroller && self.verticalScroller.scrollerStyle != NSScrollerStyleOverlay )
+        self.verticalScroller.scrollerStyle = NSScrollerStyleOverlay;
+    if( self.horizontalScroller && self.horizontalScroller.scrollerStyle != NSScrollerStyleOverlay )
+        self.horizontalScroller.scrollerStyle = NSScrollerStyleOverlay;
+}
+
+- (void)setHasVerticalScroller:(BOOL)_flag
+{
+    [super setHasVerticalScroller:_flag];
+    [self enforceOverlayScrollerStyle];
+}
+
+- (void)setHasHorizontalScroller:(BOOL)_flag
+{
+    [super setHasHorizontalScroller:_flag];
+    [self enforceOverlayScrollerStyle];
+}
+
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    if( self.window != nil )
+        [self enforceOverlayScrollerStyle];
+}
+
+@end

@@ -151,3 +151,11 @@ struct PresentationFactory {
 - (void)removeKeystrokeSink:(id<NCPanelViewKeystrokeSink>)_sink;
 
 @end
+
+/**
+ * An NSScrollView that enforces translucent overlay scrollbars with autohiding,
+ * preventing space-consuming legacy scrollbar tracks when an external mouse is
+ * attached or system scroller preferences change.
+ */
+@interface NCPanelOverlayScrollView : NSScrollView
+@end

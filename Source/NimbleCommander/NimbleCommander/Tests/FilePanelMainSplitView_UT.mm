@@ -6,6 +6,7 @@
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/States/FilePanels/List/PanelListView.h>
 #include <NimbleCommander/States/FilePanels/PanelOverlay.h>
+#include <NimbleCommander/States/FilePanels/PanelView.h>
 #include <NimbleCommander/States/FilePanels/Views/FilePanelMainSplitView.h>
 #include <cmath>
 #include <utility>
@@ -479,6 +480,49 @@ TEST_CASE("PanelListView scroll anchor accounts for floating table header")
 
         table_view.dataSource = nil;
         table_view.delegate = nil;
+        [window close];
+    }
+}
+
+TEST_CASE("NCPanelOverlayScrollView stays overlay and autohides across legacy resets")
+{
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+
+        const NSRect frame = NSMakeRect(0, 0, 400, 240);
+        NCPanelOverlayScrollView *const scroll_view = [[NCPanelOverlayScrollView alloc] initWithFrame:frame];
+        CHECK(scroll_view.autohidesScrollers);
+        CHECK(scroll_view.scrollerStyle == NSScrollerStyleOverlay);
+
+        scroll_view.hasVerticalScroller = true;
+        scroll_view.hasHorizontalScroller = true;
+        REQUIRE(scroll_view.verticalScroller != nil);
+        REQUIRE(scroll_view.horizontalScroller != nil);
+        CHECK(scroll_view.scrollerStyle == NSScrollerStyleOverlay);
+        CHECK(scroll_view.verticalScroller.scrollerStyle == NSScrollerStyleOverlay);
+        CHECK(scroll_view.horizontalScroller.scrollerStyle == NSScrollerStyleOverlay);
+
+        // Simulate AppKit reverting to legacy scrollers when a mouse is connected.
+        scroll_view.scrollerStyle = NSScrollerStyleLegacy;
+        CHECK(scroll_view.scrollerStyle == NSScrollerStyleOverlay);
+        CHECK(scroll_view.verticalScroller.scrollerStyle == NSScrollerStyleOverlay);
+        CHECK(scroll_view.horizontalScroller.scrollerStyle == NSScrollerStyleOverlay);
+
+        NSView *const doc = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 120)];
+        scroll_view.documentView = doc;
+
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:frame
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:false];
+        window.releasedWhenClosed = false;
+        window.contentView = scroll_view;
+        [scroll_view layoutSubtreeIfNeeded];
+
+        CHECK(scroll_view.scrollerStyle == NSScrollerStyleOverlay);
+        CHECK(scroll_view.contentView.frame.size.width == Catch::Approx(frame.size.width));
+        CHECK(scroll_view.contentView.frame.size.height == Catch::Approx(frame.size.height));
+
         [window close];
     }
 }

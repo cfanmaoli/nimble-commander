@@ -135,12 +135,13 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
 
         [self calculateItemLayout];
 
-        m_ScrollView = [[NSScrollView alloc] initWithFrame:_frame];
+        m_ScrollView = [[NCPanelOverlayScrollView alloc] initWithFrame:_frame];
         m_ScrollView.translatesAutoresizingMaskIntoConstraints = false;
         m_ScrollView.wantsLayer = true;
         m_ScrollView.layer.drawsAsynchronously = false;
         m_ScrollView.hasVerticalScroller = true;
         m_ScrollView.hasHorizontalScroller = true;
+        m_ScrollView.autohidesScrollers = true;
         m_ScrollView.borderType = NSNoBorder;
         m_ScrollView.drawsBackground = true;
         [self addSubview:m_ScrollView];
