@@ -95,7 +95,7 @@ static std::string CopyingDialogMakeCanonicPath(std::string _input)
                destinationVFS:(const VFSHostPtr &)_destination_host
              operationOptions:(const nc::ops::CopyingOptions &)_options
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         m_SourceItems = std::move(_source_items);
         m_SourceDirectory = _source_directory;
@@ -125,6 +125,7 @@ static std::string CopyingDialogMakeCanonicPath(std::string _input)
                                                         backing:NSBackingStoreBuffered
                                                           defer:true];
     panel.releasedWhenClosed = false;
+    panel.autorecalculatesKeyViewLoop = true;
     panel.allowsToolTipsWhenApplicationIsInactive = false;
     panel.delegate = self;
 
@@ -157,6 +158,8 @@ static std::string CopyingDialogMakeCanonicPath(std::string _input)
     desc_tf.translatesAutoresizingMaskIntoConstraints = false;
     desc_tf.usesSingleLineMode = true;
     desc_tf.lineBreakMode = NSLineBreakByTruncatingTail;
+    [desc_tf setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                      forOrientation:NSLayoutConstraintOrientationHorizontal];
     [path_part addSubview:desc_tf];
     self.DescriptionText = desc_tf;
 

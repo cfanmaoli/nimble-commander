@@ -48,7 +48,7 @@ static const auto g_FavoritesWindowControllerDragDataType = @"com.magnumbytes.nc
 
 - (id)initWithFavoritesStorage:(std::function<FavoriteLocationsStorage &()>)_favorites_storage
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         m_Storage = _favorites_storage;
         m_Favorites = m_Storage().Favorites();

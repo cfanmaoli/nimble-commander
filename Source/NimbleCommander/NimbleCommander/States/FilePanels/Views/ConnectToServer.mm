@@ -105,6 +105,7 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
                                                 backing:NSBackingStoreBuffered
                                                   defer:true];
     win.releasedWhenClosed = false;
+    win.autorecalculatesKeyViewLoop = true;
     win.allowsToolTipsWhenApplicationIsInactive = false;
     win.minSize = NSMakeSize(611., 483.);
 

@@ -195,7 +195,7 @@ using SourceReverseMappingStorage =
 
 - (instancetype _Nonnull)initWithItems:(std::vector<VFSListingItem>)_items
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         if( _items.empty() )
             throw std::logic_error("empty files list");
@@ -443,8 +443,15 @@ using SourceReverseMappingStorage =
       [content addSubview:cb];
       return cb;
     };
-    auto make_sep = ^(void) {
-      NSBox *const sep = [[NSBox alloc] initWithFrame:NSZeroRect];
+    auto make_hsep = ^(void) {
+      NSBox *const sep = [[NSBox alloc] initWithFrame:NSMakeRect(0., 0., 100., 1.)];
+      sep.translatesAutoresizingMaskIntoConstraints = false;
+      sep.boxType = NSBoxSeparator;
+      [content addSubview:sep];
+      return sep;
+    };
+    auto make_vsep = ^(void) {
+      NSBox *const sep = [[NSBox alloc] initWithFrame:NSMakeRect(0., 0., 1., 100.)];
       sep.translatesAutoresizingMaskIntoConstraints = false;
       sep.boxType = NSBoxSeparator;
       [content addSubview:sep];
@@ -487,7 +494,7 @@ using SourceReverseMappingStorage =
     NSButton *const ph_time =
         make_placeholder_btn(NSLocalizedString(@"[hms] Time", ""), @selector(OnInsertTimePlaceholder:), @"^T");
 
-    NSBox *const vsep1 = make_sep();
+    NSBox *const vsep1 = make_vsep();
 
     // --- Middle column: Search & replace + Uppercase/lowercase ---
     NSTextField *const sr_hdr = make_header(NSLocalizedString(@"Search & replace", ""));
@@ -518,7 +525,7 @@ using SourceReverseMappingStorage =
     self.SearchInExtension = make_small_check(@"[E]", @selector(OnSearchReplaceOptionsChanged:), nil, true);
     self.SearchWithRegExp = make_small_check(@"RegEx", @selector(OnSearchReplaceOptionsChanged:), nil, false);
 
-    NSBox *const hsep_mid = make_sep();
+    NSBox *const hsep_mid = make_hsep();
 
     NSTextField *const case_hdr = make_header(NSLocalizedString(@"Uppercase/lowercase", ""));
     self.CaseProcessingWithExtension = make_small_check(@"[E]", @selector(OnCaseProcessingChanged:), nil, false);
@@ -542,7 +549,7 @@ using SourceReverseMappingStorage =
     [content addSubview:case_popup];
     self.CaseProcessing = case_popup;
 
-    NSBox *const vsep2 = make_sep();
+    NSBox *const vsep2 = make_vsep();
 
     // --- Right column: Define counter ---
     NSTextField *const cnt_hdr = make_header(NSLocalizedString(@"Define counter", ""));

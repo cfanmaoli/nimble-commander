@@ -59,7 +59,7 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
 
 - (id)init
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
     }
     return self;
@@ -74,6 +74,7 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
                                      backing:NSBackingStoreBuffered
                                        defer:true];
     panel_win.releasedWhenClosed = false;
+    panel_win.autorecalculatesKeyViewLoop = true;
     panel_win.allowsToolTipsWhenApplicationIsInactive = false;
 
     NSView *const content = panel_win.contentView;

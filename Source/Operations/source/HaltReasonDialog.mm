@@ -36,7 +36,7 @@
 
 - (instancetype)init
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
     }
     return self;

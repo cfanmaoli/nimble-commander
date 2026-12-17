@@ -176,6 +176,8 @@ static const double g_BriefOperationViewSlowUpdateFreq = 1.0;
 
 - (void)updateButtonsVisibility
 {
+    if( !self.isViewLoaded )
+        return;
     if( m_Stopped ) {
         self.stopButton.hidden = true;
         self.pauseButton.hidden = true;

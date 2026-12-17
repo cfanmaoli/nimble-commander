@@ -30,7 +30,7 @@
 - (id)initWithItems:(const std::shared_ptr<std::vector<VFSListingItem>> &)_items
 {
     using namespace nc::ops;
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         m_AllowMoveToTrash = true;
         m_DefaultType = DeletionType::Permanent;

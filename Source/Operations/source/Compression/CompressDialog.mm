@@ -49,7 +49,7 @@
            initialDestination:(const std::string &)_initial_destination
                allowsPassword:(bool)_allows_password
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         m_SourceItems = _source_items;
         m_AllowsPassword = _allows_password;
@@ -79,7 +79,7 @@
                                                           defer:true];
     panel.releasedWhenClosed = false;
     panel.allowsToolTipsWhenApplicationIsInactive = false;
-    panel.autorecalculatesKeyViewLoop = false;
+    panel.autorecalculatesKeyViewLoop = true;
     panel.delegate = self;
 
     NSView *const content = panel.contentView;

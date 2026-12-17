@@ -54,7 +54,7 @@
 {
     using namespace nc::ops;
     dispatch_assert_main_queue();
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         m_Context = _context;
         m_ShowApplyToAll = false;

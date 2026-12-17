@@ -27,7 +27,7 @@
 
 - (instancetype)initWithSourcePath:(const std::string &)_src_path andDestPath:(const std::string &)_link_path
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         self.isValid = false;
         m_SrcPath = _src_path;
@@ -44,6 +44,7 @@
                                                         backing:NSBackingStoreBuffered
                                                           defer:true];
     panel.releasedWhenClosed = false;
+    panel.autorecalculatesKeyViewLoop = true;
     panel.allowsToolTipsWhenApplicationIsInactive = false;
     panel.minSize = NSMakeSize(480., 177.);
 

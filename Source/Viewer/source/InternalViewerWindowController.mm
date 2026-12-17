@@ -36,7 +36,7 @@
          viewerFactory:(const std::function<NCViewerView *(NSRect)> &)_viewer_factory
             controller:(NCViewerViewController *)_controller
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         m_Controller = _controller;
         [m_Controller setFile:path at:vfs];

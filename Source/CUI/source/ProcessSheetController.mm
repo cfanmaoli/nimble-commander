@@ -24,13 +24,13 @@ static const std::chrono::nanoseconds g_ShowDelay = std::chrono::milliseconds{15
 - (id)init
 {
     if( nc::dispatch_is_main_queue() ) {
-        self = [super initWithWindow:nil];
+        self = [super initWithWindowNibName:@""];
         (void)self.window;
     }
     else {
         __block ProcessSheetController *me = self;
         dispatch_sync(dispatch_get_main_queue(), ^{
-          me = [super initWithWindow:nil];
+          me = [super initWithWindowNibName:@""];
           (void)me.window;
         });
         self = me;

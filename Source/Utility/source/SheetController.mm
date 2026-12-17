@@ -11,7 +11,7 @@ using namespace std::chrono;
 
 - (instancetype)init
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     return self;
 }
 

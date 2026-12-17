@@ -809,6 +809,7 @@ private:
         [NSSortDescriptor sortDescriptorWithKey:@"size" ascending:YES],
         [NSSortDescriptor sortDescriptorWithKey:@"mdate" ascending:YES]
     ];
+    self.TableView.sortDescriptors = self.ArrayController.sortDescriptors;
 
     [self updateMasksMenu];
     [self updateMaskSearchFieldPrompt];
@@ -862,6 +863,7 @@ private:
     self.ArrayController.sortDescriptors = _table_view.sortDescriptors;
     [self.ArrayController rearrangeObjects];
     [_table_view reloadData];
+    [self refreshFocusedItemFromSelection];
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item
@@ -964,6 +966,7 @@ private:
             [self.window makeFirstResponder:self.TableView];
             [self.TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
         }
+        [self refreshFocusedItemFromSelection];
 
         [self setupReturnKey];
     });
@@ -1362,10 +1365,10 @@ private:
     [self OnClose:self];
 }
 
-- (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] aNotification
+- (void)refreshFocusedItemFromSelection
 {
     NSInteger row = [self.TableView selectedRow];
-    if( row >= 0 ) {
+    if( row >= 0 && static_cast<NSUInteger>(row) < [self.ArrayController.arrangedObjects count] ) {
         id selected_object = [self.ArrayController.arrangedObjects objectAtIndex:row];
         self.focusedItem = nc::objc_cast<FindFilesSheetFoundItem>(selected_object);
     }
@@ -1379,6 +1382,11 @@ private:
     else {
         self.focusedItemIsReg = false;
     }
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] aNotification
+{
+    [self refreshFocusedItemFromSelection];
 }
 
 - (IBAction)OnGoToFile:(id) [[maybe_unused]] sender

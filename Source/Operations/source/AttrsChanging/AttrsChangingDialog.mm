@@ -158,7 +158,7 @@ static const auto g_MixedOwnageTitle = @"[???]";
     if( !all_equal(begin(_items), end(_items), [](auto &i) { return i.Host(); }) )
         throw std::invalid_argument("NCOpsAttrsChangingDialog: input items must have a same vfs host");
 
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( !self )
         return nil;
 
@@ -529,7 +529,7 @@ static const auto g_MixedOwnageTitle = @"[???]";
         dp.datePickerStyle = NSDatePickerStyleTextField;
         dp.datePickerElements = NSDatePickerElementFlagYearMonthDay | NSDatePickerElementFlagHourMinuteSecond;
         dp.bezeled = true;
-        dp.bordered = false;
+        dp.drawsBackground = true;
         dp.target = self;
         dp.action = @selector(onTimeChanged:);
         [block addSubview:dp];
@@ -600,7 +600,7 @@ static const auto g_MixedOwnageTitle = @"[???]";
                                                           defer:true];
     win.releasedWhenClosed = false;
     win.allowsToolTipsWhenApplicationIsInactive = false;
-    win.autorecalculatesKeyViewLoop = false;
+    win.autorecalculatesKeyViewLoop = true;
     win.delegate = self;
 
     NSView *const content = win.contentView;
@@ -710,6 +710,7 @@ static const auto g_MixedOwnageTitle = @"[???]";
         add_block(self.timesBlockView);
 
     [self.window updateConstraintsIfNeeded];
+    [self.window recalculateKeyViewLoop];
 
     [self populate];
 }

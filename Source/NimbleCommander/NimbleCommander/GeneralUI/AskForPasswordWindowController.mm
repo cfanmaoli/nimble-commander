@@ -15,7 +15,7 @@
 
 - (id)initWithResourceName:(NSString *)_name
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         (void)self.window;
         self.Resource.stringValue = _name ?: @"";
@@ -32,6 +32,7 @@
     win.title = NSLocalizedString(@"Password Needed", "");
     win.restorable = false;
     win.releasedWhenClosed = false;
+    win.autorecalculatesKeyViewLoop = true;
     win.allowsToolTipsWhenApplicationIsInactive = false;
 
     NSView *const content = win.contentView;

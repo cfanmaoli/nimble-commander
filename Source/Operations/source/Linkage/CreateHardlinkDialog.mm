@@ -28,7 +28,7 @@
 
 - (instancetype)initWithSourceName:(const std::string &)_src
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         m_SourceName = _src;
         self.isValid = false;
@@ -44,6 +44,7 @@
                                                         backing:NSBackingStoreBuffered
                                                           defer:true];
     panel.releasedWhenClosed = false;
+    panel.autorecalculatesKeyViewLoop = true;
     panel.allowsToolTipsWhenApplicationIsInactive = false;
     panel.minSize = NSMakeSize(480., 122.);
 
@@ -52,6 +53,8 @@
     NSTextField *const text = [NSTextField labelWithString:@""];
     text.translatesAutoresizingMaskIntoConstraints = false;
     text.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [text setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
     [content addSubview:text];
     self.Text = text;
 

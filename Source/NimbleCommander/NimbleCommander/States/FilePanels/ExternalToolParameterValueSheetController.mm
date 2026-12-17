@@ -43,6 +43,7 @@
                                       backing:NSBackingStoreBuffered
                                         defer:true];
     win.releasedWhenClosed = false;
+    win.autorecalculatesKeyViewLoop = true;
     win.allowsToolTipsWhenApplicationIsInactive = false;
 
     NSView *const content = win.contentView;

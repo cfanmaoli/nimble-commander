@@ -61,6 +61,7 @@
                                                         backing:NSBackingStoreBuffered
                                                           defer:true];
     panel.releasedWhenClosed = false;
+    panel.autorecalculatesKeyViewLoop = true;
     panel.allowsToolTipsWhenApplicationIsInactive = false;
 
     NSView *const content = panel.contentView;

@@ -26,7 +26,7 @@
 
 - (instancetype)initWithSourcePath:(const std::string &)_src_path andLinkName:(const std::string &)_link_name
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         m_SrcPath = _src_path;
         m_LinkPath = _link_name;
@@ -42,6 +42,7 @@
                                                         backing:NSBackingStoreBuffered
                                                           defer:true];
     panel.releasedWhenClosed = false;
+    panel.autorecalculatesKeyViewLoop = true;
     panel.allowsToolTipsWhenApplicationIsInactive = false;
     panel.minSize = NSMakeSize(480., 122.);
 
@@ -50,6 +51,8 @@
     NSTextField *const text = [NSTextField labelWithString:@""];
     text.translatesAutoresizingMaskIntoConstraints = false;
     text.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [text setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
     [content addSubview:text];
     self.Text = text;
 

@@ -27,7 +27,7 @@
 
 - (instancetype)init
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         self.isValid = false;
     }
@@ -42,6 +42,7 @@
                                                         backing:NSBackingStoreBuffered
                                                           defer:true];
     panel.releasedWhenClosed = false;
+    panel.autorecalculatesKeyViewLoop = true;
     panel.allowsToolTipsWhenApplicationIsInactive = false;
     panel.minSize = NSMakeSize(480., 122.);
 

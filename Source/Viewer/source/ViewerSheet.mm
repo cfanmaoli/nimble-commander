@@ -32,7 +32,7 @@
       viewerController:(NCViewerViewController *)_viewer_controller
 {
     dispatch_assert_main_queue();
-    self = [super initWithWindow:nil];
+    self = [super init];
     if( self ) {
         m_VFS = vfs;
         m_Path = path;

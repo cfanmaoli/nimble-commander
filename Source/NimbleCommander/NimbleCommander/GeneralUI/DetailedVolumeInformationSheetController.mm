@@ -221,7 +221,13 @@ static NSString *Bool2ToString(const bool b[2])
         [ok_btn.widthAnchor constraintGreaterThanOrEqualToConstant:84.],
     ]];
 
+    panel.initialFirstResponder = ok_btn;
     self.window = panel;
+}
+
+- (void)cancelOperation:(id)_sender
+{
+    [self OnOK:_sender];
 }
 
 - (void)UpdateByTimer:(NSTimer *) [[maybe_unused]] _the_timer

@@ -76,7 +76,7 @@ using namespace nc::base::keycodes;
     withDestinationStat:(const struct stat &)_dst_stat
              andContext:(std::shared_ptr<nc::ops::AsyncDialogResponse>)_ctx
 {
-    self = [super initWithWindow:nil];
+    self = [super initWithWindowNibName:@""];
     if( self ) {
         m_DestPath = _path;
         m_SourceStat = _src_stat;
