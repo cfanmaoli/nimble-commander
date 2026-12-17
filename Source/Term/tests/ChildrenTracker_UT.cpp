@@ -3,6 +3,7 @@
 #include "Tests.h"
 #include "AtomicHolder.h"
 #include "ChildrenTracker.h"
+#include <array>
 #include <cerrno>
 #include <limits>
 #include <unistd.h>
@@ -257,6 +258,29 @@ TEST_CASE(PREFIX "Generic cases")
         CHECK(ncalled.wait_to_become_with_runloop(5s, 1ms, {.forks = 4, .execs = 0, .exits = 4}, true));
         CHECK(reap(p2) == p2);
         CHECK(reap(p4) == p4);
+    }
+    SECTION("Rapid consecutive sibling forks")
+    {
+        // Regression test: back-to-back forks from the same parent can allow the first Drain() to
+        // discover multiple children while a subsequent NOTE_FORK arrives in the next Drain() with
+        // no newly discovered PIDs. ChildrenTracker must not synthesize a phantom fork+exit pair.
+        PipeGate gate;
+        std::array<int, 4> pids{};
+        for( int &pid : pids ) {
+            pid = fork();
+            if( pid == 0 ) {
+                gate.WaitInChild();
+                _exit(0);
+            }
+            REQUIRE(pid > 0);
+        }
+        gate.CloseReadInParent();
+        CHECK(ncalled.wait_to_become_with_runloop(5s, 1ms, {.forks = 4, .execs = 0, .exits = 0}, true));
+        gate.Release();
+        CHECK(ncalled.wait_to_become_with_runloop(5s, 1ms, {.forks = 4, .execs = 0, .exits = 4}, true));
+        for( const int pid : pids ) {
+            CHECK(reap(pid) == pid);
+        }
     }
     SECTION("Fork and exec")
     {

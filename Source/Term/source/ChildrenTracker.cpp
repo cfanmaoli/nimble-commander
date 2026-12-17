@@ -132,6 +132,7 @@ void ChildrenTracker::Drain()
     const int nevents = kevent(m_KQ, nullptr, 0, events, std::size(events), nullptr);
     Event callback_event;
     const std::span<const struct kevent> events_span{events, static_cast<size_t>(std::max(nevents, 0))};
+    const auto now = std::chrono::steady_clock::now();
     for( const struct kevent &event : events_span ) {
         Log::Trace("ChildrenTracker: Received event for PID={} with filter={} and flags={:#x}",
                    event.ident,
@@ -142,7 +143,7 @@ void ChildrenTracker::Drain()
         }
         const pid_t pid = static_cast<pid_t>(event.ident);
         if( event.fflags & NOTE_FORK ) {
-
+            unsigned discovered_children = 0;
             pid_t pids[4096];
             const int npids = proc_listchildpids(pid, pids, std::size(pids) * sizeof(pid_t));
             const std::span<const pid_t> pids_span{pids, static_cast<size_t>(std::max(npids, 0))};
@@ -165,6 +166,7 @@ void ChildrenTracker::Drain()
                         // (no events won't come anyway). Since it's the first time the process appeared, and it's
                         // already a zombie, issue a fork + exit event for it.
                         Log::Trace("ChildrenTracker: Child process with PID {} is already a zombie", child);
+                        ++discovered_children;
                         ++callback_event.forks;
                         ++callback_event.exits;
                         m_Tracked.insert(it, {.pid = child, .status = SZOMB});
@@ -179,6 +181,7 @@ void ChildrenTracker::Drain()
                         // exists AFTER the proc_pidinfo() call and BEFORE the Subscribe() call,
                         // this leads to a situation when NOTE_EXIT will never be delivered.
                         Log::Trace("ChildrenTracker: Subscribed to child process with PID {}", child);
+                        ++discovered_children;
                         ++callback_event.forks;
                         m_Tracked.insert(it, {.pid = child, .status = bsd_info.pbsi_status});
                     }
@@ -187,10 +190,41 @@ void ChildrenTracker::Drain()
                         Log::Info(
                             "ChildrenTracker: unable to subscribe to child process with PID {}, assuming it's a zombie",
                             child);
+                        ++discovered_children;
                         ++callback_event.forks;
                         ++callback_event.exits;
                         m_Tracked.insert(it, {.pid = child, .status = SZOMB});
                     }
+                }
+            }
+
+            const auto parent_it = std::ranges::lower_bound(m_Tracked, pid, {}, &ProcessInfo::pid);
+            if( discovered_children > 1 ) {
+                // Multiple children were discovered from a single NOTE_FORK (e.g. rapid consecutive forks where
+                // a subsequent fork added its child before proc_listchildpids() ran while re-arming NOTE_FORK).
+                // Since EVFILT_PROC NOTE_FORK is a coalesced bit flag, at most one follow-up NOTE_FORK can be
+                // pending for this burst; remember that briefly so a 0-child follow-up does not synthesize a
+                // phantom fork+exit pair.
+                if( parent_it != m_Tracked.end() && parent_it->pid == pid ) {
+                    parent_it->has_extra_discovered_fork = true;
+                    parent_it->extra_discovered_until = now + std::chrono::milliseconds{500};
+                }
+            }
+            else if( discovered_children == 0 ) {
+                if( parent_it != m_Tracked.end() && parent_it->pid == pid && parent_it->has_extra_discovered_fork &&
+                    now <= parent_it->extra_discovered_until ) {
+                    parent_it->has_extra_discovered_fork = false;
+                    Log::Trace("ChildrenTracker: Ignoring follow-up NOTE_FORK for PID {} already accounted for", pid);
+                }
+                else {
+                    // We're in a bit of pickle here...
+                    // There was a report of a fork yet we didn't manage to register any.
+                    // This can happen when the child process already exited and was reaped before we got to it.
+                    // Not much we can do about it, but at least let's invent a synthetic event for this situation.
+                    Log::Info("ChildrenTracker: Detected a fork event, but not the new child process, inventing "
+                              "fork+exit");
+                    ++callback_event.forks;
+                    ++callback_event.exits;
                 }
             }
         }
@@ -206,18 +240,6 @@ void ChildrenTracker::Drain()
                 it->status = SZOMB;
             }
         }
-    }
-
-    if( callback_event.forks == 0 && std::ranges::any_of(events_span, [](const struct kevent &_event) -> bool {
-            return _event.fflags & NOTE_FORK;
-        }) ) {
-        // We're in a bit of pickle here...
-        // There was a report of a fork yet we didn't manage to register any.
-        // This can happen when the child process was already existed and reaped before we got to it.
-        // Not much we can do about it, but at least let's invent a synthetic event for this situation.
-        Log::Info("ChildrenTracker: Detected a fork event, but no the new child process, inventing fork+exit");
-        ++callback_event.forks;
-        ++callback_event.exits;
     }
 
     if( callback_event.forks > 0 || //

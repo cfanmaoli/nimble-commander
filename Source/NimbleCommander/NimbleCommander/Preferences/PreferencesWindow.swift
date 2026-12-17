@@ -1048,11 +1048,14 @@ private final class SettingsDetailViewController: NSViewController {
         lastLayoutSize = firstSize
 
         // Settle autohiding legacy vertical scroller immediately so width never jumps when scrolling starts.
+        scrollView.reflectScrolledClipView(scrollView.contentView)
         scrollView.tile()
         let settledSize = currentAvailableSize()
         if abs(settledSize.width - firstSize.width) >= 0.5 || abs(settledSize.height - firstSize.height) >= 0.5 {
             applyLayout(paneView: paneView, availableSize: settledSize)
             lastLayoutSize = settledSize
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            scrollView.tile()
         }
     }
 
@@ -1064,10 +1067,15 @@ private final class SettingsDetailViewController: NSViewController {
         let targetHeight = max(availableSize.height, size.height)
         let targetWidth = max(availableSize.width, size.width)
         if abs(documentView.frame.height - targetHeight) > 0.5 || abs(documentView.frame.width - targetWidth) > 0.5 {
+            isRelayingOut = true
             documentView.frame = NSRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
             scrollView.tile()
+            isRelayingOut = false
+
             let settledSize = currentAvailableSize()
-            if abs(settledSize.width - lastLayoutSize.width) >= 0.5 {
+            if abs(settledSize.width - lastLayoutSize.width) >= 0.5 ||
+                abs(settledSize.height - lastLayoutSize.height) >= 0.5 {
                 relayoutActivePane(force: true)
             }
         }

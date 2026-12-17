@@ -392,13 +392,17 @@ TEST_CASE(PREFIX "PreferencesWindowController expands page providers, tracks nav
     PreferencesWindowController *const scroll_wc =
         [[PreferencesWindowController alloc] initWithControllers:@[general, tall] title:@"Settings"];
     [scroll_wc.window layoutIfNeeded];
+    NSScrollView *const sv = general.view.enclosingScrollView;
+    REQUIRE(sv != nil);
+    // Pin legacy scroller style so this regression runs on trackpad Macs too and cannot flake if
+    // AppKit resolves NSScroller.preferredScrollerStyle asynchronously during DrainMainQueue().
+    sv.scrollerStyle = NSScrollerStyleLegacy;
     [scroll_wc selectPaneWithIdentifier:@"Tall"];
     [scroll_wc.window layoutIfNeeded];
     const CGFloat width_before_scroll = tall.view.frame.size.width;
-    NSScrollView *const sv = tall.view.enclosingScrollView;
-    REQUIRE(sv != nil);
     [sv.contentView scrollToPoint:NSMakePoint(0.0, 120.0)];
     [sv reflectScrolledClipView:sv.contentView];
     DrainMainQueue();
+    CHECK(sv.scrollerStyle == NSScrollerStyleLegacy);
     CHECK(tall.view.frame.size.width == Catch::Approx(width_before_scroll));
 }
