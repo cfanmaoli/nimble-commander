@@ -167,7 +167,7 @@ TEST_CASE(PREFIX "Programmatic window controllers load cleanly without NIBs")
     nc::utility::NativeFSManagerImpl fs_man;
     auto native_host = std::make_shared<nc::vfs::NativeHost>(fs_man, fsevents);
 
-    {
+    @autoreleasepool {
         DetailedVolumeInformationSheetController *const vol =
             [[DetailedVolumeInformationSheetController alloc] initWithFSManager:fs_man];
         VerifyWindowControllerLoads(vol, false);
@@ -177,11 +177,14 @@ TEST_CASE(PREFIX "Programmatic window controllers load cleanly without NIBs")
     const auto listing = native_host->FetchDirectoryListing(tmp.directory.native(), VFSFlags::F_NoDotDot);
     REQUIRE(listing.has_value());
     REQUIRE(!listing.value()->Empty());
-    {
+    @autoreleasepool {
         std::vector<VFSListingItem> items{listing.value()->Item(0)};
 
-        VerifyWindowControllerLoads(
-            [[NCOpsDeletionDialog alloc] initWithItems:std::make_shared<std::vector<VFSListingItem>>(items)], false);
+        NCOpsDeletionDialog *const del =
+            [[NCOpsDeletionDialog alloc] initWithItems:std::make_shared<std::vector<VFSListingItem>>(items)];
+        VerifyWindowControllerLoads(del, false);
+        CHECK(del.window.initialFirstResponder != nil);
+        CHECK(del.window.initialFirstResponder.nextKeyView != nil);
         VerifyWindowControllerLoads([[NCOpsCompressDialog alloc] initWithItems:items
                                                                 destinationVFS:native_host
                                                             initialDestination:"/tmp/out.zip"

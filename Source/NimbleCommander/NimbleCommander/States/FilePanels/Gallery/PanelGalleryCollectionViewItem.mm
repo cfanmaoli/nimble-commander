@@ -2,6 +2,7 @@
 #include "PanelGalleryCollectionViewItem.h"
 #include "PanelGalleryView.h"
 #include "PanelGalleryCollectionViewItemCarrier.h"
+#include "../PanelView.h"
 #include <Panel/UI/PanelViewPresentationItemsColoringFilter.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <Utility/ObjCpp.h>
@@ -33,6 +34,7 @@ using namespace nc::panel::gallery;
 - (void)prepareForReuse
 {
     [super prepareForReuse];
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self.carrier];
     m_Item = VFSListingItem{};
     m_VD = nc::panel::data::ItemVolatileData{};
     m_PanelActive = false;

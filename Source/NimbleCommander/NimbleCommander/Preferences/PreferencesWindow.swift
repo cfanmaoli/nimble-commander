@@ -1460,6 +1460,10 @@ private final class SettingsWindow: NSWindow {
     @objc func performFindPanelAction(_ sender: Any?) {
         onFocusSearch?()
     }
+
+    @objc func onMainMenuPerformFindAction(_ sender: Any?) {
+        onFocusSearch?()
+    }
 }
 
 @MainActor

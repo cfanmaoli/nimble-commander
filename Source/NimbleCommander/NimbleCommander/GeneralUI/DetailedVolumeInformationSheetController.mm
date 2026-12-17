@@ -5,7 +5,7 @@
 #include <Utility/StringExtras.h>
 #include "DetailedVolumeInformationSheetController.h"
 
-@interface DetailedVolumeInformationSheetController ()
+@interface DetailedVolumeInformationSheetController () <NSWindowDelegate>
 
 @property(nonatomic) IBOutlet NSButton *OkButton;
 @property(nonatomic) IBOutlet NSTextField *NameTextField;
@@ -77,6 +77,7 @@ static NSString *Bool2ToString(const bool b[2])
                                                           defer:true];
     panel.releasedWhenClosed = false;
     panel.allowsToolTipsWhenApplicationIsInactive = false;
+    panel.delegate = self;
 
     NSView *const content = panel.contentView;
 
@@ -526,7 +527,25 @@ static NSString *Bool2ToString(const bool b[2])
 - (IBAction)OnOK:(id) [[maybe_unused]] sender
 {
     [m_UpdateTimer invalidate];
+    m_UpdateTimer = nil;
     [self endSheet:NSModalResponseOK];
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)_sender
+{
+    if( _sender.sheetParent != nil ) {
+        [self OnOK:nil];
+        return NO;
+    }
+    [m_UpdateTimer invalidate];
+    m_UpdateTimer = nil;
+    return YES;
+}
+
+- (void)windowWillClose:(NSNotification *) [[maybe_unused]] _notification
+{
+    [m_UpdateTimer invalidate];
+    m_UpdateTimer = nil;
 }
 
 @end

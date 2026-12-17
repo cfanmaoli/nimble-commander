@@ -665,7 +665,7 @@ static bool HasNoModifiers(NSEvent *_event)
     if( m_HoverTrackingArea )
         [self removeTrackingArea:m_HoverTrackingArea];
     const NSTrackingAreaOptions opts =
-        NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect;
+        NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
     m_HoverTrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
     [self addTrackingArea:m_HoverTrackingArea];
 }

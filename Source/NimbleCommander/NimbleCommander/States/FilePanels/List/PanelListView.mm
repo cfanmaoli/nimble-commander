@@ -961,7 +961,8 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
     m_AssignedLayout = _layout;
     [self calculateItemLayout];
     [self placeSortIndicator];
-    if( m_ScrollView.bounds.size.width > 0.0 )
+    const bool has_default_primary_width = !_layout.columns.empty() && _layout.columns.front().width < 0;
+    if( has_default_primary_width && m_ScrollView.bounds.size.width > 0.0 )
         [m_TableView sizeToFit];
 }
 

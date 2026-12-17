@@ -566,6 +566,19 @@ TEST_CASE("NCPanelOverlayScrollView stays overlay and autohides across legacy re
         CHECK(scroll_view.contentView.frame.size.width == Catch::Approx(frame.size.width));
         CHECK(scroll_view.contentView.frame.size.height == Catch::Approx(frame.size.height));
 
+        // Clicks on the upper portion of the horizontal bar strip away from the thumb must pass through.
+        const NSPoint off_thumb_upper = NSMakePoint(NSMaxX(hbar.frame) - 10.0, NSMinY(hbar.frame) + 2.0);
+        CHECK([hbar hitTest:off_thumb_upper] == nil);
+        // Clicks on the thumb pill itself must be captured by the scrollbar.
+        const NSPoint on_thumb = NSMakePoint(NSMinX(hbar.frame) + 20.0, NSMaxY(hbar.frame) - 5.0);
+        CHECK([hbar hitTest:on_thumb] == hbar);
+
+        // Bordered scroll views inset floating bars inside clip.frame (never over the bezel border).
+        scroll_view.borderType = NSBezelBorder;
+        [scroll_view layoutSubtreeIfNeeded];
+        CHECK(NSContainsRect(scroll_view.contentView.frame, vbar.frame));
+        CHECK(NSContainsRect(scroll_view.contentView.frame, hbar.frame));
+
         [window close];
     }
 }

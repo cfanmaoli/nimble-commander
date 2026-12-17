@@ -228,15 +228,19 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
     [super windowDidLoad];
 
     auto sheet = nc::objc_cast<NCSheetWithHotkeys>(self.window);
+    __weak ConnectToServer *weak_self = self;
     sheet.onCtrlA = ^{
-      PeformClickIfEnabled(self.controlButtons, 0);
+      if( ConnectToServer *const s = weak_self )
+          PeformClickIfEnabled(s.controlButtons, 0);
     };
     sheet.onCtrlI = [sheet makeFocusHotkey:self.connectionsTable];
     sheet.onCtrlX = ^{
-      PeformClickIfEnabled(self.controlButtons, 1);
+      if( ConnectToServer *const s = weak_self )
+          PeformClickIfEnabled(s.controlButtons, 1);
     };
     sheet.onCtrlE = ^{
-      PeformClickIfEnabled(self.controlButtons, 2);
+      if( ConnectToServer *const s = weak_self )
+          PeformClickIfEnabled(s.controlButtons, 2);
     };
     [self.controlButtons setMenu:self.addNewConnectionMenu forSegment:0];
 

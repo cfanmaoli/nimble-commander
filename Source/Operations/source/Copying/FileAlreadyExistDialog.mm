@@ -258,6 +258,7 @@ using namespace nc::base::keycodes;
         [new_lbl.widthAnchor constraintGreaterThanOrEqualToConstant:73.],
 
         [new_size.firstBaselineAnchor constraintEqualToAnchor:new_lbl.firstBaselineAnchor],
+        [new_size.leadingAnchor constraintGreaterThanOrEqualToAnchor:new_lbl.trailingAnchor constant:8.],
         [new_size.widthAnchor constraintEqualToConstant:186.],
 
         [new_time.leadingAnchor constraintEqualToAnchor:new_size.trailingAnchor constant:8.],
@@ -271,6 +272,7 @@ using namespace nc::base::keycodes;
         [exist_lbl.widthAnchor constraintGreaterThanOrEqualToConstant:73.],
 
         [exist_size.leadingAnchor constraintEqualToAnchor:new_size.leadingAnchor],
+        [exist_size.leadingAnchor constraintGreaterThanOrEqualToAnchor:exist_lbl.trailingAnchor constant:8.],
         [exist_size.trailingAnchor constraintEqualToAnchor:new_size.trailingAnchor],
         [exist_size.firstBaselineAnchor constraintEqualToAnchor:exist_lbl.firstBaselineAnchor],
         [exist_size.widthAnchor constraintEqualToConstant:186.],

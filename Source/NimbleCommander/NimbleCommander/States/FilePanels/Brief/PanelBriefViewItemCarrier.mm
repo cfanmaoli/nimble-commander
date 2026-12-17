@@ -148,7 +148,8 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 {
     const int origin = m_LayoutConstants.icon_size ? (2 * m_LayoutConstants.inset_left) + m_LayoutConstants.icon_size
                                                    : m_LayoutConstants.inset_left;
-    const auto tags = m_Controller.item.Tags();
+    const auto item = m_Controller.item;
+    const auto tags = item ? item.Tags() : std::span<const nc::utility::Tags::Tag>{};
     const auto tags_geom = TrailingTagsInplaceDisplay::Place(tags);
     const auto width = bounds.size.width - origin - m_LayoutConstants.inset_right - tags_geom.margin - tags_geom.width;
     return NSMakeRect(origin, 0, width, bounds.size.height);
@@ -637,7 +638,7 @@ static bool HasNoModifiers(NSEvent *_event)
     if( m_HoverTrackingArea )
         [self removeTrackingArea:m_HoverTrackingArea];
     const NSTrackingAreaOptions opts =
-        NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect;
+        NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
     m_HoverTrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
     [self addTrackingArea:m_HoverTrackingArea];
 }
@@ -651,7 +652,7 @@ static bool HasNoModifiers(NSEvent *_event)
 
 - (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
 {
-    if( !m_Filename || m_Filename.length == 0 || self.subviews.count > 0 )
+    if( !m_Controller || !m_Controller.item || !m_Filename || m_Filename.length == 0 || self.subviews.count > 0 )
         return;
     NSFont *const font = nc::CurrentTheme().FilePanelsBriefFont();
     if( !font )

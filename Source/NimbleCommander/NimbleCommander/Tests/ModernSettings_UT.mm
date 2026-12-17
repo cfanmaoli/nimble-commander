@@ -509,6 +509,7 @@ TEST_CASE(PREFIX "Programmatic settings sheets load without XIBs, validate input
         sheet.importAsNewTheme = false;
         CHECK(sheet.overwriteCurrentTheme == true);
         CHECK(sheet.importAsNewTheme == false);
+        [w close];
     }
 
     // 2. ThemesTabAutomaticSwitchingSheet: populates popups, toggles enablement, commits on OK
@@ -555,6 +556,7 @@ TEST_CASE(PREFIX "Programmatic settings sheets load without XIBs, validate input
         CHECK(sheet.settings.enabled == true);
         CHECK(sheet.settings.light == "Light");
         CHECK(sheet.settings.dark == "Nord");
+        [w close];
     }
 
     // 3. PanelsTabOperationsConcurrencySheet: parses exclusions into checkboxes and serializes back
@@ -585,6 +587,7 @@ TEST_CASE(PREFIX "Programmatic settings sheets load without XIBs, validate input
         [NSApp sendAction:ok_btn.action to:ok_btn.target from:ok_btn];
         CHECK(sheet.exclusionList.find("copy") != std::string::npos);
         CHECK(sheet.exclusionList.find("link") != std::string::npos);
+        [w close];
     }
 
     // 4. PanelsTabColoringFilterSheet: tri-state checkboxes & extension-to-wildcard normalization on OK
@@ -620,6 +623,7 @@ TEST_CASE(PREFIX "Programmatic settings sheets load without XIBs, validate input
         CHECK(sheet.filter.hidden == false);
         CHECK(nc::base::indeterminate(sheet.filter.executable));
         CHECK(sheet.filter.mask.Mask() == "*.rs");
+        [w close];
     }
 
     // 5. ExternalEditorsTabNewEditorSheet: validation, hasTerminal gating, and wildcard normalization
@@ -661,6 +665,7 @@ TEST_CASE(PREFIX "Programmatic settings sheets load without XIBs, validate input
         CHECK([sheet.Info.name isEqualToString:@"VS Code"]);
         CHECK([sheet.Info.mask isEqualToString:@"*.swift"]);
         CHECK(sheet.Info.terminal == false);
+        [w close];
     }
 }
 
@@ -671,13 +676,15 @@ TEST_CASE(PREFIX "Programmatic ToolsTab, NCSettingsCard tiny bounds, and destruc
     // ToolsTab loads cleanly with empty storage (no negative-index OOB on empty selection)
     auto cfg = MakeTestConfig(R"({"externalTools": {"tools_v1": []}})");
     nc::panel::ExternalToolsStorage storage{"externalTools.tools_v1", *cfg};
-    PreferencesWindowToolsTab *const tools_tab = [[PreferencesWindowToolsTab alloc]
-        initWithToolsStorage:[&]() -> nc::panel::ExternalToolsStorage & { return storage; }];
-    NSView *const tools_view = tools_tab.view;
-    REQUIRE(tools_view != nil);
-    [tools_view layoutSubtreeIfNeeded];
-    NSTableView *const dummy_table = [[NSTableView alloc] initWithFrame:NSZeroRect];
-    CHECK([tools_tab numberOfRowsInTableView:dummy_table] == 0);
+    @autoreleasepool {
+        PreferencesWindowToolsTab *const tools_tab = [[PreferencesWindowToolsTab alloc]
+            initWithToolsStorage:[&]() -> nc::panel::ExternalToolsStorage & { return storage; }];
+        NSView *const tools_view = tools_tab.view;
+        REQUIRE(tools_view != nil);
+        [tools_view layoutSubtreeIfNeeded];
+        NSTableView *const dummy_table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+        CHECK([tools_tab numberOfRowsInTableView:dummy_table] == 0);
+    }
 
     // NCSettingsCard clamps shadowPath radius safely on tiny/zero bounds
     NCSettingsCard *const card = [[NCSettingsCard alloc] initWithFrame:NSMakeRect(0., 0., 4., 4.)];

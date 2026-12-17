@@ -229,10 +229,17 @@
 
 - (IBAction)onCompress:(id) [[maybe_unused]] _sender
 {
-    m_FinalDestination = self.destinationString.decomposedStringWithCanonicalMapping.UTF8String;
+    [self validate];
+    if( !self.validInput )
+        return;
 
-    if( self.protectWithPassword )
-        m_FinalPassword = self.passwordString.UTF8String;
+    const char *const dest_utf8 = self.destinationString.decomposedStringWithCanonicalMapping.UTF8String;
+    m_FinalDestination = dest_utf8 ? dest_utf8 : "";
+
+    if( self.protectWithPassword ) {
+        const char *const pass_utf8 = self.passwordString.UTF8String;
+        m_FinalPassword = pass_utf8 ? pass_utf8 : "";
+    }
 
     [self.window.sheetParent endSheet:self.window returnCode:NSModalResponseOK];
 }

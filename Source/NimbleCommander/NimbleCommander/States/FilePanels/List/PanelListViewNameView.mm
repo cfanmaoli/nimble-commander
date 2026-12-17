@@ -107,7 +107,10 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 
 - (void)setFilename:(NSString *)_filename andTags:(std::span<const nc::utility::Tags::Tag>)_tags
 {
-    [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
+    const bool name_changed = (m_Filename != _filename) && ![m_Filename isEqualToString:_filename];
+    const bool tags_changed = !std::ranges::equal(m_Tags, _tags);
+    if( name_changed || tags_changed )
+        [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
     m_Filename = _filename;
     m_Tags.assign(_tags.begin(), _tags.end());
     [self buildPresentation];
@@ -348,7 +351,7 @@ static bool HasNoModifiers(NSEvent *_event)
     if( m_HoverTrackingArea )
         [self removeTrackingArea:m_HoverTrackingArea];
     const NSTrackingAreaOptions opts =
-        NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect;
+        NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
     m_HoverTrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
     [self addTrackingArea:m_HoverTrackingArea];
 }

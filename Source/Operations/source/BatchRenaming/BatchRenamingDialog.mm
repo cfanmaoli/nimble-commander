@@ -1315,7 +1315,7 @@ using SourceReverseMappingStorage =
 - (IBAction)onContextMenuRemoveItem:(id _Nullable) [[maybe_unused]] _sender
 {
     auto clicked_row = self.FilenamesTable.clickedRow;
-    if( clicked_row < 0 && clicked_row >= self.FilenamesTable.numberOfRows )
+    if( clicked_row < 0 || clicked_row >= self.FilenamesTable.numberOfRows )
         return;
 
     [self removeItemAtIndex:static_cast<int>(clicked_row)];

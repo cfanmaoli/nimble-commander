@@ -1866,7 +1866,36 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
 - (void)scrollWheel:(NSEvent *)_event
 {
-    [self.superview scrollWheel:_event];
+    if( NSView *const doc = m_Owner.documentView )
+        [doc scrollWheel:_event];
+    else
+        [self.superview scrollWheel:_event];
+}
+
+- (NSView *)hitTest:(NSPoint)_point
+{
+    if( self.isHidden )
+        return nil;
+    const NSPoint local = [self convertPoint:_point fromView:self.superview];
+    if( !NSPointInRect(local, self.bounds) )
+        return nil;
+    if( m_Dragging )
+        return self;
+
+    const CGFloat perp = m_IsHorizontal ? (self.bounds.size.height - local.y) : (self.bounds.size.width - local.x);
+    if( m_Hovered )
+        return perp <= 12.0 ? self : nil;
+
+    CGFloat track_len = 0.0;
+    CGFloat thumb_len = 0.0;
+    CGFloat thumb_offset = 0.0;
+    [self computeTrackLength:&track_len thumbLength:&thumb_len thumbOffset:&thumb_offset];
+    const CGFloat coord = m_IsHorizontal ? local.x : local.y;
+    const bool on_thumb =
+        (coord >= thumb_offset - kBarThumbGrabSlop && coord <= thumb_offset + thumb_len + kBarThumbGrabSlop);
+    if( (on_thumb && perp <= 12.0) || perp <= 6.0 )
+        return self;
+    return nil;
 }
 
 - (void)computeTrackLength:(CGFloat *)_track_len thumbLength:(CGFloat *)_thumb_len thumbOffset:(CGFloat *)_thumb_offset
@@ -1960,22 +1989,44 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
     [self setNeedsDisplay:YES];
 
-    while( true ) {
-        NSEvent *const next_event =
-            [self.window nextEventMatchingMask:(NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp)];
-        if( !next_event || next_event.type == NSEventTypeLeftMouseUp )
+    const NSEventMask track_mask =
+        NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp | NSEventMaskAppKitDefined | NSEventMaskApplicationDefined;
+    while( self.window && !self.isHidden && NSApp.isActive && (NSEvent.pressedMouseButtons & 1) != 0 ) {
+        NSEvent *const next_event = [self.window nextEventMatchingMask:track_mask
+                                                             untilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]
+                                                                inMode:NSEventTrackingRunLoopMode
+                                                               dequeue:YES];
+        if( !next_event )
+            continue;
+        if( next_event.type == NSEventTypeLeftMouseUp )
+            break;
+        if( next_event.type != NSEventTypeLeftMouseDragged ) {
+            [NSApp sendEvent:next_event];
+            continue;
+        }
+
+        CGFloat cur_track = 0.0;
+        CGFloat cur_thumb = 0.0;
+        [self computeTrackLength:&cur_track thumbLength:&cur_thumb thumbOffset:nullptr];
+        const CGFloat cur_travel = cur_track - cur_thumb;
+        if( cur_travel <= 0.5 )
             break;
 
         const NSPoint pt = [self convertPoint:next_event.locationInWindow fromView:nil];
         const CGFloat coord = m_IsHorizontal ? pt.x : pt.y;
-        const CGFloat delta = (coord - drag_start_coord) / travel;
+        const CGFloat delta = (coord - drag_start_coord) / cur_travel;
         const CGFloat target_fraction = std::clamp<CGFloat>(drag_start_fraction + delta, 0.0, 1.0);
         [owner scrollToVisualFraction:target_fraction horizontal:m_IsHorizontal];
     }
 
     m_Dragging = false;
-    const NSPoint final_pt = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
-    m_Hovered = NSPointInRect(final_pt, self.bounds);
+    if( NSWindow *const win = self.window ) {
+        const NSPoint final_pt = [self convertPoint:win.mouseLocationOutsideOfEventStream fromView:nil];
+        m_Hovered = NSPointInRect(final_pt, self.bounds);
+    }
+    else {
+        m_Hovered = false;
+    }
     [self setNeedsDisplay:YES];
 }
 
@@ -2161,7 +2212,7 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
     if( show_v || show_h )
         [self ensureFloatingBarsOnTop];
 
-    const NSRect bounds = self.bounds;
+    const NSRect area = clip.frame;
     const bool self_flipped = self.isFlipped;
 
     CGFloat header_top = 0.0;
@@ -2172,9 +2223,9 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
     if( show_v ) {
         const CGFloat v_bottom = show_h ? kBarStripThickness : 0.0;
-        const CGFloat v_height = std::max<CGFloat>(0.0, bounds.size.height - header_top - v_bottom);
-        const CGFloat v_y = self_flipped ? header_top : v_bottom;
-        const NSRect v_frame = NSMakeRect(bounds.size.width - kBarStripThickness, v_y, kBarStripThickness, v_height);
+        const CGFloat v_height = std::max<CGFloat>(0.0, area.size.height - header_top - v_bottom);
+        const CGFloat v_y = self_flipped ? (area.origin.y + header_top) : (area.origin.y + v_bottom);
+        const NSRect v_frame = NSMakeRect(NSMaxX(area) - kBarStripThickness, v_y, kBarStripThickness, v_height);
         if( !NSEqualRects(m_VBar.frame, v_frame) )
             m_VBar.frame = v_frame;
 
@@ -2192,9 +2243,9 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
     if( show_h ) {
         const CGFloat h_right = show_v ? kBarStripThickness : 0.0;
-        const CGFloat h_width = std::max<CGFloat>(0.0, bounds.size.width - h_right);
-        const CGFloat h_y = self_flipped ? (bounds.size.height - kBarStripThickness) : 0.0;
-        const NSRect h_frame = NSMakeRect(0.0, h_y, h_width, kBarStripThickness);
+        const CGFloat h_width = std::max<CGFloat>(0.0, area.size.width - h_right);
+        const CGFloat h_y = self_flipped ? (NSMaxY(area) - kBarStripThickness) : area.origin.y;
+        const NSRect h_frame = NSMakeRect(area.origin.x, h_y, h_width, kBarStripThickness);
         if( !NSEqualRects(m_HBar.frame, h_frame) )
             m_HBar.frame = h_frame;
 
@@ -2251,6 +2302,7 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
     NSTimer *m_ShowTimer;
     id m_EventMonitor;
     __weak NSView *m_AnchorView;
+    __weak NSWindow *m_ObservedWindow;
     NSRect m_AnchorRectInView;
     NSString *m_Filename;
     NSFont *m_Font;
@@ -2359,6 +2411,43 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     }
 }
 
+- (void)observeAnchorWindow:(NSWindow *)_window
+{
+    if( m_ObservedWindow == _window )
+        return;
+    [self unobserveAnchorWindow];
+    if( !_window )
+        return;
+    m_ObservedWindow = _window;
+    NSNotificationCenter *const nc = NSNotificationCenter.defaultCenter;
+    for( NSNotificationName name in @[
+             NSWindowDidResignKeyNotification,
+             NSWindowWillCloseNotification,
+             NSWindowDidMiniaturizeNotification,
+             NSWindowDidMoveNotification,
+             NSWindowDidResizeNotification,
+         ] ) {
+        [nc addObserver:self selector:@selector(hideImmediately) name:name object:_window];
+    }
+}
+
+- (void)unobserveAnchorWindow
+{
+    if( NSWindow *const win = m_ObservedWindow ) {
+        NSNotificationCenter *const nc = NSNotificationCenter.defaultCenter;
+        for( NSNotificationName name in @[
+                 NSWindowDidResignKeyNotification,
+                 NSWindowWillCloseNotification,
+                 NSWindowDidMiniaturizeNotification,
+                 NSWindowDidMoveNotification,
+                 NSWindowDidResizeNotification,
+             ] ) {
+            [nc removeObserver:self name:name object:win];
+        }
+        m_ObservedWindow = nil;
+    }
+}
+
 - (void)scheduleForAnchorView:(NSView *)_anchor_view
                    anchorRect:(NSRect)_anchor_rect_in_view
                      filename:(NSString *)_filename
@@ -2381,6 +2470,7 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     m_Font = _font;
     m_AlignAbove = _align_above;
 
+    [self observeAnchorWindow:_anchor_view.window];
     [self installEventMonitorIfNeeded];
 
     const bool fast_handoff =
@@ -2394,7 +2484,7 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
                                            block:^(NSTimer *) {
                                              [weak_self presentScheduledBubble];
                                            }];
-    [NSRunLoop.mainRunLoop addTimer:m_ShowTimer forMode:NSRunLoopCommonModes];
+    [NSRunLoop.mainRunLoop addTimer:m_ShowTimer forMode:NSDefaultRunLoopMode];
 }
 
 - (void)cancelForAnchorView:(NSView *)_anchor_view
@@ -2410,6 +2500,7 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     m_ShowTimer = nil;
     m_AnchorView = nil;
     m_Filename = nil;
+    [self unobserveAnchorWindow];
     [self removeEventMonitor];
 
     if( m_Panel && m_Panel.isVisible ) {
@@ -2424,8 +2515,8 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
 
     NSView *const anchor_view = m_AnchorView;
     NSWindow *const anchor_win = anchor_view.window;
-    if( !anchor_view || !anchor_win || !anchor_win.isVisible || !NSApp.isActive || NSEvent.pressedMouseButtons != 0 ||
-        !m_Filename || m_Filename.length == 0 || !m_Font ) {
+    if( !anchor_view || !anchor_win || !anchor_win.isVisible || !anchor_win.isKeyWindow || !NSApp.isActive ||
+        NSEvent.pressedMouseButtons != 0 || !m_Filename || m_Filename.length == 0 || !m_Font ) {
         [self hideImmediately];
         return;
     }
@@ -2445,20 +2536,16 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     const NSRect win_rect = [anchor_view convertRect:m_AnchorRectInView toView:nil];
     const NSRect screen_anchor = [anchor_win convertRectToScreen:win_rect];
 
-    NSMutableParagraphStyle *const ps = [[NSMutableParagraphStyle alloc] init];
-    ps.lineBreakMode = NSLineBreakByCharWrapping;
-    ps.alignment = m_AlignAbove ? NSTextAlignmentCenter : NSTextAlignmentLeft;
-    NSDictionary *const attrs = @{NSFontAttributeName: m_Font, NSParagraphStyleAttributeName: ps};
-
     const CGFloat max_text_w =
         std::max<CGFloat>(120.0, std::min<CGFloat>(kHoverMaxWidth, visible_frame.size.width - 2.0 * kHoverPadX));
-    const NSRect measured =
-        [m_Filename boundingRectWithSize:NSMakeSize(max_text_w, 120.0)
-                                 options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading)
-                              attributes:attrs
-                                 context:nil];
-    const CGFloat text_w = std::min<CGFloat>(max_text_w, std::ceil(measured.size.width) + 2.0);
-    const CGFloat text_h = std::ceil(measured.size.height) + 1.0;
+
+    m_Label.font = m_Font;
+    m_Label.alignment = m_AlignAbove ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+    m_Label.stringValue = m_Filename;
+
+    const NSSize cell_size = [m_Label.cell cellSizeForBounds:NSMakeRect(0.0, 0.0, max_text_w, CGFLOAT_MAX)];
+    const CGFloat text_w = std::min<CGFloat>(max_text_w, std::ceil(cell_size.width) + 2.0);
+    const CGFloat text_h = std::ceil(cell_size.height);
 
     const CGFloat bubble_w = text_w + 2.0 * kHoverPadX;
     const CGFloat min_h = m_AlignAbove ? (text_h + 2.0 * kHoverPadY)
@@ -2484,9 +2571,6 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     m_EffectView.layer.borderColor =
         (is_dark ? [NSColor colorWithWhite:1.0 alpha:0.18] : [NSColor colorWithWhite:0.0 alpha:0.12]).CGColor;
 
-    m_Label.font = m_Font;
-    m_Label.alignment = m_AlignAbove ? NSTextAlignmentCenter : NSTextAlignmentLeft;
-    m_Label.stringValue = m_Filename;
     m_Label.frame = NSMakeRect(kHoverPadX, std::floor((bubble_h - text_h) * 0.5), text_w, text_h);
 
     const bool was_visible = m_Panel.isVisible;

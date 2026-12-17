@@ -102,6 +102,10 @@
         [cancel_btn.leadingAnchor constraintGreaterThanOrEqualToAnchor:content.leadingAnchor constant:20.],
     ]];
 
+    cancel_btn.nextKeyView = primary_btn;
+    primary_btn.nextKeyView = aux_popup;
+    aux_popup.nextKeyView = cancel_btn;
+
     panel.initialFirstResponder = primary_btn;
     self.window = panel;
 }

@@ -146,6 +146,22 @@
         }
       }
     },
+    "%zu+ items (%zu+ folders, %zu+ files)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%zu+ items (%zu+ folders, %zu+ files)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%zu+ 个项目（%zu+ 个文件夹，%zu+ 个文件）"
+          }
+        }
+      }
+    },
     "...": {
       "extractionState": "manual",
       "localizations": {
@@ -6569,6 +6585,22 @@
         }
       }
     },
+    "The directory listing is incomplete": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The directory listing is incomplete"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目录列表不完整"
+          }
+        }
+      }
+    },
     "The filename mask is invalid": {
       "extractionState": "manual",
       "localizations": {
@@ -8186,6 +8218,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "… 还有 %zu 个项目"
+          }
+        }
+      }
+    },
+    "… and %zu+ more items": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "… and %zu+ more items"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "… 以及另外 %zu+ 个项目"
           }
         }
       }

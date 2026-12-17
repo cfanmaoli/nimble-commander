@@ -21,6 +21,7 @@ using namespace nc::panel;
 - (void)prepareForReuse
 {
     [super prepareForReuse];
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self.carrier];
     m_Item = VFSListingItem{};
     m_VD = data::ItemVolatileData{};
     m_PanelActive = false;

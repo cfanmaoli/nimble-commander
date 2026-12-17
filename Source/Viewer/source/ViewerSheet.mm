@@ -9,7 +9,6 @@
 
 @property(nonatomic) NCViewerView *view;
 @property(nonatomic) IBOutlet NSView *viewPlaceholder;
-@property(nonatomic) IBOutlet NSPopover *settingsPopover;
 
 - (IBAction)OnClose:(id)sender;
 
@@ -24,7 +23,6 @@
 }
 @synthesize view;
 @synthesize viewPlaceholder;
-@synthesize settingsPopover;
 
 - (id)initWithFilepath:(std::string)path
                     at:(VFSHostPtr)vfs
@@ -128,12 +126,6 @@
         [close_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
     ]];
 
-    NSPopover *const popover = [[NSPopover alloc] init];
-    popover.animates = false;
-    popover.behavior = NSPopoverBehaviorTransient;
-    popover.contentViewController = [[NSViewController alloc] init];
-    self.settingsPopover = popover;
-
     panel.initialFirstResponder = placeholder;
     self.window = panel;
 }
@@ -190,13 +182,6 @@
 - (void)markInitialSelection:(CFRange)_selection searchTerm:(std::string)_request
 {
     [m_Controller markSelection:_selection forSearchTerm:_request];
-}
-
-- (IBAction)onSettingsClicked:(id)sender
-{
-    [self.settingsPopover showRelativeToRect:nc::objc_cast<NSButton>(sender).bounds
-                                      ofView:nc::objc_cast<NSButton>(sender)
-                               preferredEdge:NSMaxYEdge];
 }
 
 @end
