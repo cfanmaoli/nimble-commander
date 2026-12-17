@@ -569,3 +569,41 @@ TEST_CASE("NCPanelOverlayScrollView stays overlay and autohides across legacy re
         [window close];
     }
 }
+
+TEST_CASE("NCPanelFilenameHoverController schedules, cancels, and hides cleanly")
+{
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:false];
+        window.releasedWhenClosed = false;
+        NSView *const anchor_a = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 140, 22)];
+        NSView *const anchor_b = [[NSView alloc] initWithFrame:NSMakeRect(0, 22, 140, 22)];
+        [window.contentView addSubview:anchor_a];
+        [window.contentView addSubview:anchor_b];
+
+        NCPanelFilenameHoverController *const hover = NCPanelFilenameHoverController.shared;
+        REQUIRE(hover != nil);
+        CHECK(hover == NCPanelFilenameHoverController.shared);
+
+        NSFont *const font = [NSFont systemFontOfSize:13.0];
+        [hover scheduleForAnchorView:anchor_a
+                          anchorRect:NSMakeRect(22, 0, 110, 22)
+                            filename:@"VeryLongTruncatedExampleFilename_2026_12_18.xlsx"
+                                font:font
+                          alignAbove:false];
+        [hover cancelForAnchorView:anchor_b];
+        [hover scheduleForAnchorView:anchor_b
+                          anchorRect:NSMakeRect(4, 0, 80, 28)
+                            filename:@"AnotherLongGalleryFilename_2026_12_18.pdf"
+                                font:font
+                          alignAbove:true];
+        [hover cancelForAnchorView:anchor_b];
+        [hover hideImmediately];
+
+        [window close];
+    }
+}

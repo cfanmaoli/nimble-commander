@@ -70,6 +70,7 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
     NSImage *m_Icon;
     NSMutableAttributedString *m_AttrString;
     std::vector<nc::utility::Tags::Tag> m_Tags; // Consider a small vector of some sort
+    NSTrackingArea *m_HoverTrackingArea;
     bool m_PermitFieldRenaming;
 }
 
@@ -106,6 +107,7 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 
 - (void)setFilename:(NSString *)_filename andTags:(std::span<const nc::utility::Tags::Tag>)_tags
 {
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
     m_Filename = _filename;
     m_Tags.assign(_tags.begin(), _tags.end());
     [self buildPresentation];
@@ -229,6 +231,7 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 
 - (void)setupFieldEditor:(NCPanelViewFieldEditor *)_editor
 {
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
     const auto line_padding = 2.;
 
     const auto bounds = self.bounds;
@@ -337,6 +340,52 @@ static bool HasNoModifiers(NSEvent *_event)
 {
     // TODO: mb switch to defaultMenu with a delegate instead of these shenanigans?
     return [self.row menuForEvent:_event];
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_HoverTrackingArea )
+        [self removeTrackingArea:m_HoverTrackingArea];
+    const NSTrackingAreaOptions opts =
+        NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect;
+    m_HoverTrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
+    [self addTrackingArea:m_HoverTrackingArea];
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)_new_window
+{
+    if( _new_window != self.window )
+        [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
+    [super viewWillMoveToWindow:_new_window];
+}
+
+- (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
+{
+    if( !m_Filename || m_Filename.length == 0 || self.subviews.count > 0 )
+        return;
+    PanelListViewRowView *const row_view = nc::objc_cast<PanelListViewRowView>(self.superview);
+    NCPanelListView *const list_view = row_view.listView;
+    if( !list_view || !list_view.font )
+        return;
+
+    const NSRect text_rect = [self calculateTextSegmentFromBounds:self.bounds andGeometry:list_view.geometry];
+    const CGFloat full_width = [m_Filename sizeWithAttributes:@{NSFontAttributeName: list_view.font}].width;
+    if( full_width > text_rect.size.width + 0.5 ) {
+        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self
+                                                          anchorRect:text_rect
+                                                            filename:m_Filename
+                                                                font:list_view.font
+                                                          alignAbove:false];
+    }
+    else {
+        [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
+    }
+}
+
+- (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
+{
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
 }
 
 @end

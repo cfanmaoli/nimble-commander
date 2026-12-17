@@ -2241,3 +2241,268 @@ static constexpr CGFloat kBarMinThumbLen = 32.0;
 }
 
 @end
+
+@implementation NCPanelFilenameHoverController {
+    NSPanel *m_Panel;
+    NSVisualEffectView *m_EffectView;
+    NSTextField *m_Label;
+    NSTimer *m_ShowTimer;
+    id m_EventMonitor;
+    __weak NSView *m_AnchorView;
+    NSRect m_AnchorRectInView;
+    NSString *m_Filename;
+    NSFont *m_Font;
+    bool m_AlignAbove;
+    NSTimeInterval m_LastHiddenTime;
+}
+
+static constexpr CGFloat kHoverPadX = 9.0;
+static constexpr CGFloat kHoverPadY = 4.0;
+static constexpr CGFloat kHoverMaxWidth = 520.0;
+static constexpr NSTimeInterval kHoverInitialDelay = 0.26;
+static constexpr NSTimeInterval kHoverHandoffDelay = 0.08;
+static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
+
++ (instancetype)shared
+{
+    static NCPanelFilenameHoverController *instance = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      instance = [[NCPanelFilenameHoverController alloc] init];
+    });
+    return instance;
+}
+
+- (instancetype)init
+{
+    self = [super init];
+    if( self ) {
+        m_LastHiddenTime = 0.0;
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(hideImmediately)
+                                                   name:NSApplicationDidResignActiveNotification
+                                                 object:nil];
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [self removeEventMonitor];
+    [m_ShowTimer invalidate];
+}
+
+- (void)ensurePanelCreated
+{
+    if( m_Panel )
+        return;
+
+    m_Panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 100, 24)
+                                         styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                           backing:NSBackingStoreBuffered
+                                             defer:YES];
+    m_Panel.opaque = NO;
+    m_Panel.backgroundColor = NSColor.clearColor;
+    m_Panel.hasShadow = YES;
+    m_Panel.ignoresMouseEvents = YES;
+    m_Panel.hidesOnDeactivate = YES;
+    m_Panel.releasedWhenClosed = NO;
+    m_Panel.animationBehavior = NSWindowAnimationBehaviorNone;
+
+    m_EffectView = [[NSVisualEffectView alloc] initWithFrame:m_Panel.contentView.bounds];
+    m_EffectView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    m_EffectView.material = NSVisualEffectMaterialPopover;
+    m_EffectView.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    m_EffectView.state = NSVisualEffectStateActive;
+    m_EffectView.wantsLayer = YES;
+    m_EffectView.layer.cornerRadius = 7.0;
+    m_EffectView.layer.masksToBounds = YES;
+    m_EffectView.layer.borderWidth = 1.0;
+
+    m_Label = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    m_Label.editable = NO;
+    m_Label.selectable = NO;
+    m_Label.bezeled = NO;
+    m_Label.bordered = NO;
+    m_Label.drawsBackground = NO;
+    m_Label.lineBreakMode = NSLineBreakByCharWrapping;
+    m_Label.maximumNumberOfLines = 4;
+    m_Label.usesSingleLineMode = NO;
+    m_Label.textColor = NSColor.labelColor;
+    [m_EffectView addSubview:m_Label];
+
+    m_Panel.contentView = m_EffectView;
+}
+
+- (void)installEventMonitorIfNeeded
+{
+    if( m_EventMonitor )
+        return;
+    __weak NCPanelFilenameHoverController *weak_self = self;
+    const NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown |
+                             NSEventMaskScrollWheel | NSEventMaskKeyDown;
+    m_EventMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
+                                                           handler:^NSEvent *(NSEvent *_event) {
+                                                             [weak_self hideImmediately];
+                                                             return _event;
+                                                           }];
+}
+
+- (void)removeEventMonitor
+{
+    if( m_EventMonitor ) {
+        [NSEvent removeMonitor:m_EventMonitor];
+        m_EventMonitor = nil;
+    }
+}
+
+- (void)scheduleForAnchorView:(NSView *)_anchor_view
+                   anchorRect:(NSRect)_anchor_rect_in_view
+                     filename:(NSString *)_filename
+                         font:(NSFont *)_font
+                   alignAbove:(bool)_align_above
+{
+    if( !_anchor_view || !_filename || _filename.length == 0 || !_font )
+        return;
+    if( NSEvent.pressedMouseButtons != 0 ) {
+        [self hideImmediately];
+        return;
+    }
+
+    [m_ShowTimer invalidate];
+    m_ShowTimer = nil;
+
+    m_AnchorView = _anchor_view;
+    m_AnchorRectInView = _anchor_rect_in_view;
+    m_Filename = [_filename copy];
+    m_Font = _font;
+    m_AlignAbove = _align_above;
+
+    [self installEventMonitorIfNeeded];
+
+    const bool fast_handoff =
+        (m_Panel && m_Panel.isVisible) ||
+        (m_LastHiddenTime > 0.0 && (NSProcessInfo.processInfo.systemUptime - m_LastHiddenTime) < kHoverHandoffWindow);
+    const NSTimeInterval delay = fast_handoff ? kHoverHandoffDelay : kHoverInitialDelay;
+
+    __weak NCPanelFilenameHoverController *weak_self = self;
+    m_ShowTimer = [NSTimer timerWithTimeInterval:delay
+                                         repeats:NO
+                                           block:^(NSTimer *) {
+                                             [weak_self presentScheduledBubble];
+                                           }];
+    [NSRunLoop.mainRunLoop addTimer:m_ShowTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)cancelForAnchorView:(NSView *)_anchor_view
+{
+    if( m_AnchorView == _anchor_view || m_AnchorView == nil ) {
+        [self hideImmediately];
+    }
+}
+
+- (void)hideImmediately
+{
+    [m_ShowTimer invalidate];
+    m_ShowTimer = nil;
+    m_AnchorView = nil;
+    m_Filename = nil;
+    [self removeEventMonitor];
+
+    if( m_Panel && m_Panel.isVisible ) {
+        m_LastHiddenTime = NSProcessInfo.processInfo.systemUptime;
+        [m_Panel orderOut:nil];
+    }
+}
+
+- (void)presentScheduledBubble
+{
+    m_ShowTimer = nil;
+
+    NSView *const anchor_view = m_AnchorView;
+    NSWindow *const anchor_win = anchor_view.window;
+    if( !anchor_view || !anchor_win || !anchor_win.isVisible || !NSApp.isActive || NSEvent.pressedMouseButtons != 0 ||
+        !m_Filename || m_Filename.length == 0 || !m_Font ) {
+        [self hideImmediately];
+        return;
+    }
+
+    // Confirm pointer is still inside the anchor view so stale timers never pop up after scrolling.
+    const NSPoint mouse_in_win = [anchor_win convertPointFromScreen:NSEvent.mouseLocation];
+    const NSPoint mouse_in_view = [anchor_view convertPoint:mouse_in_win fromView:nil];
+    if( !NSPointInRect(mouse_in_view, anchor_view.bounds) ) {
+        [self hideImmediately];
+        return;
+    }
+
+    [self ensurePanelCreated];
+
+    NSScreen *const screen = anchor_win.screen ?: NSScreen.mainScreen;
+    const NSRect visible_frame = screen ? NSInsetRect(screen.visibleFrame, 8.0, 8.0) : NSMakeRect(0, 0, 1440, 900);
+    const NSRect win_rect = [anchor_view convertRect:m_AnchorRectInView toView:nil];
+    const NSRect screen_anchor = [anchor_win convertRectToScreen:win_rect];
+
+    NSMutableParagraphStyle *const ps = [[NSMutableParagraphStyle alloc] init];
+    ps.lineBreakMode = NSLineBreakByCharWrapping;
+    ps.alignment = m_AlignAbove ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+    NSDictionary *const attrs = @{NSFontAttributeName: m_Font, NSParagraphStyleAttributeName: ps};
+
+    const CGFloat max_text_w =
+        std::max<CGFloat>(120.0, std::min<CGFloat>(kHoverMaxWidth, visible_frame.size.width - 2.0 * kHoverPadX));
+    const NSRect measured =
+        [m_Filename boundingRectWithSize:NSMakeSize(max_text_w, 120.0)
+                                 options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading)
+                              attributes:attrs
+                                 context:nil];
+    const CGFloat text_w = std::min<CGFloat>(max_text_w, std::ceil(measured.size.width) + 2.0);
+    const CGFloat text_h = std::ceil(measured.size.height) + 1.0;
+
+    const CGFloat bubble_w = text_w + 2.0 * kHoverPadX;
+    const CGFloat min_h = m_AlignAbove ? (text_h + 2.0 * kHoverPadY)
+                                       : std::max<CGFloat>(screen_anchor.size.height + 2.0, text_h + 2.0 * kHoverPadY);
+    const CGFloat bubble_h = std::max<CGFloat>(min_h, text_h + 2.0 * kHoverPadY);
+
+    CGFloat x = m_AlignAbove ? (NSMidX(screen_anchor) - bubble_w * 0.5) : (screen_anchor.origin.x - kHoverPadX);
+    CGFloat y = m_AlignAbove ? (NSMaxY(screen_anchor) + 4.0) : (NSMidY(screen_anchor) - bubble_h * 0.5);
+
+    if( x + bubble_w > NSMaxX(visible_frame) )
+        x = NSMaxX(visible_frame) - bubble_w;
+    if( x < NSMinX(visible_frame) )
+        x = NSMinX(visible_frame);
+    if( y + bubble_h > NSMaxY(visible_frame) )
+        y = NSMaxY(visible_frame) - bubble_h;
+    if( y < NSMinY(visible_frame) )
+        y = NSMinY(visible_frame);
+
+    const bool is_dark = [anchor_view.effectiveAppearance
+                             bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
+                         NSAppearanceNameDarkAqua;
+    m_Panel.appearance = anchor_view.effectiveAppearance;
+    m_EffectView.layer.borderColor =
+        (is_dark ? [NSColor colorWithWhite:1.0 alpha:0.18] : [NSColor colorWithWhite:0.0 alpha:0.12]).CGColor;
+
+    m_Label.font = m_Font;
+    m_Label.alignment = m_AlignAbove ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+    m_Label.stringValue = m_Filename;
+    m_Label.frame = NSMakeRect(kHoverPadX, std::floor((bubble_h - text_h) * 0.5), text_w, text_h);
+
+    const bool was_visible = m_Panel.isVisible;
+    m_Panel.level = anchor_win.level + 1;
+    [m_Panel setFrame:NSMakeRect(std::round(x), std::round(y), std::ceil(bubble_w), std::ceil(bubble_h)) display:YES];
+
+    if( !was_visible ) {
+        m_Panel.alphaValue = 0.0;
+        [m_Panel orderFront:nil];
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *_ctx) {
+          _ctx.duration = 0.11;
+          m_Panel.animator.alphaValue = 1.0;
+        }];
+    }
+    else {
+        m_Panel.alphaValue = 1.0;
+        [m_Panel orderFront:nil];
+    }
+}
+
+@end

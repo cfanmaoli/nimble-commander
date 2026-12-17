@@ -77,6 +77,7 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
     std::vector<NSMutableAttributedString *> m_AttrStrings;
     ItemLayout m_ItemLayout;
     nc::panel::data::QuickSearchHighlight m_QSHighlight;
+    NSTrackingArea *m_HoverTrackingArea;
     bool m_PermitFieldRenaming;
     bool m_IsDropTarget;
     bool m_IsSymlink;
@@ -168,6 +169,7 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 {
     if( m_Filename == _filename )
         return;
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
     m_Filename = _filename;
     m_AttrStrings.clear();
     [self setNeedsDisplay:true];
@@ -498,6 +500,7 @@ static bool HasNoModifiers(NSEvent *_event)
 
 - (void)setupFieldEditor:(NCPanelViewFieldEditor *)_editor
 {
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
     const double line_padding = 2.;
 
     const NSRect bounds = self.bounds;
@@ -654,6 +657,61 @@ static bool HasNoModifiers(NSEvent *_event)
         self.isDropTarget = false;
         return [self.superview performDragOperation:_sender];
     }
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_HoverTrackingArea )
+        [self removeTrackingArea:m_HoverTrackingArea];
+    const NSTrackingAreaOptions opts =
+        NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect;
+    m_HoverTrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
+    [self addTrackingArea:m_HoverTrackingArea];
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)_new_window
+{
+    if( _new_window != self.window )
+        [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
+    [super viewWillMoveToWindow:_new_window];
+}
+
+- (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
+{
+    if( !m_Filename || m_Filename.length == 0 || self.subviews.count > 0 )
+        return;
+    if( m_AttrStrings.empty() )
+        [self buildTextAttributes];
+
+    NSFont *const font = nc::CurrentTheme().FilePanelsGalleryFont();
+    if( !font )
+        return;
+
+    const NSRect text_rect = [self calculateTextSegmentFromBounds:self.bounds];
+    bool truncated = false;
+    for( NSAttributedString *line : m_AttrStrings ) {
+        if( [line.string sizeWithAttributes:@{NSFontAttributeName: font}].width > text_rect.size.width + 0.5 ) {
+            truncated = true;
+            break;
+        }
+    }
+
+    if( truncated ) {
+        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self
+                                                          anchorRect:text_rect
+                                                            filename:m_Filename
+                                                                font:font
+                                                          alignAbove:true];
+    }
+    else {
+        [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
+    }
+}
+
+- (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
+{
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
 }
 
 @end

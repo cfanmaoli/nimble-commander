@@ -73,6 +73,7 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
     PanelBriefViewItemLayoutConstants m_LayoutConstants;
     __weak PanelBriefViewItem *m_Controller;
     nc::panel::data::QuickSearchHighlight m_QSHighlight;
+    NSTrackingArea *m_HoverTrackingArea;
     bool m_Highlighted;
     bool m_PermitFieldRenaming;
     bool m_IsDropTarget;
@@ -429,6 +430,7 @@ static bool HasNoModifiers(NSEvent *_event)
 - (void)setFilename:(NSString *)filename
 {
     if( m_Filename != filename ) {
+        [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
         m_Filename = filename;
         [self buildTextAttributes];
     }
@@ -481,6 +483,7 @@ static bool HasNoModifiers(NSEvent *_event)
 
 - (void)setupFieldEditor:(NCPanelViewFieldEditor *)_editor
 {
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
     const auto line_padding = 2.;
 
     const auto bounds = self.bounds;
@@ -626,6 +629,51 @@ static bool HasNoModifiers(NSEvent *_event)
         m_IsSymlink = isSymlink;
         [self setNeedsDisplay:true];
     }
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_HoverTrackingArea )
+        [self removeTrackingArea:m_HoverTrackingArea];
+    const NSTrackingAreaOptions opts =
+        NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect;
+    m_HoverTrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
+    [self addTrackingArea:m_HoverTrackingArea];
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)_new_window
+{
+    if( _new_window != self.window )
+        [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
+    [super viewWillMoveToWindow:_new_window];
+}
+
+- (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
+{
+    if( !m_Filename || m_Filename.length == 0 || self.subviews.count > 0 )
+        return;
+    NSFont *const font = nc::CurrentTheme().FilePanelsBriefFont();
+    if( !font )
+        return;
+
+    const NSRect text_rect = [self calculateTextSegmentFromBounds:self.bounds];
+    const CGFloat full_width = [m_Filename sizeWithAttributes:@{NSFontAttributeName: font}].width;
+    if( full_width > text_rect.size.width + 0.5 ) {
+        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self
+                                                          anchorRect:text_rect
+                                                            filename:m_Filename
+                                                                font:font
+                                                          alignAbove:false];
+    }
+    else {
+        [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
+    }
+}
+
+- (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
+{
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
 }
 
 @end
