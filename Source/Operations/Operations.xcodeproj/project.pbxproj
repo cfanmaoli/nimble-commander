@@ -13,22 +13,8 @@
 		CF2C101A22A0731500A5359D /* Tests.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CF2C101822A0731500A5359D /* Tests.cpp */; };
 		CF2C102622A4116F00A5359D /* DirectoryPathAutoCompetion_IT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF2C102422A4116B00A5359D /* DirectoryPathAutoCompetion_IT.mm */; };
 		CF46FF45255FCC350095FC73 /* Media.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F8DF1EFCD9A50000B3EE /* Media.xcassets */; };
-		CF46FF4F255FCC4C0095FC73 /* PoolViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F8CB1EFA05DA0000B3EE /* PoolViewController.xib */; };
-		CF46FF54255FCC500095FC73 /* HaltReasonDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F8E81F00E5D30000B3EE /* HaltReasonDialog.xib */; };
-		CF46FF59255FCC540095FC73 /* GenericErrorDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F8F21F0243D30000B3EE /* GenericErrorDialog.xib */; };
-		CF46FF5E255FCC590095FC73 /* BriefOperationViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F8D91EFB5FAB0000B3EE /* BriefOperationViewController.xib */; };
 		CF46FF63255FCC6B0095FC73 /* AttrsChangingDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFFA95401F4C0C390035E606 /* AttrsChangingDialog.xib */; };
 		CF46FF68255FCC770095FC73 /* BatchRenamingDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F9751F0DEC280000B3EE /* BatchRenamingDialog.xib */; };
-		CF46FF6D255FCC7C0095FC73 /* BatchRenamingRangeSelectionPopover.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F9771F0DEC280000B3EE /* BatchRenamingRangeSelectionPopover.xib */; };
-		CF46FF72255FCC820095FC73 /* CompressDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF5C8BDD22D0D69100619F45 /* CompressDialog.xib */; };
-		CF46FF77255FCC890095FC73 /* CopyingDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF4BCF4C1F2F07DB005F8414 /* CopyingDialog.xib */; };
-		CF46FF7C255FCC8C0095FC73 /* CopyingDialogDisclosedView.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF197C271FB4381E009F6C59 /* CopyingDialogDisclosedView.xib */; };
-		CF46FF81255FCC900095FC73 /* FileAlreadyExistDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CF4BCF081F1EF579005F8414 /* FileAlreadyExistDialog.xib */; };
-		CF46FF86255FCC980095FC73 /* DeletionDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F9581F0CB07A0000B3EE /* DeletionDialog.xib */; };
-		CF46FF8B255FCCA20095FC73 /* DirectoryCreationDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F94A1F0CA84D0000B3EE /* DirectoryCreationDialog.xib */; };
-		CF46FF90255FCCA90095FC73 /* AlterSymlinkDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F9A81F10890B0000B3EE /* AlterSymlinkDialog.xib */; };
-		CF46FF95255FCCAD0095FC73 /* CreateHardlinkDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F9AA1F10890B0000B3EE /* CreateHardlinkDialog.xib */; };
-		CF46FF9A255FCCAF0095FC73 /* CreateSymlinkDialog.xib in Resources */ = {isa = PBXBuildFile; fileRef = CFC4F9AC1F10890B0000B3EE /* CreateSymlinkDialog.xib */; };
 		CF47861A2EE7127500736117 /* _Operations.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CF4786192EE7127500736117 /* _Operations.cpp */; };
 		CF47861C2EE7144500736117 /* _Operations.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF47861B2EE7144500736117 /* _Operations.mm */; };
 		CF4786212EE7171400736117 /* Localizable.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF4786202EE7171400736117 /* Localizable.mm */; };
@@ -73,7 +59,6 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		CF197C261FB4381E009F6C59 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/CopyingDialogDisclosedView.xib; sourceTree = "<group>"; };
 		CF22F0D5258F43610033E850 /* OperationsUT */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = OperationsUT; sourceTree = BUILT_PRODUCTS_DIR; };
 		CF22F0F4258F43A80033E850 /* Deletion_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = Deletion_UT.cpp; sourceTree = "<group>"; };
 		CF238E0E21A1948800569809 /* Helpers.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Helpers.cpp; path = source/Copying/Helpers.cpp; sourceTree = "<group>"; };
@@ -120,12 +105,10 @@
 		CF4BCF011F1EEFCE005F8414 /* NativeFSHelpers.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NativeFSHelpers.h; path = source/Copying/NativeFSHelpers.h; sourceTree = "<group>"; };
 		CF4BCF041F1EF0F2005F8414 /* SourceItems.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SourceItems.h; path = source/Copying/SourceItems.h; sourceTree = "<group>"; };
 		CF4BCF061F1EF0FE005F8414 /* Statistics.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Statistics.h; path = include/Operations/Statistics.h; sourceTree = "<group>"; };
-		CF4BCF091F1EF579005F8414 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = source/Copying/Base.lproj/FileAlreadyExistDialog.xib; sourceTree = "<group>"; };
 		CF4BCF0A1F1EF579005F8414 /* FileAlreadyExistDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FileAlreadyExistDialog.h; path = source/Copying/FileAlreadyExistDialog.h; sourceTree = "<group>"; };
 		CF4BCF0B1F1EF579005F8414 /* FileAlreadyExistDialog.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FileAlreadyExistDialog.mm; path = source/Copying/FileAlreadyExistDialog.mm; sourceTree = "<group>"; };
 		CF4BCF3D1F29A326005F8414 /* ChecksumExpectation.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = ChecksumExpectation.cpp; path = source/Copying/ChecksumExpectation.cpp; sourceTree = "<group>"; };
 		CF4BCF3E1F29A326005F8414 /* ChecksumExpectation.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ChecksumExpectation.h; path = source/Copying/ChecksumExpectation.h; sourceTree = "<group>"; };
-		CF4BCF4D1F2F07DB005F8414 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = source/Copying/Base.lproj/CopyingDialog.xib; sourceTree = "<group>"; };
 		CF4BCF4E1F2F07DB005F8414 /* CopyingDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = CopyingDialog.h; path = source/Copying/CopyingDialog.h; sourceTree = "<group>"; };
 		CF4BCF4F1F2F07DB005F8414 /* CopyingDialog.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = CopyingDialog.mm; path = source/Copying/CopyingDialog.mm; sourceTree = "<group>"; };
 		CF4BCF561F2F1508005F8414 /* DisclosureViewController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DisclosureViewController.h; path = source/Copying/DisclosureViewController.h; sourceTree = "<group>"; };
@@ -133,7 +116,6 @@
 		CF4BCF5A1F301303005F8414 /* AggregateProgressTracker.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = AggregateProgressTracker.h; path = source/AggregateProgressTracker.h; sourceTree = "<group>"; };
 		CF4BCF5B1F301303005F8414 /* AggregateProgressTracker.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = AggregateProgressTracker.mm; path = source/AggregateProgressTracker.mm; sourceTree = "<group>"; };
 		CF4BCF5E1F30130B005F8414 /* CopyingDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = CopyingDialog.h; path = include/Operations/CopyingDialog.h; sourceTree = "<group>"; };
-		CF5C8BDC22D0D69100619F45 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/CompressDialog.xib; sourceTree = "<group>"; };
 		CF5FD93E1FA2D3B400752E59 /* default.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = default.xcconfig; path = config/default.xcconfig; sourceTree = "<group>"; wrapsLines = 1; };
 		CF7084D61EF7CC770072F0F6 /* Pool.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Pool.h; path = source/Pool.h; sourceTree = "<group>"; };
 		CF7084D71EF7CC770072F0F6 /* Pool.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = Pool.mm; path = source/Pool.mm; sourceTree = "<group>"; };
@@ -152,14 +134,12 @@
 		CFC4F8C41EFA05B00000B3EE /* PoolView.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PoolView.mm; path = source/PoolView.mm; sourceTree = "<group>"; };
 		CFC4F8C51EFA05B00000B3EE /* PoolViewController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PoolViewController.h; path = source/PoolViewController.h; sourceTree = "<group>"; };
 		CFC4F8C61EFA05B00000B3EE /* PoolViewController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PoolViewController.mm; path = source/PoolViewController.mm; sourceTree = "<group>"; };
-		CFC4F8CB1EFA05DA0000B3EE /* PoolViewController.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; name = PoolViewController.xib; path = source/PoolViewController.xib; sourceTree = "<group>"; };
 		CFC4F8CD1EFA07F00000B3EE /* PoolView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PoolView.h; path = include/Operations/PoolView.h; sourceTree = "<group>"; };
 		CFC4F8CE1EFA07F00000B3EE /* PoolViewController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PoolViewController.h; path = include/Operations/PoolViewController.h; sourceTree = "<group>"; };
 		CFC4F8D11EFA17070000B3EE /* Internal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Internal.h; path = source/Internal.h; sourceTree = "<group>"; };
 		CFC4F8D21EFA17070000B3EE /* Internal.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = Internal.mm; path = source/Internal.mm; sourceTree = "<group>"; };
 		CFC4F8D51EFB5F780000B3EE /* BriefOperationViewController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = BriefOperationViewController.h; path = source/BriefOperationViewController.h; sourceTree = "<group>"; };
 		CFC4F8D61EFB5F780000B3EE /* BriefOperationViewController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = BriefOperationViewController.mm; path = source/BriefOperationViewController.mm; sourceTree = "<group>"; };
-		CFC4F8D91EFB5FAB0000B3EE /* BriefOperationViewController.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; name = BriefOperationViewController.xib; path = source/BriefOperationViewController.xib; sourceTree = "<group>"; };
 		CFC4F8DB1EFCC0040000B3EE /* StatisticsFormatter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = StatisticsFormatter.h; path = source/StatisticsFormatter.h; sourceTree = "<group>"; };
 		CFC4F8DC1EFCC0040000B3EE /* StatisticsFormatter.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = StatisticsFormatter.mm; path = source/StatisticsFormatter.mm; sourceTree = "<group>"; };
 		CFC4F8DF1EFCD9A50000B3EE /* Media.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Media.xcassets; path = resources/Media.xcassets; sourceTree = "<group>"; };
@@ -167,12 +147,10 @@
 		CFC4F8E31EFCE0380000B3EE /* BriefOperationView.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = BriefOperationView.mm; path = source/BriefOperationView.mm; sourceTree = "<group>"; };
 		CFC4F8E61F00E5D30000B3EE /* HaltReasonDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = HaltReasonDialog.h; path = source/HaltReasonDialog.h; sourceTree = "<group>"; };
 		CFC4F8E71F00E5D30000B3EE /* HaltReasonDialog.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = HaltReasonDialog.mm; path = source/HaltReasonDialog.mm; sourceTree = "<group>"; };
-		CFC4F8E81F00E5D30000B3EE /* HaltReasonDialog.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; name = HaltReasonDialog.xib; path = source/HaltReasonDialog.xib; sourceTree = "<group>"; };
 		CFC4F8EC1F0224710000B3EE /* AsyncDialogResponse.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = AsyncDialogResponse.h; path = source/AsyncDialogResponse.h; sourceTree = "<group>"; };
 		CFC4F8ED1F0224710000B3EE /* AsyncDialogResponse.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = AsyncDialogResponse.cpp; path = source/AsyncDialogResponse.cpp; sourceTree = "<group>"; };
 		CFC4F8F01F0243D30000B3EE /* GenericErrorDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = GenericErrorDialog.h; path = source/GenericErrorDialog.h; sourceTree = "<group>"; };
 		CFC4F8F11F0243D30000B3EE /* GenericErrorDialog.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = GenericErrorDialog.mm; path = source/GenericErrorDialog.mm; sourceTree = "<group>"; };
-		CFC4F8F21F0243D30000B3EE /* GenericErrorDialog.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; name = GenericErrorDialog.xib; path = source/GenericErrorDialog.xib; sourceTree = "<group>"; };
 		CFC4F9011F0617E20000B3EE /* ModalDialogResponses.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ModalDialogResponses.h; path = source/ModalDialogResponses.h; sourceTree = "<group>"; };
 		CFC4F9041F06253D0000B3EE /* DirectoryCreation.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DirectoryCreation.h; path = source/DirectoryCreation/DirectoryCreation.h; sourceTree = "<group>"; };
 		CFC4F9051F06253D0000B3EE /* DirectoryCreation.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = DirectoryCreation.mm; path = source/DirectoryCreation/DirectoryCreation.mm; sourceTree = "<group>"; };
@@ -187,11 +165,9 @@
 		CFC4F9211F09DFD80000B3EE /* Deletion_IT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Deletion_IT.cpp; path = tests/Deletion_IT.cpp; sourceTree = SOURCE_ROOT; };
 		CFC4F92B1F0B49C00000B3EE /* Deletion.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Deletion.h; path = include/Operations/Deletion.h; sourceTree = "<group>"; };
 		CFC4F92C1F0B49C00000B3EE /* DirectoryCreation.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DirectoryCreation.h; path = include/Operations/DirectoryCreation.h; sourceTree = "<group>"; };
-		CFC4F94B1F0CA84D0000B3EE /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = source/DirectoryCreation/Base.lproj/DirectoryCreationDialog.xib; sourceTree = "<group>"; };
 		CFC4F94C1F0CA84D0000B3EE /* DirectoryCreationDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DirectoryCreationDialog.h; path = source/DirectoryCreation/DirectoryCreationDialog.h; sourceTree = "<group>"; };
 		CFC4F94D1F0CA84D0000B3EE /* DirectoryCreationDialog.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = DirectoryCreationDialog.mm; path = source/DirectoryCreation/DirectoryCreationDialog.mm; sourceTree = "<group>"; };
 		CFC4F9561F0CB0260000B3EE /* DirectoryCreationDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DirectoryCreationDialog.h; path = include/Operations/DirectoryCreationDialog.h; sourceTree = "<group>"; };
-		CFC4F9591F0CB07A0000B3EE /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = source/Deletion/Base.lproj/DeletionDialog.xib; sourceTree = "<group>"; };
 		CFC4F95A1F0CB07A0000B3EE /* DeletionDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DeletionDialog.h; path = source/Deletion/DeletionDialog.h; sourceTree = "<group>"; };
 		CFC4F95B1F0CB07A0000B3EE /* DeletionDialog.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = DeletionDialog.mm; path = source/Deletion/DeletionDialog.mm; sourceTree = "<group>"; };
 		CFC4F9621F0CC66E0000B3EE /* BatchRenamingScheme.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = BatchRenamingScheme.h; path = source/BatchRenaming/BatchRenamingScheme.h; sourceTree = "<group>"; };
@@ -201,7 +177,6 @@
 		CFC4F96B1F0CEFB60000B3EE /* BatchRenamingJob.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = BatchRenamingJob.cpp; path = source/BatchRenaming/BatchRenamingJob.cpp; sourceTree = "<group>"; };
 		CFC4F96C1F0CEFB60000B3EE /* BatchRenamingJob.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = BatchRenamingJob.h; path = source/BatchRenaming/BatchRenamingJob.h; sourceTree = "<group>"; };
 		CFC4F9761F0DEC280000B3EE /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = source/BatchRenaming/Base.lproj/BatchRenamingDialog.xib; sourceTree = "<group>"; };
-		CFC4F9781F0DEC280000B3EE /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = source/BatchRenaming/Base.lproj/BatchRenamingRangeSelectionPopover.xib; sourceTree = "<group>"; };
 		CFC4F9791F0DEC280000B3EE /* BatchRenamingDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = BatchRenamingDialog.h; path = source/BatchRenaming/BatchRenamingDialog.h; sourceTree = "<group>"; };
 		CFC4F97A1F0DEC280000B3EE /* BatchRenamingDialog.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = BatchRenamingDialog.mm; path = source/BatchRenaming/BatchRenamingDialog.mm; sourceTree = "<group>"; };
 		CFC4F97B1F0DEC280000B3EE /* BatchRenamingRangeSelectionPopover.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = BatchRenamingRangeSelectionPopover.h; path = source/BatchRenaming/BatchRenamingRangeSelectionPopover.h; sourceTree = "<group>"; };
@@ -216,9 +191,6 @@
 		CFC4F9921F0F22900000B3EE /* BatchRenamingScheme.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = BatchRenamingScheme.h; path = include/Operations/BatchRenamingScheme.h; sourceTree = "<group>"; };
 		CFC4F9931F0F22900000B3EE /* DeletionDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DeletionDialog.h; path = include/Operations/DeletionDialog.h; sourceTree = "<group>"; };
 		CFC4F99B1F0F33C20000B3EE /* Linkage.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Linkage.h; path = include/Operations/Linkage.h; sourceTree = "<group>"; };
-		CFC4F9A91F10890B0000B3EE /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = source/Linkage/Base.lproj/AlterSymlinkDialog.xib; sourceTree = "<group>"; };
-		CFC4F9AB1F10890B0000B3EE /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = source/Linkage/Base.lproj/CreateHardlinkDialog.xib; sourceTree = "<group>"; };
-		CFC4F9AD1F10890B0000B3EE /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = source/Linkage/Base.lproj/CreateSymlinkDialog.xib; sourceTree = "<group>"; };
 		CFC4F9AE1F10890B0000B3EE /* AlterSymlinkDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = AlterSymlinkDialog.h; path = source/Linkage/AlterSymlinkDialog.h; sourceTree = "<group>"; };
 		CFC4F9AF1F10890B0000B3EE /* AlterSymlinkDialog.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = AlterSymlinkDialog.mm; path = source/Linkage/AlterSymlinkDialog.mm; sourceTree = "<group>"; };
 		CFC4F9B01F10890B0000B3EE /* CreateHardlinkDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = CreateHardlinkDialog.h; path = source/Linkage/CreateHardlinkDialog.h; sourceTree = "<group>"; };
@@ -235,19 +207,9 @@
 		CFC4F9D21F14C4030000B3EE /* AttrsChangingJob.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = AttrsChangingJob.h; path = source/AttrsChanging/AttrsChangingJob.h; sourceTree = "<group>"; };
 		CFC4F9E61F15BA800000B3EE /* AttrsChangingDialog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = AttrsChangingDialog.h; path = source/AttrsChanging/AttrsChangingDialog.h; sourceTree = "<group>"; };
 		CFC4F9E71F15BA800000B3EE /* AttrsChangingDialog.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = AttrsChangingDialog.mm; path = source/AttrsChanging/AttrsChangingDialog.mm; sourceTree = "<group>"; };
-		CFCFAC6A2D3D2F8B008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = source/DirectoryCreation/mul.lproj/DirectoryCreationDialog.xcstrings; sourceTree = "<group>"; };
-		CFCFAC6B2D3D2F8B008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = source/Copying/mul.lproj/CopyingDialog.xcstrings; sourceTree = "<group>"; };
-		CFCFAC6C2D3D2F8C008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = source/Copying/mul.lproj/FileAlreadyExistDialog.xcstrings; sourceTree = "<group>"; };
-		CFCFAC6D2D3D2F8C008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = source/Linkage/mul.lproj/AlterSymlinkDialog.xcstrings; sourceTree = "<group>"; };
-		CFCFAC6E2D3D2F8C008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/CopyingDialogDisclosedView.xcstrings; sourceTree = "<group>"; };
-		CFCFAC6F2D3D2F8D008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = source/Linkage/mul.lproj/CreateHardlinkDialog.xcstrings; sourceTree = "<group>"; };
 		CFCFAC702D3D2F8D008C6E26 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Localizable.xcstrings; path = resources/Localizable.xcstrings; sourceTree = "<group>"; };
-		CFCFAC732D3D2F8D008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = source/BatchRenaming/mul.lproj/BatchRenamingRangeSelectionPopover.xcstrings; sourceTree = "<group>"; };
-		CFCFAC742D3D2F8E008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/CompressDialog.xcstrings; sourceTree = "<group>"; };
 		CFCFAC752D3D2F8E008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = source/BatchRenaming/mul.lproj/BatchRenamingDialog.xcstrings; sourceTree = "<group>"; };
 		CFCFAC762D3D2F8E008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = mul.lproj/AttrsChangingDialog.xcstrings; sourceTree = "<group>"; };
-		CFCFAC772D3D2F8F008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = source/Deletion/mul.lproj/DeletionDialog.xcstrings; sourceTree = "<group>"; };
-		CFCFAC782D3D2F8F008C6E26 /* mul */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = mul; path = source/Linkage/mul.lproj/CreateSymlinkDialog.xcstrings; sourceTree = "<group>"; };
 		CFDE716E215267BB005449C8 /* libiconv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libiconv.tbd; path = usr/lib/libiconv.tbd; sourceTree = SDKROOT; };
 		CFE08AFB23D3719B007E99B8 /* TestEnv.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = TestEnv.h; sourceTree = "<group>"; };
 		CFE08AFC23D3719B007E99B8 /* TestEnv.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = TestEnv.mm; sourceTree = "<group>"; };
@@ -326,8 +288,6 @@
 				CF4BCEEE1F1DA207005F8414 /* Copying.mm */,
 				CF4BCF4E1F2F07DB005F8414 /* CopyingDialog.h */,
 				CF4BCF4F1F2F07DB005F8414 /* CopyingDialog.mm */,
-				CF4BCF4C1F2F07DB005F8414 /* CopyingDialog.xib */,
-				CF197C271FB4381E009F6C59 /* CopyingDialogDisclosedView.xib */,
 				CF4BCEE41F1D9CAA005F8414 /* CopyingJob.cpp */,
 				CF4BCEE51F1D9CAA005F8414 /* CopyingJob.h */,
 				CFF544942620F2BC00A6C49C /* CopyingJobCallbacks.h */,
@@ -337,7 +297,6 @@
 				CF4BCF571F2F1508005F8414 /* DisclosureViewController.m */,
 				CF4BCF0A1F1EF579005F8414 /* FileAlreadyExistDialog.h */,
 				CF4BCF0B1F1EF579005F8414 /* FileAlreadyExistDialog.mm */,
-				CF4BCF081F1EF579005F8414 /* FileAlreadyExistDialog.xib */,
 				CF238E0E21A1948800569809 /* Helpers.cpp */,
 				CF238E0F21A1948800569809 /* Helpers.h */,
 				CF4BCF001F1EEFCE005F8414 /* NativeFSHelpers.cpp */,
@@ -377,7 +336,6 @@
 				CFC4F9051F06253D0000B3EE /* DirectoryCreation.mm */,
 				CFC4F94C1F0CA84D0000B3EE /* DirectoryCreationDialog.h */,
 				CFC4F94D1F0CA84D0000B3EE /* DirectoryCreationDialog.mm */,
-				CFC4F94A1F0CA84D0000B3EE /* DirectoryCreationDialog.xib */,
 				CFC4F9071F06253D0000B3EE /* DirectoryCreationJob.cpp */,
 				CFC4F9061F06253D0000B3EE /* DirectoryCreationJob.h */,
 			);
@@ -395,13 +353,10 @@
 				CFC4F8E31EFCE0380000B3EE /* BriefOperationView.mm */,
 				CFC4F8D51EFB5F780000B3EE /* BriefOperationViewController.h */,
 				CFC4F8D61EFB5F780000B3EE /* BriefOperationViewController.mm */,
-				CFC4F8D91EFB5FAB0000B3EE /* BriefOperationViewController.xib */,
 				CFC4F8F01F0243D30000B3EE /* GenericErrorDialog.h */,
 				CFC4F8F11F0243D30000B3EE /* GenericErrorDialog.mm */,
-				CFC4F8F21F0243D30000B3EE /* GenericErrorDialog.xib */,
 				CFC4F8E61F00E5D30000B3EE /* HaltReasonDialog.h */,
 				CFC4F8E71F00E5D30000B3EE /* HaltReasonDialog.mm */,
-				CFC4F8E81F00E5D30000B3EE /* HaltReasonDialog.xib */,
 				CFC4F8D11EFA17070000B3EE /* Internal.h */,
 				CFC4F8D21EFA17070000B3EE /* Internal.mm */,
 				CFF340462557E21E00B3C92C /* ItemStateReport.h */,
@@ -418,7 +373,6 @@
 				CFC4F8C41EFA05B00000B3EE /* PoolView.mm */,
 				CFC4F8C51EFA05B00000B3EE /* PoolViewController.h */,
 				CFC4F8C61EFA05B00000B3EE /* PoolViewController.mm */,
-				CFC4F8CB1EFA05DA0000B3EE /* PoolViewController.xib */,
 				CFF53BCC1EF3913B00F567C4 /* Progress.cpp */,
 				CFF53BCD1EF3913B00F567C4 /* Progress.h */,
 				CFF53BAD1EEA840600F567C4 /* Statistics.cpp */,
@@ -436,7 +390,6 @@
 				CFC4F9181F09D9740000B3EE /* Deletion.mm */,
 				CFC4F95A1F0CB07A0000B3EE /* DeletionDialog.h */,
 				CFC4F95B1F0CB07A0000B3EE /* DeletionDialog.mm */,
-				CFC4F9581F0CB07A0000B3EE /* DeletionDialog.xib */,
 				CFC4F9191F09D9740000B3EE /* DeletionJob.cpp */,
 				CFC4F91A1F09D9740000B3EE /* DeletionJob.h */,
 				CFB7BD40260F696C00E2EA4D /* DeletionJobCallbacks.cpp */,
@@ -458,7 +411,6 @@
 				CFC4F96C1F0CEFB60000B3EE /* BatchRenamingJob.h */,
 				CFC4F97B1F0DEC280000B3EE /* BatchRenamingRangeSelectionPopover.h */,
 				CFC4F97C1F0DEC280000B3EE /* BatchRenamingRangeSelectionPopover.mm */,
-				CFC4F9771F0DEC280000B3EE /* BatchRenamingRangeSelectionPopover.xib */,
 				CFC4F9621F0CC66E0000B3EE /* BatchRenamingScheme.h */,
 				CFC4F9631F0CC66E0000B3EE /* BatchRenamingScheme.mm */,
 			);
@@ -484,13 +436,10 @@
 			children = (
 				CFC4F9AE1F10890B0000B3EE /* AlterSymlinkDialog.h */,
 				CFC4F9AF1F10890B0000B3EE /* AlterSymlinkDialog.mm */,
-				CFC4F9A81F10890B0000B3EE /* AlterSymlinkDialog.xib */,
 				CFC4F9B01F10890B0000B3EE /* CreateHardlinkDialog.h */,
 				CFC4F9B11F10890B0000B3EE /* CreateHardlinkDialog.mm */,
-				CFC4F9AA1F10890B0000B3EE /* CreateHardlinkDialog.xib */,
 				CFC4F9B21F10890B0000B3EE /* CreateSymlinkDialog.h */,
 				CFC4F9B31F10890B0000B3EE /* CreateSymlinkDialog.mm */,
-				CFC4F9AC1F10890B0000B3EE /* CreateSymlinkDialog.xib */,
 				CFC4F9861F0F22850000B3EE /* Linkage.h */,
 				CFC4F9871F0F22850000B3EE /* Linkage.mm */,
 				CFC4F9881F0F22850000B3EE /* LinkageJob.cpp */,
@@ -635,7 +584,6 @@
 				CFF53B931EE2515400F567C4 /* CompressionJob.cpp */,
 				CF2C1005229F16E400A5359D /* CompressDialog.h */,
 				CF2C1006229F16E400A5359D /* CompressDialog.mm */,
-				CF5C8BDD22D0D69100619F45 /* CompressDialog.xib */,
 			);
 			name = Compression;
 			sourceTree = "<group>";
@@ -772,24 +720,10 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CF46FF86255FCC980095FC73 /* DeletionDialog.xib in Resources */,
-				CF46FF90255FCCA90095FC73 /* AlterSymlinkDialog.xib in Resources */,
-				CF46FF72255FCC820095FC73 /* CompressDialog.xib in Resources */,
-				CF46FF4F255FCC4C0095FC73 /* PoolViewController.xib in Resources */,
 				CF46FF45255FCC350095FC73 /* Media.xcassets in Resources */,
-				CF46FF6D255FCC7C0095FC73 /* BatchRenamingRangeSelectionPopover.xib in Resources */,
 				CFCFAC722D3D2F8D008C6E26 /* Localizable.xcstrings in Resources */,
-				CF46FF59255FCC540095FC73 /* GenericErrorDialog.xib in Resources */,
-				CF46FF9A255FCCAF0095FC73 /* CreateSymlinkDialog.xib in Resources */,
-				CF46FF8B255FCCA20095FC73 /* DirectoryCreationDialog.xib in Resources */,
-				CF46FF5E255FCC590095FC73 /* BriefOperationViewController.xib in Resources */,
-				CF46FF95255FCCAD0095FC73 /* CreateHardlinkDialog.xib in Resources */,
-				CF46FF77255FCC890095FC73 /* CopyingDialog.xib in Resources */,
-				CF46FF81255FCC900095FC73 /* FileAlreadyExistDialog.xib in Resources */,
 				CF46FF68255FCC770095FC73 /* BatchRenamingDialog.xib in Resources */,
 				CF46FF63255FCC6B0095FC73 /* AttrsChangingDialog.xib in Resources */,
-				CF46FF7C255FCC8C0095FC73 /* CopyingDialogDisclosedView.xib in Resources */,
-				CF46FF54255FCC500095FC73 /* HaltReasonDialog.xib in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -854,62 +788,6 @@
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
-		CF197C271FB4381E009F6C59 /* CopyingDialogDisclosedView.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF197C261FB4381E009F6C59 /* Base */,
-				CFCFAC6E2D3D2F8C008C6E26 /* mul */,
-			);
-			name = CopyingDialogDisclosedView.xib;
-			path = source/Copying;
-			sourceTree = "<group>";
-		};
-		CF4BCF081F1EF579005F8414 /* FileAlreadyExistDialog.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF4BCF091F1EF579005F8414 /* Base */,
-				CFCFAC6C2D3D2F8C008C6E26 /* mul */,
-			);
-			name = FileAlreadyExistDialog.xib;
-			sourceTree = "<group>";
-		};
-		CF4BCF4C1F2F07DB005F8414 /* CopyingDialog.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF4BCF4D1F2F07DB005F8414 /* Base */,
-				CFCFAC6B2D3D2F8B008C6E26 /* mul */,
-			);
-			name = CopyingDialog.xib;
-			sourceTree = "<group>";
-		};
-		CF5C8BDD22D0D69100619F45 /* CompressDialog.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CF5C8BDC22D0D69100619F45 /* Base */,
-				CFCFAC742D3D2F8E008C6E26 /* mul */,
-			);
-			name = CompressDialog.xib;
-			path = source/Compression;
-			sourceTree = "<group>";
-		};
-		CFC4F94A1F0CA84D0000B3EE /* DirectoryCreationDialog.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CFC4F94B1F0CA84D0000B3EE /* Base */,
-				CFCFAC6A2D3D2F8B008C6E26 /* mul */,
-			);
-			name = DirectoryCreationDialog.xib;
-			sourceTree = "<group>";
-		};
-		CFC4F9581F0CB07A0000B3EE /* DeletionDialog.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CFC4F9591F0CB07A0000B3EE /* Base */,
-				CFCFAC772D3D2F8F008C6E26 /* mul */,
-			);
-			name = DeletionDialog.xib;
-			sourceTree = "<group>";
-		};
 		CFC4F9751F0DEC280000B3EE /* BatchRenamingDialog.xib */ = {
 			isa = PBXVariantGroup;
 			children = (
@@ -917,42 +795,6 @@
 				CFCFAC752D3D2F8E008C6E26 /* mul */,
 			);
 			name = BatchRenamingDialog.xib;
-			sourceTree = "<group>";
-		};
-		CFC4F9771F0DEC280000B3EE /* BatchRenamingRangeSelectionPopover.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CFC4F9781F0DEC280000B3EE /* Base */,
-				CFCFAC732D3D2F8D008C6E26 /* mul */,
-			);
-			name = BatchRenamingRangeSelectionPopover.xib;
-			sourceTree = "<group>";
-		};
-		CFC4F9A81F10890B0000B3EE /* AlterSymlinkDialog.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CFC4F9A91F10890B0000B3EE /* Base */,
-				CFCFAC6D2D3D2F8C008C6E26 /* mul */,
-			);
-			name = AlterSymlinkDialog.xib;
-			sourceTree = "<group>";
-		};
-		CFC4F9AA1F10890B0000B3EE /* CreateHardlinkDialog.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CFC4F9AB1F10890B0000B3EE /* Base */,
-				CFCFAC6F2D3D2F8D008C6E26 /* mul */,
-			);
-			name = CreateHardlinkDialog.xib;
-			sourceTree = "<group>";
-		};
-		CFC4F9AC1F10890B0000B3EE /* CreateSymlinkDialog.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				CFC4F9AD1F10890B0000B3EE /* Base */,
-				CFCFAC782D3D2F8F008C6E26 /* mul */,
-			);
-			name = CreateSymlinkDialog.xib;
 			sourceTree = "<group>";
 		};
 		CFFA95401F4C0C390035E606 /* AttrsChangingDialog.xib */ = {

@@ -8,6 +8,9 @@
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
 
+@interface NCOpsGenericErrorDialogWindow : NSWindow
+@end
+
 @interface NCOpsGenericErrorDialog ()
 @property(strong, nonatomic) IBOutlet NSTextField *pathLabel;
 @property(strong, nonatomic) IBOutlet NSTextField *pathLabelPrompt;
@@ -51,8 +54,7 @@
 {
     using namespace nc::ops;
     dispatch_assert_main_queue();
-    const auto nib_path = [Bundle() pathForResource:@"GenericErrorDialog" ofType:@"nib"];
-    self = [super initWithWindowNibPath:nib_path owner:self];
+    self = [super initWithWindow:nil];
     if( self ) {
         m_Context = _context;
         m_ShowApplyToAll = false;
@@ -60,6 +62,112 @@
         m_EscapeButtonResponse = nc::ops::NSModalResponseCancel;
     }
     return self;
+}
+
+- (void)loadWindow
+{
+    NCOpsGenericErrorDialogWindow *const win =
+        [[NCOpsGenericErrorDialogWindow alloc] initWithContentRect:NSMakeRect(0., 0., 450., 137.)
+                                                         styleMask:NSWindowStyleMaskTitled
+                                                           backing:NSBackingStoreBuffered
+                                                             defer:true];
+    win.releasedWhenClosed = false;
+    win.allowsToolTipsWhenApplicationIsInactive = false;
+
+    NSView *const content = win.contentView;
+
+    NSImageView *const dlg_icon = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    dlg_icon.translatesAutoresizingMaskIntoConstraints = false;
+    dlg_icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+    [content addSubview:dlg_icon];
+    self.dialogIcon = dlg_icon;
+
+    NSImageView *const app_icon = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    app_icon.translatesAutoresizingMaskIntoConstraints = false;
+    app_icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+    [content addSubview:app_icon];
+    self.appIcon = app_icon;
+
+    NSTextField *const msg = [NSTextField wrappingLabelWithString:@""];
+    msg.translatesAutoresizingMaskIntoConstraints = false;
+    msg.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
+    msg.selectable = true;
+    [content addSubview:msg];
+    self.messageLabel = msg;
+
+    auto make_prompt = [&]() {
+        NSTextField *const lbl = [NSTextField labelWithString:@""];
+        lbl.translatesAutoresizingMaskIntoConstraints = false;
+        lbl.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+        lbl.textColor = NSColor.secondaryLabelColor;
+        [lbl setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [lbl setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                      forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [content addSubview:lbl];
+        return lbl;
+    };
+    auto make_val = [&]() {
+        NSTextField *const lbl = [NSTextField labelWithString:@""];
+        lbl.translatesAutoresizingMaskIntoConstraints = false;
+        lbl.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+        lbl.selectable = true;
+        lbl.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [lbl setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                      forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [content addSubview:lbl];
+        return lbl;
+    };
+
+    NSTextField *const path_prompt = make_prompt();
+    NSTextField *const path_val = make_val();
+    NSTextField *const err_prompt = make_prompt();
+    NSTextField *const err_val = make_val();
+    err_val.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.pathLabelPrompt = path_prompt;
+    self.pathLabel = path_val;
+    self.errorLabelPrompt = err_prompt;
+    self.errorLabel = err_val;
+
+    NSButton *const apply_cb = [NSButton checkboxWithTitle:@"" target:nil action:nil];
+    apply_cb.translatesAutoresizingMaskIntoConstraints = false;
+    apply_cb.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    [content addSubview:apply_cb];
+    self.applyToAllCheckBox = apply_cb;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [dlg_icon.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [dlg_icon.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [dlg_icon.widthAnchor constraintEqualToConstant:64.],
+        [dlg_icon.heightAnchor constraintEqualToConstant:64.],
+
+        [app_icon.trailingAnchor constraintEqualToAnchor:dlg_icon.trailingAnchor constant:4.],
+        [app_icon.bottomAnchor constraintEqualToAnchor:dlg_icon.bottomAnchor constant:4.],
+        [app_icon.widthAnchor constraintEqualToConstant:32.],
+        [app_icon.heightAnchor constraintEqualToConstant:32.],
+
+        [msg.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.],
+        [msg.leadingAnchor constraintEqualToAnchor:dlg_icon.trailingAnchor constant:16.],
+        [msg.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [msg.widthAnchor constraintGreaterThanOrEqualToConstant:330.],
+
+        [path_prompt.topAnchor constraintEqualToAnchor:msg.bottomAnchor constant:8.],
+        [path_prompt.leadingAnchor constraintEqualToAnchor:msg.leadingAnchor],
+        [path_val.leadingAnchor constraintEqualToAnchor:path_prompt.trailingAnchor constant:6.],
+        [path_val.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [path_val.firstBaselineAnchor constraintEqualToAnchor:path_prompt.firstBaselineAnchor],
+
+        [err_prompt.topAnchor constraintEqualToAnchor:path_prompt.bottomAnchor constant:4.],
+        [err_prompt.leadingAnchor constraintEqualToAnchor:msg.leadingAnchor],
+        [err_val.leadingAnchor constraintEqualToAnchor:err_prompt.trailingAnchor constant:6.],
+        [err_val.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
+        [err_val.firstBaselineAnchor constraintEqualToAnchor:err_prompt.firstBaselineAnchor],
+
+        [apply_cb.topAnchor constraintEqualToAnchor:err_val.bottomAnchor constant:10.],
+        [apply_cb.leadingAnchor constraintEqualToAnchor:msg.leadingAnchor],
+        [apply_cb.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+    ]];
+
+    self.window = win;
 }
 
 - (instancetype)init
@@ -81,6 +189,7 @@
     self.errorLabelPrompt.stringValue = localizable::GenericErrorDialogErrorPromptTitle();
     self.applyToAllCheckBox.title = localizable::GenericErrorDialogApplyToAllTitle();
     self.applyToAllCheckBox.toolTip = localizable::GenericErrorDialogApplyToAllTooltip();
+    self.applyToAllCheckBox.hidden = !m_ShowApplyToAll;
     self.pathLabel.stringValue = m_Path ? m_Path : @"";
     self.errorLabel.stringValue = m_ErrorMessage ? m_ErrorMessage : @"";
     self.errorLabel.toolTip = m_ErrorTooltip ? m_ErrorTooltip : @"";
@@ -212,9 +321,6 @@ static bool IsShiftPressed() noexcept
                 responseCode:nc::ops::NSModalResponseSkipAll];
 }
 
-@end
-
-@interface NCOpsGenericErrorDialogWindow : NSWindow
 @end
 
 @implementation NCOpsGenericErrorDialogWindow

@@ -67,17 +67,17 @@
 @implementation DisclosureViewController
 {
     BOOL _disclosureIsClosed;
-    NSString *_hideTitle;
-    NSString *_showTitle;
 }
 @synthesize titleTextField = _titleTextField;
 @synthesize disclosureButton = _disclosureButton;
 @synthesize headerView = _headerView;
 @synthesize closingConstraint = _closingConstraint;
+@synthesize hideTitle = _hideTitle;
+@synthesize showTitle = _showTitle;
 
 - (id)init
 {
-    return [self initWithNibName:@"DisclosureViewController" bundle:nil];
+    return [self initWithNibName:nil bundle:nil];
 }
 
 - (id)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil
@@ -86,24 +86,83 @@
     if (self != nil)
     {
         _disclosureIsClosed = NO;
-        _hideTitle = self.disclosureButton.title;
-        _showTitle = self.disclosureButton.alternateTitle;
+        _hideTitle = @"Hide";
+        _showTitle = @"Show";
     }
     return self;
 }
 
-- (void)awakeFromNib
+- (void)loadView
 {
-    _disclosureIsClosed = NO;
-        _hideTitle = self.disclosureButton.title;
-        _showTitle = self.disclosureButton.alternateTitle;
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 341., 144.)];
+    root.translatesAutoresizingMaskIntoConstraints = NO;
 
+    NSView *const header = [[NSView alloc] initWithFrame:NSMakeRect(0., 118., 341., 26.)];
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:header];
+    self.headerView = header;
+
+    NSButton *const button = [NSButton buttonWithTitle:_hideTitle
+                                                target:self
+                                                action:@selector(toggleDisclosure:)];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    button.bezelStyle = NSBezelStyleInline;
+    button.alternateTitle = _showTitle;
+    button.font = [NSFont boldSystemFontOfSize:NSFont.smallSystemFontSize];
+    [header addSubview:button];
+    self.disclosureButton = button;
+
+    NSTextField *const titleField = [NSTextField labelWithString:self.title ?: @""];
+    titleField.translatesAutoresizingMaskIntoConstraints = NO;
+    titleField.controlSize = NSControlSizeSmall;
+    titleField.font = [NSFont boldSystemFontOfSize:NSFont.smallSystemFontSize];
+    titleField.lineBreakMode = NSLineBreakByClipping;
+    [header addSubview:titleField];
+    self.titleTextField = titleField;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [header.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [header.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [header.heightAnchor constraintEqualToConstant:26.],
+
+        [button.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:20.],
+        [button.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [button.widthAnchor constraintGreaterThanOrEqualToConstant:61.],
+
+        [titleField.leadingAnchor constraintEqualToAnchor:button.trailingAnchor constant:4.],
+        [titleField.firstBaselineAnchor constraintEqualToAnchor:button.firstBaselineAnchor],
+        [titleField.trailingAnchor constraintLessThanOrEqualToAnchor:header.trailingAnchor constant:-20.],
+    ]];
+
+    self.view = root;
 }
 
 - (void)setTitle:(NSString *)title
 {
     [super setTitle:title];
-    [self.titleTextField setStringValue:title];
+    if (self.isViewLoaded) {
+        [self.titleTextField setStringValue:title ?: @""];
+    }
+}
+
+- (void)setHideTitle:(NSString *)hideTitle
+{
+    _hideTitle = [hideTitle copy] ?: @"Hide";
+    if (self.isViewLoaded && !_disclosureIsClosed) {
+        self.disclosureButton.title = _hideTitle;
+    }
+}
+
+- (void)setShowTitle:(NSString *)showTitle
+{
+    _showTitle = [showTitle copy] ?: @"Show";
+    if (self.isViewLoaded) {
+        self.disclosureButton.alternateTitle = _showTitle;
+        if (_disclosureIsClosed) {
+            self.disclosureButton.title = _showTitle;
+        }
+    }
 }
 
 - (NSView *)disclosedView
@@ -172,11 +231,14 @@
     }
     else
     {
-        if( self.view.window )
+        if( self.view.window ) {
+            const CGFloat disclosedHeight = self.disclosedView.frame.size.height > 0.
+                                                ? self.disclosedView.frame.size.height
+                                                : self.disclosedView.fittingSize.height;
             [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
                 context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
                 // Animate the constraint to fit the disclosed view again
-                self.closingConstraint.animator.constant -= self.disclosedView.frame.size.height;
+                self.closingConstraint.animator.constant -= disclosedHeight;
                 self.disclosureButton.title = self->_hideTitle;
                 self->_disclosedView.hidden = NO;
             } completionHandler:^{
@@ -184,6 +246,7 @@
                 [self.view removeConstraint:self.closingConstraint];
                 self->_disclosureIsClosed = NO;
             }];
+        }
         else {
             self.disclosureButton.title = _hideTitle;
             [self.view removeConstraint:self.closingConstraint];

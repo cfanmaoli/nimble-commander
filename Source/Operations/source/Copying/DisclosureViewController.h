@@ -51,6 +51,8 @@
 @interface DisclosureViewController : NSViewController
 
 @property(nonatomic) IBOutlet NSView *disclosedView;
+@property(nonatomic, copy) NSString *hideTitle;
+@property(nonatomic, copy) NSString *showTitle;
 
 - (IBAction)toggleDisclosure:(id)sender;
 

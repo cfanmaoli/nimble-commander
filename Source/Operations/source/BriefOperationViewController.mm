@@ -1,5 +1,6 @@
 // Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "BriefOperationViewController.h"
+#include "BriefOperationView.h"
 #include "Internal.h"
 #include <Operations/Localizable.h>
 #include "Operation.h"
@@ -31,6 +32,8 @@ static const double g_BriefOperationViewSlowUpdateFreq = 1.0;
     NSTimer *m_SlowTimer;
     NSString *m_ETA;
     bool m_ShouldDelayAppearance;
+    bool m_Stopped;
+    bool m_ObservingMouseOver;
 }
 
 @synthesize shouldDelayAppearance = m_ShouldDelayAppearance;
@@ -49,9 +52,11 @@ static const double g_BriefOperationViewSlowUpdateFreq = 1.0;
     dispatch_assert_main_queue();
     assert(_operation);
 
-    self = [super initWithNibName:@"BriefOperationViewController" bundle:Bundle()];
+    self = [super initWithNibName:nil bundle:nil];
     if( self ) {
         m_ShouldDelayAppearance = false;
+        m_Stopped = false;
+        m_ObservingMouseOver = false;
         m_Operation = _operation;
         const auto current_state = _operation->State();
         self.isPaused = current_state == OperationState::Paused;
@@ -62,6 +67,136 @@ static const double g_BriefOperationViewSlowUpdateFreq = 1.0;
                                       nc::objc_callback_to_main_queue(self, @selector(onOperationTitleChanged)));
     }
     return self;
+}
+
+- (void)dealloc
+{
+    if( m_ObservingMouseOver && self.isViewLoaded ) {
+        [self.view removeObserver:self forKeyPath:@"isMouseOver"];
+        m_ObservingMouseOver = false;
+    }
+}
+
+- (void)loadView
+{
+    using namespace nc::ops;
+    NCOpsBriefOperationView *const root = [[NCOpsBriefOperationView alloc] initWithFrame:NSMakeRect(0., 0., 500., 38.)];
+    root.translatesAutoresizingMaskIntoConstraints = false;
+    [root setContentHuggingPriority:200 forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    NSProgressIndicator *const bar = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    bar.translatesAutoresizingMaskIntoConstraints = false;
+    bar.wantsLayer = true;
+    bar.style = NSProgressIndicatorStyleBar;
+    bar.controlSize = NSControlSizeSmall;
+    bar.indeterminate = true;
+    bar.minValue = 0.;
+    bar.maxValue = 1.;
+    [bar setContentHuggingPriority:100 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [root addSubview:bar];
+    self.progressBar = bar;
+
+    NSTextField *const title_lbl = [NSTextField labelWithString:@""];
+    title_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    title_lbl.focusRingType = NSFocusRingTypeNone;
+    title_lbl.alignment = NSTextAlignmentCenter;
+    title_lbl.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    title_lbl.textColor = NSColor.labelColor;
+    title_lbl.usesSingleLineMode = true;
+    title_lbl.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [title_lbl setContentHuggingPriority:100 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [root addSubview:title_lbl];
+    self.titleLabel = title_lbl;
+
+    NSTextField *const eta_lbl = [NSTextField labelWithString:@""];
+    eta_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    eta_lbl.focusRingType = NSFocusRingTypeNone;
+    eta_lbl.alignment = NSTextAlignmentCenter;
+    eta_lbl.font = [NSFont systemFontOfSize:10.];
+    eta_lbl.textColor = NSColor.secondaryLabelColor;
+    eta_lbl.usesSingleLineMode = true;
+    eta_lbl.lineBreakMode = NSLineBreakByClipping;
+    [eta_lbl setContentHuggingPriority:100 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [root addSubview:eta_lbl];
+    self.ETA = eta_lbl;
+
+    auto make_icon_btn = [&](NSString *_img_name, SEL _action) {
+        NSButton *const btn = [[NSButton alloc] initWithFrame:NSZeroRect];
+        btn.translatesAutoresizingMaskIntoConstraints = false;
+        btn.bordered = false;
+        btn.bezelStyle = NSBezelStyleRegularSquare;
+        btn.image = [Bundle() imageForResource:_img_name];
+        btn.imagePosition = NSImageOnly;
+        btn.hidden = true;
+        btn.target = self;
+        btn.action = _action;
+        [root addSubview:btn];
+        return btn;
+    };
+
+    NSButton *const stop_btn = make_icon_btn(@"xmark.circle.fill.14", @selector(onStop:));
+    NSButton *const resume_btn = make_icon_btn(@"arrow.clockwise.circle.fill.14", @selector(onResume:));
+    NSButton *const pause_btn = make_icon_btn(@"pause.circle.fill.14", @selector(onPause:));
+    self.stopButton = stop_btn;
+    self.resumeButton = resume_btn;
+    self.pauseButton = pause_btn;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [title_lbl.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [title_lbl.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [pause_btn.leadingAnchor constraintEqualToAnchor:title_lbl.trailingAnchor constant:-7.],
+
+        [bar.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:9.],
+        [bar.centerYAnchor constraintEqualToAnchor:root.centerYAnchor],
+        [pause_btn.leadingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:1.],
+
+        [eta_lbl.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [eta_lbl.topAnchor constraintEqualToAnchor:bar.bottomAnchor constant:-1.],
+        [eta_lbl.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:1.],
+        [pause_btn.leadingAnchor constraintEqualToAnchor:eta_lbl.trailingAnchor constant:-8.],
+
+        [pause_btn.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
+        [pause_btn.widthAnchor constraintEqualToConstant:14.],
+        [pause_btn.heightAnchor constraintEqualToConstant:14.],
+
+        [resume_btn.leadingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:1.],
+        [resume_btn.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
+        [resume_btn.widthAnchor constraintEqualToConstant:14.],
+        [resume_btn.heightAnchor constraintEqualToConstant:14.],
+
+        [stop_btn.leadingAnchor constraintEqualToAnchor:pause_btn.trailingAnchor constant:2.],
+        [stop_btn.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-1.],
+        [stop_btn.centerYAnchor constraintEqualToAnchor:pause_btn.centerYAnchor],
+        [stop_btn.widthAnchor constraintEqualToConstant:14.],
+        [stop_btn.heightAnchor constraintEqualToConstant:14.],
+    ]];
+
+    self.view = root;
+}
+
+- (void)updateButtonsVisibility
+{
+    if( m_Stopped ) {
+        self.stopButton.hidden = true;
+        self.pauseButton.hidden = true;
+        self.resumeButton.hidden = true;
+        return;
+    }
+    const auto view = nc::objc_cast<NCOpsBriefOperationView>(self.view);
+    const bool over = view != nil && view.isMouseOver;
+    self.stopButton.hidden = !over;
+    self.resumeButton.hidden = !over || !self.isPaused;
+    self.pauseButton.hidden = !over || self.isPaused;
+    self.pauseButton.enabled = !self.isCold;
+}
+
+- (void)observeValueForKeyPath:(NSString *)_key_path
+                      ofObject:(id)_object
+                        change:(NSDictionary<NSKeyValueChangeKey, id> *) [[maybe_unused]] _change
+                       context:(void *) [[maybe_unused]] _context
+{
+    if( _object == self.view && [_key_path isEqualToString:@"isMouseOver"] )
+        [self updateButtonsVisibility];
 }
 
 - (const std::shared_ptr<nc::ops::Operation> &)operation
@@ -82,6 +217,9 @@ static const double g_BriefOperationViewSlowUpdateFreq = 1.0;
         dispatch_to_main_queue_after(g_BriefOperationViewAppearTimeout, [self] { self.view.hidden = false; });
     }
     self.ETA.font = [NSFont monospacedDigitSystemFontOfSize:self.ETA.font.pointSize weight:NSFontWeightRegular];
+    [self.view addObserver:self forKeyPath:@"isMouseOver" options:0 context:nullptr];
+    m_ObservingMouseOver = true;
+    [self updateButtonsVisibility];
     [self onOperationTitleChanged];
 }
 
@@ -156,10 +294,9 @@ static const double g_BriefOperationViewSlowUpdateFreq = 1.0;
 
 - (IBAction)onStop:(id) [[maybe_unused]] sender
 {
+    m_Stopped = true;
     m_Operation->Stop();
-    self.stopButton.hidden = true;
-    self.pauseButton.hidden = true;
-    self.resumeButton.hidden = true;
+    [self updateButtonsVisibility];
 }
 
 - (IBAction)onPause:(id) [[maybe_unused]] sender
@@ -178,6 +315,7 @@ static const double g_BriefOperationViewSlowUpdateFreq = 1.0;
     const auto new_state = m_Operation->State();
     self.isPaused = new_state == OperationState::Paused;
     self.isCold = new_state == OperationState::Cold;
+    [self updateButtonsVisibility];
 }
 
 - (void)onOperationTitleChanged
