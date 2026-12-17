@@ -217,7 +217,7 @@ using namespace nc::base::keycodes;
 
     NSPopUpButton *const overwrite_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:true];
     overwrite_popup.translatesAutoresizingMaskIntoConstraints = false;
-    overwrite_popup.bezelStyle = NSBezelStyleSmallSquare;
+    overwrite_popup.bezelStyle = NSBezelStyleRounded;
     NSMenuItem *const dummy_item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
     dummy_item.hidden = true;
     dummy_item.toolTip = NSLocalizedString(@"Otherwise the item will be skipped", "");
@@ -308,11 +308,10 @@ using namespace nc::base::keycodes;
         [overwrite_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
         [overwrite_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
 
-        [overwrite_popup.leadingAnchor constraintEqualToAnchor:overwrite_btn.trailingAnchor constant:8.],
+        [overwrite_popup.leadingAnchor constraintEqualToAnchor:overwrite_btn.trailingAnchor constant:6.],
         [overwrite_popup.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
-        [overwrite_popup.topAnchor constraintEqualToAnchor:overwrite_btn.topAnchor],
-        [overwrite_popup.bottomAnchor constraintEqualToAnchor:overwrite_btn.bottomAnchor],
-        [overwrite_popup.widthAnchor constraintEqualToConstant:18.],
+        [overwrite_popup.firstBaselineAnchor constraintEqualToAnchor:overwrite_btn.firstBaselineAnchor],
+        [overwrite_popup.widthAnchor constraintEqualToConstant:28.],
     ]];
 
     win.initialFirstResponder = overwrite_btn;

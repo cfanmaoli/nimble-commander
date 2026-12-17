@@ -143,7 +143,7 @@
                                                     target:self
                                                     action:@selector(onChooseMountPath:)];
     choose_btn.translatesAutoresizingMaskIntoConstraints = false;
-    choose_btn.bezelStyle = NSBezelStyleSmallSquare;
+    choose_btn.bezelStyle = NSBezelStyleRounded;
     [content addSubview:choose_btn];
 
     NSButton *const connect_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Connect", "")

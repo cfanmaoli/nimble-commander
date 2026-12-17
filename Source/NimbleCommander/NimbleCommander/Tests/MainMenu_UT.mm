@@ -211,19 +211,28 @@ TEST_CASE(PREFIX "Programmatic window controllers load cleanly without NIBs")
         }
         CHECK(date_pickers == 4);
 
-        // Verify BatchRenamingDialog loads and its two vertical NSBoxSeparators are vertically oriented.
+        // Verify BatchRenamingDialog loads, its two vertical NSBoxSeparators are vertically oriented,
+        // and its preview NSTableView is immediately populated with rows and columns.
         NCOpsBatchRenamingDialog *const batch = [[NCOpsBatchRenamingDialog alloc] initWithItems:items];
         VerifyWindowControllerLoads(batch, false);
         CHECK(batch.window.initialFirstResponder != nil);
         NSMutableArray<NSView *> *const batch_views = [NSMutableArray array];
         CollectSubviews(batch.window.contentView, batch_views);
         int vertical_seps = 0;
+        int tables = 0;
         for( NSView *v in batch_views ) {
             if( [v isKindOfClass:NSBox.class] && static_cast<NSBox *>(v).boxType == NSBoxSeparator ) {
                 if( v.frame.size.height > v.frame.size.width )
                     ++vertical_seps;
             }
+            if( [v isKindOfClass:NSTableView.class] ) {
+                NSTableView *const tv = static_cast<NSTableView *>(v);
+                CHECK(tv.numberOfColumns == 2);
+                CHECK(tv.numberOfRows == 1);
+                ++tables;
+            }
         }
         CHECK(vertical_seps == 2);
+        CHECK(tables == 1);
     }
 }

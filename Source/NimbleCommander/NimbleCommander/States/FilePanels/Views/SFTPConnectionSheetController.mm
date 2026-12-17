@@ -143,7 +143,7 @@ static bool ValidateFileExistence(const std::string &_filepath)
     self.keypathField = key_tf;
     NSButton *const key_btn = [NSButton buttonWithTitle:@"🔑" target:self action:@selector(OnChooseKey:)];
     key_btn.translatesAutoresizingMaskIntoConstraints = false;
-    key_btn.bezelStyle = NSBezelStyleSmallSquare;
+    key_btn.bezelStyle = NSBezelStyleRounded;
     [content addSubview:key_btn];
     NSImageView *const bad_key = make_alert_icon();
     self.invalidKeypathIcon = bad_key;

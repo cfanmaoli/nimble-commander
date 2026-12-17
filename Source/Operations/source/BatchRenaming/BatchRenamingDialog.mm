@@ -617,8 +617,6 @@ using SourceReverseMappingStorage =
     tv.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
     tv.allowsMultipleSelection = false;
     tv.rowHeight = 17.;
-    tv.delegate = self;
-    tv.dataSource = self;
 
     NSTableColumn *const orig_col = [[NSTableColumn alloc] initWithIdentifier:@"original"];
     orig_col.title = NSLocalizedString(@"Original", "");
@@ -645,6 +643,8 @@ using SourceReverseMappingStorage =
     tv.menu = ctx_menu;
 
     scroll_view.documentView = tv;
+    tv.delegate = self;
+    tv.dataSource = self;
     [content addSubview:scroll_view];
     self.FilenamesTable = tv;
 
@@ -879,6 +879,7 @@ using SourceReverseMappingStorage =
     // been loaded from its nib file.
     [self InsertStringIntoMask:@"[N].[E]"];
     self.isValidRenaming = true;
+    [self.FilenamesTable reloadData];
 
     [self.FilenamesTable registerForDraggedTypes:@[g_BatchRenamingDialogTableViewDataType]];
 

@@ -69,17 +69,24 @@
     [content addSubview:placeholder];
     self.viewPlaceholder = placeholder;
 
-    auto make_sep = [&]() {
-        NSBox *const sep = [[NSBox alloc] initWithFrame:NSZeroRect];
+    auto make_hsep = [&]() {
+        NSBox *const sep = [[NSBox alloc] initWithFrame:NSMakeRect(0., 0., 100., 1.)];
         sep.translatesAutoresizingMaskIntoConstraints = false;
         sep.boxType = NSBoxSeparator;
         [content addSubview:sep];
         return sep;
     };
-    NSBox *const top_sep = make_sep();
-    NSBox *const bot_sep = make_sep();
-    NSBox *const left_sep = make_sep();
-    NSBox *const right_sep = make_sep();
+    auto make_vsep = [&]() {
+        NSBox *const sep = [[NSBox alloc] initWithFrame:NSMakeRect(0., 0., 1., 100.)];
+        sep.translatesAutoresizingMaskIntoConstraints = false;
+        sep.boxType = NSBoxSeparator;
+        [content addSubview:sep];
+        return sep;
+    };
+    NSBox *const top_sep = make_hsep();
+    NSBox *const bot_sep = make_hsep();
+    NSBox *const left_sep = make_vsep();
+    NSBox *const right_sep = make_vsep();
 
     NSButton *const close_btn = [NSButton buttonWithTitle:NSLocalizedString(@"Close", "")
                                                    target:self

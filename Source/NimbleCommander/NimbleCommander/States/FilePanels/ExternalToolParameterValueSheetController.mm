@@ -127,7 +127,7 @@
 
         const auto value = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
         value.stringValue = @"";
-        value.bordered = true;
+        value.bezeled = true;
         value.editable = true;
         value.drawsBackground = true;
         value.continuous = true;
