@@ -139,9 +139,13 @@ BuildItemsLayout(NSFont *_font, PanelBriefViewColumnsLayout _layout, NSUInteger 
 
     m_IconsRepository = &_ir;
 
-    m_ScrollView = [[NSScrollView alloc] initWithFrame:frameRect];
+    m_ScrollView = [[NCPanelOverlayScrollView alloc] initWithFrame:frameRect];
     m_ScrollView.translatesAutoresizingMaskIntoConstraints = false;
     m_ScrollView.wantsLayer = true;
+    m_ScrollView.hasVerticalScroller = false;
+    m_ScrollView.hasHorizontalScroller = true;
+    m_ScrollView.autohidesScrollers = true;
+    m_ScrollView.borderType = NSNoBorder;
     m_ScrollView.drawsBackground = true;
     m_ScrollView.backgroundColor = nc::CurrentTheme().FilePanelsBriefRegularEvenRowBackgroundColor();
     [self addSubview:m_ScrollView];

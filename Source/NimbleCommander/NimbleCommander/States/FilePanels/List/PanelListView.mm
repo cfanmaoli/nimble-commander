@@ -210,7 +210,7 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
     m_NameColumn.headerCell = [[PanelListViewTableHeaderCell alloc] init];
     m_NameColumn.title = NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_NAME", "");
     m_NameColumn.width = 200;
-    m_NameColumn.minWidth = 180;
+    m_NameColumn.minWidth = 100;
     m_NameColumn.maxWidth = 2000;
     m_NameColumn.headerCell.alignment = NSTextAlignmentLeft;
     m_NameColumn.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
@@ -229,8 +229,8 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
     m_SizeColumn = [[NSTableColumn alloc] initWithIdentifier:ToKindIdentifier(PanelListViewColumns::Size)];
     m_SizeColumn.headerCell = [[PanelListViewTableHeaderCell alloc] init];
     m_SizeColumn.title = NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_SIZE", "");
-    m_SizeColumn.width = 90;
-    m_SizeColumn.minWidth = 75;
+    m_SizeColumn.width = 80;
+    m_SizeColumn.minWidth = 60;
     m_SizeColumn.maxWidth = 110;
     m_SizeColumn.headerCell.alignment = NSTextAlignmentLeft;
     m_SizeColumn.resizingMask = NSTableColumnUserResizingMask;
@@ -240,8 +240,8 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
         [[NSTableColumn alloc] initWithIdentifier:ToKindIdentifier(PanelListViewColumns::DateCreated)];
     m_DateCreatedColumn.headerCell = [[PanelListViewTableHeaderCell alloc] init];
     m_DateCreatedColumn.title = NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_DATE_CREATED", "");
-    m_DateCreatedColumn.width = 90;
-    m_DateCreatedColumn.minWidth = 75;
+    m_DateCreatedColumn.width = 86;
+    m_DateCreatedColumn.minWidth = 68;
     m_DateCreatedColumn.maxWidth = 300;
     m_DateCreatedColumn.headerCell.alignment = NSTextAlignmentLeft;
     m_DateCreatedColumn.resizingMask = NSTableColumnUserResizingMask;
@@ -251,8 +251,8 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
     m_DateAddedColumn = [[NSTableColumn alloc] initWithIdentifier:ToKindIdentifier(PanelListViewColumns::DateAdded)];
     m_DateAddedColumn.headerCell = [[PanelListViewTableHeaderCell alloc] init];
     m_DateAddedColumn.title = NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_DATE_ADDED", "");
-    m_DateAddedColumn.width = 90;
-    m_DateAddedColumn.minWidth = 75;
+    m_DateAddedColumn.width = 86;
+    m_DateAddedColumn.minWidth = 68;
     m_DateAddedColumn.maxWidth = 300;
     m_DateAddedColumn.headerCell.alignment = NSTextAlignmentLeft;
     m_DateAddedColumn.resizingMask = NSTableColumnUserResizingMask;
@@ -263,8 +263,8 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
         [[NSTableColumn alloc] initWithIdentifier:ToKindIdentifier(PanelListViewColumns::DateModified)];
     m_DateModifiedColumn.headerCell = [[PanelListViewTableHeaderCell alloc] init];
     m_DateModifiedColumn.title = NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_DATE_MODIFIED", "");
-    m_DateModifiedColumn.width = 90;
-    m_DateModifiedColumn.minWidth = 75;
+    m_DateModifiedColumn.width = 86;
+    m_DateModifiedColumn.minWidth = 68;
     m_DateModifiedColumn.maxWidth = 300;
     m_DateModifiedColumn.headerCell.alignment = NSTextAlignmentLeft;
     m_DateModifiedColumn.resizingMask = NSTableColumnUserResizingMask;
@@ -275,8 +275,8 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
         [[NSTableColumn alloc] initWithIdentifier:ToKindIdentifier(PanelListViewColumns::DateAccessed)];
     m_DateAccessedColumn.headerCell = [[PanelListViewTableHeaderCell alloc] init];
     m_DateAccessedColumn.title = NSLocalizedString(@"__PANELVIEW_LIST_COLUMN_TITLE_DATE_ACCESSED", "");
-    m_DateAccessedColumn.width = 90;
-    m_DateAccessedColumn.minWidth = 75;
+    m_DateAccessedColumn.width = 86;
+    m_DateAccessedColumn.minWidth = 68;
     m_DateAccessedColumn.maxWidth = 300;
     m_DateAccessedColumn.headerCell.alignment = NSTextAlignmentLeft;
     m_DateAccessedColumn.resizingMask = NSTableColumnUserResizingMask;
@@ -961,6 +961,8 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
     m_AssignedLayout = _layout;
     [self calculateItemLayout];
     [self placeSortIndicator];
+    if( m_ScrollView.bounds.size.width > 0.0 )
+        [m_TableView sizeToFit];
 }
 
 - (void)onDataSortingHasChanged

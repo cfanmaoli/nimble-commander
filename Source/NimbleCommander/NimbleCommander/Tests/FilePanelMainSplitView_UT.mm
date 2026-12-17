@@ -523,6 +523,49 @@ TEST_CASE("NCPanelOverlayScrollView stays overlay and autohides across legacy re
         CHECK(scroll_view.contentView.frame.size.width == Catch::Approx(frame.size.width));
         CHECK(scroll_view.contentView.frame.size.height == Catch::Approx(frame.size.height));
 
+        auto find_floating_bars = [&]() -> std::pair<NSView *, NSView *> {
+            NSView *vbar = nil;
+            NSView *hbar = nil;
+            for( NSView *sub in scroll_view.subviews ) {
+                if( [NSStringFromClass(sub.class) isEqualToString:@"NCPanelFloatingScrollbar"] ) {
+                    if( vbar == nil )
+                        vbar = sub;
+                    else
+                        hbar = sub;
+                }
+            }
+            return {vbar, hbar};
+        };
+
+        auto [vbar, hbar] = find_floating_bars();
+        REQUIRE(vbar != nil);
+        REQUIRE(hbar != nil);
+
+        // No overflow in either axis -> both floating bars stay hidden.
+        CHECK(vbar.isHidden);
+        CHECK(hbar.isHidden);
+
+        // Vertical overflow only -> only vertical floating bar is shown.
+        doc.frame = NSMakeRect(0, 0, 400, 900);
+        [scroll_view layoutSubtreeIfNeeded];
+        CHECK(!vbar.isHidden);
+        CHECK(hbar.isHidden);
+
+        // Horizontal overflow only -> only horizontal floating bar is shown.
+        doc.frame = NSMakeRect(0, 0, 700, 120);
+        [scroll_view layoutSubtreeIfNeeded];
+        CHECK(vbar.isHidden);
+        CHECK(!hbar.isHidden);
+
+        // Both axes overflow -> both floating bars are shown and do not collide at the corner.
+        doc.frame = NSMakeRect(0, 0, 700, 900);
+        [scroll_view layoutSubtreeIfNeeded];
+        CHECK(!vbar.isHidden);
+        CHECK(!hbar.isHidden);
+        CHECK(!NSIntersectsRect(vbar.frame, hbar.frame));
+        CHECK(scroll_view.contentView.frame.size.width == Catch::Approx(frame.size.width));
+        CHECK(scroll_view.contentView.frame.size.height == Catch::Approx(frame.size.height));
+
         [window close];
     }
 }
