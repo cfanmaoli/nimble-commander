@@ -4931,6 +4931,261 @@
           }
         }
       }
+    },
+    "Adjust listing appearance, file size formatting, and preview behavior." : {
+      "comment" : "Panels presentation settings page description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adjust listing appearance, file size formatting, and preview behavior."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整文件列表外观、文件大小格式与预览行为。"
+          }
+        }
+      }
+    },
+    "Application" : {
+      "comment" : "Tools preferences: application label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Application"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用程序"
+          }
+        }
+      }
+    },
+    "Choose the interface language and manage installed language packs." : {
+      "comment" : "Language settings page description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the interface language and manage installed language packs."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择界面显示语言并管理已安装的语言包。"
+          }
+        }
+      }
+    },
+    "Command-line external tools are not supported in Mac App Store builds." : {
+      "comment" : "Tools preferences: sandbox note",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command-line external tools are not supported in Mac App Store builds."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac App Store 版本不支持命令行外部工具。"
+          }
+        }
+      }
+    },
+    "Configure interactive keyboard filtering and matching rules." : {
+      "comment" : "Panels quick search settings page description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configure interactive keyboard filtering and matching rules."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置键盘即时筛选与匹配规则。"
+          }
+        }
+      }
+    },
+    "Configure system integration, external folder opening, and settings migration." : {
+      "comment" : "General settings page description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configure system integration, external folder opening, and settings migration."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制系统集成、默认打开行为以及配置导入与重置。"
+          }
+        }
+      }
+    },
+    "Configure the integrated terminal shell and display behavior." : {
+      "comment" : "Terminal settings page description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configure the integrated terminal shell and display behavior."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置内置终端 Shell 与显示行为。"
+          }
+        }
+      }
+    },
+    "Control startup restoration, file operation confirmations, and notifications." : {
+      "comment" : "Panels behaviour settings page description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control startup restoration, file operation confirmations, and notifications."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制启动恢复、文件操作确认与系统通知。"
+          }
+        }
+      }
+    },
+    "Customize list columns, brief/gallery views, and per-layout defaults." : {
+      "comment" : "Panels layouts settings page description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Customize list columns, brief/gallery views, and per-layout defaults."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义列表列项、简洁/画廊视图与各布局默认值。"
+          }
+        }
+      }
+    },
+    "Manage archive format presets and compression tool options." : {
+      "comment" : "Compression settings page description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage archive format presets and compression tool options."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理归档格式预设与压缩工具参数。"
+          }
+        }
+      }
+    },
+    "Manage Finder tags and panel coloring rules." : {
+      "comment" : "Panels tags settings page description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Finder tags and panel coloring rules."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理访达标签与面板着色规则。"
+          }
+        }
+      }
+    },
+    "Parameters" : {
+      "comment" : "Tools preferences: parameters label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parameters"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参数"
+          }
+        }
+      }
+    },
+    "Set default fonts, text encodings, and internal viewer history." : {
+      "comment" : "Viewer settings page description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set default fonts, text encodings, and internal viewer history."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置内置查看器的默认字体、文本编码与历史记录。"
+          }
+        }
+      }
+    },
+    "Startup mode" : {
+      "comment" : "Tools preferences: startup mode label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startup mode"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动方式"
+          }
+        }
+      }
+    },
+    "Tool title" : {
+      "comment" : "Tools preferences: tool title label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tool title"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具标题"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

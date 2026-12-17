@@ -157,7 +157,7 @@ void WalkView(NSView *_view,
         return;
     }
 
-    if( [_view isKindOfClass:NCSettingsCaptionLabel.class] )
+    if( [_view isKindOfClass:NCSettingsCaptionLabel.class] || [_view isKindOfClass:NCSettingsPageHeaderView.class] )
         return;
 
     if( [_view isKindOfClass:NSButton.class] ) {

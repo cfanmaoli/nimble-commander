@@ -144,17 +144,18 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     [super viewDidLoad];
 
     self.themesTable.rowSizeStyle = NSTableViewRowSizeStyleCustom;
-    self.themesTable.rowHeight = 19.;
+    self.themesTable.rowHeight = 25.;
+    self.themesTable.intercellSpacing = NSMakeSize(0., 1.);
     self.themesTable.allowsMultipleSelection = false;
     self.themesTable.allowsEmptySelection = false;
     self.themesTable.allowsColumnSelection = false;
 
     NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"Theme"];
-    col.width = 140;
-    col.minWidth = 140;
-    col.maxWidth = 140;
+    col.width = 166;
+    col.minWidth = 156;
+    col.maxWidth = 190;
     col.title = NSLocalizedString(@"Theme", "Preferences window themes list");
-    col.resizingMask = NSTableColumnNoResizing;
+    col.resizingMask = NSTableColumnAutoresizingMask;
     col.editable = false;
     [self.themesTable addTableColumn:col];
 
@@ -239,13 +240,19 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     assert(_table_column == [self.themesTable.tableColumns objectAtIndex:0]);
     if( _row >= static_cast<NSInteger>(m_ThemeNames.size()) )
         return nil;
-    NSTextField *tf = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    tf.cell = [[VerticallyCenteredTextFieldCell alloc] initTextCell:@""];
-    tf.stringValue = [self visualTitleForTheme:_row];
-    tf.bordered = false;
-    tf.editable = false;
-    tf.drawsBackground = false;
-    return tf;
+    NSTableCellView *const cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+    NSTextField *const tf = [NSTextField labelWithString:[self visualTitleForTheme:_row] ?: @""];
+    tf.translatesAutoresizingMaskIntoConstraints = false;
+    tf.font = [NSFont systemFontOfSize:12.5];
+    tf.lineBreakMode = NSLineBreakByTruncatingTail;
+    [cell addSubview:tf];
+    cell.textField = tf;
+    [NSLayoutConstraint activateConstraints:@[
+        [tf.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:8.],
+        [tf.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-8.],
+        [tf.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+    ]];
+    return cell;
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] _notification

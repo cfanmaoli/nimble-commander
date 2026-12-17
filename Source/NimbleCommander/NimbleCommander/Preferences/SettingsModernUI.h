@@ -21,6 +21,12 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)captionWithText:(NSString *)_text;
 @end
 
+// Studio-style page header (title + short description) displayed at the top of form panes.
+@interface NCSettingsPageHeaderView : NSView
+- (void)setTitle:(NSString *)_title subtitle:(nullable NSString *)_subtitle;
+- (void)updateWrapWidth:(CGFloat)_width;
+@end
+
 // Single full-width row inside an NCSettingsCard: left title (+ optional subtitle), right trailing control.
 @interface NCSettingsRow : NSView
 
@@ -32,18 +38,20 @@ NS_ASSUME_NONNULL_BEGIN
                     subtitle:(nullable NSString *)_subtitle
                 trailingView:(nullable NSView *)_trailing_view;
 
++ (NSButton *)destructiveButtonWithTitle:(NSString *)_title target:(nullable id)_target action:(nullable SEL)_action;
+
 - (void)updateWrapWidthForRowWidth:(CGFloat)_row_width;
 - (void)highlightBriefly;
 
 @end
 
-// Rounded grouped card matching macOS System Settings, with automatic 1pt inset separators between rows.
+// Crisp studio grouped card with subtle 1pt border and inset row separators.
 @interface NCSettingsCard : NSView
 
 - (void)addRow:(NSView *)_row;
 - (void)addRows:(NSArray<NSView *> *)_rows;
 - (void)updateWrapWidthsForCardWidth:(CGFloat)_card_width;
-+ (NSBox *)hairlineSeparator;
++ (NSView *)hairlineSeparator;
 
 @end
 
@@ -51,6 +59,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NCSettingsFormView : NSView <NCSettingsResponsiveView>
 
 - (instancetype)initWithInitialWidth:(CGFloat)_width;
+
+- (void)setPageTitle:(nullable NSString *)_title subtitle:(nullable NSString *)_subtitle;
 
 - (void)addSectionWithTitle:(nullable NSString *)_title
                        card:(NCSettingsCard *)_card

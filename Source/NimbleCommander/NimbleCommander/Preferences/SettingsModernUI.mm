@@ -8,17 +8,19 @@
 namespace {
 
 constexpr CGFloat kFormHorizontalInset = 24.;
-constexpr CGFloat kFormTopInset = 18.;
-constexpr CGFloat kFormBottomInset = 24.;
-constexpr CGFloat kMaxComfortableFormWidth = 820.;
+constexpr CGFloat kFormTopInset = 12.;
+constexpr CGFloat kFormBottomInset = 28.;
+constexpr CGFloat kMaxComfortableFormWidth = 700.;
 constexpr CGFloat kCardCornerRadius = 10.;
 constexpr CGFloat kRowHorizontalPadding = 16.;
-constexpr CGFloat kRowVerticalPadding = 11.;
-constexpr CGFloat kRowMinHeight = 44.;
+constexpr CGFloat kRowVerticalPadding = 12.;
+constexpr CGFloat kRowMinHeight = 46.;
 constexpr CGFloat kRowTrailingGap = 16.;
-constexpr CGFloat kSectionSpacing = 20.;
+constexpr CGFloat kSectionSpacing = 22.;
 constexpr CGFloat kHeaderToCardSpacing = 8.;
-constexpr CGFloat kCardToFooterSpacing = 6.;
+constexpr CGFloat kCardToFooterSpacing = 7.;
+constexpr CGFloat kPageHeaderToContentSpacing = 18.;
+constexpr CGFloat kSectionHeaderLeadingInset = 4.;
 
 NSColor *DynamicColor(NSColor *_dark, NSColor *_light)
 {
@@ -34,22 +36,22 @@ NSColor *DynamicColor(NSColor *_dark, NSColor *_light)
 
 NSColor *PrimaryTextColor()
 {
-    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.949 green:0.949 blue:0.961 alpha:1.0],
-                                           [NSColor colorWithSRGBRed:0.102 green:0.102 blue:0.118 alpha:1.0]);
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.957 green:0.957 blue:0.965 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.078 green:0.078 blue:0.090 alpha:1.0]);
     return c;
 }
 
 NSColor *SectionHeaderTextColor()
 {
-    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.722 green:0.722 blue:0.761 alpha:1.0],
-                                           [NSColor colorWithSRGBRed:0.282 green:0.282 blue:0.322 alpha:1.0]);
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.600 green:0.600 blue:0.651 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.365 green:0.369 blue:0.420 alpha:1.0]);
     return c;
 }
 
 NSColor *SubtitleTextColor()
 {
-    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.635 green:0.635 blue:0.675 alpha:1.0],
-                                           [NSColor colorWithSRGBRed:0.349 green:0.349 blue:0.392 alpha:1.0]);
+    static NSColor *const c = DynamicColor([NSColor colorWithSRGBRed:0.580 green:0.580 blue:0.627 alpha:1.0],
+                                           [NSColor colorWithSRGBRed:0.392 green:0.396 blue:0.443 alpha:1.0]);
     return c;
 }
 
@@ -62,9 +64,16 @@ void StyleTrailingControl(NSView *_view)
     if( [_view isKindOfClass:NSPopUpButton.class] ) {
         NSPopUpButton *const popup = static_cast<NSPopUpButton *>(_view);
         if( !popup.pullsDown ) {
-            popup.bordered = false;
-            popup.font = [NSFont systemFontOfSize:13.];
-            popup.alignment = NSTextAlignmentRight;
+            popup.bordered = true;
+            popup.controlSize = NSControlSizeRegular;
+            popup.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+        }
+        return;
+    }
+    if( [_view isKindOfClass:NSButton.class] ) {
+        NSButton *const button = static_cast<NSButton *>(_view);
+        if( button.bordered && button.title.length > 0 && button.imagePosition != NSImageOnly ) {
+            button.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
         }
         return;
     }
@@ -101,7 +110,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     label.bordered = false;
     label.drawsBackground = false;
     label.stringValue = _title ?: @"";
-    label.font = [NSFont systemFontOfSize:12. weight:NSFontWeightMedium];
+    label.font = [NSFont systemFontOfSize:12. weight:NSFontWeightSemibold];
     label.textColor = SectionHeaderTextColor();
     label.lineBreakMode = NSLineBreakByTruncatingTail;
     label.maximumNumberOfLines = 1;
@@ -122,7 +131,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     label.bordered = false;
     label.drawsBackground = false;
     label.stringValue = _text ?: @"";
-    label.font = [NSFont systemFontOfSize:12.];
+    label.font = [NSFont systemFontOfSize:11.5];
     label.textColor = SubtitleTextColor();
     label.lineBreakMode = NSLineBreakByWordWrapping;
     label.maximumNumberOfLines = 0;
@@ -130,6 +139,175 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
     [label setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
     return label;
+}
+
+@end
+
+@implementation NCSettingsPageHeaderView {
+    NSTextField *m_TitleLabel;
+    NCSettingsCaptionLabel *m_SubtitleLabel;
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        self.translatesAutoresizingMaskIntoConstraints = false;
+
+        m_TitleLabel =
+            MakeLabel(@"", [NSFont systemFontOfSize:18. weight:NSFontWeightSemibold], PrimaryTextColor(), false);
+        [m_TitleLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                               forOrientation:NSLayoutConstraintOrientationVertical];
+        m_SubtitleLabel = [NCSettingsCaptionLabel captionWithText:@""];
+        m_SubtitleLabel.font = [NSFont systemFontOfSize:12.];
+
+        NSStackView *const stack = [[NSStackView alloc] initWithFrame:NSZeroRect];
+        stack.translatesAutoresizingMaskIntoConstraints = false;
+        stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+        stack.alignment = NSLayoutAttributeLeading;
+        stack.spacing = 3.;
+        [stack addArrangedSubview:m_TitleLabel];
+        [stack addArrangedSubview:m_SubtitleLabel];
+        [self addSubview:stack];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:2.],
+            [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-2.],
+            [stack.topAnchor constraintEqualToAnchor:self.topAnchor],
+            [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [m_SubtitleLabel.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
+        ]];
+    }
+    return self;
+}
+
+- (void)setTitle:(NSString *)_title subtitle:(nullable NSString *)_subtitle
+{
+    m_TitleLabel.stringValue = _title ?: @"";
+    m_SubtitleLabel.stringValue = _subtitle ?: @"";
+    m_SubtitleLabel.hidden = (_subtitle.length == 0);
+}
+
+- (void)updateWrapWidth:(CGFloat)_width
+{
+    m_SubtitleLabel.preferredMaxLayoutWidth = std::max<CGFloat>(160., _width - 4.);
+}
+
+@end
+
+@interface NCSettingsDestructiveButton : NSButton
+@end
+
+@implementation NCSettingsDestructiveButton {
+    bool m_IsHovered;
+    NSTrackingArea *m_TrackingArea;
+}
+
+- (instancetype)initWithTitle:(NSString *)_title target:(nullable id)_target action:(nullable SEL)_action
+{
+    self = [super initWithFrame:NSZeroRect];
+    if( self ) {
+        self.translatesAutoresizingMaskIntoConstraints = false;
+        self.bordered = false;
+        self.title = _title ?: @"";
+        self.target = _target;
+        self.action = _action;
+        self.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+        [self updateStyledTitle];
+    }
+    return self;
+}
+
+- (NSSize)intrinsicContentSize
+{
+    const NSSize base = [super intrinsicContentSize];
+    return NSMakeSize(std::max<CGFloat>(base.width + 22., 68.), 24.);
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_TrackingArea != nil )
+        [self removeTrackingArea:m_TrackingArea];
+    m_TrackingArea = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:m_TrackingArea];
+}
+
+- (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
+{
+    m_IsHovered = true;
+    self.needsDisplay = true;
+}
+
+- (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
+{
+    m_IsHovered = false;
+    self.needsDisplay = true;
+}
+
+- (void)updateStyledTitle
+{
+    NSAppearance *const appearance = self.effectiveAppearance;
+    const BOOL is_dark =
+        [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
+        NSAppearanceNameDarkAqua;
+    NSColor *const text_color = is_dark ? [NSColor colorWithSRGBRed:0.973 green:0.443 blue:0.443 alpha:1.0]
+                                        : [NSColor colorWithSRGBRed:0.863 green:0.149 blue:0.149 alpha:1.0];
+    NSMutableParagraphStyle *const para = [[NSMutableParagraphStyle alloc] init];
+    para.alignment = NSTextAlignmentCenter;
+    self.attributedTitle = [[NSAttributedString alloc]
+        initWithString:self.title ?: @""
+            attributes:@{
+                NSFontAttributeName: [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium],
+                NSForegroundColorAttributeName: text_color,
+                NSParagraphStyleAttributeName: para,
+            }];
+}
+
+- (void)drawRect:(NSRect) [[maybe_unused]] _dirty_rect
+{
+    NSAppearance *const appearance = self.effectiveAppearance;
+    const BOOL is_dark =
+        [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
+        NSAppearanceNameDarkAqua;
+    const BOOL pressed = self.cell.isHighlighted;
+    CGFloat bg_alpha = is_dark ? 0.11 : 0.06;
+    if( pressed )
+        bg_alpha = is_dark ? 0.24 : 0.15;
+    else if( m_IsHovered )
+        bg_alpha = is_dark ? 0.17 : 0.10;
+
+    NSColor *const bg = is_dark ? [NSColor colorWithSRGBRed:0.973 green:0.443 blue:0.443 alpha:bg_alpha]
+                                : [NSColor colorWithSRGBRed:0.863 green:0.149 blue:0.149 alpha:bg_alpha];
+    NSColor *const border = is_dark ? [NSColor colorWithSRGBRed:0.973 green:0.443 blue:0.443 alpha:0.24]
+                                    : [NSColor colorWithSRGBRed:0.863 green:0.149 blue:0.149 alpha:0.20];
+
+    const NSRect rect = NSInsetRect(self.bounds, 0.5, 0.5);
+    NSBezierPath *const path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:6. yRadius:6.];
+    [bg setFill];
+    [path fill];
+    [border setStroke];
+    path.lineWidth = 1.0;
+    [path stroke];
+
+    NSAttributedString *const attr = self.attributedTitle;
+    if( attr.length > 0 ) {
+        const NSSize sz = [attr size];
+        const NSRect text_rect = NSMakeRect(
+            0., std::floor((self.bounds.size.height - sz.height) * 0.5), self.bounds.size.width, std::ceil(sz.height));
+        [attr drawInRect:text_rect];
+    }
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self updateStyledTitle];
+    self.needsDisplay = true;
 }
 
 @end
@@ -153,6 +331,11 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     return [[NCSettingsRow alloc] initWithTitle:_title subtitle:_subtitle trailingView:_trailing_view];
 }
 
++ (NSButton *)destructiveButtonWithTitle:(NSString *)_title target:(nullable id)_target action:(nullable SEL)_action
+{
+    return [[NCSettingsDestructiveButton alloc] initWithTitle:_title target:_target action:_action];
+}
+
 - (instancetype)initWithTitle:(NSString *)_title
                      subtitle:(nullable NSString *)_subtitle
                  trailingView:(nullable NSView *)_trailing_view
@@ -161,7 +344,8 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     if( self ) {
         self.translatesAutoresizingMaskIntoConstraints = false;
 
-        m_TitleLabel = MakeLabel(_title, [NSFont systemFontOfSize:13.], PrimaryTextColor(), true);
+        m_TitleLabel =
+            MakeLabel(_title, [NSFont systemFontOfSize:13. weight:NSFontWeightMedium], PrimaryTextColor(), true);
         if( _subtitle.length > 0 )
             m_SubtitleLabel = [NCSettingsCaptionLabel captionWithText:_subtitle];
         m_TrailingView = _trailing_view;
@@ -226,6 +410,10 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         }
 
         [NSLayoutConstraint activateConstraints:constraints];
+        [self setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+        NSLayoutConstraint *const compact_height = [self.heightAnchor constraintEqualToConstant:kRowMinHeight];
+        compact_height.priority = NSLayoutPriorityDefaultLow;
+        compact_height.active = true;
     }
     return self;
 }
@@ -250,7 +438,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         m_HighlightOverlay = [[NSView alloc] initWithFrame:self.bounds];
         m_HighlightOverlay.translatesAutoresizingMaskIntoConstraints = false;
         m_HighlightOverlay.wantsLayer = true;
-        m_HighlightOverlay.layer.cornerRadius = 6.;
+        m_HighlightOverlay.layer.cornerRadius = 7.;
         m_HighlightOverlay.layer.borderWidth = 1.5;
         [self addSubview:m_HighlightOverlay positioned:NSWindowBelow relativeTo:nil];
         [NSLayoutConstraint activateConstraints:@[
@@ -325,8 +513,8 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
         NSAppearanceNameDarkAqua;
     [appearance performAsCurrentDrawingAppearance:^{
-      NSColor *const line = is_dark ? [NSColor.whiteColor colorWithAlphaComponent:0.09]
-                                    : [NSColor.blackColor colorWithAlphaComponent:0.09];
+      NSColor *const line = is_dark ? [NSColor.whiteColor colorWithAlphaComponent:0.06]
+                                    : [NSColor.blackColor colorWithAlphaComponent:0.06];
       self.layer.backgroundColor = line.CGColor;
     }];
 }
@@ -363,7 +551,9 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         m_Stack.orientation = NSUserInterfaceLayoutOrientationVertical;
         m_Stack.alignment = NSLayoutAttributeLeading;
         m_Stack.spacing = 0.;
+        [m_Stack setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
         [self addSubview:m_Stack];
+        [self setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
 
         [NSLayoutConstraint activateConstraints:@[
             [m_Stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
@@ -388,14 +578,31 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         NSAppearanceNameDarkAqua;
     [appearance performAsCurrentDrawingAppearance:^{
       NSColor *const bg =
-          is_dark ? [NSColor colorWithSRGBRed:0.122 green:0.122 blue:0.133 alpha:1.0] : NSColor.whiteColor;
-      NSColor *const border = is_dark ? [NSColor.whiteColor colorWithAlphaComponent:0.09]
-                                      : [NSColor.blackColor colorWithAlphaComponent:0.09];
+          is_dark ? [NSColor colorWithSRGBRed:0.098 green:0.098 blue:0.118 alpha:1.0] : NSColor.whiteColor;
+      NSColor *const border = is_dark ? [NSColor.whiteColor colorWithAlphaComponent:0.075]
+                                      : [NSColor.blackColor colorWithAlphaComponent:0.075];
+      NSColor *const shadow =
+          is_dark ? NSColor.blackColor : [NSColor colorWithSRGBRed:0.059 green:0.090 blue:0.165 alpha:1.0];
       self.layer.backgroundColor = bg.CGColor;
       self.layer.borderColor = border.CGColor;
       self.layer.borderWidth = 1.;
       self.layer.cornerRadius = kCardCornerRadius;
+      self.layer.masksToBounds = false;
+      self.layer.shadowColor = shadow.CGColor;
+      self.layer.shadowOpacity = is_dark ? 0.22f : 0.035f;
+      self.layer.shadowRadius = is_dark ? 6. : 4.;
+      self.layer.shadowOffset = CGSizeMake(0., -1.);
     }];
+}
+
+- (void)layout
+{
+    [super layout];
+    if( self.layer != nil && !NSIsEmptyRect(self.bounds) ) {
+        const CGPathRef path = CGPathCreateWithRoundedRect(self.bounds, kCardCornerRadius, kCardCornerRadius, nullptr);
+        self.layer.shadowPath = path;
+        CGPathRelease(path);
+    }
 }
 
 - (void)viewDidChangeEffectiveAppearance
@@ -447,6 +654,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 @implementation NCSettingsFormView {
     NSStackView *m_Stack;
     NSLayoutConstraint *m_StackWidthConstraint;
+    NCSettingsPageHeaderView *m_PageHeader;
     NSMutableArray<NCSettingsCard *> *m_Cards;
     NSMutableArray<NCSettingsCaptionLabel *> *m_Footers;
     NSLayoutConstraint *m_FlexibleConstraint;
@@ -469,7 +677,9 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         m_Stack.orientation = NSUserInterfaceLayoutOrientationVertical;
         m_Stack.alignment = NSLayoutAttributeLeading;
         m_Stack.spacing = 0.;
+        [m_Stack setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
         [self addSubview:m_Stack];
+        [self setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
 
         const CGFloat content_w = std::min(m_LastWidth - (2. * kFormHorizontalInset), kMaxComfortableFormWidth);
         m_StackWidthConstraint = [m_Stack.widthAnchor constraintEqualToConstant:std::max<CGFloat>(300., content_w)];
@@ -487,18 +697,48 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     return true;
 }
 
+- (void)setPageTitle:(nullable NSString *)_title subtitle:(nullable NSString *)_subtitle
+{
+    if( _title.length == 0 ) {
+        if( m_PageHeader != nil ) {
+            [m_Stack removeArrangedSubview:m_PageHeader];
+            [m_PageHeader removeFromSuperview];
+            m_PageHeader = nil;
+        }
+        return;
+    }
+    if( m_PageHeader == nil ) {
+        m_PageHeader = [[NCSettingsPageHeaderView alloc] initWithFrame:NSZeroRect];
+        [m_Stack insertArrangedSubview:m_PageHeader atIndex:0];
+        [m_PageHeader.widthAnchor constraintEqualToAnchor:m_Stack.widthAnchor].active = true;
+        [m_Stack setCustomSpacing:kPageHeaderToContentSpacing afterView:m_PageHeader];
+    }
+    [m_PageHeader setTitle:_title subtitle:_subtitle];
+}
+
 - (void)addSectionWithTitle:(nullable NSString *)_title card:(NCSettingsCard *)_card footer:(nullable NSString *)_footer
 {
-    const bool has_existing = m_Stack.arrangedSubviews.count > 0;
+    const bool has_existing_content = m_Stack.arrangedSubviews.count > (m_PageHeader != nil ? 1U : 0U);
     if( _title.length > 0 ) {
+        NSView *const header_wrap = [[NSView alloc] initWithFrame:NSZeroRect];
+        header_wrap.translatesAutoresizingMaskIntoConstraints = false;
         NCSettingsSectionHeader *const header = [NCSettingsSectionHeader headerWithTitle:_title];
-        [m_Stack addArrangedSubview:header];
-        if( has_existing )
+        [header_wrap addSubview:header];
+        [NSLayoutConstraint activateConstraints:@[
+            [header.leadingAnchor constraintEqualToAnchor:header_wrap.leadingAnchor
+                                                 constant:kSectionHeaderLeadingInset],
+            [header.trailingAnchor constraintLessThanOrEqualToAnchor:header_wrap.trailingAnchor],
+            [header.topAnchor constraintEqualToAnchor:header_wrap.topAnchor],
+            [header.bottomAnchor constraintEqualToAnchor:header_wrap.bottomAnchor],
+        ]];
+        [m_Stack addArrangedSubview:header_wrap];
+        [header_wrap.widthAnchor constraintEqualToAnchor:m_Stack.widthAnchor].active = true;
+        if( has_existing_content )
             [m_Stack setCustomSpacing:kSectionSpacing
                             afterView:m_Stack.arrangedSubviews[m_Stack.arrangedSubviews.count - 2]];
-        [m_Stack setCustomSpacing:kHeaderToCardSpacing afterView:header];
+        [m_Stack setCustomSpacing:kHeaderToCardSpacing afterView:header_wrap];
     }
-    else if( has_existing ) {
+    else if( has_existing_content ) {
         [m_Stack setCustomSpacing:kSectionSpacing afterView:m_Stack.arrangedSubviews.lastObject];
     }
 
@@ -541,6 +781,8 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         std::max<CGFloat>(300., std::min(safe_width - (2. * kFormHorizontalInset), kMaxComfortableFormWidth));
     m_StackWidthConstraint.constant = content_width;
 
+    if( m_PageHeader != nil )
+        [m_PageHeader updateWrapWidth:content_width];
     for( NCSettingsCard *card in m_Cards )
         [card updateWrapWidthsForCardWidth:content_width];
     for( NCSettingsCaptionLabel *footer in m_Footers )

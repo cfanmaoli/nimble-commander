@@ -121,6 +121,49 @@ static bool AskUserToDeleteTool()
     return NSLocalizedStringFromTable(@"Tools", @"Preferences", "Tools preferences tab title");
 }
 
+static NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nullable _accessory)
+{
+    NSView *const row = [[NSView alloc] initWithFrame:NSZeroRect];
+    row.translatesAutoresizingMaskIntoConstraints = false;
+
+    NSTextField *const label = [NSTextField labelWithString:_title ?: @""];
+    label.translatesAutoresizingMaskIntoConstraints = false;
+    label.font = [NSFont systemFontOfSize:12. weight:NSFontWeightMedium];
+    label.textColor = NSColor.secondaryLabelColor;
+
+    _field.translatesAutoresizingMaskIntoConstraints = false;
+    [row addSubview:label];
+    [row addSubview:_field];
+
+    NSMutableArray<NSLayoutConstraint *> *const constraints = [NSMutableArray arrayWithArray:@[
+        [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16.],
+        [label.trailingAnchor constraintLessThanOrEqualToAnchor:row.trailingAnchor constant:-16.],
+        [label.topAnchor constraintEqualToAnchor:row.topAnchor constant:12.],
+
+        [_field.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16.],
+        [_field.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:6.],
+        [row.bottomAnchor constraintEqualToAnchor:_field.bottomAnchor constant:12.],
+    ]];
+
+    if( _accessory != nil ) {
+        _accessory.translatesAutoresizingMaskIntoConstraints = false;
+        [row addSubview:_accessory];
+        [constraints addObjectsFromArray:@[
+            [_accessory.leadingAnchor constraintEqualToAnchor:_field.trailingAnchor constant:8.],
+            [_accessory.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16.],
+            [_accessory.centerYAnchor constraintEqualToAnchor:_field.centerYAnchor],
+            [_accessory.widthAnchor constraintEqualToConstant:30.],
+        ]];
+    }
+    else {
+        [constraints addObject:[_field.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16.]];
+    }
+
+    [NSLayoutConstraint activateConstraints:constraints];
+    [row setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+    return row;
+}
+
 - (void)loadView
 {
     [super loadView];
@@ -140,6 +183,10 @@ static bool AskUserToDeleteTool()
     });
 
     [self.toolsTable registerForDraggedTypes:@[g_MyPrivateTableViewDataType]];
+    self.toolsTable.rowSizeStyle = NSTableViewRowSizeStyleCustom;
+    self.toolsTable.rowHeight = 26.;
+    self.toolsTable.intercellSpacing = NSMakeSize(0., 1.);
+
     ConfigureAccessoryButton(
         self.chooseApplicationButton,
         @"folder",
@@ -150,11 +197,98 @@ static bool AskUserToDeleteTool()
         @"plus",
         @"+",
         NSLocalizedStringFromTable(@"Insert Parameter…", @"Preferences", "Tools preferences: insert parameter"));
-    NSView *const xib_view = self.view;
-    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:xib_view
-                                                                  minimumWidth:640.0
+
+    // Reparent the XIB's bound controls into a clean two-column Studio layout (master list card + detail form card).
+    NSScrollView *const table_scroll = self.toolsTable.enclosingScrollView;
+    NSSegmentedControl *const add_remove = self.toolsAddRemove;
+    NSTextField *const title_field = self.toolTitle;
+    NSTextField *const path_field = self.toolPath;
+    NSTextField *const params_field = self.toolParameters;
+    NSPopUpButton *const startup_popup = self.toolStartupMode;
+    NSButton *const choose_btn = self.chooseApplicationButton;
+    NSButton *const add_param_btn = self.addParameterButton;
+
+    for( NSView *v in @[
+             table_scroll,
+             add_remove,
+             title_field,
+             path_field,
+             params_field,
+             startup_popup,
+             choose_btn,
+             add_param_btn
+         ] ) {
+        [v removeFromSuperview];
+        [v removeConstraints:v.constraints];
+        v.translatesAutoresizingMaskIntoConstraints = false;
+    }
+
+    title_field.font = [NSFont systemFontOfSize:13.];
+    path_field.font = [NSFont systemFontOfSize:13.];
+    params_field.font = [NSFont monospacedSystemFontOfSize:12. weight:NSFontWeightRegular];
+
+    NCSettingsCard *const detail_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [detail_card setContentHuggingPriority:NSLayoutPriorityRequired
+                            forOrientation:NSLayoutConstraintOrientationVertical];
+    [detail_card addRow:MakeToolFieldRow(NSLocalizedStringFromTable(
+                                             @"Tool title", @"Preferences", "Tools preferences: tool title label"),
+                                         title_field,
+                                         nil)];
+    [detail_card addRow:MakeToolFieldRow(NSLocalizedStringFromTable(
+                                             @"Application", @"Preferences", "Tools preferences: application label"),
+                                         path_field,
+                                         choose_btn)];
+    [detail_card addRow:MakeToolFieldRow(NSLocalizedStringFromTable(
+                                             @"Parameters", @"Preferences", "Tools preferences: parameters label"),
+                                         params_field,
+                                         add_param_btn)];
+    [detail_card
+        addRow:[NCSettingsRow rowWithTitle:NSLocalizedStringFromTable(
+                                               @"Startup mode", @"Preferences", "Tools preferences: startup mode label")
+                                  subtitle:nil
+                              trailingView:startup_popup]];
+
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 680., 420.)];
+    [root addSubview:table_scroll];
+    [root addSubview:add_remove];
+    [root addSubview:detail_card];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [table_scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [table_scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [table_scroll.widthAnchor constraintEqualToConstant:226.],
+        [table_scroll.bottomAnchor constraintEqualToAnchor:add_remove.topAnchor constant:-10.],
+
+        [add_remove.leadingAnchor constraintEqualToAnchor:table_scroll.leadingAnchor],
+        [add_remove.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+
+        [detail_card.leadingAnchor constraintEqualToAnchor:table_scroll.trailingAnchor constant:20.],
+        [detail_card.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [detail_card.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [detail_card.bottomAnchor constraintLessThanOrEqualToAnchor:root.bottomAnchor],
+    ]];
+
+    if( !self.haveCommandLineTools ) {
+        NCSettingsCaptionLabel *const note = [NCSettingsCaptionLabel
+            captionWithText:NSLocalizedStringFromTable(
+                                @"Command-line external tools are not supported in Mac App Store builds.",
+                                @"Preferences",
+                                "Tools preferences: sandbox note")];
+        [root addSubview:note];
+        [NSLayoutConstraint activateConstraints:@[
+            [note.leadingAnchor constraintEqualToAnchor:detail_card.leadingAnchor constant:4.],
+            [note.trailingAnchor constraintEqualToAnchor:detail_card.trailingAnchor constant:-4.],
+            [note.topAnchor constraintEqualToAnchor:detail_card.bottomAnchor constant:8.],
+        ]];
+    }
+
+    self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:root
+                                                                  minimumWidth:620.0
                                                                  minimumHeight:360.0
-                                                                        insets:NSEdgeInsetsZero];
+                                                                        insets:NSEdgeInsetsMake(10., 24., 20., 24.)];
+    if( !m_Tools.empty() ) {
+        [self.toolsTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+    }
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] tableView
@@ -171,12 +305,19 @@ static bool AskUserToDeleteTool()
 
     auto &tool = m_Tools[row];
 
-    NSTextField *tf = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    tf.stringValue = [NSString stringWithUTF8StdString:tool->m_Title];
-    tf.bordered = false;
-    tf.editable = false;
-    tf.drawsBackground = false;
-    return tf;
+    NSTableCellView *const cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+    NSTextField *const tf = [NSTextField labelWithString:[NSString stringWithUTF8StdString:tool->m_Title] ?: @""];
+    tf.translatesAutoresizingMaskIntoConstraints = false;
+    tf.font = [NSFont systemFontOfSize:12.5];
+    tf.lineBreakMode = NSLineBreakByTruncatingTail;
+    [cell addSubview:tf];
+    cell.textField = tf;
+    [NSLayoutConstraint activateConstraints:@[
+        [tf.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:10.],
+        [tf.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-10.],
+        [tf.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+    ]];
+    return cell;
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] notification
