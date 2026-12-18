@@ -102,10 +102,11 @@ NSStackView *MakeHorizontalGroup(NSArray<NSView *> *_views)
     m_PackPopup.target = self;
     m_PackPopup.action = @selector(onPackSelectionChanged:);
 
-    m_RemoveButton = [NSButton
-        buttonWithTitle:NSLocalizedStringFromTable(@"Remove", @"Preferences", "Language preferences tab button")
-                 target:self
-                 action:@selector(onRemove:)];
+    m_RemoveButton =
+        [NCSettingsRow destructiveButtonWithTitle:NSLocalizedStringFromTable(
+                                                      @"Remove", @"Preferences", "Language preferences tab button")
+                                           target:self
+                                           action:@selector(onRemove:)];
 
     m_PackRow = [NCSettingsRow
         rowWithTitle:NSLocalizedStringFromTable(@"Language pack", @"Preferences", "Language preferences tab label")

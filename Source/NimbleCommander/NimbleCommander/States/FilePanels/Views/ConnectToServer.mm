@@ -140,6 +140,7 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
 
     NSScrollView *const scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
     scroll.translatesAutoresizingMaskIntoConstraints = false;
+    scroll.scrollerStyle = NSScrollerStyleOverlay;
     scroll.hasVerticalScroller = true;
     scroll.hasHorizontalScroller = false;
     scroll.autohidesScrollers = true;

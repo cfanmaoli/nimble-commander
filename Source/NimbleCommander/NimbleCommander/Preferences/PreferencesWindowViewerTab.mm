@@ -168,9 +168,9 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     };
 
     NSButton *const clear_button =
-        [NSButton buttonWithTitle:Loc(@"Clear history", "Viewer preferences: clear history button")
-                           target:self
-                           action:@selector(ClearHistory:)];
+        [NCSettingsRow destructiveButtonWithTitle:Loc(@"Clear history", "Viewer preferences: clear history button")
+                                           target:self
+                                           action:@selector(ClearHistory:)];
 
     NCSettingsCard *const history_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
     [history_card addRows:@[

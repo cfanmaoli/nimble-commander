@@ -608,6 +608,7 @@ using SourceReverseMappingStorage =
     scroll_view.translatesAutoresizingMaskIntoConstraints = false;
     scroll_view.toolTip = @"^I";
     scroll_view.borderType = NSBezelBorder;
+    scroll_view.scrollerStyle = NSScrollerStyleOverlay;
     scroll_view.hasVerticalScroller = true;
     scroll_view.hasHorizontalScroller = true;
     scroll_view.autohidesScrollers = true;

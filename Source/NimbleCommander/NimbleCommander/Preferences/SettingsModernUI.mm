@@ -1070,6 +1070,11 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     return self;
 }
 
+- (void)setScrollerStyle:(NSScrollerStyle) [[maybe_unused]] _scroller_style
+{
+    [super setScrollerStyle:NSScrollerStyleOverlay];
+}
+
 - (void)setCornerRadius:(CGFloat)_corner_radius
 {
     m_CornerRadius = _corner_radius;

@@ -193,9 +193,12 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
     NCSettingsTableScrollView *const outline_scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:outline];
 
-    NSImage *const add_img = [NSImage imageNamed:NSImageNameAddTemplate];
-    NSImage *const remove_img = [NSImage imageNamed:NSImageNameRemoveTemplate];
-    NSImage *const action_img = [NSImage imageNamed:NSImageNameActionTemplate];
+    NSImage *const add_img = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"Add"]
+                                 ?: [NSImage imageNamed:NSImageNameAddTemplate];
+    NSImage *const remove_img = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:@"Remove"]
+                                    ?: [NSImage imageNamed:NSImageNameRemoveTemplate];
+    NSImage *const action_img = [NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"More"]
+                                    ?: [NSImage imageNamed:NSImageNameActionTemplate];
     NSSegmentedControl *const buttons =
         [NSSegmentedControl segmentedControlWithImages:@[add_img, remove_img, action_img]
                                           trackingMode:NSSegmentSwitchTrackingMomentary

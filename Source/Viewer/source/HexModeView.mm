@@ -48,6 +48,7 @@ static const double g_HexModeViewTopInset = 1.;
         m_Layout = std::make_unique<nc::viewer::HexModeLayout>(layout_source);
 
         m_VerticalScroller = [[NSScroller alloc] initWithFrame:NSMakeRect(0, 0, 15, 100)];
+        m_VerticalScroller.scrollerStyle = NSScrollerStyleOverlay;
         m_VerticalScroller.enabled = true;
         m_VerticalScroller.target = self;
         m_VerticalScroller.action = @selector(onVerticalScroll:);
@@ -136,6 +137,7 @@ static const double g_HexModeViewTopInset = 1.;
     const auto scroll_pos = m_Layout->CalcScrollerPosition();
     m_VerticalScroller.doubleValue = scroll_pos.position;
     m_VerticalScroller.knobProportion = scroll_pos.proportion;
+    m_VerticalScroller.hidden = scroll_pos.proportion >= 1.0;
 }
 
 - (void)moveUp:(id _Nullable) [[maybe_unused]] _sender

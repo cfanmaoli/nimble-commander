@@ -100,6 +100,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         m_EnableSyntaxHighlighting = _highlighting_enabled;
 
         m_VerticalScroller = [[NSScroller alloc] initWithFrame:NSMakeRect(0, 0, 15, 100)];
+        m_VerticalScroller.scrollerStyle = NSScrollerStyleOverlay;
         m_VerticalScroller.enabled = true;
         m_VerticalScroller.target = self;
         m_VerticalScroller.action = @selector(onVerticalScroll:);
@@ -702,6 +703,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         CalculateScrollPosition(*m_Frame, *m_Backend, self.contentsSize, m_VerticalLineOffset, m_PxOffset.y);
     m_VerticalScroller.doubleValue = scroll_pos.position;
     m_VerticalScroller.knobProportion = scroll_pos.proportion;
+    m_VerticalScroller.hidden = scroll_pos.proportion >= 1.0;
 }
 
 - (void)onVerticalScroll:(id _Nonnull)_sender

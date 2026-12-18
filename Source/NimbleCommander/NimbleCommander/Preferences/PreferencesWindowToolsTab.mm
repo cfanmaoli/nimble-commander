@@ -325,8 +325,10 @@ NSTextField *MakeEditableField(NSFont *_font, id _target, SEL _action)
 
     NCSettingsTableScrollView *const table_scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:table];
 
-    NSImage *const add_img = [NSImage imageNamed:NSImageNameAddTemplate];
-    NSImage *const remove_img = [NSImage imageNamed:NSImageNameRemoveTemplate];
+    NSImage *const add_img = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"Add"]
+                                 ?: [NSImage imageNamed:NSImageNameAddTemplate];
+    NSImage *const remove_img = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:@"Remove"]
+                                    ?: [NSImage imageNamed:NSImageNameRemoveTemplate];
     NSSegmentedControl *const add_remove =
         [NSSegmentedControl segmentedControlWithImages:@[add_img, remove_img]
                                           trackingMode:NSSegmentSwitchTrackingMomentary

@@ -186,6 +186,7 @@ static NSString *Bool2ToString(const bool b[2])
 
     // Advanced tab
     NSScrollView *const adv_scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0., 0., 330., 380.)];
+    adv_scroll.scrollerStyle = NSScrollerStyleOverlay;
     adv_scroll.hasVerticalScroller = true;
     adv_scroll.hasHorizontalScroller = false;
     adv_scroll.autohidesScrollers = true;

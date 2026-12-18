@@ -384,12 +384,8 @@ NSMenu *BuildTagColorMenu()
     name_col.resizingMask = NSTableColumnAutoresizingMask;
     [m_LayoutsTable addTableColumn:name_col];
 
-    NSScrollView *const layouts_scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
-    layouts_scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    layouts_scroll.borderType = NSBezelBorder;
-    layouts_scroll.hasVerticalScroller = YES;
-    layouts_scroll.autohidesScrollers = YES;
-    layouts_scroll.documentView = m_LayoutsTable;
+    NCSettingsTableScrollView *const layouts_scroll =
+        [[NCSettingsTableScrollView alloc] initWithDocumentView:m_LayoutsTable];
     [layouts_scroll.widthAnchor constraintEqualToConstant:155.0].active = YES;
     [layouts_scroll.heightAnchor constraintGreaterThanOrEqualToConstant:280.0].active = YES;
 
@@ -558,12 +554,9 @@ NSMenu *BuildTagColorMenu()
     title_col.resizingMask = NSTableColumnAutoresizingMask;
     [m_ListColumnsTable addTableColumn:title_col];
 
-    NSScrollView *const cols_scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
-    cols_scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    cols_scroll.borderType = NSBezelBorder;
-    cols_scroll.hasVerticalScroller = YES;
-    cols_scroll.autohidesScrollers = YES;
-    cols_scroll.documentView = m_ListColumnsTable;
+    NCSettingsTableScrollView *const cols_scroll =
+        [[NCSettingsTableScrollView alloc] initWithDocumentView:m_ListColumnsTable];
+    cols_scroll.cornerRadius = 8.0;
     [cols_scroll.heightAnchor constraintEqualToConstant:196.0].active = YES;
 
     NSView *const table_wrapper = [[NSView alloc] initWithFrame:NSZeroRect];
@@ -1297,12 +1290,7 @@ NSMenu *BuildTagColorMenu()
     label_col.resizingMask = NSTableColumnAutoresizingMask;
     [m_TagsTable addTableColumn:label_col];
 
-    NSScrollView *const scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
-    scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    scroll.borderType = NSBezelBorder;
-    scroll.hasVerticalScroller = YES;
-    scroll.autohidesScrollers = YES;
-    scroll.documentView = m_TagsTable;
+    NCSettingsTableScrollView *const scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:m_TagsTable];
 
     NSLayoutConstraint *const table_height = [scroll.heightAnchor constraintEqualToConstant:260.0];
     table_height.active = YES;

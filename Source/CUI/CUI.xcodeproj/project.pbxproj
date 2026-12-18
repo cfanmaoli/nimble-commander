@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		CF46018425612BFD0095FC73 /* ProcessSheetController.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFD79AEC21FE47560043A26D /* ProcessSheetController.mm */; };
+		A17E20260000000000000023 /* OverlayScrollView.mm in Sources */ = {isa = PBXBuildFile; fileRef = A17E20260000000000000022 /* OverlayScrollView.mm */; };
 		CFAA4D0F2BBADD0D003073A2 /* CommandPopover.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFAA4D0E2BBADD0D003073A2 /* CommandPopover.mm */; };
 /* End PBXBuildFile section */
 
@@ -15,6 +16,8 @@
 		CF46016C25612B020095FC73 /* CUIResources.bundle */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CUIResources.bundle; sourceTree = BUILT_PRODUCTS_DIR; };
 		CF46017C25612BDC0095FC73 /* libCUI.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libCUI.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		CF46018725612CFD0095FC73 /* CUIResources.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = CUIResources.plist; path = resources/CUIResources.plist; sourceTree = "<group>"; };
+		A17E20260000000000000021 /* OverlayScrollView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = OverlayScrollView.h; path = include/CUI/OverlayScrollView.h; sourceTree = "<group>"; };
+		A17E20260000000000000022 /* OverlayScrollView.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = OverlayScrollView.mm; path = source/OverlayScrollView.mm; sourceTree = "<group>"; };
 		CFAA4D0D2BBADD03003073A2 /* CommandPopover.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = CommandPopover.h; path = include/CUI/CommandPopover.h; sourceTree = "<group>"; };
 		CFAA4D0E2BBADD0D003073A2 /* CommandPopover.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = CommandPopover.mm; path = source/CommandPopover.mm; sourceTree = "<group>"; };
 		CFD79AE121FE29900043A26D /* default.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = default.xcconfig; path = config/default.xcconfig; sourceTree = "<group>"; };
@@ -84,6 +87,7 @@
 		CFD79AE821FE45C30043A26D /* Headers */ = {
 			isa = PBXGroup;
 			children = (
+				A17E20260000000000000021 /* OverlayScrollView.h */,
 				CFAA4D0D2BBADD03003073A2 /* CommandPopover.h */,
 				CFD79AEA21FE474B0043A26D /* ProcessSheetController.h */,
 			);
@@ -93,6 +97,7 @@
 		CFD79AE921FE45CB0043A26D /* Source */ = {
 			isa = PBXGroup;
 			children = (
+				A17E20260000000000000022 /* OverlayScrollView.mm */,
 				CFAA4D0E2BBADD0D003073A2 /* CommandPopover.mm */,
 				CFD79AEC21FE47560043A26D /* ProcessSheetController.mm */,
 			);
@@ -216,6 +221,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A17E20260000000000000023 /* OverlayScrollView.mm in Sources */,
 				CFAA4D0F2BBADD0D003073A2 /* CommandPopover.mm in Sources */,
 				CF46018425612BFD0095FC73 /* ProcessSheetController.mm in Sources */,
 			);

@@ -101,6 +101,7 @@ static const auto g_FavoritesWindowControllerDragDataType = @"com.magnumbytes.nc
 
     NSScrollView *const scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
     scroll.translatesAutoresizingMaskIntoConstraints = false;
+    scroll.scrollerStyle = NSScrollerStyleOverlay;
     scroll.hasVerticalScroller = true;
     scroll.hasHorizontalScroller = false;
     scroll.autohidesScrollers = true;

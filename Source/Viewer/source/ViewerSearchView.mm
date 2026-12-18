@@ -82,8 +82,15 @@
         m_NextButton = make_nav_button(@"chevron.down", @"›");
 
         m_CloseButton = [[NSButton alloc] initWithFrame:NSRect()];
-        m_CloseButton.image = [Bundle() imageForResource:@"xmark"];
-        [m_CloseButton.image setTemplate:true];
+        if( NSImage *const sym = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close"] ) {
+            NSImageSymbolConfiguration *const cfg =
+                [NSImageSymbolConfiguration configurationWithPointSize:11. weight:NSFontWeightMedium];
+            m_CloseButton.image = [sym imageWithSymbolConfiguration:cfg];
+        }
+        else {
+            m_CloseButton.image = [Bundle() imageForResource:@"xmark"];
+            [m_CloseButton.image setTemplate:true];
+        }
         m_CloseButton.imagePosition = NSImageOnly;
         m_CloseButton.imageScaling = NSImageScaleNone;
         m_CloseButton.translatesAutoresizingMaskIntoConstraints = false;
@@ -166,7 +173,7 @@
 - (void)viewDidChangeEffectiveAppearance
 {
     [super viewDidChangeEffectiveAppearance];
-    [NSApp.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
       m_Background.layer.borderColor = m_BorderColor.CGColor;
     }];
 }
