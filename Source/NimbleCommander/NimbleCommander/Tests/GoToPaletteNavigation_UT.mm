@@ -57,23 +57,73 @@ private:
     void DecPromiseCount([[maybe_unused]] uint64_t _inst_id) override {}
 };
 
-class PaletteUTNetworkManager : public NetworkConnectionsManager
+class PaletteUTNetworkManager final : public NetworkConnectionsManager
 {
 public:
-    MOCK_METHOD(std::optional<Connection>, ConnectionByUUID, (const nc::base::UUID &), (const, override));
-    MOCK_METHOD(std::optional<Connection>, ConnectionForVFS, (const VFSHost &), (const, override));
-    MOCK_METHOD(void, InsertConnection, (const Connection &), (override));
-    MOCK_METHOD(void, RemoveConnection, (const Connection &), (override));
-    MOCK_METHOD(void, ReportUsage, (const Connection &), (override));
-    MOCK_METHOD(std::vector<Connection>, AllConnectionsByMRU, (), (const, override));
-    MOCK_METHOD(std::vector<Connection>, FTPConnectionsByMRU, (), (const, override));
-    MOCK_METHOD(std::vector<Connection>, SFTPConnectionsByMRU, (), (const, override));
-    MOCK_METHOD(std::vector<Connection>, LANShareConnectionsByMRU, (), (const, override));
-    MOCK_METHOD(bool, SetPassword, (const Connection &, const std::string &), (override));
-    MOCK_METHOD(bool, GetPassword, (const Connection &, std::string &), (override));
-    MOCK_METHOD(bool, AskForPassword, (const Connection &, std::string &), (override));
-    MOCK_METHOD(VFSHostPtr, SpawnHostFromConnection, (const Connection &, bool), (override));
-    MOCK_METHOD(bool, MountShareAsync, (const Connection &, const std::string &, MountShareCallback), (override));
+    std::optional<Connection> ConnectionByUUID(const nc::base::UUID &) const override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::ConnectionByUUID call");
+        return std::nullopt;
+    }
+    std::optional<Connection> ConnectionForVFS(const VFSHost &) const override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::ConnectionForVFS call");
+        return std::nullopt;
+    }
+    void InsertConnection(const Connection &) override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::InsertConnection call");
+    }
+    void RemoveConnection(const Connection &) override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::RemoveConnection call");
+    }
+    void ReportUsage(const Connection &) override { FAIL("Unexpected NetworkConnectionsManager::ReportUsage call"); }
+    std::vector<Connection> AllConnectionsByMRU() const override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::AllConnectionsByMRU call");
+        return {};
+    }
+    std::vector<Connection> FTPConnectionsByMRU() const override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::FTPConnectionsByMRU call");
+        return {};
+    }
+    std::vector<Connection> SFTPConnectionsByMRU() const override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::SFTPConnectionsByMRU call");
+        return {};
+    }
+    std::vector<Connection> LANShareConnectionsByMRU() const override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::LANShareConnectionsByMRU call");
+        return {};
+    }
+    bool SetPassword(const Connection &, const std::string &) override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::SetPassword call");
+        return false;
+    }
+    bool GetPassword(const Connection &, std::string &) override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::GetPassword call");
+        return false;
+    }
+    bool AskForPassword(const Connection &, std::string &) override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::AskForPassword call");
+        return false;
+    }
+    VFSHostPtr SpawnHostFromConnection(const Connection &, bool) override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::SpawnHostFromConnection call");
+        return {};
+    }
+    bool MountShareAsync(const Connection &, const std::string &, MountShareCallback) override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::MountShareAsync call");
+        return false;
+    }
 };
 
 using LoadingTask = std::function<void(const std::function<bool()> &)>;
@@ -207,7 +257,7 @@ namespace {
 
 struct NavigationContext {
     PaletteUTVFSManager manager;
-    testing::StrictMock<PaletteUTNetworkManager> network;
+    PaletteUTNetworkManager network;
     NCGoToPaletteUTWindow *window = [[NCGoToPaletteUTWindow alloc] init];
     NCGoToPaletteUTPanel *panel = [[NCGoToPaletteUTPanel alloc] init];
     NCGoToPaletteUTState *state = [[NCGoToPaletteUTState alloc] init];

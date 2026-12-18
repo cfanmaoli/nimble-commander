@@ -7,12 +7,9 @@
 #include <string>
 #include <vector>
 #include <thread>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <catch2/catch_all.hpp>
-
-#define GTEST_DONT_DEFINE_FAIL 1
-#define GTEST_DONT_DEFINE_SUCCEED 1
-#include <gmock/gmock.h>
 
 #include "Tests.h"
 #include "TestEnv.h"
@@ -38,8 +35,6 @@ int main(int argc, char *argv[])
     //    g_Log->set_level(spdlog::level::trace);
     //    nc::vfs::Log::Set(g_Log);
 
-    ::testing::GTEST_FLAG(throw_on_failure) = true;
-    ::testing::InitGoogleMock(&argc, argv);
     const int result = Catch::Session().run(argc, argv);
     return result;
 }

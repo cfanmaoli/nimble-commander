@@ -17,7 +17,6 @@ set -e
 ./libarchive/bootstrap.sh
 ./fmt/bootstrap.sh
 ./spdlog/bootstrap.sh
-./googletest/bootstrap.sh
 ./Sparkle/bootstrap.sh
 ./frozen/bootstrap.sh
 ./pstld/bootstrap.sh

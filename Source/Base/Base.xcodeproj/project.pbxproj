@@ -16,7 +16,6 @@
 		CF3989752B4162A5006103C1 /* PosixFilesystem.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989502B4162A5006103C1 /* PosixFilesystem.h */; };
 		CF3989762B4162A5006103C1 /* LRUCache.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989512B4162A5006103C1 /* LRUCache.h */; };
 		CF3989772B4162A5006103C1 /* chained_strings.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989522B4162A5006103C1 /* chained_strings.h */; };
-		CF3989782B4162A5006103C1 /* PosixFilesystemMock.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989532B4162A5006103C1 /* PosixFilesystemMock.h */; };
 		CF3989792B4162A5006103C1 /* CFDefaultsCPP.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989542B4162A5006103C1 /* CFDefaultsCPP.h */; };
 		CF39897A2B4162A5006103C1 /* SpdlogFacade.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989552B4162A5006103C1 /* SpdlogFacade.h */; };
 		CF39897B2B4162A5006103C1 /* SysLocale.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989562B4162A5006103C1 /* SysLocale.h */; };
@@ -85,7 +84,6 @@
 		CF3989502B4162A5006103C1 /* PosixFilesystem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PosixFilesystem.h; path = include/Base/PosixFilesystem.h; sourceTree = "<group>"; };
 		CF3989512B4162A5006103C1 /* LRUCache.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LRUCache.h; path = include/Base/LRUCache.h; sourceTree = "<group>"; };
 		CF3989522B4162A5006103C1 /* chained_strings.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = chained_strings.h; path = include/Base/chained_strings.h; sourceTree = "<group>"; };
-		CF3989532B4162A5006103C1 /* PosixFilesystemMock.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PosixFilesystemMock.h; path = include/Base/PosixFilesystemMock.h; sourceTree = "<group>"; };
 		CF3989542B4162A5006103C1 /* CFDefaultsCPP.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = CFDefaultsCPP.h; path = include/Base/CFDefaultsCPP.h; sourceTree = "<group>"; };
 		CF3989552B4162A5006103C1 /* SpdlogFacade.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SpdlogFacade.h; path = include/Base/SpdlogFacade.h; sourceTree = "<group>"; };
 		CF3989562B4162A5006103C1 /* SysLocale.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SysLocale.h; path = include/Base/SysLocale.h; sourceTree = "<group>"; };
@@ -260,7 +258,6 @@
 				CF39894C2B4162A4006103C1 /* Observable.h */,
 				CF3989502B4162A5006103C1 /* PosixFilesystem.h */,
 				CF3989692B4162A5006103C1 /* PosixFilesystemImpl.h */,
-				CF3989532B4162A5006103C1 /* PosixFilesystemMock.h */,
 				CF3989632B4162A5006103C1 /* ScopedObservable.h */,
 				CF39896D2B4162A5006103C1 /* SerialQueue.h */,
 				CF3989552B4162A5006103C1 /* SpdlogFacade.h */,
@@ -352,7 +349,6 @@
 				CF3989862B4162A5006103C1 /* debug.h in Headers */,
 				CF3989762B4162A5006103C1 /* LRUCache.h in Headers */,
 				CF39897C2B4162A5006103C1 /* UnorderedUtil.h in Headers */,
-				CF3989782B4162A5006103C1 /* PosixFilesystemMock.h in Headers */,
 				CF39898C2B4162A5006103C1 /* UUID.h in Headers */,
 				CF3989822B4162A5006103C1 /* CFStackAllocator.h in Headers */,
 				CF3989742B4162A5006103C1 /* CommonPaths.h in Headers */,

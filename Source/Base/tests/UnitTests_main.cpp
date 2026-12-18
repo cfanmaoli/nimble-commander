@@ -1,12 +1,9 @@
 #include <catch2/catch_all.hpp>
 
-#define GTEST_DONT_DEFINE_FAIL 1
-#define GTEST_DONT_DEFINE_SUCCEED 1
-#include <gmock/gmock.h>
-
 #include "UnitTests_main.h"
 #include <Base/CommonPaths.h>
 #include <cerrno>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <cstdlib>
 #include <string>
@@ -16,8 +13,6 @@ static auto g_TestDirPrefix = "_nc__base__test_";
 
 int main(int argc, char *argv[])
 {
-    ::testing::GTEST_FLAG(throw_on_failure) = true;
-    ::testing::InitGoogleMock(&argc, argv);
     const int result = Catch::Session().run(argc, argv);
     return result;
 }

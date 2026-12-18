@@ -43,7 +43,6 @@ already built `.a` files.
 | curl            | 8.23.0     | 2026.10.14 | https://github.com/curl/curl.git
 | fmt             | 12.2.1     | 2026.11.07 | https://github.com/fmtlib/fmt.git
 | frozen          | 1.2.0      | 2024.06.02 | https://github.com/serge-sans-paille/frozen
-| gtest           | 1.18.0     | 2026.10.18 | https://github.com/google/googletest.git
 | libarchive      | 3.8.11     | 2026.10.30 | https://github.com/libarchive/libarchive.git
 | libcxx          | 21.x       | 2024.03.05 | https://github.com/llvm/llvm-project.git
 | libghostty-vt   | 1.0.2      | 2026.11.25 | https://github.com/ghostty-org/ghostty

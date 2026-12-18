@@ -21,7 +21,7 @@ CLANG_CXX_STANDARD_LIBRARY_HARDENING[config=Release] = fast
 
 RAPIDJSON_PP_FLAGS_arm64  = RAPIDJSON_HAS_STDSTRING=1 RAPIDJSON_HAS_CXX11_NOEXCEPT=1 RAPIDJSON_HAS_CXX11_RVALUE_REFS=1
 
-COMMON_PREPROCESSOR_FLAGS = SPDLOG_COMPILED_LIB SPDLOG_FMT_EXTERNAL GTEST_DONT_DEFINE_FAIL=1 GTEST_DONT_DEFINE_SUCCEED=1
+COMMON_PREPROCESSOR_FLAGS = SPDLOG_COMPILED_LIB SPDLOG_FMT_EXTERNAL
 
 GCC_PREPROCESSOR_DEFINITIONS[config=Debug]   = $(COMMON_PREPROCESSOR_FLAGS) $(RAPIDJSON_PP_FLAGS_$(CURRENT_ARCH))
 GCC_PREPROCESSOR_DEFINITIONS[config=Release] = $(COMMON_PREPROCESSOR_FLAGS) $(RAPIDJSON_PP_FLAGS_$(CURRENT_ARCH)) NDEBUG=1
@@ -85,10 +85,10 @@ LIBS=$(SRCROOT)/..
 
 // Paths - headers
 USE_HEADERMAP = NO
-SYSTEM_HEADER_SEARCH_PATHS = $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/include $(THRDPTY)/Catch2/include $(THRDPTY)/rapidjson/include $(THRDPTY)/libssh2/include $(THRDPTY)/pugixml/include $(THRDPTY)/z/include $(THRDPTY)/bz2/include $(THRDPTY)/libcurl/include $(THRDPTY)/pstld/include $(THRDPTY)/fmt/include $(THRDPTY)/tree-sitter/include $(THRDPTY)/libghostty-vt/include $(THRDPTY)/nc-ripgrep/include $(THRDPTY)/unordered_dense/include $(THRDPTY)/magic_enum/include $(THRDPTY)/spdlog/include $(THRDPTY)/libarchive/include $(THRDPTY)/googletest/include $(THRDPTY)/frozen/include
+SYSTEM_HEADER_SEARCH_PATHS = $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/include $(THRDPTY)/Catch2/include $(THRDPTY)/rapidjson/include $(THRDPTY)/libssh2/include $(THRDPTY)/pugixml/include $(THRDPTY)/z/include $(THRDPTY)/bz2/include $(THRDPTY)/libcurl/include $(THRDPTY)/pstld/include $(THRDPTY)/fmt/include $(THRDPTY)/tree-sitter/include $(THRDPTY)/libghostty-vt/include $(THRDPTY)/nc-ripgrep/include $(THRDPTY)/unordered_dense/include $(THRDPTY)/magic_enum/include $(THRDPTY)/spdlog/include $(THRDPTY)/libarchive/include $(THRDPTY)/frozen/include
 
 // Paths - libraries
-LIBRARY_SEARCH_PATHS = $(THRDPTY)/spdlog/lib $(THRDPTY)/googletest/lib $(THRDPTY)/z/lib $(THRDPTY)/OpenSSL/lib $(THRDPTY)/libarchive/lib $(THRDPTY)/lzma/lib $(THRDPTY)/bz2/lib $(THRDPTY)/libssh2/lib $(THRDPTY)/libcurl/lib $(THRDPTY)/pugixml/lib $(THRDPTY)/pstld/lib $(THRDPTY)/zstd/lib $(THRDPTY)/lz4/lib $(THRDPTY)/lzo/lib $(THRDPTY)/fmt/lib $(THRDPTY)/libcxxbackport/lib $(THRDPTY)/tree-sitter/lib $(THRDPTY)/libghostty-vt/lib $(THRDPTY)/nc-ripgrep/lib $(THRDPTY)/Catch2/lib
+LIBRARY_SEARCH_PATHS = $(THRDPTY)/spdlog/lib $(THRDPTY)/z/lib $(THRDPTY)/OpenSSL/lib $(THRDPTY)/libarchive/lib $(THRDPTY)/lzma/lib $(THRDPTY)/bz2/lib $(THRDPTY)/libssh2/lib $(THRDPTY)/libcurl/lib $(THRDPTY)/pugixml/lib $(THRDPTY)/pstld/lib $(THRDPTY)/zstd/lib $(THRDPTY)/lz4/lib $(THRDPTY)/lzo/lib $(THRDPTY)/fmt/lib $(THRDPTY)/libcxxbackport/lib $(THRDPTY)/tree-sitter/lib $(THRDPTY)/libghostty-vt/lib $(THRDPTY)/nc-ripgrep/lib $(THRDPTY)/Catch2/lib
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Warnings
