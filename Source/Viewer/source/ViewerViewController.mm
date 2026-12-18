@@ -1530,9 +1530,28 @@ struct BackgroundFileOpener {
     });
 }
 
+- (bool)viewerHasKeyboardFocus
+{
+    NSWindow *const window = m_View.window;
+    if( !window )
+        return true; // Headless controller tests without a window
+    NSResponder *const responder = window.firstResponder;
+    if( responder == m_View )
+        return true;
+    // Dedicated Viewer hosts (same-window, separate window, sheet) set window.nextResponder = self;
+    // in Quick Look mode the preview view may decline first responder and leave firstResponder on window.
+    if( responder == window && window.nextResponder == self )
+        return true;
+    if( NSView *const view = nc::objc_cast<NSView>(responder) )
+        return [view isDescendantOf:m_View];
+    return false;
+}
+
 - (BOOL)performKeyEquivalent:(NSEvent *)_event
 {
     using namespace nc::viewer;
+    if( !m_View || m_View.hiddenOrHasHiddenAncestor || ![self viewerHasKeyboardFocus] )
+        return false;
     struct Tags {
         int toggle_text;
         int toggle_hex;

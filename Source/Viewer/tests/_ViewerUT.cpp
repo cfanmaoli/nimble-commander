@@ -1,4 +1,5 @@
 #include "BufferSearch_UT.cpp"
+#include "FileTypeMode_UT.cpp"
 #include "HexModeFrame_UT.cpp"
 #include "HexModeLayout_UT.cpp"
 #include "HexModeProcessing_UT.cpp"

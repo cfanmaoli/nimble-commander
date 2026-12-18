@@ -47,4 +47,8 @@ class ActionsShortcutsManager;
 
 - (void)markSelection:(CFRange)_selection forSearchTerm:(std::string)_request;
 
+- (IBAction)onMainMenuPerformFindAction:(id)_sender;
+- (IBAction)onMainMenuPerformFindNextAction:(id)_sender;
+- (IBAction)onMainMenuPerformFindPreviousAction:(id)_sender;
+
 @end

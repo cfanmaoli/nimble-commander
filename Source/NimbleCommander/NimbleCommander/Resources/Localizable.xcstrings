@@ -8364,6 +8364,40 @@
           }
         }
       }
+    },
+    "Could not open this file.": {
+      "comment": "Opposite-panel viewer open error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Could not open this file."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开此文件。"
+          }
+        }
+      }
+    },
+    "Cloud-only file (not downloaded locally).": {
+      "comment": "QuickLook status for dataless cloud file",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cloud-only file (not downloaded locally)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅存于云端的文件（尚未下载到本地）。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

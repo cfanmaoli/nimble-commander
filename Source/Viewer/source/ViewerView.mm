@@ -1,5 +1,6 @@
 // Copyright (C) 2013-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ViewerView.h"
+#include "FileTypeMode.h"
 #include "Highlighting/SettingsStorage.h"
 #include <Utility/HexadecimalColor.h>
 #include <Utility/NSView+Sugar.h>
@@ -236,7 +237,11 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         }
     }
 
-    const ViewMode mode = stat.is_binary ? ViewMode::Hex : ViewMode::Text;
+    const std::string_view file_path = (_file && _file->File()) ? std::string_view{_file->File()->Path()} : "";
+    const std::filesystem::path filename = std::filesystem::path{file_path}.filename();
+    const bool has_syntax = m_HighlightingSettings && m_HighlightingSettings->Language(filename.native()).has_value();
+    const ViewMode mode =
+        DefaultModeForFileType(file_path, has_syntax).value_or(stat.is_binary ? ViewMode::Hex : ViewMode::Text);
 
     [self setKnownFile:_file encoding:encoding mode:mode language:std::nullopt];
 }
