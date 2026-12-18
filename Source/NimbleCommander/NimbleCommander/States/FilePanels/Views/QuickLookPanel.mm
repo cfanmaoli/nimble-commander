@@ -22,18 +22,6 @@ static dispatch_queue_t QuickLookPanelVFSSerialQueue() noexcept
     return q;
 }
 
-static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
-{
-    if( _path.empty() || _mount.empty() )
-        return false;
-    while( _mount.size() > 1 && _mount.back() == '/' )
-        _mount.remove_suffix(1);
-    if( _mount == "/" )
-        return _path.starts_with('/');
-    return _path == _mount ||
-           (_path.size() > _mount.size() && _path.starts_with(_mount) && _path[_mount.size()] == '/');
-}
-
 @implementation NCPanelQLPanelAdaptor {
     std::string m_CurrentPath;
     std::filesystem::path m_PinnedVFSPath;
@@ -81,18 +69,7 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
 
 - (void)updatePinnedVFSURL:(NSURL *)_url
 {
-    std::filesystem::path next_path;
-    if( _url != nil && _url.isFileURL ) {
-        if( const char *const fs_rep = _url.fileSystemRepresentation )
-            next_path = fs_rep;
-    }
-    if( next_path == m_PinnedVFSPath )
-        return;
-    if( !next_path.empty() && m_VFSBridge != nullptr )
-        m_VFSBridge->PinPath(next_path);
-    if( !m_PinnedVFSPath.empty() && m_VFSBridge != nullptr )
-        m_VFSBridge->UnpinPath(m_PinnedVFSPath);
-    m_PinnedVFSPath = std::move(next_path);
+    nc::panel::QuickLookVFSBridge::UpdatePinnedURL(m_VFSBridge, m_PinnedVFSPath, _url);
 }
 
 - (void)clearPreview
@@ -123,7 +100,7 @@ static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) no
     if( !host || !host->IsNativeFS() )
         return;
     const std::string mount_path = mount_ns.fileSystemRepresentationSafe;
-    if( IsPathUnderMount(m_CurrentPath, mount_path) ) {
+    if( nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_CurrentPath, mount_path) ) {
         [self clearPreview];
     }
 }

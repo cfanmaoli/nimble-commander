@@ -37,7 +37,7 @@ static const double g_HexModeViewTopInset = 1.;
         m_Backend = _backend;
         m_Theme = &_theme;
         m_FontInfo = nc::utility::FontGeometryInfo{(__bridge CTFontRef)m_Theme->Font()};
-        m_WorkingSet = [self makeEmptyTextModeWorkingSet];
+        m_WorkingSet = nc::viewer::MakeEmptyWorkingSet();
         m_Frame = [self buildFrame];
 
         nc::viewer::HexModeLayout::Source layout_source;
@@ -107,7 +107,7 @@ static const double g_HexModeViewTopInset = 1.;
 
 - (void)rebuildWorkingSetAndFrame
 {
-    m_WorkingSet = [self buildWorkingSetForBackendState:*m_Backend];
+    m_WorkingSet = nc::viewer::BuildWorkingSetForBackendState(*m_Backend);
 
     m_Frame = [self buildFrame];
 
@@ -734,31 +734,6 @@ static const double g_HexModeViewTopInset = 1.;
     m_Layout->SetOffset({.row = new_offset, .smooth = scroll_offset.smooth});
     [self scrollPositionDidChange];
     [self setNeedsDisplay:true];
-}
-
-- (std::shared_ptr<const nc::viewer::TextModeWorkingSet>)makeEmptyTextModeWorkingSet
-{
-    char16_t chars[1] = {' '};
-    int offsets[1] = {0};
-    nc::viewer::TextModeWorkingSet::Source source;
-    source.unprocessed_characters = chars;
-    source.mapping_to_byte_offsets = offsets;
-    source.characters_number = 0;
-    source.bytes_offset = 0;
-    source.bytes_length = 0;
-    return std::make_shared<nc::viewer::TextModeWorkingSet>(source);
-}
-
-- (std::shared_ptr<const nc::viewer::TextModeWorkingSet>)buildWorkingSetForBackendState:
-    (const nc::viewer::DataBackend &)_backend
-{
-    nc::viewer::TextModeWorkingSet::Source source;
-    source.unprocessed_characters = reinterpret_cast<const char16_t *>(_backend.UniChars());
-    source.mapping_to_byte_offsets = reinterpret_cast<const int *>(_backend.UniCharToByteIndeces());
-    source.characters_number = _backend.UniCharsSize();
-    source.bytes_offset = static_cast<long>(_backend.FilePos());
-    source.bytes_length = static_cast<int>(_backend.RawSize());
-    return std::make_shared<nc::viewer::TextModeWorkingSet>(source);
 }
 
 @end

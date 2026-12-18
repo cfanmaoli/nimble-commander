@@ -25,18 +25,6 @@ static dispatch_queue_t GalleryVFSSerialQueue() noexcept
     return q;
 }
 
-static bool IsGalleryPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
-{
-    if( _path.empty() || _mount.empty() )
-        return false;
-    while( _mount.size() > 1 && _mount.back() == '/' )
-        _mount.remove_suffix(1);
-    if( _mount == "/" )
-        return _path.starts_with('/');
-    return _path == _mount ||
-           (_path.size() > _mount.size() && _path.starts_with(_mount) && _path[_mount.size()] == '/');
-}
-
 static NSImage *FallbackIconForItem(const VFSListingItem &_item)
 {
     if( _item && _item.IsDir() )
@@ -142,18 +130,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
 
 - (void)updatePinnedVFSURL:(NSURL *)_url
 {
-    std::filesystem::path next_path;
-    if( _url != nil && _url.isFileURL ) {
-        if( const char *const fs_rep = _url.fileSystemRepresentation )
-            next_path = fs_rep;
-    }
-    if( next_path == m_PinnedVFSPath )
-        return;
-    if( !next_path.empty() && m_VFSBridge != nullptr )
-        m_VFSBridge->PinPath(next_path);
-    if( !m_PinnedVFSPath.empty() && m_VFSBridge != nullptr )
-        m_VFSBridge->UnpinPath(m_PinnedVFSPath);
-    m_PinnedVFSPath = std::move(next_path);
+    nc::panel::QuickLookVFSBridge::UpdatePinnedURL(m_VFSBridge, m_PinnedVFSPath, _url);
 }
 
 - (void)volumeWillUnmount:(NSNotification *)_notification
@@ -166,7 +143,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     if( !host || !host->IsNativeFS() )
         return;
     const std::string mount_path = mount_ns.fileSystemRepresentationSafe;
-    if( IsGalleryPathUnderMount(m_CurrentPath.native(), mount_path) ) {
+    if( nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_CurrentPath.native(), mount_path) ) {
         m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
         m_CurrentPath.clear();
         m_CurrentHost.reset();

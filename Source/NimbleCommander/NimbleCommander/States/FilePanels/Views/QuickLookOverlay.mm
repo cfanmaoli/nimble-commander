@@ -43,18 +43,6 @@ static dispatch_queue_t QuickLookVFSSerialQueue() noexcept
     return q;
 }
 
-static bool IsOverlayPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
-{
-    if( _path.empty() || _mount.empty() )
-        return false;
-    while( _mount.size() > 1 && _mount.back() == '/' )
-        _mount.remove_suffix(1);
-    if( _mount == "/" )
-        return _path.starts_with('/');
-    return _path == _mount ||
-           (_path.size() > _mount.size() && _path.starts_with(_mount) && _path[_mount.size()] == '/');
-}
-
 static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 {
     if( !_item || !_item.IsDir() || _item.IsDotDot() || !_item.HasExtension() )
@@ -67,29 +55,6 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
         return false;
     return [ut_type conformsToType:UTTypePackage] || [ut_type conformsToType:UTTypeBundle];
 }
-
-// static NSImage *CaptureViewHierarcy(NSView *_view)
-//{
-//    if( _view.superview == nil )
-//        return nil;
-//    NSWindow *window = _view.window;
-//    if( window == nil )
-//        return nil;
-//    NSScreen *screen = window.screen;
-//    if( screen == nil )
-//        return nil;
-//
-//    auto wnd_rc = [_view convertRect:_view.bounds toView:nil];
-//    auto scr_rc = [_view.window convertRectToScreen:wnd_rc];
-//    scr_rc.origin.y = screen.frame.size.height - scr_rc.origin.y - scr_rc.size.height;
-//    auto win_num = static_cast<CGWindowID>(_view.window.windowNumber);
-//    CGImageRef img =  CGWindowListCreateImage(scr_rc,
-//                                       kCGWindowListOptionIncludingWindow,
-//                                       win_num,
-//                                       0);
-//    NSImage *ns_img = [[NSImage alloc] initWithCGImage:img size:NSZeroSize];
-//    return ns_img;
-//};
 
 @interface NCPanelQLOverlayWrapper : QLPreviewView
 
@@ -147,18 +112,7 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 
 - (void)updatePinnedVFSURL:(NSURL *)_url
 {
-    std::filesystem::path next_path;
-    if( _url != nil && _url.isFileURL ) {
-        if( const char *const fs_rep = _url.fileSystemRepresentation )
-            next_path = fs_rep;
-    }
-    if( next_path == m_PinnedVFSPath )
-        return;
-    if( !next_path.empty() && m_Bridge != nullptr )
-        m_Bridge->PinPath(next_path);
-    if( !m_PinnedVFSPath.empty() && m_Bridge != nullptr )
-        m_Bridge->UnpinPath(m_PinnedVFSPath);
-    m_PinnedVFSPath = std::move(next_path);
+    nc::panel::QuickLookVFSBridge::UpdatePinnedURL(m_Bridge, m_PinnedVFSPath, _url);
 }
 
 - (void)close
@@ -191,7 +145,7 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     // The item still on screen can differ from the latest (debounced, still pending) request.
     if( NSURL *const shown = nc::objc_cast<NSURL>(self.previewItem); shown != nil && shown.isFileURL ) {
         if( const char *const shown_path = shown.fileSystemRepresentation;
-            shown_path != nullptr && IsOverlayPathUnderMount(shown_path, _mount_path) ) {
+            shown_path != nullptr && nc::panel::QuickLookVFSBridge::IsPathUnderMount(shown_path, _mount_path) ) {
             self.previewItem = nil;
             m_Hazard = false;
         }
@@ -199,7 +153,7 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     const auto host = m_CurrentHost.lock();
     if( !host || !host->IsNativeFS() )
         return;
-    if( IsOverlayPathUnderMount(m_CurrentPath, _mount_path) ) {
+    if( nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_CurrentPath, _mount_path) ) {
         [self clearPreview];
     }
 }
@@ -504,12 +458,14 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     [m_QL releaseIfUnderMount:mount_path];
 
     const auto viewer_host = m_ViewerHost.lock();
-    if( viewer_host && viewer_host->IsNativeFS() && IsOverlayPathUnderMount(m_ViewerPath, mount_path) ) {
+    if( viewer_host && viewer_host->IsNativeFS() &&
+        nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_ViewerPath, mount_path) ) {
         [self resetViewerState];
     }
 
     const auto folder_host = m_FolderHost.lock();
-    if( folder_host && folder_host->IsNativeFS() && IsOverlayPathUnderMount(m_FolderPath, mount_path) ) {
+    if( folder_host && folder_host->IsNativeFS() &&
+        nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_FolderPath, mount_path) ) {
         m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
         m_FolderPath.clear();
         m_FolderHost.reset();

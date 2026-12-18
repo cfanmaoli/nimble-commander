@@ -355,4 +355,34 @@ QuickLookVFSBridge::FetchItem(const std::string &_path, VFSHost &_host, const st
     }
 }
 
+void QuickLookVFSBridge::UpdatePinnedURL(QuickLookVFSBridge *_bridge,
+                                         std::filesystem::path &_pinned_path,
+                                         NSURL *_url) noexcept
+{
+    std::filesystem::path next_path;
+    if( _url != nil && _url.isFileURL ) {
+        if( const char *const fs_rep = _url.fileSystemRepresentation )
+            next_path = fs_rep;
+    }
+    if( next_path == _pinned_path )
+        return;
+    if( !next_path.empty() && _bridge != nullptr )
+        _bridge->PinPath(next_path);
+    if( !_pinned_path.empty() && _bridge != nullptr )
+        _bridge->UnpinPath(_pinned_path);
+    _pinned_path = std::move(next_path);
+}
+
+bool QuickLookVFSBridge::IsPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
+{
+    if( _path.empty() || _mount.empty() )
+        return false;
+    while( _mount.size() > 1 && _mount.back() == '/' )
+        _mount.remove_suffix(1);
+    if( _mount == "/" )
+        return _path.starts_with('/');
+    return _path == _mount ||
+           (_path.size() > _mount.size() && _path.starts_with(_mount) && _path[_mount.size()] == '/');
+}
+
 } // namespace nc::panel

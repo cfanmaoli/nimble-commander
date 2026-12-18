@@ -25,10 +25,6 @@ struct TextModeScrollPosition {
     double proportion = 0.;
 };
 
-static std::shared_ptr<const TextModeWorkingSet> MakeEmptyWorkingSet();
-
-static std::shared_ptr<const TextModeWorkingSet> BuildWorkingSetForBackendState(const DataBackend &_backend);
-
 static int FindEqualVerticalOffsetForRebuiltFrame(const TextModeFrame &old_frame,
                                                   int old_vertical_offset,
                                                   const TextModeFrame &new_frame);
@@ -1000,30 +996,6 @@ static int base_index_with_existing_selection(const CFRange _existing_selection,
 @end
 
 namespace nc::viewer {
-
-static std::shared_ptr<const TextModeWorkingSet> MakeEmptyWorkingSet()
-{
-    char16_t chars[1] = {' '};
-    int offsets[1] = {0};
-    TextModeWorkingSet::Source source;
-    source.unprocessed_characters = chars;
-    source.mapping_to_byte_offsets = offsets;
-    source.characters_number = 0;
-    source.bytes_offset = 0;
-    source.bytes_length = 0;
-    return std::make_shared<TextModeWorkingSet>(source);
-}
-
-static std::shared_ptr<const TextModeWorkingSet> BuildWorkingSetForBackendState(const DataBackend &_backend)
-{
-    TextModeWorkingSet::Source source;
-    source.unprocessed_characters = reinterpret_cast<const char16_t *>(_backend.UniChars());
-    source.mapping_to_byte_offsets = reinterpret_cast<const int *>(_backend.UniCharToByteIndeces());
-    source.characters_number = _backend.UniCharsSize();
-    source.bytes_offset = static_cast<long>(_backend.FilePos());
-    source.bytes_length = static_cast<int>(_backend.RawSize());
-    return std::make_shared<TextModeWorkingSet>(source);
-}
 
 static int FindEqualVerticalOffsetForRebuiltFrame(const TextModeFrame &old_frame,
                                                   const int old_vertical_offset,
