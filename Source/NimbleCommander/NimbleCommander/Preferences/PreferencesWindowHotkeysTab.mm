@@ -169,6 +169,22 @@ static NSButton *MakeInlineRecorderIconButton(NSString *_symbol_name, NSString *
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
+    if( self.window != nil ) {
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(windowDidResignKey:)
+                                                   name:NSWindowDidResignKeyNotification
+                                                 object:self.window];
+    }
+    if( m_Hovered ) {
+        m_Hovered = false;
+        [self updateAppearance];
+    }
+}
+
 - (void)updateTrackingAreas
 {
     [super updateTrackingAreas];
@@ -180,6 +196,16 @@ static NSButton *MakeInlineRecorderIconButton(NSString *_symbol_name, NSString *
                owner:self
             userInfo:nil];
     [self addTrackingArea:m_TrackingArea];
+
+    bool now_hovered = false;
+    if( m_Enabled && self.window != nil && self.window.isKeyWindow ) {
+        const NSPoint pt = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+        now_hovered = NSPointInRect(pt, self.visibleRect);
+    }
+    if( m_Hovered != now_hovered ) {
+        m_Hovered = now_hovered;
+        [self updateAppearance];
+    }
 }
 
 - (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
@@ -324,10 +350,6 @@ static NSButton *MakeInlineRecorderIconButton(NSString *_symbol_name, NSString *
     if( !m_Enabled )
         return NO;
     m_Recording = true;
-    [NSNotificationCenter.defaultCenter addObserver:self
-                                           selector:@selector(windowDidResignKey:)
-                                               name:NSWindowDidResignKeyNotification
-                                             object:self.window];
     [self updateAppearance];
     return YES;
 }
@@ -335,13 +357,16 @@ static NSButton *MakeInlineRecorderIconButton(NSString *_symbol_name, NSString *
 - (BOOL)resignFirstResponder
 {
     m_Recording = false;
-    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
     [self updateAppearance];
     return YES;
 }
 
 - (void)windowDidResignKey:(NSNotification *) [[maybe_unused]] _note
 {
+    if( m_Hovered ) {
+        m_Hovered = false;
+        [self updateAppearance];
+    }
     if( m_Recording )
         [self.window makeFirstResponder:nil];
 }

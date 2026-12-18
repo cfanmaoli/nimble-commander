@@ -455,9 +455,20 @@ private protocol SidebarSelectableCell: AnyObject {
 
 @MainActor
 private final class SidebarRowView: NSTableRowView {
-    var allowsHoverHighlight: Bool = true
-    private var isHovered: Bool = false
-    private var hoverTrackingArea: NSTrackingArea?
+    var allowsHoverHighlight: Bool = true {
+        didSet {
+            if !allowsHoverHighlight && isHovered {
+                isHovered = false
+            }
+        }
+    }
+    var isHovered: Bool = false {
+        didSet {
+            if oldValue != isHovered {
+                needsDisplay = true
+            }
+        }
+    }
 
     override var isEmphasized: Bool {
         get { false }
@@ -471,21 +482,6 @@ private final class SidebarRowView: NSTableRowView {
         }
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverTrackingArea {
-            removeTrackingArea(hoverTrackingArea)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        hoverTrackingArea = area
-    }
-
     override func prepareForReuse() {
         super.prepareForReuse()
         isHovered = false
@@ -493,26 +489,7 @@ private final class SidebarRowView: NSTableRowView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if isHovered {
-            isHovered = false
-            needsDisplay = true
-        }
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        if allowsHoverHighlight && !isHovered {
-            isHovered = true
-            needsDisplay = true
-        }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        if isHovered {
-            isHovered = false
-            needsDisplay = true
-        }
+        isHovered = false
     }
 
     override func didAddSubview(_ subview: NSView) {
@@ -719,10 +696,139 @@ private final class SettingsDetailDocumentView: NSView {
 }
 
 @MainActor
+private final class SidebarTableView: NSTableView {
+    private var hoveredRow: Int = -1
+    private var hoverTrackingArea: NSTrackingArea?
+    private var windowResignToken: NotificationToken?
+    private var scrollToken: NotificationToken?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+        updateHoveredRowFromCurrentMouse()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        windowResignToken = nil
+        scrollToken = nil
+        clearHoveredRow()
+
+        if let window {
+            let token = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.clearHoveredRow()
+                }
+            }
+            windowResignToken = NotificationToken(token)
+        }
+
+        if let clipView = enclosingScrollView?.contentView {
+            clipView.postsBoundsChangedNotifications = true
+            let token = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: clipView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.updateHoveredRowFromCurrentMouse()
+                }
+            }
+            scrollToken = NotificationToken(token)
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        updateHoveredRow(from: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        updateHoveredRow(from: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        clearHoveredRow()
+    }
+
+    override func reloadData() {
+        clearHoveredRow()
+        super.reloadData()
+        updateHoveredRowFromCurrentMouse()
+    }
+
+    private func updateHoveredRow(from event: NSEvent) {
+        guard let window, window.isKeyWindow else {
+            clearHoveredRow()
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        guard visibleRect.contains(point) else {
+            clearHoveredRow()
+            return
+        }
+        setHoveredRow(row(at: point))
+    }
+
+    private func updateHoveredRowFromCurrentMouse() {
+        guard let window, window.isKeyWindow else {
+            clearHoveredRow()
+            return
+        }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        guard visibleRect.contains(point) else {
+            clearHoveredRow()
+            return
+        }
+        setHoveredRow(row(at: point))
+    }
+
+    private func clearHoveredRow() {
+        setHoveredRow(-1)
+    }
+
+    private func setHoveredRow(_ candidate: Int) {
+        var effectiveRow = -1
+        if candidate >= 0 && candidate < numberOfRows,
+           let rowView = rowView(atRow: candidate, makeIfNecessary: false) as? SidebarRowView,
+           rowView.allowsHoverHighlight {
+            effectiveRow = candidate
+        }
+        guard effectiveRow != hoveredRow else { return }
+
+        if hoveredRow >= 0 && hoveredRow < numberOfRows,
+           let previous = rowView(atRow: hoveredRow, makeIfNecessary: false) as? SidebarRowView {
+            previous.isHovered = false
+        }
+        hoveredRow = effectiveRow
+        if hoveredRow >= 0 && hoveredRow < numberOfRows,
+           let current = rowView(atRow: hoveredRow, makeIfNecessary: false) as? SidebarRowView {
+            current.isHovered = true
+        }
+    }
+}
+
+@MainActor
 private final class SettingsSidebarViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     private let searchContainer = SettingsSearchFieldContainer()
     private let scrollView = NSScrollView()
-    private let tableView = NSTableView()
+    private let tableView = SidebarTableView()
     private let emptyLabel = NSTextField(labelWithString: "")
 
     private var rows: [SidebarRowItem] = []
