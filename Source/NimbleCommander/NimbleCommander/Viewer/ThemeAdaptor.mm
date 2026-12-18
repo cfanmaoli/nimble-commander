@@ -58,6 +58,56 @@ NSColor *ThemeAdaptor::TextSyntaxStringColor() const
     return CurrentTheme().ViewerTextSyntaxStringColor();
 }
 
+NSColor *ThemeAdaptor::TextSyntaxTypeColor() const
+{
+    return CurrentTheme().ViewerTextSyntaxTypeColor();
+}
+
+NSColor *ThemeAdaptor::TextSyntaxFunctionColor() const
+{
+    return CurrentTheme().ViewerTextSyntaxFunctionColor();
+}
+
+NSColor *ThemeAdaptor::TextSyntaxPropertyColor() const
+{
+    return CurrentTheme().ViewerTextSyntaxPropertyColor();
+}
+
+NSColor *ThemeAdaptor::TextSyntaxConstantColor() const
+{
+    return CurrentTheme().ViewerTextSyntaxConstantColor();
+}
+
+NSColor *ThemeAdaptor::TextSyntaxEscapeColor() const
+{
+    return CurrentTheme().ViewerTextSyntaxEscapeColor();
+}
+
+NSColor *ThemeAdaptor::TextSyntaxPunctuationColor() const
+{
+    return CurrentTheme().ViewerTextSyntaxPunctuationColor();
+}
+
+NSColor *ThemeAdaptor::TextSyntaxTagColor() const
+{
+    return CurrentTheme().ViewerTextSyntaxTagColor();
+}
+
+NSColor *ThemeAdaptor::TextSyntaxAttributeColor() const
+{
+    return CurrentTheme().ViewerTextSyntaxAttributeColor();
+}
+
+NSColor *ThemeAdaptor::TextSyntaxDiffAddColor() const
+{
+    return CurrentTheme().ViewerTextSyntaxDiffAddColor();
+}
+
+NSColor *ThemeAdaptor::TextSyntaxDiffDeleteColor() const
+{
+    return CurrentTheme().ViewerTextSyntaxDiffDeleteColor();
+}
+
 NSColor *ThemeAdaptor::ViewerSelectionColor() const
 {
     return CurrentTheme().ViewerSelectionColor();

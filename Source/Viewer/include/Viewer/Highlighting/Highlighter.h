@@ -1,12 +1,11 @@
-// Copyright (C) 2024 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2024-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
-#include <vector>
-#include "Style.h"
-#include "LexerSettings.h"
 
-namespace Scintilla {
-class ILexer5;
-}
+#include "LexerSettings.h"
+#include "Style.h"
+#include <memory>
+#include <string_view>
+#include <vector>
 
 namespace nc::viewer::hl {
 
@@ -18,11 +17,12 @@ public:
     ~Highlighter();
     Highlighter &operator=(const Highlighter &) = delete;
 
+    // Thread-safe: uses a local TSParser and TSQueryCursor per invocation against the immutable compiled TSQuery.
     [[nodiscard]] std::vector<Style> Highlight(std::string_view _text) const;
 
 private:
-    LexerSettings m_Settings;
-    Scintilla::ILexer5 *m_Lexer = nullptr;
+    struct Impl;
+    std::unique_ptr<Impl> m_Impl;
 };
 
 } // namespace nc::viewer::hl

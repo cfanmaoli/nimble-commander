@@ -1,37 +1,10 @@
-// Copyright (C) 2024-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2024-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Viewer/Highlighting/LexerSettings.h>
-#include <lexilla/SciLexerStyleNames.h>
+#include <fmt/format.h>
 #include <rapidjson/document.h>
 #include <rapidjson/error/en.h>
-#include <frozen/unordered_map.h>
-#include <frozen/string.h>
-#include <ankerl/unordered_dense.h>
-#include <fmt/format.h>
-#include <map>
 
 namespace nc::viewer::hl {
-
-[[clang::no_destroy]] static const ankerl::unordered_dense::map<std::string_view, char> g_SCENames = [] {
-    static_assert(std::size(Lexilla::g_SCENames) == std::size(Lexilla::g_SCEValues));
-    const size_t len = std::size(Lexilla::g_SCENames);
-    ankerl::unordered_dense::map<std::string_view, char> names;
-    names.reserve(len);
-    for( size_t i = 0; i < len; ++i ) {
-        names.emplace(Lexilla::g_SCENames[i], Lexilla::g_SCEValues[i]);
-    }
-    return names;
-}();
-
-static constinit frozen::unordered_map<frozen::string, Style, 8> g_MappedStyles{
-    {"default", Style::Default},           //
-    {"comment", Style::Comment},           //
-    {"preprocessor", Style::Preprocessor}, //
-    {"keyword", Style::Keyword},           //
-    {"operator", Style::Operator},         //
-    {"identifier", Style::Identifier},     //
-    {"number", Style::Number},             //
-    {"string", Style::String}              //
-};
 
 std::expected<LexerSettings, std::string> ParseLexerSettings(std::string_view _json) noexcept
 {
@@ -44,53 +17,37 @@ std::expected<LexerSettings, std::string> ParseLexerSettings(std::string_view _j
     if( !doc.IsObject() )
         return std::unexpected{std::string{"Failed to parse JSON: the root is not an object"}};
 
-    const auto lexer = doc.FindMember("lexer");
-    if( lexer == doc.MemberEnd() || !lexer->value.IsString() )
-        return std::unexpected{std::string{"Failed to parse JSON: no 'lexer' string"}};
+    // Accept "grammar" (Tree-sitter native) or legacy "lexer" key.
+    auto grammar_it = doc.FindMember("grammar");
+    if( grammar_it == doc.MemberEnd() )
+        grammar_it = doc.FindMember("lexer");
+    if( grammar_it == doc.MemberEnd() || !grammar_it->value.IsString() )
+        return std::unexpected{std::string{"Failed to parse JSON: no 'grammar' string"}};
 
     LexerSettings sets;
-    sets.name = lexer->value.GetString();
+    sets.name = grammar_it->value.GetString();
+    if( sets.name.empty() )
+        return std::unexpected{std::string{"Failed to parse JSON: 'grammar' must not be empty"}};
 
-    if( const auto wordlists = doc.FindMember("wordlists");
-        wordlists != doc.MemberEnd() && !wordlists->value.IsNull() ) {
-        if( !wordlists->value.IsArray() )
-            return std::unexpected{std::string{"Failed to parse JSON: 'wordlists' is not an array"}};
-        for( const auto &entry : wordlists->value.GetArray() ) {
-            if( !entry.IsString() )
-                return std::unexpected{std::string{"Failed to parse JSON: a wordlist is not a string"}};
-            sets.wordlists.emplace_back(entry.GetString());
-        }
+    if( const auto query_it = doc.FindMember("query"); query_it != doc.MemberEnd() && !query_it->value.IsNull() ) {
+        if( !query_it->value.IsString() )
+            return std::unexpected{std::string{"Failed to parse JSON: 'query' must be a string"}};
+        sets.query = query_it->value.GetString();
     }
 
-    if( const auto properties = doc.FindMember("properties");
-        properties != doc.MemberEnd() && !properties->value.IsNull() ) {
-        if( !properties->value.IsObject() )
-            return std::unexpected{std::string{"Failed to parse JSON: 'properties' is not an object"}};
-        for( auto it = properties->value.MemberBegin(); it != properties->value.MemberEnd(); ++it ) {
-            if( !it->value.IsString() )
-                return std::unexpected{std::string{"Failed to parse JSON: a property value is not a string"}};
-            sets.properties.push_back({.key = it->name.GetString(), .value = it->value.GetString()});
-        }
-    }
-
-    if( const auto mapping = doc.FindMember("mapping"); mapping != doc.MemberEnd() && !mapping->value.IsNull() ) {
-        if( !mapping->value.IsObject() )
+    if( const auto mapping_it = doc.FindMember("mapping");
+        mapping_it != doc.MemberEnd() && !mapping_it->value.IsNull() ) {
+        if( !mapping_it->value.IsObject() )
             return std::unexpected{std::string{"Failed to parse JSON: 'mapping' is not an object"}};
-        for( auto it = mapping->value.MemberBegin(); it != mapping->value.MemberEnd(); ++it ) {
+        for( auto it = mapping_it->value.MemberBegin(); it != mapping_it->value.MemberEnd(); ++it ) {
             if( !it->value.IsString() )
                 return std::unexpected{std::string{"Failed to parse JSON: a mapping value is not a string"}};
             const std::string key = it->name.GetString();
             const std::string value = it->value.GetString();
-
-            const auto key_it = g_SCENames.find(key);
-            if( key_it == g_SCENames.end() )
-                return std::unexpected{fmt::format("Unknown style '{}'", key)};
-
-            const auto value_it = g_MappedStyles.find(frozen::string(value));
-            if( value_it == g_MappedStyles.end() )
+            const std::optional<Style> mapped = StyleFromName(value);
+            if( !mapped )
                 return std::unexpected{fmt::format("Unknown style '{}'", value)};
-
-            sets.mapping.SetMapping(key_it->second, value_it->second);
+            sets.capture_overrides.emplace(key, *mapped);
         }
     }
 

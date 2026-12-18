@@ -1,13 +1,12 @@
 // Copyright (C) 2024-2026 Michael Kazakov. Subject to GNU General Public License version 3.
-#include <Viewer/Highlighting/LexerSettings.h> // NOLINT
 #include <Viewer/Highlighting/Highlighter.h>   // NOLINT
+#include <Viewer/Highlighting/LexerSettings.h> // NOLINT
 
 #include <cstdio>
 #include <fmt/format.h>
 #include <list>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -15,14 +14,14 @@
 
 namespace {
 
-struct CachedSettingsEntry {
+struct CachedHighlighterEntry {
     std::string raw_settings;
-    std::shared_ptr<const nc::viewer::hl::LexerSettings> settings;
+    std::shared_ptr<const nc::viewer::hl::Highlighter> highlighter;
 };
 
-constexpr size_t kMaxCachedSettings = 16;
+constexpr size_t kMaxCachedHighlighters = 16;
 [[clang::no_destroy]] std::mutex g_CacheMutex;
-[[clang::no_destroy]] std::list<CachedSettingsEntry> g_SettingsCache;
+[[clang::no_destroy]] std::list<CachedHighlighterEntry> g_HighlighterCache;
 
 // Encode style byte stream as RLE: repeated [uint8_t style, ULEB128 count].
 std::vector<uint8_t> EncodeStylesRLE(std::span<const nc::viewer::hl::Style> _styles)
@@ -123,50 +122,48 @@ static void peer_event_handler(xpc_connection_t _peer, xpc_object_t _event) noex
     const std::string_view document{text != nullptr ? static_cast<const char *>(text) : "", text_size};
 
     try {
-        std::shared_ptr<const nc::viewer::hl::LexerSettings> parsed;
+        std::shared_ptr<const nc::viewer::hl::Highlighter> highlighter;
         {
             const std::lock_guard lock{g_CacheMutex};
-            for( auto it = g_SettingsCache.begin(); it != g_SettingsCache.end(); ++it ) {
+            for( auto it = g_HighlighterCache.begin(); it != g_HighlighterCache.end(); ++it ) {
                 if( it->raw_settings == raw_settings ) {
-                    g_SettingsCache.splice(g_SettingsCache.begin(), g_SettingsCache, it);
-                    parsed = g_SettingsCache.front().settings;
+                    g_HighlighterCache.splice(g_HighlighterCache.begin(), g_HighlighterCache, it);
+                    highlighter = g_HighlighterCache.front().highlighter;
                     break;
                 }
             }
         }
 
-        if( !parsed ) {
+        if( !highlighter ) {
             auto parsed_res = nc::viewer::hl::ParseLexerSettings(raw_settings);
             if( !parsed_res ) {
                 send_reply_error(
                     _peer, _event, fmt::format("Unable to parse the lexing settings: '{}'", parsed_res.error()));
                 return;
             }
-            parsed = std::make_shared<const nc::viewer::hl::LexerSettings>(std::move(*parsed_res));
+            highlighter = std::make_shared<const nc::viewer::hl::Highlighter>(std::move(*parsed_res));
             const std::lock_guard lock{g_CacheMutex};
             bool already_cached = false;
-            for( auto it = g_SettingsCache.begin(); it != g_SettingsCache.end(); ++it ) {
+            for( auto it = g_HighlighterCache.begin(); it != g_HighlighterCache.end(); ++it ) {
                 if( it->raw_settings == raw_settings ) {
-                    g_SettingsCache.splice(g_SettingsCache.begin(), g_SettingsCache, it);
-                    parsed = g_SettingsCache.front().settings;
+                    g_HighlighterCache.splice(g_HighlighterCache.begin(), g_HighlighterCache, it);
+                    highlighter = g_HighlighterCache.front().highlighter;
                     already_cached = true;
                     break;
                 }
             }
             if( !already_cached ) {
-                g_SettingsCache.push_front(CachedSettingsEntry{
+                g_HighlighterCache.push_front(CachedHighlighterEntry{
                     .raw_settings = std::string{raw_settings},
-                    .settings = parsed,
+                    .highlighter = highlighter,
                 });
-                while( g_SettingsCache.size() > kMaxCachedSettings )
-                    g_SettingsCache.pop_back();
+                while( g_HighlighterCache.size() > kMaxCachedHighlighters )
+                    g_HighlighterCache.pop_back();
             }
         }
 
-        // Construct a fresh Highlighter per request outside the cache lock so stateful Lexilla
-        // ILexer5 instances never bleed state across documents or serialize concurrent requests.
-        const nc::viewer::hl::Highlighter highlighter(*parsed);
-        const std::vector<nc::viewer::hl::Style> styles = highlighter.Highlight(document);
+        // Highlighter::Highlight is const & thread-safe (uses local TSParser & TSQueryCursor per request).
+        const std::vector<nc::viewer::hl::Style> styles = highlighter->Highlight(document);
         send_reply_styles(_peer, _event, styles);
     } catch( std::exception &ex ) {
         send_reply_error(_peer, _event, fmt::format("Unable to highlight the document: '{}'", ex.what()));

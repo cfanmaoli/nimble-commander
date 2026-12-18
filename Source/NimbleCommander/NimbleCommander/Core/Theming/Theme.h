@@ -170,6 +170,16 @@ public:
     [[nodiscard]] NSColor *ViewerTextSyntaxIdentifierColor() const noexcept;
     [[nodiscard]] NSColor *ViewerTextSyntaxNumberColor() const noexcept;
     [[nodiscard]] NSColor *ViewerTextSyntaxStringColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxTypeColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxFunctionColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxPropertyColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxConstantColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxEscapeColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxPunctuationColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxTagColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxAttributeColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxDiffAddColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxDiffDeleteColor() const noexcept;
     [[nodiscard]] NSColor *ViewerSelectionColor() const noexcept;
     [[nodiscard]] NSColor *ViewerBackgroundColor() const noexcept;
 

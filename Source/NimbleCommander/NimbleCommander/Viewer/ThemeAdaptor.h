@@ -20,6 +20,16 @@ public:
     [[nodiscard]] NSColor *TextSyntaxIdentifierColor() const override;
     [[nodiscard]] NSColor *TextSyntaxNumberColor() const override;
     [[nodiscard]] NSColor *TextSyntaxStringColor() const override;
+    [[nodiscard]] NSColor *TextSyntaxTypeColor() const override;
+    [[nodiscard]] NSColor *TextSyntaxFunctionColor() const override;
+    [[nodiscard]] NSColor *TextSyntaxPropertyColor() const override;
+    [[nodiscard]] NSColor *TextSyntaxConstantColor() const override;
+    [[nodiscard]] NSColor *TextSyntaxEscapeColor() const override;
+    [[nodiscard]] NSColor *TextSyntaxPunctuationColor() const override;
+    [[nodiscard]] NSColor *TextSyntaxTagColor() const override;
+    [[nodiscard]] NSColor *TextSyntaxAttributeColor() const override;
+    [[nodiscard]] NSColor *TextSyntaxDiffAddColor() const override;
+    [[nodiscard]] NSColor *TextSyntaxDiffDeleteColor() const override;
     [[nodiscard]] NSColor *ViewerSelectionColor() const override;
     [[nodiscard]] NSColor *ViewerBackgroundColor() const override;
     void ObserveChanges(std::function<void()> _callback) override;

@@ -1,7 +1,6 @@
-// Copyright (C) 2024-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2024-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
 #include "Highlighting/LexerSettings.h"
-#include <lexilla/SciLexer.h>
 
 #define PREFIX "hl::LexerSettings "
 
@@ -10,34 +9,35 @@ namespace HLLexerSettingsTest {
 using namespace nc::viewer::hl;
 using nc::viewer::hl::Style;
 
-TEST_CASE(PREFIX "Load from a JSON")
+TEST_CASE(PREFIX "Load from a Tree-sitter JSON config")
 {
     const std::string json = R"({
-        "lexer": "cpp",
-        "wordlists": ["int float char", "enum class"],
-        "properties": {
-            "some key1": "some val1",
-            "some key2": "some val2"
-        },
+        "grammar": "cpp",
         "mapping": {
-            "SCE_C_WORD": "keyword",
-            "SCE_C_PREPROCESSOR": "preprocessor",
-            "SCE_C_NUMBER": "number"
+            "comment": "comment",
+            "function.call": "function",
+            "diff.plus": "diff_add"
         }
     })";
 
-    auto sets = ParseLexerSettings(json);
+    const auto sets = ParseLexerSettings(json);
     REQUIRE(sets.has_value());
-
     CHECK(sets->name == "cpp");
-    CHECK(sets->wordlists == std::vector<std::string>{"int float char", "enum class"});
-    CHECK(sets->properties == std::vector<LexerSettings::Property>{LexerSettings::Property{"some key1", "some val1"},
-                                                                   LexerSettings::Property{"some key2", "some val2"}});
+    CHECK(!sets->query.has_value());
+    CHECK(sets->capture_overrides.size() == 3);
+    CHECK(sets->capture_overrides.at("function.call") == Style::Function);
+    CHECK(sets->capture_overrides.at("diff.plus") == Style::DiffAdd);
+}
 
-    const std::vector<char> in{SCE_C_WORD, SCE_C_STRING, SCE_C_PREPROCESSOR, SCE_C_NUMBER};
-    std::vector<Style> out(in.size());
-    sets->mapping.MapStyles(in, out);
-    CHECK(out == std::vector<Style>{Style::Keyword, Style::Default, Style::Preprocessor, Style::Number});
+TEST_CASE(PREFIX "Accepts legacy lexer key and rejects invalid styles or malformed JSON")
+{
+    const auto legacy = ParseLexerSettings(R"({"lexer": "rust"})");
+    REQUIRE(legacy.has_value());
+    CHECK(legacy->name == "rust");
+
+    CHECK(!ParseLexerSettings("not json").has_value());
+    CHECK(!ParseLexerSettings(R"({})").has_value());
+    CHECK(!ParseLexerSettings(R"({"grammar": "cpp", "mapping": {"comment": "bogus"}})").has_value());
 }
 
 } // namespace HLLexerSettingsTest

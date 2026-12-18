@@ -224,6 +224,16 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     source.foreground_colors[std::to_underlying(S::Identifier)] = m_Theme->TextSyntaxIdentifierColor().CGColor;
     source.foreground_colors[std::to_underlying(S::Number)] = m_Theme->TextSyntaxNumberColor().CGColor;
     source.foreground_colors[std::to_underlying(S::String)] = m_Theme->TextSyntaxStringColor().CGColor;
+    source.foreground_colors[std::to_underlying(S::Type)] = m_Theme->TextSyntaxTypeColor().CGColor;
+    source.foreground_colors[std::to_underlying(S::Function)] = m_Theme->TextSyntaxFunctionColor().CGColor;
+    source.foreground_colors[std::to_underlying(S::Property)] = m_Theme->TextSyntaxPropertyColor().CGColor;
+    source.foreground_colors[std::to_underlying(S::Constant)] = m_Theme->TextSyntaxConstantColor().CGColor;
+    source.foreground_colors[std::to_underlying(S::Escape)] = m_Theme->TextSyntaxEscapeColor().CGColor;
+    source.foreground_colors[std::to_underlying(S::Punctuation)] = m_Theme->TextSyntaxPunctuationColor().CGColor;
+    source.foreground_colors[std::to_underlying(S::Tag)] = m_Theme->TextSyntaxTagColor().CGColor;
+    source.foreground_colors[std::to_underlying(S::Attribute)] = m_Theme->TextSyntaxAttributeColor().CGColor;
+    source.foreground_colors[std::to_underlying(S::DiffAdd)] = m_Theme->TextSyntaxDiffAddColor().CGColor;
+    source.foreground_colors[std::to_underlying(S::DiffDelete)] = m_Theme->TextSyntaxDiffDeleteColor().CGColor;
     source.tab_spaces = g_TextModeTabSpaces;
     source.working_set = m_WorkingSet;
     source.working_set_highlighting = m_WorkingSetHighlighting;

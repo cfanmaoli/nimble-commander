@@ -78,7 +78,7 @@ private:
     uint64_t m_NextConnectionId = 1;
 };
 
-constexpr uint8_t kMaxValidStyleValue = static_cast<uint8_t>(Style::String);
+constexpr uint8_t kMaxValidStyleValue = static_cast<uint8_t>(kStyleCount - 1);
 
 bool IsRetryableXPCError(xpc_object_t _reply) noexcept
 {

@@ -11,7 +11,6 @@
 #include "TextModeWorkingSetHighlighting.cpp"
 #include "TextProcessing.cpp"
 #include "Highlighting/Client.cpp"
-#include "Highlighting/Document.cpp"
 #include "Highlighting/FileSettingsStorage.cpp"
 #include "Highlighting/Highlighter.cpp"
 #include "Highlighting/LexerSettings.cpp"

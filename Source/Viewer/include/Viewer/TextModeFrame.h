@@ -24,7 +24,7 @@ public:
         int tab_spaces = 4;
         CTFontRef font = nullptr;
         nc::utility::FontGeometryInfo font_info;
-        std::array<CGColorRef, 8> foreground_colors = {};
+        std::array<CGColorRef, hl::kStyleCount> foreground_colors = {};
     };
 
     TextModeFrame(const Source &_source);
@@ -107,7 +107,7 @@ private:
     std::vector<TextModeIndexedTextLine> m_Lines;
     base::CFPtr<CTFontRef> m_Font;
     base::CFPtr<CTParagraphStyleRef> m_ParagraphStyle;
-    std::array<base::CFPtr<CGColorRef>, 8> m_ForegroundColors;
+    std::array<base::CFPtr<CGColorRef>, hl::kStyleCount> m_ForegroundColors;
     bool m_HasStyles = false;
     mutable std::mutex m_CacheMutex;
     mutable std::list<std::pair<int, base::CFPtr<CTLineRef>>> m_CTLineLRU;

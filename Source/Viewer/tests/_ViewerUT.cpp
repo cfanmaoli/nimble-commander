@@ -3,7 +3,6 @@
 #include "HexModeLayout_UT.cpp"
 #include "HexModeProcessing_UT.cpp"
 #include "hlClient_UT.cpp"
-#include "hlDocument_UT.cpp"
 #include "hlFileSettingsStorage_UT.cpp"
 #include "hlHighlighter_UT.cpp"
 #include "hlLexerSettings_UT.cpp"
