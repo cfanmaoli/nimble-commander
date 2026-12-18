@@ -4,12 +4,14 @@ set -o xtrace
 set -e
 
 CUR_DIR=$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )
+ROOT_DIR=$( cd "${CUR_DIR}/../.." >/dev/null 2>&1 && pwd )
 cd "${CUR_DIR}"
 
 export MACOSX_DEPLOYMENT_TARGET=13.0
+export RUSTFLAGS="--remap-path-prefix=${HOME}=/build-home --remap-path-prefix=${ROOT_DIR}=."
 
-cargo test --release
-cargo build --release
+cargo test --release --locked
+cargo build --release --locked
 
 mkdir -p ./lib
 cp ./target/release/libnc_ripgrep.a ./lib/libnc_ripgrep.a

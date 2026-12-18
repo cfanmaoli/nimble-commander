@@ -52,6 +52,7 @@
 #
 # In particular, if you're using CocoaPods, you'll want to comment-out this line:
 *.lock
+!3rd_Party/nc-ripgrep/Cargo.lock
 
 
 #

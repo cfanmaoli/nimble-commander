@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 
 # Packaging for a signed nightly. Signing and notarisation are opt-in and have to be provided by the
 # maintainer: set NC_CODESIGN_IDENTITY to a Developer ID Application identity and NC_NOTARY_PROFILE
@@ -38,27 +38,29 @@ BUILT_PATH="${BUILD_DIR}/built"
 mkdir -p "${BUILD_DIR}"
 mkdir -p "${ARCHIVE_PATH}"
 
-# Gather common flags in the XC variable. Build inside BUILD_DIR rather than Xcode's shared
+# Gather common flags in the XC array. Build inside BUILD_DIR rather than Xcode's shared
 # DerivedData folder, which keeps a copy of every build that nothing removes.
-XC="xcodebuild \
- -project ${XCODEPROJ} \
- -scheme NimbleCommander-NonMAS \
- -configuration Release \
- -derivedDataPath ${BUILD_DIR}/DerivedData \
- -parallelizeTargets \
- OTHER_CFLAGS=\"-fdebug-prefix-map=${ROOT_DIR}=.\""
+XC=(
+    xcodebuild
+    -project "${XCODEPROJ}"
+    -scheme NimbleCommander-NonMAS
+    -configuration Release
+    -derivedDataPath "${BUILD_DIR}/DerivedData"
+    -parallelizeTargets
+    "OTHER_CFLAGS=\$(inherited) -fdebug-prefix-map=${ROOT_DIR}=."
+)
 
 # Build and archive the project
-$XC -archivePath ${ARCHIVE_PATH} archive | xcpretty
+"${XC[@]}" -archivePath "${ARCHIVE_PATH}" archive | xcpretty
 
 # Export a signed version
 xcodebuild -exportArchive \
- -archivePath $ARCHIVE_PATH \
- -exportPath $BUILT_PATH \
+ -archivePath "${ARCHIVE_PATH}" \
+ -exportPath "${BUILT_PATH}" \
  -exportOptionsPlist "${EXPORT_OPTIONS}"
 
 # Extract the version number and the build number
-APP_NAME=$($XC -showBuildSettings | grep " FULL_PRODUCT_NAME =" | sed -e 's/.*= *//' )
+APP_NAME=$("${XC[@]}" -showBuildSettings | grep " FULL_PRODUCT_NAME =" | sed -e 's/.*= *//' )
 APP_PATH="${BUILT_PATH}/${APP_NAME}"
 VERSION=$( $PBUDDY -c "Print CFBundleShortVersionString" "${APP_PATH}/Contents/Info.plist" )
 BUILD=$( $PBUDDY -c "Print CFBundleVersion" "${APP_PATH}/Contents/Info.plist" )

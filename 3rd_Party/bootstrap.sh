@@ -10,7 +10,7 @@ set -e
 ./zstd/bootstrap.sh
 ./lz4/bootstrap.sh
 ./lzo/bootstrap.sh
-./openssl/bootstrap.sh
+./OpenSSL/bootstrap.sh
 ./libssh2/bootstrap.sh
 ./libcurl/bootstrap.sh
 ./pugixml/bootstrap.sh
