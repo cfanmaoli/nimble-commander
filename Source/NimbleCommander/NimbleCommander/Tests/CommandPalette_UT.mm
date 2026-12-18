@@ -869,4 +869,71 @@ TEST_CASE(PREFIX "ShortcutTitle")
     CHECK([ShortcutTitle(item, &manager) isEqualToString:@""]);
 }
 
+TEST_CASE(PREFIX "Matches Chinese commands and paths by pinyin initials")
+{
+    const auto candidates = MakeCandidates({
+        {@"查找文件…", @"文件 › 查找文件…"},
+        {@"同步文件夹", @"命令 › 同步文件夹"},
+        {@"拷贝 UTF-8 路径", @"编辑 › 拷贝 UTF-8 路径"},
+        {@"2026项目", @"/Users/lim/2026项目"},
+        {@"Plain English", @"File › Plain English"},
+    });
+
+    CHECK(candidates[0].title_pinyin == u"czwj…");
+    CHECK(candidates[0].path_pinyin == u"wj › czwj…");
+    CHECK(candidates[1].title_pinyin == u"tbwjj");
+    CHECK(candidates[2].title_pinyin == u"kb utf-8 lj");
+    CHECK(candidates[3].title_pinyin == u"2026xm");
+    CHECK(candidates[4].title_pinyin.empty());
+    CHECK(candidates[4].path_pinyin.empty());
+
+    CHECK(Rank(@"czwj", candidates) == std::vector<size_t>{0});
+    CHECK(Rank(@"CZWJ", candidates) == std::vector<size_t>{0});
+    CHECK(Rank(@"tbwjj", candidates) == std::vector<size_t>{1});
+    // Cross-menu path initials: "文件" + "查找"
+    CHECK(Rank(@"wjcz", candidates) == std::vector<size_t>{0});
+    // Mixed Chinese + ASCII + digits
+    CHECK(Rank(@"kbutf8", candidates) == std::vector<size_t>{2});
+    CHECK(Rank(@"2026xm", candidates) == std::vector<size_t>{3});
+    // Literal Chinese search still works
+    CHECK(Rank(@"查找", candidates) == std::vector<size_t>{0});
+    // Pure numeric search matches literally without requiring pinyin
+    CHECK(Rank(@"2026", candidates) == std::vector<size_t>{3});
+}
+
+TEST_CASE(PREFIX "Literal matches outrank pinyin-initials matches and history promotes pinyin choices")
+{
+    const std::vector<Candidate> candidates = {
+        Candidate{@"释放空间", @"命令 › 释放空间", true, "free-space"},
+        Candidate{@"Safari", @"Safari", true, "app:safari"},
+        Candidate{@"实时汇总", @"命令 › 实时汇总", true, "live-summary"},
+        Candidate{@"SSH", @"SSH", true, "app:ssh"},
+        Candidate{@"查找文件…", @"文件 › 查找文件…", true, "tag:11050"},
+    };
+
+    // Literal "Safari" outranks pinyin "释放空间" ("sfkj") for "sf".
+    const auto sf_ranked = Rank(@"sf", candidates);
+    REQUIRE(sf_ranked.size() == 2);
+    CHECK(sf_ranked[0] == 1);
+    CHECK(sf_ranked[1] == 0);
+
+    // Exact literal "SSH" is best_match over pinyin "实时汇总" ("sshz").
+    const auto ssh_ranking = RankSearch(u"ssh", candidates, SearchHistory{}, 1000.);
+    REQUIRE(ssh_ranking.matches.size() == 2);
+    CHECK(ssh_ranking.matches[0] == 3);
+    CHECK(ssh_ranking.best_match == 3);
+
+    // Pinyin match alone does not trigger exact_title best_match...
+    const auto before_history = RankSearch(u"czwj", candidates, SearchHistory{}, 1000.);
+    CHECK(before_history.matches == std::vector<size_t>{4});
+    CHECK(!before_history.best_match.has_value());
+
+    // ...until the user picks it for that pinyin query, after which SearchHistory promotes it.
+    SearchHistory history;
+    history.Record("tag:11050", u"czwj", 1000.);
+    const auto after_history = RankSearch(u"czwj", candidates, history, 1060.);
+    CHECK(after_history.matches == std::vector<size_t>{4});
+    CHECK(after_history.best_match == 4);
+}
+
 #undef PREFIX
