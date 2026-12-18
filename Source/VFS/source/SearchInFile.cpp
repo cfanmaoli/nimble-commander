@@ -37,11 +37,22 @@ std::optional<std::string> ExtractUtf8Needle(CFStringRef _str)
     const CFIndex len = CFStringGetLength(_str);
     if( len <= 0 )
         return std::nullopt;
-    const CFIndex max_bytes = CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
-    std::string out(static_cast<size_t>(max_bytes), '\0');
-    if( !CFStringGetCString(_str, out.data(), max_bytes, kCFStringEncodingUTF8) )
+    CFIndex used_len = 0;
+    const CFRange full_range = CFRangeMake(0, len);
+    if( CFStringGetBytes(_str, full_range, kCFStringEncodingUTF8, 0, false, nullptr, 0, &used_len) != len ||
+        used_len <= 0 )
         return std::nullopt;
-    out.resize(std::strlen(out.c_str()));
+    std::string out(static_cast<size_t>(used_len), '\0');
+    if( CFStringGetBytes(_str,
+                         full_range,
+                         kCFStringEncodingUTF8,
+                         0,
+                         false,
+                         reinterpret_cast<UInt8 *>(out.data()),
+                         used_len,
+                         &used_len) != len )
+        return std::nullopt;
+    out.resize(static_cast<size_t>(used_len));
     return out.empty() ? std::nullopt : std::optional<std::string>{std::move(out)};
 }
 
@@ -212,9 +223,11 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
     const bool can_use_raw_ascii =
         !m_SearchOptionsBits.find_whole_phrase && (m_TextSearchEncoding == utility::Encoding::ENCODING_UTF8 ||
                                                    utility::BytesForCodeUnit(m_TextSearchEncoding) == 1);
-    const std::optional<std::string> raw_needle =
-        can_use_raw_utf8_cs ? ExtractUtf8Needle(m_RequestedTextSearch)
-                            : (can_use_raw_ascii ? ExtractPureAsciiNeedle(m_RequestedTextSearch) : std::nullopt);
+    std::optional<std::string> raw_needle;
+    if( can_use_raw_utf8_cs )
+        raw_needle = ExtractUtf8Needle(m_RequestedTextSearch);
+    else if( can_use_raw_ascii )
+        raw_needle = ExtractPureAsciiNeedle(m_RequestedTextSearch);
 
     while( true ) {
         const size_t file_size = m_File.FileSize();

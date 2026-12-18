@@ -5132,6 +5132,12 @@
             "state": "translated",
             "value": "正则表达式"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular expression"
+          }
         }
       }
     },
@@ -8265,6 +8271,96 @@
           "stringUnit": {
             "state": "translated",
             "value": "␛"
+          }
+        }
+      }
+    },
+    "Skip binary files": {
+      "comment": "Find files skip binary checkbox",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip binary files"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳过二进制文件"
+          }
+        }
+      }
+    },
+    "Respect .gitignore": {
+      "comment": "Find files respect gitignore checkbox",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Respect .gitignore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "遵循 .gitignore"
+          }
+        }
+      }
+    },
+    "The regular expression is invalid": {
+      "comment": "Find files invalid regex tooltip",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The regular expression is invalid"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正则表达式无效"
+          }
+        }
+      }
+    },
+    "Line %llu · %@ match: ": {
+      "comment": "Find files content preview prefix (singular)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Line %llu · %@ match: "
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %llu 行 · 共 %@ 处："
+          }
+        }
+      }
+    },
+    "Line %llu · %@ matches: ": {
+      "comment": "Find files content preview prefix (plural)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Line %llu · %@ matches: "
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %llu 行 · 共 %@ 处："
           }
         }
       }

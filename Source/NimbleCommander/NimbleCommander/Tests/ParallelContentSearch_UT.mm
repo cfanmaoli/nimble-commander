@@ -268,3 +268,97 @@ TEST_CASE(PREFIX "invalid RegEx filename mask yields zero matches and case-insen
 
     std::filesystem::remove_all(root);
 }
+
+TEST_CASE(PREFIX "supports regex, Unicode, gitignore, binary skipping, not_containing, and snippets")
+{
+    const auto root = std::filesystem::temp_directory_path() / ("nc_content_rg_feat_" + std::to_string(::getpid()));
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "sub");
+
+    std::ofstream(root / ".gitignore") << "ignored.log\n";
+    std::ofstream(root / "ignored.log") << "alpha_123\n";
+    std::ofstream(root / "code.cpp") << "first line\n  auto alpha_99 = 1;\n  auto alpha_42 = 2;\n";
+    std::ofstream(root / "unicode.txt") << reinterpret_cast<const char *>(u8"你好 世界 ПРИВЕТ мир\n");
+    std::ofstream(root / "plain.txt") << "no matching tokens here\n";
+    {
+        std::ofstream bin(root / "binary.dat", std::ios::binary);
+        const char bytes[] = {'a', 'b', '\0', 'a', 'l', 'p', 'h', 'a', '_', '7', '7'};
+        bin.write(bytes, sizeof(bytes));
+    }
+
+    // ValidateRegex catches invalid syntax and accepts valid syntax
+    CHECK(nc::core::ParallelContentSearch::ValidateRegex("alpha_[0-9]+", true, false) == std::nullopt);
+    CHECK(nc::core::ParallelContentSearch::ValidateRegex("[unclosed", true, false).has_value());
+
+    // Regex + respect_gitignore + skip_binary + rich snippet metadata
+    {
+        nc::core::ParallelContentSearch search;
+        nc::core::ParallelContentSearch::Filter filter;
+        filter.text = "alpha_[0-9]+";
+        filter.is_regex = true;
+        filter.case_sensitive = true;
+        filter.respect_gitignore = true;
+        filter.skip_binary = true;
+
+        std::vector<nc::core::ParallelContentSearch::Hit> hits;
+        REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { hits.push_back(_h); }, nullptr));
+        search.Wait();
+
+        REQUIRE(hits.size() == 1);
+        CHECK(hits[0].name == "code.cpp");
+        CHECK(hits[0].line_number == 2);
+        CHECK(hits[0].match_count == 2);
+        CHECK(!hits[0].match_count_capped);
+        CHECK(hits[0].snippet == "auto alpha_99 = 1;");
+        CHECK(hits[0].snippet.substr(hits[0].snippet_match_offset, hits[0].snippet_match_len) == "alpha_99");
+    }
+
+    // Respect gitignore OFF + skip_binary OFF finds ignored.log, code.cpp, and binary.dat
+    {
+        nc::core::ParallelContentSearch search;
+        nc::core::ParallelContentSearch::Filter filter;
+        filter.text = "alpha_[0-9]+";
+        filter.is_regex = true;
+        filter.case_sensitive = true;
+        filter.respect_gitignore = false;
+        filter.skip_binary = false;
+
+        std::vector<std::string> names;
+        REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { names.push_back(_h.name); }, nullptr));
+        search.Wait();
+        std::ranges::sort(names);
+        CHECK(names == std::vector<std::string>{"binary.dat", "code.cpp", "ignored.log"});
+    }
+
+    // Unicode case-insensitive search (Cyrillic + CJK)
+    {
+        nc::core::ParallelContentSearch search;
+        nc::core::ParallelContentSearch::Filter filter;
+        filter.text = reinterpret_cast<const char *>(u8"привет");
+        filter.case_sensitive = false;
+        filter.whole_phrase = true;
+        std::vector<nc::core::ParallelContentSearch::Hit> hits;
+        REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { hits.push_back(_h); }, nullptr));
+        search.Wait();
+        REQUIRE(hits.size() == 1);
+        CHECK(hits[0].name == "unicode.txt");
+    }
+
+    // not_containing skips binary files and returns only non-matching text files
+    {
+        nc::core::ParallelContentSearch search;
+        nc::core::ParallelContentSearch::Filter filter;
+        filter.text = "alpha_";
+        filter.not_containing = true;
+        filter.respect_gitignore = true;
+        filter.skip_binary = true;
+        filter.filename_mask = "*.txt";
+        std::vector<std::string> names;
+        REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { names.push_back(_h.name); }, nullptr));
+        search.Wait();
+        std::ranges::sort(names);
+        CHECK(names == std::vector<std::string>{"plain.txt", "unicode.txt"});
+    }
+
+    std::filesystem::remove_all(root);
+}

@@ -301,6 +301,132 @@
           }
         }
       }
+    },
+    "Hex bytes (e.g. 4D 5A) or text": {
+      "comment": "Placeholder for search text field in internal viewer hex mode",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hex bytes (e.g. 4D 5A) or text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "十六进制字节（如 4D 5A）或文本"
+          }
+        }
+      }
+    },
+    "Regular expression": {
+      "comment": "Menu item option in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular expression"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正则表达式"
+          }
+        }
+      }
+    },
+    "Find Previous (⇧⌘G)": {
+      "comment": "Tooltip for previous match button in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find Previous (⇧⌘G)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找上一个 (⇧⌘G)"
+          }
+        }
+      }
+    },
+    "Find Next (⌘G)": {
+      "comment": "Tooltip for next match button in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find Next (⌘G)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找下一个 (⌘G)"
+          }
+        }
+      }
+    },
+    "Regular Expression": {
+      "comment": "Tooltip for regex toggle button in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular Expression"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正则表达式"
+          }
+        }
+      }
+    },
+    "Not found": {
+      "comment": "Status text in internal viewer search when no match is found",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到"
+          }
+        }
+      }
+    },
+    "Invalid regex": {
+      "comment": "Status text in internal viewer search when regex is invalid",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid regex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正则无效"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

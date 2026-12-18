@@ -64,6 +64,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     std::shared_ptr<nc::viewer::TextModeWorkingSetHighlighting> m_WorkingSetHighlighting;
     std::shared_ptr<nc::viewer::TextModeFrame> m_Frame;
     std::string m_Language;
+    std::vector<CFRange> m_SearchHighlightRanges;
     bool m_LineWrap;
     bool m_EnableSyntaxHighlighting;
     nc::utility::FontGeometryInfo m_FontInfo;
@@ -303,6 +304,30 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 
     const auto selection = [self localSelection];
 
+    // Collect secondary search highlight ranges overlapping the current working set (in local UniChar coords).
+    std::vector<CFRange> local_highlights;
+    if( !m_SearchHighlightRanges.empty() ) {
+        const auto &ws = m_Frame->WorkingSet();
+        const int64_t ws_start = ws.GlobalOffset();
+        const int64_t ws_end = ws_start + static_cast<int64_t>(ws.BytesLength());
+        auto it = std::ranges::lower_bound(
+            m_SearchHighlightRanges, ws_start, {}, [](const CFRange &_r) { return _r.location + _r.length; });
+        while( it != m_SearchHighlightRanges.end() && (it->location + it->length) <= ws_start )
+            ++it;
+        for( ; it != m_SearchHighlightRanges.end() && it->location < ws_end; ++it ) {
+            const auto local_bytes = ws.ToLocalBytesRange(*it);
+            if( local_bytes.location < 0 || local_bytes.length <= 0 )
+                continue;
+            const int head = ws.ToLocalCharIndex(static_cast<int>(local_bytes.location));
+            const int tail = ws.ToLocalCharIndex(static_cast<int>(local_bytes.location + local_bytes.length));
+            if( head >= 0 && tail > head )
+                local_highlights.push_back(CFRangeMake(head, tail - head));
+        }
+    }
+
+    const CGColorRef secondary_hl_color =
+        local_highlights.empty() ? nullptr : [NSColor.findHighlightColor colorWithAlphaComponent:0.28].CGColor;
+
     for( int line_no = lines_start; line_no < lines_end; ++line_no, line_pos.y += m_FontInfo.LineHeight() ) {
         if( line_no < 0 || line_no >= m_Frame->LinesNumber() )
             continue;
@@ -310,6 +335,31 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         const auto ctline_holder = m_Frame->MaterializeLine(line_no);
         const CTLineRef ctline = ctline_holder.get();
         const auto text_origin = CGPointMake(line_pos.x, line_pos.y + m_FontInfo.LineHeight() - m_FontInfo.Descent());
+
+        // draw secondary all-match search highlights behind the active selection
+        if( secondary_hl_color != nullptr ) {
+            const int line_start = line.UniCharsStart();
+            const int line_end = line.UniCharsEnd();
+            auto hl_it = std::ranges::lower_bound(
+                local_highlights, line_start, {}, [](const CFRange &_r) { return _r.location + _r.length; });
+            while( hl_it != local_highlights.end() && (hl_it->location + hl_it->length) <= line_start )
+                ++hl_it;
+            for( ; hl_it != local_highlights.end() && hl_it->location < line_end; ++hl_it ) {
+                const int seg_start = std::max<int>(static_cast<int>(hl_it->location), line_start);
+                const int seg_end = std::min<int>(static_cast<int>(hl_it->location + hl_it->length), line_end);
+                if( seg_end <= seg_start )
+                    continue;
+                const double hx1 = line_pos.x + CTLineGetOffsetForStringIndex(ctline, seg_start - line_start, nullptr);
+                const double hx2 = line_pos.x + CTLineGetOffsetForStringIndex(ctline, seg_end - line_start, nullptr);
+                if( hx2 > hx1 ) {
+                    CGContextSaveGState(context);
+                    CGContextSetShouldAntialias(context, false);
+                    CGContextSetFillColorWithColor(context, secondary_hl_color);
+                    CGContextFillRect(context, CGRectMake(hx1, line_pos.y, hx2 - hx1, m_FontInfo.LineHeight()));
+                    CGContextRestoreGState(context);
+                }
+            }
+        }
 
         // draw the selection background
         if( selection.location >= 0 ) {
@@ -927,6 +977,12 @@ static int base_index_with_existing_selection(const CFRange _existing_selection,
 
     m_Language = _language;
     [self rebuildHighlightingAndFrame];
+}
+
+- (void)setSearchHighlightRanges:(const std::vector<CFRange> &)_ranges
+{
+    m_SearchHighlightRanges = _ranges;
+    [self setNeedsDisplay:true];
 }
 
 @end

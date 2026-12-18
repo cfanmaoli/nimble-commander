@@ -75,6 +75,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
                                          // updated when windows moves, regarding current selection
                                          // in bytes
     std::string m_HighlightingLanguage;
+    std::vector<CFRange> m_SearchHighlightRanges;
     nc::utility::TemporaryFileStorage *m_TempFileStorage;
     nc::config::Config *m_Config;
     nc::viewer::hl::SettingsStorage *m_HighlightingSettings;
@@ -286,6 +287,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     m_View = nil;
     m_Data = nullptr;
     m_File = nullptr;
+    m_SearchHighlightRanges.clear();
     nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
 }
 
@@ -456,6 +458,9 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     if( [m_View respondsToSelector:@selector(setHighlightingLanguage:)] )
         [m_View setHighlightingLanguage:m_HighlightingLanguage];
 
+    if( !m_SearchHighlightRanges.empty() && [m_View respondsToSelector:@selector(setSearchHighlightRanges:)] )
+        [m_View setSearchHighlightRanges:m_SearchHighlightRanges];
+
     [self didChangeValueForKey:@"mode"];
 
     if( is_first_responder )
@@ -584,6 +589,13 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
             [m_View scrollToGlobalBytesOffset:m_SelectionInFile.location];
         }
     }
+}
+
+- (void)setSearchHighlightRanges:(std::vector<CFRange>)_ranges
+{
+    m_SearchHighlightRanges = std::move(_ranges);
+    if( [m_View respondsToSelector:@selector(setSearchHighlightRanges:)] )
+        [m_View setSearchHighlightRanges:m_SearchHighlightRanges];
 }
 
 - (uint64_t)verticalPositionInBytes

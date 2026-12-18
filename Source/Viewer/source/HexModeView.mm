@@ -21,6 +21,7 @@ static const double g_HexModeViewTopInset = 1.;
     nc::utility::FontGeometryInfo m_FontInfo;
     std::unique_ptr<nc::viewer::HexModeLayout> m_Layout;
     NSScroller *m_VerticalScroller;
+    std::vector<CFRange> m_SearchHighlightRanges;
 }
 
 @synthesize delegate;
@@ -233,6 +234,30 @@ static const double g_HexModeViewTopInset = 1.;
     const auto offsets = m_Layout->CalcHorizontalOffsets();
     const auto line_height = m_Frame->FontInfo().LineHeight();
 
+    // Collect secondary search highlights overlapping the current working set
+    std::vector<std::pair<CFRange, CFRange>> local_highlights;
+    if( !m_SearchHighlightRanges.empty() ) {
+        const auto &ws = m_Frame->WorkingSet();
+        const int64_t ws_start = ws.GlobalOffset();
+        const int64_t ws_end = ws_start + static_cast<int64_t>(ws.BytesLength());
+        auto it = std::ranges::lower_bound(
+            m_SearchHighlightRanges, ws_start, {}, [](const CFRange &_r) { return _r.location + _r.length; });
+        while( it != m_SearchHighlightRanges.end() && (it->location + it->length) <= ws_start )
+            ++it;
+        for( ; it != m_SearchHighlightRanges.end() && it->location < ws_end; ++it ) {
+            const CFRange lb = ws.ToLocalBytesRange(*it);
+            if( lb.location < 0 || lb.length <= 0 )
+                continue;
+            const int first_ch = m_WorkingSet->ToLocalCharIndex(static_cast<int>(lb.location));
+            const int last_ch = m_WorkingSet->ToLocalCharIndex(static_cast<int>(lb.location + lb.length));
+            const CFRange lc =
+                (first_ch >= 0 && last_ch > first_ch) ? CFRangeMake(first_ch, last_ch - first_ch) : CFRangeMake(-1, 0);
+            local_highlights.emplace_back(lb, lc);
+        }
+    }
+    const CGColorRef secondary_hl_color =
+        local_highlights.empty() ? nullptr : [NSColor.findHighlightColor colorWithAlphaComponent:0.28].CGColor;
+
     auto line_pos = CGPointMake(origin.x, origin.y + (lines_start * m_FontInfo.LineHeight()));
     for( int row_index = lines_start; row_index < lines_end; ++row_index, line_pos.y += line_height ) {
         if( row_index < 0 || row_index >= m_Frame->NumberOfRows() )
@@ -249,6 +274,20 @@ static const double g_HexModeViewTopInset = 1.;
 
         // columns
         for( int column_index = 0; column_index < row.ColumnsNumber(); ++column_index ) {
+            if( secondary_hl_color != nullptr ) {
+                for( const auto &[hl_bytes, hl_chars] : local_highlights ) {
+                    const auto hl_bg =
+                        m_Layout->CalcColumnSelectionBackground(hl_bytes, row_index, column_index, offsets);
+                    if( hl_bg.first < hl_bg.second ) {
+                        CGContextSaveGState(context);
+                        CGContextSetShouldAntialias(context, false);
+                        CGContextSetFillColorWithColor(context, secondary_hl_color);
+                        CGContextFillRect(context,
+                                          CGRectMake(hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height));
+                        CGContextRestoreGState(context);
+                    }
+                }
+            }
             const auto sel_bg =
                 m_Layout->CalcColumnSelectionBackground(bytes_selection, row_index, column_index, offsets);
             if( sel_bg.first < sel_bg.second )
@@ -262,6 +301,21 @@ static const double g_HexModeViewTopInset = 1.;
         }
 
         // snippet
+        if( secondary_hl_color != nullptr ) {
+            for( const auto &[hl_bytes, hl_chars] : local_highlights ) {
+                if( hl_chars.location < 0 || hl_chars.length <= 0 )
+                    continue;
+                const auto hl_bg = m_Layout->CalcSnippetSelectionBackground(hl_chars, row_index, offsets);
+                if( hl_bg.first < hl_bg.second ) {
+                    CGContextSaveGState(context);
+                    CGContextSetShouldAntialias(context, false);
+                    CGContextSetFillColorWithColor(context, secondary_hl_color);
+                    CGContextFillRect(context,
+                                      CGRectMake(hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height));
+                    CGContextRestoreGState(context);
+                }
+            }
+        }
         const auto sel_bg = m_Layout->CalcSnippetSelectionBackground(chars_selection, row_index, offsets);
         if( sel_bg.first < sel_bg.second )
             [self highlightSelectionWithRect:CGRectMake(
@@ -657,6 +711,12 @@ static const double g_HexModeViewTopInset = 1.;
 
 - (void)selectionHasChanged
 {
+    [self setNeedsDisplay:true];
+}
+
+- (void)setSearchHighlightRanges:(const std::vector<CFRange> &)_ranges
+{
+    m_SearchHighlightRanges = _ranges;
     [self setNeedsDisplay:true];
 }
 

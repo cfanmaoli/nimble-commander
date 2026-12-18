@@ -61,6 +61,12 @@ NSString *ViewControllerSearchInFilePlaceholder()
     return NSLocalizedString(@"Search in file", "Placeholder for search text field in internal viewer");
 }
 
+NSString *ViewControllerSearchInHexPlaceholder()
+{
+    return NSLocalizedString(@"Hex bytes (e.g. 4D 5A) or text",
+                             "Placeholder for search text field in internal viewer hex mode");
+}
+
 NSString *ViewControllerCaseSensitiveSearchMenuTitle()
 {
     return NSLocalizedString(@"Case-sensitive search", "Menu item option in internal viewer search");
@@ -69,6 +75,36 @@ NSString *ViewControllerCaseSensitiveSearchMenuTitle()
 NSString *ViewControllerFindWholePhraseMenuTitle()
 {
     return NSLocalizedString(@"Find whole phrase", "Menu item option in internal viewer search");
+}
+
+NSString *ViewControllerRegexSearchMenuTitle()
+{
+    return NSLocalizedString(@"Regular expression", "Menu item option in internal viewer search");
+}
+
+NSString *ViewControllerFindPreviousTooltip()
+{
+    return NSLocalizedString(@"Find Previous (⇧⌘G)", "Tooltip for previous match button in internal viewer search");
+}
+
+NSString *ViewControllerFindNextTooltip()
+{
+    return NSLocalizedString(@"Find Next (⌘G)", "Tooltip for next match button in internal viewer search");
+}
+
+NSString *ViewControllerRegexTooltip()
+{
+    return NSLocalizedString(@"Regular Expression", "Tooltip for regex toggle button in internal viewer search");
+}
+
+NSString *ViewControllerSearchNotFoundStatus()
+{
+    return NSLocalizedString(@"Not found", "Status text in internal viewer search when no match is found");
+}
+
+NSString *ViewControllerSearchInvalidRegexStatus()
+{
+    return NSLocalizedString(@"Invalid regex", "Status text in internal viewer search when regex is invalid");
 }
 
 NSString *ViewControllerClearRecentsMenuTitle()

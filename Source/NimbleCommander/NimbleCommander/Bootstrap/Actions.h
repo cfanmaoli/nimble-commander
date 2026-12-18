@@ -45,6 +45,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.file.close_other_tabs",                      11'180},
     {"menu.file.find",                                  11'050},
     {"menu.file.find_next",                             11'051},
+    {"menu.file.find_previous",                         11'052},
     {"menu.file.find_with_spotlight",                   11'130},
     {"menu.file.page_setup",                            11'060},
     {"menu.file.print",                                 11'070},
@@ -263,6 +264,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.file.close_other_tabs",                          "⌥⌘w"     }, // alt+cmd+w
     {"menu.file.find",                                      "⌘f"      }, // cmd+f
     {"menu.file.find_next",                                 "⌘g"      }, // cmd+g
+    {"menu.file.find_previous",                             "⇧⌘g"     }, // shift+cmd+g
     {"menu.file.find_with_spotlight",                       "⌥⌘f"     }, // alt+cmd+f
     {"menu.file.page_setup",                                "⇧⌘p"     }, // shift+cmd+p
     {"menu.file.print",                                     ""        }, // legacy action, no menu item

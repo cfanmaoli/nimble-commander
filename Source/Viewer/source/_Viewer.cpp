@@ -1,3 +1,4 @@
+#include "BufferSearch.cpp"
 #include "DataBackend.cpp"
 #include "HexModeFrame.cpp"
 #include "HexModeLayout.cpp"

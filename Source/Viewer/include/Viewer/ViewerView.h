@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 @class NCViewerFooter;
 @class NCViewerSearchView;
@@ -105,6 +106,9 @@ class SettingsStorage;
 
 // Language for syntax highlighting in the text mode.
 @property(nonatomic) std::string language;
+
+// Secondary all-match highlight ranges (global byte offsets, sorted) shown during Viewer search.
+- (void)setSearchHighlightRanges:(std::vector<CFRange>)_ranges;
 
 - (void)scrollToVerticalPosition:(double)_p; // [0..1]
 - (void)scrollToSelection;

@@ -64,7 +64,7 @@ TEST_CASE(PREFIX "BuildMainMenu populates all system menus, references, alternat
     std::vector<NSInteger> tags;
     int alternates = 0;
     CollectMenuTags(refs.main_menu, tags, alternates);
-    CHECK(tags.size() == 145);
+    CHECK(tags.size() == 146);
     CHECK(alternates == 13);
 
     // Verify no duplicate tags exist in the main menu

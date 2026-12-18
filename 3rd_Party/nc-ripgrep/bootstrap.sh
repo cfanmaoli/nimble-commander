@@ -1,0 +1,30 @@
+#!/bin/sh
+set -o pipefail
+set -o xtrace
+set -e
+
+CUR_DIR=$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )
+cd "${CUR_DIR}"
+
+export MACOSX_DEPLOYMENT_TARGET=13.0
+
+cargo test --release
+cargo build --release
+
+mkdir -p ./lib
+cp ./target/release/libnc_ripgrep.a ./lib/libnc_ripgrep.a
+strip -S ./lib/libnc_ripgrep.a
+
+# Verify deployment target is macOS 13.0 and expected C ABI symbols are exported.
+# Use grep -c instead of grep -q to avoid SIGPIPE under `set -o pipefail`.
+test "$(otool -l ./lib/libnc_ripgrep.a | grep -c 'minos 13.0')" -ge 1
+test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_search_dir')" -ge 1
+test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_find_in_buffer')" -ge 1
+test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_find_all_in_buffer')" -ge 1
+test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_validate_regex')" -ge 1
+
+ls -lh ./lib/libnc_ripgrep.a
+
+rm -rf ./target
+
+exit 0

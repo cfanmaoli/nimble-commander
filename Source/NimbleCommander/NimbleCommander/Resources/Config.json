@@ -479,6 +479,7 @@
          */
         "searchCaseSensitive": false,
         "searchForWholePhrase": false,
+        "searchRegex": false,
         
         /**
          * What per-file states viewer should save
