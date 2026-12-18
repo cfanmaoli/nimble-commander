@@ -10,7 +10,6 @@
 #include <Base/UnorderedUtil.h>
 #include <Utility/ActionShortcut.h>
 #include <Utility/ActionsShortcutsManager.h>
-#include <absl/container/inlined_vector.h>
 #include <vector>
 #include <span>
 #include <string_view>
@@ -91,7 +90,7 @@ public:
 private:
     // An unordered list of numeric tags indicating which actions are using a shortcut.
     // An inlined vector is used to avoid memory allocating for such tiny memory blocks.
-    using TagsUsingShortcut = absl::InlinedVector<int, 4>;
+    using TagsUsingShortcut = std::vector<int>;
 
     void ReadOverrideFromConfig();
     void WriteOverridesToConfig() const;

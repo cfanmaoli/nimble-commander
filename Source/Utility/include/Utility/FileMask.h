@@ -5,7 +5,8 @@
 #include <vector>
 #include <variant>
 #include <memory>
-#include <re2/re2.h>
+
+struct nc_rg_regex;
 
 namespace nc::utility {
 
@@ -67,7 +68,7 @@ public:
     bool operator!=(const FileMask &_rhs) const noexcept;
 
 private:
-    using ExtFilter = std::variant<std::shared_ptr<const re2::RE2>, std::string>;
+    using ExtFilter = std::variant<std::shared_ptr<const nc_rg_regex>, std::string>;
 
     static std::string ProduceFormCLowercase(std::string_view _string);
 

@@ -1,5 +1,6 @@
 // Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ActionsShortcutsManager.h"
+#include <algorithm>
 #include <Config/Config.h>
 #include <Config/RapidJSON.h>
 #include <cassert>

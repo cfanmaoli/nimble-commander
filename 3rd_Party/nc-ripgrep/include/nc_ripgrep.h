@@ -113,6 +113,20 @@ int64_t nc_rg_find_all_in_buffer(const uint8_t *haystack,
                                  char *err_buf,
                                  size_t err_buf_len);
 
+// Opaque handle for a compiled linear-time full-string regex matcher (ReDoS-safe).
+typedef struct nc_rg_regex nc_rg_regex_t;
+
+// Compiles a regex pattern anchored to match the full input string (`\A(?:<pattern>)\z`).
+// Returns NULL if the pattern is invalid UTF-8 or invalid regex syntax.
+nc_rg_regex_t *nc_rg_regex_compile_full(const char *pattern, size_t pattern_len);
+
+// Returns true iff the compiled regex matches the entire input byte slice.
+// Thread-safe for concurrent calls on the same nc_rg_regex_t handle.
+bool nc_rg_regex_is_match(const nc_rg_regex_t *re, const char *text, size_t text_len);
+
+// Frees a compiled regex handle returned by nc_rg_regex_compile_full. Safe to call with NULL.
+void nc_rg_regex_free(nc_rg_regex_t *re);
+
 #ifdef __cplusplus
 }
 #endif

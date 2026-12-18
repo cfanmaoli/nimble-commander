@@ -22,6 +22,9 @@ test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_search_dir')" -ge 1
 test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_find_in_buffer')" -ge 1
 test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_find_all_in_buffer')" -ge 1
 test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_validate_regex')" -ge 1
+test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_regex_compile_full')" -ge 1
+test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_regex_is_match')" -ge 1
+test "$(nm -gU ./lib/libnc_ripgrep.a | grep -c '_nc_rg_regex_free')" -ge 1
 
 ls -lh ./lib/libnc_ripgrep.a
 

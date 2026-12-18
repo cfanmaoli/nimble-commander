@@ -857,6 +857,61 @@ pub extern "C" fn nc_rg_find_all_in_buffer(
     }
 }
 
+pub struct NcRgRegex {
+    matcher: RegexMatcher,
+}
+
+#[no_mangle]
+pub extern "C" fn nc_rg_regex_compile_full(pattern: *const c_char, pattern_len: usize) -> *mut NcRgRegex {
+    if pattern.is_null() && pattern_len != 0 {
+        return std::ptr::null_mut();
+    }
+    let pat_bytes = if pattern_len == 0 {
+        &[][..]
+    } else {
+        unsafe { slice::from_raw_parts(pattern as *const u8, pattern_len) }
+    };
+    let Ok(pat_str) = std::str::from_utf8(pat_bytes) else {
+        return std::ptr::null_mut();
+    };
+    // First validate the raw pattern directly with regex-syntax so unbalanced parens like `a)(?:b` cannot escape.
+    if regex_syntax::Parser::new().parse(pat_str).is_err() {
+        return std::ptr::null_mut();
+    }
+    let anchored = format!(r"\A(?:{})\z", pat_str);
+    let Ok(matcher) = RegexMatcherBuilder::new()
+        .multi_line(false)
+        .dot_matches_new_line(false)
+        .build(&anchored)
+    else {
+        return std::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(NcRgRegex { matcher }))
+}
+
+#[no_mangle]
+pub extern "C" fn nc_rg_regex_is_match(re: *const NcRgRegex, text: *const c_char, text_len: usize) -> bool {
+    if re.is_null() || (text.is_null() && text_len != 0) {
+        return false;
+    }
+    let compiled = unsafe { &*re };
+    let bytes = if text_len == 0 {
+        &[][..]
+    } else {
+        unsafe { slice::from_raw_parts(text as *const u8, text_len) }
+    };
+    compiled.matcher.is_match(bytes).unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn nc_rg_regex_free(re: *mut NcRgRegex) {
+    if !re.is_null() {
+        unsafe {
+            drop(Box::from_raw(re));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1019,5 +1074,21 @@ mod tests {
         assert_eq!(col.match_count, 2);
         assert_eq!(col.snippet, "hello needle_here world");
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn full_match_regex_c_abi() {
+        let pat = b"(meow|woof)\\.txt";
+        let re = nc_rg_regex_compile_full(pat.as_ptr() as *const c_char, pat.len());
+        assert!(!re.is_null());
+        assert!(nc_rg_regex_is_match(re, b"meow.txt".as_ptr() as *const c_char, 8));
+        assert!(nc_rg_regex_is_match(re, b"woof.txt".as_ptr() as *const c_char, 8));
+        assert!(!nc_rg_regex_is_match(re, b"xmeow.txt".as_ptr() as *const c_char, 9));
+        assert!(!nc_rg_regex_is_match(re, b"meow.txtx".as_ptr() as *const c_char, 9));
+        nc_rg_regex_free(re);
+
+        // Unbalanced parentheses must fail even with wrapper
+        let bad = b"a)(?:b";
+        assert!(nc_rg_regex_compile_full(bad.as_ptr() as *const c_char, bad.len()).is_null());
     }
 }

@@ -21,12 +21,11 @@ set -e
 ./Sparkle/bootstrap.sh
 ./frozen/bootstrap.sh
 ./pstld/bootstrap.sh
-./abseil/bootstrap.sh
-./re2/bootstrap.sh
 ./libcxxbackport/bootstrap.sh
-./lexilla/bootstrap.sh
 ./unordered_dense/bootstrap.sh
 ./Catch2/bootstrap.sh
 ./rapidjson/bootstrap.sh
 ./magic_enum/bootstrap.sh
 ./libghostty-vt/bootstrap.sh
+./nc-ripgrep/bootstrap.sh
+./tree-sitter/bootstrap.sh
