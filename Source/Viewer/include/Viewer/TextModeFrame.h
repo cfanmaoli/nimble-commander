@@ -91,6 +91,12 @@ public:
      */
     [[nodiscard]] const nc::utility::FontGeometryInfo &FontGeometryInfo() const noexcept;
 
+    /**
+     * Updates syntax highlighting for the existing working set and clears cached CTLines
+     * without re-splitting lines or re-measuring layout bounds.
+     */
+    void UpdateHighlighting(std::shared_ptr<const TextModeWorkingSetHighlighting> _highlighting);
+
 private:
     static constexpr size_t kMaxCachedCTLines = 512;
 

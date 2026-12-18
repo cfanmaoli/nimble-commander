@@ -264,6 +264,33 @@ TEST_CASE(PREFIX "Finds matches straddling small window boundaries and resists o
     CHECK(ascii_search.IsEOF());
 }
 
+TEST_CASE(PREFIX "Case-sensitive UTF-8 fast path matches CJK and emoji across window boundaries")
+{
+    std::string haystack(62, 'a');
+    haystack += reinterpret_cast<const char *>(u8"中文🚀Match");
+    haystack.append(64, 'b');
+
+    const auto mem_file = std::make_shared<GenericMemReadOnlyFile>("", nullptr, haystack);
+    REQUIRE(mem_file->Open(VFSFlags::OF_Read));
+    FileWindow fw{mem_file, 64};
+
+    SearchInFile search{fw};
+    search.SetSearchOptions(SearchInFile::Options::CaseSensitive);
+    const auto needle = CFString(reinterpret_cast<const char *>(u8"中文🚀Match"));
+    search.ToggleTextSearch(*needle, Encoding::ENCODING_UTF8);
+
+    const auto res = search.Search();
+    REQUIRE(res.response == SearchInFile::Response::Found);
+    CHECK(res.location->offset == 62);
+    CHECK(res.location->bytes_len == 15);
+
+    // Wrong case must not match in case-sensitive mode
+    search.MoveCurrentPosition(0);
+    const auto wrong_case = CFString(reinterpret_cast<const char *>(u8"中文🚀match"));
+    search.ToggleTextSearch(*wrong_case, Encoding::ENCODING_UTF8);
+    CHECK(search.Search().response == SearchInFile::Response::NotFound);
+}
+
 static FileWindow MakeFileWindow(std::string_view _data)
 {
     assert(_data.data() != nullptr);

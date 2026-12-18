@@ -73,8 +73,10 @@ private:
 
 InplaceFormCLowercaseString::InplaceFormCLowercaseString(std::string_view _string) noexcept
 {
-    if( !string_needs_normalization(_string) )
+    if( !string_needs_normalization(_string) ) {
         m_View = _string; // using the original string! The characters are not copied.
+        return;
+    }
 
     using base::CFPtr;
     const base::CFStackAllocator allocator;
@@ -231,11 +233,13 @@ bool FileMask::MatchName(std::string_view _name) const noexcept
     if( m_Masks.empty() || _name.empty() )
         return false;
 
-    const InplaceFormCLowercaseString normalized_name(_name);
+    std::optional<InplaceFormCLowercaseString> normalized_name;
     return std::ranges::any_of(m_Masks, [&](auto &m) {
         if( m.index() == 0 ) {
+            if( !normalized_name )
+                normalized_name.emplace(_name);
             const auto &re = std::get<std::shared_ptr<const re2::RE2>>(m);
-            if( re2::RE2::FullMatch(normalized_name.str(), *re) )
+            if( re2::RE2::FullMatch(normalized_name->str(), *re) )
                 return true;
         }
         else {

@@ -30,6 +30,21 @@ std::optional<std::string> ExtractPureAsciiNeedle(CFStringRef _str)
     return out;
 }
 
+std::optional<std::string> ExtractUtf8Needle(CFStringRef _str)
+{
+    if( _str == nullptr )
+        return std::nullopt;
+    const CFIndex len = CFStringGetLength(_str);
+    if( len <= 0 )
+        return std::nullopt;
+    const CFIndex max_bytes = CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
+    std::string out(static_cast<size_t>(max_bytes), '\0');
+    if( !CFStringGetCString(_str, out.data(), max_bytes, kCFStringEncodingUTF8) )
+        return std::nullopt;
+    out.resize(std::strlen(out.c_str()));
+    return out.empty() ? std::nullopt : std::optional<std::string>{std::move(out)};
+}
+
 const uint8_t *FindAsciiRaw(const uint8_t *_haystack, size_t _haystack_len, std::string_view _needle, bool _case_sens)
 {
     if( _needle.empty() || _haystack_len < _needle.size() )
@@ -189,13 +204,17 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
         (m_TextSearchEncoding == utility::Encoding::ENCODING_UTF8) ? size_t{3} : size_t{m_MaximumCodeUnit};
     const size_t raw_tail_overlap = needle_unichars * max_bytes_per_unichar;
 
-    // Fast path for pure-ASCII non-whole-phrase searches in UTF-8 or single-byte encodings:
-    // scans raw window bytes directly without allocating/decoding millions of UniChars per window.
+    // Fast path for non-whole-phrase searches:
+    // - Case-sensitive UTF-8 (including non-ASCII/CJK/emoji) scans raw UTF-8 bytes via memmem().
+    // - Pure-ASCII searches in UTF-8 or single-byte encodings scan raw bytes via FindAsciiRaw().
+    const bool can_use_raw_utf8_cs = !m_SearchOptionsBits.find_whole_phrase && m_SearchOptionsBits.case_sensitive &&
+                                     m_TextSearchEncoding == utility::Encoding::ENCODING_UTF8;
     const bool can_use_raw_ascii =
         !m_SearchOptionsBits.find_whole_phrase && (m_TextSearchEncoding == utility::Encoding::ENCODING_UTF8 ||
                                                    utility::BytesForCodeUnit(m_TextSearchEncoding) == 1);
-    const std::optional<std::string> ascii_needle =
-        can_use_raw_ascii ? ExtractPureAsciiNeedle(m_RequestedTextSearch) : std::nullopt;
+    const std::optional<std::string> raw_needle =
+        can_use_raw_utf8_cs ? ExtractUtf8Needle(m_RequestedTextSearch)
+                            : (can_use_raw_ascii ? ExtractPureAsciiNeedle(m_RequestedTextSearch) : std::nullopt);
 
     while( true ) {
         const size_t file_size = m_File.FileSize();
@@ -219,22 +238,22 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
         if( m_Position < m_File.WindowPos() || m_Position >= m_File.WindowPos() + window_size )
             return Response::IOErr;
 
-        if( ascii_needle && ascii_needle->size() <= window_size ) {
+        if( raw_needle && raw_needle->size() <= window_size ) {
             const auto *const slice_begin = static_cast<const uint8_t *>(m_File.Window()) + left_window_gap;
             const size_t slice_len = window_size - left_window_gap;
             if( const uint8_t *const hit =
-                    FindAsciiRaw(slice_begin, slice_len, *ascii_needle, m_SearchOptionsBits.case_sensitive) ) {
+                    FindAsciiRaw(slice_begin, slice_len, *raw_needle, m_SearchOptionsBits.case_sensitive) ) {
                 const size_t rel_off = static_cast<size_t>(hit - slice_begin);
                 if( _offset != nullptr )
                     *_offset = m_Position + rel_off;
                 if( _bytes_len != nullptr )
-                    *_bytes_len = ascii_needle->size();
-                m_Position = m_Position + rel_off + ascii_needle->size();
+                    *_bytes_len = raw_needle->size();
+                m_Position = m_Position + rel_off + raw_needle->size();
                 return Response::Found;
             }
 
             if( m_File.WindowPos() + window_size < file_size ) {
-                const size_t raw_overlap = !ascii_needle->empty() ? ascii_needle->size() - 1 : 0;
+                const size_t raw_overlap = !raw_needle->empty() ? raw_needle->size() - 1 : 0;
                 const size_t step = (raw_overlap < window_size) ? (window_size - raw_overlap) : size_t{1};
                 m_Position += step;
             }

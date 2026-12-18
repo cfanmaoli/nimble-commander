@@ -639,6 +639,7 @@
 				INFOPLIST_FILE = resources/Highlighter.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Highlighter;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2024 Michael G. Kazakov. All rights reserved.";
+				OTHER_LDFLAGS = "-lfmt -llexilla";
 				PRODUCT_BUNDLE_IDENTIFIER = com.magnumbytes.NimbleCommander.Highlighter;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -656,6 +657,7 @@
 				INFOPLIST_FILE = resources/Highlighter.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Highlighter;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2024 Michael G. Kazakov. All rights reserved.";
+				OTHER_LDFLAGS = "-lfmt -llexilla";
 				PRODUCT_BUNDLE_IDENTIFIER = com.magnumbytes.NimbleCommander.Highlighter;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

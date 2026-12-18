@@ -62,7 +62,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     nc::viewer::hl::SettingsStorage *m_HighlightingSettings;
     std::shared_ptr<const nc::viewer::TextModeWorkingSet> m_WorkingSet;
     std::shared_ptr<nc::viewer::TextModeWorkingSetHighlighting> m_WorkingSetHighlighting;
-    std::shared_ptr<const nc::viewer::TextModeFrame> m_Frame;
+    std::shared_ptr<nc::viewer::TextModeFrame> m_Frame;
     std::string m_Language;
     bool m_LineWrap;
     bool m_EnableSyntaxHighlighting;
@@ -206,7 +206,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     return m_LineWrap ? self.contentsSize.width : g_TextModeWrappingWidth;
 }
 
-- (std::shared_ptr<const nc::viewer::TextModeFrame>)buildLayout
+- (std::shared_ptr<nc::viewer::TextModeFrame>)buildLayout
 {
     using namespace nc::viewer;
     const auto wrapping_width = [self wrappingWidth];
@@ -901,7 +901,12 @@ static int base_index_with_existing_selection(const CFRange _existing_selection,
 
 - (void)highlightingHasChanged
 {
-    m_Frame = [self buildLayout];
+    if( m_Frame && &m_Frame->WorkingSet() == m_WorkingSet.get() ) {
+        m_Frame->UpdateHighlighting(m_WorkingSetHighlighting);
+    }
+    else {
+        m_Frame = [self buildLayout];
+    }
     [self setNeedsDisplay:true];
 }
 
