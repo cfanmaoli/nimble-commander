@@ -271,77 +271,77 @@ using SourceReverseMappingStorage =
     };
 
     const Entry name_entries[] = {
-        {101, NSLocalizedString(@"[N] Name", "")},
-        {102, NSLocalizedString(@"[Nx] The xth character of the name", "")},
-        {103, NSLocalizedString(@"[Nx-y] Characters from the xth to the yth", "")},
-        {104, NSLocalizedString(@"[Nx,y] y characters starting from the xth", "")},
-        {105, NSLocalizedString(@"[Nx-] Characters starting from the xth", "")},
-        {106, NSLocalizedString(@"[N0x-y] Characters from the xth to the yth, padded with zeros", "")},
-        {107, NSLocalizedString(@"[N x-y] Characters from the xth to the yth, padded with spaces", "")},
-        {108, NSLocalizedString(@"[N-x,y] y characters starting from the xth-last", "")},
-        {109, NSLocalizedString(@"[N-x-y] Characters from the x-last to the y-last character", "")},
-        {110, NSLocalizedString(@"[Nx--y] Characters from the xth to the yth-last", "")},
-        {111, NSLocalizedString(@"[N-x-] Characters starting from the xth-last", "")},
+        {.tag = 101, .title = NSLocalizedString(@"[N] Name", "")},
+        {.tag = 102, .title = NSLocalizedString(@"[Nx] The xth character of the name", "")},
+        {.tag = 103, .title = NSLocalizedString(@"[Nx-y] Characters from the xth to the yth", "")},
+        {.tag = 104, .title = NSLocalizedString(@"[Nx,y] y characters starting from the xth", "")},
+        {.tag = 105, .title = NSLocalizedString(@"[Nx-] Characters starting from the xth", "")},
+        {.tag = 106, .title = NSLocalizedString(@"[N0x-y] Characters from the xth to the yth, padded with zeros", "")},
+        {.tag = 107, .title = NSLocalizedString(@"[N x-y] Characters from the xth to the yth, padded with spaces", "")},
+        {.tag = 108, .title = NSLocalizedString(@"[N-x,y] y characters starting from the xth-last", "")},
+        {.tag = 109, .title = NSLocalizedString(@"[N-x-y] Characters from the x-last to the y-last character", "")},
+        {.tag = 110, .title = NSLocalizedString(@"[Nx--y] Characters from the xth to the yth-last", "")},
+        {.tag = 111, .title = NSLocalizedString(@"[N-x-] Characters starting from the xth-last", "")},
     };
     add_submenu(NSLocalizedString(@"Insert Name", ""), name_entries, std::size(name_entries));
 
     const Entry ext_entries[] = {
-        {201, NSLocalizedString(@"[E] Extension", "")},
-        {202, NSLocalizedString(@"[Ex] xth character of the extension", "")},
-        {203, NSLocalizedString(@"[Ex-y] Characters from the xth to the yth", "")},
-        {204, NSLocalizedString(@"[Ex,y] y characters starting from the xth", "")},
-        {205, NSLocalizedString(@"[Ex-] Characters starting from the xth", "")},
-        {206, NSLocalizedString(@"[E0x-y] Characters from the xth to the yth, padded with zeros", "")},
-        {207, NSLocalizedString(@"[E x-y] Characters from the xth to the yth, padded with spaces", "")},
-        {208, NSLocalizedString(@"[E-x,y] y characters starting from the xth-last", "")},
-        {209, NSLocalizedString(@"[E-x-y] Characters from the xth-last to the yth-last", "")},
-        {210, NSLocalizedString(@"[Ex--y] Characters from the xth to the yth-last", "")},
-        {211, NSLocalizedString(@"[E-x-] Characters starting from the xth-last", "")},
+        {.tag = 201, .title = NSLocalizedString(@"[E] Extension", "")},
+        {.tag = 202, .title = NSLocalizedString(@"[Ex] xth character of the extension", "")},
+        {.tag = 203, .title = NSLocalizedString(@"[Ex-y] Characters from the xth to the yth", "")},
+        {.tag = 204, .title = NSLocalizedString(@"[Ex,y] y characters starting from the xth", "")},
+        {.tag = 205, .title = NSLocalizedString(@"[Ex-] Characters starting from the xth", "")},
+        {.tag = 206, .title = NSLocalizedString(@"[E0x-y] Characters from the xth to the yth, padded with zeros", "")},
+        {.tag = 207, .title = NSLocalizedString(@"[E x-y] Characters from the xth to the yth, padded with spaces", "")},
+        {.tag = 208, .title = NSLocalizedString(@"[E-x,y] y characters starting from the xth-last", "")},
+        {.tag = 209, .title = NSLocalizedString(@"[E-x-y] Characters from the xth-last to the yth-last", "")},
+        {.tag = 210, .title = NSLocalizedString(@"[Ex--y] Characters from the xth to the yth-last", "")},
+        {.tag = 211, .title = NSLocalizedString(@"[E-x-] Characters starting from the xth-last", "")},
     };
     add_submenu(NSLocalizedString(@"Insert Extension", ""), ext_entries, std::size(ext_entries));
 
     const Entry filename_entries[] = {
-        {701, NSLocalizedString(@"[A] Filename", "")},
-        {702, NSLocalizedString(@"[Ax] xth character of the filename", "")},
-        {703, NSLocalizedString(@"[Ax-y] Characters from the xth to the yth", "")},
-        {704, NSLocalizedString(@"[Ax,y] y characters starting from the xth", "")},
-        {705, NSLocalizedString(@"[Ax-] Characters starting from the xth", "")},
-        {706, NSLocalizedString(@"[A0x-y] Characters from the xth to the yth, padded with zeros", "")},
-        {707, NSLocalizedString(@"[A x-y] Characters from the xth to the yth, padded with spaces", "")},
-        {708, NSLocalizedString(@"[A-x,y] y characters starting from the xth-last", "")},
-        {709, NSLocalizedString(@"[A-x-y] Characters from the xth-last to the yth-last", "")},
-        {710, NSLocalizedString(@"[Ax--y] Characters from the xth to the yth-last", "")},
-        {711, NSLocalizedString(@"[A-x-] Characters starting from the xth-last", "")},
+        {.tag = 701, .title = NSLocalizedString(@"[A] Filename", "")},
+        {.tag = 702, .title = NSLocalizedString(@"[Ax] xth character of the filename", "")},
+        {.tag = 703, .title = NSLocalizedString(@"[Ax-y] Characters from the xth to the yth", "")},
+        {.tag = 704, .title = NSLocalizedString(@"[Ax,y] y characters starting from the xth", "")},
+        {.tag = 705, .title = NSLocalizedString(@"[Ax-] Characters starting from the xth", "")},
+        {.tag = 706, .title = NSLocalizedString(@"[A0x-y] Characters from the xth to the yth, padded with zeros", "")},
+        {.tag = 707, .title = NSLocalizedString(@"[A x-y] Characters from the xth to the yth, padded with spaces", "")},
+        {.tag = 708, .title = NSLocalizedString(@"[A-x,y] y characters starting from the xth-last", "")},
+        {.tag = 709, .title = NSLocalizedString(@"[A-x-y] Characters from the xth-last to the yth-last", "")},
+        {.tag = 710, .title = NSLocalizedString(@"[Ax--y] Characters from the xth to the yth-last", "")},
+        {.tag = 711, .title = NSLocalizedString(@"[A-x-] Characters starting from the xth-last", "")},
     };
     add_submenu(NSLocalizedString(@"Insert Filename", ""), filename_entries, std::size(filename_entries));
 
     const Entry parent_entries[] = {
-        {801, NSLocalizedString(@"[P] Parent filename", "")},
-        {802, NSLocalizedString(@"[Px] xth character of the filename", "")},
-        {803, NSLocalizedString(@"[Px-y] Characters from the xth to the yth", "")},
-        {804, NSLocalizedString(@"[Px,y] y characters starting from the xth", "")},
-        {805, NSLocalizedString(@"[Px-] Characters starting from the xth", "")},
-        {806, NSLocalizedString(@"[P0x-y] Characters from the xth to the yth, padded with zeros", "")},
-        {807, NSLocalizedString(@"[P x-y] Characters from the xth to the yth, padded with spaces", "")},
-        {808, NSLocalizedString(@"[P-x,y] y characters starting from the xth-last", "")},
-        {809, NSLocalizedString(@"[P-x-y] Characters from the xth-last to the yth-last", "")},
-        {810, NSLocalizedString(@"[Px--y] Characters from the xth to the yth-last", "")},
-        {811, NSLocalizedString(@"[P-x-] Characters starting from the xth-last", "")},
+        {.tag = 801, .title = NSLocalizedString(@"[P] Parent filename", "")},
+        {.tag = 802, .title = NSLocalizedString(@"[Px] xth character of the filename", "")},
+        {.tag = 803, .title = NSLocalizedString(@"[Px-y] Characters from the xth to the yth", "")},
+        {.tag = 804, .title = NSLocalizedString(@"[Px,y] y characters starting from the xth", "")},
+        {.tag = 805, .title = NSLocalizedString(@"[Px-] Characters starting from the xth", "")},
+        {.tag = 806, .title = NSLocalizedString(@"[P0x-y] Characters from the xth to the yth, padded with zeros", "")},
+        {.tag = 807, .title = NSLocalizedString(@"[P x-y] Characters from the xth to the yth, padded with spaces", "")},
+        {.tag = 808, .title = NSLocalizedString(@"[P-x,y] y characters starting from the xth-last", "")},
+        {.tag = 809, .title = NSLocalizedString(@"[P-x-y] Characters from the xth-last to the yth-last", "")},
+        {.tag = 810, .title = NSLocalizedString(@"[Px--y] Characters from the xth to the yth-last", "")},
+        {.tag = 811, .title = NSLocalizedString(@"[P-x-] Characters starting from the xth-last", "")},
     };
     add_submenu(NSLocalizedString(@"Insert Parent Filename", ""), parent_entries, std::size(parent_entries));
 
     const Entry grandparent_entries[] = {
-        {901, NSLocalizedString(@"[G] Grandparent filename", "")},
-        {902, NSLocalizedString(@"[Gx] xth character of the filename", "")},
-        {903, NSLocalizedString(@"[Gx-y] Characters from the xth to the yth", "")},
-        {904, NSLocalizedString(@"[Gx,y] y characters starting from the xth", "")},
-        {905, NSLocalizedString(@"[Gx-] Characters starting from the xth", "")},
-        {906, NSLocalizedString(@"[G0x-y] Characters from the xth to the yth, padded with zeros", "")},
-        {907, NSLocalizedString(@"[G x-y] Characters from the xth to the yth, padded with spaces", "")},
-        {908, NSLocalizedString(@"[G-x,y] y characters starting from the xth-last", "")},
-        {909, NSLocalizedString(@"[G-x-y] Characters from the xth-last to the yth-last", "")},
-        {910, NSLocalizedString(@"[Gx--y] Characters from the xth to the yth-last", "")},
-        {911, NSLocalizedString(@"[G-x-] Characters starting from the xth-last", "")},
+        {.tag = 901, .title = NSLocalizedString(@"[G] Grandparent filename", "")},
+        {.tag = 902, .title = NSLocalizedString(@"[Gx] xth character of the filename", "")},
+        {.tag = 903, .title = NSLocalizedString(@"[Gx-y] Characters from the xth to the yth", "")},
+        {.tag = 904, .title = NSLocalizedString(@"[Gx,y] y characters starting from the xth", "")},
+        {.tag = 905, .title = NSLocalizedString(@"[Gx-] Characters starting from the xth", "")},
+        {.tag = 906, .title = NSLocalizedString(@"[G0x-y] Characters from the xth to the yth, padded with zeros", "")},
+        {.tag = 907, .title = NSLocalizedString(@"[G x-y] Characters from the xth to the yth, padded with spaces", "")},
+        {.tag = 908, .title = NSLocalizedString(@"[G-x,y] y characters starting from the xth-last", "")},
+        {.tag = 909, .title = NSLocalizedString(@"[G-x-y] Characters from the xth-last to the yth-last", "")},
+        {.tag = 910, .title = NSLocalizedString(@"[Gx--y] Characters from the xth to the yth-last", "")},
+        {.tag = 911, .title = NSLocalizedString(@"[G-x-] Characters starting from the xth-last", "")},
     };
     add_submenu(
         NSLocalizedString(@"Insert Grandparent Filename", ""), grandparent_entries, std::size(grandparent_entries));
@@ -349,38 +349,38 @@ using SourceReverseMappingStorage =
     [menu addItem:NSMenuItem.separatorItem];
 
     const Entry time_entries[] = {
-        {301, NSLocalizedString(@"[d] Localized date", "")},
-        {302, NSLocalizedString(@"[Y] Year in 4-digit format", "")},
-        {303, NSLocalizedString(@"[y] Year in 2-digit format", "")},
-        {304, NSLocalizedString(@"[M] Month in 2-digit format", "")},
-        {305, NSLocalizedString(@"[D] Day in 2-digit format", "")},
-        {306, NSLocalizedString(@"[t] Localized time", "")},
-        {307, NSLocalizedString(@"[h] Hours in 2-digit, 24-hour format", "")},
-        {308, NSLocalizedString(@"[m] Minutes in 2-digit format", "")},
-        {309, NSLocalizedString(@"[s] Seconds in 2-digit format", "")},
+        {.tag = 301, .title = NSLocalizedString(@"[d] Localized date", "")},
+        {.tag = 302, .title = NSLocalizedString(@"[Y] Year in 4-digit format", "")},
+        {.tag = 303, .title = NSLocalizedString(@"[y] Year in 2-digit format", "")},
+        {.tag = 304, .title = NSLocalizedString(@"[M] Month in 2-digit format", "")},
+        {.tag = 305, .title = NSLocalizedString(@"[D] Day in 2-digit format", "")},
+        {.tag = 306, .title = NSLocalizedString(@"[t] Localized time", "")},
+        {.tag = 307, .title = NSLocalizedString(@"[h] Hours in 2-digit, 24-hour format", "")},
+        {.tag = 308, .title = NSLocalizedString(@"[m] Minutes in 2-digit format", "")},
+        {.tag = 309, .title = NSLocalizedString(@"[s] Seconds in 2-digit format", "")},
     };
     add_submenu(NSLocalizedString(@"Insert Time", ""), time_entries, std::size(time_entries));
 
     const Entry counter_entries[] = {
-        {501, NSLocalizedString(@"[C] Default counter", "")},
-        {502, NSLocalizedString(@"[Cx] Counter starting at x", "")},
-        {503, NSLocalizedString(@"[Cx+y] -\"\"-, stepping by y ", "")},
-        {504, NSLocalizedString(@"[Cx+y/z] -\"\"-, every z files", "")},
-        {505, NSLocalizedString(@"[Cx+y/z:w] -\"\"-, with width w", "")},
+        {.tag = 501, .title = NSLocalizedString(@"[C] Default counter", "")},
+        {.tag = 502, .title = NSLocalizedString(@"[Cx] Counter starting at x", "")},
+        {.tag = 503, .title = NSLocalizedString(@"[Cx+y] -\"\"-, stepping by y ", "")},
+        {.tag = 504, .title = NSLocalizedString(@"[Cx+y/z] -\"\"-, every z files", "")},
+        {.tag = 505, .title = NSLocalizedString(@"[Cx+y/z:w] -\"\"-, with width w", "")},
     };
     add_submenu(NSLocalizedString(@"Insert Counter", ""), counter_entries, std::size(counter_entries));
 
     const Entry case_entries[] = {
-        {401, NSLocalizedString(@"[U] UPPERCASE", "")},
-        {402, NSLocalizedString(@"[L] lowercase", "")},
-        {403, NSLocalizedString(@"[F] Capitalize Each Word", "")},
-        {404, NSLocalizedString(@"[n] Original case", "")},
+        {.tag = 401, .title = NSLocalizedString(@"[U] UPPERCASE", "")},
+        {.tag = 402, .title = NSLocalizedString(@"[L] lowercase", "")},
+        {.tag = 403, .title = NSLocalizedString(@"[F] Capitalize Each Word", "")},
+        {.tag = 404, .title = NSLocalizedString(@"[n] Original case", "")},
     };
     add_submenu(NSLocalizedString(@"Change Case", ""), case_entries, std::size(case_entries));
 
     const Entry other_entries[] = {
-        {602, NSLocalizedString(@"[[ Opening square bracket", "")},
-        {603, NSLocalizedString(@"]] Closing square bracket", "")},
+        {.tag = 602, .title = NSLocalizedString(@"[[ Opening square bracket", "")},
+        {.tag = 603, .title = NSLocalizedString(@"]] Closing square bracket", "")},
     };
     add_submenu(NSLocalizedString(@"Other", ""), other_entries, std::size(other_entries));
 
@@ -443,14 +443,14 @@ using SourceReverseMappingStorage =
       [content addSubview:cb];
       return cb;
     };
-    auto make_hsep = ^(void) {
+    auto make_hsep = ^() {
       NSBox *const sep = [[NSBox alloc] initWithFrame:NSMakeRect(0., 0., 100., 1.)];
       sep.translatesAutoresizingMaskIntoConstraints = false;
       sep.boxType = NSBoxSeparator;
       [content addSubview:sep];
       return sep;
     };
-    auto make_vsep = ^(void) {
+    auto make_vsep = ^() {
       NSBox *const sep = [[NSBox alloc] initWithFrame:NSMakeRect(0., 0., 1., 100.)];
       sep.translatesAutoresizingMaskIntoConstraints = false;
       sep.boxType = NSBoxSeparator;

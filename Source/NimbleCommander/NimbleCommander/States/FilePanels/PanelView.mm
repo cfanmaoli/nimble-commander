@@ -1902,12 +1902,11 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 {
     const NSRect bounds = self.bounds;
     const CGFloat total = m_IsHorizontal ? bounds.size.width : bounds.size.height;
-    const CGFloat track = std::max<CGFloat>(0.0, total - 2.0 * kBarEndPad);
-    const CGFloat min_thumb =
-        std::min<CGFloat>(track, std::min<CGFloat>(kBarMinThumbLen, std::max<CGFloat>(16.0, track * 0.35)));
+    const CGFloat track = std::max<CGFloat>(0.0, total - (2.0 * kBarEndPad));
+    const CGFloat min_thumb = std::min<CGFloat>({track, kBarMinThumbLen, std::max<CGFloat>(16.0, track * 0.35)});
     const CGFloat thumb = std::clamp<CGFloat>(track * m_Proportion, min_thumb, track);
     const CGFloat travel = std::max<CGFloat>(0.0, track - thumb);
-    const CGFloat offset = kBarEndPad + travel * m_Fraction;
+    const CGFloat offset = kBarEndPad + (travel * m_Fraction);
     if( _track_len )
         *_track_len = track;
     if( _thumb_len )
@@ -1950,8 +1949,11 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
             ? NSMakeRect(thumb_offset, bounds.size.height - edge_inset - pill_thickness, thumb_len, pill_thickness)
             : NSMakeRect(bounds.size.width - edge_inset - pill_thickness, thumb_offset, pill_thickness, thumb_len);
 
-    const CGFloat alpha =
-        m_Dragging ? (is_dark ? 0.68 : 0.62) : (m_Hovered ? (is_dark ? 0.52 : 0.46) : (is_dark ? 0.30 : 0.24));
+    CGFloat alpha = is_dark ? 0.30 : 0.24;
+    if( m_Dragging )
+        alpha = is_dark ? 0.68 : 0.62;
+    else if( m_Hovered )
+        alpha = is_dark ? 0.52 : 0.46;
     NSColor *const thumb_color =
         is_dark ? [NSColor colorWithWhite:1.0 alpha:alpha] : [NSColor colorWithWhite:0.0 alpha:alpha];
     [thumb_color setFill];
@@ -1982,7 +1984,7 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
     if( start_coord < thumb_offset - kBarThumbGrabSlop || start_coord > thumb_offset + thumb_len + kBarThumbGrabSlop ) {
         const CGFloat clicked_fraction =
-            std::clamp<CGFloat>((start_coord - kBarEndPad - thumb_len * 0.5) / travel, 0.0, 1.0);
+            std::clamp<CGFloat>((start_coord - kBarEndPad - (thumb_len * 0.5)) / travel, 0.0, 1.0);
         drag_start_fraction = clicked_fraction;
         [owner scrollToVisualFraction:clicked_fraction horizontal:m_IsHorizontal];
     }
@@ -2278,7 +2280,7 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
     if( _horizontal ) {
         const CGFloat vis_w = std::max<CGFloat>(0.0, clip_bounds.size.width - insets.left - insets.right);
         const CGFloat max_scroll_x = std::max<CGFloat>(0.0, doc_frame.size.width - vis_w);
-        origin.x = -insets.left + clamped * max_scroll_x;
+        origin.x = -insets.left + (clamped * max_scroll_x);
     }
     else {
         const CGFloat vis_h = std::max<CGFloat>(0.0, clip_bounds.size.height - insets.top - insets.bottom);
@@ -2286,7 +2288,7 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
         const bool doc_flipped = doc.isFlipped;
         const CGFloat min_y = doc_flipped ? -insets.top : -insets.bottom;
         const CGFloat raw_frac = doc_flipped ? clamped : (1.0 - clamped);
-        origin.y = min_y + raw_frac * max_scroll_y;
+        origin.y = min_y + (raw_frac * max_scroll_y);
     }
 
     [clip scrollToPoint:origin];
@@ -2537,7 +2539,7 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     const NSRect screen_anchor = [anchor_win convertRectToScreen:win_rect];
 
     const CGFloat max_text_w =
-        std::max<CGFloat>(120.0, std::min<CGFloat>(kHoverMaxWidth, visible_frame.size.width - 2.0 * kHoverPadX));
+        std::max<CGFloat>(120.0, std::min<CGFloat>(kHoverMaxWidth, visible_frame.size.width - (2.0 * kHoverPadX)));
 
     m_Label.font = m_Font;
     m_Label.alignment = m_AlignAbove ? NSTextAlignmentCenter : NSTextAlignmentLeft;
@@ -2547,22 +2549,19 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     const CGFloat text_w = std::min<CGFloat>(max_text_w, std::ceil(cell_size.width) + 2.0);
     const CGFloat text_h = std::ceil(cell_size.height);
 
-    const CGFloat bubble_w = text_w + 2.0 * kHoverPadX;
-    const CGFloat min_h = m_AlignAbove ? (text_h + 2.0 * kHoverPadY)
-                                       : std::max<CGFloat>(screen_anchor.size.height + 2.0, text_h + 2.0 * kHoverPadY);
-    const CGFloat bubble_h = std::max<CGFloat>(min_h, text_h + 2.0 * kHoverPadY);
+    const CGFloat bubble_w = text_w + (2.0 * kHoverPadX);
+    const CGFloat padded_text_h = text_h + (2.0 * kHoverPadY);
+    const CGFloat min_h =
+        m_AlignAbove ? padded_text_h : std::max<CGFloat>(screen_anchor.size.height + 2.0, padded_text_h);
+    const CGFloat bubble_h = std::max<CGFloat>(min_h, padded_text_h);
 
-    CGFloat x = m_AlignAbove ? (NSMidX(screen_anchor) - bubble_w * 0.5) : (screen_anchor.origin.x - kHoverPadX);
-    CGFloat y = m_AlignAbove ? (NSMaxY(screen_anchor) + 4.0) : (NSMidY(screen_anchor) - bubble_h * 0.5);
+    CGFloat x = m_AlignAbove ? (NSMidX(screen_anchor) - (bubble_w * 0.5)) : (screen_anchor.origin.x - kHoverPadX);
+    CGFloat y = m_AlignAbove ? (NSMaxY(screen_anchor) + 4.0) : (NSMidY(screen_anchor) - (bubble_h * 0.5));
 
-    if( x + bubble_w > NSMaxX(visible_frame) )
-        x = NSMaxX(visible_frame) - bubble_w;
-    if( x < NSMinX(visible_frame) )
-        x = NSMinX(visible_frame);
-    if( y + bubble_h > NSMaxY(visible_frame) )
-        y = NSMaxY(visible_frame) - bubble_h;
-    if( y < NSMinY(visible_frame) )
-        y = NSMinY(visible_frame);
+    x = std::min(x, NSMaxX(visible_frame) - bubble_w);
+    x = std::max(x, NSMinX(visible_frame));
+    y = std::min(y, NSMaxY(visible_frame) - bubble_h);
+    y = std::max(y, NSMinY(visible_frame));
 
     const bool is_dark = [anchor_view.effectiveAppearance
                              bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
