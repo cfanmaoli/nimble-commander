@@ -8,16 +8,8 @@
 #include "Appearance.h"
 #include <swift/bridging>
 
-namespace rapidjson {
-template <typename E, typename A>
-class GenericValue;
-template <typename C>
-struct UTF8;
-class CrtAllocator;
-} // namespace rapidjson
-
 namespace nc::config {
-using Value = rapidjson::GenericValue<rapidjson::UTF8<char>, rapidjson::CrtAllocator>;
+class Value;
 }
 
 namespace nc::panel {

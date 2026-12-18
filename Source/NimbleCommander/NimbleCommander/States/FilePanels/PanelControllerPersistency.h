@@ -1,7 +1,7 @@
 // Copyright (C) 2018-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
-#include <Config/RapidJSON_fwd.h>
+#include <Config/Json_fwd.h>
 #include <Utility/NativeFSManager.h>
 #include <NimbleCommander/Core/VFSInstanceManager.h>
 #include "PanelDataPersistency.h"

@@ -1,6 +1,6 @@
 // Copyright (C) 2016-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "History.h"
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <Utility/Encodings.h>
 #include <algorithm>
 
@@ -17,23 +17,23 @@ static constexpr const char *g_ConfigSaveFileLanguage = "viewer.saveFileLanguage
 static nc::config::Value HistoryEntryToJSONObject(const History::Entry &_entry)
 {
     using namespace nc::config;
-    Value o(rapidjson::kObjectType);
-    o.AddMember("path", MakeStandaloneString(_entry.path), g_CrtAllocator);
-    o.AddMember("position", Value(_entry.position), g_CrtAllocator);
-    o.AddMember("wrapping", Value(_entry.wrapping), g_CrtAllocator);
-    o.AddMember("mode", Value(static_cast<int>(_entry.view_mode)), g_CrtAllocator);
-    o.AddMember("encoding", MakeStandaloneString(utility::NameFromEncoding(_entry.encoding)), g_CrtAllocator);
-    o.AddMember("selection_loc", Value(static_cast<int64_t>(_entry.selection.location)), g_CrtAllocator);
-    o.AddMember("selection_len", Value(static_cast<int64_t>(_entry.selection.length)), g_CrtAllocator);
+    Value o(kObjectType);
+    o.AddMember("path", MakeStandaloneString(_entry.path));
+    o.AddMember("position", Value(_entry.position));
+    o.AddMember("wrapping", Value(_entry.wrapping));
+    o.AddMember("mode", Value(static_cast<int>(_entry.view_mode)));
+    o.AddMember("encoding", MakeStandaloneString(utility::NameFromEncoding(_entry.encoding)));
+    o.AddMember("selection_loc", Value(static_cast<int64_t>(_entry.selection.location)));
+    o.AddMember("selection_len", Value(static_cast<int64_t>(_entry.selection.length)));
     if( _entry.language ) {
-        o.AddMember("language", MakeStandaloneString(_entry.language.value()), g_CrtAllocator);
+        o.AddMember("language", MakeStandaloneString(_entry.language.value()));
     }
     return o;
 }
 
 static std::optional<History::Entry> JSONObjectToHistoryEntry(const nc::config::Value &_object)
 {
-    using namespace rapidjson;
+    using namespace nc::config;
     const auto has_string = [&](const char *_key) { return _object.HasMember(_key) && _object[_key].IsString(); };
     const auto has_number = [&](const char *_key) { return _object.HasMember(_key) && _object[_key].IsNumber(); };
     const auto has_bool = [&](const char *_key) { return _object.HasMember(_key) && _object[_key].IsBool(); };
@@ -135,13 +135,13 @@ bool History::Enabled() const
 
 void History::SaveToStateConfig() const
 {
-    nc::config::Value entries(rapidjson::kArrayType);
+    nc::config::Value entries(nc::config::kArrayType);
     {
         const auto lock = std::lock_guard{m_HistoryLock};
         for( auto &e : m_History ) {
             auto o = HistoryEntryToJSONObject(e);
-            if( o.GetType() != rapidjson::kNullType )
-                entries.PushBack(std::move(o), nc::config::g_CrtAllocator);
+            if( o.GetType() != nc::config::kNullType )
+                entries.PushBack(std::move(o));
         }
     }
     m_StateConfig.Set(m_StateConfigPath, entries);
@@ -149,7 +149,7 @@ void History::SaveToStateConfig() const
 
 void History::LoadFromStateConfig()
 {
-    using namespace rapidjson;
+    using namespace nc::config;
     auto entries = m_StateConfig.Get(m_StateConfigPath);
     const auto lock = std::lock_guard{m_HistoryLock};
     if( entries.GetType() == kArrayType ) {

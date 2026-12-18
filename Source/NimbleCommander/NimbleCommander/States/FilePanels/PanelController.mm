@@ -45,7 +45,7 @@
 #include <Panel/QuickSearch.h>
 #include <Panel/Log.h>
 #include "PanelViewHeader.h"
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
 #include <Utility/PathManip.h>

@@ -1,7 +1,7 @@
 // Copyright (C) 2017-2018 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
-#include <Config/RapidJSON_fwd.h>
+#include <Config/Json_fwd.h>
 
 namespace nc::panel::data {
 

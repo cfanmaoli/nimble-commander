@@ -23,7 +23,7 @@ set -e
 ./libcxxbackport/bootstrap.sh
 ./unordered_dense/bootstrap.sh
 ./Catch2/bootstrap.sh
-./rapidjson/bootstrap.sh
+./yyjson/bootstrap.sh
 ./magic_enum/bootstrap.sh
 ./libghostty-vt/bootstrap.sh
 ./nc-ripgrep/bootstrap.sh

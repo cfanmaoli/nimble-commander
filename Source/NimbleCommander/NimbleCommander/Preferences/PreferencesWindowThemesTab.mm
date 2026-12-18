@@ -6,7 +6,7 @@
 #include "PreferencesWindowThemesTabImportSheet.h"
 #include "PreferencesWindowThemesTabModel.h"
 #include "SettingsModernUI.h"
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Core/Theming/ThemePersistence.h>
@@ -16,10 +16,6 @@
 #include <Utility/StringExtras.h>
 #include <algorithm>
 #include <fstream>
-#include <rapidjson/error/en.h>
-#include <rapidjson/memorystream.h>
-#include <rapidjson/prettywriter.h>
-#include <rapidjson/stringbuffer.h>
 #include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 using namespace std::literals;
@@ -543,7 +539,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     if( m_SelectedTheme >= m_ThemeNames.size() )
         return;
     const auto &theme_name = m_ThemeNames[m_SelectedTheme];
-    m_Doc.CopyFrom(*m_Manager->ThemeData(theme_name), nc::config::g_CrtAllocator);
+    m_Doc.CopyFrom(*m_Manager->ThemeData(theme_name));
 
     m_SelectedThemeCanBeRemoved = m_Manager->CanBeRemoved(theme_name);
     m_SelectedThemeCanBeReverted = m_Manager->HasDefaultSettings(theme_name);
@@ -626,9 +622,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 {
     const auto &theme_name = m_ThemeNames.at(m_SelectedTheme);
     if( auto v = m_Manager->ThemeData(theme_name) ) {
-        rapidjson::StringBuffer buffer;
-        rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
-        v->Accept(writer);
+        const std::string json = nc::config::SerializeJSON(*v, true);
 
         NSSavePanel *const panel = [NSSavePanel savePanel];
         panel.nameFieldStringValue = [NSString stringWithUTF8StdString:theme_name];
@@ -641,7 +635,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
                                                                      error:nil];
         if( [panel runModal] == NSModalResponseOK )
             if( panel.URL != nil ) {
-                NSData *const data = [NSData dataWithBytes:buffer.GetString() length:buffer.GetSize()];
+                NSData *const data = [NSData dataWithBytes:json.data() length:json.size()];
                 [data writeToURL:panel.URL atomically:true];
             }
     }
@@ -654,10 +648,10 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
             return;
         const std::string str{static_cast<const char *>(d.bytes), d.length};
 
-        auto doc = std::make_shared<rapidjson::Document>();
-        const rapidjson::ParseResult ok = doc->Parse<rapidjson::kParseCommentsFlag>(str.c_str());
-        if( !ok )
+        auto parsed = nc::config::ParseJSON(str, true);
+        if( !parsed )
             return;
+        auto doc = std::make_shared<nc::config::Document>(std::move(*parsed.value));
 
         PreferencesWindowThemesTabImportSheet *const sheet = [[PreferencesWindowThemesTabImportSheet alloc] init];
         sheet.importAsName = url.lastPathComponent.stringByDeletingPathExtension;
@@ -675,10 +669,8 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
                                          ? strong_self->m_ThemeNames[strong_self->m_SelectedTheme]
                                          : std::string(sheet.importAsName.UTF8String ?: "");
 
-                   nc::config::Document sdoc;
-                   sdoc.CopyFrom(*doc, nc::config::g_CrtAllocator);
-                   const bool result = sheet.overwriteCurrentTheme ? strong_self->m_Manager->ImportThemeData(name, sdoc)
-                                                                   : strong_self->m_Manager->AddTheme(name, sdoc);
+                   const bool result = sheet.overwriteCurrentTheme ? strong_self->m_Manager->ImportThemeData(name, *doc)
+                                                                   : strong_self->m_Manager->AddTheme(name, *doc);
 
                    if( result )
                        [strong_self reloadAll];

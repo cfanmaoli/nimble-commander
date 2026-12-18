@@ -4,7 +4,7 @@
 #include <Panel/Log.h>
 #include "ThemePersistence.h"
 #include <Utility/HexadecimalColor.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 
 namespace nc {
 

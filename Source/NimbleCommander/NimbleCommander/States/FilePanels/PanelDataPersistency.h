@@ -3,7 +3,7 @@
 
 #include <VFS/VFS.h>
 #include <Panel/NetworkConnectionsManager.h>
-#include <Config/RapidJSON_fwd.h>
+#include <Config/Json_fwd.h>
 #include <any>
 #include <vector>
 

@@ -1,11 +1,10 @@
 // Copyright (C) 2022 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
 #include <NimbleCommander/Core/Theming/Theme.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <Utility/HexadecimalColor.h>
 #include <Utility/FontExtras.h>
 #include <Panel/UI/PanelViewPresentationItemsColoringFilter.h>
-#include <rapidjson/error/en.h>
 
 #include <algorithm>
 #include <clocale>
@@ -26,16 +25,13 @@ static nc::config::Value JSONToObj(std::string_view _json)
     const std::string json = ReplQuotes(_json);
 
     if( json.empty() )
-        return nc::config::Value(rapidjson::kNullType);
+        return nc::config::Value(nc::config::kNullType);
 
-    rapidjson::Document doc;
-    const rapidjson::ParseResult ok = doc.Parse<rapidjson::kParseCommentsFlag>(json.data(), json.length());
-    if( !ok ) {
-        throw std::invalid_argument{rapidjson::GetParseError_En(ok.Code())};
+    auto parsed = nc::config::ParseJSON(json, true);
+    if( !parsed ) {
+        throw std::invalid_argument{parsed.error};
     }
-    nc::config::Value res;
-    res.CopyFrom(doc, nc::config::g_CrtAllocator);
-    return res;
+    return std::move(*parsed.value);
 }
 
 TEST_CASE(PREFIX "Constructs from JSON")

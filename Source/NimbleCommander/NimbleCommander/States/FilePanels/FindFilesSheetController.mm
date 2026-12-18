@@ -2,7 +2,7 @@
 #include "FindFilesSheetController.h"
 #include <Base/DispatchGroup.h>
 #include <Base/dispatch_cpp.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Core/VFSInstanceManager.h>
 #include <NimbleCommander/Core/VFSInstancePromise.h>
@@ -103,17 +103,17 @@ public:
     FindFilesSheetComboHistory(int _max, const char *_config_path) : m_Max(_max), m_Path(_config_path)
     {
         auto arr = StateConfig().Get(m_Path);
-        if( arr.GetType() == rapidjson::kArrayType )
+        if( arr.GetType() == nc::config::kArrayType )
             for( auto i = arr.Begin(), e = arr.End(); i != e; ++i )
-                if( i->GetType() == rapidjson::kStringType )
+                if( i->GetType() == nc::config::kStringType )
                     emplace_back(i->GetString());
     }
 
     ~FindFilesSheetComboHistory()
     {
-        nc::config::Value arr(rapidjson::kArrayType);
+        nc::config::Value arr(nc::config::kArrayType);
         for( const auto &s : *this )
-            arr.PushBack(nc::config::Value(s.c_str(), nc::config::g_CrtAllocator), nc::config::g_CrtAllocator);
+            arr.PushBack(nc::config::Value(s));
         StateConfig().Set(m_Path, arr);
     }
 

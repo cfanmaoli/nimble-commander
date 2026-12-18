@@ -11,6 +11,63 @@ using nc::config::Token;
 static std::shared_ptr<NonPersistentOverwritesStorage> MakeDummyStorage();
 static std::shared_ptr<NonPersistentOverwritesStorage> MakeDummyStorage(std::string_view _value);
 
+TEST_CASE("Config Json Value parses comments, compares numbers across signedness, and round-trips")
+{
+    using namespace nc::config;
+    const auto parsed = ParseJSON(R"({
+        // line comment
+        "pos": 42,
+        /* block comment */
+        "neg": -7,
+        "big": 18446744073709551615,
+        "flt": 3.5,
+        "flag": true,
+        "arr": [1, "two", null,],
+    })",
+                                  true);
+    REQUIRE(parsed);
+    const Value &root = *parsed.value;
+    REQUIRE(root.IsObject());
+    CHECK(root["pos"].IsInt());
+    CHECK(root["pos"].IsUint());
+    CHECK(root["pos"].GetInt() == 42);
+    CHECK(root["pos"] == Value(42));
+    CHECK(root["pos"] == Value(42U));
+    CHECK(root["neg"].IsInt());
+    CHECK_FALSE(root["neg"].IsUint());
+    CHECK(root["neg"].GetInt() == -7);
+    CHECK(root["big"].IsUint64());
+    CHECK_FALSE(root["big"].IsInt64());
+    CHECK(root["big"].GetUint64() == std::numeric_limits<uint64_t>::max());
+    CHECK(root["flt"].IsDouble());
+    CHECK(root["flt"].GetDouble() == 3.5);
+    CHECK(root["flag"].IsTrue());
+    CHECK(root["arr"].IsArray());
+    CHECK(root["arr"].Size() == 3);
+    CHECK(root["arr"][1] == "two");
+    CHECK(root["arr"][2].IsNull());
+
+    // Order-independent object equality
+    Value reordered{kObjectType};
+    reordered.AddMember("b", Value(2));
+    reordered.AddMember("a", Value(1));
+    Value ordered{kObjectType};
+    ordered.AddMember("a", Value(1));
+    ordered.AddMember("b", Value(2));
+    CHECK(ordered == reordered);
+
+    // Round-trip serialization
+    const std::string serialized = SerializeJSON(root, true);
+    const auto reparsed = ParseJSON(serialized, false);
+    REQUIRE(reparsed);
+    CHECK(*reparsed.value == root);
+
+    // Invalid JSON reports error
+    const auto bad = ParseJSON("{\"a\": ", true);
+    CHECK_FALSE(bad);
+    CHECK_FALSE(bad.error.empty());
+}
+
 TEST_CASE("Config accepts an empty defaults document")
 {
     const ConfigImpl config{"", MakeDummyStorage()};
@@ -69,14 +126,14 @@ TEST_CASE("Config.Get returns a valid value or kNullType")
     auto json = R"({"abra": {"cadabra": {"alakazam": 42} } })";
     const ConfigImpl config{json, MakeDummyStorage()};
 
-    CHECK(config.Get("abra").GetType() == rapidjson::Type::kObjectType);
-    CHECK(config.Get("abra.cadabra").GetType() == rapidjson::Type::kObjectType);
-    CHECK(config.Get("abra.cadabra.alakazam").GetType() == rapidjson::Type::kNumberType);
-    CHECK(config.Get("abra.cadabra.alakazamiwhef").GetType() == rapidjson::Type::kNullType);
-    CHECK(config.Get("").GetType() == rapidjson::Type::kNullType);
-    CHECK(config.Get("oisjhcvpowhp").GetType() == rapidjson::Type::kNullType);
-    CHECK(config.Get("!@#$$#^*^&(*&(^$%").GetType() == rapidjson::Type::kNullType);
-    CHECK(config.Get("......").GetType() == rapidjson::Type::kNullType);
+    CHECK(config.Get("abra").GetType() == nc::config::Type::Object);
+    CHECK(config.Get("abra.cadabra").GetType() == nc::config::Type::Object);
+    CHECK(config.Get("abra.cadabra.alakazam").GetType() == nc::config::Type::Number);
+    CHECK(config.Get("abra.cadabra.alakazamiwhef").GetType() == nc::config::Type::Null);
+    CHECK(config.Get("").GetType() == nc::config::Type::Null);
+    CHECK(config.Get("oisjhcvpowhp").GetType() == nc::config::Type::Null);
+    CHECK(config.Get("!@#$$#^*^&(*&(^$%").GetType() == nc::config::Type::Null);
+    CHECK(config.Get("......").GetType() == nc::config::Type::Null);
 }
 
 TEST_CASE("Config returns a valid boolean value or false")
@@ -249,7 +306,7 @@ TEST_CASE("Config can returns default values when an overwrite exists")
     auto json1 = "{\"abra\": 42}";
     auto json2 = "{\"abra\": 80}";
     const ConfigImpl config{json1, MakeDummyStorage(json2)};
-    REQUIRE(config.GetDefault("abra").GetType() == rapidjson::Type::kNumberType);
+    REQUIRE(config.GetDefault("abra").GetType() == nc::config::Type::Number);
     CHECK(config.GetDefault("abra").GetInt() == 42);
 }
 

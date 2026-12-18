@@ -5,11 +5,9 @@
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 
 #include <NimbleCommander/Core/Theming/SystemThemeDetector.h>
-
-#include <rapidjson/error/en.h>
 
 #include <algorithm>
 #include <cmath>
@@ -45,16 +43,13 @@ static std::shared_ptr<NonPersistentOverwritesStorage> MakeOverwritesStorage(std
 static nc::config::Value JSONToObj(std::string_view _json)
 {
     if( _json.empty() )
-        return nc::config::Value(rapidjson::kNullType);
+        return nc::config::Value(nc::config::kNullType);
 
-    rapidjson::Document doc;
-    const rapidjson::ParseResult ok = doc.Parse<rapidjson::kParseCommentsFlag>(_json.data(), _json.length());
-    if( !ok ) {
-        throw std::invalid_argument{rapidjson::GetParseError_En(ok.Code())};
+    auto parsed = nc::config::ParseJSON(_json, true);
+    if( !parsed ) {
+        throw std::invalid_argument{parsed.error};
     }
-    nc::config::Value res;
-    res.CopyFrom(doc, nc::config::g_CrtAllocator);
-    return res;
+    return std::move(*parsed.value);
 }
 
 TEST_CASE(PREFIX "Constructs from config")
@@ -448,9 +443,8 @@ const nc::config::Document &BundledConfigDoc()
             std::filesystem::path(__FILE__).parent_path().parent_path() / "Resources" / "Config.json";
         std::ifstream stream(path);
         const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-        auto d = std::make_unique<nc::config::Document>();
-        d->Parse<rapidjson::kParseCommentsFlag>(text.c_str());
-        return d;
+        auto parsed = nc::config::ParseJSON(text, true);
+        return std::make_unique<nc::config::Document>(parsed ? std::move(*parsed.value) : nc::config::Document{});
     }();
     return *doc;
 }
@@ -458,7 +452,7 @@ const nc::config::Document &BundledConfigDoc()
 const nc::config::Value *BundledThemesArray()
 {
     const auto &doc = BundledConfigDoc();
-    if( doc.HasParseError() || !doc.IsObject() )
+    if( !doc.IsObject() )
         return nullptr;
     const auto themes_it = doc.FindMember("themes");
     if( themes_it == doc.MemberEnd() || !themes_it->value.IsObject() )

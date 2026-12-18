@@ -10,7 +10,7 @@
 #include "../PanelController.h"
 #include <VFS/VFS.h>
 #include <NimbleCommander/Bootstrap/Config.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <ankerl/unordered_dense.h>
 #include <mutex>
 #include <bit>
@@ -142,7 +142,7 @@ void SelectAllByMask::Perform(PanelController *_target, id /*_sender*/) const
     };
     view.onClearHistory = [] {
         using namespace nc::config;
-        const Value arr(rapidjson::kArrayType);
+        const Value arr(kArrayType);
         StateConfig().Set(g_SelectWithMaskHistoryPath, arr);
     };
 

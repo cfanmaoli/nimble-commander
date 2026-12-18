@@ -1,6 +1,6 @@
 // Copyright (C) 2015-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ObjCBridge.h"
-#include "RapidJSON.h"
+#include "Json.h"
 #include <Utility/ObjCpp.h>
 
 using nc::config::Config;
@@ -43,13 +43,13 @@ using nc::config::Config;
 {
     auto v = _config.Get(key_path);
     switch( v.GetType() ) {
-        case rapidjson::kTrueType:
+        case nc::config::Type::True:
             return [NSNumber numberWithBool:true];
-        case rapidjson::kFalseType:
+        case nc::config::Type::False:
             return [NSNumber numberWithBool:false];
-        case rapidjson::kStringType:
+        case nc::config::Type::String:
             return [NSString stringWithUTF8String:v.GetString()];
-        case rapidjson::kNumberType:
+        case nc::config::Type::Number:
             if( v.IsInt() )
                 return [NSNumber numberWithInt:v.GetInt()];
             else if( v.IsUint() )

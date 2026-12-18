@@ -2,7 +2,7 @@
 #pragma once
 
 #include "Config.h"
-#include "RapidJSON.h"
+#include "Json.h"
 #include <Base/spinlock.h>
 #include <Base/intrusive_ptr.h>
 #include <Base/UnorderedUtil.h>
@@ -77,8 +77,8 @@ private:
     using ObserversPtr = base::intrusive_ptr<const Observers>;
 
     void DropToken(unsigned long _number) override;
-    const rapidjson::Value *FindInDocument_Unlocked(std::string_view _path) const noexcept;
-    const rapidjson::Value *FindInDefaults_Unlocked(std::string_view _path) const noexcept;
+    const Value *FindInDocument_Unlocked(std::string_view _path) const noexcept;
+    const Value *FindInDefaults_Unlocked(std::string_view _path) const noexcept;
     void SetInternal(std::string_view _path, const Value &_value);
     bool ReplaceOrInsert(std::string_view _path, const Value &_value);
     void InsertObserver(std::string_view _path, ObserverPtr _observer);
@@ -94,9 +94,9 @@ private:
     void OverwritesDidChange();
     void ReloadOverwrites();
 
-    rapidjson::Document m_Defaults;
+    Value m_Defaults;
 
-    rapidjson::Document m_Document;
+    Value m_Document;
     mutable spinlock m_DocumentLock;
 
     using ObserversStorage =

@@ -184,8 +184,7 @@ static std::shared_ptr<const nc_rg_regex> CompileFullRegex(std::string_view _pat
     nc_rg_regex_t *const raw = nc_rg_regex_compile_full(_pattern.data(), _pattern.size());
     if( raw == nullptr )
         return nullptr;
-    return std::shared_ptr<const nc_rg_regex>(
-        raw, [](const nc_rg_regex *_re) noexcept { nc_rg_regex_free(const_cast<nc_rg_regex_t *>(_re)); });
+    return {raw, [](const nc_rg_regex *_re) noexcept { nc_rg_regex_free(const_cast<nc_rg_regex_t *>(_re)); }};
 }
 
 FileMask::FileMask(const std::string_view _mask, const Type _type) : m_Mask(_mask)

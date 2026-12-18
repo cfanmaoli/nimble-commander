@@ -7,7 +7,7 @@
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Bootstrap/NativeVFSHostInstance.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <NimbleCommander/Core/Alert.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <NimbleCommander/Core/SandboxManager.h>
@@ -141,7 +141,7 @@ static NSString *TitleForData(const data::Model *_data);
 - (void)restoreDefaultPanelOptions
 {
     const auto defaults = StateConfig().Get(g_InitialStatePath);
-    if( defaults.GetType() != rapidjson::kObjectType )
+    if( defaults.GetType() != nc::config::kObjectType )
         return;
 
     const auto left_it = defaults.FindMember(g_InitialStateLeftDefaults);
@@ -506,10 +506,9 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
 static nc::config::Value EncodePanelsStates(const std::vector<PanelController *> &_left,
                                             const std::vector<PanelController *> &_right)
 {
-    using namespace rapidjson;
-    nc::config::Value json{kArrayType};
-    nc::config::Value left{kArrayType};
-    nc::config::Value right{kArrayType};
+    nc::config::Value json{nc::config::kArrayType};
+    nc::config::Value left{nc::config::kArrayType};
+    nc::config::Value right{nc::config::kArrayType};
 
     const auto encoding_opts = ControllerStateEncoding::EncodeEverything;
     PanelDataPersistency persistency(*NCAppDelegate.me.networkConnectionsManager); // TODO: evil, fix
@@ -517,39 +516,34 @@ static nc::config::Value EncodePanelsStates(const std::vector<PanelController *>
     // NOLINTBEGIN(misc-const-correctness)
 
     for( PanelController *pc : _left )
-        if( auto v = ControllerStateJSONEncoder{pc, persistency}.Encode(encoding_opts); v.GetType() != kNullType )
-            left.PushBack(std::move(v), nc::config::g_CrtAllocator);
+        if( auto v = ControllerStateJSONEncoder{pc, persistency}.Encode(encoding_opts);
+            v.GetType() != nc::config::kNullType )
+            left.PushBack(std::move(v));
 
     for( PanelController *pc : _right )
-        if( auto v = ControllerStateJSONEncoder{pc, persistency}.Encode(encoding_opts); v.GetType() != kNullType )
-            right.PushBack(std::move(v), nc::config::g_CrtAllocator);
+        if( auto v = ControllerStateJSONEncoder{pc, persistency}.Encode(encoding_opts);
+            v.GetType() != nc::config::kNullType )
+            right.PushBack(std::move(v));
 
     // NOLINTEND(misc-const-correctness)
 
-    json.PushBack(std::move(left), nc::config::g_CrtAllocator);
-    json.PushBack(std::move(right), nc::config::g_CrtAllocator);
+    json.PushBack(std::move(left));
+    json.PushBack(std::move(right));
 
     return json;
 }
 
 static nc::config::Value EncodeUIState(MainWindowFilePanelState *_state)
 {
-    using namespace rapidjson;
     using namespace nc::config;
     nc::config::Value ui{kObjectType};
 
-    ui.AddMember(MakeStandaloneString(g_ResorationUISelectedLeftTab),
-                 nc::config::Value(_state.leftTabbedHolder.selectedIndex),
-                 g_CrtAllocator);
+    ui.AddMember(g_ResorationUISelectedLeftTab, nc::config::Value(_state.leftTabbedHolder.selectedIndex));
 
-    ui.AddMember(MakeStandaloneString(g_ResorationUISelectedRightTab),
-                 nc::config::Value(_state.rightTabbedHolder.selectedIndex),
-                 g_CrtAllocator);
+    ui.AddMember(g_ResorationUISelectedRightTab, nc::config::Value(_state.rightTabbedHolder.selectedIndex));
 
     const auto right_side_selected = [_state isRightController:_state.activePanelController];
-    ui.AddMember(MakeStandaloneString(g_ResorationUIFocusedSide),
-                 MakeStandaloneString(right_side_selected ? "right" : "left"),
-                 g_CrtAllocator);
+    ui.AddMember(g_ResorationUIFocusedSide, MakeStandaloneString(right_side_selected ? "right" : "left"));
 
     return ui;
 }
@@ -563,24 +557,16 @@ static const std::string &SessionTag()
 
 - (nc::config::Value)encodeRestorableState
 {
-    using namespace rapidjson;
-    nc::config::Value json{kObjectType};
+    nc::config::Value json{nc::config::kObjectType};
 
-    json.AddMember(nc::config::MakeStandaloneString(nc::bootstrap::g_WindowStateSessionKey),
-                   nc::config::MakeStandaloneString(SessionTag()),
-                   nc::config::g_CrtAllocator);
+    json.AddMember(nc::bootstrap::g_WindowStateSessionKey, nc::config::MakeStandaloneString(SessionTag()));
     const int64_t written_at =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
             .count();
-    json.AddMember(nc::config::MakeStandaloneString(nc::bootstrap::g_WindowStateWrittenAtKey),
-                   nc::config::Value(written_at),
-                   nc::config::g_CrtAllocator);
+    json.AddMember(nc::bootstrap::g_WindowStateWrittenAtKey, nc::config::Value(written_at));
 
-    json.AddMember(nc::config::MakeStandaloneString(g_ResorationPanelsKey),
-                   EncodePanelsStates(m_LeftPanelControllers, m_RightPanelControllers),
-                   nc::config::g_CrtAllocator);
-    json.AddMember(
-        nc::config::MakeStandaloneString(g_ResorationUIKey), EncodeUIState(self), nc::config::g_CrtAllocator);
+    json.AddMember(g_ResorationPanelsKey, EncodePanelsStates(m_LeftPanelControllers, m_RightPanelControllers));
+    json.AddMember(g_ResorationUIKey, EncodeUIState(self));
 
     return json;
 }
@@ -703,18 +689,17 @@ static const std::string &SessionTag()
     PanelDataPersistency persistency(*NCAppDelegate.me.networkConnectionsManager); // TODO: evil, fix
 
     auto left_panel_options = ControllerStateJSONEncoder{left_panel, persistency}.Encode(to_encode);
-    if( left_panel_options.GetType() == rapidjson::kNullType )
+    if( left_panel_options.GetType() == nc::config::kNullType )
         return;
 
     auto right_panel_options = ControllerStateJSONEncoder{right_panel, persistency}.Encode(to_encode);
-    if( right_panel_options.GetType() == rapidjson::kNullType )
+    if( right_panel_options.GetType() == nc::config::kNullType )
         return;
 
-    using namespace rapidjson;
     using namespace nc::config;
     nc::config::Value json{kObjectType};
-    json.AddMember(MakeStandaloneString(g_InitialStateLeftDefaults), std::move(left_panel_options), g_CrtAllocator);
-    json.AddMember(MakeStandaloneString(g_InitialStateRightDefaults), std::move(right_panel_options), g_CrtAllocator);
+    json.AddMember(g_InitialStateLeftDefaults, std::move(left_panel_options));
+    json.AddMember(g_InitialStateRightDefaults, std::move(right_panel_options));
 
     StateConfig().Set(g_InitialStatePath, json);
 }

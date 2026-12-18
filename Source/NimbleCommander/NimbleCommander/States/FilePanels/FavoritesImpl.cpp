@@ -6,7 +6,7 @@
 #include <Base/algo.h>
 #include <Base/dispatch_cpp.h>
 #include <NimbleCommander/Bootstrap/Config.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <Utility/PathManip.h>
 
 #include "FavoriteComposing.h"
@@ -165,19 +165,18 @@ std::vector<FavoriteLocationsStorage::Favorite> FavoriteLocationsStorageImpl::Fa
 
 config::Value FavoriteLocationsStorageImpl::VisitToJSON(const Visit &_visit)
 {
-    using namespace rapidjson;
     using namespace nc::config;
 
     Value json(kObjectType);
 
     if( auto l = m_Persistency.LocationToJSON(_visit.location->hosts_stack); l.GetType() != kNullType )
-        json.AddMember(MakeStandaloneString("location"), std::move(l), g_CrtAllocator);
+        json.AddMember("location", std::move(l));
     else
         return Value{kNullType};
 
-    json.AddMember(MakeStandaloneString("visits_count"), Value{_visit.visits_count}, g_CrtAllocator);
+    json.AddMember("visits_count", Value{_visit.visits_count});
 
-    json.AddMember(MakeStandaloneString("last_visit"), Value{static_cast<int64_t>(_visit.last_visit)}, g_CrtAllocator);
+    json.AddMember("last_visit", Value{static_cast<int64_t>(_visit.last_visit)});
 
     return json;
 }
@@ -213,17 +212,16 @@ std::optional<FavoriteLocationsStorageImpl::Visit> FavoriteLocationsStorageImpl:
 
 config::Value FavoriteLocationsStorageImpl::FavoriteToJSON(const Favorite &_favorite)
 {
-    using namespace rapidjson;
     using namespace nc::config;
     Value json(kObjectType);
 
     if( auto l = m_Persistency.LocationToJSON(_favorite.location->hosts_stack); l.GetType() != kNullType )
-        json.AddMember(MakeStandaloneString("location"), std::move(l), g_CrtAllocator);
+        json.AddMember("location", std::move(l));
     else
         return Value{kNullType};
 
     if( !_favorite.title.empty() )
-        json.AddMember(MakeStandaloneString("title"), MakeStandaloneString(_favorite.title), g_CrtAllocator);
+        json.AddMember("title", MakeStandaloneString(_favorite.title));
 
     return json;
 }
@@ -258,7 +256,6 @@ FavoriteLocationsStorageImpl::JSONToFavorite(const config::Value &_json)
 void FavoriteLocationsStorageImpl::StoreData(config::Config &_config, const char *_path)
 {
     dispatch_assert_main_queue();
-    using namespace rapidjson;
     using namespace nc::config;
     Value json(kObjectType);
     const auto now = time(nullptr);
@@ -266,17 +263,17 @@ void FavoriteLocationsStorageImpl::StoreData(config::Config &_config, const char
     Value manual(kArrayType);
     for( const auto &favorite : m_Favorites )
         if( auto v = FavoriteToJSON(favorite); v.GetType() != kNullType )
-            manual.PushBack(std::move(v), g_CrtAllocator);
+            manual.PushBack(std::move(v));
 
-    json.AddMember(MakeStandaloneString("manual"), std::move(manual), g_CrtAllocator);
+    json.AddMember("manual", std::move(manual));
 
     Value automatic(kArrayType);
     for( const auto &visit : m_Visits )
         if( visit.second.last_visit + g_MaxTimeRange > now )
             if( auto v = VisitToJSON(visit.second); v.GetType() != kNullType )
-                automatic.PushBack(std::move(v), g_CrtAllocator);
+                automatic.PushBack(std::move(v));
 
-    json.AddMember(MakeStandaloneString("automatic"), std::move(automatic), g_CrtAllocator);
+    json.AddMember("automatic", std::move(automatic));
 
     _config.Set(_path, json);
 }
@@ -293,7 +290,7 @@ void FavoriteLocationsStorageImpl::LoadData(config::Config &_config, const char 
 
     if( json.HasMember("automatic") && json["automatic"].IsArray() ) {
         auto &automatic = json["automatic"];
-        for( int i = 0, e = automatic.Size(); i != e; ++i )
+        for( size_t i = 0, e = automatic.Size(); i != e; ++i )
             if( auto v = JSONToVisit(automatic[i]) ) {
                 const auto fp_string = m_Persistency.MakeFootprintString(v->location->hosts_stack);
                 const auto fp = std::hash<std::string>()(fp_string);
@@ -303,7 +300,7 @@ void FavoriteLocationsStorageImpl::LoadData(config::Config &_config, const char 
 
     if( json.HasMember("manual") && json["manual"].IsArray() ) {
         auto &manual = json["manual"];
-        for( int i = 0, e = manual.Size(); i != e; ++i ) {
+        for( size_t i = 0, e = manual.Size(); i != e; ++i ) {
             if( auto f = JSONToFavorite(manual[i]) )
                 m_Favorites.emplace_back(std::move(*f));
         }

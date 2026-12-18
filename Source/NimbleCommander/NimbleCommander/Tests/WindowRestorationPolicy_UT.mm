@@ -14,10 +14,9 @@ namespace {
 
 nc::config::Document Parse(const std::string &_json)
 {
-    nc::config::Document doc;
-    doc.Parse(_json.c_str());
-    REQUIRE(!doc.HasParseError());
-    return doc;
+    auto parsed = nc::config::ParseJSON(_json, false);
+    REQUIRE(parsed);
+    return std::move(*parsed.value);
 }
 
 // A restorable state with one tab per pane and the given metadata members (a JSON fragment, may be empty).

@@ -11,7 +11,7 @@
 #include <VFS/NetSFTP.h>
 #include "SFTPConnectionOptions.h"
 #include <VFS/NetWebDAV.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <NimbleCommander/GeneralUI/AskForPasswordWindowController.h>
 #include <Base/spinlock.h>
 #include <Base/dispatch_cpp.h>
@@ -43,68 +43,66 @@ static void SortByMRU(std::vector<NetworkConnectionsManager::Connection> &_value
 static config::Value FillBasicConnectionInfoInJSONObject(const char *_type,
                                                          const NetworkConnectionsManager::BaseConnection &_bc)
 {
-    auto &alloc = config::g_CrtAllocator;
-    config::Value cv(rapidjson::kObjectType);
+    config::Value cv(config::kObjectType);
 
-    cv.AddMember("type", config::Value(_type, alloc), alloc);
-    cv.AddMember("title", config::Value(_bc.title, alloc), alloc);
-    cv.AddMember("uuid", config::Value(_bc.uuid.ToString(), alloc), alloc);
+    cv.AddMember("type", config::Value(_type));
+    cv.AddMember("title", config::Value(_bc.title));
+    cv.AddMember("uuid", config::Value(_bc.uuid.ToString()));
     return cv;
 }
 
 static config::Value ConnectionToJSONObject(NetworkConnectionsManager::Connection _c)
 {
-    auto &alloc = config::g_CrtAllocator;
     using value = config::Value;
 
     if( _c.IsType<NetworkConnectionsManager::FTP>() ) {
         auto &c = _c.Get<NetworkConnectionsManager::FTP>();
 
         auto o = FillBasicConnectionInfoInJSONObject("ftp", c);
-        o.AddMember("user", value(c.user.c_str(), alloc), alloc);
-        o.AddMember("host", value(c.host.c_str(), alloc), alloc);
-        o.AddMember("path", value(c.path.c_str(), alloc), alloc);
-        o.AddMember("port", value(static_cast<int>(c.port)), alloc);
-        o.AddMember("active", value(c.active), alloc);
+        o.AddMember("user", value(c.user));
+        o.AddMember("host", value(c.host));
+        o.AddMember("path", value(c.path));
+        o.AddMember("port", value(static_cast<int>(c.port)));
+        o.AddMember("active", value(c.active));
         return o;
     }
     if( _c.IsType<NetworkConnectionsManager::SFTP>() ) {
         auto &c = _c.Get<NetworkConnectionsManager::SFTP>();
         auto o = FillBasicConnectionInfoInJSONObject("sftp", c);
-        o.AddMember("user", value(c.user.c_str(), alloc), alloc);
-        o.AddMember("host", value(c.host.c_str(), alloc), alloc);
-        o.AddMember("keypath", value(c.keypath.c_str(), alloc), alloc);
-        o.AddMember("port", value(static_cast<int>(c.port)), alloc);
-        o.AddMember("engine", value(c.builtin_ssh ? "libssh2" : "openssh", alloc), alloc);
+        o.AddMember("user", value(c.user));
+        o.AddMember("host", value(c.host));
+        o.AddMember("keypath", value(c.keypath));
+        o.AddMember("port", value(static_cast<int>(c.port)));
+        o.AddMember("engine", value(c.builtin_ssh ? "libssh2" : "openssh"));
         return o;
     }
     if( _c.IsType<NetworkConnectionsManager::LANShare>() ) {
         auto &c = _c.Get<NetworkConnectionsManager::LANShare>();
         auto o = FillBasicConnectionInfoInJSONObject("lanshare", c);
-        o.AddMember("user", value(c.user.c_str(), alloc), alloc);
-        o.AddMember("host", value(c.host.c_str(), alloc), alloc);
-        o.AddMember("share", value(c.share.c_str(), alloc), alloc);
-        o.AddMember("mountpoint", value(c.mountpoint.c_str(), alloc), alloc);
-        o.AddMember("proto", value(static_cast<int>(c.proto)), alloc);
+        o.AddMember("user", value(c.user));
+        o.AddMember("host", value(c.host));
+        o.AddMember("share", value(c.share));
+        o.AddMember("mountpoint", value(c.mountpoint));
+        o.AddMember("proto", value(static_cast<int>(c.proto)));
         return o;
     }
     if( const auto p = _c.Cast<NetworkConnectionsManager::WebDAV>() ) {
         const auto &c = *p;
         auto o = FillBasicConnectionInfoInJSONObject("webdav", c);
-        o.AddMember("user", value(c.user.c_str(), alloc), alloc);
-        o.AddMember("host", value(c.host.c_str(), alloc), alloc);
-        o.AddMember("path", value(c.path.c_str(), alloc), alloc);
-        o.AddMember("https", value(c.https), alloc);
-        o.AddMember("port", value(c.port), alloc);
+        o.AddMember("user", value(c.user));
+        o.AddMember("host", value(c.host));
+        o.AddMember("path", value(c.path));
+        o.AddMember("https", value(c.https));
+        o.AddMember("port", value(c.port));
         return o;
     }
 
-    return value(rapidjson::kNullType);
+    return value(config::kNullType);
 }
 
 static std::optional<NetworkConnectionsManager::Connection> JSONObjectToConnection(const config::Value &_object)
 {
-    using namespace rapidjson;
+    using namespace config;
     const auto has_string = [&](const char *k) {
         if( const auto i = _object.FindMember(k); i != _object.MemberEnd() )
             return i->value.GetType() == kStringType;
@@ -306,18 +304,17 @@ ConfigBackedNetworkConnectionsManager::ConnectionByUUID(const base::UUID &_uuid)
 void ConfigBackedNetworkConnectionsManager::Save()
 {
     using Value = config::Value;
-    auto &allocator = config::g_CrtAllocator;
-    Value connections(rapidjson::kArrayType);
-    Value mru(rapidjson::kArrayType);
+    Value connections(config::kArrayType);
+    Value mru(config::kArrayType);
     {
         const auto lock = std::lock_guard{m_Lock};
         for( const auto &c : m_Connections ) {
             auto o = ConnectionToJSONObject(c);
-            if( o.GetType() != rapidjson::kNullType )
-                connections.PushBack(std::move(o), allocator);
+            if( o.GetType() != config::kNullType )
+                connections.PushBack(std::move(o));
         }
         for( const auto &u : m_MRU )
-            mru.PushBack(Value(u.ToString(), allocator), allocator);
+            mru.PushBack(Value(u.ToString()));
     }
 
     m_IsWritingConfig = true;
@@ -329,7 +326,7 @@ void ConfigBackedNetworkConnectionsManager::Save()
 
 void ConfigBackedNetworkConnectionsManager::Load()
 {
-    using namespace rapidjson;
+    using namespace config;
     const auto lock = std::lock_guard{m_Lock};
     m_Connections.clear();
     m_MRU.clear();

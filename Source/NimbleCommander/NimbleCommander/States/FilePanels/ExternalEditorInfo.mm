@@ -4,7 +4,7 @@
 #include <Term/SingleTask.h>
 #include <Utility/FileMask.h>
 #include <Utility/StringExtras.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <Base/debug.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include "ExternalEditorInfoPrivate.h"
@@ -75,15 +75,14 @@ struct ExternalEditorsPersistence {
 
     static Value SaveToJSON(const ExternalEditorStartupInfo &_ed)
     {
-        using namespace rapidjson;
         nc::config::Value v{kObjectType};
-        v.AddMember(MakeStandaloneString(name), MakeStandaloneString(_ed.Name()), g_CrtAllocator);
-        v.AddMember(MakeStandaloneString(path), MakeStandaloneString(_ed.Path()), g_CrtAllocator);
-        v.AddMember(MakeStandaloneString(args), MakeStandaloneString(_ed.Arguments()), g_CrtAllocator);
-        v.AddMember(MakeStandaloneString(mask), MakeStandaloneString(_ed.Mask()), g_CrtAllocator);
-        v.AddMember(MakeStandaloneString(maxfilesize), nc::config::Value{_ed.MaxFileSize()}, g_CrtAllocator);
-        v.AddMember(MakeStandaloneString(onlyfiles), nc::config::Value{_ed.OnlyFiles()}, g_CrtAllocator);
-        v.AddMember(MakeStandaloneString(terminal), nc::config::Value{_ed.OpenInTerminal()}, g_CrtAllocator);
+        v.AddMember(name, MakeStandaloneString(_ed.Name()));
+        v.AddMember(path, MakeStandaloneString(_ed.Path()));
+        v.AddMember(args, MakeStandaloneString(_ed.Arguments()));
+        v.AddMember(mask, MakeStandaloneString(_ed.Mask()));
+        v.AddMember(maxfilesize, nc::config::Value{_ed.MaxFileSize()});
+        v.AddMember(onlyfiles, nc::config::Value{_ed.OnlyFiles()});
+        v.AddMember(terminal, nc::config::Value{_ed.OpenInTerminal()});
         return v;
     }
 };
@@ -289,10 +288,9 @@ void ExternalEditorsStorage::LoadFromConfig()
 
 void ExternalEditorsStorage::SaveToConfig()
 {
-    using namespace rapidjson;
-    nc::config::Value v{kArrayType};
+    nc::config::Value v{nc::config::kArrayType};
     for( const auto &ed : m_ExternalEditors )
-        v.PushBack(ExternalEditorsPersistence::SaveToJSON(*ed), g_CrtAllocator);
+        v.PushBack(ExternalEditorsPersistence::SaveToJSON(*ed));
     GlobalConfig().Set(m_ConfigPath, v);
 }
 

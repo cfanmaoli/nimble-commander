@@ -1,8 +1,9 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Protocol.h"
-#include <rapidjson/document.h>
+#include <yyjson.h>
 #include <algorithm>
 #include <limits>
+#include <memory>
 
 namespace nc::vfs::rar {
 
@@ -13,45 +14,57 @@ bool Entry::IsLink() const noexcept
 
 namespace {
 
-std::optional<uint64_t> ReadUint(const rapidjson::Value &_obj, const char *_name)
+struct YYDocDeleter {
+    void operator()(yyjson_doc *_doc) const noexcept { yyjson_doc_free(_doc); }
+};
+using YYDocPtr = std::unique_ptr<yyjson_doc, YYDocDeleter>;
+
+YYDocPtr ParseObject(const std::string_view _json)
 {
-    const auto member = _obj.FindMember(_name);
-    if( member == _obj.MemberEnd() )
+    YYDocPtr doc{yyjson_read(_json.data(), _json.size(), YYJSON_READ_NOFLAG)};
+    if( !doc || !yyjson_is_obj(yyjson_doc_get_root(doc.get())) )
+        return nullptr;
+    return doc;
+}
+
+std::optional<uint64_t> ReadUint(yyjson_val *_obj, const char *_name)
+{
+    yyjson_val *const val = yyjson_obj_get(_obj, _name);
+    if( val == nullptr )
         return std::nullopt;
-    if( member->value.IsUint64() )
-        return member->value.GetUint64();
-    if( member->value.IsInt64() && member->value.GetInt64() >= 0 )
-        return static_cast<uint64_t>(member->value.GetInt64());
+    if( yyjson_is_uint(val) )
+        return yyjson_get_uint(val);
+    if( yyjson_is_sint(val) && yyjson_get_sint(val) >= 0 )
+        return static_cast<uint64_t>(yyjson_get_sint(val));
     return std::nullopt;
 }
 
-std::optional<int64_t> ReadInt(const rapidjson::Value &_obj, const char *_name)
+std::optional<int64_t> ReadInt(yyjson_val *_obj, const char *_name)
 {
-    const auto member = _obj.FindMember(_name);
-    if( member == _obj.MemberEnd() )
+    yyjson_val *const val = yyjson_obj_get(_obj, _name);
+    if( val == nullptr )
         return std::nullopt;
-    if( member->value.IsInt64() )
-        return member->value.GetInt64();
-    if( member->value.IsUint64() &&
-        member->value.GetUint64() <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) )
-        return static_cast<int64_t>(member->value.GetUint64());
+    if( yyjson_is_sint(val) )
+        return yyjson_get_sint(val);
+    if( yyjson_is_uint(val) && yyjson_get_uint(val) <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) )
+        return static_cast<int64_t>(yyjson_get_uint(val));
     return std::nullopt;
 }
 
-std::optional<bool> ReadBool(const rapidjson::Value &_obj, const char *_name)
+std::optional<bool> ReadBool(yyjson_val *_obj, const char *_name)
 {
-    const auto member = _obj.FindMember(_name);
-    if( member == _obj.MemberEnd() || !member->value.IsBool() )
+    yyjson_val *const val = yyjson_obj_get(_obj, _name);
+    if( val == nullptr || !yyjson_is_bool(val) )
         return std::nullopt;
-    return member->value.GetBool();
+    return yyjson_get_bool(val);
 }
 
-std::optional<std::string_view> ReadString(const rapidjson::Value &_obj, const char *_name)
+std::optional<std::string_view> ReadString(yyjson_val *_obj, const char *_name)
 {
-    const auto member = _obj.FindMember(_name);
-    if( member == _obj.MemberEnd() || !member->value.IsString() )
+    yyjson_val *const val = yyjson_obj_get(_obj, _name);
+    if( val == nullptr || !yyjson_is_str(val) )
         return std::nullopt;
-    return std::string_view{member->value.GetString(), member->value.GetStringLength()};
+    return std::string_view{yyjson_get_str(val), yyjson_get_len(val)};
 }
 
 // The helper reports '/'-separated paths, but some archives carry Windows-style separators.
@@ -78,7 +91,7 @@ std::vector<std::string> SplitComponents(std::string_view _name)
     return components;
 }
 
-std::optional<Entry> ParseEntry(const rapidjson::Value &_obj)
+std::optional<Entry> ParseEntry(yyjson_val *_obj)
 {
     const std::optional<uint64_t> index = ReadUint(_obj, "index");
     if( !index || *index > std::numeric_limits<uint32_t>::max() )
@@ -131,18 +144,18 @@ std::optional<Listing> ParseListing(const std::string_view _json_lines)
         if( line.empty() || line == "\r" )
             continue;
 
-        rapidjson::Document document;
-        document.Parse(line.data(), line.size());
-        if( document.HasParseError() || !document.IsObject() )
+        const YYDocPtr doc = ParseObject(line);
+        if( !doc )
             return std::nullopt;
+        yyjson_val *const root = yyjson_doc_get_root(doc.get());
 
-        if( const std::optional<bool> done = ReadBool(document, "done"); done && *done ) {
+        if( const std::optional<bool> done = ReadBool(root, "done"); done && *done ) {
             listing.done = true;
-            listing.reported_entries = ReadUint(document, "entries").value_or(0);
+            listing.reported_entries = ReadUint(root, "entries").value_or(0);
             continue;
         }
 
-        std::optional<Entry> entry = ParseEntry(document);
+        std::optional<Entry> entry = ParseEntry(root);
         if( !entry )
             return std::nullopt;
         listing.entries.emplace_back(std::move(*entry));
@@ -153,16 +166,15 @@ std::optional<Listing> ParseListing(const std::string_view _json_lines)
 
 std::optional<std::string> ParseLinkResponse(const std::string_view _json)
 {
-    rapidjson::Document document;
-    document.Parse(_json.data(), _json.size());
-    if( document.HasParseError() || !document.IsObject() )
+    const YYDocPtr doc = ParseObject(_json);
+    if( !doc )
+        return std::nullopt;
+    yyjson_val *const root = yyjson_doc_get_root(doc.get());
+
+    if( const std::optional<bool> ok = ReadBool(root, "ok"); ok && !*ok )
         return std::nullopt;
 
-    if( const auto ok = document.FindMember("ok");
-        ok != document.MemberEnd() && ok->value.IsBool() && !ok->value.GetBool() )
-        return std::nullopt;
-
-    const std::optional<std::string_view> target = ReadString(document, "target");
+    const std::optional<std::string_view> target = ReadString(root, "target");
     if( !target || target->empty() )
         return std::nullopt;
     return std::string{*target};
@@ -170,18 +182,18 @@ std::optional<std::string> ParseLinkResponse(const std::string_view _json)
 
 std::optional<HelperVersion> ParseVersionResponse(const std::string_view _json)
 {
-    rapidjson::Document document;
-    document.Parse(_json.data(), _json.size());
-    if( document.HasParseError() || !document.IsObject() )
+    const YYDocPtr doc = ParseObject(_json);
+    if( !doc )
         return std::nullopt;
+    yyjson_val *const root = yyjson_doc_get_root(doc.get());
 
-    const std::optional<uint64_t> protocol = ReadUint(document, "protocol");
+    const std::optional<uint64_t> protocol = ReadUint(root, "protocol");
     if( !protocol || *protocol > std::numeric_limits<int>::max() )
         return std::nullopt;
 
     HelperVersion version;
     version.protocol = static_cast<int>(*protocol);
-    if( const std::optional<uint64_t> unrar = ReadUint(document, "unrar");
+    if( const std::optional<uint64_t> unrar = ReadUint(root, "unrar");
         unrar && *unrar <= static_cast<uint64_t>(std::numeric_limits<int>::max()) )
         version.unrar = static_cast<int>(*unrar);
     return version;

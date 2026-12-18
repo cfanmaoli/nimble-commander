@@ -19,12 +19,10 @@ CLANG_CXX_LANGUAGE_STANDARD = c++23
 CLANG_CXX_STANDARD_LIBRARY_HARDENING[config=Debug]   = debug
 CLANG_CXX_STANDARD_LIBRARY_HARDENING[config=Release] = fast
 
-RAPIDJSON_PP_FLAGS_arm64  = RAPIDJSON_HAS_STDSTRING=1 RAPIDJSON_HAS_CXX11_NOEXCEPT=1 RAPIDJSON_HAS_CXX11_RVALUE_REFS=1
-
 COMMON_PREPROCESSOR_FLAGS = SPDLOG_COMPILED_LIB SPDLOG_FMT_EXTERNAL
 
-GCC_PREPROCESSOR_DEFINITIONS[config=Debug]   = $(COMMON_PREPROCESSOR_FLAGS) $(RAPIDJSON_PP_FLAGS_$(CURRENT_ARCH))
-GCC_PREPROCESSOR_DEFINITIONS[config=Release] = $(COMMON_PREPROCESSOR_FLAGS) $(RAPIDJSON_PP_FLAGS_$(CURRENT_ARCH)) NDEBUG=1
+GCC_PREPROCESSOR_DEFINITIONS[config=Debug]   = $(COMMON_PREPROCESSOR_FLAGS)
+GCC_PREPROCESSOR_DEFINITIONS[config=Release] = $(COMMON_PREPROCESSOR_FLAGS) NDEBUG=1
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Swift
@@ -71,7 +69,7 @@ OTHER_CFLAGS = -fvisibility=hidden -Wframe-larger-than=32768 -fbracket-depth=512
 OTHER_CPLUSPLUSFLAGS = $(OTHER_CFLAGS) -Wall -Wextra -Wold-style-cast -Werror
 
 // Linker
-OTHER_LDFLAGS = -v -ObjC -framework Foundation -framework Cocoa -framework SystemConfiguration -framework IOKit -framework Quartz -framework QuartzCore -framework ImageIO -framework DiskArbitration -framework OpenDirectory -framework ServiceManagement -framework Security -framework Carbon -framework NetFS -framework UserNotifications -weak_framework UniformTypeIdentifiers -framework QuickLookThumbnailing -weak_framework QuickLookUI -licucore -lxml2 -larchive -lspdlog -lz -lssl -lcrypto -llzma -lbz2 -lssh2 -lcurl -lpugixml -liconv -lpstld -lzstd -llz4 -llzo2 -lfmt -lcxxbackport -ltree-sitter-pack -lghostty-vt -lnc_ripgrep
+OTHER_LDFLAGS = -v -ObjC -framework Foundation -framework Cocoa -framework SystemConfiguration -framework IOKit -framework Quartz -framework QuartzCore -framework ImageIO -framework DiskArbitration -framework OpenDirectory -framework ServiceManagement -framework Security -framework Carbon -framework NetFS -framework UserNotifications -weak_framework UniformTypeIdentifiers -framework QuickLookThumbnailing -weak_framework QuickLookUI -licucore -lxml2 -larchive -lspdlog -lz -lssl -lcrypto -llzma -lbz2 -lssh2 -lcurl -lpugixml -lyyjson -liconv -lpstld -lzstd -llz4 -llzo2 -lfmt -lcxxbackport -ltree-sitter-pack -lghostty-vt -lnc_ripgrep
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Search paths
@@ -85,10 +83,10 @@ LIBS=$(SRCROOT)/..
 
 // Paths - headers
 USE_HEADERMAP = NO
-SYSTEM_HEADER_SEARCH_PATHS = $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/include $(THRDPTY)/Catch2/include $(THRDPTY)/rapidjson/include $(THRDPTY)/libssh2/include $(THRDPTY)/pugixml/include $(THRDPTY)/z/include $(THRDPTY)/bz2/include $(THRDPTY)/libcurl/include $(THRDPTY)/pstld/include $(THRDPTY)/fmt/include $(THRDPTY)/tree-sitter/include $(THRDPTY)/libghostty-vt/include $(THRDPTY)/nc-ripgrep/include $(THRDPTY)/unordered_dense/include $(THRDPTY)/magic_enum/include $(THRDPTY)/spdlog/include $(THRDPTY)/libarchive/include $(THRDPTY)/frozen/include
+SYSTEM_HEADER_SEARCH_PATHS = $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/include $(THRDPTY)/Catch2/include $(THRDPTY)/yyjson/include $(THRDPTY)/libssh2/include $(THRDPTY)/pugixml/include $(THRDPTY)/z/include $(THRDPTY)/bz2/include $(THRDPTY)/libcurl/include $(THRDPTY)/pstld/include $(THRDPTY)/fmt/include $(THRDPTY)/tree-sitter/include $(THRDPTY)/libghostty-vt/include $(THRDPTY)/nc-ripgrep/include $(THRDPTY)/unordered_dense/include $(THRDPTY)/magic_enum/include $(THRDPTY)/spdlog/include $(THRDPTY)/libarchive/include $(THRDPTY)/frozen/include
 
 // Paths - libraries
-LIBRARY_SEARCH_PATHS = $(THRDPTY)/spdlog/lib $(THRDPTY)/z/lib $(THRDPTY)/OpenSSL/lib $(THRDPTY)/libarchive/lib $(THRDPTY)/lzma/lib $(THRDPTY)/bz2/lib $(THRDPTY)/libssh2/lib $(THRDPTY)/libcurl/lib $(THRDPTY)/pugixml/lib $(THRDPTY)/pstld/lib $(THRDPTY)/zstd/lib $(THRDPTY)/lz4/lib $(THRDPTY)/lzo/lib $(THRDPTY)/fmt/lib $(THRDPTY)/libcxxbackport/lib $(THRDPTY)/tree-sitter/lib $(THRDPTY)/libghostty-vt/lib $(THRDPTY)/nc-ripgrep/lib $(THRDPTY)/Catch2/lib
+LIBRARY_SEARCH_PATHS = $(THRDPTY)/spdlog/lib $(THRDPTY)/yyjson/lib $(THRDPTY)/z/lib $(THRDPTY)/OpenSSL/lib $(THRDPTY)/libarchive/lib $(THRDPTY)/lzma/lib $(THRDPTY)/bz2/lib $(THRDPTY)/libssh2/lib $(THRDPTY)/libcurl/lib $(THRDPTY)/pugixml/lib $(THRDPTY)/pstld/lib $(THRDPTY)/zstd/lib $(THRDPTY)/lz4/lib $(THRDPTY)/lzo/lib $(THRDPTY)/fmt/lib $(THRDPTY)/libcxxbackport/lib $(THRDPTY)/tree-sitter/lib $(THRDPTY)/libghostty-vt/lib $(THRDPTY)/nc-ripgrep/lib $(THRDPTY)/Catch2/lib
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Warnings

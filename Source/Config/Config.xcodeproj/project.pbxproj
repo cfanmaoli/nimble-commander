@@ -32,9 +32,9 @@
 		CF20CC0B215A2666006716F6 /* Config.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Config.h; path = include/Config/Config.h; sourceTree = "<group>"; };
 		CF20CC0D215A267B006716F6 /* Config.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Config.cpp; path = source/Config.cpp; sourceTree = "<group>"; };
 		CF20CC0F215A2701006716F6 /* default.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = default.xcconfig; path = config/default.xcconfig; sourceTree = "<group>"; wrapsLines = 1; };
-		CF20CC12215B524C006716F6 /* RapidJSON_fwd.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = RapidJSON_fwd.h; path = include/Config/RapidJSON_fwd.h; sourceTree = "<group>"; };
-		CF20CC13215B524C006716F6 /* RapidJSON.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = RapidJSON.h; path = include/Config/RapidJSON.h; sourceTree = "<group>"; };
-		CF20CC16215B5253006716F6 /* RapidJSON.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = RapidJSON.cpp; path = source/RapidJSON.cpp; sourceTree = "<group>"; };
+		CF20CC12215B524C006716F6 /* Json_fwd.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Json_fwd.h; path = include/Config/Json_fwd.h; sourceTree = "<group>"; };
+		CF20CC13215B524C006716F6 /* Json.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Json.h; path = include/Config/Json.h; sourceTree = "<group>"; };
+		CF20CC16215B5253006716F6 /* Json.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Json.cpp; path = source/Json.cpp; sourceTree = "<group>"; };
 		CF20CC18215B9B1A006716F6 /* ConfigImpl.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ConfigImpl.h; path = include/Config/ConfigImpl.h; sourceTree = "<group>"; };
 		CF20CC1A215B9B45006716F6 /* ConfigImpl.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = ConfigImpl.cpp; path = source/ConfigImpl.cpp; sourceTree = "<group>"; };
 		CF20CC20215BB0CE006716F6 /* ConfigUT */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = ConfigUT; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -118,8 +118,8 @@
 				CF2E7A24215CBFC60002E46C /* NonPersistentOverwritesStorage.h */,
 				CF2E7A2C2161ACFF0002E46C /* ObjCBridge.h */,
 				CF2E7A20215CB5400002E46C /* OverwritesStorage.h */,
-				CF20CC12215B524C006716F6 /* RapidJSON_fwd.h */,
-				CF20CC13215B524C006716F6 /* RapidJSON.h */,
+				CF20CC12215B524C006716F6 /* Json_fwd.h */,
+				CF20CC13215B524C006716F6 /* Json.h */,
 			);
 			name = Headers;
 			sourceTree = "<group>";
@@ -136,7 +136,7 @@
 				CF2E7A26215CBFCD0002E46C /* NonPersistentOverwritesStorage.cpp */,
 				CF2E7A2E2161AD090002E46C /* ObjCBridge.mm */,
 				CF2E7A22215CB5470002E46C /* OverwritesStorage.cpp */,
-				CF20CC16215B5253006716F6 /* RapidJSON.cpp */,
+				CF20CC16215B5253006716F6 /* Json.cpp */,
 			);
 			name = Source;
 			sourceTree = "<group>";

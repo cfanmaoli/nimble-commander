@@ -1,28 +1,21 @@
-// Copyright (C) 2015-2024 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2015-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ConfigImpl.h"
 #include "Log.h"
-#include <rapidjson/error/en.h>
-#include <rapidjson/memorystream.h>
-#include <rapidjson/stringbuffer.h>
-#include <rapidjson/prettywriter.h>
 #include <Base/algo.h>
 #include <algorithm>
+#include <stdexcept>
 
 namespace nc::config {
 
-static rapidjson::Document ParseDefaultsOrThrow(std::string_view _default_document);
-static rapidjson::Document ParseOverwritesOrReturnNull(std::string_view _overwrites_document);
+static Value ParseDefaultsOrThrow(std::string_view _default_document);
+static Value ParseOverwritesOrReturnNull(std::string_view _overwrites_document);
 
-static const rapidjson::Value *FindNode(std::string_view _path, const rapidjson::Value &_root) noexcept;
-static std::pair<const rapidjson::Value *, std::string_view> FindParentNode(std::string_view _path,
-                                                                            const rapidjson::Value &_root) noexcept;
-static rapidjson::Document MergeDocuments(const rapidjson::Document &_main, const rapidjson::Document &_overwrites);
-rapidjson::Document BuildOverwrites(const rapidjson::Document &_defaults, const rapidjson::Document &_staging);
-static std::vector<std::string> ListDifferences(const rapidjson::Document &_original_document,
-                                                const rapidjson::Document &_new_document);
-static std::string Serialize(const rapidjson::Document &_document);
-
-static const auto g_ParseFlags = rapidjson::kParseCommentsFlag;
+static const Value *FindNode(std::string_view _path, const Value &_root) noexcept;
+static std::pair<const Value *, std::string_view> FindParentNode(std::string_view _path, const Value &_root) noexcept;
+static Value MergeDocuments(const Value &_main, const Value &_overwrites);
+Value BuildOverwrites(const Value &_defaults, const Value &_staging);
+static std::vector<std::string> ListDifferences(const Value &_original_document, const Value &_new_document);
+static std::string Serialize(const Value &_document);
 
 ConfigImpl::ConfigImpl(std::string_view _default_document,
                        std::shared_ptr<OverwritesStorage> _storage,
@@ -37,16 +30,13 @@ ConfigImpl::ConfigImpl(std::string_view _default_document,
     if( _overwrites_dump_executor == nullptr || _overwrites_reload_executor == nullptr )
         throw std::invalid_argument("ConfigImpl::ConfigImpl: executor can't be nullptr");
 
-    const auto defaults = ParseDefaultsOrThrow(_default_document);
-    m_Defaults.CopyFrom(defaults, m_Defaults.GetAllocator());
-
-    m_Document.CopyFrom(defaults, m_Document.GetAllocator());
+    m_Defaults = ParseDefaultsOrThrow(_default_document);
+    m_Document = m_Defaults;
 
     if( auto overwrites_text = m_OverwritesStorage->Read() ) {
         const auto overwrites_document = ParseOverwritesOrReturnNull(*overwrites_text);
-        if( overwrites_document.GetType() != rapidjson::Type::kNullType ) {
-            auto new_doc = MergeDocuments(m_Document, overwrites_document);
-            std::swap(m_Document, new_doc);
+        if( !overwrites_document.IsNull() ) {
+            m_Document = MergeDocuments(m_Document, overwrites_document);
         }
     }
 
@@ -64,12 +54,12 @@ bool ConfigImpl::Has(std::string_view _path) const
     return FindInDocument_Unlocked(_path) != nullptr;
 }
 
-const rapidjson::Value *ConfigImpl::FindInDocument_Unlocked(std::string_view _path) const noexcept
+const Value *ConfigImpl::FindInDocument_Unlocked(std::string_view _path) const noexcept
 {
     return FindNode(_path, m_Document);
 }
 
-const rapidjson::Value *ConfigImpl::FindInDefaults_Unlocked(std::string_view _path) const noexcept
+const Value *ConfigImpl::FindInDefaults_Unlocked(std::string_view _path) const noexcept
 {
     return FindNode(_path, m_Defaults);
 }
@@ -78,30 +68,30 @@ Value ConfigImpl::Get(std::string_view _path) const
 {
     {
         const auto lock = std::lock_guard{m_DocumentLock};
-        if( const auto value = FindInDocument_Unlocked(_path) )
-            return Value{*value, g_CrtAllocator};
+        if( const auto *const value = FindInDocument_Unlocked(_path) )
+            return *value;
     }
     Log::Error("Couldn't find config path: {}", _path);
-    return Value{rapidjson::kNullType};
+    return Value{kNullType};
 }
 
 Value ConfigImpl::GetDefault(std::string_view _path) const
 {
     {
         const auto lock = std::lock_guard{m_DocumentLock};
-        if( const auto value = FindInDefaults_Unlocked(_path) )
-            return Value{*value, g_CrtAllocator};
+        if( const auto *const value = FindInDefaults_Unlocked(_path) )
+            return *value;
     }
     Log::Error("Couldn't find config path: {}", _path);
-    return Value{rapidjson::kNullType};
+    return Value{kNullType};
 }
 
 std::string ConfigImpl::GetString(std::string_view _path) const noexcept
 {
     {
         const auto lock = std::lock_guard{m_DocumentLock};
-        if( const auto value = FindInDocument_Unlocked(_path) ) {
-            if( value->GetType() == rapidjson::kStringType ) {
+        if( const auto *const value = FindInDocument_Unlocked(_path) ) {
+            if( value->GetType() == Type::String ) {
                 return std::string{value->GetString(), value->GetStringLength()};
             }
             else {
@@ -119,15 +109,15 @@ bool ConfigImpl::GetBool(std::string_view _path) const noexcept
 {
     {
         const auto lock = std::lock_guard{m_DocumentLock};
-        if( const auto value = FindInDocument_Unlocked(_path) )
-            return value->GetType() == rapidjson::kTrueType;
+        if( const auto *const value = FindInDocument_Unlocked(_path) )
+            return value->GetType() == Type::True;
     }
     Log::Error("Couldn't find config path: {}", _path);
     return false;
 }
 
 template <typename T>
-inline T ExtractNumericAs(const rapidjson::Value &_value) noexcept
+inline T ExtractNumericAs(const Value &_value) noexcept
 {
     if( _value.IsInt() )
         return static_cast<T>(_value.GetInt());
@@ -146,8 +136,8 @@ inline T ExtractNumericAs(const rapidjson::Value &_value) noexcept
 int ConfigImpl::GetInt(std::string_view _path) const noexcept
 {
     const auto lock = std::lock_guard{m_DocumentLock};
-    if( const auto value = FindInDocument_Unlocked(_path) ) {
-        if( value->GetType() == rapidjson::kNumberType ) {
+    if( const auto *const value = FindInDocument_Unlocked(_path) ) {
+        if( value->GetType() == Type::Number ) {
             return ExtractNumericAs<int>(*value);
         }
         else {
@@ -163,8 +153,8 @@ int ConfigImpl::GetInt(std::string_view _path) const noexcept
 unsigned int ConfigImpl::GetUInt(std::string_view _path) const noexcept
 {
     const auto lock = std::lock_guard{m_DocumentLock};
-    if( const auto value = FindInDocument_Unlocked(_path) ) {
-        if( value->GetType() == rapidjson::kNumberType ) {
+    if( const auto *const value = FindInDocument_Unlocked(_path) ) {
+        if( value->GetType() == Type::Number ) {
             return ExtractNumericAs<unsigned int>(*value);
         }
         else {
@@ -180,8 +170,8 @@ unsigned int ConfigImpl::GetUInt(std::string_view _path) const noexcept
 long ConfigImpl::GetLong(std::string_view _path) const noexcept
 {
     const auto lock = std::lock_guard{m_DocumentLock};
-    if( const auto value = FindInDocument_Unlocked(_path) ) {
-        if( value->GetType() == rapidjson::kNumberType ) {
+    if( const auto *const value = FindInDocument_Unlocked(_path) ) {
+        if( value->GetType() == Type::Number ) {
             return ExtractNumericAs<long>(*value);
         }
         else {
@@ -197,8 +187,8 @@ long ConfigImpl::GetLong(std::string_view _path) const noexcept
 unsigned long ConfigImpl::GetULong(std::string_view _path) const noexcept
 {
     const auto lock = std::lock_guard{m_DocumentLock};
-    if( const auto value = FindInDocument_Unlocked(_path) ) {
-        if( value->GetType() == rapidjson::kNumberType ) {
+    if( const auto *const value = FindInDocument_Unlocked(_path) ) {
+        if( value->GetType() == Type::Number ) {
             return ExtractNumericAs<unsigned long>(*value);
         }
         else {
@@ -214,8 +204,8 @@ unsigned long ConfigImpl::GetULong(std::string_view _path) const noexcept
 double ConfigImpl::GetDouble(std::string_view _path) const noexcept
 {
     const auto lock = std::lock_guard{m_DocumentLock};
-    if( const auto value = FindInDocument_Unlocked(_path) ) {
-        if( value->GetType() == rapidjson::kNumberType ) {
+    if( const auto *const value = FindInDocument_Unlocked(_path) ) {
+        if( value->GetType() == Type::Number ) {
             return ExtractNumericAs<double>(*value);
         }
         else {
@@ -245,12 +235,12 @@ void ConfigImpl::Set(std::string_view _path, unsigned int _value)
 
 void ConfigImpl::Set(std::string_view _path, long _value)
 {
-    SetInternal(_path, Value(static_cast<int64_t>(_value)));
+    SetInternal(_path, Value(_value));
 }
 
 void ConfigImpl::Set(std::string_view _path, unsigned long _value)
 {
-    SetInternal(_path, Value(static_cast<uint64_t>(_value)));
+    SetInternal(_path, Value(_value));
 }
 
 void ConfigImpl::Set(std::string_view _path, double _value)
@@ -272,7 +262,7 @@ void ConfigImpl::Set(std::string_view _path, const char *_value)
 
 void ConfigImpl::Set(std::string_view _path, std::string_view _value)
 {
-    SetInternal(_path, Value(_value.data(), static_cast<unsigned>(_value.length()), g_CrtAllocator));
+    SetInternal(_path, Value{_value});
 }
 
 void ConfigImpl::SetInternal(std::string_view _path, const Value &_value)
@@ -294,20 +284,15 @@ bool ConfigImpl::ReplaceOrInsert(std::string_view _path, const Value &_value)
     if( const_node == nullptr || path_left.empty() )
         return false;
 
-    const auto node = const_cast<rapidjson::Value *>(const_node);
-    const auto leaf_name = rapidjson::Value{rapidjson::StringRef(path_left.data(), path_left.length())};
-
-    if( const auto member_it = node->FindMember(leaf_name); member_it != node->MemberEnd() ) {
+    auto *const node = const_cast<Value *>(const_node);
+    if( const auto member_it = node->FindMember(path_left); member_it != node->MemberEnd() ) {
         if( member_it->value == _value )
             return false;
 
-        member_it->value.CopyFrom(_value, m_Document.GetAllocator());
+        member_it->value = _value;
     }
     else {
-        auto key =
-            rapidjson::Value{path_left.data(), static_cast<unsigned>(path_left.length()), m_Document.GetAllocator()};
-        auto value = rapidjson::Value{_value, m_Document.GetAllocator()};
-        node->AddMember(key, value, m_Document.GetAllocator());
+        node->AddMember(path_left, _value);
     }
     return true;
 }
@@ -428,7 +413,7 @@ void ConfigImpl::WriteOverwrites()
 {
     const auto clear_write_flag = at_scope_end([this] { m_WriteScheduled.clear(); });
 
-    rapidjson::Document overwrites_document;
+    Value overwrites_document;
     {
         const auto lock = std::lock_guard{m_DocumentLock};
         overwrites_document = BuildOverwrites(m_Defaults, m_Document);
@@ -444,7 +429,7 @@ void ConfigImpl::ResetToDefaults()
     {
         const auto lock = std::lock_guard{m_DocumentLock};
         diffs = ListDifferences(m_Document, m_Defaults);
-        m_Document.CopyFrom(m_Defaults, m_Document.GetAllocator());
+        m_Document = m_Defaults;
     }
     if( diffs.empty() )
         return;
@@ -477,7 +462,7 @@ void ConfigImpl::ReloadOverwrites()
         return;
 
     const auto new_overwrites_document = ParseOverwritesOrReturnNull(*new_overwrites_text);
-    if( new_overwrites_document.GetType() == rapidjson::Type::kNullType )
+    if( new_overwrites_document.IsNull() )
         return;
 
     const auto new_document = MergeDocuments(m_Defaults, new_overwrites_document);
@@ -486,7 +471,7 @@ void ConfigImpl::ReloadOverwrites()
     {
         const auto lock = std::lock_guard{m_DocumentLock};
         diffs = ListDifferences(m_Document, new_document);
-        m_Document.CopyFrom(new_document, m_Document.GetAllocator());
+        m_Document = new_document;
     }
 
     FireObservers(begin(diffs), end(diffs));
@@ -497,85 +482,72 @@ ConfigImpl::Observer::Observer(unsigned long _token, std::function<void()> _call
 {
 }
 
-static rapidjson::Document ParseDefaultsOrThrow(std::string_view _default_document)
+static Value ParseDefaultsOrThrow(std::string_view _default_document)
 {
     if( _default_document.empty() ) {
-        return rapidjson::Document{rapidjson::kObjectType};
+        return Value{kObjectType};
     }
 
-    rapidjson::Document defaults;
-    const rapidjson::ParseResult ok =
-        defaults.Parse<g_ParseFlags>(_default_document.data(), _default_document.length());
-    if( !ok ) {
-        throw std::invalid_argument{rapidjson::GetParseError_En(ok.Code())};
+    auto parsed = ParseJSON(_default_document, true);
+    if( !parsed ) {
+        throw std::invalid_argument{parsed.error};
     }
 
-    return defaults;
+    return std::move(*parsed.value);
 }
 
-static rapidjson::Document ParseOverwritesOrReturnNull(std::string_view _overwrites_document)
+static Value ParseOverwritesOrReturnNull(std::string_view _overwrites_document)
 {
     if( _overwrites_document.empty() )
-        return rapidjson::Document{rapidjson::kNullType};
+        return Value{kNullType};
 
-    rapidjson::Document overwrites;
-    const rapidjson::ParseResult ok =
-        overwrites.Parse<g_ParseFlags>(_overwrites_document.data(), _overwrites_document.length());
-    if( !ok )
-        return rapidjson::Document{rapidjson::kNullType};
+    auto parsed = ParseJSON(_overwrites_document, true);
+    if( !parsed || !parsed.value->IsObject() )
+        return Value{kNullType};
 
-    if( overwrites.GetType() != rapidjson::Type::kObjectType )
-        return rapidjson::Document{rapidjson::kNullType};
-
-    return overwrites;
+    return std::move(*parsed.value);
 }
 
-static const rapidjson::Value *FindNode(const std::string_view _path, const rapidjson::Value &_root) noexcept
+static const Value *FindNode(const std::string_view _path, const Value &_root) noexcept
 {
-    auto root = &_root;
+    const auto *root = &_root;
     auto path = _path;
     size_t p;
 
     while( (p = path.find_first_of('.')) != std::string_view::npos ) {
-        // NOLINTBEGIN(bugprone-suspicious-stringview-data-usage)
-        const auto part_name = rapidjson::Value{rapidjson::StringRef(path.data(), p)};
-        // NOLINTEND(bugprone-suspicious-stringview-data-usage)
+        const auto part_name = path.substr(0, p);
         const auto member_it = root->FindMember(part_name);
         if( member_it == root->MemberEnd() )
             return nullptr;
 
-        root = &(*member_it).value;
-        if( root->GetType() != rapidjson::kObjectType )
+        root = &member_it->value;
+        if( root->GetType() != Type::Object )
             return nullptr;
 
         path = p + 1 < path.length() ? path.substr(p + 1) : std::string_view{};
     }
 
-    const auto leaf_name = rapidjson::Value{rapidjson::StringRef(path.data(), path.length())};
-    const auto leaf_it = root->FindMember(leaf_name);
+    const auto leaf_it = root->FindMember(path);
     if( leaf_it == root->MemberEnd() )
         return nullptr;
 
-    return &(*leaf_it).value;
+    return &leaf_it->value;
 }
 
-static std::pair<const rapidjson::Value *, std::string_view> FindParentNode(std::string_view _path,
-                                                                            const rapidjson::Value &_root) noexcept
+static std::pair<const Value *, std::string_view> FindParentNode(std::string_view _path, const Value &_root) noexcept
 {
-    auto root = &_root;
+    const auto *root = &_root;
     auto path = _path;
     size_t p;
 
     while( (p = path.find_first_of('.')) != std::string_view::npos ) {
-        // NOLINTBEGIN(bugprone-suspicious-stringview-data-usage)
-        const auto part_name = rapidjson::Value{rapidjson::StringRef(path.data(), p)};
-        // NOLINTEND(bugprone-suspicious-stringview-data-usage)
+        const auto part_name = path.substr(0, p);
         const auto member_it = root->FindMember(part_name);
         if( member_it == root->MemberEnd() )
             return {nullptr, ""};
 
-        root = &(*member_it).value;
-        if( root->GetType() != rapidjson::kObjectType )
+        root = &member_it->value;
+        if( root->GetType() != Type::Object )
             return {nullptr, ""};
 
         path = p + 1 < path.length() ? path.substr(p + 1) : std::string_view{};
@@ -583,70 +555,52 @@ static std::pair<const rapidjson::Value *, std::string_view> FindParentNode(std:
     return {root, path};
 }
 
-static void TraverseRecursivelyAndMarkEachMember(const rapidjson::Value &_object,
+static void TraverseRecursivelyAndMarkEachMember(const Value &_object,
                                                  const std::string &_path_prefix,
                                                  std::vector<std::string> &_changes_list)
 {
-    assert(_object.GetType() == rapidjson::kObjectType);
+    assert(_object.GetType() == Type::Object);
 
     for( auto i = _object.MemberBegin(), e = _object.MemberEnd(); i != e; ++i ) {
         _changes_list.emplace_back(_path_prefix + i->name.GetString());
 
-        if( i->value.GetType() == rapidjson::Type::kObjectType ) {
+        if( i->value.GetType() == Type::Object ) {
             const auto prefix = _path_prefix + i->name.GetString() + ".";
             TraverseRecursivelyAndMarkEachMember(i->value, prefix, _changes_list);
         }
     }
 }
 
-static void MergeObjectsRecursively(rapidjson::Value &_target,
-                                    rapidjson::Document::AllocatorType &_allocator,
-                                    const rapidjson::Value &_main,
-                                    const rapidjson::Value &_overwrites,
-                                    const std::string &_path_prefix)
+static void
+MergeObjectsRecursively(Value &_target, const Value &_main, const Value &_overwrites, const std::string &_path_prefix)
 {
-    assert(_target.GetType() == rapidjson::kObjectType);
-    assert(_main.GetType() == rapidjson::kObjectType);
-    assert(_overwrites.GetType() == rapidjson::kObjectType);
+    assert(_target.GetType() == Type::Object);
+    assert(_main.GetType() == Type::Object);
+    assert(_overwrites.GetType() == Type::Object);
 
     for( auto main_it = _main.MemberBegin(), main_e = _main.MemberEnd(); main_it != main_e; ++main_it ) {
         const auto &member_name = main_it->name;
-        rapidjson::Value key(member_name, _allocator);
 
         const auto overwrite_it = _overwrites.FindMember(member_name);
         if( overwrite_it == _overwrites.MemberEnd() ) {
             // this entry is absent in the 'overwrites' document
             // => just copy the value from the 'main' document and be done with it.
-            rapidjson::Value value(main_it->value, _allocator);
-            _target.AddMember(key, value, _allocator);
+            _target.AddMember(member_name, main_it->value);
         }
         else {
             // we have an overwrite for this member
-            if( main_it->value.GetType() == overwrite_it->value.GetType() ) {
-                // ... and the overwrite has the same type
-                const auto common_type = main_it->value.GetType();
-                if( common_type == rapidjson::kObjectType ) {
-                    // .. which is an object => add an empty object and go into it recursively.
-                    rapidjson::Value value(rapidjson::Type::kObjectType);
-                    _target.AddMember(key, value, _allocator);
-                    auto &added_member = _target[member_name];
+            if( main_it->value.GetType() == overwrite_it->value.GetType() &&
+                main_it->value.GetType() == Type::Object ) {
+                // .. which is an object => add an empty object and go into it recursively.
+                _target.AddMember(member_name, Value{kObjectType});
+                auto &added_member = _target[member_name];
 
-                    MergeObjectsRecursively(added_member,
-                                            _allocator,
-                                            main_it->value,
-                                            overwrite_it->value,
-                                            _path_prefix + member_name.GetString() + ".");
-                }
-                else {
-                    // .. which is not an object => copy the value from the overwrite.
-                    rapidjson::Value value(overwrite_it->value, _allocator);
-                    _target.AddMember(key, value, _allocator);
-                }
+                MergeObjectsRecursively(
+                    added_member, main_it->value, overwrite_it->value, _path_prefix + member_name.GetString() + ".");
             }
             else {
-                // ... which has a diffent type => copy the value from the overwrite.
-                rapidjson::Value value(overwrite_it->value, _allocator);
-                _target.AddMember(key, value, _allocator);
+                // .. copy the value from the overwrite.
+                _target.AddMember(member_name, overwrite_it->value);
             }
         }
     }
@@ -661,77 +615,64 @@ static void MergeObjectsRecursively(rapidjson::Value &_target,
         if( _main.FindMember(member_name) != _main.MemberEnd() )
             continue;
 
-        rapidjson::Value key(member_name, _allocator);
-        rapidjson::Value value(overwrites_it->value, _allocator);
-        _target.AddMember(key, value, _allocator);
+        _target.AddMember(member_name, overwrites_it->value);
     }
 }
 
-static rapidjson::Document MergeDocuments(const rapidjson::Document &_main, const rapidjson::Document &_overwrites)
+static Value MergeDocuments(const Value &_main, const Value &_overwrites)
 {
-    assert(_main.GetType() == rapidjson::kObjectType);
-    assert(_overwrites.GetType() == rapidjson::kObjectType);
+    assert(_main.GetType() == Type::Object);
+    assert(_overwrites.GetType() == Type::Object);
 
-    rapidjson::Document new_document(rapidjson::Type::kObjectType);
-
-    MergeObjectsRecursively(new_document, new_document.GetAllocator(), _main, _overwrites, "");
+    Value new_document{kObjectType};
+    MergeObjectsRecursively(new_document, _main, _overwrites, "");
     return new_document;
 }
 
 // _staging = _defaults + _overwrites =>
 // _overwrites = _staging - _defaults
-static void BuildOverwritesRecursive(const rapidjson::Value &_defaults,
-                                     const rapidjson::Value &_staging,
-                                     rapidjson::Value &_overwrites,
-                                     rapidjson::Document::AllocatorType &_allocator)
+static void BuildOverwritesRecursive(const Value &_defaults, const Value &_staging, Value &_overwrites)
 {
     for( auto i = _staging.MemberBegin(), e = _staging.MemberEnd(); i != e; ++i ) {
-        auto &staging_name = i->name;
-        auto &staging_val = i->value;
+        const auto &staging_name = i->name;
+        const auto &staging_val = i->value;
 
         const auto defaults_it = _defaults.FindMember(staging_name);
         if( defaults_it == _defaults.MemberEnd() ) {
             // no such item in defaults -> should be placed in overwrites
-            rapidjson::Value key(staging_name, _allocator);
-            rapidjson::Value val(staging_val, _allocator);
-            _overwrites.AddMember(key, val, _allocator);
+            _overwrites.AddMember(staging_name, staging_val);
         }
         else {
-            auto &defaults_val = defaults_it->value;
-            if( defaults_val.GetType() == staging_val.GetType() && defaults_val.GetType() == rapidjson::kObjectType ) {
+            const auto &defaults_val = defaults_it->value;
+            if( defaults_val.GetType() == Type::Object && staging_val.GetType() == Type::Object ) {
                 // adding an empty object.
-                rapidjson::Value key(staging_name, _allocator);
-                rapidjson::Value val(rapidjson::kObjectType);
-                _overwrites.AddMember(key, val, _allocator);
-
-                BuildOverwritesRecursive(defaults_val, staging_val, _overwrites[staging_name], _allocator);
+                _overwrites.AddMember(staging_name, Value{kObjectType});
+                BuildOverwritesRecursive(defaults_val, staging_val, _overwrites[staging_name]);
             }
             else if( defaults_val != staging_val ) {
-                rapidjson::Value key(staging_name, _allocator);
-                rapidjson::Value val(staging_val, _allocator);
-                _overwrites.AddMember(key, val, _allocator);
+                _overwrites.AddMember(staging_name, staging_val);
             }
         }
     }
 }
 
-rapidjson::Document BuildOverwrites(const rapidjson::Document &_defaults, const rapidjson::Document &_staging)
+Value BuildOverwrites(const Value &_defaults, const Value &_staging)
 {
-    if( _defaults.GetType() != rapidjson::kObjectType || _staging.GetType() != rapidjson::kObjectType )
-        return rapidjson::Document{rapidjson::Type::kObjectType};
+    if( _defaults.GetType() != Type::Object || _staging.GetType() != Type::Object )
+        return Value{kObjectType};
 
-    auto overwrites = rapidjson::Document{rapidjson::Type::kObjectType};
-    BuildOverwritesRecursive(_defaults, _staging, overwrites, overwrites.GetAllocator());
+    Value overwrites{kObjectType};
+    BuildOverwritesRecursive(_defaults, _staging, overwrites);
     return overwrites;
 }
 
-static void ListDifferencesRecursively(const rapidjson::Value &_original,
-                                       const rapidjson::Value &_new,
+static void ListDifferencesRecursively(const Value &_original,
+                                       const Value &_new,
                                        const std::string &_path_prefix,
                                        std::vector<std::string> &_changes)
 {
-    assert(_original.GetType() == rapidjson::kObjectType);
-    assert(_new.GetType() == rapidjson::kObjectType);
+    assert(_original.GetType() == Type::Object);
+    assert(_new.GetType() == Type::Object);
 
     for( auto original_it = _original.MemberBegin(), original_e = _original.MemberEnd(); original_it != original_e;
          ++original_it ) {
@@ -741,14 +682,14 @@ static void ListDifferencesRecursively(const rapidjson::Value &_original,
         if( new_it == _new.MemberEnd() ) {
             _changes.emplace_back(_path_prefix + name.GetString());
 
-            if( original_it->value.GetType() == rapidjson::Type::kObjectType )
+            if( original_it->value.GetType() == Type::Object )
                 TraverseRecursivelyAndMarkEachMember(
                     original_it->value, _path_prefix + name.GetString() + ".", _changes);
         }
         else {
             if( original_it->value.GetType() == new_it->value.GetType() ) {
                 const auto common_type = original_it->value.GetType();
-                if( common_type == rapidjson::kObjectType ) {
+                if( common_type == Type::Object ) {
                     ListDifferencesRecursively(
                         original_it->value, new_it->value, _path_prefix + name.GetString() + ".", _changes);
                 }
@@ -760,10 +701,10 @@ static void ListDifferencesRecursively(const rapidjson::Value &_original,
             else {
                 _changes.emplace_back(_path_prefix + name.GetString());
 
-                if( original_it->value.GetType() == rapidjson::Type::kObjectType )
+                if( original_it->value.GetType() == Type::Object )
                     TraverseRecursivelyAndMarkEachMember(
                         original_it->value, _path_prefix + name.GetString() + ".", _changes);
-                else if( new_it->value.GetType() == rapidjson::Type::kObjectType )
+                else if( new_it->value.GetType() == Type::Object )
                     TraverseRecursivelyAndMarkEachMember(
                         new_it->value, _path_prefix + name.GetString() + ".", _changes);
             }
@@ -777,16 +718,14 @@ static void ListDifferencesRecursively(const rapidjson::Value &_original,
             continue;
 
         _changes.emplace_back(_path_prefix + name.GetString());
-        if( new_it->value.GetType() == rapidjson::Type::kObjectType )
+        if( new_it->value.GetType() == Type::Object )
             TraverseRecursivelyAndMarkEachMember(new_it->value, _path_prefix + name.GetString() + ".", _changes);
     }
 }
 
-static std::vector<std::string> ListDifferences(const rapidjson::Document &_original_document,
-                                                const rapidjson::Document &_new_document)
+static std::vector<std::string> ListDifferences(const Value &_original_document, const Value &_new_document)
 {
-    if( _original_document.GetType() != rapidjson::kObjectType ||
-        _original_document.GetType() != rapidjson::kObjectType )
+    if( _original_document.GetType() != Type::Object || _new_document.GetType() != Type::Object )
         return {};
 
     std::vector<std::string> diffs;
@@ -794,12 +733,9 @@ static std::vector<std::string> ListDifferences(const rapidjson::Document &_orig
     return diffs;
 }
 
-static std::string Serialize(const rapidjson::Document &_document)
+static std::string Serialize(const Value &_document)
 {
-    rapidjson::StringBuffer buffer;
-    rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
-    _document.Accept(writer);
-    return {buffer.GetString()};
+    return SerializeJSON(_document, true);
 }
 
 } // namespace nc::config
