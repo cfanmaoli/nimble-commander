@@ -199,7 +199,6 @@
 		CFCE73161F972B7A009E2FD7 /* Stat.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Stat.cpp; path = source/Stat.cpp; sourceTree = "<group>"; };
 		CFD725FF1E42DD6000603077 /* LDAP.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = LDAP.framework; path = System/Library/Frameworks/LDAP.framework; sourceTree = SDKROOT; };
 		CFD7273B1E42EC7B00603077 /* DiskArbitration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = DiskArbitration.framework; path = System/Library/Frameworks/DiskArbitration.framework; sourceTree = SDKROOT; };
-		CFD7273D1E42EC8E00603077 /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = System/Library/Frameworks/Carbon.framework; sourceTree = SDKROOT; };
 		CFD7273F1E42EC9A00603077 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		CFD727411E42EC9D00603077 /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = System/Library/Frameworks/AppKit.framework; sourceTree = SDKROOT; };
 		CFDA17E82D496A2E00EE375B /* Errors.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = Errors.h; path = source/NetSFTP/Errors.h; sourceTree = "<group>"; };
@@ -341,7 +340,6 @@
 				CF7C7D8E1E659D33002DB0E2 /* libssh2.a */,
 				CFD727411E42EC9D00603077 /* AppKit.framework */,
 				CFD7273F1E42EC9A00603077 /* Foundation.framework */,
-				CFD7273D1E42EC8E00603077 /* Carbon.framework */,
 				CFD7273B1E42EC7B00603077 /* DiskArbitration.framework */,
 				CFD725FF1E42DD6000603077 /* LDAP.framework */,
 				CF18472F1E41CFB7008B7C9F /* libarchive.a */,

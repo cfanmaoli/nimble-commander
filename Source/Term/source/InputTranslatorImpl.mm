@@ -2,7 +2,7 @@
 #include "InputTranslatorImpl.h"
 #include "Terminal.h"
 
-#include <Carbon/Carbon.h>
+#include <Base/KeyCodes.h>
 #include <IOKit/hidsystem/IOLLEvent.h>
 
 #include <algorithm>
@@ -13,6 +13,8 @@
 #include <string_view>
 
 namespace nc::term {
+
+using namespace nc::base::keycodes;
 
 static_assert(sizeof(InputTranslator::MouseEvent) == 6);
 

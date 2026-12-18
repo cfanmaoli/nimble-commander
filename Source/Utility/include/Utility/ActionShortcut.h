@@ -2,17 +2,28 @@
 #pragma once
 
 #include <Utility/NSEventModifierFlagsHolder.h>
+#include <compare>
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
-#include <functional>
-#include <compare>
-#include <stdint.h>
 
 #ifdef __OBJC__
 #include <Cocoa/Cocoa.h>
 #endif
 
 namespace nc::utility {
+
+struct ActionShortcut;
+
+enum class ShortcutRecordDisposition : uint8_t {
+    Bypass,   // Navigation or window shortcut that must pass through (Tab, Cmd+Q, Cmd+W, Cmd+Tab)
+    Cancel,   // Bare Escape cancels recording without changing the binding
+    Reject,   // Disallowed shortcut (e.g. printable key without modifiers for a menu item)
+    Recorded, // Valid shortcut captured
+};
+
+struct ShortcutRecordResult;
 
 struct ActionShortcut {
     struct EventData;
@@ -34,7 +45,14 @@ struct ActionShortcut {
     // Returns true if the shortcut is valid, i.e, has a non-zero unicode character assigned to it.
     operator bool() const noexcept;
 
+    [[nodiscard]] static ShortcutRecordResult RecordKeyInput(uint16_t _key_code,
+                                                             uint64_t _modifiers,
+                                                             std::u16string_view _chars_ignoring_modifiers,
+                                                             std::u16string_view _chars_unmodified,
+                                                             bool _is_menu_hotkey) noexcept;
+
 #ifdef __OBJC__
+    [[nodiscard]] static ShortcutRecordResult RecordKeyEvent(NSEvent *_event, bool _is_menu_hotkey) noexcept;
     [[nodiscard]] NSString *Key() const noexcept;
     [[nodiscard]] NSString *PrettyString() const noexcept;
 #endif
@@ -46,6 +64,11 @@ struct ActionShortcut {
 
     // Modifiers required for this characters
     NSEventModifierFlagsHolder modifiers = 0;
+};
+
+struct ShortcutRecordResult {
+    ShortcutRecordDisposition disposition = ShortcutRecordDisposition::Reject;
+    ActionShortcut shortcut;
 };
 
 // This structure allows to carry relevant information from NSEvent/NSEventTypeKeyDown in a compact form

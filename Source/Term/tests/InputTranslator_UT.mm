@@ -5,7 +5,7 @@
 #include <Settings.h>
 #include <Terminal.h>
 #include <View.h>
-#include <Carbon/Carbon.h>
+#include <Base/KeyCodes.h>
 #include "Tests.h"
 
 #define PREFIX "nc::term::InputTranslatorImpl "
@@ -13,6 +13,7 @@
 namespace InputTranslatorTest {
 
 using namespace nc::term;
+using namespace nc::base::keycodes;
 using namespace std::string_literals;
 using MouseEvent = InputTranslator::MouseEvent;
 

@@ -2,26 +2,31 @@
 // version 3.
 #include "PreferencesWindowHotkeysTab.h"
 #include "SettingsModernUI.h"
-#include <NimbleCommander/Bootstrap/Config.h>
-#include <Utility/ActionsShortcutsManager.h>
+#include <Base/KeyCodes.h>
 #include <Base/debug.h>
 #include <Base/dispatch_cpp.h>
-#import <GTMHotKeyTextField/GTMHotKeyTextField.h>
-#include <Panel/ExternalTools.h>
+#include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/States/FilePanels/CommandPalette.h>
+#include <Panel/ExternalTools.h>
+#include <Panel/PanelDataFilter.h>
+#include <Utility/ActionsShortcutsManager.h>
 #include <Utility/FunctionKeysPass.h>
-#include <Utility/NSMenu+Hierarchical.h>
 #include <Utility/NSMenu+ActionsShortcutsManager.h>
+#include <Utility/NSMenu+Hierarchical.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
 #include <algorithm>
+#include <any>
+#include <array>
+#include <functional>
 #include <numeric>
 #include <ranges>
-#include <any>
 
 using nc::panel::ExternalTool;
 using nc::utility::ActionShortcut;
 using nc::utility::ActionsShortcutsManager;
+using nc::utility::ShortcutRecordDisposition;
+using nc::utility::ShortcutRecordResult;
 
 static const auto g_ConfigForceFn = "general.alwaysUseFnKeysAsFunctional";
 
@@ -30,6 +35,396 @@ static NSString *ComposeVerboseNonMenuActionTitle(const std::string &_action);
 static NSString *ComposeExternalToolTitle(const ExternalTool &_et, unsigned _index);
 static NSString *LabelTitleForAction(const std::string &_action, NSMenuItem *_item_for_tag);
 
+// Native pure-AppKit shortcut recorder view (replaces legacy Carbon-backed GTMHotKeyTextField).
+// Renders a Studio-style keycap pill in idle mode, hover affordance on empty slots, and an
+// accent-ringed recording state with inline SF Symbol revert & clear buttons.
+@interface NCShortcutRecorderView : NSView
+
+@property(nonatomic) ActionShortcut shortcut;
+@property(nonatomic) ActionShortcut defaultShortcut;
+@property(nonatomic) bool menuHotKey;
+@property(nonatomic) bool customized;
+@property(nonatomic) bool conflicted;
+@property(nonatomic) bool enabled;
+@property(nonatomic, copy) void (^onShortcutChanged)(ActionShortcut _shortcut);
+
+@end
+
+@implementation NCShortcutRecorderView {
+    ActionShortcut m_Shortcut;
+    ActionShortcut m_DefaultShortcut;
+    bool m_MenuHotKey;
+    bool m_Customized;
+    bool m_Conflicted;
+    bool m_Enabled;
+    bool m_Recording;
+    bool m_Hovered;
+
+    NSView *m_PillView;
+    NSTextField *m_Label;
+    NSStackView *m_ButtonsStack;
+    NSButton *m_RevertButton;
+    NSButton *m_ClearButton;
+    NSTrackingArea *m_TrackingArea;
+}
+
+@synthesize shortcut = m_Shortcut;
+@synthesize defaultShortcut = m_DefaultShortcut;
+@synthesize menuHotKey = m_MenuHotKey;
+@synthesize customized = m_Customized;
+@synthesize conflicted = m_Conflicted;
+@synthesize enabled = m_Enabled;
+@synthesize onShortcutChanged;
+
+static NSButton *MakeInlineRecorderIconButton(NSString *_symbol_name, NSString *_tooltip, id _target, SEL _action)
+{
+    NSButton *const btn = [[NSButton alloc] initWithFrame:NSZeroRect];
+    btn.translatesAutoresizingMaskIntoConstraints = false;
+    btn.bordered = false;
+    btn.bezelStyle = NSBezelStyleInline;
+    btn.imagePosition = NSImageOnly;
+    btn.refusesFirstResponder = true;
+    btn.toolTip = _tooltip;
+    btn.target = _target;
+    btn.action = _action;
+    NSImageSymbolConfiguration *const cfg = [NSImageSymbolConfiguration configurationWithPointSize:10.5
+                                                                                            weight:NSFontWeightMedium];
+    NSImage *const img = [NSImage imageWithSystemSymbolName:_symbol_name accessibilityDescription:_tooltip];
+    btn.image = [img imageWithSymbolConfiguration:cfg];
+    btn.contentTintColor = NSColor.secondaryLabelColor;
+    [NSLayoutConstraint activateConstraints:@[
+        [btn.widthAnchor constraintEqualToConstant:16.],
+        [btn.heightAnchor constraintEqualToConstant:16.],
+    ]];
+    return btn;
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        m_Enabled = true;
+
+        m_PillView = [[NSView alloc] initWithFrame:NSZeroRect];
+        m_PillView.translatesAutoresizingMaskIntoConstraints = false;
+        m_PillView.wantsLayer = true;
+        m_PillView.layer.cornerRadius = 5.5;
+        m_PillView.layer.masksToBounds = true;
+        [self addSubview:m_PillView];
+
+        m_Label = [NSTextField labelWithString:@""];
+        m_Label.translatesAutoresizingMaskIntoConstraints = false;
+        m_Label.alignment = NSTextAlignmentCenter;
+        m_Label.lineBreakMode = NSLineBreakByTruncatingTail;
+        m_Label.maximumNumberOfLines = 1;
+        [m_PillView addSubview:m_Label];
+
+        m_RevertButton = MakeInlineRecorderIconButton(
+            @"arrow.counterclockwise",
+            NSLocalizedStringFromTable(@"Revert to Default", @"Preferences", "Tooltip for revert shortcut button"),
+            self,
+            @selector(onRevertClicked:));
+        m_RevertButton.hidden = true;
+
+        m_ClearButton = MakeInlineRecorderIconButton(
+            @"xmark.circle.fill",
+            NSLocalizedStringFromTable(@"Clear Shortcut", @"Preferences", "Tooltip for clear shortcut button"),
+            self,
+            @selector(onClearClicked:));
+        m_ClearButton.hidden = true;
+
+        m_ButtonsStack = [NSStackView stackViewWithViews:@[m_RevertButton, m_ClearButton]];
+        m_ButtonsStack.translatesAutoresizingMaskIntoConstraints = false;
+        m_ButtonsStack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+        m_ButtonsStack.alignment = NSLayoutAttributeCenterY;
+        m_ButtonsStack.spacing = 1.;
+        m_ButtonsStack.detachesHiddenViews = true;
+        [m_ButtonsStack setContentHuggingPriority:NSLayoutPriorityRequired
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [m_ButtonsStack setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                                 forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [m_PillView addSubview:m_ButtonsStack];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [m_PillView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:2.],
+            [m_PillView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-2.],
+            [m_PillView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [m_PillView.heightAnchor constraintEqualToConstant:22.],
+
+            [m_Label.leadingAnchor constraintEqualToAnchor:m_PillView.leadingAnchor constant:6.],
+            [m_Label.trailingAnchor constraintEqualToAnchor:m_ButtonsStack.leadingAnchor constant:-2.],
+            [m_Label.centerYAnchor constraintEqualToAnchor:m_PillView.centerYAnchor],
+
+            [m_ButtonsStack.trailingAnchor constraintEqualToAnchor:m_PillView.trailingAnchor constant:-4.],
+            [m_ButtonsStack.centerYAnchor constraintEqualToAnchor:m_PillView.centerYAnchor],
+        ]];
+
+        [self updateAppearance];
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_TrackingArea != nil )
+        [self removeTrackingArea:m_TrackingArea];
+    m_TrackingArea = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:m_TrackingArea];
+}
+
+- (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
+{
+    if( !m_Enabled )
+        return;
+    m_Hovered = true;
+    [self updateAppearance];
+}
+
+- (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
+{
+    if( m_Hovered ) {
+        m_Hovered = false;
+        [self updateAppearance];
+    }
+}
+
+- (void)setShortcut:(ActionShortcut)_shortcut
+{
+    m_Shortcut = _shortcut;
+    [self updateAppearance];
+}
+
+- (void)setDefaultShortcut:(ActionShortcut)_default_shortcut
+{
+    m_DefaultShortcut = _default_shortcut;
+    [self updateAppearance];
+}
+
+- (void)setCustomized:(bool)_customized
+{
+    m_Customized = _customized;
+    [self updateAppearance];
+}
+
+- (void)setConflicted:(bool)_conflicted
+{
+    m_Conflicted = _conflicted;
+    [self updateAppearance];
+}
+
+- (void)setEnabled:(bool)_enabled
+{
+    m_Enabled = _enabled;
+    self.alphaValue = _enabled ? 1.0 : 0.45;
+    [self updateAppearance];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self updateAppearance];
+}
+
+- (void)updateAppearance
+{
+    const bool has_shortcut = static_cast<bool>(m_Shortcut);
+    const bool can_revert = (m_Shortcut != m_DefaultShortcut);
+
+    if( m_Recording ) {
+        m_Label.stringValue =
+            NSLocalizedStringFromTable(@"Record…", @"Preferences", "Placeholder while recording a keyboard shortcut");
+        m_Label.alignment = NSTextAlignmentLeft;
+        m_Label.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+        m_Label.textColor = NSColor.controlAccentColor;
+
+        m_ClearButton.hidden = !has_shortcut;
+        m_RevertButton.hidden = !can_revert;
+    }
+    else {
+        m_ClearButton.hidden = true;
+        m_RevertButton.hidden = true;
+        m_Label.alignment = NSTextAlignmentCenter;
+
+        if( has_shortcut ) {
+            m_Label.stringValue = m_Shortcut.PrettyString();
+            m_Label.font =
+                [NSFont monospacedDigitSystemFontOfSize:12.
+                                                 weight:m_Customized ? NSFontWeightSemibold : NSFontWeightMedium];
+            if( m_Conflicted )
+                m_Label.textColor = NSColor.systemOrangeColor;
+            else if( m_Customized )
+                m_Label.textColor = NSColor.controlAccentColor;
+            else
+                m_Label.textColor = NSColor.labelColor;
+        }
+        else if( m_Hovered && m_Enabled ) {
+            m_Label.stringValue = @"+";
+            m_Label.font = [NSFont systemFontOfSize:12. weight:NSFontWeightMedium];
+            m_Label.textColor = NSColor.tertiaryLabelColor;
+        }
+        else {
+            m_Label.stringValue = @"";
+        }
+    }
+
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      CALayer *const layer = m_PillView.layer;
+      if( m_Recording ) {
+          layer.backgroundColor = [NSColor.controlAccentColor colorWithAlphaComponent:0.10].CGColor;
+          layer.borderColor = NSColor.controlAccentColor.CGColor;
+          layer.borderWidth = 1.5;
+      }
+      else if( has_shortcut ) {
+          if( m_Conflicted ) {
+              layer.backgroundColor = [NSColor.systemOrangeColor colorWithAlphaComponent:0.12].CGColor;
+              layer.borderColor = [NSColor.systemOrangeColor colorWithAlphaComponent:0.65].CGColor;
+              layer.borderWidth = 1.0;
+          }
+          else if( m_Customized ) {
+              layer.backgroundColor = [NSColor.controlAccentColor colorWithAlphaComponent:0.10].CGColor;
+              layer.borderColor = [NSColor.controlAccentColor colorWithAlphaComponent:0.42].CGColor;
+              layer.borderWidth = 1.0;
+          }
+          else {
+              layer.backgroundColor = NCSettingsPalette.badgeBackground.CGColor;
+              layer.borderColor = NCSettingsPalette.cardBorder.CGColor;
+              layer.borderWidth = 1.0;
+          }
+      }
+      else if( m_Hovered && m_Enabled ) {
+          layer.backgroundColor = NCSettingsPalette.rowHover.CGColor;
+          layer.borderColor = NCSettingsPalette.cardBorder.CGColor;
+          layer.borderWidth = 1.0;
+      }
+      else {
+          layer.backgroundColor = NSColor.clearColor.CGColor;
+          layer.borderColor = NSColor.clearColor.CGColor;
+          layer.borderWidth = 0.0;
+      }
+    }];
+}
+
+- (BOOL)acceptsFirstResponder
+{
+    return m_Enabled;
+}
+
+- (BOOL)becomeFirstResponder
+{
+    if( !m_Enabled )
+        return NO;
+    m_Recording = true;
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(windowDidResignKey:)
+                                               name:NSWindowDidResignKeyNotification
+                                             object:self.window];
+    [self updateAppearance];
+    return YES;
+}
+
+- (BOOL)resignFirstResponder
+{
+    m_Recording = false;
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
+    [self updateAppearance];
+    return YES;
+}
+
+- (void)windowDidResignKey:(NSNotification *) [[maybe_unused]] _note
+{
+    if( m_Recording )
+        [self.window makeFirstResponder:nil];
+}
+
+- (void)mouseDown:(NSEvent *)_event
+{
+    if( !m_Enabled ) {
+        [super mouseDown:_event];
+        return;
+    }
+    if( !m_Recording ) {
+        [self.window makeFirstResponder:self];
+    }
+}
+
+- (void)onClearClicked:(id) [[maybe_unused]] _sender
+{
+    [self commitShortcut:ActionShortcut{}];
+}
+
+- (void)onRevertClicked:(id) [[maybe_unused]] _sender
+{
+    [self commitShortcut:m_DefaultShortcut];
+}
+
+- (void)commitShortcut:(ActionShortcut)_new_shortcut
+{
+    m_Shortcut = _new_shortcut;
+    [self.window makeFirstResponder:nil];
+    [self updateAppearance];
+    if( self.onShortcutChanged )
+        self.onShortcutChanged(_new_shortcut);
+}
+
+- (BOOL)handleKeyEvent:(NSEvent *)_event
+{
+    const ShortcutRecordResult res = ActionShortcut::RecordKeyEvent(_event, m_MenuHotKey);
+    switch( res.disposition ) {
+        case ShortcutRecordDisposition::Bypass: {
+            using namespace nc::base::keycodes;
+            const NSUInteger mods = _event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption |
+                                                            NSEventModifierFlagControl | NSEventModifierFlagShift);
+            if( _event.keyCode == kVK_Tab ) {
+                if( mods == 0 ) {
+                    [self.window selectNextKeyView:self];
+                    return YES;
+                }
+                if( mods == NSEventModifierFlagShift ) {
+                    [self.window selectPreviousKeyView:self];
+                    return YES;
+                }
+                NSBeep();
+            }
+            return NO;
+        }
+        case ShortcutRecordDisposition::Cancel:
+            [self.window makeFirstResponder:nil];
+            return YES;
+        case ShortcutRecordDisposition::Reject:
+            NSBeep();
+            return YES;
+        case ShortcutRecordDisposition::Recorded:
+            [self commitShortcut:res.shortcut];
+            return YES;
+    }
+    return NO;
+}
+
+- (void)keyDown:(NSEvent *)_event
+{
+    if( !m_Recording || ![self handleKeyEvent:_event] )
+        [super keyDown:_event];
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)_event
+{
+    if( !m_Recording )
+        return [super performKeyEquivalent:_event];
+    return [self handleKeyEvent:_event];
+}
+
+@end
+
 namespace {
 
 struct ActionShortcutNode {
@@ -37,19 +432,23 @@ struct ActionShortcutNode {
     ActionsShortcutsManager::Shortcuts current_shortcuts;
     ActionsShortcutsManager::Shortcuts default_shortcuts;
     NSString *label = @"";
+    std::string pinyin_initials;
     bool is_menu_action = false;
     bool has_submenu = false;
     bool is_customized = false;
     bool participates_in_conflicts = true;
     bool is_conflicted = false;
+    NSString *conflict_tooltip = nil;
 };
 
 struct ToolShortcutNode {
     std::shared_ptr<const ExternalTool> tool;
     NSString *label;
+    std::string pinyin_initials;
     int tool_index;
     bool is_customized;
     bool is_conflicted;
+    NSString *conflict_tooltip = nil;
 };
 
 enum class SourceType : uint8_t {
@@ -58,20 +457,32 @@ enum class SourceType : uint8_t {
     Conflicts
 };
 
-NSButton *MakeSourceFilterButton(NSString *_title_key, bool _selected, id _target, SEL _action)
+NSAttributedString *AttributedBreadcrumbTitle(NSString *_label)
 {
-    NSString *const title = NSLocalizedStringFromTable(_title_key, @"Preferences", "");
-    NSButton *const btn = [NSButton buttonWithTitle:title target:_target action:_action];
-    btn.translatesAutoresizingMaskIntoConstraints = false;
-    btn.bezelStyle = NSBezelStyleRecessed;
-    btn.buttonType = NSButtonTypePushOnPushOff;
-    btn.controlSize = NSControlSizeSmall;
-    btn.font = [NSFont systemFontOfSize:12. weight:NSFontWeightMedium];
-    btn.refusesFirstResponder = true;
-    btn.alternateTitle = title;
-    btn.state = _selected ? NSControlStateValueOn : NSControlStateValueOff;
-    [btn.widthAnchor constraintGreaterThanOrEqualToConstant:44.].active = true;
-    return btn;
+    NSString *const text = _label ?: @"";
+    const NSRange sep = [text rangeOfString:@" ▶ " options:NSBackwardsSearch];
+    NSMutableAttributedString *const attr = [[NSMutableAttributedString alloc]
+        initWithString:text
+            attributes:@{
+                NSFontAttributeName: [NSFont systemFontOfSize:13. weight:NSFontWeightRegular],
+                NSForegroundColorAttributeName: NSColor.labelColor,
+            }];
+    if( sep.location != NSNotFound ) {
+        const NSRange prefix_range = NSMakeRange(0, sep.location + sep.length);
+        const NSRange leaf_range = NSMakeRange(sep.location + sep.length, text.length - (sep.location + sep.length));
+        [attr addAttributes:@{
+            NSForegroundColorAttributeName: NSColor.secondaryLabelColor,
+        }
+                      range:prefix_range];
+        if( leaf_range.length > 0 ) {
+            [attr addAttributes:@{
+                NSFontAttributeName: [NSFont systemFontOfSize:13. weight:NSFontWeightMedium],
+                NSForegroundColorAttributeName: NSColor.labelColor,
+            }
+                          range:leaf_range];
+        }
+    }
+    return attr;
 }
 
 } // namespace
@@ -79,11 +490,10 @@ NSButton *MakeSourceFilterButton(NSString *_title_key, bool _selected, id _targe
 @interface PreferencesWindowHotkeysTab () <NSMenuItemValidation, NSSearchFieldDelegate>
 
 @property(nonatomic) NSTableView *table;
-@property(nonatomic) NSButton *forceFnButton;
+@property(nonatomic) NSSwitch *forceFnSwitch;
+@property(nonatomic) NSView *forceFnContainer;
 @property(nonatomic) NSSearchField *filterTextField;
-@property(nonatomic) NSButton *sourceAllButton;
-@property(nonatomic) NSButton *sourceCustomizedButton;
-@property(nonatomic) NSButton *sourceConflictsButton;
+@property(nonatomic) NSSegmentedControl *sourceFilterControl;
 @property(nonatomic) NSTableColumn *firstShortcutColumn;
 @property(nonatomic) NSTableColumn *secondShortcutColumn;
 @property(nonatomic) NSTableColumn *thirdShortcutColumn;
@@ -110,11 +520,10 @@ NSButton *MakeSourceFilterButton(NSString *_title_key, bool _selected, id _targe
 
 @synthesize sourceType = m_SourceType;
 @synthesize table;
-@synthesize forceFnButton;
+@synthesize forceFnSwitch;
+@synthesize forceFnContainer;
 @synthesize filterTextField;
-@synthesize sourceAllButton;
-@synthesize sourceCustomizedButton;
-@synthesize sourceConflictsButton;
+@synthesize sourceFilterControl;
 @synthesize firstShortcutColumn;
 @synthesize secondShortcutColumn;
 @synthesize thirdShortcutColumn;
@@ -132,7 +541,7 @@ NSButton *MakeSourceFilterButton(NSString *_title_key, bool _selected, id _targe
         m_ActionsShortcutsManager = &_actions_shortcuts_manager;
         m_Shortcuts = m_ActionsShortcutsManager->AllShortcuts();
 
-        // remove shortcuts whichs are absent in main menu
+        // remove shortcuts which are absent in main menu
         const auto absent = [](auto &_t) {
             if( _t.first.find_first_of("menu.") != 0 )
                 return false;
@@ -168,12 +577,12 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
 - (void)buildData
 {
     m_AllNodes.clear();
-    ankerl::unordered_dense::map<nc::utility::ActionShortcut, int> counts;
-    ankerl::unordered_dense::map<nc::utility::ActionShortcut, int> palette_counts; // within an open palette
+    ankerl::unordered_dense::map<ActionShortcut, std::vector<NSString *>> global_owners;
+    ankerl::unordered_dense::map<ActionShortcut, std::vector<NSString *>> palette_owners;
+    int customized_amount = 0;
+
     for( auto &v : m_Shortcuts ) {
         if( v.first == "menu.file.open_with_submenu" || v.first == "menu.file.always_open_with_submenu" ) {
-            // Skip the menu items that are actually placeholders for submenus as shortcuts don't work for them.
-            // At least for now.
             continue;
         }
 
@@ -182,60 +591,112 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         ActionShortcutNode shortcut;
         shortcut.tag = v;
         shortcut.label = LabelTitleForAction(v.first, menu_item);
+        shortcut.pinyin_initials = nc::panel::data::PinyinInitialsForName(shortcut.label);
         shortcut.current_shortcuts = m_ActionsShortcutsManager->ShortcutsFromTag(v.second).value();
         shortcut.default_shortcuts = m_ActionsShortcutsManager->DefaultShortcutsFromTag(v.second).value();
         shortcut.is_menu_action = v.first.find_first_of("menu.") == 0;
         shortcut.is_customized = shortcut.current_shortcuts != shortcut.default_shortcuts;
+        if( shortcut.is_customized )
+            ++customized_amount;
         shortcut.has_submenu = menu_item != nil && menu_item.hasSubmenu;
         shortcut.participates_in_conflicts = ParticipatesInConflicts(v.first);
         if( shortcut.participates_in_conflicts ) {
-            for( auto &sc : shortcut.current_shortcuts )
-                counts[sc]++;
+            for( const auto &sc : shortcut.current_shortcuts )
+                if( sc )
+                    global_owners[sc].push_back(shortcut.label);
         }
-        if( nc::panel::command_palette::IsPaletteHotkey(v.first) )
-            for( auto &sc : shortcut.current_shortcuts )
-                palette_counts[sc]++;
+        if( nc::panel::command_palette::IsPaletteHotkey(v.first) ) {
+            for( const auto &sc : shortcut.current_shortcuts )
+                if( sc )
+                    palette_owners[sc].push_back(shortcut.label);
+        }
 
         m_AllNodes.emplace_back(std::move(shortcut));
     }
+
     for( int i = 0, e = static_cast<int>(m_Tools.size()); i != e; ++i ) {
         const auto &v = m_Tools[i];
         ToolShortcutNode shortcut;
         shortcut.tool = v;
         shortcut.tool_index = i;
         shortcut.label = ComposeExternalToolTitle(*v, i);
-        shortcut.is_customized = bool(v->m_Shorcut);
+        shortcut.pinyin_initials = nc::panel::data::PinyinInitialsForName(shortcut.label);
+        shortcut.is_customized = static_cast<bool>(v->m_Shorcut);
+        if( shortcut.is_customized )
+            ++customized_amount;
+        if( v->m_Shorcut )
+            global_owners[v->m_Shorcut].push_back(shortcut.label);
         m_AllNodes.emplace_back(std::move(shortcut));
-        counts[v->m_Shorcut]++;
     }
+
+    auto format_conflicts =
+        [](NSString *_self_label,
+           const std::vector<ActionShortcut> &_shortcuts,
+           const ankerl::unordered_dense::map<ActionShortcut, std::vector<NSString *>> &_owners) -> NSString * {
+        NSMutableArray<NSString *> *const peers = [NSMutableArray array];
+        for( const auto &sc : _shortcuts ) {
+            if( !sc )
+                continue;
+            const auto it = _owners.find(sc);
+            if( it == _owners.end() || it->second.size() <= 1 )
+                continue;
+            for( NSString *const &owner : it->second ) {
+                if( ![owner isEqualToString:_self_label] && ![peers containsObject:owner] )
+                    [peers addObject:owner];
+            }
+        }
+        if( peers.count == 0 )
+            return nil;
+        NSString *const fmt = NSLocalizedStringFromTable(
+            @"Conflicts with:\n%@", @"Preferences", "Tooltip listing actions with conflicting shortcuts");
+        return [NSString stringWithFormat:fmt, [peers componentsJoinedByString:@"\n"]];
+    };
 
     int conflicts_amount = 0;
     for( auto &v : m_AllNodes ) {
-        if( auto node = std::any_cast<ActionShortcutNode>(&v) ) {
+        if( auto *const node = std::any_cast<ActionShortcutNode>(&v) ) {
+            const bool is_palette = nc::panel::command_palette::IsPaletteHotkey(node->tag.first);
             const bool palette_conflict =
-                nc::panel::command_palette::IsPaletteHotkey(node->tag.first) &&
-                std::ranges::any_of(node->current_shortcuts, [&](auto &_sc) { return palette_counts[_sc] > 1; });
-            if( !node->participates_in_conflicts && !palette_conflict )
-                continue;
-            node->is_conflicted = palette_conflict || std::ranges::any_of(node->current_shortcuts,
-                                                                          [&](auto &_sc) { return counts[_sc] > 1; });
-            if( node->is_conflicted )
-                conflicts_amount++;
+                is_palette && std::ranges::any_of(node->current_shortcuts, [&](const ActionShortcut &_sc) {
+                    const auto it = palette_owners.find(_sc);
+                    return _sc && it != palette_owners.end() && it->second.size() > 1;
+                });
+            const bool global_conflict = node->participates_in_conflicts &&
+                                         std::ranges::any_of(node->current_shortcuts, [&](const ActionShortcut &_sc) {
+                                             const auto it = global_owners.find(_sc);
+                                             return _sc && it != global_owners.end() && it->second.size() > 1;
+                                         });
+            node->is_conflicted = palette_conflict || global_conflict;
+            if( node->is_conflicted ) {
+                ++conflicts_amount;
+                node->conflict_tooltip = format_conflicts(
+                    node->label, node->current_shortcuts, palette_conflict ? palette_owners : global_owners);
+            }
         }
-        if( auto node = std::any_cast<ToolShortcutNode>(&v) ) {
-            node->is_conflicted = node->tool->m_Shorcut && counts[node->tool->m_Shorcut] > 1;
-            if( node->is_conflicted )
-                conflicts_amount++;
+        if( auto *const node = std::any_cast<ToolShortcutNode>(&v) ) {
+            const auto it = global_owners.find(node->tool->m_Shorcut);
+            node->is_conflicted = node->tool->m_Shorcut && it != global_owners.end() && it->second.size() > 1;
+            if( node->is_conflicted ) {
+                ++conflicts_amount;
+                node->conflict_tooltip = format_conflicts(node->label, {node->tool->m_Shorcut}, global_owners);
+            }
         }
     }
 
-    if( conflicts_amount ) {
-        auto fmt = NSLocalizedString(@"Conflicts (%@)", "");
-        self.sourceConflictsButton.title = [NSString stringWithFormat:fmt, @(conflicts_amount)];
-    }
-    else {
-        self.sourceConflictsButton.title = self.sourceConflictsButton.alternateTitle;
-    }
+    NSString *const all_title = NSLocalizedStringFromTable(@"All", @"Preferences", "");
+    NSString *const customized_title =
+        customized_amount > 0
+            ? [NSString stringWithFormat:NSLocalizedStringFromTable(@"Customized (%@)", @"Preferences", ""),
+                                         @(customized_amount)]
+            : NSLocalizedStringFromTable(@"Customized", @"Preferences", "");
+    NSString *const conflicts_title =
+        conflicts_amount > 0 ? [NSString stringWithFormat:NSLocalizedString(@"Conflicts (%@)", ""), @(conflicts_amount)]
+                             : NSLocalizedStringFromTable(@"Conflicts", @"Preferences", "");
+
+    [self.sourceFilterControl setLabel:all_title forSegment:0];
+    [self.sourceFilterControl setLabel:customized_title forSegment:1];
+    [self.sourceFilterControl setLabel:conflicts_title forSegment:2];
+    [self.sourceFilterControl sizeToFit];
 
     if( NSTableColumn *const flag_col = [self.table tableColumnWithIdentifier:@"flag"] ) {
         const bool should_hide = (conflicts_amount == 0);
@@ -251,24 +712,24 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     if( m_SourceType == SourceType::All ) {
         m_SourceNodes = m_AllNodes;
     }
-    if( m_SourceType == SourceType::Customized ) {
+    else if( m_SourceType == SourceType::Customized ) {
         m_SourceNodes.clear();
         for( auto &v : m_AllNodes ) {
-            if( auto node = std::any_cast<ActionShortcutNode>(&v) )
+            if( auto *const node = std::any_cast<ActionShortcutNode>(&v) )
                 if( node->is_customized )
                     m_SourceNodes.emplace_back(v);
-            if( auto node = std::any_cast<ToolShortcutNode>(&v) )
+            if( auto *const node = std::any_cast<ToolShortcutNode>(&v) )
                 if( node->is_customized )
                     m_SourceNodes.emplace_back(v);
         }
     }
-    if( m_SourceType == SourceType::Conflicts ) {
+    else if( m_SourceType == SourceType::Conflicts ) {
         m_SourceNodes.clear();
         for( auto &v : m_AllNodes ) {
-            if( auto node = std::any_cast<ActionShortcutNode>(&v) )
+            if( auto *const node = std::any_cast<ActionShortcutNode>(&v) )
                 if( node->is_conflicted )
                     m_SourceNodes.emplace_back(v);
-            if( auto node = std::any_cast<ToolShortcutNode>(&v) )
+            if( auto *const node = std::any_cast<ToolShortcutNode>(&v) )
                 if( node->is_conflicted )
                     m_SourceNodes.emplace_back(v);
         }
@@ -345,14 +806,25 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         });
     });
 
-    self.sourceAllButton = MakeSourceFilterButton(@"All", true, self, @selector(onSourceButtonClicked:));
-    self.sourceCustomizedButton = MakeSourceFilterButton(@"Customized", false, self, @selector(onSourceButtonClicked:));
-    self.sourceConflictsButton = MakeSourceFilterButton(@"Conflicts", false, self, @selector(onSourceButtonClicked:));
+    NSSegmentedControl *const segmented =
+        [NSSegmentedControl segmentedControlWithLabels:@[
+            NSLocalizedStringFromTable(@"All", @"Preferences", ""),
+            NSLocalizedStringFromTable(@"Customized", @"Preferences", ""),
+            NSLocalizedStringFromTable(@"Conflicts", @"Preferences", ""),
+        ]
+                                          trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                target:self
+                                                action:@selector(onSourceFilterChanged:)];
+    segmented.translatesAutoresizingMaskIntoConstraints = false;
+    segmented.segmentStyle = NSSegmentStyleAutomatic;
+    segmented.controlSize = NSControlSizeRegular;
+    segmented.selectedSegment = 0;
+    self.sourceFilterControl = segmented;
 
     NSSearchField *const filter = [[NSSearchField alloc] initWithFrame:NSZeroRect];
     filter.translatesAutoresizingMaskIntoConstraints = false;
-    filter.controlSize = NSControlSizeSmall;
-    filter.font = [NSFont systemFontOfSize:12.];
+    filter.controlSize = NSControlSizeRegular;
+    filter.font = [NSFont systemFontOfSize:12.5];
     filter.placeholderString = NSLocalizedStringFromTable(@"Filter", @"Preferences", "");
     filter.sendsWholeSearchString = false;
     filter.delegate = self;
@@ -366,14 +838,15 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     tbl.usesAlternatingRowBackgroundColors = true;
     tbl.allowsMultipleSelection = false;
     tbl.allowsColumnReordering = false;
+    tbl.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
     tbl.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
     tbl.rowSizeStyle = NSTableViewRowSizeStyleCustom;
-    tbl.rowHeight = 18.;
-    tbl.intercellSpacing = NSMakeSize(3., 2.);
+    tbl.rowHeight = 30.;
+    tbl.intercellSpacing = NSMakeSize(6., 0.);
 
     NSTableColumn *const action_col = [[NSTableColumn alloc] initWithIdentifier:@"action"];
     action_col.title = NSLocalizedStringFromTable(@"Action", @"Preferences", "");
-    action_col.width = 400.;
+    action_col.width = 360.;
     action_col.minWidth = 200.;
     action_col.maxWidth = 10000.;
     action_col.resizingMask = NSTableColumnAutoresizingMask;
@@ -382,9 +855,9 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     auto make_shortcut_col = [&](NSString *_ident, NSString *_title_key, bool _hidden) {
         NSTableColumn *const col = [[NSTableColumn alloc] initWithIdentifier:_ident];
         col.title = NSLocalizedStringFromTable(_title_key, @"Preferences", "");
-        col.width = 92.;
-        col.minWidth = 82.;
-        col.maxWidth = 120.;
+        col.width = 114.;
+        col.minWidth = 98.;
+        col.maxWidth = 150.;
         col.resizingMask = NSTableColumnNoResizing;
         col.hidden = _hidden;
         [tbl addTableColumn:col];
@@ -397,9 +870,9 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
 
     NSTableColumn *const flag_col = [[NSTableColumn alloc] initWithIdentifier:@"flag"];
     flag_col.title = @"";
-    flag_col.width = 20.;
-    flag_col.minWidth = 20.;
-    flag_col.maxWidth = 20.;
+    flag_col.width = 24.;
+    flag_col.minWidth = 24.;
+    flag_col.maxWidth = 24.;
     flag_col.resizingMask = NSTableColumnNoResizing;
     [tbl addTableColumn:flag_col];
 
@@ -411,21 +884,34 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
 
     NCSettingsTableScrollView *const scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:tbl];
 
-    NSButton *const force_fn = [NSButton
-        checkboxWithTitle:NSLocalizedStringFromTable(@"Always use the Fn buttons as F1 ... F19", @"Preferences", "")
-                   target:self
-                   action:@selector(onForceFnChanged:)];
-    force_fn.translatesAutoresizingMaskIntoConstraints = false;
-    force_fn.font = [NSFont systemFontOfSize:13.];
-    force_fn.state = GlobalConfig().GetBool(g_ConfigForceFn) ? NSControlStateValueOn : NSControlStateValueOff;
+    NSSwitch *const force_fn_switch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    force_fn_switch.translatesAutoresizingMaskIntoConstraints = false;
+    force_fn_switch.controlSize = NSControlSizeSmall;
+    force_fn_switch.state = GlobalConfig().GetBool(g_ConfigForceFn) ? NSControlStateValueOn : NSControlStateValueOff;
+    force_fn_switch.target = self;
+    force_fn_switch.action = @selector(onForceFnChanged:);
+    self.forceFnSwitch = force_fn_switch;
+
+    NSTextField *const force_fn_label = [NSTextField
+        labelWithString:NSLocalizedStringFromTable(@"Always use the Fn buttons as F1 ... F19", @"Preferences", "")];
+    force_fn_label.translatesAutoresizingMaskIntoConstraints = false;
+    force_fn_label.font = [NSFont systemFontOfSize:13.];
+    force_fn_label.textColor = NSColor.labelColor;
+    force_fn_label.lineBreakMode = NSLineBreakByTruncatingTail;
+
+    NSStackView *const force_fn_stack = [NSStackView stackViewWithViews:@[force_fn_switch, force_fn_label]];
+    force_fn_stack.translatesAutoresizingMaskIntoConstraints = false;
+    force_fn_stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    force_fn_stack.alignment = NSLayoutAttributeCenterY;
+    force_fn_stack.spacing = 8.;
     if( nc::base::AmISandboxed() )
-        force_fn.hidden = true;
-    self.forceFnButton = force_fn;
+        force_fn_stack.hidden = true;
+    self.forceFnContainer = force_fn_stack;
 
     m_ForceFnObserver = GlobalConfig().Observe(g_ConfigForceFn, [weak_self] {
         dispatch_to_main_queue([weak_self] {
             if( PreferencesWindowHotkeysTab *const strong_self = weak_self ) {
-                strong_self.forceFnButton.state =
+                strong_self.forceFnSwitch.state =
                     GlobalConfig().GetBool(g_ConfigForceFn) ? NSControlStateValueOn : NSControlStateValueOff;
             }
         });
@@ -438,45 +924,34 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     defaults_btn.bezelStyle = NSBezelStylePush;
     defaults_btn.font = [NSFont systemFontOfSize:13. weight:NSFontWeightMedium];
 
-    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 420.)];
-    [root addSubview:self.sourceAllButton];
-    [root addSubview:self.sourceCustomizedButton];
-    [root addSubview:self.sourceConflictsButton];
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 440.)];
+    [root addSubview:segmented];
     [root addSubview:filter];
     [root addSubview:scroll];
-    [root addSubview:force_fn];
+    [root addSubview:force_fn_stack];
     [root addSubview:defaults_btn];
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.sourceAllButton.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-        [self.sourceAllButton.centerYAnchor constraintEqualToAnchor:filter.centerYAnchor],
-
-        [self.sourceCustomizedButton.leadingAnchor constraintEqualToAnchor:self.sourceAllButton.trailingAnchor
-                                                                  constant:4.],
-        [self.sourceCustomizedButton.centerYAnchor constraintEqualToAnchor:filter.centerYAnchor],
-
-        [self.sourceConflictsButton.leadingAnchor constraintEqualToAnchor:self.sourceCustomizedButton.trailingAnchor
-                                                                 constant:4.],
-        [self.sourceConflictsButton.centerYAnchor constraintEqualToAnchor:filter.centerYAnchor],
+        [segmented.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [segmented.centerYAnchor constraintEqualToAnchor:filter.centerYAnchor],
 
         [filter.topAnchor constraintEqualToAnchor:root.topAnchor],
         [filter.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-        [filter.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.sourceConflictsButton.trailingAnchor
-                                                          constant:12.],
-        [filter.widthAnchor constraintEqualToConstant:180.],
+        [filter.leadingAnchor constraintGreaterThanOrEqualToAnchor:segmented.trailingAnchor constant:12.],
+        [filter.widthAnchor constraintEqualToConstant:210.],
 
         [scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-        [scroll.topAnchor constraintEqualToAnchor:filter.bottomAnchor constant:10.],
-        [scroll.bottomAnchor constraintEqualToAnchor:defaults_btn.topAnchor constant:-12.],
+        [scroll.topAnchor constraintEqualToAnchor:filter.bottomAnchor constant:12.],
+        [scroll.bottomAnchor constraintEqualToAnchor:defaults_btn.topAnchor constant:-14.],
 
-        [force_fn.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-        [force_fn.centerYAnchor constraintEqualToAnchor:defaults_btn.centerYAnchor],
-        [force_fn.trailingAnchor constraintLessThanOrEqualToAnchor:defaults_btn.leadingAnchor constant:-12.],
+        [force_fn_stack.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [force_fn_stack.centerYAnchor constraintEqualToAnchor:defaults_btn.centerYAnchor],
+        [force_fn_stack.trailingAnchor constraintLessThanOrEqualToAnchor:defaults_btn.leadingAnchor constant:-12.],
 
         [defaults_btn.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
         [defaults_btn.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
-        [defaults_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
+        [defaults_btn.widthAnchor constraintGreaterThanOrEqualToConstant:84.],
     ]];
 
     [self rebuildAll];
@@ -484,8 +959,8 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
 
     self.view = [[NCSettingsResponsiveContainerView alloc] initWithContentView:root
                                                                   minimumWidth:620.0
-                                                                 minimumHeight:400.0
-                                                                        insets:NSEdgeInsetsMake(10., 24., 20., 24.)];
+                                                                 minimumHeight:420.0
+                                                                        insets:NSEdgeInsetsMake(12., 24., 20., 24.)];
 }
 
 - (void)viewDidLayout
@@ -514,197 +989,157 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     return static_cast<NSInteger>(m_FilteredNodes.size());
 }
 
-- (GTMHotKeyTextField *)makeDefaultGTMHotKeyTextField
-{
-    GTMHotKeyTextField *const text_field = [[GTMHotKeyTextField alloc] initWithFrame:NSZeroRect];
-    text_field.drawsBackground = false;
-    text_field.bordered = false;
-    text_field.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeRegular]];
-    [text_field.cell setSendsActionOnEndEditing:true];
-    text_field.editable = true;
-    text_field.allowsEditingTextAttributes = false;
-    text_field.alignment = NSTextAlignmentNatural;
-    text_field.lineBreakMode = NSLineBreakByClipping;
-    text_field.enabled = true;
-    return text_field;
-}
-
 static NSTableCellView *SpawnActionLabelCell(NSString *_text, NSString *_tooltip)
 {
     NSTableCellView *const cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
-    NSTextField *const tf = [NSTextField labelWithString:_text ?: @""];
+    NSTextField *const tf = [NSTextField labelWithString:@""];
     tf.translatesAutoresizingMaskIntoConstraints = false;
-    tf.font = [NSFont systemFontOfSize:13.];
+    tf.attributedStringValue = AttributedBreadcrumbTitle(_text);
     tf.toolTip = _tooltip;
     tf.lineBreakMode = NSLineBreakByTruncatingTail;
     [cell addSubview:tf];
     cell.textField = tf;
     [NSLayoutConstraint activateConstraints:@[
-        [tf.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:8.],
+        [tf.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:10.],
         [tf.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6.],
         [tf.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
     ]];
     return cell;
 }
 
-static NSView *SpawnLabelForAction(const ActionShortcutNode &_action)
+static NSView *SpawnConflictBadge(NSString *_tooltip)
 {
-    return SpawnActionLabelCell(_action.label, [NSString stringWithUTF8StdString:_action.tag.first]);
-}
-
-static NSView *SpawnLabelForTool(const ToolShortcutNode &_node)
-{
-    return SpawnActionLabelCell(_node.label, [NSString stringWithUTF8StdString:_node.tool->m_ExecutablePath]);
-}
-
-static NSImageView *SpawnCautionSign()
-{
+    NSView *const container = [[NSView alloc] initWithFrame:NSZeroRect];
     NSImageView *const iv = [[NSImageView alloc] initWithFrame:NSZeroRect];
-    iv.image = [NSImage imageNamed:@"AlertCaution"];
-    return iv;
+    iv.translatesAutoresizingMaskIntoConstraints = false;
+    NSImageSymbolConfiguration *const cfg = [NSImageSymbolConfiguration configurationWithPointSize:13.
+                                                                                            weight:NSFontWeightMedium];
+    NSImage *const sym =
+        [NSImage imageWithSystemSymbolName:@"exclamationmark.triangle.fill"
+                  accessibilityDescription:NSLocalizedStringFromTable(@"Conflicts", @"Preferences", "")];
+    iv.image = [sym imageWithSymbolConfiguration:cfg];
+    iv.contentTintColor = NSColor.systemOrangeColor;
+    iv.toolTip = _tooltip;
+    container.toolTip = _tooltip;
+    [container addSubview:iv];
+    [NSLayoutConstraint activateConstraints:@[
+        [iv.centerXAnchor constraintEqualToAnchor:container.centerXAnchor],
+        [iv.centerYAnchor constraintEqualToAnchor:container.centerYAnchor],
+    ]];
+    return container;
 }
 
 - (NSView *)tableView:(NSTableView *) [[maybe_unused]] _table_view
     viewForTableColumn:(NSTableColumn *)_table_column
                    row:(NSInteger)_row
 {
-    if( _row >= 0 && _row < static_cast<NSInteger>(m_FilteredNodes.size()) ) {
-        if( auto node = std::any_cast<ActionShortcutNode>(&m_FilteredNodes[_row]) ) {
-            if( [_table_column.identifier isEqualToString:@"action"] ) {
-                return SpawnLabelForAction(*node);
-            }
+    if( _row < 0 || _row >= static_cast<NSInteger>(m_FilteredNodes.size()) )
+        return nil;
 
-            const std::array columns{self.firstShortcutColumn,
-                                     self.secondShortcutColumn,
-                                     self.thirdShortcutColumn,
-                                     self.fourthShortcutColumn};
-            if( auto it = std::ranges::find(columns, _table_column); it != columns.end() ) {
-                const size_t shortcut_idx = std::distance(columns.begin(), it);
+    __weak PreferencesWindowHotkeysTab *weak_self = self;
 
-                const auto key_text_field = [self makeDefaultGTMHotKeyTextField];
-                assert(key_text_field);
-                key_text_field.action = @selector(onHKChanged:);
-                key_text_field.target = self;
-                key_text_field.tag = node->tag.second;
-
-                const ActionShortcut default_shortcut = node->default_shortcuts.size() > shortcut_idx
-                                                            ? node->default_shortcuts[shortcut_idx]
-                                                            : ActionShortcut{};
-                const ActionShortcut current_shortcut = node->current_shortcuts.size() > shortcut_idx
-                                                            ? node->current_shortcuts[shortcut_idx]
-                                                            : ActionShortcut{};
-                const auto field_cell = nc::objc_cast<GTMHotKeyTextFieldCell>(key_text_field.cell);
-                field_cell.hotKey = [GTMHotKey hotKeyWithKey:current_shortcut.Key()
-                                                   modifiers:current_shortcut.modifiers];
-                field_cell.defaultHotKey = [GTMHotKey hotKeyWithKey:default_shortcut.Key()
-                                                          modifiers:default_shortcut.modifiers];
-                field_cell.menuHotKey = node->is_menu_action && shortcut_idx == 0;
-
-                if( node->is_customized )
-                    field_cell.font = [NSFont boldSystemFontOfSize:field_cell.font.pointSize];
-                if( node->has_submenu )
-                    key_text_field.enabled = false;
-
-                return key_text_field;
-            }
-
-            if( [_table_column.identifier isEqualToString:@"flag"] ) {
-                return node->is_conflicted ? SpawnCautionSign() : nil;
-            }
+    if( const auto *const node = std::any_cast<ActionShortcutNode>(&m_FilteredNodes[_row]) ) {
+        if( [_table_column.identifier isEqualToString:@"action"] ) {
+            return SpawnActionLabelCell(node->label, [NSString stringWithUTF8StdString:node->tag.first]);
         }
-        if( auto node = std::any_cast<ToolShortcutNode>(&m_FilteredNodes[_row]) ) {
-            if( [_table_column.identifier isEqualToString:@"action"] ) {
-                return SpawnLabelForTool(*node);
-            }
-            if( [_table_column.identifier isEqualToString:@"first"] ) {
-                const auto &tool = *node->tool;
-                const auto key_text_field = [self makeDefaultGTMHotKeyTextField];
-                assert(key_text_field);
-                key_text_field.action = @selector(onToolHKChanged:);
-                key_text_field.target = self;
-                key_text_field.tag = node->tool_index;
 
-                const auto field_cell = nc::objc_cast<GTMHotKeyTextFieldCell>(key_text_field.cell);
-                field_cell.hotKey = [GTMHotKey hotKeyWithKey:tool.m_Shorcut.Key() modifiers:tool.m_Shorcut.modifiers];
-                field_cell.defaultHotKey = [GTMHotKey hotKeyWithKey:tool.m_Shorcut.Key()
-                                                          modifiers:tool.m_Shorcut.modifiers];
-                if( node->is_customized )
-                    field_cell.font = [NSFont boldSystemFontOfSize:field_cell.font.pointSize];
+        const std::array columns{
+            self.firstShortcutColumn, self.secondShortcutColumn, self.thirdShortcutColumn, self.fourthShortcutColumn};
+        if( const auto it = std::ranges::find(columns, _table_column); it != columns.end() ) {
+            const size_t shortcut_idx = static_cast<size_t>(std::distance(columns.begin(), it));
+            const ActionShortcut default_shortcut = node->default_shortcuts.size() > shortcut_idx
+                                                        ? node->default_shortcuts[shortcut_idx]
+                                                        : ActionShortcut{};
+            const ActionShortcut current_shortcut = node->current_shortcuts.size() > shortcut_idx
+                                                        ? node->current_shortcuts[shortcut_idx]
+                                                        : ActionShortcut{};
 
-                return key_text_field;
-            }
-            if( [_table_column.identifier isEqualToString:@"flag"] ) {
-                return node->is_conflicted ? SpawnCautionSign() : nil;
-            }
+            NCShortcutRecorderView *const recorder = [[NCShortcutRecorderView alloc] initWithFrame:NSZeroRect];
+            recorder.shortcut = current_shortcut;
+            recorder.defaultShortcut = default_shortcut;
+            recorder.menuHotKey = node->is_menu_action && shortcut_idx == 0;
+            recorder.customized = current_shortcut != default_shortcut;
+            recorder.conflicted = node->is_conflicted && static_cast<bool>(current_shortcut);
+            recorder.enabled = !node->has_submenu;
+
+            const int action_tag = node->tag.second;
+            recorder.onShortcutChanged = ^(ActionShortcut _updated_shortcut) {
+              if( PreferencesWindowHotkeysTab *const strong_self = weak_self ) {
+                  [strong_self applyActionShortcut:_updated_shortcut forTag:action_tag slotIndex:shortcut_idx];
+              }
+            };
+            return recorder;
+        }
+
+        if( [_table_column.identifier isEqualToString:@"flag"] ) {
+            return node->is_conflicted ? SpawnConflictBadge(node->conflict_tooltip) : nil;
         }
     }
+
+    if( const auto *const node = std::any_cast<ToolShortcutNode>(&m_FilteredNodes[_row]) ) {
+        if( [_table_column.identifier isEqualToString:@"action"] ) {
+            return SpawnActionLabelCell(node->label, [NSString stringWithUTF8StdString:node->tool->m_ExecutablePath]);
+        }
+        if( [_table_column.identifier isEqualToString:@"first"] ) {
+            const auto &tool = *node->tool;
+            NCShortcutRecorderView *const recorder = [[NCShortcutRecorderView alloc] initWithFrame:NSZeroRect];
+            recorder.shortcut = tool.m_Shorcut;
+            recorder.defaultShortcut = ActionShortcut{};
+            recorder.menuHotKey = false;
+            recorder.customized = node->is_customized;
+            recorder.conflicted = node->is_conflicted;
+            recorder.enabled = true;
+
+            const int tool_index = node->tool_index;
+            recorder.onShortcutChanged = ^(ActionShortcut _updated_shortcut) {
+              if( PreferencesWindowHotkeysTab *const strong_self = weak_self ) {
+                  [strong_self applyToolShortcut:_updated_shortcut forIndex:tool_index];
+              }
+            };
+            return recorder;
+        }
+        if( [_table_column.identifier isEqualToString:@"flag"] ) {
+            return node->is_conflicted ? SpawnConflictBadge(node->conflict_tooltip) : nil;
+        }
+    }
+
     return nil;
 }
 
-- (nc::utility::ActionShortcut)shortcutFromGTMHotKey:(GTMHotKey *)_key
+- (void)applyToolShortcut:(ActionShortcut)_shortcut forIndex:(int)_tool_index
 {
-    const auto key = _key.key.length > 0 ? [_key.key characterAtIndex:0] : static_cast<uint16_t>(0);
-    return ActionsShortcutsManager::Shortcut(key, _key.modifiers);
-}
-
-- (void)onToolHKChanged:(id)sender
-{
-    if( auto tf = nc::objc_cast<GTMHotKeyTextField>(sender) ) {
-        if( auto gtm_hk = nc::objc_cast<GTMHotKeyTextFieldCell>(tf.cell).hotKey ) {
-            const NSInteger tool_index = tf.tag;
-            const auto hk = [self shortcutFromGTMHotKey:gtm_hk];
-            if( tool_index >= 0 && tool_index < static_cast<NSInteger>(m_Tools.size()) ) {
-                const auto &tool = m_Tools[tool_index];
-                if( hk != tool->m_Shorcut ) {
-                    ExternalTool changed_tool = *tool;
-                    changed_tool.m_Shorcut = hk;
-                    m_ToolsStorage().ReplaceTool(changed_tool, tool_index);
-                }
-            }
-        }
+    if( _tool_index < 0 || _tool_index >= static_cast<int>(m_Tools.size()) )
+        return;
+    const auto &tool = m_Tools[_tool_index];
+    if( _shortcut != tool->m_Shorcut ) {
+        ExternalTool changed_tool = *tool;
+        changed_tool.m_Shorcut = _shortcut;
+        m_ToolsStorage().ReplaceTool(changed_tool, _tool_index);
     }
 }
 
-- (void)onHKChanged:(id)sender
+- (void)applyActionShortcut:(ActionShortcut)_updated_shortcut forTag:(int)_tag slotIndex:(size_t)_shortcut_idx
 {
-    GTMHotKeyTextField *const tf = nc::objc_cast<GTMHotKeyTextField>(sender);
-    if( !tf )
-        return;
-
-    GTMHotKey *const hk = nc::objc_cast<GTMHotKeyTextFieldCell>(tf.cell).hotKey;
-    if( !hk )
-        return;
-
-    const ActionShortcut updated_shortcut = [self shortcutFromGTMHotKey:hk];
-
-    const long column = [self.table columnForView:tf];
-    if( column < 1 )
-        return;
-
-    const size_t shortcut_idx = column - 1; // primary shortcut is the column #1
-
-    const int tag = static_cast<int>(tf.tag);
-
-    const std::optional<std::string_view> action = m_ActionsShortcutsManager->ActionFromTag(tag);
+    const std::optional<std::string_view> action = m_ActionsShortcutsManager->ActionFromTag(_tag);
     if( !action )
         return;
-    if( !nc::panel::command_palette::CanAssignShortcut(*action, updated_shortcut) ) {
+    if( !nc::panel::command_palette::CanAssignShortcut(*action, _updated_shortcut) ) {
         NSBeep();
-        [self rebuildAll]; // shows the previous shortcut again
+        [self rebuildAll]; // restores the previous shortcut visually
         return;
     }
 
     const std::optional<ActionsShortcutsManager::Shortcuts> current_shortcuts =
-        m_ActionsShortcutsManager->ShortcutsFromTag(tag);
+        m_ActionsShortcutsManager->ShortcutsFromTag(_tag);
     if( !current_shortcuts )
         return;
 
     std::vector<ActionShortcut> updated_shortcuts(current_shortcuts->begin(), current_shortcuts->end());
 
-    if( shortcut_idx < updated_shortcuts.size() )
-        updated_shortcuts[shortcut_idx] = updated_shortcut;
+    if( _shortcut_idx < updated_shortcuts.size() )
+        updated_shortcuts[_shortcut_idx] = _updated_shortcut;
     else
-        updated_shortcuts.push_back(updated_shortcut);
+        updated_shortcuts.push_back(_updated_shortcut);
 
     if( m_ActionsShortcutsManager->SetShortcutsOverride(*action, updated_shortcuts) ) {
         [NSApp.mainMenu nc_setMenuItemShortcutsWithActionsShortcutsManager:*m_ActionsShortcutsManager];
@@ -736,7 +1171,7 @@ static NSImageView *SpawnCautionSign()
 
 - (void)onForceFnChanged:(id) [[maybe_unused]] sender
 {
-    const bool enabled = (self.forceFnButton.state == NSControlStateValueOn);
+    const bool enabled = (self.forceFnSwitch.state == NSControlStateValueOn);
     GlobalConfig().Set(g_ConfigForceFn, enabled);
     if( enabled )
         nc::utility::FunctionalKeysPass::Instance().Enable();
@@ -764,11 +1199,18 @@ static NSImageView *SpawnCautionSign()
     [self applyFilterIfChanged];
 }
 
-static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter)
+static bool MatchesPinyin(const std::string &_initials, std::string_view _ascii_lower_query) noexcept
 {
-    if( auto node = std::any_cast<ActionShortcutNode>(&_node) ) {
-        const auto label = node->label;
-        if( [label rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
+    return !_initials.empty() && !_ascii_lower_query.empty() && _initials.contains(_ascii_lower_query);
+}
+
+static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter, std::string_view _lower_ascii_filter)
+{
+    if( const auto *const node = std::any_cast<ActionShortcutNode>(&_node) ) {
+        if( [node->label rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
+            return true;
+
+        if( MatchesPinyin(node->pinyin_initials, _lower_ascii_filter) )
             return true;
 
         const auto scid = [NSString stringWithUTF8StdString:node->tag.first];
@@ -780,9 +1222,11 @@ static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter)
             return [pretty_hotkey rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0;
         });
     }
-    if( auto node = std::any_cast<ToolShortcutNode>(&_node) ) {
-        const auto label = node->label;
-        if( [label rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
+    if( const auto *const node = std::any_cast<ToolShortcutNode>(&_node) ) {
+        if( [node->label rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
+            return true;
+
+        if( MatchesPinyin(node->pinyin_initials, _lower_ascii_filter) )
             return true;
 
         const auto pretty_hotkey = node->tool->m_Shorcut.PrettyString();
@@ -798,40 +1242,35 @@ static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter)
 
 - (void)buildFilteredNodes
 {
-    const auto filter = self.filterTextField.stringValue;
+    NSString *const filter = self.filterTextField.stringValue;
     if( !filter || filter.length == 0 ) {
         m_FilteredNodes = m_SourceNodes;
     }
     else {
+        std::string lower_ascii;
+        if( const char *const utf8 = filter.lowercaseString.UTF8String )
+            lower_ascii = utf8;
+
         m_FilteredNodes.clear();
         for( auto &v : m_SourceNodes )
-            if( ValidateNodeForFilter(v, filter) )
+            if( ValidateNodeForFilter(v, filter, lower_ascii) )
                 m_FilteredNodes.emplace_back(v);
     }
 }
 
-- (void)onSourceButtonClicked:(id)sender
+- (void)onSourceFilterChanged:(id) [[maybe_unused]] _sender
 {
-    SourceType required = SourceType::All;
-    if( sender == self.sourceAllButton ) {
-        required = SourceType::All;
-        self.sourceAllButton.state = NSControlStateValueOn;
-        self.sourceCustomizedButton.state = NSControlStateValueOff;
-        self.sourceConflictsButton.state = NSControlStateValueOff;
+    switch( self.sourceFilterControl.selectedSegment ) {
+        case 1:
+            self.sourceType = SourceType::Customized;
+            break;
+        case 2:
+            self.sourceType = SourceType::Conflicts;
+            break;
+        default:
+            self.sourceType = SourceType::All;
+            break;
     }
-    else if( sender == self.sourceCustomizedButton ) {
-        required = SourceType::Customized;
-        self.sourceAllButton.state = NSControlStateValueOff;
-        self.sourceCustomizedButton.state = NSControlStateValueOn;
-        self.sourceConflictsButton.state = NSControlStateValueOff;
-    }
-    else if( sender == self.sourceConflictsButton ) {
-        required = SourceType::Conflicts;
-        self.sourceAllButton.state = NSControlStateValueOff;
-        self.sourceCustomizedButton.state = NSControlStateValueOff;
-        self.sourceConflictsButton.state = NSControlStateValueOn;
-    }
-    self.sourceType = required;
 }
 
 - (void)setSourceType:(SourceType)sourceType

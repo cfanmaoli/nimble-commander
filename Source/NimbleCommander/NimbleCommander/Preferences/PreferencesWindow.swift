@@ -1434,7 +1434,7 @@ private final class SettingsWindow: NSWindow {
     var onNavigateForward: (() -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // Let active responders (e.g. GTMHotKeyFieldEditor recording shortcuts) handle key equivalents first.
+        // Let active responders (e.g. NCShortcutRecorderView recording shortcuts) handle key equivalents first.
         if super.performKeyEquivalent(with: event) {
             return true
         }

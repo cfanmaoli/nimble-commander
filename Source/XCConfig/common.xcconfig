@@ -69,7 +69,7 @@ OTHER_CFLAGS = -fvisibility=hidden -Wframe-larger-than=32768 -fbracket-depth=512
 OTHER_CPLUSPLUSFLAGS = $(OTHER_CFLAGS) -Wall -Wextra -Wold-style-cast -Werror
 
 // Linker
-OTHER_LDFLAGS = -v -ObjC -framework Foundation -framework Cocoa -framework SystemConfiguration -framework IOKit -framework Quartz -framework QuartzCore -framework ImageIO -framework DiskArbitration -framework OpenDirectory -framework ServiceManagement -framework Security -framework Carbon -framework NetFS -framework UserNotifications -weak_framework UniformTypeIdentifiers -framework QuickLookThumbnailing -weak_framework QuickLookUI -licucore -lxml2 -larchive -lspdlog -lz -lssl -lcrypto -llzma -lbz2 -lssh2 -lcurl -lpugixml -lyyjson -liconv -lpstld -lzstd -llz4 -llzo2 -lfmt -lcxxbackport -ltree-sitter-pack -lghostty-vt -lnc_ripgrep
+OTHER_LDFLAGS = -v -ObjC -framework Foundation -framework Cocoa -framework SystemConfiguration -framework IOKit -framework Quartz -framework QuartzCore -framework ImageIO -framework DiskArbitration -framework OpenDirectory -framework ServiceManagement -framework Security -framework NetFS -framework UserNotifications -weak_framework UniformTypeIdentifiers -framework QuickLookThumbnailing -weak_framework QuickLookUI -licucore -lxml2 -larchive -lspdlog -lz -lssl -lcrypto -llzma -lbz2 -lssh2 -lcurl -lpugixml -lyyjson -liconv -lpstld -lzstd -llz4 -llzo2 -lfmt -lcxxbackport -ltree-sitter-pack -lghostty-vt -lnc_ripgrep
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Search paths

@@ -6,7 +6,9 @@
 #include <codecvt>
 #include <unordered_map>
 #include <ankerl/unordered_dense.h>
+#include <Base/KeyCodes.h>
 #include <Base/ToLower.h>
+#include <array>
 
 namespace nc::utility {
 
@@ -178,8 +180,9 @@ static NSString *StringForModifierFlags(uint64_t flags)
     {NSF17FunctionKey, @"F17"},            //
     {NSF18FunctionKey, @"F18"},            //
     {NSF19FunctionKey, @"F19"},            //
-    {0x2326, @"⌦"},                        // TODO: verify!
-    {0x7F28, @"⌦"},                        //
+    {0x2326, @"⌦"},                        //
+    {0x7F28, @"⌦"},                        // Legacy typo preserved for existing Config.json entries
+    {NSDeleteFunctionKey, @"⌦"},           // Forward Delete (0xF728)
     {'\r', @"↩"},                          //
     {0x3, @"⌅"},                           //
     {NSTabCharacter, @"⇥"},                //
@@ -213,6 +216,246 @@ NSString *ActionShortcut::PrettyString() const noexcept
         return [NSString stringWithFormat:@"%@%@", StringForModifierFlags(modifiers), vis_key];
 }
 
+namespace {
+
+bool MenuKeyCodeAllowsNoModifiers(const uint16_t _key_code) noexcept
+{
+    using namespace nc::base::keycodes;
+    switch( _key_code ) {
+        case kVK_F1:
+        case kVK_F2:
+        case kVK_F3:
+        case kVK_F4:
+        case kVK_F5:
+        case kVK_F6:
+        case kVK_F7:
+        case kVK_F8:
+        case kVK_F9:
+        case kVK_F10:
+        case kVK_F11:
+        case kVK_F12:
+        case kVK_F13:
+        case kVK_F14:
+        case kVK_F15:
+        case kVK_F16:
+        case kVK_F17:
+        case kVK_F18:
+        case kVK_F19:
+        case kVK_Home:
+        case kVK_End:
+        case kVK_PageUp:
+        case kVK_PageDown:
+        case kVK_Return:
+        case kVK_ANSI_KeypadEnter:
+            return true;
+        default:
+            return false;
+    }
+}
+
+uint16_t FixedUnicodeForKeyCode(const uint16_t _key_code) noexcept
+{
+    using namespace nc::base::keycodes;
+    switch( _key_code ) {
+        case kVK_LeftArrow:
+            return NSLeftArrowFunctionKey;
+        case kVK_RightArrow:
+            return NSRightArrowFunctionKey;
+        case kVK_DownArrow:
+            return NSDownArrowFunctionKey;
+        case kVK_UpArrow:
+            return NSUpArrowFunctionKey;
+        case kVK_F1:
+            return NSF1FunctionKey;
+        case kVK_F2:
+            return NSF2FunctionKey;
+        case kVK_F3:
+            return NSF3FunctionKey;
+        case kVK_F4:
+            return NSF4FunctionKey;
+        case kVK_F5:
+            return NSF5FunctionKey;
+        case kVK_F6:
+            return NSF6FunctionKey;
+        case kVK_F7:
+            return NSF7FunctionKey;
+        case kVK_F8:
+            return NSF8FunctionKey;
+        case kVK_F9:
+            return NSF9FunctionKey;
+        case kVK_F10:
+            return NSF10FunctionKey;
+        case kVK_F11:
+            return NSF11FunctionKey;
+        case kVK_F12:
+            return NSF12FunctionKey;
+        case kVK_F13:
+            return NSF13FunctionKey;
+        case kVK_F14:
+            return NSF14FunctionKey;
+        case kVK_F15:
+            return NSF15FunctionKey;
+        case kVK_F16:
+            return NSF16FunctionKey;
+        case kVK_F17:
+            return NSF17FunctionKey;
+        case kVK_F18:
+            return NSF18FunctionKey;
+        case kVK_F19:
+            return NSF19FunctionKey;
+        case kVK_ForwardDelete:
+            return NSDeleteFunctionKey;
+        case kVK_Return:
+            return '\r';
+        case kVK_ANSI_KeypadEnter:
+            return 0x0003;
+        case kVK_Tab:
+            return '\t';
+        case kVK_Space:
+            return 0x0020;
+        case kVK_Delete:
+            return 0x007F;
+        case kVK_ANSI_KeypadClear:
+            return NSClearDisplayFunctionKey;
+        case kVK_Escape:
+            return 0x001B;
+        case kVK_Home:
+            return NSHomeFunctionKey;
+        case kVK_PageUp:
+            return NSPageUpFunctionKey;
+        case kVK_End:
+            return NSEndFunctionKey;
+        case kVK_PageDown:
+            return NSPageDownFunctionKey;
+        case kVK_Help:
+            return NSHelpFunctionKey;
+        case kVK_ANSI_KeypadDecimal:
+            return '.';
+        case kVK_ANSI_KeypadMultiply:
+            return '*';
+        case kVK_ANSI_KeypadPlus:
+            return '+';
+        case kVK_ANSI_KeypadDivide:
+            return '/';
+        case kVK_ANSI_KeypadMinus:
+            return '-';
+        case kVK_ANSI_KeypadEquals:
+            return '=';
+        case kVK_ANSI_Keypad0:
+            return '0';
+        case kVK_ANSI_Keypad1:
+            return '1';
+        case kVK_ANSI_Keypad2:
+            return '2';
+        case kVK_ANSI_Keypad3:
+            return '3';
+        case kVK_ANSI_Keypad4:
+            return '4';
+        case kVK_ANSI_Keypad5:
+            return '5';
+        case kVK_ANSI_Keypad6:
+            return '6';
+        case kVK_ANSI_Keypad7:
+            return '7';
+        case kVK_ANSI_Keypad8:
+            return '8';
+        case kVK_ANSI_Keypad9:
+            return '9';
+        default:
+            return 0;
+    }
+}
+
+bool IsPrintableMenuChar(const uint16_t _ch) noexcept
+{
+    static NSCharacterSet *const valid_chars = [] {
+        NSMutableCharacterSet *const set = [NSMutableCharacterSet new];
+        [set formUnionWithCharacterSet:NSCharacterSet.alphanumericCharacterSet];
+        [set formUnionWithCharacterSet:NSCharacterSet.punctuationCharacterSet];
+        [set formUnionWithCharacterSet:NSCharacterSet.symbolCharacterSet];
+        return [set copy];
+    }();
+    return [valid_chars characterIsMember:_ch];
+}
+
+} // namespace
+
+ShortcutRecordResult ActionShortcut::RecordKeyInput(const uint16_t _key_code,
+                                                    const uint64_t _modifiers,
+                                                    const std::u16string_view _chars_ignoring_modifiers,
+                                                    const std::u16string_view _chars_unmodified,
+                                                    const bool _is_menu_hotkey) noexcept
+{
+    using namespace nc::base::keycodes;
+    constexpr uint64_t all_mods =
+        NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift;
+    const uint64_t clean_mods = _modifiers & all_mods;
+
+    if( _key_code == kVK_Tab ) {
+        if( clean_mods == 0 || clean_mods == NSEventModifierFlagShift || clean_mods == NSEventModifierFlagCommand ||
+            clean_mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) ) {
+            return {.disposition = ShortcutRecordDisposition::Bypass, .shortcut = {}};
+        }
+    }
+    if( (_key_code == kVK_ANSI_Q || _key_code == kVK_ANSI_W) && clean_mods == NSEventModifierFlagCommand ) {
+        return {.disposition = ShortcutRecordDisposition::Bypass, .shortcut = {}};
+    }
+    if( _key_code == kVK_Escape && clean_mods == 0 ) {
+        return {.disposition = ShortcutRecordDisposition::Cancel, .shortcut = {}};
+    }
+
+    if( _is_menu_hotkey && !MenuKeyCodeAllowsNoModifiers(_key_code) ) {
+        if( clean_mods == 0 || (_key_code & 0xFF00U) != 0 )
+            return {.disposition = ShortcutRecordDisposition::Reject, .shortcut = {}};
+    }
+
+    uint16_t unicode = 0;
+    if( _is_menu_hotkey ) {
+        unicode = FixedUnicodeForKeyCode(_key_code);
+        if( unicode == 0 ) {
+            const std::u16string_view src = !_chars_unmodified.empty() ? _chars_unmodified : _chars_ignoring_modifiers;
+            if( src.size() != 1 )
+                return {.disposition = ShortcutRecordDisposition::Reject, .shortcut = {}};
+            const uint16_t ch = static_cast<uint16_t>(src.front());
+            if( !IsPrintableMenuChar(ch) )
+                return {.disposition = ShortcutRecordDisposition::Reject, .shortcut = {}};
+            unicode = nc::base::g_ToLower[ch];
+        }
+    }
+    else {
+        if( _chars_ignoring_modifiers.size() == 1 ) {
+            unicode = nc::base::g_ToLower[static_cast<uint16_t>(_chars_ignoring_modifiers.front())];
+        }
+        else {
+            unicode = FixedUnicodeForKeyCode(_key_code);
+        }
+        if( unicode == 0 )
+            return {.disposition = ShortcutRecordDisposition::Reject, .shortcut = {}};
+    }
+
+    return {.disposition = ShortcutRecordDisposition::Recorded, .shortcut = ActionShortcut{unicode, clean_mods}};
+}
+
+ShortcutRecordResult ActionShortcut::RecordKeyEvent(NSEvent *_event, const bool _is_menu_hotkey) noexcept
+{
+    if( _event == nil )
+        return {.disposition = ShortcutRecordDisposition::Reject, .shortcut = {}};
+
+    auto to_u16 = [](NSString *_str, std::array<char16_t, 4> &_buf) -> std::u16string_view {
+        if( _str == nil || _str.length == 0 || _str.length > _buf.size() )
+            return {};
+        [_str getCharacters:reinterpret_cast<unichar *>(_buf.data()) range:NSMakeRange(0, _str.length)];
+        return {_buf.data(), _str.length};
+    };
+
+    std::array<char16_t, 4> ignoring_buf{};
+    std::array<char16_t, 4> unmodified_buf{};
+    const std::u16string_view chars_ignoring = to_u16(_event.charactersIgnoringModifiers, ignoring_buf);
+    const std::u16string_view chars_unmodified = to_u16([_event charactersByApplyingModifiers:0], unmodified_buf);
+
+    return RecordKeyInput(_event.keyCode, _event.modifierFlags, chars_ignoring, chars_unmodified, _is_menu_hotkey);
+}
+
 } // namespace nc::utility
 
 size_t std::hash<nc::utility::ActionShortcut>::operator()(const nc::utility::ActionShortcut &_ac) const noexcept
@@ -234,7 +477,7 @@ size_t std::hash<nc::utility::ActionShortcut>::operator()(const nc::utility::Act
         [self setKeyEquivalentModifierMask:_shortcut.modifiers];
         return;
     }
-    if( _shortcut.unicode == 0x7F28 ) {
+    if( _shortcut.unicode == 0x7F28 || _shortcut.unicode == NSDeleteFunctionKey ) {
         [self setKeyEquivalent:@"\u007f"]; // NSDeleteCharacter
         [self setKeyEquivalentModifierMask:_shortcut.modifiers];
         return;
