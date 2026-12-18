@@ -329,7 +329,6 @@
 		CFC762A72D3C59C7000498AA /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762A42D3C59C7000498AA /* InfoPlist.xcstrings */; };
 		CFCBA8BB2CC3B1B4009ABD2C /* ShowContextMenu.h in Headers */ = {isa = PBXBuildFile; fileRef = CFCBA8B92CC3B1B4009ABD2C /* ShowContextMenu.h */; };
 		CFCBA8BC2CC3B1B4009ABD2C /* ShowContextMenu.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFCBA8BA2CC3B1B4009ABD2C /* ShowContextMenu.mm */; };
-		CFCF44012BA2418100B513C7 /* ConfigBinder.h in Headers */ = {isa = PBXBuildFile; fileRef = CFCF43F22BA2418100B513C7 /* ConfigBinder.h */; };
 		CFD2D27B28A03DC5003C18F9 /* ThemesManager_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFD2D26028A03DC0003C18F9 /* ThemesManager_UT.mm */; };
 		CFD2D27C28A05E1D003C18F9 /* ThemesManager.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF5FE8031E14A08500CD83B4 /* ThemesManager.mm */; };
 		CFD2D27D28A05E4A003C18F9 /* Theme.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF5FE8001E14A00C00CD83B4 /* Theme.mm */; };
@@ -1232,7 +1231,6 @@
 		CFC762A42D3C59C7000498AA /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = InfoPlist.xcstrings; path = NimbleCommander/Resources/InfoPlist.xcstrings; sourceTree = "<group>"; };
 		CFCBA8B92CC3B1B4009ABD2C /* ShowContextMenu.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ShowContextMenu.h; path = NimbleCommander/States/FilePanels/Actions/ShowContextMenu.h; sourceTree = "<group>"; };
 		CFCBA8BA2CC3B1B4009ABD2C /* ShowContextMenu.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = ShowContextMenu.mm; path = NimbleCommander/States/FilePanels/Actions/ShowContextMenu.mm; sourceTree = "<group>"; };
-		CFCF43F22BA2418100B513C7 /* ConfigBinder.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ConfigBinder.h; path = NimbleCommander/Preferences/ConfigBinder.h; sourceTree = "<group>"; };
 		CFD2D26028A03DC0003C18F9 /* ThemesManager_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ThemesManager_UT.mm; path = NimbleCommander/Tests/ThemesManager_UT.mm; sourceTree = "<group>"; };
 		CFD2D27F28A7876C003C18F9 /* SystemThemeDetector.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SystemThemeDetector.h; path = NimbleCommander/Core/Theming/SystemThemeDetector.h; sourceTree = "<group>"; };
 		CFD2D28028A7876C003C18F9 /* SystemThemeDetector.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = SystemThemeDetector.mm; path = NimbleCommander/Core/Theming/SystemThemeDetector.mm; sourceTree = "<group>"; };
@@ -1475,7 +1473,6 @@
 			children = (
 				A1B2C3D40000000000000003 /* PreferencesWindowLanguageTab.h */,
 				A1B2C3D40000000000000004 /* PreferencesWindowLanguageTab.mm */,
-				CFCF43F22BA2418100B513C7 /* ConfigBinder.h */,
 				CF4E569D1D50687A00452912 /* Preferences.h */,
 				CF04DDF41E2DBF1D0047B1F9 /* Preferences.mm */,
 				CFC762962D3C59C3000498AA /* Preferences.xcstrings */,
@@ -2296,7 +2293,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				CFCBA8BB2CC3B1B4009ABD2C /* ShowContextMenu.h in Headers */,
-				CFCF44012BA2418100B513C7 /* ConfigBinder.h in Headers */,
 				CFF835F82DC9504A00CED300 /* PanelGalleryCollectionViewItem.h in Headers */,
 				CF669D662EF01757001B7FA5 /* PanelGalleryCentralView.h in Headers */,
 				CFAB6CE32587C38800397DB5 /* FollowSymlink.h in Headers */,

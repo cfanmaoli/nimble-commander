@@ -5,6 +5,7 @@
 #include <Config/Json.h>
 #include <algorithm>
 #include <ankerl/unordered_dense.h>
+#include <atomic>
 #include <charconv>
 #include <fmt/core.h>
 #include <fmt/format.h>
@@ -16,7 +17,8 @@ namespace nc {
 
 static const auto g_NameKey = "themeName";
 
-[[clang::no_destroy]] static std::shared_ptr<const Theme> g_CurrentTheme;
+static std::atomic<const Theme *> g_CurrentThemePtr{nullptr};
+[[clang::no_destroy]] static std::shared_ptr<const Theme> g_CurrentThemeOwner;
 
 template <size_t size, typename T, size_t... indexes>
 static constexpr auto make_array_n_impl(T &&value, std::index_sequence<indexes...> /*unused*/)
@@ -312,25 +314,33 @@ void ThemesManager::UpdateCurrentTheme()
     }
     const auto new_theme = std::make_shared<Theme>(*theme_data, *BackupThemeData(backup_name));
 
-    // release current theme some time after - dispatch release with 10s delay
-    auto old_theme = g_CurrentTheme;
-    dispatch_to_main_queue_after(5s, [old_theme]() mutable { old_theme = nullptr; });
+    // Keep the previous theme alive briefly so concurrent readers holding a const Theme& finish safely.
+    auto old_theme = std::move(m_CurrentTheme);
+    auto old_global = std::move(g_CurrentThemeOwner);
+    m_CurrentTheme = new_theme;
+    g_CurrentThemeOwner = new_theme;
+    g_CurrentThemePtr.store(new_theme.get(), std::memory_order_release);
 
-    // set new theme object
-    g_CurrentTheme = new_theme;
+    if( old_theme != nullptr || old_global != nullptr ) {
+        dispatch_to_main_queue_after(5s,
+                                     [old_theme = std::move(old_theme), old_global = std::move(old_global)]() mutable {
+                                         old_theme = nullptr;
+                                         old_global = nullptr;
+                                     });
+    }
 }
 
 const Theme &CurrentTheme() noexcept
 {
-    assert(g_CurrentTheme != nullptr);
-    return *g_CurrentTheme;
+    const Theme *const theme = g_CurrentThemePtr.load(std::memory_order_acquire);
+    assert(theme != nullptr);
+    return *theme;
 }
 
-// NOLINTNEXTLINE(readability-convert-member-functions-to-static)
 const Theme &ThemesManager::SelectedTheme() const
 {
-    assert(g_CurrentTheme != nullptr);
-    return *g_CurrentTheme;
+    assert(m_CurrentTheme != nullptr);
+    return *m_CurrentTheme;
 }
 
 std::vector<std::string> ThemesManager::ThemeNames() const

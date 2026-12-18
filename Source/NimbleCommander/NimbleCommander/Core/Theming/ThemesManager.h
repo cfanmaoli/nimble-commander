@@ -184,6 +184,7 @@ private:
     std::vector<std::string> m_OrderedThemeNames;
     ThemesDataT m_DefaultThemes;
     std::vector<std::string> m_OrderedDefaultThemeNames;
+    std::shared_ptr<const Theme> m_CurrentTheme;
     ObservationTicket m_AppearanceObservation;
 };
 
