@@ -499,14 +499,32 @@ static const auto g_MixedOwnageTitle = @"[???]";
         NSButton *__strong *checkOut;
     };
 
-    NSDatePicker *a_dp = nil, *m_dp = nil, *c_dp = nil, *b_dp = nil;
-    NSButton *a_cb = nil, *m_cb = nil, *c_cb = nil, *b_cb = nil;
+    NSDatePicker *a_dp = nil;
+    NSDatePicker *m_dp = nil;
+    NSDatePicker *c_dp = nil;
+    NSDatePicker *b_dp = nil;
+    NSButton *a_cb = nil;
+    NSButton *m_cb = nil;
+    NSButton *c_cb = nil;
+    NSButton *b_cb = nil;
 
     const TimeRow rows[] = {
-        {NSLocalizedString(@"Access time:", ""), @selector(onTimesSetATime:), &a_dp, &a_cb},
-        {NSLocalizedString(@"Modify time:", ""), @selector(onTimesSetMTime:), &m_dp, &m_cb},
-        {NSLocalizedString(@"Change time:", ""), @selector(onTimesSetCTime:), &c_dp, &c_cb},
-        {NSLocalizedString(@"Create time:", ""), @selector(onTimesSetBTime:), &b_dp, &b_cb},
+        {.label = NSLocalizedString(@"Access time:", ""),
+         .setAction = @selector(onTimesSetATime:),
+         .pickerOut = &a_dp,
+         .checkOut = &a_cb},
+        {.label = NSLocalizedString(@"Modify time:", ""),
+         .setAction = @selector(onTimesSetMTime:),
+         .pickerOut = &m_dp,
+         .checkOut = &m_cb},
+        {.label = NSLocalizedString(@"Change time:", ""),
+         .setAction = @selector(onTimesSetCTime:),
+         .pickerOut = &c_dp,
+         .checkOut = &c_cb},
+        {.label = NSLocalizedString(@"Create time:", ""),
+         .setAction = @selector(onTimesSetBTime:),
+         .pickerOut = &b_dp,
+         .checkOut = &b_cb},
     };
 
     NSMutableArray<NSLayoutConstraint *> *const c = [NSMutableArray array];

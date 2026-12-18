@@ -110,10 +110,21 @@ static NSString *Bool2ToString(const bool b[2])
         return {lbl, val};
     };
 
-    NSTextField *name_tf = nil, *mounted_tf = nil, *device_tf = nil, *format_tf = nil;
-    NSTextField *total_tf = nil, *free_tf = nil, *avail_tf = nil, *used_tf = nil;
-    NSTextField *objs_tf = nil, *files_tf = nil, *folders_tf = nil, *max_objs_tf = nil;
-    NSTextField *io_tf = nil, *min_alloc_tf = nil, *clump_tf = nil;
+    NSTextField *name_tf = nil;
+    NSTextField *mounted_tf = nil;
+    NSTextField *device_tf = nil;
+    NSTextField *format_tf = nil;
+    NSTextField *total_tf = nil;
+    NSTextField *free_tf = nil;
+    NSTextField *avail_tf = nil;
+    NSTextField *used_tf = nil;
+    NSTextField *objs_tf = nil;
+    NSTextField *files_tf = nil;
+    NSTextField *folders_tf = nil;
+    NSTextField *max_objs_tf = nil;
+    NSTextField *io_tf = nil;
+    NSTextField *min_alloc_tf = nil;
+    NSTextField *clump_tf = nil;
 
     const std::vector<std::pair<NSTextField *, NSTextField *>> rows = {
         make_row(NSLocalizedString(@"Name:", ""), name_tf),
@@ -154,7 +165,7 @@ static NSString *Bool2ToString(const bool b[2])
     for( size_t i = 0; i < rows.size(); ++i ) {
         NSTextField *const lbl = rows[i].first;
         NSTextField *const val = rows[i].second;
-        const CGFloat top_gap = (i == 0) ? 14. : ((i == 4 || i == 8 || i == 12) ? 14. : 6.);
+        const CGFloat top_gap = (i == 0 || i == 4 || i == 8 || i == 12) ? 14. : 6.;
         [bc addObjectsFromArray:@[
             prev_val ? [val.topAnchor constraintEqualToAnchor:prev_val.bottomAnchor constant:top_gap]
                      : [val.topAnchor constraintEqualToAnchor:basic_view.topAnchor constant:top_gap],
