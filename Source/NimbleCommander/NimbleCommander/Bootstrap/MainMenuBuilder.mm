@@ -50,7 +50,7 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
         AddItem(menu_1, @"About NC Fork", @selector(orderFrontStandardAboutPanel:), _app, 10000, @"", 0, false, true);
         [menu_1 addItem:NSMenuItem.separatorItem];
         AddItem(menu_1,
-                @"Preferences\u2026",
+                @"Settings\u2026",
                 @selector(OnPreferencesCommand:),
                 nil,
                 10010,

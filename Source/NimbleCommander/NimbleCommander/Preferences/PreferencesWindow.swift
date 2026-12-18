@@ -999,6 +999,9 @@ private final class SettingsSidebarViewController: NSViewController, NSTableView
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if textView.hasMarkedText() {
+            return false
+        }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             if !searchContainer.textField.stringValue.isEmpty {
                 onClearSearchClicked(nil)

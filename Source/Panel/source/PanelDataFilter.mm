@@ -1,8 +1,9 @@
 // Copyright (C) 2017-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "PanelDataFilter.h"
-#include <VFS/VFS.h>
 #include <Base/CFPtr.h>
 #include <Base/CFStackAllocator.h>
+#include <Utility/Pinyin.h>
+#include <VFS/VFS.h>
 #include <algorithm>
 #include <cctype>
 #include <memory_resource>
@@ -140,103 +141,6 @@ std::optional<QuickSearchHighlight> FuzzySearch(NSString *_filename, NSString *_
 
 namespace {
 
-// The characters CFStringTransform knows how to transliterate for us.
-constexpr bool IsIdeograph(unichar _c) noexcept
-{
-    return (_c >= 0x3040 && _c <= 0x30FF) || // hiragana, katakana
-           (_c >= 0x3400 && _c <= 0x4DBF) || // CJK unified ideographs extension A
-           (_c >= 0x4E00 && _c <= 0x9FFF) || // CJK unified ideographs
-           (_c >= 0xF900 && _c <= 0xFAFF) || // CJK compatibility ideographs
-           (_c >= 0xFF66 && _c <= 0xFF9F);   // halfwidth katakana
-}
-
-struct Initials {
-    std::string text;
-    // for every character of 'text' - the index of the name character it was made from
-    std::vector<unsigned> sources;
-};
-
-// What can a latin-only criterion possibly match? Only names carrying ideographs have initials.
-bool BuildInitials(NSString *_name, Initials &_out) noexcept
-{
-    _out.text.clear();
-    _out.sources.clear();
-    bool any_ideograph = false;
-
-    const NSUInteger len = _name.length;
-    NSUInteger idx = 0;
-    while( idx < len ) {
-        const unichar c = [_name characterAtIndex:idx];
-        if( !IsIdeograph(c) ) {
-            if( (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ) {
-                _out.text += static_cast<char>(std::tolower(static_cast<int>(c)));
-                _out.sources.push_back(static_cast<unsigned>(idx));
-            }
-            ++idx;
-            continue;
-        }
-
-        NSUInteger end = idx;
-        while( end < len && IsIdeograph([_name characterAtIndex:end]) )
-            ++end;
-        const NSUInteger run_len = end - idx;
-
-        NSString *const run = [_name substringWithRange:NSMakeRange(idx, run_len)];
-        NSMutableString *const latin = [run mutableCopy];
-        const bool transliterated =
-            CFStringTransform((__bridge CFMutableStringRef)latin, nullptr, kCFStringTransformToLatin, false) &&
-            CFStringTransform(
-                (__bridge CFMutableStringRef)latin, nullptr, kCFStringTransformStripCombiningMarks, false);
-        if( transliterated ) {
-            any_ideograph = true;
-            // the transliteration separates the syllables of a run with spaces
-            NSArray<NSString *> *const syllables = [[latin lowercaseString] componentsSeparatedByString:@" "];
-            for( NSUInteger i = 0; i < syllables.count; ++i ) {
-                NSString *const syllable = syllables[i];
-                if( syllable.length == 0 )
-                    continue;
-                const unichar first = [syllable characterAtIndex:0];
-                if( first >= 'a' && first <= 'z' ) {
-                    _out.text += static_cast<char>(first);
-                    _out.sources.push_back(static_cast<unsigned>(idx + std::min(i, run_len - 1)));
-                }
-            }
-        }
-        idx = end;
-    }
-    return any_ideograph;
-}
-
-// Transliteration is not free, while the quick search runs over the whole listing on every
-// keystroke - remember what has already been computed for this thread.
-const Initials &CachedInitials(NSString *_name) noexcept
-{
-    [[clang::no_destroy]] static thread_local std::unordered_map<std::string, Initials> cache;
-    const char *const utf8 = _name.UTF8String;
-    std::string key = utf8 != nullptr ? utf8 : "";
-    if( const auto it = cache.find(key); it != cache.end() )
-        return it->second;
-    if( cache.size() >= 8192 )
-        cache.clear();
-    Initials value;
-    if( !BuildInitials(_name, value) )
-        value = Initials{};
-    return cache.emplace(std::move(key), std::move(value)).first->second;
-}
-
-bool IsLatinOnly(NSString *_text) noexcept
-{
-    if( _text.length == 0 )
-        return false;
-    for( NSUInteger i = 0; i < _text.length; ++i ) {
-        const unichar c = [_text characterAtIndex:i];
-        const bool is_latin_letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-        if( !is_latin_letter )
-            return false;
-    }
-    return true;
-}
-
 // Ideographs are the only thing the transliteration can contribute: for a name made of ASCII
 // characters the initials cache would be filled and then thrown away. Checking for a non-ASCII
 // character first is much cheaper - the quick search walks the whole listing on every keystroke.
@@ -251,16 +155,16 @@ bool MayHaveIdeographs(NSString *_name) noexcept
 
 std::string PinyinInitialsForName(NSString *_name) noexcept
 {
-    return CachedInitials(_name).text;
+    return nc::utility::PinyinInitialsForText(_name);
 }
 
 std::optional<QuickSearchHighlight>
 PinyinInitialsSearch(NSString *_name, NSString *_text, TextualFilter::Where _type) noexcept
 {
-    if( !IsLatinOnly(_text) )
+    if( !nc::utility::IsAsciiLetters(_text) )
         return std::nullopt;
 
-    const Initials &initials = CachedInitials(_name);
+    const nc::utility::PinyinInitials &initials = nc::utility::PinyinInitialsWithSources(_name);
     if( initials.text.empty() )
         return std::nullopt;
 

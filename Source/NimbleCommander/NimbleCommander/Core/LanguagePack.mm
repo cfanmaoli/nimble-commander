@@ -818,7 +818,7 @@ bool ImportPack(const std::filesystem::path &_source, ImportStats &_stats, std::
         // claims a different format or a newer version must not be interpreted as if it were ours.
         NSString *const format = [pack[@"format"] isKindOfClass:NSString.class] ? pack[@"format"] : nil;
         if( format != nil && ![format isEqualToString:kPackFormat] ) {
-            _error = "the file is not a Nimble Commander language pack";
+            _error = "the file is not an NC Fork language pack";
             return false;
         }
         NSNumber *const format_version =

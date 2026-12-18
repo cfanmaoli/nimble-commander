@@ -758,10 +758,10 @@ struct BackgroundFileOpener {
     cell.searchMenuTemplate = self.searchFieldMenu;
 }
 
-- (BOOL)control:(NSControl *)control
-               textView:(NSTextView *) [[maybe_unused]] _text_view
-    doCommandBySelector:(SEL)commandSelector
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)_text_view doCommandBySelector:(SEL)commandSelector
 {
+    if( _text_view.hasMarkedText )
+        return false;
     if( control == m_SearchField && commandSelector == @selector(cancelOperation:) ) {
         m_View.searchView.hidden = true;
         [self onSearchViewClosed];

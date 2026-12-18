@@ -20,6 +20,7 @@
 #include "NSTimer+Tolerance.mm"
 #include "NSView+Sugar.mm"
 #include "ObjCpp.mm"
+#include "Pinyin.mm"
 #include "SheetController.mm"
 #include "SheetWithHotkeys.mm"
 #include "SimpleComboBoxPersistentDataSource.mm"

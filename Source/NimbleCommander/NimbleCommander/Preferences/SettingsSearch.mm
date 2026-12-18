@@ -2,7 +2,7 @@
 // version 3.
 #include "SettingsSearch.h"
 #include "SettingsModernUI.h"
-#include <Panel/PanelDataFilter.h>
+#include <Utility/Pinyin.h>
 #include <Utility/StringExtras.h>
 #include <algorithm>
 
@@ -108,24 +108,13 @@ NSString *PinyinInitialsNS(NSString *_text)
 {
     if( _text.length == 0 )
         return @"";
-    const std::string initials = nc::panel::data::PinyinInitialsForName(_text);
+    const std::string initials = nc::utility::PinyinInitialsForText(_text);
     if( initials.empty() )
         return @"";
     return [NSString stringWithUTF8StdString:initials];
 }
 
-bool IsAsciiLetters(NSString *_text) noexcept
-{
-    const NSUInteger len = _text.length;
-    if( len == 0 )
-        return false;
-    for( NSUInteger i = 0; i < len; ++i ) {
-        const unichar c = [_text characterAtIndex:i];
-        if( c < 'a' || c > 'z' )
-            return false;
-    }
-    return true;
-}
+using nc::utility::IsAsciiLetters;
 
 NCSettingsSearchEntry *MakeEntry(NSString *_pane_id,
                                  NSString *_pane_title,

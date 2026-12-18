@@ -2089,8 +2089,10 @@ private:
     [self updateMasksMenu];
 }
 
-- (BOOL)control:(NSControl *)_control textView:(NSTextView *) [[maybe_unused]] _text_view doCommandBySelector:(SEL)_sel
+- (BOOL)control:(NSControl *)_control textView:(NSTextView *)_text_view doCommandBySelector:(SEL)_sel
 {
+    if( _text_view.hasMarkedText )
+        return false;
     const auto menu_offset = 6.;
     if( _control == self.maskSearchField && _sel == @selector(moveDown:) ) {
         // show the mask field's combo box when the Down key is pressed
@@ -2112,7 +2114,10 @@ private:
     }
     if( _sel == @selector(cancelOperation:) &&
         (_control == self.maskSearchField || _control == self.textSearchField) ) {
-        // Don't allow the search field to swallow the Esc button, instead route it to the Close button
+        if( _control.stringValue.length > 0 ) {
+            _control.stringValue = @"";
+            return true;
+        }
         [self OnClose:self];
         return true;
     }

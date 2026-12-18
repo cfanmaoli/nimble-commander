@@ -2,6 +2,7 @@
 #include "CommandPalette.h"
 #include <Utility/ActionShortcut.h>
 #include <Utility/ActionsShortcutsManager.h>
+#include <Utility/Pinyin.h>
 
 #include <algorithm>
 #include <cmath>
@@ -27,88 +28,13 @@ constexpr int g_PinyinPenalty = 15;       // keeps literal matches ahead of equi
 constexpr int g_Impossible = std::numeric_limits<int>::min() / 2;
 constexpr size_t g_MaxVisits = 64;
 constexpr size_t g_MaxRecordedQueryLength = 128;
-constexpr size_t g_MaxPinyinCacheEntries = 4096;
 constexpr double g_Day = 24 * 60 * 60;
 
-constexpr bool IsIdeograph(char16_t _c) noexcept
-{
-    return (_c >= 0x3040 && _c <= 0x30FF) || // hiragana, katakana
-           (_c >= 0x3400 && _c <= 0x4DBF) || // CJK unified ideographs extension A
-           (_c >= 0x4E00 && _c <= 0x9FFF) || // CJK unified ideographs
-           (_c >= 0xF900 && _c <= 0xFAFF) || // CJK compatibility ideographs
-           (_c >= 0xFF66 && _c <= 0xFF9F);   // halfwidth katakana
-}
-
-bool IsPinyinQuery(std::u16string_view _query) noexcept
-{
-    if( _query.empty() )
-        return false;
-    bool has_ascii_letter = false;
-    for( const char16_t c : _query ) {
-        if( c >= 0x80 )
-            return false;
-        if( c >= u'a' && c <= u'z' )
-            has_ascii_letter = true;
-    }
-    return has_ascii_letter;
-}
+using nc::utility::IsPinyinQuery;
 
 std::u16string BuildPinyinInitials(std::u16string_view _folded)
 {
-    const bool has_ideograph = std::ranges::any_of(_folded, IsIdeograph);
-    if( !has_ideograph )
-        return {};
-
-    [[clang::no_destroy]] static thread_local std::unordered_map<std::u16string, std::u16string> cache;
-    std::u16string key{_folded};
-    if( const auto it = cache.find(key); it != cache.end() )
-        return it->second;
-    if( cache.size() >= g_MaxPinyinCacheEntries )
-        cache.clear();
-
-    std::u16string out;
-    out.reserve(_folded.size());
-    bool any_transliterated = false;
-
-    const size_t len = _folded.size();
-    size_t idx = 0;
-    while( idx < len ) {
-        if( !IsIdeograph(_folded[idx]) ) {
-            out.push_back(_folded[idx]);
-            ++idx;
-            continue;
-        }
-
-        size_t end = idx;
-        while( end < len && IsIdeograph(_folded[end]) )
-            ++end;
-
-        NSString *const run = [NSString stringWithCharacters:reinterpret_cast<const unichar *>(_folded.data() + idx)
-                                                      length:end - idx];
-        NSMutableString *const latin = [run mutableCopy];
-        const bool ok =
-            CFStringTransform((__bridge CFMutableStringRef)latin, nullptr, kCFStringTransformToLatin, false) &&
-            CFStringTransform(
-                (__bridge CFMutableStringRef)latin, nullptr, kCFStringTransformStripCombiningMarks, false);
-        if( ok ) {
-            NSArray<NSString *> *const syllables = [[latin lowercaseString] componentsSeparatedByString:@" "];
-            for( NSString *syllable in syllables ) {
-                if( syllable.length == 0 )
-                    continue;
-                const unichar first = [syllable characterAtIndex:0];
-                if( first >= 'a' && first <= 'z' ) {
-                    out.push_back(static_cast<char16_t>(first));
-                    any_transliterated = true;
-                }
-            }
-        }
-        idx = end;
-    }
-
-    if( !any_transliterated )
-        out.clear();
-    cache.emplace(std::move(key), out);
-    return out;
+    return nc::utility::PinyinInitialsPreservingNonIdeographs(_folded);
 }
 
 bool IsWordSeparator(char16_t _c) noexcept

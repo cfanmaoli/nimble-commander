@@ -8,12 +8,12 @@
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/States/FilePanels/CommandPalette.h>
 #include <Panel/ExternalTools.h>
-#include <Panel/PanelDataFilter.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include <Utility/FunctionKeysPass.h>
 #include <Utility/NSMenu+ActionsShortcutsManager.h>
 #include <Utility/NSMenu+Hierarchical.h>
 #include <Utility/ObjCpp.h>
+#include <Utility/Pinyin.h>
 #include <Utility/StringExtras.h>
 #include <algorithm>
 #include <any>
@@ -616,7 +616,7 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         ActionShortcutNode shortcut;
         shortcut.tag = v;
         shortcut.label = LabelTitleForAction(v.first, menu_item);
-        shortcut.pinyin_initials = nc::panel::data::PinyinInitialsForName(shortcut.label);
+        shortcut.pinyin_initials = nc::utility::PinyinInitialsForText(shortcut.label);
         shortcut.current_shortcuts = m_ActionsShortcutsManager->ShortcutsFromTag(v.second).value();
         shortcut.default_shortcuts = m_ActionsShortcutsManager->DefaultShortcutsFromTag(v.second).value();
         shortcut.is_menu_action = v.first.find_first_of("menu.") == 0;
@@ -645,7 +645,7 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         shortcut.tool = v;
         shortcut.tool_index = i;
         shortcut.label = ComposeExternalToolTitle(*v, i);
-        shortcut.pinyin_initials = nc::panel::data::PinyinInitialsForName(shortcut.label);
+        shortcut.pinyin_initials = nc::utility::PinyinInitialsForText(shortcut.label);
         shortcut.is_customized = static_cast<bool>(v->m_Shorcut);
         if( shortcut.is_customized )
             ++customized_amount;
@@ -1226,40 +1226,41 @@ static NSView *SpawnConflictBadge(NSString *_tooltip)
 
 static bool MatchesPinyin(const std::string &_initials, std::string_view _ascii_lower_query) noexcept
 {
-    return !_initials.empty() && !_ascii_lower_query.empty() && _initials.contains(_ascii_lower_query);
+    return !_initials.empty() && nc::utility::IsAsciiLetters(_ascii_lower_query) &&
+           _initials.contains(_ascii_lower_query);
 }
 
-static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter, std::string_view _lower_ascii_filter)
+static bool ValidateNodeForToken(const std::any &_node, NSString *_token, std::string_view _lower_ascii_token)
 {
     if( const auto *const node = std::any_cast<ActionShortcutNode>(&_node) ) {
-        if( [node->label rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
+        if( [node->label rangeOfString:_token options:NSCaseInsensitiveSearch].length != 0 )
             return true;
 
-        if( MatchesPinyin(node->pinyin_initials, _lower_ascii_filter) )
+        if( MatchesPinyin(node->pinyin_initials, _lower_ascii_token) )
             return true;
 
         const auto scid = [NSString stringWithUTF8StdString:node->tag.first];
-        if( [scid rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
+        if( [scid rangeOfString:_token options:NSCaseInsensitiveSearch].length != 0 )
             return true;
 
         return std::ranges::any_of(node->current_shortcuts, [&](const ActionShortcut &_sc) {
             const auto pretty_hotkey = _sc.PrettyString();
-            return [pretty_hotkey rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0;
+            return [pretty_hotkey rangeOfString:_token options:NSCaseInsensitiveSearch].length != 0;
         });
     }
     if( const auto *const node = std::any_cast<ToolShortcutNode>(&_node) ) {
-        if( [node->label rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
+        if( [node->label rangeOfString:_token options:NSCaseInsensitiveSearch].length != 0 )
             return true;
 
-        if( MatchesPinyin(node->pinyin_initials, _lower_ascii_filter) )
+        if( MatchesPinyin(node->pinyin_initials, _lower_ascii_token) )
             return true;
 
         const auto pretty_hotkey = node->tool->m_Shorcut.PrettyString();
-        if( [pretty_hotkey rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0 )
+        if( [pretty_hotkey rangeOfString:_token options:NSCaseInsensitiveSearch].length != 0 )
             return true;
 
         const auto app_path = [NSString stringWithUTF8StdString:node->tool->m_ExecutablePath];
-        return [app_path rangeOfString:_filter options:NSCaseInsensitiveSearch].length != 0;
+        return [app_path rangeOfString:_token options:NSCaseInsensitiveSearch].length != 0;
     }
 
     return false;
@@ -1267,19 +1268,29 @@ static bool ValidateNodeForFilter(const std::any &_node, NSString *_filter, std:
 
 - (void)buildFilteredNodes
 {
-    NSString *const filter = self.filterTextField.stringValue;
-    if( !filter || filter.length == 0 ) {
+    NSString *const raw = [self.filterTextField.stringValue
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if( raw == nil || raw.length == 0 ) {
         m_FilteredNodes = m_SourceNodes;
     }
     else {
-        std::string lower_ascii;
-        if( const char *const utf8 = filter.lowercaseString.UTF8String )
-            lower_ascii = utf8;
+        NSArray<NSString *> *const parts =
+            [raw componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        std::vector<std::pair<NSString *, std::string>> tokens;
+        for( NSString *part in parts ) {
+            if( part.length == 0 )
+                continue;
+            const char *const utf8 = part.lowercaseString.UTF8String;
+            tokens.emplace_back(part, utf8 != nullptr ? std::string{utf8} : std::string{});
+        }
 
         m_FilteredNodes.clear();
-        for( auto &v : m_SourceNodes )
-            if( ValidateNodeForFilter(v, filter, lower_ascii) )
+        for( auto &v : m_SourceNodes ) {
+            const bool matched = std::ranges::all_of(
+                tokens, [&](const auto &_tok) { return ValidateNodeForToken(v, _tok.first, _tok.second); });
+            if( matched )
                 m_FilteredNodes.emplace_back(v);
+        }
     }
 }
 
