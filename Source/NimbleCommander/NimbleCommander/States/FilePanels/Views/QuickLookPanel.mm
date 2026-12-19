@@ -1,86 +1,49 @@
-// Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2013-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public
+// License version 3.
 #include "QuickLookPanel.h"
 #include <Quartz/Quartz.h>
 #include "../MainWindowFilePanelState.h"
 #include "../PanelController.h"
 #include "../PanelView.h"
+#include "QuickLookPreviewCoordinator.h"
 #include "QuickLookVFSBridge.h"
 #include <Base/dispatch_cpp.h>
-#include <Utility/NativeFSManager.h>
-#include <Utility/StringExtras.h>
-#include <chrono>
-#include <sys/stat.h>
 
-static const std::chrono::nanoseconds g_Delay = std::chrono::milliseconds{130};
-static const std::chrono::nanoseconds g_NativeDebounceDelay = std::chrono::milliseconds{110};
-static const std::chrono::nanoseconds g_RapidScrubThreshold = std::chrono::milliseconds{200};
-
-static dispatch_queue_t QuickLookPanelVFSSerialQueue() noexcept
-{
-    static dispatch_queue_t q =
-        dispatch_queue_create("com.magnumbytes.NimbleCommander.QuickLookPanelVFS", DISPATCH_QUEUE_SERIAL);
-    return q;
-}
+static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookHazardousExtensionsList";
 
 @implementation NCPanelQLPanelAdaptor {
-    std::string m_CurrentPath;
-    std::filesystem::path m_PinnedVFSPath;
-    VFSHostWeakPtr m_CurrentHost;
-    uint32_t m_CurrentUnixFlags;
-    bool m_CurrentHasFlags;
-    std::shared_ptr<std::atomic_ullong> m_CurrentTicket;
-    std::chrono::steady_clock::time_point m_LastPreviewSwitchTime;
+    NCQuickLookPreviewCoordinator *m_Coordinator;
     NSURL *m_URL;
     __weak id m_Owner;
     nc::panel::QuickLookVFSBridge *m_VFSBridge;
 }
 
-- (instancetype)initWithBridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge
+- (instancetype)initWithBridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge config:(nc::config::Config &)_config
 {
     self = [super init];
     if( self ) {
-        m_CurrentUnixFlags = 0;
-        m_CurrentHasFlags = false;
-        m_CurrentTicket = std::make_shared<std::atomic_ullong>(0);
-        m_LastPreviewSwitchTime = {};
         m_VFSBridge = &_vfs_bridge;
-
-        NSString *const unmount_notif =
-            [[NSString alloc] initWithBytes:nc::utility::NativeFSManager::VolumeWillUnmountNotification.data()
-                                     length:nc::utility::NativeFSManager::VolumeWillUnmountNotification.size()
-                                   encoding:NSUTF8StringEncoding];
-        [NSNotificationCenter.defaultCenter addObserver:self
-                                               selector:@selector(volumeWillUnmount:)
-                                                   name:unmount_notif
-                                                 object:nil];
+        m_Coordinator =
+            [[NCQuickLookPreviewCoordinator alloc] initWithBridge:_vfs_bridge
+                                          hazardousExtensionsList:_config.GetString(g_HazardousExtensionsList)];
+        __weak NCPanelQLPanelAdaptor *const weak_self = self;
+        m_Coordinator.onUnmountClear = ^{
+          if( NCPanelQLPanelAdaptor *const main_me = weak_self )
+              [main_me setPreviewURL:nil];
+        };
     }
     return self;
 }
 
 - (void)dealloc
 {
-    m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
-    [NSNotificationCenter.defaultCenter removeObserver:self];
-    if( !m_PinnedVFSPath.empty() && m_VFSBridge != nullptr ) {
-        m_VFSBridge->UnpinPath(m_PinnedVFSPath);
-        m_PinnedVFSPath.clear();
-    }
-}
-
-- (void)updatePinnedVFSURL:(NSURL *)_url
-{
-    nc::panel::QuickLookVFSBridge::UpdatePinnedURL(m_VFSBridge, m_PinnedVFSPath, _url);
+    [m_Coordinator close];
 }
 
 - (void)clearPreview
 {
     dispatch_assert_main_queue();
-    m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
-    m_CurrentPath.clear();
-    m_CurrentHost.reset();
-    m_CurrentUnixFlags = 0;
-    m_CurrentHasFlags = false;
-    [self updatePinnedVFSURL:nil];
+    [m_Coordinator clear];
     [self setPreviewURL:nil];
 }
 
@@ -88,21 +51,6 @@ static dispatch_queue_t QuickLookPanelVFSSerialQueue() noexcept
 {
     assert(0);
     return nil;
-}
-
-- (void)volumeWillUnmount:(NSNotification *)_notification
-{
-    dispatch_assert_main_queue();
-    NSString *const mount_ns = _notification.userInfo[@"path"];
-    if( mount_ns == nil )
-        return;
-    const auto host = m_CurrentHost.lock();
-    if( !host || !host->IsNativeFS() )
-        return;
-    const std::string mount_path = mount_ns.fileSystemRepresentationSafe;
-    if( nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_CurrentPath, mount_path) ) {
-        [self clearPreview];
-    }
 }
 
 - (void)previewVFSItem:(const nc::vfs::VFSPath &)_path forPanel:(PanelController *)_panel
@@ -124,109 +72,31 @@ static dispatch_queue_t QuickLookPanelVFSSerialQueue() noexcept
         }
     }
 
-    if( _path.Path() == m_CurrentPath && _path.Host() == m_CurrentHost.lock() && has_flags == m_CurrentHasFlags &&
-        (!has_flags || unix_flags == m_CurrentUnixFlags) )
-        return;
-
-    const auto now = std::chrono::steady_clock::now();
-    const bool rapid_scrub = (now - m_LastPreviewSwitchTime) < g_RapidScrubThreshold;
-    m_LastPreviewSwitchTime = now;
-
-    m_CurrentPath = _path.Path();
-    m_CurrentHost = _path.Host();
-    m_CurrentUnixFlags = unix_flags;
-    m_CurrentHasFlags = has_flags;
-    const uint64_t ticket = m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
-
-    if( _path.Host()->IsNativeFS() ) {
-        [self doNativePreview:_path.Path() ticket:ticket unixFlags:unix_flags hasFlags:has_flags debounce:rapid_scrub];
-    }
-    else {
-        [self doVFSPreview:_path.Path() host:_path.Host() ticket:ticket];
-    }
-}
-
-- (void)doNativePreview:(const std::string &)_path
-                 ticket:(uint64_t)_ticket
-              unixFlags:(uint32_t)_unix_flags
-               hasFlags:(bool)_has_flags
-               debounce:(bool)_debounce
-{
-    if( _has_flags && (_unix_flags & SF_DATALESS) != 0 ) {
-        [self updatePinnedVFSURL:nil];
-        [self setPreviewURL:nil];
-        return;
-    }
-
-    if( !_debounce && _has_flags ) {
-        [self updatePinnedVFSURL:nil];
-        if( const auto path = [NSString stringWithUTF8StdString:_path] )
-            [self setPreviewURL:[NSURL fileURLWithPath:path]];
-        return;
-    }
-
+    const bool rapid_scrub = [m_Coordinator notePreviewSwitchAndCheckRapidScrub];
+    const std::string path_str = _path.Path();
     __weak NCPanelQLPanelAdaptor *const weak_self = self;
-    const auto ticket_ref = m_CurrentTicket;
-    auto check_and_commit = [weak_self, ticket_ref, _path, _ticket, _has_flags, _unix_flags] {
-        if( _ticket != ticket_ref->load(std::memory_order_acquire) )
-            return;
+    [m_Coordinator resolvePreviewForPath:path_str
+                                    host:_path.Host()
+                               unixFlags:unix_flags
+                                hasFlags:has_flags
+                                debounce:rapid_scrub
+                              completion:^(NCQuickLookPreviewOutcome _outcome, NSURL *_url) {
+                                NCPanelQLPanelAdaptor *const main_me = weak_self;
+                                if( main_me == nil )
+                                    return;
+                                if( [main_me->m_Coordinator consumeHazardousResetNeeded] )
+                                    [main_me setPreviewURL:nil];
 
-        uint32_t flags = _unix_flags;
-        if( !_has_flags ) {
-            struct stat st{};
-            if( ::lstat(_path.c_str(), &st) == 0 )
-                flags = st.st_flags;
-        }
-        const bool dataless = (flags & SF_DATALESS) != 0;
-        dispatch_to_main_queue([weak_self, ticket_ref, _path, _ticket, dataless] {
-            if( _ticket != ticket_ref->load(std::memory_order_acquire) )
-                return;
-            NCPanelQLPanelAdaptor *const main_me = weak_self;
-            if( main_me == nil )
-                return;
-            [main_me updatePinnedVFSURL:nil];
-            if( dataless ) {
-                [main_me setPreviewURL:nil];
-                return;
-            }
-            if( const auto ns_path = [NSString stringWithUTF8StdString:_path] )
-                [main_me setPreviewURL:[NSURL fileURLWithPath:ns_path]];
-        });
-    };
-
-    const auto q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
-    if( _debounce )
-        dispatch_after(g_NativeDebounceDelay, q, std::move(check_and_commit));
-    else
-        dispatch_async(q, std::move(check_and_commit));
-}
-
-- (void)doVFSPreview:(const std::string &)_path host:(const VFSHostPtr &)_host ticket:(uint64_t)_ticket
-{
-    __weak NCPanelQLPanelAdaptor *const weak_self = self;
-    const auto ticket_ref = m_CurrentTicket;
-    auto refresh = [weak_self, ticket_ref, _path, _host, _ticket, bridge = m_VFSBridge] {
-        const auto is_cancelled = [&] { return _ticket != ticket_ref->load(std::memory_order_acquire); };
-        if( is_cancelled() )
-            return;
-
-        const auto url = bridge->FetchItem(_path, *_host, is_cancelled);
-
-        if( is_cancelled() )
-            return;
-
-        dispatch_to_main_queue([weak_self, ticket_ref, _ticket, url] {
-            if( _ticket != ticket_ref->load(std::memory_order_acquire) )
-                return;
-            NCPanelQLPanelAdaptor *const main_me = weak_self;
-            if( main_me == nil )
-                return;
-            [main_me updatePinnedVFSURL:url];
-            [main_me setPreviewURL:url];
-        });
-    };
-
-    dispatch_after(g_Delay, QuickLookPanelVFSSerialQueue(), std::move(refresh));
+                                if( _outcome == NCQuickLookPreviewOutcome::ReadyNativeURL ||
+                                    _outcome == NCQuickLookPreviewOutcome::ReadyVFSURL ) {
+                                    [main_me setPreviewURL:_url];
+                                    if( _url != nil )
+                                        [main_me->m_Coordinator markPreviewCommittedAtPath:path_str];
+                                }
+                                else {
+                                    [main_me setPreviewURL:nil];
+                                }
+                              }];
 }
 
 - (bool)registerExistingQLPreviewPanelFor:(id)_controller

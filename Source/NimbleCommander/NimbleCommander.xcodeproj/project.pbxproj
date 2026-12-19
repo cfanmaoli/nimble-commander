@@ -214,6 +214,8 @@
 		CF0A48802BDDA54800833160 /* WebDAVConnectionSheetController.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF3E2F781F5FC277001BFFCE /* WebDAVConnectionSheetController.mm */; };
 		CF0A48812BDDA54F00833160 /* QuickLookOverlay.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2DD1DFD137F0039A104 /* QuickLookOverlay.mm */; };
 		CF0A48822BDDA55600833160 /* QuickLookPanel.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF5E9A5F1FCD6ADF005608F5 /* QuickLookPanel.mm */; };
+		A17E20260000000000000103 /* QuickLookPreviewCoordinator.mm in Sources */ = {isa = PBXBuildFile; fileRef = A17E20260000000000000102 /* QuickLookPreviewCoordinator.mm */; };
+		A17E20260000000000000105 /* QuickLookPreviewCoordinator_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = A17E20260000000000000104 /* QuickLookPreviewCoordinator_UT.mm */; };
 		CF0A48832BDDA55F00833160 /* SpotlightSearchPopupViewController.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFFED08A1CC0B41F0059611B /* SpotlightSearchPopupViewController.mm */; };
 		CF0A48852BDDA57100833160 /* AskForPasswordWindowController.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF2C4DEC1C57A00400DEC75A /* AskForPasswordWindowController.mm */; };
 		CF0A48862BDDA57B00833160 /* ConnectionsMenuDelegate.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2AB1DFD096E0039A104 /* ConnectionsMenuDelegate.mm */; };
@@ -1064,6 +1066,9 @@
 		CF5E9A5D1FCD46AD005608F5 /* PanelPreview.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PanelPreview.h; path = NimbleCommander/States/FilePanels/PanelPreview.h; sourceTree = SOURCE_ROOT; };
 		CF5E9A5E1FCD6ADF005608F5 /* QuickLookPanel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = QuickLookPanel.h; path = NimbleCommander/States/FilePanels/Views/QuickLookPanel.h; sourceTree = SOURCE_ROOT; };
 		CF5E9A5F1FCD6ADF005608F5 /* QuickLookPanel.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = QuickLookPanel.mm; path = NimbleCommander/States/FilePanels/Views/QuickLookPanel.mm; sourceTree = SOURCE_ROOT; };
+		A17E20260000000000000101 /* QuickLookPreviewCoordinator.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = QuickLookPreviewCoordinator.h; path = NimbleCommander/States/FilePanels/Views/QuickLookPreviewCoordinator.h; sourceTree = SOURCE_ROOT; };
+		A17E20260000000000000102 /* QuickLookPreviewCoordinator.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = QuickLookPreviewCoordinator.mm; path = NimbleCommander/States/FilePanels/Views/QuickLookPreviewCoordinator.mm; sourceTree = SOURCE_ROOT; };
+		A17E20260000000000000104 /* QuickLookPreviewCoordinator_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = QuickLookPreviewCoordinator_UT.mm; path = NimbleCommander/Tests/QuickLookPreviewCoordinator_UT.mm; sourceTree = SOURCE_ROOT; };
 		CF5E9A641FCE735C005608F5 /* QuickLookVFSBridge.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = QuickLookVFSBridge.h; path = NimbleCommander/States/FilePanels/Views/QuickLookVFSBridge.h; sourceTree = SOURCE_ROOT; };
 		CF5E9A651FCE735C005608F5 /* QuickLookVFSBridge.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = QuickLookVFSBridge.mm; path = NimbleCommander/States/FilePanels/Views/QuickLookVFSBridge.mm; sourceTree = SOURCE_ROOT; };
 		CF5FD92D1FA2C02E00752E59 /* default.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = default.xcconfig; path = NimbleCommander/Config/default.xcconfig; sourceTree = SOURCE_ROOT; wrapsLines = 1; };
@@ -1615,6 +1620,8 @@
 				CFDAC2DD1DFD137F0039A104 /* QuickLookOverlay.mm */,
 				CF5E9A5E1FCD6ADF005608F5 /* QuickLookPanel.h */,
 				CF5E9A5F1FCD6ADF005608F5 /* QuickLookPanel.mm */,
+				A17E20260000000000000101 /* QuickLookPreviewCoordinator.h */,
+				A17E20260000000000000102 /* QuickLookPreviewCoordinator.mm */,
 				CF5E9A641FCE735C005608F5 /* QuickLookVFSBridge.h */,
 				CF5E9A651FCE735C005608F5 /* QuickLookVFSBridge.mm */,
 				CFFED0891CC0B41F0059611B /* SpotlightSearchPopupViewController.h */,
@@ -1715,6 +1722,7 @@
 				DA5C0B2E0000000000000009 /* CommandPopoverInput_UT.mm */,
 				DA5C0B2E000000000000000B /* GoToPaletteNavigation_UT.mm */,
 				C0DE20261204000100000001 /* FilePanelMainSplitView_UT.mm */,
+				A17E20260000000000000104 /* QuickLookPreviewCoordinator_UT.mm */,
 				A17E20260000000000000010 /* ModernSettings_UT.mm */,
 				B20261217000000000000004 /* MainMenu_UT.mm */,
 				CF5DE0C02584157B00604DEE /* Tests.h */,
@@ -3153,6 +3161,7 @@
 				CF0A48782BDDA50D00833160 /* FilePanelsTabbedHolder.mm in Sources */,
 				CF764D3E258782E300D7ED17 /* PanelBriefViewFixedWidthLayoutEngine.mm in Sources */,
 				CF0A48822BDDA55600833160 /* QuickLookPanel.mm in Sources */,
+				A17E20260000000000000103 /* QuickLookPreviewCoordinator.mm in Sources */,
 				CF0A47022BDD864300833160 /* AnyHolder.mm in Sources */,
 				CF0A48162BDDA00600833160 /* ListingPromise.cpp in Sources */,
 				CF0A480A2BDD9F7E00833160 /* PreferencesWindowThemesControls.mm in Sources */,
@@ -3193,6 +3202,7 @@
 				DA5C0B2E000000000000000A /* CommandPopoverInput_UT.mm in Sources */,
 				DA5C0B2E000000000000000C /* GoToPaletteNavigation_UT.mm in Sources */,
 				C0DE20261204000100000002 /* FilePanelMainSplitView_UT.mm in Sources */,
+				A17E20260000000000000105 /* QuickLookPreviewCoordinator_UT.mm in Sources */,
 				A17E20260000000000000011 /* ModernSettings_UT.mm in Sources */,
 				B20261217000000000000005 /* MainMenu_UT.mm in Sources */,
 				CF764CE72587661300D7ED17 /* DragSender_UT.mm in Sources */,

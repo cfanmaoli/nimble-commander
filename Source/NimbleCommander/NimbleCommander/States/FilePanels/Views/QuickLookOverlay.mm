@@ -1,5 +1,6 @@
 // Copyright (C) 2013-2022 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "QuickLookOverlay.h"
+#include "QuickLookPreviewCoordinator.h"
 #include "FolderBriefInfoView.h"
 #include "../Helpers/FolderBriefInfo.h"
 #include "../MainWindowFilePanelState.h"
@@ -36,13 +37,6 @@ static const std::chrono::nanoseconds g_FolderContentsDebounceDelay = std::chron
 static const std::chrono::nanoseconds g_ViewerLoadingLabelDelay = std::chrono::milliseconds{100};
 static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookHazardousExtensionsList";
 
-static dispatch_queue_t QuickLookVFSSerialQueue() noexcept
-{
-    static dispatch_queue_t q =
-        dispatch_queue_create("com.magnumbytes.NimbleCommander.QuickLookVFS", DISPATCH_QUEUE_SERIAL);
-    return q;
-}
-
 static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 {
     if( !_item || !_item.IsDir() || _item.IsDotDot() || !_item.HasExtension() )
@@ -70,17 +64,8 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 @end
 
 @implementation NCPanelQLOverlayWrapper {
-    std::string m_CurrentPath;
-    std::filesystem::path m_PinnedVFSPath;
-    VFSHostWeakPtr m_CurrentHost;
-    uint32_t m_CurrentUnixFlags;
-    bool m_CurrentHasFlags;
-    std::shared_ptr<std::atomic_bool> m_Closed;
-    std::shared_ptr<std::atomic_ullong> m_CurrentTicket;
-    nc::panel::QuickLookVFSBridge *m_Bridge;
-    // It's a workaround for the macOS bug reported in FB9809109/FB5352643.
-    bool m_Hazard;
-    std::optional<nc::utility::ExtensionsLowercaseList> m_HazardousExtsList;
+    NCQuickLookPreviewCoordinator *m_Coordinator;
+    bool m_Closed;
 }
 
 - (id)initWithFrame:(NSRect)frameRect
@@ -89,18 +74,16 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 {
     self = [super initWithFrame:frameRect style:QLPreviewViewStyleNormal];
     if( self ) {
-        m_Bridge = &_vfs_bridge;
-        m_CurrentUnixFlags = 0;
-        m_CurrentHasFlags = false;
-        m_Closed = std::make_shared<std::atomic_bool>(false);
-        m_Hazard = false;
-        m_CurrentTicket = std::make_shared<std::atomic_ullong>(0);
+        m_Closed = false;
         self.shouldCloseWithWindow = false;
-
         auto hazard_list = _config.GetString(g_HazardousExtensionsList);
-        if( hazard_list != "*" ) {
-            m_HazardousExtsList.emplace(hazard_list);
-        }
+        m_Coordinator = [[NCQuickLookPreviewCoordinator alloc] initWithBridge:_vfs_bridge
+                                                      hazardousExtensionsList:hazard_list];
+        __weak NCPanelQLOverlayWrapper *const weak_self = self;
+        m_Coordinator.onUnmountClear = ^{
+          if( NCPanelQLOverlayWrapper *const main_me = weak_self; main_me != nil && !main_me->m_Closed )
+              main_me.previewItem = nil;
+        };
     }
     return self;
 }
@@ -110,33 +93,22 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     return false;
 }
 
-- (void)updatePinnedVFSURL:(NSURL *)_url
-{
-    nc::panel::QuickLookVFSBridge::UpdatePinnedURL(m_Bridge, m_PinnedVFSPath, _url);
-}
-
 - (void)close
 {
-    if( m_Closed->exchange(true, std::memory_order_acq_rel) )
+    if( m_Closed )
         return;
-    m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
+    m_Closed = true;
+    [m_Coordinator close];
     self.previewItem = nil;
-    [self updatePinnedVFSURL:nil];
     [super close];
 }
 
 - (void)clearPreview
 {
     dispatch_assert_main_queue();
-    m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
-    m_CurrentPath.clear();
-    m_CurrentHost.reset();
-    m_CurrentUnixFlags = 0;
-    m_CurrentHasFlags = false;
-    m_Hazard = false;
-    if( !m_Closed->load(std::memory_order_acquire) )
+    [m_Coordinator clear];
+    if( !m_Closed )
         self.previewItem = nil;
-    [self updatePinnedVFSURL:nil];
 }
 
 - (void)releaseIfUnderMount:(std::string_view)_mount_path
@@ -147,15 +119,10 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
         if( const char *const shown_path = shown.fileSystemRepresentation;
             shown_path != nullptr && nc::panel::QuickLookVFSBridge::IsPathUnderMount(shown_path, _mount_path) ) {
             self.previewItem = nil;
-            m_Hazard = false;
+            [m_Coordinator consumeHazardousResetNeeded];
         }
     }
-    const auto host = m_CurrentHost.lock();
-    if( !host || !host->IsNativeFS() )
-        return;
-    if( nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_CurrentPath, _mount_path) ) {
-        [self clearPreview];
-    }
+    [m_Coordinator releaseIfUnderMount:_mount_path];
 }
 
 - (void)viewDidMoveToSuperview
@@ -174,8 +141,7 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
      statusCallback:(void (^)(NSString *))_status_callback
 {
     dispatch_assert_main_queue();
-
-    if( m_Closed->load(std::memory_order_acquire) )
+    if( m_Closed )
         return;
 
     if( !_host || _path.empty() ) {
@@ -183,160 +149,53 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
         return;
     }
 
-    if( _path == m_CurrentPath && _host == m_CurrentHost.lock() && _has_flags == m_CurrentHasFlags &&
-        (!_has_flags || _unix_flags == m_CurrentUnixFlags) )
-        return;
-
-    if( m_Hazard ) {
-        self.previewItem = nil;
-        m_Hazard = false;
-    }
-
-    m_CurrentPath = _path;
-    m_CurrentHost = _host;
-    m_CurrentUnixFlags = _unix_flags;
-    m_CurrentHasFlags = _has_flags;
-    const uint64_t ticket =
-        m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel) + 1; // Discard any previous request
-
-    if( _host->IsNativeFS() )
-        [self doNativeNative:_path
-                      ticket:ticket
-                   unixFlags:_unix_flags
-                    hasFlags:_has_flags
-                    debounce:_debounce
-              statusCallback:_status_callback];
-    else
-        [self doVFSPreview:_path host:_host ticket:ticket statusCallback:_status_callback];
-}
-
-- (void)commitNativeURL:(NSURL *)_url forPath:(const std::filesystem::path &)_path isVFS:(bool)_is_vfs
-{
-    dispatch_assert_main_queue();
-    if( m_Closed->load(std::memory_order_acquire) )
-        return;
-    [self updatePinnedVFSURL:_is_vfs ? _url : nil];
-    self.previewItem = _url;
-    if( _url != nil && [self isHazardousPath:_path] ) {
-        m_Hazard = true;
-    }
-}
-
-- (void)doNativeNative:(const std::filesystem::path &)_path
-                ticket:(uint64_t)_ticket
-             unixFlags:(uint32_t)_unix_flags
-              hasFlags:(bool)_has_flags
-              debounce:(bool)_debounce
-        statusCallback:(void (^)(NSString *))_status_callback
-{
-    if( _has_flags && (_unix_flags & SF_DATALESS) != 0 ) {
-        [self commitNativeURL:nil forPath:_path isVFS:false];
-        if( _status_callback )
-            _status_callback(NSLocalizedString(@"Cloud-only file (not downloaded locally).",
-                                               "QuickLook status for dataless cloud file"));
-        return;
-    }
-
-    if( !_debounce && _has_flags ) {
-        if( _status_callback )
-            _status_callback(nil);
-        if( const auto path = [NSString stringWithUTF8StdString:_path] ) {
-            [self commitNativeURL:[NSURL fileURLWithPath:path] forPath:_path isVFS:false];
-        }
-        return;
-    }
-
     __weak NCPanelQLOverlayWrapper *const weak_self = self;
-    const auto closed = m_Closed;
-    const auto ticket_ref = m_CurrentTicket;
-    auto check_and_commit = [weak_self, closed, ticket_ref, _path, _ticket, _has_flags, _unix_flags, _status_callback] {
-        if( closed->load(std::memory_order_acquire) || _ticket != ticket_ref->load(std::memory_order_acquire) )
-            return;
+    [m_Coordinator
+        resolvePreviewForPath:_path
+                         host:_host
+                    unixFlags:_unix_flags
+                     hasFlags:_has_flags
+                     debounce:_debounce
+                   completion:^(NCQuickLookPreviewOutcome _outcome, NSURL *_url) {
+                     NCPanelQLOverlayWrapper *const main_me = weak_self;
+                     if( main_me == nil || main_me->m_Closed )
+                         return;
+                     if( [main_me->m_Coordinator consumeHazardousResetNeeded] )
+                         main_me.previewItem = nil;
 
-        uint32_t flags = _unix_flags;
-        if( !_has_flags ) {
-            struct stat st{};
-            if( ::lstat(_path.c_str(), &st) == 0 )
-                flags = st.st_flags;
-        }
-        const bool dataless = (flags & SF_DATALESS) != 0;
-        dispatch_to_main_queue([weak_self, closed, ticket_ref, _path, _ticket, dataless, _status_callback] {
-            if( closed->load(std::memory_order_acquire) || _ticket != ticket_ref->load(std::memory_order_acquire) )
-                return;
-            NCPanelQLOverlayWrapper *const main_me = weak_self;
-            if( main_me == nil )
-                return;
-            if( dataless ) {
-                [main_me commitNativeURL:nil forPath:_path isVFS:false];
-                if( _status_callback )
-                    _status_callback(NSLocalizedString(@"Cloud-only file (not downloaded locally).",
-                                                       "QuickLook status for dataless cloud file"));
-                return;
-            }
-            if( _status_callback )
-                _status_callback(nil);
-            if( const auto ns_path = [NSString stringWithUTF8StdString:_path] ) {
-                [main_me commitNativeURL:[NSURL fileURLWithPath:ns_path] forPath:_path isVFS:false];
-            }
-        });
-    };
-
-    const auto q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
-    if( _debounce )
-        dispatch_after(g_NativeDebounceDelay, q, std::move(check_and_commit));
-    else
-        dispatch_async(q, std::move(check_and_commit));
-}
-
-- (void)doVFSPreview:(const std::filesystem::path &)_path
-                host:(const VFSHostPtr &)_host
-              ticket:(uint64_t)_ticket
-      statusCallback:(void (^)(NSString *))_status_callback
-{
-    __weak NCPanelQLOverlayWrapper *const weak_self = self;
-    const auto closed = m_Closed;
-    const auto ticket_ref = m_CurrentTicket;
-    nc::panel::QuickLookVFSBridge *const bridge = m_Bridge;
-    // Debounce expensive VFS extractions (130 ms) and serialize them on a single-flight queue so rapid
-    // scrubbing never spawns competing archive/SFTP extractions.
-    dispatch_after(
-        g_Delay,
-        QuickLookVFSSerialQueue(),
-        [weak_self, closed, ticket_ref, bridge, _path, _host, _ticket, _status_callback] {
-            const auto is_cancelled = [&] {
-                return closed->load(std::memory_order_acquire) ||
-                       _ticket != ticket_ref->load(std::memory_order_acquire);
-            };
-            if( is_cancelled() )
-                return;
-
-            NSURL *const url = bridge->FetchItem(_path, *_host, is_cancelled);
-
-            if( is_cancelled() )
-                return;
-
-            dispatch_to_main_queue([weak_self, closed, ticket_ref, _path, _ticket, url, _status_callback] {
-                if( closed->load(std::memory_order_acquire) || _ticket != ticket_ref->load(std::memory_order_acquire) )
-                    return;
-                NCPanelQLOverlayWrapper *const main_me = weak_self;
-                if( main_me == nil )
-                    return;
-                [main_me commitNativeURL:url forPath:_path isVFS:true];
-                if( _status_callback ) {
-                    _status_callback(url == nil
-                                         ? NSLocalizedString(@"Preview unavailable for this remote or archive item.",
-                                                             "QuickLook status when VFS preview cannot be extracted")
-                                         : nil);
-                }
-            });
-        });
-}
-
-- (bool)isHazardousPath:(const std::filesystem::path &)_path
-{
-    if( m_HazardousExtsList == std::nullopt )
-        return true;
-    return m_HazardousExtsList->contains(nc::utility::PathManip::Extension(_path.native()));
+                     switch( _outcome ) {
+                         case NCQuickLookPreviewOutcome::DatalessCloudFile:
+                             main_me.previewItem = nil;
+                             if( _status_callback )
+                                 _status_callback(NSLocalizedString(@"Cloud-only file (not downloaded locally).",
+                                                                    "QuickLook status for dataless cloud file"));
+                             break;
+                         case NCQuickLookPreviewOutcome::ReadyNativeURL:
+                             main_me.previewItem = _url;
+                             if( _url != nil )
+                                 [main_me->m_Coordinator markPreviewCommittedAtPath:_path.native()];
+                             if( _status_callback )
+                                 _status_callback(nil);
+                             break;
+                         case NCQuickLookPreviewOutcome::ReadyVFSURL:
+                             main_me.previewItem = _url;
+                             if( _url != nil )
+                                 [main_me->m_Coordinator markPreviewCommittedAtPath:_path.native()];
+                             if( _status_callback )
+                                 _status_callback(nil);
+                             break;
+                         case NCQuickLookPreviewOutcome::Unavailable:
+                             main_me.previewItem = nil;
+                             if( _status_callback )
+                                 _status_callback(_host->IsNativeFS()
+                                                      ? nil
+                                                      : NSLocalizedString(@"Preview unavailable for this remote or "
+                                                                          @"archive item.",
+                                                                          "QuickLook status when VFS preview cannot be "
+                                                                          "extracted"));
+                             break;
+                     }
+                   }];
 }
 
 @end
