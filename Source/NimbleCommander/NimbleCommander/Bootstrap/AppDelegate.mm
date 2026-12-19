@@ -985,6 +985,26 @@ static void DoTemporaryFileStoragePurge()
     return manager;
 }
 
+- (const nc::AppServices &)services
+{
+    [[clang::no_destroy]] static const nc::AppServices inst{
+        .global_config = self.globalConfig,
+        .state_config = self.stateConfig,
+        .themes_manager = self.themesManager,
+        .panel_layouts = self.panelLayouts,
+        .tags_storage = self.tagsStorage,
+        .native_fs_manager = self.nativeFSManager,
+        .temporary_file_storage = self.temporaryFileStorage,
+        .fs_events_file_update = self.fsEventsFileUpdate,
+        .native_host = self.nativeHost,
+        .native_host_ptr = self.nativeHostPtr,
+        .external_tools = self.externalTools,
+        .external_editors = self.externalEditorsStorage,
+        .actions_shortcuts_manager = self.actionsShortcutsManager,
+    };
+    return inst;
+}
+
 @end
 
 static std::optional<std::string> Load(const std::string &_filepath)

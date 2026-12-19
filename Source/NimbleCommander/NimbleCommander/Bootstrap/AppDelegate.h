@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "AppServices.h"
 #include <VFS/VFS_fwd.h>
 #include <Cocoa/Cocoa.h>
 #include <filesystem>
@@ -150,5 +151,7 @@ class NativeHost;
 @property(nonatomic, readonly) nc::panel::PanelDataPersistency &panelDataPersistency;
 
 @property(nonatomic, readonly) nc::utility::ActionsShortcutsManager &actionsShortcutsManager;
+
+@property(nonatomic, readonly) const nc::AppServices &services;
 
 @end

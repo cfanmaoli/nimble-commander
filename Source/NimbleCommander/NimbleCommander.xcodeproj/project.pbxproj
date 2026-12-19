@@ -71,6 +71,15 @@
 		CF0A48052BDD9F6200833160 /* PreferencesWindowGeneralTab.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF4E56331D5064FE00452912 /* PreferencesWindowGeneralTab.mm */; };
 		CF0A48062BDD9F6800833160 /* PreferencesWindowHotkeysTab.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF4E56351D5064FE00452912 /* PreferencesWindowHotkeysTab.mm */; };
 		CF0A48072BDD9F6D00833160 /* PreferencesWindowPanelsTab.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF4E56371D5064FE00452912 /* PreferencesWindowPanelsTab.mm */; };
+		DA5C0002000000000000B101 /* PanelsSettingsBehaviourController.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0002000000000000A101 /* PanelsSettingsBehaviourController.mm */; };
+		DA5C0002000000000000B102 /* PanelsSettingsLayoutsController.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0002000000000000A102 /* PanelsSettingsLayoutsController.mm */; };
+		DA5C0002000000000000B103 /* PanelsSettingsPresentationController.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0002000000000000A103 /* PanelsSettingsPresentationController.mm */; };
+		DA5C0002000000000000B104 /* PanelsSettingsQuickSearchController.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0002000000000000A104 /* PanelsSettingsQuickSearchController.mm */; };
+		DA5C0002000000000000B105 /* PanelsSettingsTagsController.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0002000000000000A105 /* PanelsSettingsTagsController.mm */; };
+		DA5C0002000000000000B106 /* DeepCompareViews.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0002000000000000A108 /* DeepCompareViews.mm */; };
+		DA5C0002000000000000B107 /* DeepCompareConfirmSheet.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0002000000000000A110 /* DeepCompareConfirmSheet.mm */; };
+		DA5C0002000000000000B108 /* PreferencesPaneChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0002000000000000A111 /* PreferencesPaneChrome.swift */; };
+		DA5C0002000000000000B109 /* PreferencesSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0002000000000000A112 /* PreferencesSidebar.swift */; };
 		CF0A48082BDD9F7400833160 /* PreferencesWindowPanelsTabOperationsConcurrencySheet.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF9B07C426FF0CC200D2842B /* PreferencesWindowPanelsTabOperationsConcurrencySheet.mm */; };
 		CF0A48092BDD9F7900833160 /* PreferencesWindowTerminalTab.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF4E563B1D5064FE00452912 /* PreferencesWindowTerminalTab.mm */; };
 		CD5E7A110000000000000003 /* PreferencesWindowCompressionTab.mm in Sources */ = {isa = PBXBuildFile; fileRef = CD5E7A110000000000000002 /* PreferencesWindowCompressionTab.mm */; };
@@ -1292,6 +1301,19 @@
 		B20261217000000000000002 /* MainMenuBuilder.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = MainMenuBuilder.mm; path = NimbleCommander/Bootstrap/MainMenuBuilder.mm; sourceTree = SOURCE_ROOT; };
 		B20261217000000000000006 /* MainMenu.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = MainMenu.xcstrings; path = NimbleCommander/Bootstrap/MainMenu.xcstrings; sourceTree = SOURCE_ROOT; };
 		CFDAC2371DFBDEBA0039A104 /* AppDelegate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = AppDelegate.h; path = NimbleCommander/Bootstrap/AppDelegate.h; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A100 /* AppServices.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = AppServices.h; path = NimbleCommander/Bootstrap/AppServices.h; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A101 /* PanelsSettingsBehaviourController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelsSettingsBehaviourController.mm; path = NimbleCommander/Preferences/PanelsSettingsBehaviourController.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A102 /* PanelsSettingsLayoutsController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelsSettingsLayoutsController.mm; path = NimbleCommander/Preferences/PanelsSettingsLayoutsController.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A103 /* PanelsSettingsPresentationController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelsSettingsPresentationController.mm; path = NimbleCommander/Preferences/PanelsSettingsPresentationController.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A104 /* PanelsSettingsQuickSearchController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelsSettingsQuickSearchController.mm; path = NimbleCommander/Preferences/PanelsSettingsQuickSearchController.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A105 /* PanelsSettingsTagsController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelsSettingsTagsController.mm; path = NimbleCommander/Preferences/PanelsSettingsTagsController.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A106 /* PreferencesWindowPanelsTabInternal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PreferencesWindowPanelsTabInternal.h; path = NimbleCommander/Preferences/PreferencesWindowPanelsTabInternal.h; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A107 /* DeepCompareViews.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DeepCompareViews.h; path = NimbleCommander/States/FilePanels/Views/DeepCompareViews.h; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A108 /* DeepCompareViews.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = DeepCompareViews.mm; path = NimbleCommander/States/FilePanels/Views/DeepCompareViews.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A109 /* DeepCompareConfirmSheet.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = DeepCompareConfirmSheet.h; path = NimbleCommander/States/FilePanels/Views/DeepCompareConfirmSheet.h; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A110 /* DeepCompareConfirmSheet.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = DeepCompareConfirmSheet.mm; path = NimbleCommander/States/FilePanels/Views/DeepCompareConfirmSheet.mm; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A111 /* PreferencesPaneChrome.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PreferencesPaneChrome.swift; path = NimbleCommander/Preferences/PreferencesPaneChrome.swift; sourceTree = SOURCE_ROOT; };
+		DA5C0002000000000000A112 /* PreferencesSidebar.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PreferencesSidebar.swift; path = NimbleCommander/Preferences/PreferencesSidebar.swift; sourceTree = SOURCE_ROOT; };
 		CFDAC2381DFBDEBA0039A104 /* AppDelegate.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = AppDelegate.mm; path = NimbleCommander/Bootstrap/AppDelegate.mm; sourceTree = SOURCE_ROOT; };
 		AB12CD34EF56000000000022 /* ParallelFileSearch.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ParallelFileSearch.mm; path = NimbleCommander/Core/ParallelFileSearch.mm; sourceTree = SOURCE_ROOT; };
 		AB12CD34EF56000000000026 /* FlatListingBuilder.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FlatListingBuilder.mm; path = NimbleCommander/Core/FlatListingBuilder.mm; sourceTree = SOURCE_ROOT; };
@@ -1482,6 +1504,8 @@
 				CF04DDF41E2DBF1D0047B1F9 /* Preferences.mm */,
 				CFC762962D3C59C3000498AA /* Preferences.xcstrings */,
 				CF12580D2CB5C1B4003906C6 /* PreferencesWindow.swift */,
+				DA5C0002000000000000A111 /* PreferencesPaneChrome.swift */,
+				DA5C0002000000000000A112 /* PreferencesSidebar.swift */,
 				CD5E7A110000000000000001 /* PreferencesWindowCompressionTab.h */,
 				CD5E7A110000000000000002 /* PreferencesWindowCompressionTab.mm */,
 				A17E20260000000000000001 /* SettingsModernUI.h */,
@@ -1500,6 +1524,12 @@
 				CF4E56351D5064FE00452912 /* PreferencesWindowHotkeysTab.mm */,
 				CF4E56361D5064FE00452912 /* PreferencesWindowPanelsTab.h */,
 				CF4E56371D5064FE00452912 /* PreferencesWindowPanelsTab.mm */,
+				DA5C0002000000000000A106 /* PreferencesWindowPanelsTabInternal.h */,
+				DA5C0002000000000000A101 /* PanelsSettingsBehaviourController.mm */,
+				DA5C0002000000000000A102 /* PanelsSettingsLayoutsController.mm */,
+				DA5C0002000000000000A103 /* PanelsSettingsPresentationController.mm */,
+				DA5C0002000000000000A104 /* PanelsSettingsQuickSearchController.mm */,
+				DA5C0002000000000000A105 /* PanelsSettingsTagsController.mm */,
 				CF4E56381D5064FE00452912 /* PreferencesWindowPanelsTabColoringFilterSheet.h */,
 				CF4E56391D5064FE00452912 /* PreferencesWindowPanelsTabColoringFilterSheet.mm */,
 				CF9B07C326FF0CC200D2842B /* PreferencesWindowPanelsTabOperationsConcurrencySheet.h */,
@@ -1905,6 +1935,7 @@
 				CF6BFAE42D2C645200257029 /* Actions.h */,
 				CF12575A2CA97D87003906C6 /* NimbleCommanderCommon-Bridging-Header.h */,
 				CFDAC2371DFBDEBA0039A104 /* AppDelegate.h */,
+				DA5C0002000000000000A100 /* AppServices.h */,
 				CFDAC2381DFBDEBA0039A104 /* AppDelegate.mm */,
 				CFA1716420196CF600F507D5 /* AppDelegate.Private.h */,
 				CFA1716120196CB400F507D5 /* AppDelegate+MainWindowCreation.h */,
@@ -2007,6 +2038,10 @@
 				CFD8CDA51E84CC3B00E4DC53 /* NetworkShareSheetController.h */,
 				CFD8CDA61E84CC3B00E4DC53 /* NetworkShareSheetController.mm */,
 				DA5C0000000000000000B001 /* DeepCompareWindowController.mm */,
+				DA5C0002000000000000A107 /* DeepCompareViews.h */,
+				DA5C0002000000000000A108 /* DeepCompareViews.mm */,
+				DA5C0002000000000000A109 /* DeepCompareConfirmSheet.h */,
+				DA5C0002000000000000A110 /* DeepCompareConfirmSheet.mm */,
 				CFDB17C119B3075000781976 /* SFTPConnectionSheetController.h */,
 				CFDB17C219B3075000781976 /* SFTPConnectionSheetController.mm */,
 				CF3E2F771F5FC24C001BFFCE /* WebDAVConnectionSheetController.h */,
@@ -3047,6 +3082,15 @@
 				CF0A48362BDDA17300833160 /* EjectVolume.mm in Sources */,
 				CF0A47262BDD899000833160 /* DetailedVolumeInformationSheetController.mm in Sources */,
 				CF0A48072BDD9F6D00833160 /* PreferencesWindowPanelsTab.mm in Sources */,
+				DA5C0002000000000000B101 /* PanelsSettingsBehaviourController.mm in Sources */,
+				DA5C0002000000000000B102 /* PanelsSettingsLayoutsController.mm in Sources */,
+				DA5C0002000000000000B103 /* PanelsSettingsPresentationController.mm in Sources */,
+				DA5C0002000000000000B104 /* PanelsSettingsQuickSearchController.mm in Sources */,
+				DA5C0002000000000000B105 /* PanelsSettingsTagsController.mm in Sources */,
+				DA5C0002000000000000B106 /* DeepCompareViews.mm in Sources */,
+				DA5C0002000000000000B107 /* DeepCompareConfirmSheet.mm in Sources */,
+				DA5C0002000000000000B108 /* PreferencesPaneChrome.swift in Sources */,
+				DA5C0002000000000000B109 /* PreferencesSidebar.swift in Sources */,
 				CF0A48172BDDA00C00833160 /* MainWindowFilePanelsStateToolbarDelegate.mm in Sources */,
 				CF0A48002BDD9F3200833160 /* SimpleComboBoxPersistentDataSource.mm in Sources */,
 				CF0A47042BDD866700833160 /* LaunchServices.mm in Sources */,
