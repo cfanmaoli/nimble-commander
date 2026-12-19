@@ -124,8 +124,8 @@ fn write_error(msg: &str, err_buf: *mut c_char, err_buf_len: usize) {
     if err_buf.is_null() || err_buf_len == 0 {
         return;
     }
+    let copy_len = floor_char_boundary(msg, err_buf_len - 1);
     let bytes = msg.as_bytes();
-    let copy_len = bytes.len().min(err_buf_len - 1);
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), err_buf as *mut u8, copy_len);
         *err_buf.add(copy_len) = 0;
@@ -360,11 +360,15 @@ pub extern "C" fn nc_rg_validate_regex(
     err_buf_len: usize,
 ) -> c_int {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if pattern.is_null() {
+        if pattern.is_null() && pattern_len != 0 {
             write_error("pattern is null", err_buf, err_buf_len);
             return -1;
         }
-        let bytes = unsafe { slice::from_raw_parts(pattern as *const u8, pattern_len) };
+        let bytes = if pattern_len == 0 {
+            &[][..]
+        } else {
+            unsafe { slice::from_raw_parts(pattern as *const u8, pattern_len) }
+        };
         let Ok(pat_str) = std::str::from_utf8(bytes) else {
             write_error("pattern is not valid UTF-8", err_buf, err_buf_len);
             return -1;
@@ -957,12 +961,22 @@ pub extern "C" fn nc_rg_regex_compile_full(pattern: *const c_char, pattern_len: 
             return std::ptr::null_mut();
         }
         let anchored = format!(r"\A(?:{})\z", pat_str);
-        let Ok(matcher) = RegexMatcherBuilder::new()
-            .multi_line(false)
-            .dot_matches_new_line(false)
-            .build(&anchored)
-        else {
-            return std::ptr::null_mut();
+        let build = |p: &str| {
+            RegexMatcherBuilder::new()
+                .multi_line(false)
+                .dot_matches_new_line(false)
+                .build(p)
+        };
+        let matcher = match build(&anchored) {
+            Ok(m) => m,
+            Err(_) => {
+                // Retry with an actual newline before `)\z` in case a trailing `(?x)` comment swallowed it.
+                let anchored_nl = format!("\\A(?:{}\n)\\z", pat_str);
+                let Ok(m) = build(&anchored_nl) else {
+                    return std::ptr::null_mut();
+                };
+                m
+            }
         };
         Box::into_raw(Box::new(NcRgRegex { matcher }))
     }))
@@ -1175,5 +1189,38 @@ mod tests {
         // Unbalanced parentheses must fail even with wrapper
         let bad = b"a)(?:b";
         assert!(nc_rg_regex_compile_full(bad.as_ptr() as *const c_char, bad.len()).is_null());
+
+        // Trailing verbose-mode comment must not swallow the closing `)\z`
+        let comment_pat = b"(?x)foo # bar";
+        let re_comment = nc_rg_regex_compile_full(comment_pat.as_ptr() as *const c_char, comment_pat.len());
+        assert!(!re_comment.is_null());
+        assert!(nc_rg_regex_is_match(re_comment, b"foo".as_ptr() as *const c_char, 3));
+        assert!(!nc_rg_regex_is_match(re_comment, b"foo\n".as_ptr() as *const c_char, 4));
+        nc_rg_regex_free(re_comment);
+
+        // Plain literal regex must not match trailing newline
+        let plain = b"foo";
+        let re_plain = nc_rg_regex_compile_full(plain.as_ptr() as *const c_char, plain.len());
+        assert!(!re_plain.is_null());
+        assert!(nc_rg_regex_is_match(re_plain, b"foo".as_ptr() as *const c_char, 3));
+        assert!(!nc_rg_regex_is_match(re_plain, b"foo\n".as_ptr() as *const c_char, 4));
+        nc_rg_regex_free(re_plain);
+    }
+
+    #[test]
+    fn validate_regex_allows_null_with_zero_len() {
+        let mut err = [0i8; 64];
+        assert_eq!(nc_rg_validate_regex(std::ptr::null(), 0, true, false, err.as_mut_ptr(), err.len()), 0);
+        assert_eq!(nc_rg_validate_regex(std::ptr::null(), 3, true, false, err.as_mut_ptr(), err.len()), -1);
+    }
+
+    #[test]
+    fn write_error_truncates_on_utf8_boundary() {
+        let msg = "ab中"; // bytes: [97, 98, 228, 184, 173], len 5
+        // Buffer size 5 allows 4 content bytes, which would split the 3-byte '中' -> truncate to "ab" (2 bytes)
+        let mut buf = [0x7Fi8; 5];
+        write_error(msg, buf.as_mut_ptr(), buf.len());
+        let cstr = unsafe { CStr::from_ptr(buf.as_ptr()) };
+        assert_eq!(cstr.to_str().unwrap(), "ab");
     }
 }
