@@ -158,29 +158,29 @@ static NSColor *Blend(NSColor *_front, NSColor *_back)
 static void RebuildBackgroundColorsCache()
 {
     auto &c = g_BackgroundColorsCache;
-    const auto &t = nc::CurrentTheme();
-    c.generation = t.Generation();
+    const auto t = nc::CurrentTheme();
+    c.generation = t->Generation();
     c.focused_active_odd =
-        Blend(t.FilePanelsListFocusedActiveRowBackgroundColor(), t.FilePanelsListRegularOddRowBackgroundColor());
+        Blend(t->FilePanelsListFocusedActiveRowBackgroundColor(), t->FilePanelsListRegularOddRowBackgroundColor());
     c.focused_active_even =
-        Blend(t.FilePanelsListFocusedActiveRowBackgroundColor(), t.FilePanelsListRegularEvenRowBackgroundColor());
+        Blend(t->FilePanelsListFocusedActiveRowBackgroundColor(), t->FilePanelsListRegularEvenRowBackgroundColor());
     c.focused_inactive_odd =
-        Blend(t.FilePanelsListFocusedInactiveRowBackgroundColor(), t.FilePanelsListRegularOddRowBackgroundColor());
+        Blend(t->FilePanelsListFocusedInactiveRowBackgroundColor(), t->FilePanelsListRegularOddRowBackgroundColor());
     c.focused_inactive_even =
-        Blend(t.FilePanelsListFocusedInactiveRowBackgroundColor(), t.FilePanelsListRegularEvenRowBackgroundColor());
+        Blend(t->FilePanelsListFocusedInactiveRowBackgroundColor(), t->FilePanelsListRegularEvenRowBackgroundColor());
     c.selected_odd =
-        Blend(t.FilePanelsListSelectedRowBackgroundColor(), t.FilePanelsListRegularOddRowBackgroundColor());
+        Blend(t->FilePanelsListSelectedRowBackgroundColor(), t->FilePanelsListRegularOddRowBackgroundColor());
     c.selected_even =
-        Blend(t.FilePanelsListSelectedRowBackgroundColor(), t.FilePanelsListRegularEvenRowBackgroundColor());
-    c.odd = t.FilePanelsListRegularOddRowBackgroundColor();
-    c.even = t.FilePanelsListRegularEvenRowBackgroundColor();
+        Blend(t->FilePanelsListSelectedRowBackgroundColor(), t->FilePanelsListRegularEvenRowBackgroundColor());
+    c.odd = t->FilePanelsListRegularOddRowBackgroundColor();
+    c.even = t->FilePanelsListRegularEvenRowBackgroundColor();
 }
 
 static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_selected, bool _is_odd)
 {
     const auto &c = g_BackgroundColorsCache;
-    if( auto &t = nc::CurrentTheme(); c.generation != t.Generation() ) {
-        [t.Appearance() performAsCurrentDrawingAppearance:^{
+    if( const auto t = nc::CurrentTheme(); c.generation != t->Generation() ) {
+        [t->Appearance() performAsCurrentDrawingAppearance:^{
           RebuildBackgroundColorsCache();
         }];
     }
@@ -225,7 +225,7 @@ static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_
     if( !m_Item )
         return NSColor.blackColor;
 
-    const auto &rules = nc::CurrentTheme().FilePanelsItemsColoringRules();
+    const auto &rules = nc::CurrentTheme()->FilePanelsItemsColoringRules();
 
     const auto focus = self.selected && m_PanelActive;
     for( const auto &i : rules )
@@ -259,7 +259,7 @@ static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_
     if( new_row_fg_color != m_TextColor ) {
         m_TextColor = new_row_fg_color;
 
-        if( const unsigned opacity = nc::CurrentTheme().FilePanelsListSecondaryColumnsOpacity(); opacity < 100 )
+        if( const unsigned opacity = nc::CurrentTheme()->FilePanelsListSecondaryColumnsOpacity(); opacity < 100 )
             m_TextSecondaryColor = [m_TextColor colorWithAlphaComponent:static_cast<double>(opacity) / 100.];
         else
             m_TextSecondaryColor = m_TextColor;
@@ -282,7 +282,7 @@ static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_
 {
     m_RowColor = [self findCurrentBackgroundColor];
     m_TextColor = [self findCurrentTextColor];
-    if( const unsigned opacity = nc::CurrentTheme().FilePanelsListSecondaryColumnsOpacity(); opacity < 100 )
+    if( const unsigned opacity = nc::CurrentTheme()->FilePanelsListSecondaryColumnsOpacity(); opacity < 100 )
         m_TextSecondaryColor = [m_TextColor colorWithAlphaComponent:static_cast<double>(opacity) / 100.];
     else
         m_TextSecondaryColor = m_TextColor;
@@ -578,7 +578,7 @@ static NSPoint g_LastMouseDownPos = {};
 {
     if( m_DropTarget || m_Highlighted ) {
         self.layer.borderWidth = 1;
-        self.layer.borderColor = nc::CurrentTheme().FilePanelsGeneralDropBorderColor().CGColor;
+        self.layer.borderColor = nc::CurrentTheme()->FilePanelsGeneralDropBorderColor().CGColor;
     }
     else
         self.layer.borderWidth = 0;

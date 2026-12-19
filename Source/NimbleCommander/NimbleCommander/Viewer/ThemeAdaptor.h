@@ -35,7 +35,7 @@ public:
     void ObserveChanges(std::function<void()> _callback) override;
 
 private:
-    [[nodiscard]] const ::nc::Theme &CurrentTheme() const;
+    [[nodiscard]] std::shared_ptr<const ::nc::Theme> CurrentTheme() const;
     ThemesManager &m_ThemesManager;
     ThemesManager::ObservationTicket m_ThemeObservation;
 };

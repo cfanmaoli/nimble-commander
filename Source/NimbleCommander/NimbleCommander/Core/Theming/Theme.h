@@ -6,7 +6,6 @@
 #include <vector>
 #include <Cocoa/Cocoa.h>
 #include "Appearance.h"
-#include <swift/bridging>
 
 namespace nc::config {
 class Value;
@@ -22,12 +21,12 @@ class Theme;
 class ThemesManager;
 
 /**
- * Thread-safe.
- * Returned reference should not be stored.
+ * Thread-safe. Returns a snapshot shared pointer that keeps the Theme alive safely across
+ * concurrent theme switches without delayed-release hacks.
  */
-const Theme &CurrentTheme() noexcept;
+std::shared_ptr<const Theme> CurrentTheme() noexcept;
 
-class SWIFT_UNSAFE_REFERENCE Theme
+class Theme
 {
 public:
     Theme(const nc::config::Value &_theme_data, const nc::config::Value &_backup_theme_data);

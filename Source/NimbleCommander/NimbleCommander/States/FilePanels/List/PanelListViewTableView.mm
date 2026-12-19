@@ -45,8 +45,8 @@ using namespace nc::panel;
 
 - (void)setupColors
 {
-    self.backgroundColor = CurrentTheme().FilePanelsListRegularEvenRowBackgroundColor();
-    self.alternateBackgroundColor = CurrentTheme().FilePanelsListRegularOddRowBackgroundColor();
+    self.backgroundColor = CurrentTheme()->FilePanelsListRegularEvenRowBackgroundColor();
+    self.alternateBackgroundColor = CurrentTheme()->FilePanelsListRegularOddRowBackgroundColor();
     self.needsDisplay = true;
 }
 
@@ -157,7 +157,7 @@ using namespace nc::panel;
         m_IsDropTarget = isDropTarget;
         if( m_IsDropTarget ) {
             self.layer.borderWidth = 1;
-            self.layer.borderColor = CurrentTheme().FilePanelsGeneralDropBorderColor().CGColor;
+            self.layer.borderColor = CurrentTheme()->FilePanelsGeneralDropBorderColor().CGColor;
         }
         else
             self.layer.borderWidth = 0;

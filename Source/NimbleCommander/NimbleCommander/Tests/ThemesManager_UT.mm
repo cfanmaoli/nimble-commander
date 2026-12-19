@@ -10,11 +10,13 @@
 #include <NimbleCommander/Core/Theming/SystemThemeDetector.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <set>
+#include <thread>
 
 using nc::ThemeAppearance;
 using nc::ThemesManager;
@@ -96,13 +98,13 @@ TEST_CASE(PREFIX "Switches between light/dark themes when selected manually")
 
     // Now query some of the read-only API entrypoints to verify this dummy state
     // "first" is now selected
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Light);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Light);
 
     man.SelectTheme("second");
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Dark);
 
     man.SelectTheme("first");
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Light);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Light);
 }
 
 TEST_CASE(PREFIX "Switches between light/dark themes when system theme changes")
@@ -381,13 +383,13 @@ TEST_CASE(PREFIX "New themes can be added when there are overwrites already")
     ThemesManager man(config, "current", "themes");
     CHECK(man.ThemeNames() == std::vector<std::string>{"Light", "Dark", "Grey", "Blue"});
     CHECK(man.SelectTheme("Light"));
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Dark);
     CHECK(man.SelectTheme("Dark"));
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Light);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Light);
     CHECK(man.SelectTheme("Grey"));
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Dark);
     CHECK(man.SelectTheme("Blue"));
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Light);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Light);
 }
 
 TEST_CASE(PREFIX "DiscardAllThemesChanges reverts modified defaults while preserving custom themes")
@@ -417,7 +419,7 @@ TEST_CASE(PREFIX "DiscardAllThemesChanges reverts modified defaults while preser
     ThemesManager man(config, "current", "themes");
 
     CHECK(man.HasAnyModifiedDefaultTheme());
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Dark);
 
     int notifications = 0;
     auto ticket = man.ObserveChanges(ThemesManager::Notifications::Appearance, [&] { ++notifications; });
@@ -427,11 +429,11 @@ TEST_CASE(PREFIX "DiscardAllThemesChanges reverts modified defaults while preser
     CHECK(!man.DiscardAllThemesChanges());
     CHECK(notifications == 1);
     CHECK(man.ThemeNames() == std::vector<std::string>{"Light", "Dark", "Custom"});
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Light);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Light);
     CHECK(man.SelectTheme("Dark"));
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Dark);
     CHECK(man.SelectTheme("Custom"));
-    CHECK(man.SelectedTheme().AppearanceType() == ThemeAppearance::Dark);
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Dark);
 }
 
 namespace {
@@ -623,4 +625,56 @@ TEST_CASE(PREFIX "DiscardAllThemesChanges clears override when no custom themes 
     CHECK(HeaderTextColorValue(man, "Light") == "#525866");
     const bool same = config.Get("themes.themes_v1") == config.GetDefault("themes.themes_v1");
     CHECK(same);
+}
+
+TEST_CASE(PREFIX "Concurrent CurrentTheme and SelectedTheme snapshots stay valid across theme switches")
+{
+    const auto defaults = "\
+    {\
+        'current': 'Light',\
+        'themes': {\
+            'themes_v1': [\
+                {'themeName': 'Light', 'themeAppearance': 'light'},\
+                {'themeName': 'Dark', 'themeAppearance': 'dark'}\
+            ]\
+        }\
+    }";
+    ConfigImpl config{ReplQuotes(defaults), MakeOverwritesStorage("{}")};
+    ThemesManager man(config, "current", "themes");
+
+    std::atomic_bool done{false};
+    std::atomic_uint64_t reads{0};
+    std::atomic_bool saw_invalid{false};
+
+    std::vector<std::thread> readers;
+    for( int i = 0; i < 4; ++i ) {
+        readers.emplace_back([&] {
+            while( !done.load(std::memory_order_relaxed) ) {
+                const auto g = nc::CurrentTheme();
+                const auto s = man.SelectedTheme();
+                if( !g || !s || g->Generation() == 0 || s->Generation() == 0 ) {
+                    saw_invalid.store(true, std::memory_order_relaxed);
+                    break;
+                }
+                const auto ga = g->AppearanceType();
+                const auto sa = s->AppearanceType();
+                if( (ga != ThemeAppearance::Light && ga != ThemeAppearance::Dark) ||
+                    (sa != ThemeAppearance::Light && sa != ThemeAppearance::Dark) ) {
+                    saw_invalid.store(true, std::memory_order_relaxed);
+                    break;
+                }
+                reads.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+
+    for( int iter = 0; iter < 60; ++iter ) {
+        REQUIRE(man.SelectTheme((iter % 2) == 0 ? "Dark" : "Light"));
+    }
+    done.store(true, std::memory_order_relaxed);
+    for( auto &t : readers )
+        t.join();
+
+    CHECK(!saw_invalid.load());
+    CHECK(reads.load() > 0);
 }

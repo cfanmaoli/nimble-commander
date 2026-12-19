@@ -68,31 +68,31 @@ public:
                 [] { std::dynamic_pointer_cast<SettingsImpl>(TerminalSettings())->FireNotification(); });
     }
 
-    [[nodiscard]] NSFont *Font() const override { return CurrentTheme().TerminalFont(); }
-    [[nodiscard]] NSColor *ForegroundColor() const override { return CurrentTheme().TerminalForegroundColor(); }
+    [[nodiscard]] NSFont *Font() const override { return CurrentTheme()->TerminalFont(); }
+    [[nodiscard]] NSColor *ForegroundColor() const override { return CurrentTheme()->TerminalForegroundColor(); }
     [[nodiscard]] NSColor *BoldForegroundColor() const override
     {
-        return CurrentTheme().TerminalBoldForegroundColor();
+        return CurrentTheme()->TerminalBoldForegroundColor();
     };
-    [[nodiscard]] NSColor *BackgroundColor() const override { return CurrentTheme().TerminalBackgroundColor(); }
-    [[nodiscard]] NSColor *SelectionColor() const override { return CurrentTheme().TerminalSelectionColor(); }
-    [[nodiscard]] NSColor *CursorColor() const override { return CurrentTheme().TerminalCursorColor(); }
-    [[nodiscard]] NSColor *AnsiColor0() const override { return CurrentTheme().TerminalAnsiColor0(); }
-    [[nodiscard]] NSColor *AnsiColor1() const override { return CurrentTheme().TerminalAnsiColor1(); }
-    [[nodiscard]] NSColor *AnsiColor2() const override { return CurrentTheme().TerminalAnsiColor2(); }
-    [[nodiscard]] NSColor *AnsiColor3() const override { return CurrentTheme().TerminalAnsiColor3(); }
-    [[nodiscard]] NSColor *AnsiColor4() const override { return CurrentTheme().TerminalAnsiColor4(); }
-    [[nodiscard]] NSColor *AnsiColor5() const override { return CurrentTheme().TerminalAnsiColor5(); }
-    [[nodiscard]] NSColor *AnsiColor6() const override { return CurrentTheme().TerminalAnsiColor6(); }
-    [[nodiscard]] NSColor *AnsiColor7() const override { return CurrentTheme().TerminalAnsiColor7(); }
-    [[nodiscard]] NSColor *AnsiColor8() const override { return CurrentTheme().TerminalAnsiColor8(); }
-    [[nodiscard]] NSColor *AnsiColor9() const override { return CurrentTheme().TerminalAnsiColor9(); }
-    [[nodiscard]] NSColor *AnsiColorA() const override { return CurrentTheme().TerminalAnsiColorA(); }
-    [[nodiscard]] NSColor *AnsiColorB() const override { return CurrentTheme().TerminalAnsiColorB(); }
-    [[nodiscard]] NSColor *AnsiColorC() const override { return CurrentTheme().TerminalAnsiColorC(); }
-    [[nodiscard]] NSColor *AnsiColorD() const override { return CurrentTheme().TerminalAnsiColorD(); }
-    [[nodiscard]] NSColor *AnsiColorE() const override { return CurrentTheme().TerminalAnsiColorE(); }
-    [[nodiscard]] NSColor *AnsiColorF() const override { return CurrentTheme().TerminalAnsiColorF(); }
+    [[nodiscard]] NSColor *BackgroundColor() const override { return CurrentTheme()->TerminalBackgroundColor(); }
+    [[nodiscard]] NSColor *SelectionColor() const override { return CurrentTheme()->TerminalSelectionColor(); }
+    [[nodiscard]] NSColor *CursorColor() const override { return CurrentTheme()->TerminalCursorColor(); }
+    [[nodiscard]] NSColor *AnsiColor0() const override { return CurrentTheme()->TerminalAnsiColor0(); }
+    [[nodiscard]] NSColor *AnsiColor1() const override { return CurrentTheme()->TerminalAnsiColor1(); }
+    [[nodiscard]] NSColor *AnsiColor2() const override { return CurrentTheme()->TerminalAnsiColor2(); }
+    [[nodiscard]] NSColor *AnsiColor3() const override { return CurrentTheme()->TerminalAnsiColor3(); }
+    [[nodiscard]] NSColor *AnsiColor4() const override { return CurrentTheme()->TerminalAnsiColor4(); }
+    [[nodiscard]] NSColor *AnsiColor5() const override { return CurrentTheme()->TerminalAnsiColor5(); }
+    [[nodiscard]] NSColor *AnsiColor6() const override { return CurrentTheme()->TerminalAnsiColor6(); }
+    [[nodiscard]] NSColor *AnsiColor7() const override { return CurrentTheme()->TerminalAnsiColor7(); }
+    [[nodiscard]] NSColor *AnsiColor8() const override { return CurrentTheme()->TerminalAnsiColor8(); }
+    [[nodiscard]] NSColor *AnsiColor9() const override { return CurrentTheme()->TerminalAnsiColor9(); }
+    [[nodiscard]] NSColor *AnsiColorA() const override { return CurrentTheme()->TerminalAnsiColorA(); }
+    [[nodiscard]] NSColor *AnsiColorB() const override { return CurrentTheme()->TerminalAnsiColorB(); }
+    [[nodiscard]] NSColor *AnsiColorC() const override { return CurrentTheme()->TerminalAnsiColorC(); }
+    [[nodiscard]] NSColor *AnsiColorD() const override { return CurrentTheme()->TerminalAnsiColorD(); }
+    [[nodiscard]] NSColor *AnsiColorE() const override { return CurrentTheme()->TerminalAnsiColorE(); }
+    [[nodiscard]] NSColor *AnsiColorF() const override { return CurrentTheme()->TerminalAnsiColorF(); }
     [[nodiscard]] int MaxFPS() const override { return GlobalConfig().GetInt(g_ConfigMaxFPS); }
     [[nodiscard]] enum CursorMode CursorMode() const override
     {

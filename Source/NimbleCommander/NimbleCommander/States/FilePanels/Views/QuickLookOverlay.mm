@@ -800,7 +800,7 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 
 - (void)drawRect:(NSRect)dirtyRect
 {
-    [nc::CurrentTheme().ViewerBackgroundColor() set];
+    [nc::CurrentTheme()->ViewerBackgroundColor() set];
     NSRectFill(dirtyRect);
 }
 

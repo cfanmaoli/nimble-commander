@@ -294,7 +294,7 @@ CutFilenameIntoWrappedAndTailSubstrings(NSAttributedString *_attr_string, double
 
     // Build a minimal set of attributes solely for typesetting
     NSDictionary *typesetting_attrs = @{
-        NSFontAttributeName: nc::CurrentTheme().FilePanelsGalleryFont(),
+        NSFontAttributeName: nc::CurrentTheme()->FilePanelsGalleryFont(),
         NSParagraphStyleAttributeName: breaking_paragraph_style
     };
 
@@ -307,7 +307,7 @@ CutFilenameIntoWrappedAndTailSubstrings(NSAttributedString *_attr_string, double
 
     // Build the final text attributes for rendering
     NSDictionary *final_attrs = @{
-        NSFontAttributeName: nc::CurrentTheme().FilePanelsGalleryFont(),
+        NSFontAttributeName: nc::CurrentTheme()->FilePanelsGalleryFont(),
         NSForegroundColorAttributeName: m_FilenameColor,
         NSParagraphStyleAttributeName: ParagraphStyle(GetCurrentFilenamesTrimmingMode())
     };
@@ -505,13 +505,13 @@ static bool HasNoModifiers(NSEvent *_event)
 
     const NSRect bounds = self.bounds;
     NSRect text_segment_rect = [self calculateTextSegmentFromBounds:bounds];
-    auto fi = nc::utility::FontGeometryInfo(nc::CurrentTheme().FilePanelsGalleryFont());
+    auto fi = nc::utility::FontGeometryInfo(nc::CurrentTheme()->FilePanelsGalleryFont());
 
     _editor.frame = text_segment_rect;
 
     // TODO: enable multi-line editing to match the behaviour of this carrier
     NSTextView *tv = _editor.documentView;
-    tv.font = nc::CurrentTheme().FilePanelsGalleryFont();
+    tv.font = nc::CurrentTheme()->FilePanelsGalleryFont();
     tv.textContainerInset = NSMakeSize(0, text_segment_rect.size.height - fi.LineHeight());
     tv.textContainer.lineFragmentPadding = line_padding;
 
@@ -560,7 +560,7 @@ static bool HasNoModifiers(NSEvent *_event)
 {
     if( m_IsDropTarget || m_Highlighted ) {
         self.layer.borderWidth = 1;
-        self.layer.borderColor = nc::CurrentTheme().FilePanelsGeneralDropBorderColor().CGColor;
+        self.layer.borderColor = nc::CurrentTheme()->FilePanelsGeneralDropBorderColor().CGColor;
     }
     else
         self.layer.borderWidth = 0;
@@ -684,7 +684,7 @@ static bool HasNoModifiers(NSEvent *_event)
     if( m_AttrStrings.empty() )
         [self buildTextAttributes];
 
-    NSFont *const font = nc::CurrentTheme().FilePanelsGalleryFont();
+    NSFont *const font = nc::CurrentTheme()->FilePanelsGalleryFont();
     if( !font )
         return;
 

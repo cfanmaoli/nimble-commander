@@ -17,8 +17,8 @@ namespace nc {
 
 static const auto g_NameKey = "themeName";
 
-static std::atomic<const Theme *> g_CurrentThemePtr{nullptr};
-[[clang::no_destroy]] static std::shared_ptr<const Theme> g_CurrentThemeOwner;
+[[clang::no_destroy]] static nc::spinlock g_CurrentThemeLock;
+[[clang::no_destroy]] static std::shared_ptr<const Theme> g_CurrentTheme;
 
 template <size_t size, typename T, size_t... indexes>
 static constexpr auto make_array_n_impl(T &&value, std::index_sequence<indexes...> /*unused*/)
@@ -314,33 +314,40 @@ void ThemesManager::UpdateCurrentTheme()
     }
     const auto new_theme = std::make_shared<Theme>(*theme_data, *BackupThemeData(backup_name));
 
-    // Keep the previous theme alive briefly so concurrent readers holding a const Theme& finish safely.
-    auto old_theme = std::move(m_CurrentTheme);
-    auto old_global = std::move(g_CurrentThemeOwner);
-    m_CurrentTheme = new_theme;
-    g_CurrentThemeOwner = new_theme;
-    g_CurrentThemePtr.store(new_theme.get(), std::memory_order_release);
-
-    if( old_theme != nullptr || old_global != nullptr ) {
-        dispatch_to_main_queue_after(5s,
-                                     [old_theme = std::move(old_theme), old_global = std::move(old_global)]() mutable {
-                                         old_theme = nullptr;
-                                         old_global = nullptr;
-                                     });
+    // Swap the snapshot atomically under spinlocks so concurrent readers safely retain the Theme
+    // via shared_ptr instead of relying on a delayed-release hack.
+    std::shared_ptr<const Theme> old_instance;
+    std::shared_ptr<const Theme> old_global;
+    {
+        const std::lock_guard lock{m_CurrentThemeLock};
+        old_instance = std::exchange(m_CurrentTheme, new_theme);
+    }
+    {
+        const std::lock_guard lock{g_CurrentThemeLock};
+        old_global = std::exchange(g_CurrentTheme, new_theme);
     }
 }
 
-const Theme &CurrentTheme() noexcept
+std::shared_ptr<const Theme> CurrentTheme() noexcept
 {
-    const Theme *const theme = g_CurrentThemePtr.load(std::memory_order_acquire);
+    std::shared_ptr<const Theme> theme;
+    {
+        const std::lock_guard lock{g_CurrentThemeLock};
+        theme = g_CurrentTheme;
+    }
     assert(theme != nullptr);
-    return *theme;
+    return theme;
 }
 
-const Theme &ThemesManager::SelectedTheme() const
+std::shared_ptr<const Theme> ThemesManager::SelectedTheme() const noexcept
 {
-    assert(m_CurrentTheme != nullptr);
-    return *m_CurrentTheme;
+    std::shared_ptr<const Theme> theme;
+    {
+        const std::lock_guard lock{m_CurrentThemeLock};
+        theme = m_CurrentTheme;
+    }
+    assert(theme != nullptr);
+    return theme;
 }
 
 std::vector<std::string> ThemesManager::ThemeNames() const

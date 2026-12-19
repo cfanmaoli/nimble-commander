@@ -13,32 +13,32 @@ FooterThemeImpl::~FooterThemeImpl() = default;
 
 NSFont *FooterThemeImpl::Font() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsFooterFont();
+    return m_ThemesManager.SelectedTheme()->FilePanelsFooterFont();
 }
 
 NSColor *FooterThemeImpl::TextColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsFooterTextColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsFooterTextColor();
 }
 
 NSColor *FooterThemeImpl::ActiveTextColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsFooterActiveTextColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsFooterActiveTextColor();
 }
 
 NSColor *FooterThemeImpl::SeparatorsColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsFooterSeparatorsColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsFooterSeparatorsColor();
 }
 
 NSColor *FooterThemeImpl::ActiveBackgroundColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsFooterActiveBackgroundColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsFooterActiveBackgroundColor();
 }
 
 NSColor *FooterThemeImpl::InactiveBackgroundColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsFooterInactiveBackgroundColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsFooterInactiveBackgroundColor();
 }
 
 void FooterThemeImpl::ObserveChanges(std::function<void()> _callback)

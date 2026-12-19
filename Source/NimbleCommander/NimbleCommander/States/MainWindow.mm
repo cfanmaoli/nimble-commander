@@ -69,14 +69,14 @@ static bool NCKeyWindowFirstResponderIsTextEditing(NSWindow *_Nonnull window)
         self.titlebarAppearsTransparent = true;
         self.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
         self.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
-        self.backgroundColor = nc::CurrentTheme().FilePanelsGeneralOverlayColor();
+        self.backgroundColor = nc::CurrentTheme()->FilePanelsGeneralOverlayColor();
 
         __weak NCMainWindow *const weak_self = self;
         m_ThemeObservation = NCAppDelegate.me.themesManager.ObserveChanges(
             nc::ThemesManager::Notifications::FilePanelsGeneral | nc::ThemesManager::Notifications::Appearance,
             [weak_self] {
                 if( NCMainWindow *const me = weak_self ) {
-                    me.backgroundColor = nc::CurrentTheme().FilePanelsGeneralOverlayColor();
+                    me.backgroundColor = nc::CurrentTheme()->FilePanelsGeneralOverlayColor();
                     [me.contentView setNeedsDisplay:true];
                 }
             });

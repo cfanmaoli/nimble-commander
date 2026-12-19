@@ -148,7 +148,7 @@ BuildItemsLayout(NSFont *_font, PanelBriefViewColumnsLayout _layout, NSUInteger 
     m_ScrollView.autohidesScrollers = true;
     m_ScrollView.borderType = NSNoBorder;
     m_ScrollView.drawsBackground = true;
-    m_ScrollView.backgroundColor = nc::CurrentTheme().FilePanelsBriefRegularEvenRowBackgroundColor();
+    m_ScrollView.backgroundColor = nc::CurrentTheme()->FilePanelsBriefRegularEvenRowBackgroundColor();
     [self addSubview:m_ScrollView];
 
     const auto views_dict = NSDictionaryOfVariableBindings(m_ScrollView);
@@ -320,7 +320,7 @@ static void PadWithSpaceForTags(std::span<unsigned short> _widths, const data::M
         return;
     }
 
-    const auto font = nc::CurrentTheme().FilePanelsBriefFont();
+    const auto font = nc::CurrentTheme()->FilePanelsBriefFont();
     auto widths = TextWidthsCache::Instance().Widths(strings, font);
     PadWithSpaceForTags(widths, m_Data);
     assert(static_cast<int>(widths.size()) == measured_count);
@@ -401,9 +401,9 @@ static void PadWithSpaceForTags(std::span<unsigned short> _widths, const data::M
 - (void)calculateItemLayout
 {
     Log::Trace("[PanelBriefView calculateItemLayout]");
-    m_ItemLayout = BuildItemsLayout(nc::CurrentTheme().FilePanelsBriefFont(),
+    m_ItemLayout = BuildItemsLayout(nc::CurrentTheme()->FilePanelsBriefFont(),
                                     m_ColumnsLayout,
-                                    nc::CurrentTheme().FilePanelsBriefRowVerticalPadding());
+                                    nc::CurrentTheme()->FilePanelsBriefRowVerticalPadding());
     [self updateItemsLayoutEngine];
 
     [self setupIconsPxSize];
@@ -675,7 +675,7 @@ static void PadWithSpaceForTags(std::span<unsigned short> _widths, const data::M
     [m_CollectionView reloadData];
     self.cursorPosition = cp;
     m_Background.needsDisplay = true;
-    m_ScrollView.backgroundColor = nc::CurrentTheme().FilePanelsBriefRegularEvenRowBackgroundColor();
+    m_ScrollView.backgroundColor = nc::CurrentTheme()->FilePanelsBriefRegularEvenRowBackgroundColor();
 }
 
 - (void)collectionViewDidLayoutItems:(NSCollectionView *) [[maybe_unused]] collectionView

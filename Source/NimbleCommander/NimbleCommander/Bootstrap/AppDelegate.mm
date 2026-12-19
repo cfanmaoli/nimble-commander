@@ -294,7 +294,7 @@ static NCAppDelegate *g_Me = nil;
     auto update_tm_appearance = [self] {
         m_ThemesManager->NotifyAboutSystemAppearanceChange(m_SystemThemeDetector->SystemAppearance());
     };
-    auto update_app_appearance = [self] { [NSApp setAppearance:m_ThemesManager->SelectedTheme().Appearance()]; };
+    auto update_app_appearance = [self] { [NSApp setAppearance:m_ThemesManager->SelectedTheme()->Appearance()]; };
     update_tm_appearance();
     update_app_appearance();
     // observe forever

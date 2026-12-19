@@ -220,7 +220,7 @@ static NSString *TitleForData(const data::Model *_data);
 
 - (void)updateLayer
 {
-    self.layer.backgroundColor = nc::CurrentTheme().FilePanelsGeneralOverlayColor().CGColor;
+    self.layer.backgroundColor = nc::CurrentTheme()->FilePanelsGeneralOverlayColor().CGColor;
 }
 
 - (void)loadDefaultPanelContent
@@ -281,7 +281,7 @@ static NSString *TitleForData(const data::Model *_data);
 
     m_SeparatorLine = [[ColoredSeparatorLine alloc] initWithFrame:NSRect()];
     m_SeparatorLine.translatesAutoresizingMaskIntoConstraints = NO;
-    m_SeparatorLine.borderColor = nc::CurrentTheme().FilePanelsGeneralTopSeparatorColor();
+    m_SeparatorLine.borderColor = nc::CurrentTheme()->FilePanelsGeneralTopSeparatorColor();
     [self addSubview:m_SeparatorLine];
 
     m_ToolbarDelegate =
@@ -310,7 +310,7 @@ static NSString *TitleForData(const data::Model *_data);
                                                         multiplier:1
                                                           constant:0];
     c.active = true;
-    self.window.backgroundColor = nc::CurrentTheme().FilePanelsGeneralOverlayColor();
+    self.window.backgroundColor = nc::CurrentTheme()->FilePanelsGeneralOverlayColor();
     [self setNeedsDisplay:true];
 
     if( m_LastResponder ) {
@@ -1114,8 +1114,8 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (void)onThemeChanged
 {
-    m_SeparatorLine.borderColor = nc::CurrentTheme().FilePanelsGeneralTopSeparatorColor();
-    self.window.backgroundColor = nc::CurrentTheme().FilePanelsGeneralOverlayColor();
+    m_SeparatorLine.borderColor = nc::CurrentTheme()->FilePanelsGeneralTopSeparatorColor();
+    self.window.backgroundColor = nc::CurrentTheme()->FilePanelsGeneralOverlayColor();
     [self setNeedsDisplay:true];
 }
 
