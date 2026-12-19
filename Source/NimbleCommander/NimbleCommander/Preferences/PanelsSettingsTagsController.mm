@@ -132,6 +132,7 @@ using namespace nc::prefs::panels;
     m_EmptyTagsLabel.font = [NSFont systemFontOfSize:13.];
     m_EmptyTagsLabel.textColor = NSColor.secondaryLabelColor;
     m_EmptyTagsLabel.alignment = NSTextAlignmentCenter;
+    m_EmptyTagsLabel.identifier = @"NCSettingsEmptyStateLabel";
     m_EmptyTagsLabel.hidden = !m_Tags.empty();
 
     NSView *const table_container = [[NSView alloc] initWithFrame:NSZeroRect];

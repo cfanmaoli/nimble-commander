@@ -16,13 +16,13 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property NSString *messageText;
 @property NSString *informativeText;
-@property NSImage *icon;
+@property(nullable) NSImage *icon;
 
 - (NSButton *)addButtonWithTitle:(NSString *)title;
 @property(readonly) NSArray<NSButton *> *buttons;
 
 @property BOOL showsHelp;
-@property NSString *helpAnchor;
+@property(nullable) NSString *helpAnchor;
 @property NSAlertStyle alertStyle;
 
 - (NSModalResponse)runModal;

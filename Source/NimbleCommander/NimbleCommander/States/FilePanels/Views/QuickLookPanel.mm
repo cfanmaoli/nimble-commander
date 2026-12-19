@@ -43,8 +43,8 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 - (void)clearPreview
 {
     dispatch_assert_main_queue();
-    [m_Coordinator clear];
     [self setPreviewURL:nil];
+    [m_Coordinator clear];
 }
 
 - (instancetype)init
@@ -71,6 +71,9 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
             has_flags = true;
         }
     }
+
+    if( [m_Coordinator isRedundantForPath:_path.Path() host:_path.Host() unixFlags:unix_flags hasFlags:has_flags] )
+        return;
 
     const bool rapid_scrub = [m_Coordinator notePreviewSwitchAndCheckRapidScrub];
     const std::string path_str = _path.Path();

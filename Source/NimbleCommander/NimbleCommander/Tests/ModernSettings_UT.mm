@@ -383,6 +383,31 @@ TEST_CASE(PREFIX "SearchIndex matches English and Chinese rows, popup keywords, 
     NSArray<NCSettingsSearchMatch *> *const mixed_pinyin = [index matchesForQuery:@"查看器 dmzs"];
     REQUIRE(mixed_pinyin.count == 2);
     CHECK(mixed_pinyin[0].targetView == viewer_row);
+
+    // Mixed Chinese + uppercase ASCII matches lowercase Pinyin/ASCII query
+    NCSettingsFormView *const mixed_form = [[NCSettingsFormView alloc] initWithInitialWidth:640.0];
+    NCSettingsCard *const mixed_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    NSSwitch *const mixed_sw = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    NCSettingsRow *const mixed_row = [NCSettingsRow rowWithTitle:@"启用 Finder 标签"
+                                                        subtitle:@"使用 NC Fork 打开文件夹"
+                                                    trailingView:mixed_sw];
+    [mixed_card addRows:@[mixed_row]];
+    [mixed_form addSectionWithTitle:@"外部集成" card:mixed_card footer:nil];
+    NSTextField *const empty_label = [NSTextField labelWithString:@"No External Editors"];
+    empty_label.identifier = @"NCSettingsEmptyStateLabel";
+    [mixed_form addSubview:empty_label];
+    [index indexPaneWithIdentifier:@"MixedTest" title:@"测试" rootView:mixed_form];
+
+    NSArray<NCSettingsSearchMatch *> *const mixed_ascii_pinyin = [index matchesForQuery:@"qy finder"];
+    REQUIRE(mixed_ascii_pinyin.count == 1);
+    CHECK(mixed_ascii_pinyin[0].targetView == mixed_row);
+
+    NSArray<NCSettingsSearchMatch *> *const nc_pinyin = [index matchesForQuery:@"sy nc"];
+    REQUIRE(nc_pinyin.count == 1);
+    CHECK(nc_pinyin[0].targetView == mixed_row);
+
+    // Empty-state placeholder labels must not be indexed by settings search
+    CHECK([index matchesForQuery:@"No External Editors"].count == 0);
 }
 
 TEST_CASE(PREFIX "PreferencesWindowController expands page providers, tracks navigation history, and searches panes")

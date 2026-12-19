@@ -110,9 +110,9 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
 
 - (void)dealloc
 {
-    [m_Coordinator close];
     m_QLView.previewItem = nil;
     [m_QLView close];
+    [m_Coordinator close];
 }
 
 - (BOOL)isOpaque
@@ -378,7 +378,13 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
 - (void)viewDidMoveToWindow
 {
     [super viewDidMoveToWindow];
-    [m_Coordinator beginExternalRequestForPath:m_CurrentPath host:m_CurrentHost.lock()];
+    if( self.window == nil ) {
+        m_CurrentPath.clear();
+        m_CurrentHost.reset();
+        m_QLView.previewItem = nil;
+        [m_Coordinator clear];
+        m_StatusLabel.hidden = true;
+    }
 }
 
 - (void)setBackgroundColor:(NSColor *)_background_color

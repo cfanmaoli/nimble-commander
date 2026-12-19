@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <magic_enum.hpp>
+#include <optional>
 #include <spdlog/sinks/stdout_sinks.h>
 
 #include <Base/CommonPaths.h>
@@ -228,6 +229,7 @@ static NCAppDelegate *g_Me = nil;
     std::unique_ptr<nc::utility::FSEventsFileUpdateImpl> m_FSEventsFileUpdate;
     nc::ops::PoolEnqueueFilter m_PoolEnqueueFilter;
     std::unique_ptr<ConfigWiring> m_ConfigWiring;
+    std::optional<nc::AppServices> m_Services;
     std::unique_ptr<nc::SystemThemeDetector> m_SystemThemeDetector;
     std::unique_ptr<nc::ThemesManager> m_ThemesManager;
     NCSpdLogWindowController *m_LogWindowController;
@@ -876,7 +878,7 @@ static void DoTemporaryFileStoragePurge()
 
 - (nc::utility::TemporaryFileStorage &)temporaryFileStorage
 {
-    const auto instance = [] {
+    static const auto instance = [] {
         const std::string &base_dir = nc::base::CommonPaths::AppTemporaryDirectory();
         const auto prefix = nc::utility::GetBundleID() + ".tmp.";
         g_TemporaryFileStorage = new nc::utility::TemporaryFileStorageImpl(base_dir, prefix);
@@ -987,22 +989,25 @@ static void DoTemporaryFileStoragePurge()
 
 - (const nc::AppServices &)services
 {
-    [[clang::no_destroy]] static const nc::AppServices inst{
-        .global_config = self.globalConfig,
-        .state_config = self.stateConfig,
-        .themes_manager = self.themesManager,
-        .panel_layouts = self.panelLayouts,
-        .tags_storage = self.tagsStorage,
-        .native_fs_manager = self.nativeFSManager,
-        .temporary_file_storage = self.temporaryFileStorage,
-        .fs_events_file_update = self.fsEventsFileUpdate,
-        .native_host = self.nativeHost,
-        .native_host_ptr = self.nativeHostPtr,
-        .external_tools = self.externalTools,
-        .external_editors = self.externalEditorsStorage,
-        .actions_shortcuts_manager = self.actionsShortcutsManager,
-    };
-    return inst;
+    if( !m_Services ) {
+        assert(m_ThemesManager != nullptr);
+        m_Services.emplace(nc::AppServices{
+            .global_config = self.globalConfig,
+            .state_config = self.stateConfig,
+            .themes_manager = self.themesManager,
+            .panel_layouts = self.panelLayouts,
+            .tags_storage = self.tagsStorage,
+            .native_fs_manager = self.nativeFSManager,
+            .temporary_file_storage = self.temporaryFileStorage,
+            .fs_events_file_update = self.fsEventsFileUpdate,
+            .native_host = self.nativeHost,
+            .native_host_ptr = self.nativeHostPtr,
+            .external_tools = self.externalTools,
+            .external_editors = self.externalEditorsStorage,
+            .actions_shortcuts_manager = self.actionsShortcutsManager,
+        });
+    }
+    return *m_Services;
 }
 
 @end

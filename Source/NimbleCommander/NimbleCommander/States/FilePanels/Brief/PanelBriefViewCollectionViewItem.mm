@@ -131,7 +131,8 @@ using namespace nc::panel;
         return;
 
     if( self.briefView ) {
-        const auto &rules = nc::CurrentTheme()->FilePanelsItemsColoringRules();
+        const auto theme = nc::CurrentTheme();
+        const auto &rules = theme->FilePanelsItemsColoringRules();
         const bool focus = self.selected && m_PanelActive;
         for( const auto &i : rules )
             if( i.filter.Filter(m_Item, m_VD) ) {

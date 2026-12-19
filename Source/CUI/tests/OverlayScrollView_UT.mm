@@ -2,6 +2,7 @@
 // version 3.
 #include <CUI/OverlayScrollView.h>
 #include <catch2/catch_all.hpp>
+#include <limits>
 
 #define PREFIX "CUI::OverlayScrollView "
 
@@ -64,4 +65,30 @@ TEST_CASE(PREFIX "NCFloatingScrollbar horizontal orientation initializes cleanly
     [bar updateProportion:0.5 fraction:0.2];
     CHECK(bar.proportion == Catch::Approx(0.5));
     CHECK(bar.fraction == Catch::Approx(0.2));
+}
+
+TEST_CASE(PREFIX "NCFloatingScrollbar ignores NaN and preserves exact endpoints")
+{
+    NCFloatingScrollbar *const bar = [[NCFloatingScrollbar alloc] initWithHorizontal:NO];
+    REQUIRE(bar != nil);
+    [bar updateProportion:0.4 fraction:0.99995];
+    CHECK(bar.proportion == Catch::Approx(0.4));
+    CHECK(bar.fraction == Catch::Approx(0.99995));
+
+    // NaN updates must be ignored without poisoning state
+    [bar updateProportion:std::numeric_limits<CGFloat>::quiet_NaN() fraction:0.2];
+    [bar updateProportion:0.2 fraction:std::numeric_limits<CGFloat>::quiet_NaN()];
+    CHECK(bar.proportion == Catch::Approx(0.4));
+    CHECK(bar.fraction == Catch::Approx(0.99995));
+
+    // Exact endpoints update even within 1e-4 of the previous value
+    [bar updateProportion:0.4 fraction:1.0];
+    CHECK(bar.fraction == 1.0);
+    [bar updateProportion:0.4 fraction:0.00005];
+    [bar updateProportion:0.4 fraction:0.0];
+    CHECK(bar.fraction == 0.0);
+
+    // Hiding resets cleanly without throwing
+    bar.hidden = YES;
+    CHECK(bar.isHidden);
 }

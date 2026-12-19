@@ -98,17 +98,17 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     if( m_Closed )
         return;
     m_Closed = true;
-    [m_Coordinator close];
     self.previewItem = nil;
+    [m_Coordinator close];
     [super close];
 }
 
 - (void)clearPreview
 {
     dispatch_assert_main_queue();
-    [m_Coordinator clear];
     if( !m_Closed )
         self.previewItem = nil;
+    [m_Coordinator clear];
 }
 
 - (void)releaseIfUnderMount:(std::string_view)_mount_path

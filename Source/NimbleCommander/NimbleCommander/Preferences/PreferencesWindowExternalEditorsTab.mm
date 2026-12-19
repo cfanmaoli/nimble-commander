@@ -139,6 +139,7 @@ static bool AskUserToDeleteEditor()
     empty_label.font = [NSFont systemFontOfSize:13.];
     empty_label.textColor = NSColor.secondaryLabelColor;
     empty_label.alignment = NSTextAlignmentCenter;
+    empty_label.identifier = @"NCSettingsEmptyStateLabel";
     empty_label.hidden = true;
     self.emptyLabel = empty_label;
 

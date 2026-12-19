@@ -143,7 +143,8 @@ using namespace nc::panel::gallery;
     if( !m_Item )
         return;
 
-    const auto &rules = nc::CurrentTheme()->FilePanelsItemsColoringRules();
+    const auto theme = nc::CurrentTheme();
+    const auto &rules = theme->FilePanelsItemsColoringRules();
     const bool focus = self.selected && m_PanelActive;
     for( const auto &i : rules )
         if( i.filter.Filter(m_Item, m_VD) ) {

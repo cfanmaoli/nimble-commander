@@ -152,10 +152,10 @@ NCSettingsSearchEntry *MakeEntry(NSString *_pane_id,
                                                       entry.foldedPane,
                                                       entry.foldedKeywords];
 
-    entry.pinyinTitle = PinyinInitialsNS(entry.title);
-    entry.pinyinSection = PinyinInitialsNS(entry.sectionTitle);
-    entry.pinyinPane = PinyinInitialsNS(entry.paneTitle);
-    entry.pinyinKeywords = PinyinInitialsNS(entry.keywords);
+    entry.pinyinTitle = PinyinInitialsNS(entry.foldedTitle);
+    entry.pinyinSection = PinyinInitialsNS(entry.foldedSection);
+    entry.pinyinPane = PinyinInitialsNS(entry.foldedPane);
+    entry.pinyinKeywords = PinyinInitialsNS(entry.foldedKeywords);
     return entry;
 }
 
@@ -255,7 +255,7 @@ void WalkView(NSView *_view,
 
     if( [_view isKindOfClass:NSTextField.class] ) {
         NSTextField *const tf = static_cast<NSTextField *>(_view);
-        if( !tf.isEditable ) {
+        if( !tf.isEditable && ![tf.identifier isEqualToString:@"NCSettingsEmptyStateLabel"] ) {
             NSString *const title = TrimTitle(tf.stringValue);
             if( title.length >= 2 ) {
                 [_out addObject:MakeEntry(_pane_id, _pane_title, *_current_section, title, tf.toolTip, tf)];

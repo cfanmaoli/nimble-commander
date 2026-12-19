@@ -42,6 +42,10 @@ enum class NCQuickLookPreviewOutcome : uint8_t {
 - (bool)consumeHazardousResetNeeded;
 - (void)markPreviewCommittedAtPath:(std::string_view)_path;
 - (bool)notePreviewSwitchAndCheckRapidScrub;
+- (bool)isRedundantForPath:(const std::filesystem::path &)_path
+                      host:(const VFSHostPtr &)_host
+                 unixFlags:(uint32_t)_unix_flags
+                  hasFlags:(bool)_has_flags;
 
 // Registers a non-QuickLook preview (e.g. Gallery fallback icon) so unmount cleanup and ticket
 // invalidation apply uniformly.

@@ -413,6 +413,7 @@ NSTextField *MakeEditableField(NSFont *_font, id _target, SEL _action)
     empty_label.font = [NSFont systemFontOfSize:13.];
     empty_label.textColor = NSColor.secondaryLabelColor;
     empty_label.alignment = NSTextAlignmentCenter;
+    empty_label.identifier = @"NCSettingsEmptyStateLabel";
     empty_label.hidden = !m_Tools.empty();
     self.emptyLabel = empty_label;
 

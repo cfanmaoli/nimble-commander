@@ -20,6 +20,7 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
 @implementation NCQuickLookPreviewCoordinator {
     nc::panel::QuickLookVFSBridge *m_Bridge;
     std::string m_CurrentPath;
+    std::string m_DisplayedNativePath;
     std::filesystem::path m_PinnedVFSPath;
     VFSHostWeakPtr m_CurrentHost;
     uint32_t m_CurrentUnixFlags;
@@ -118,6 +119,15 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
     return rapid;
 }
 
+- (bool)isRedundantForPath:(const std::filesystem::path &)_path
+                      host:(const VFSHostPtr &)_host
+                 unixFlags:(uint32_t)_unix_flags
+                  hasFlags:(bool)_has_flags
+{
+    return _path.native() == m_CurrentPath && _host == m_CurrentHost.lock() && _has_flags == m_CurrentHasFlags &&
+           (!_has_flags || _unix_flags == m_CurrentUnixFlags);
+}
+
 - (void)pinVFSURL:(NSURL *)_url
 {
     nc::panel::QuickLookVFSBridge::UpdatePinnedURL(m_Bridge, m_PinnedVFSPath, _url);
@@ -151,12 +161,15 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
 {
     dispatch_assert_main_queue();
     const auto host = m_CurrentHost.lock();
-    if( !host || !host->IsNativeFS() )
-        return;
-    if( nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_CurrentPath, _mount_path) ) {
-        [self clear];
+    const bool pending_under_mount =
+        host && host->IsNativeFS() && nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_CurrentPath, _mount_path);
+    const bool displayed_under_mount =
+        !m_DisplayedNativePath.empty() &&
+        nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_DisplayedNativePath, _mount_path);
+    if( pending_under_mount || displayed_under_mount ) {
         if( m_OnUnmountClear )
             m_OnUnmountClear();
+        [self clear];
     }
 }
 
@@ -165,6 +178,7 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
     dispatch_assert_main_queue();
     m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
     m_CurrentPath.clear();
+    m_DisplayedNativePath.clear();
     m_CurrentHost.reset();
     m_CurrentUnixFlags = 0;
     m_CurrentHasFlags = false;
@@ -178,6 +192,7 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
         return;
     m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
     m_CurrentPath.clear();
+    m_DisplayedNativePath.clear();
     m_CurrentHost.reset();
     m_CurrentUnixFlags = 0;
     m_CurrentHasFlags = false;
@@ -202,8 +217,7 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
         return false;
     }
 
-    if( _path.native() == m_CurrentPath && _host == m_CurrentHost.lock() && _has_flags == m_CurrentHasFlags &&
-        (!_has_flags || _unix_flags == m_CurrentUnixFlags) )
+    if( [self isRedundantForPath:_path host:_host unixFlags:_unix_flags hasFlags:_has_flags] )
         return false;
 
     m_CurrentPath = _path.native();
@@ -214,16 +228,21 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
 
     if( _host->IsNativeFS() ) {
         if( _has_flags && (_unix_flags & SF_DATALESS) != 0 ) {
-            [self unpinVFSURL];
+            m_DisplayedNativePath.clear();
             _completion(NCQuickLookPreviewOutcome::DatalessCloudFile, nil);
+            [self unpinVFSURL];
             return true;
         }
 
         if( !_debounce && _has_flags ) {
-            [self unpinVFSURL];
             NSURL *const url = [self fileURLForNativePath:_path];
+            if( url != nil )
+                m_DisplayedNativePath = _path.native();
+            else
+                m_DisplayedNativePath.clear();
             _completion(url != nil ? NCQuickLookPreviewOutcome::ReadyNativeURL : NCQuickLookPreviewOutcome::Unavailable,
                         url);
+            [self unpinVFSURL];
             return true;
         }
 
@@ -249,15 +268,21 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
                     NCQuickLookPreviewCoordinator *const main_me = weak_self;
                     if( main_me == nil )
                         return;
-                    [main_me unpinVFSURL];
                     if( dataless ) {
+                        main_me->m_DisplayedNativePath.clear();
                         _completion(NCQuickLookPreviewOutcome::DatalessCloudFile, nil);
+                        [main_me unpinVFSURL];
                         return;
                     }
                     NSURL *const url = [main_me fileURLForNativePath:_path];
+                    if( url != nil )
+                        main_me->m_DisplayedNativePath = _path.native();
+                    else
+                        main_me->m_DisplayedNativePath.clear();
                     _completion(url != nil ? NCQuickLookPreviewOutcome::ReadyNativeURL
                                            : NCQuickLookPreviewOutcome::Unavailable,
                                 url);
+                    [main_me unpinVFSURL];
                 });
             };
 
@@ -294,9 +319,20 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
                 NCQuickLookPreviewCoordinator *const main_me = weak_self;
                 if( main_me == nil )
                     return;
-                [main_me pinVFSURL:url];
+                main_me->m_DisplayedNativePath.clear();
+                // Pin the replacement file first, update the UI, and only then unpin/delete the previous file.
+                std::filesystem::path new_path;
+                if( url != nil && url.isFileURL ) {
+                    if( const char *const fs_rep = url.fileSystemRepresentation; fs_rep != nullptr )
+                        new_path = fs_rep;
+                }
+                if( !new_path.empty() && main_me->m_Bridge != nullptr )
+                    main_me->m_Bridge->PinPath(new_path);
+                const std::filesystem::path old_path = std::exchange(main_me->m_PinnedVFSPath, std::move(new_path));
                 _completion(
                     url != nil ? NCQuickLookPreviewOutcome::ReadyVFSURL : NCQuickLookPreviewOutcome::Unavailable, url);
+                if( !old_path.empty() && old_path != main_me->m_PinnedVFSPath && main_me->m_Bridge != nullptr )
+                    main_me->m_Bridge->UnpinPath(old_path);
             });
         });
     return true;

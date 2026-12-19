@@ -85,12 +85,26 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
 - (void)updateProportion:(CGFloat)_proportion fraction:(CGFloat)_fraction
 {
+    if( !std::isfinite(_proportion) || !std::isfinite(_fraction) )
+        return;
     const CGFloat clamped_prop = std::clamp<CGFloat>(_proportion, 0.0, 1.0);
     const CGFloat clamped_frac = std::clamp<CGFloat>(_fraction, 0.0, 1.0);
-    if( std::abs(m_Proportion - clamped_prop) > 1e-4 || std::abs(m_Fraction - clamped_frac) > 1e-4 ) {
-        m_Proportion = clamped_prop;
-        m_Fraction = clamped_frac;
+    const CGFloat old_prop = m_Proportion;
+    const CGFloat old_frac = m_Fraction;
+    m_Proportion = clamped_prop;
+    m_Fraction = clamped_frac;
+    if( std::abs(old_prop - clamped_prop) > 1e-4 || std::abs(old_frac - clamped_frac) > 1e-4 ||
+        (clamped_frac == 0.0 && old_frac != 0.0) || (clamped_frac == 1.0 && old_frac != 1.0) ) {
         [self setNeedsDisplay:YES];
+    }
+}
+
+- (void)setHidden:(BOOL)_hidden
+{
+    [super setHidden:_hidden];
+    if( _hidden ) {
+        m_Hovered = false;
+        m_Dragging = false;
     }
 }
 

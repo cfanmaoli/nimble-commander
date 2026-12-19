@@ -22,7 +22,6 @@
 @implementation Alert {
     NSAlert *m_Alert;
     AlertWindowController *m_Controller;
-    void (^m_Handler)(NSModalResponse);
 }
 
 + (Alert *)alertWithError:(NSError *)error
@@ -127,12 +126,13 @@
 - (void)beginSheetModalForWindow:(NSWindow *)sheetWindow
                completionHandler:(void (^__nullable)(NSModalResponse returnCode))handler
 {
-    // use this artifical retain cycle to ensure longlivety of Alert
-    m_Handler = handler;
+    // Retain `self` for the lifetime of the sheet without creating a persistent ivar cycle.
+    Alert *const kept_alive = self;
     [m_Alert beginSheetModalForWindow:sheetWindow
                     completionHandler:^(NSModalResponse returnCode) {
-                      if( self->m_Handler )
-                          self->m_Handler(returnCode);
+                      if( handler )
+                          handler(returnCode);
+                      (void)kept_alive;
                     }];
 }
 

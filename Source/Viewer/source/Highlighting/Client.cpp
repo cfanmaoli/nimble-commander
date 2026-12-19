@@ -124,8 +124,10 @@ public:
                 m_ConnectionId = 0;
             }
         }
-        if( to_release != nullptr )
+        if( to_release != nullptr ) {
+            xpc_connection_cancel(to_release);
             xpc_release(to_release);
+        }
     }
 
 private:
@@ -151,6 +153,8 @@ std::expected<std::vector<Style>, std::string> DecodeStylesRLE(const uint8_t *_d
 {
     if( _expected_len > kMaxDecodedStylesBytes )
         return std::unexpected<std::string>("RLE styles payload exceeds safety limit");
+    if( _data == nullptr && _size != 0 )
+        return std::unexpected<std::string>("Null RLE styles payload");
     std::vector<Style> out;
     out.reserve(_expected_len);
     size_t pos = 0;
@@ -209,7 +213,9 @@ std::expected<std::vector<Style>, std::string> DecodeHighlightReply(xpc_object_t
         return std::unexpected<std::string>(error_str);
     }
 
-    if( xpc_dictionary_get_value(_reply, "response_rle") != nullptr ) {
+    if( xpc_object_t rle_val = xpc_dictionary_get_value(_reply, "response_rle"); rle_val != nullptr ) {
+        if( xpc_get_type(rle_val) != XPC_TYPE_DATA )
+            return std::unexpected<std::string>("Invalid 'response_rle' field");
         size_t rle_size = 0;
         const void *rle_data = xpc_dictionary_get_data(_reply, "response_rle", &rle_size);
         const uint64_t expected_len = xpc_dictionary_get_uint64(_reply, "response_len");
@@ -219,14 +225,16 @@ std::expected<std::vector<Style>, std::string> DecodeHighlightReply(xpc_object_t
         return DecodeStylesRLE(static_cast<const uint8_t *>(rle_data), rle_size, static_cast<size_t>(expected_len));
     }
 
+    xpc_object_t resp_val = xpc_dictionary_get_value(_reply, "response");
+    if( resp_val == nullptr || xpc_get_type(resp_val) != XPC_TYPE_DATA ) {
+        Log::Error("The reply doesn't contain a valid 'response' field");
+        return std::unexpected<std::string>("The reply doesn't contain a valid 'response' field");
+    }
+
     size_t styles_size = 0;
     const void *styles = xpc_dictionary_get_data(_reply, "response", &styles_size);
     if( styles == nullptr && styles_size != 0 ) {
         Log::Error("The reply doesn't contain a valid 'response' field");
-        return std::unexpected<std::string>("The reply doesn't contain a 'response' field");
-    }
-    if( styles == nullptr && xpc_dictionary_get_value(_reply, "response") == nullptr ) {
-        Log::Error("The reply doesn't contain a 'response' field");
         return std::unexpected<std::string>("The reply doesn't contain a 'response' field");
     }
 

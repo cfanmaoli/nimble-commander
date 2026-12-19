@@ -102,36 +102,51 @@ enum class PeerMode : uint8_t {
 };
 
 struct AnonymousXPCPeer {
+    struct State {
+        PeerMode mode = PeerMode::EchoReply;
+        std::mutex lock;
+        bool closed = false;
+        std::vector<xpc_connection_t> peers;
+        std::vector<xpc_object_t> retained_msgs;
+    };
+
     dispatch_queue_t queue = dispatch_queue_create("nc.viewer.hlclient.ut.peer", DISPATCH_QUEUE_SERIAL);
     xpc_connection_t listener = nullptr;
-    PeerMode mode = PeerMode::EchoReply;
-    std::mutex lock;
-    std::vector<xpc_connection_t> peers;
-    std::vector<xpc_object_t> retained_msgs;
+    std::shared_ptr<State> state = std::make_shared<State>();
 
-    explicit AnonymousXPCPeer(PeerMode _mode) : mode(_mode)
+    explicit AnonymousXPCPeer(PeerMode _mode)
     {
+        state->mode = _mode;
         listener = xpc_connection_create(nullptr, queue);
+        const auto st = state;
+        const dispatch_queue_t target_queue = queue;
         xpc_connection_set_event_handler(listener, ^(xpc_object_t _event) {
           if( xpc_get_type(_event) != XPC_TYPE_CONNECTION )
               return;
           auto peer = static_cast<xpc_connection_t>(_event);
-          xpc_retain(peer);
           {
-              const std::lock_guard guard{lock};
-              peers.push_back(peer);
+              const std::lock_guard guard{st->lock};
+              if( st->closed ) {
+                  xpc_connection_cancel(peer);
+                  return;
+              }
+              xpc_retain(peer);
+              st->peers.push_back(peer);
           }
+          xpc_connection_set_target_queue(peer, target_queue);
           xpc_connection_set_event_handler(peer, ^(xpc_object_t _msg) {
             if( xpc_get_type(_msg) != XPC_TYPE_DICTIONARY )
                 return;
-            if( mode == PeerMode::Silent ) {
+            if( st->mode == PeerMode::Silent ) {
                 // Keep the message alive so libxpc does not immediately fail the sender's reply.
-                xpc_retain(_msg);
-                const std::lock_guard guard{lock};
-                retained_msgs.push_back(_msg);
+                const std::lock_guard guard{st->lock};
+                if( !st->closed ) {
+                    xpc_retain(_msg);
+                    st->retained_msgs.push_back(_msg);
+                }
                 return;
             }
-            if( mode == PeerMode::Drop ) {
+            if( st->mode == PeerMode::Drop ) {
                 xpc_connection_cancel(peer);
                 return;
             }
@@ -151,16 +166,21 @@ struct AnonymousXPCPeer {
     {
         xpc_connection_cancel(listener);
         {
-            const std::lock_guard guard{lock};
-            for( auto msg : retained_msgs )
+            const std::lock_guard guard{state->lock};
+            state->closed = true;
+            for( auto msg : state->retained_msgs )
                 xpc_release(msg);
-            retained_msgs.clear();
-            for( auto peer : peers ) {
+            state->retained_msgs.clear();
+            for( auto peer : state->peers ) {
                 xpc_connection_cancel(peer);
                 xpc_release(peer);
             }
-            peers.clear();
+            state->peers.clear();
         }
+        // Drain all queued listener/peer blocks before releasing the queue and returning.
+        dispatch_sync(queue,
+                      ^{
+                      });
         xpc_release(listener);
 #if !OS_OBJECT_USE_OBJC
         dispatch_release(queue);
@@ -254,6 +274,11 @@ TEST_CASE(PREFIX "DecodeStylesRLE edge cases")
     {
         CHECK_FALSE(DecodeStylesRLE(nullptr, 0, kMaxDecodedStylesBytes + 1).has_value());
     }
+
+    // Null data with non-zero size
+    {
+        CHECK_FALSE(DecodeStylesRLE(nullptr, 4, 4).has_value());
+    }
 }
 
 TEST_CASE(PREFIX "DecodeHighlightReply edge cases")
@@ -296,6 +321,22 @@ TEST_CASE(PREFIX "DecodeHighlightReply edge cases")
     // Dictionary missing response and response_rle
     {
         xpc_object_t dict = xpc_dictionary_create(nullptr, nullptr, 0);
+        const auto res = DecodeHighlightReply(dict);
+        xpc_release(dict);
+        CHECK_FALSE(res.has_value());
+    }
+
+    // Wrong-typed response and response_rle must fail instead of returning empty success
+    {
+        xpc_object_t dict = xpc_dictionary_create(nullptr, nullptr, 0);
+        xpc_dictionary_set_string(dict, "response", "not-data");
+        const auto res = DecodeHighlightReply(dict);
+        xpc_release(dict);
+        CHECK_FALSE(res.has_value());
+    }
+    {
+        xpc_object_t dict = xpc_dictionary_create(nullptr, nullptr, 0);
+        xpc_dictionary_set_string(dict, "response_rle", "not-data");
         const auto res = DecodeHighlightReply(dict);
         xpc_release(dict);
         CHECK_FALSE(res.has_value());

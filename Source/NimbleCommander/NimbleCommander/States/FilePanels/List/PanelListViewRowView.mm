@@ -155,25 +155,24 @@ static NSColor *Blend(NSColor *_front, NSColor *_back)
     return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:1.];
 }
 
-static void RebuildBackgroundColorsCache()
+static void RebuildBackgroundColorsCache(const nc::Theme &_theme)
 {
     auto &c = g_BackgroundColorsCache;
-    const auto t = nc::CurrentTheme();
-    c.generation = t->Generation();
-    c.focused_active_odd =
-        Blend(t->FilePanelsListFocusedActiveRowBackgroundColor(), t->FilePanelsListRegularOddRowBackgroundColor());
-    c.focused_active_even =
-        Blend(t->FilePanelsListFocusedActiveRowBackgroundColor(), t->FilePanelsListRegularEvenRowBackgroundColor());
-    c.focused_inactive_odd =
-        Blend(t->FilePanelsListFocusedInactiveRowBackgroundColor(), t->FilePanelsListRegularOddRowBackgroundColor());
-    c.focused_inactive_even =
-        Blend(t->FilePanelsListFocusedInactiveRowBackgroundColor(), t->FilePanelsListRegularEvenRowBackgroundColor());
+    c.generation = _theme.Generation();
+    c.focused_active_odd = Blend(_theme.FilePanelsListFocusedActiveRowBackgroundColor(),
+                                 _theme.FilePanelsListRegularOddRowBackgroundColor());
+    c.focused_active_even = Blend(_theme.FilePanelsListFocusedActiveRowBackgroundColor(),
+                                  _theme.FilePanelsListRegularEvenRowBackgroundColor());
+    c.focused_inactive_odd = Blend(_theme.FilePanelsListFocusedInactiveRowBackgroundColor(),
+                                   _theme.FilePanelsListRegularOddRowBackgroundColor());
+    c.focused_inactive_even = Blend(_theme.FilePanelsListFocusedInactiveRowBackgroundColor(),
+                                    _theme.FilePanelsListRegularEvenRowBackgroundColor());
     c.selected_odd =
-        Blend(t->FilePanelsListSelectedRowBackgroundColor(), t->FilePanelsListRegularOddRowBackgroundColor());
+        Blend(_theme.FilePanelsListSelectedRowBackgroundColor(), _theme.FilePanelsListRegularOddRowBackgroundColor());
     c.selected_even =
-        Blend(t->FilePanelsListSelectedRowBackgroundColor(), t->FilePanelsListRegularEvenRowBackgroundColor());
-    c.odd = t->FilePanelsListRegularOddRowBackgroundColor();
-    c.even = t->FilePanelsListRegularEvenRowBackgroundColor();
+        Blend(_theme.FilePanelsListSelectedRowBackgroundColor(), _theme.FilePanelsListRegularEvenRowBackgroundColor());
+    c.odd = _theme.FilePanelsListRegularOddRowBackgroundColor();
+    c.even = _theme.FilePanelsListRegularEvenRowBackgroundColor();
 }
 
 static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_selected, bool _is_odd)
@@ -181,7 +180,7 @@ static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_
     const auto &c = g_BackgroundColorsCache;
     if( const auto t = nc::CurrentTheme(); c.generation != t->Generation() ) {
         [t->Appearance() performAsCurrentDrawingAppearance:^{
-          RebuildBackgroundColorsCache();
+          RebuildBackgroundColorsCache(*t);
         }];
     }
 
@@ -225,7 +224,8 @@ static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_
     if( !m_Item )
         return NSColor.blackColor;
 
-    const auto &rules = nc::CurrentTheme()->FilePanelsItemsColoringRules();
+    const auto theme = nc::CurrentTheme();
+    const auto &rules = theme->FilePanelsItemsColoringRules();
 
     const auto focus = self.selected && m_PanelActive;
     for( const auto &i : rules )
