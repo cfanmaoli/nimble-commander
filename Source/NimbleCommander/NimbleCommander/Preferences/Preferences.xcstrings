@@ -17,6 +17,397 @@
         }
       }
     },
+    "%\"Option name\"? Enter the value of the parameter named": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%\"Option name\"? Enter the value of the parameter named"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%\"Option name\"? 输入所指定参数的值"
+          }
+        }
+      }
+    },
+    "%%": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%%"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%%"
+          }
+        }
+      }
+    },
+    "%% Insert the % character": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%% Insert the % character"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%% 插入 % 字符"
+          }
+        }
+      }
+    },
+    "%- Use left/right panels instead of source/target": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%- Use left/right panels instead of source/target"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%- 使用左/右面板代替源/目标"
+          }
+        }
+      }
+    },
+    "%-10F \tTarget filenames as parameters, limited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-10F \tTarget filenames as parameters, limited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-10F \t目标文件名作为参数（数量受限）"
+          }
+        }
+      }
+    },
+    "%-10LF \tTarget filenames in a text file, limited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-10LF \tTarget filenames in a text file, limited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-10LF \t文本文件中的目标文件名（数量受限）"
+          }
+        }
+      }
+    },
+    "%-10LP \tTarget filepaths in a text file, limited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-10LP \tTarget filepaths in a text file, limited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-10LP \t文本文件中的目标文件路径（数量受限）"
+          }
+        }
+      }
+    },
+    "%-10P \tTarget filepaths as parameters, limited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-10P \tTarget filepaths as parameters, limited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-10P \t目标文件路径作为参数（数量受限）"
+          }
+        }
+      }
+    },
+    "%-F \tTarget filenames as parameters": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-F \tTarget filenames as parameters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-F \t目标文件名作为参数"
+          }
+        }
+      }
+    },
+    "%-LF \tTarget filenames in a text file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-LF \tTarget filenames in a text file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-LF \t文本文件中的目标文件名"
+          }
+        }
+      }
+    },
+    "%-LP \tTarget filepaths in a text file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-LP \tTarget filepaths in a text file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-LP \t文本文件中的目标文件路径"
+          }
+        }
+      }
+    },
+    "%-P \tTarget filepaths as parameters": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-P \tTarget filepaths as parameters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-P \t目标文件路径作为参数"
+          }
+        }
+      }
+    },
+    "%-e\tTarget item extension": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-e\tTarget item extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-e\t目标项目扩展名"
+          }
+        }
+      }
+    },
+    "%-f\tTarget item filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-f\tTarget item filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-f\t目标项目文件名"
+          }
+        }
+      }
+    },
+    "%-n\tTarget item filename without extension": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-n\tTarget item filename without extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-n\t不含扩展名的目标项目文件名"
+          }
+        }
+      }
+    },
+    "%-p\tTarget item path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-p\tTarget item path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-p\t目标项目路径"
+          }
+        }
+      }
+    },
+    "%-r\tTarget panel path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-r\tTarget panel path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%-r\t目标面板路径"
+          }
+        }
+      }
+    },
+    "%10F\tSource filenames as parameters, limited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%10F\tSource filenames as parameters, limited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%10F\t源文件名作为参数（数量受限）"
+          }
+        }
+      }
+    },
+    "%10LF \tSource filenames in a text file, limited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%10LF \tSource filenames in a text file, limited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%10LF \t文本文件中的源文件名（数量受限）"
+          }
+        }
+      }
+    },
+    "%10LP \tSource filepaths in a text file, limited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%10LP \tSource filepaths in a text file, limited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%10LP \t文本文件中的源文件路径（数量受限）"
+          }
+        }
+      }
+    },
+    "%10P\tSource filepaths as parameters, limited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%10P\tSource filepaths as parameters, limited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%10P\t源文件路径作为参数（数量受限）"
+          }
+        }
+      }
+    },
+    "%5T Limit the total number of output files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%5T Limit the total number of output files"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%5T 限制输出文件的总数"
+          }
+        }
+      }
+    },
+    "%? Enter the value of the parameter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%? Enter the value of the parameter"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%? 输入参数的值"
+          }
+        }
+      }
+    },
     "%@ (%@) · built-in": {
       "comment": "Language preferences tab status",
       "localizations": {
@@ -81,6 +472,193 @@
           "stringUnit": {
             "state": "translated",
             "value": "其中 %@ 条与当前语言的文本相同，看起来还没有翻译。"
+          }
+        }
+      }
+    },
+    "%F\t\tSource filenames as parameters": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%F\t\tSource filenames as parameters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%F\t\t源文件名作为参数"
+          }
+        }
+      }
+    },
+    "%LF\t\tSource filenames in a text file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%LF\t\tSource filenames in a text file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%LF\t\t文本文件中的源文件名"
+          }
+        }
+      }
+    },
+    "%LP\t\tSource filepaths in a text file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%LP\t\tSource filepaths in a text file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%LP\t\t文本文件中的源文件路径"
+          }
+        }
+      }
+    },
+    "%P\t\tSource filepaths as parameters": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%P\t\tSource filepaths as parameters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%P\t\t源文件路径作为参数"
+          }
+        }
+      }
+    },
+    "%e\tSource item extension": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%e\tSource item extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%e\t源项目扩展名"
+          }
+        }
+      }
+    },
+    "%f\tSource item filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%f\tSource item filename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%f\t源项目文件名"
+          }
+        }
+      }
+    },
+    "%n\tSource item filename without extension": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%n\tSource item filename without extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%n\t不含扩展名的源项目文件名"
+          }
+        }
+      }
+    },
+    "%p\tSource item path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%p\tSource item path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%p\t源项目路径"
+          }
+        }
+      }
+    },
+    "%r\tSource panel path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%r\tSource panel path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%r\t源面板路径"
+          }
+        }
+      }
+    },
+    "*, *.*, *.cpp, *.*m, etc.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "*, *.*, *.cpp, *.*m, etc."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "*、*.*、*.cpp、*.*m 等"
+          }
+        }
+      }
+    },
+    "...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "…"
           }
         }
       }
@@ -306,105 +884,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "更改语言后需要重启应用才会生效。"
-          }
-        }
-      }
-    },
-    "Active background": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Active background"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活动背景"
-          }
-        }
-      }
-    },
-    "Active text color": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Active text color"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活动文字颜色"
-          }
-        }
-      }
-    },
-    "Algorithm": {
-      "comment": "Compression preferences: compression algorithm",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Algorithm"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "算法"
-          }
-        }
-      }
-    },
-    "Allow dragging and dropping into folders": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Allow dragging and dropping into folders"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "允许拖放到文件夹中"
-          }
-        }
-      }
-    },
-    "Always": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Always"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "始终"
-          }
-        }
-      }
-    },
-    "Amount": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Amount"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "数量"
           }
         }
       }
@@ -681,6 +1160,190 @@
         }
       }
     },
+    "Action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Action"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作"
+          }
+        }
+      }
+    },
+    "Active background": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Active background"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活动背景"
+          }
+        }
+      }
+    },
+    "Active text color": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Active text color"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活动文字颜色"
+          }
+        }
+      }
+    },
+    "Adjust listing appearance, file size formatting, and preview behavior.": {
+      "comment": "Panels presentation settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjust listing appearance, file size formatting, and preview behavior."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "调整文件列表外观、文件大小格式与预览行为。"
+          }
+        }
+      }
+    },
+    "Algorithm": {
+      "comment": "Compression preferences: compression algorithm",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Algorithm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "算法"
+          }
+        }
+      }
+    },
+    "All": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      }
+    },
+    "Allow dragging and dropping into folders": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Allow dragging and dropping into folders"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许拖放到文件夹中"
+          }
+        }
+      }
+    },
+    "Always": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Always"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "始终"
+          }
+        }
+      }
+    },
+    "Always use the Fn buttons as F1 ... F19": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always use the Fn buttons as F1 ... F19"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "始终将 Fn 键用作 F1 ... F19"
+          }
+        }
+      }
+    },
+    "Amount": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Amount"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "数量"
+          }
+        }
+      }
+    },
+    "Any occurrences of %% will be replaced with file path. You can use backslashes to escape spaces, so that they are not interpreted as parameter delimiters.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Any occurrences of %% will be replaced with file path. You can use backslashes to escape spaces, so that they are not interpreted as parameter delimiters."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有 %% 都将替换为文件路径。你可以使用反斜杠转义空格，使其不被解释为参数分隔符。"
+          }
+        }
+      }
+    },
     "Anywhere": {
       "localizations": {
         "en": {
@@ -693,6 +1356,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "任意位置"
+          }
+        }
+      }
+    },
+    "Application": {
+      "comment": "Tools preferences: application label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Application"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用程序"
+          }
+        }
+      }
+    },
+    "Application path:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Application path:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用程序路径："
+          }
+        }
+      }
+    },
+    "Application:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Application:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用程序："
           }
         }
       }
@@ -750,6 +1464,40 @@
         }
       }
     },
+    "Arguments:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arguments:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参数："
+          }
+        }
+      }
+    },
+    "Ask For Value": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask For Value"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "询问值"
+          }
+        }
+      }
+    },
     "Auto-detect encoding": {
       "localizations": {
         "en": {
@@ -762,6 +1510,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "自动检测编码"
+          }
+        }
+      }
+    },
+    "Automatic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
+    "Back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回"
           }
         }
       }
@@ -812,6 +1594,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "背景颜色"
+          }
+        }
+      }
+    },
+    "Batch rename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Batch rename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批量重命名"
           }
         }
       }
@@ -914,6 +1713,23 @@
         }
       }
     },
+    "Change attributes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change attributes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更改属性"
+          }
+        }
+      }
+    },
     "Check com.apple.TextEncoding": {
       "localizations": {
         "en": {
@@ -963,6 +1779,23 @@
         }
       }
     },
+    "Choose the interface language and manage installed language packs.": {
+      "comment": "Language settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose the interface language and manage installed language packs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择界面显示语言并管理已安装的语言包。"
+          }
+        }
+      }
+    },
     "Choose where folders opened from Finder or other apps appear.": {
       "localizations": {
         "en": {
@@ -979,6 +1812,40 @@
         }
       }
     },
+    "Choose which operation should be queued.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose which operation should be queued."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择哪些操作应排队。"
+          }
+        }
+      }
+    },
+    "Clear Shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Shortcut"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除快捷键"
+          }
+        }
+      }
+    },
     "Clear history": {
       "localizations": {
         "en": {
@@ -991,6 +1858,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "清除历史记录"
+          }
+        }
+      }
+    },
+    "Clear search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear search"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除搜索"
           }
         }
       }
@@ -1043,6 +1927,40 @@
         }
       }
     },
+    "Command-line external tools are not supported in Mac App Store builds.": {
+      "comment": "Tools preferences: sandbox note",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command-line external tools are not supported in Mac App Store builds."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac App Store 版本不支持命令行外部工具。"
+          }
+        }
+      }
+    },
+    "Compress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compress"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩"
+          }
+        }
+      }
+    },
     "Compression": {
       "comment": "Compression preferences tab title\nCompression settings group title",
       "localizations": {
@@ -1056,6 +1974,142 @@
           "stringUnit": {
             "state": "translated",
             "value": "压缩"
+          }
+        }
+      }
+    },
+    "Configure automatic switching...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure automatic switching..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置自动切换…"
+          }
+        }
+      }
+    },
+    "Configure interactive keyboard filtering and matching rules.": {
+      "comment": "Panels quick search settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure interactive keyboard filtering and matching rules."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置键盘即时筛选与匹配规则。"
+          }
+        }
+      }
+    },
+    "Configure system integration, external folder opening, and settings migration.": {
+      "comment": "General settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure system integration, external folder opening, and settings migration."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制系统集成、默认打开行为以及配置导入与重置。"
+          }
+        }
+      }
+    },
+    "Configure the integrated terminal shell and display behavior.": {
+      "comment": "Terminal settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure the integrated terminal shell and display behavior."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置内置终端 Shell 与显示行为。"
+          }
+        }
+      }
+    },
+    "Conflicts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflicts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冲突"
+          }
+        }
+      }
+    },
+    "Conflicts with:\n%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflicts with:\n%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与以下快捷键冲突：\n%@"
+          }
+        }
+      }
+    },
+    "Control startup restoration, file operation confirmations, and notifications.": {
+      "comment": "Panels behaviour settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Control startup restoration, file operation confirmations, and notifications."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制启动恢复、文件操作确认与系统通知。"
+          }
+        }
+      }
+    },
+    "Copy, move, rename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy, move, rename"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝、移动、重命名"
           }
         }
       }
@@ -1088,6 +2142,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法更新 macOS NSFileViewer 设置"
+          }
+        }
+      }
+    },
+    "Create directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create directory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建目录"
           }
         }
       }
@@ -1154,6 +2225,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义"
+          }
+        }
+      }
+    },
+    "Customize list columns, brief/gallery views, and per-layout defaults.": {
+      "comment": "Panels layouts settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Customize list columns, brief/gallery views, and per-layout defaults."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义列表列项、简洁/画廊视图与各布局默认值。"
+          }
+        }
+      }
+    },
+    "Customized": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Customized"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已自定义"
+          }
+        }
+      }
+    },
+    "Customized (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Customized (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已自定义 (%@)"
+          }
+        }
+      }
+    },
+    "Dark theme:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dark theme:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深色主题："
           }
         }
       }
@@ -1239,6 +2378,23 @@
         }
       }
     },
+    "Delete, move to Trash": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete, move to Trash"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除、移到废纸篓"
+          }
+        }
+      }
+    },
     "Deselect items after file operations": {
       "localizations": {
         "en": {
@@ -1251,6 +2407,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "文件操作后取消选择项目"
+          }
+        }
+      }
+    },
+    "Directory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Directory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目录"
           }
         }
       }
@@ -1369,18 +2542,6 @@
         }
       }
     },
-    "edit": {
-      "comment": "Coloring rules edit button title",
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "编辑"
-          }
-        }
-      }
-    },
     "Editors": {
       "comment": "General preferences tab title",
       "extractionState": "manual",
@@ -1389,22 +2550,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "编辑器"
-          }
-        }
-      }
-    },
-    "Enable syntax highlighting": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Enable syntax highlighting"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启用语法高亮"
           }
         }
       }
@@ -1421,6 +2566,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "启用标签"
+          }
+        }
+      }
+    },
+    "Enable syntax highlighting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Enable syntax highlighting"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用语法高亮"
           }
         }
       }
@@ -1506,6 +2667,23 @@
         }
       }
     },
+    "Executable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可执行文件"
+          }
+        }
+      }
+    },
     "Export Complete": {
       "comment": "Language preferences tab export result",
       "localizations": {
@@ -1557,6 +2735,23 @@
         }
       }
     },
+    "Export theme...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export theme..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出主题…"
+          }
+        }
+      }
+    },
     "Exported %@ entries to:\n%@": {
       "comment": "Language preferences tab export result",
       "localizations": {
@@ -1590,18 +2785,19 @@
         }
       }
     },
-    "Failed to write the global NSFileViewer preference.": {
+    "External editor": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "new",
-            "value": "Failed to write the global NSFileViewer preference."
+            "state": "translated",
+            "value": "External editor"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "写入全局 NSFileViewer 偏好设置失败。"
+            "value": "外部编辑器"
           }
         }
       }
@@ -1622,18 +2818,18 @@
         }
       }
     },
-    "File history": {
+    "Failed to write the global NSFileViewer preference.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "new",
-            "value": "File history"
+            "value": "Failed to write the global NSFileViewer preference."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件历史记录"
+            "value": "写入全局 NSFileViewer 偏好设置失败。"
           }
         }
       }
@@ -1666,6 +2862,56 @@
           "stringUnit": {
             "state": "translated",
             "value": "文件面板"
+          }
+        }
+      }
+    },
+    "File history": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "File history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件历史记录"
+          }
+        }
+      }
+    },
+    "File mask": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File mask"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件掩码"
+          }
+        }
+      }
+    },
+    "File mask:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File mask:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件掩码："
           }
         }
       }
@@ -1719,6 +2965,23 @@
         }
       }
     },
+    "Filename mask:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filename mask:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件名掩码："
+          }
+        }
+      }
+    },
     "Filenames coloring rules": {
       "comment": "Theme settings entry title",
       "localizations": {
@@ -1732,6 +2995,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "文件名着色规则"
+          }
+        }
+      }
+    },
+    "Files only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅文件"
+          }
+        }
+      }
+    },
+    "Filter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "过滤器"
           }
         }
       }
@@ -1784,6 +3081,23 @@
         }
       }
     },
+    "Flags:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flags:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标志："
+          }
+        }
+      }
+    },
     "Floating Window": {
       "localizations": {
         "en": {
@@ -1796,6 +3110,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "浮动窗口"
+          }
+        }
+      }
+    },
+    "Focused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focused"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已聚焦"
           }
         }
       }
@@ -1931,6 +3262,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "格式"
+          }
+        }
+      }
+    },
+    "Forward": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forward"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前进"
+          }
+        }
+      }
+    },
+    "Fourth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fourth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第四"
           }
         }
       }
@@ -2130,6 +3495,23 @@
         }
       }
     },
+    "Hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hidden"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏"
+          }
+        }
+      }
+    },
     "Hide scrollbar": {
       "localizations": {
         "en": {
@@ -2154,6 +3536,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "快捷键"
+          }
+        }
+      }
+    },
+    "How do you wish to import this theme?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How do you wish to import this theme?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你希望如何导入此主题？"
           }
         }
       }
@@ -2206,6 +3605,23 @@
         }
       }
     },
+    "Import": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入"
+          }
+        }
+      }
+    },
     "Import Complete": {
       "comment": "Language preferences tab import result",
       "localizations": {
@@ -2219,22 +3635,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入完成"
-          }
-        }
-      }
-    },
-    "Import configuration from the original Nimble Commander app.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Import configuration from the original Nimble Commander app."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从原版 Nimble Commander 导入配置。"
           }
         }
       }
@@ -2306,6 +3706,56 @@
         }
       }
     },
+    "Import as a new theme:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import as a new theme:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作为新主题导入："
+          }
+        }
+      }
+    },
+    "Import configuration from the original Nimble Commander app.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Import configuration from the original Nimble Commander app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从原版 Nimble Commander 导入配置。"
+          }
+        }
+      }
+    },
+    "Import theme...": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import theme..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入主题…"
+          }
+        }
+      }
+    },
     "Imported %@ entries for “%@”.\n\nRestart NC Fork to see the new language.": {
       "comment": "Language preferences tab import result",
       "localizations": {
@@ -2336,23 +3786,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入…"
-          }
-        }
-      }
-    },
-    "in use": {
-      "comment": "Language preferences tab status",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "in use"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用中"
           }
         }
       }
@@ -2390,6 +3823,23 @@
         }
       }
     },
+    "Insert Current Item": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Current Item"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入当前项目"
+          }
+        }
+      }
+    },
     "Insert Parameter…": {
       "comment": "Tools preferences: insert parameter",
       "localizations": {
@@ -2403,6 +3853,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "插入参数…"
+          }
+        }
+      }
+    },
+    "Insert Selected Items": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Selected Items"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入所选项"
           }
         }
       }
@@ -2555,6 +4022,23 @@
         }
       }
     },
+    "Language Packs": {
+      "comment": "Language preferences tab title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Language Packs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言包"
+          }
+        }
+      }
+    },
     "Language pack": {
       "localizations": {
         "en": {
@@ -2584,23 +4068,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "语言包："
-          }
-        }
-      }
-    },
-    "Language Packs": {
-      "comment": "Language preferences tab title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Language Packs"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语言包"
           }
         }
       }
@@ -2704,6 +4171,40 @@
         }
       }
     },
+    "Light theme:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Light theme:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浅色主题："
+          }
+        }
+      }
+    },
+    "Link": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "链接"
+          }
+        }
+      }
+    },
     "List": {
       "localizations": {
         "en": {
@@ -2733,6 +4234,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "列表模式"
+          }
+        }
+      }
+    },
+    "Manage Finder tags and panel coloring rules.": {
+      "comment": "Panels tags settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage Finder tags and panel coloring rules."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理访达标签与面板着色规则。"
+          }
+        }
+      }
+    },
+    "Manage archive format presets and compression tool options.": {
+      "comment": "Compression settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage archive format presets and compression tool options."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理归档格式预设与压缩工具参数。"
           }
         }
       }
@@ -2833,6 +4368,40 @@
         }
       }
     },
+    "Name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称"
+          }
+        }
+      }
+    },
+    "Name:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称："
+          }
+        }
+      }
+    },
     "Never": {
       "localizations": {
         "en": {
@@ -2877,6 +4446,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "新窗口"
+          }
+        }
+      }
+    },
+    "No Matching Hotkeys": {
+      "comment": "Empty state label when no hotkeys match",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Matching Hotkeys"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的快捷键"
           }
         }
       }
@@ -2930,6 +4516,23 @@
         }
       }
     },
+    "Not checked operations will always start immediately.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not checked operations will always start immediately."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未勾选的操作将始终立即开始。"
+          }
+        }
+      }
+    },
     "Not installed - the built-in RAR reader is used": {
       "comment": "Compression preferences: RAR helper status",
       "localizations": {
@@ -2963,23 +4566,6 @@
         }
       }
     },
-    "Odd row background": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Odd row background"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "奇数行背景"
-          }
-        }
-      }
-    },
     "OK": {
       "comment": "Language preferences tab button",
       "localizations": {
@@ -2993,6 +4579,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "好"
+          }
+        }
+      }
+    },
+    "Odd row background": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Odd row background"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "奇数行背景"
           }
         }
       }
@@ -3029,6 +4632,23 @@
         }
       }
     },
+    "Other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他"
+          }
+        }
+      }
+    },
     "Overlay color": {
       "comment": "Theme settings entry title",
       "localizations": {
@@ -3042,6 +4662,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "叠加颜色"
+          }
+        }
+      }
+    },
+    "Overwrite current theme settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overwrite current theme settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "覆盖当前主题设置"
           }
         }
       }
@@ -3070,6 +4707,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "面板"
+          }
+        }
+      }
+    },
+    "Parameters": {
+      "comment": "Tools preferences: parameters label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parameters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参数"
+          }
+        }
+      }
+    },
+    "Parameters:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parameters:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参数："
           }
         }
       }
@@ -3125,6 +4796,23 @@
         }
       }
     },
+    "Please note that command-line external tools are not supported in MacAppStore versions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please note that command-line external tools are not supported in MacAppStore versions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请注意，Mac App Store 版本不支持命令行外部工具"
+          }
+        }
+      }
+    },
     "Presentation": {
       "localizations": {
         "en": {
@@ -3157,6 +4845,23 @@
         }
       }
     },
+    "Primary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Primary"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主"
+          }
+        }
+      }
+    },
     "Quick Search": {
       "localizations": {
         "en": {
@@ -3185,6 +4890,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "RAR 压缩包"
+          }
+        }
+      }
+    },
+    "Record…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请按键…"
           }
         }
       }
@@ -3284,6 +5006,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "常规 & 主窗口 & 悬停"
+          }
+        }
+      }
+    },
+    "Regular file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "普通文件"
           }
         }
       }
@@ -3503,6 +5242,57 @@
         }
       }
     },
+    "Revert all themes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revert all themes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还原所有主题"
+          }
+        }
+      }
+    },
+    "Revert theme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revert theme"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还原主题"
+          }
+        }
+      }
+    },
+    "Revert to Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revert to Default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复默认"
+          }
+        }
+      }
+    },
     "Revoke saved folder access permissions.": {
       "localizations": {
         "en": {
@@ -3532,6 +5322,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "行垂直边距"
+          }
+        }
+      }
+    },
+    "Run Detached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Detached"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立运行"
+          }
+        }
+      }
+    },
+    "Run in Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run in Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在终端中运行"
+          }
+        }
+      }
+    },
+    "Run in terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run in terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在终端中运行"
           }
         }
       }
@@ -3680,6 +5521,22 @@
         }
       }
     },
+    "Search for new tags…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Search for new tags…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索新标签…"
+          }
+        }
+      }
+    },
     "Search settings": {
       "localizations": {
         "en": {
@@ -3696,18 +5553,19 @@
         }
       }
     },
-    "Search for new tags…": {
+    "Secondary": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "new",
-            "value": "Search for new tags…"
+            "state": "translated",
+            "value": "Secondary"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "搜索新标签…"
+            "value": "次"
           }
         }
       }
@@ -3896,6 +5754,23 @@
         }
       }
     },
+    "Set default fonts, text encodings, and internal viewer history.": {
+      "comment": "Viewer settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set default fonts, text encodings, and internal viewer history."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置内置查看器的默认字体、文本编码与历史记录。"
+          }
+        }
+      }
+    },
     "Set macOS NSFileViewer so other apps reveal items here. Already running apps may need to be restarted to pick up the change.": {
       "localizations": {
         "en": {
@@ -3976,6 +5851,22 @@
         }
       }
     },
+    "Show Preview as a": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Show Preview as a"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将预览显示为"
+          }
+        }
+      }
+    },
     "Show all items": {
       "localizations": {
         "en": {
@@ -4052,22 +5943,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示其他窗口的路径"
-          }
-        }
-      }
-    },
-    "Show Preview as a": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Show Preview as a"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将预览显示为"
           }
         }
       }
@@ -4254,6 +6129,40 @@
         }
       }
     },
+    "Startup Mode:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Startup Mode:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动方式："
+          }
+        }
+      }
+    },
+    "Startup mode": {
+      "comment": "Tools preferences: startup mode label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Startup mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动方式"
+          }
+        }
+      }
+    },
     "Supported shells: bash, zsh and [t]csh": {
       "localizations": {
         "en": {
@@ -4266,6 +6175,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "支持的 shell：bash、zsh 和 [t]csh"
+          }
+        }
+      }
+    },
+    "Switch when macOS appearance changes:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch when macOS appearance changes:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 外观更改时切换："
+          }
+        }
+      }
+    },
+    "Symbolic link": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Symbolic link"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "符号链接"
+          }
+        }
+      }
+    },
+    "Syntax color - attribute": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syntax color - attribute"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语法颜色 - 特性 / 注解"
           }
         }
       }
@@ -4283,6 +6243,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "语法颜色 - 注释"
+          }
+        }
+      }
+    },
+    "Syntax color - constant": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syntax color - constant"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语法颜色 - 常量"
+          }
+        }
+      }
+    },
+    "Syntax color - diff added": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syntax color - diff added"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语法颜色 - Diff 新增"
+          }
+        }
+      }
+    },
+    "Syntax color - diff deleted": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syntax color - diff deleted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语法颜色 - Diff 删除"
+          }
+        }
+      }
+    },
+    "Syntax color - escape": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syntax color - escape"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语法颜色 - 转义 / 正则"
+          }
+        }
+      }
+    },
+    "Syntax color - function": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syntax color - function"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语法颜色 - 函数"
           }
         }
       }
@@ -4372,6 +6417,40 @@
         }
       }
     },
+    "Syntax color - property": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syntax color - property"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语法颜色 - 属性 / 键"
+          }
+        }
+      }
+    },
+    "Syntax color - punctuation": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syntax color - punctuation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语法颜色 - 标点"
+          }
+        }
+      }
+    },
     "Syntax color - string": {
       "comment": "Theme settings entry title",
       "localizations": {
@@ -4385,6 +6464,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "语法颜色 - 字符串"
+          }
+        }
+      }
+    },
+    "Syntax color - tag": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syntax color - tag"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语法颜色 - 标签 / 标题"
+          }
+        }
+      }
+    },
+    "Syntax color - type": {
+      "comment": "Theme settings entry title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syntax color - type"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语法颜色 - 类型"
           }
         }
       }
@@ -4450,6 +6563,38 @@
         }
       }
     },
+    "Text Encoding & Buffer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Text Encoding & Buffer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本编码与缓冲"
+          }
+        }
+      }
+    },
+    "Text Lines": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Text Lines"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本行数"
+          }
+        }
+      }
+    },
     "Text color": {
       "comment": "Theme settings entry title",
       "localizations": {
@@ -4467,22 +6612,6 @@
         }
       }
     },
-    "Text Encoding & Buffer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Text Encoding & Buffer"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本编码与缓冲"
-          }
-        }
-      }
-    },
     "Text font": {
       "comment": "Theme settings entry title",
       "localizations": {
@@ -4496,22 +6625,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "文字字体"
-          }
-        }
-      }
-    },
-    "Text Lines": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Text Lines"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本行数"
           }
         }
       }
@@ -4558,6 +6671,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "主题"
+          }
+        }
+      }
+    },
+    "Third": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Third"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第三"
           }
         }
       }
@@ -4627,6 +6757,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "标题"
+          }
+        }
+      }
+    },
+    "Tool title": {
+      "comment": "Tools preferences: tool title label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tool title"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工具标题"
+          }
+        }
+      }
+    },
+    "Tool title:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tool title:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工具标题："
           }
         }
       }
@@ -4803,6 +6967,23 @@
         }
       }
     },
+    "When choosing an editor to start, editors are checked in order of appearance in this list.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When choosing an editor to start, editors are checked in order of appearance in this list."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择要启动的编辑器时，将按此列表中的出现顺序检查编辑器。"
+          }
+        }
+      }
+    },
     "When moving": {
       "localizations": {
         "en": {
@@ -4884,6 +7065,290 @@
         }
       }
     },
+    "edit": {
+      "comment": "Coloring rules edit button title",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑"
+          }
+        }
+      }
+    },
+    "in use": {
+      "comment": "Language preferences tab status",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "in use"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用中"
+          }
+        }
+      }
+    },
+    "invalid identifier": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "invalid identifier"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无效的标识符"
+          }
+        }
+      }
+    },
+    "the active language pack has no entries": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "the active language pack has no entries"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前启用的语言包不包含任何条目"
+          }
+        }
+      }
+    },
+    "the active language pack is not a JSON object": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "the active language pack is not a JSON object"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前启用的语言包不是有效的 JSON 对象"
+          }
+        }
+      }
+    },
+    "the file doesn't contain a JSON object": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "the file doesn't contain a JSON object"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件不包含有效的 JSON 对象"
+          }
+        }
+      }
+    },
+    "the file doesn't contain any entries": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "the file doesn't contain any entries"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件不包含任何词条"
+          }
+        }
+      }
+    },
+    "the file is not an NC Fork language pack": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "the file is not an NC Fork language pack"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此文件不是 NC Fork 语言包"
+          }
+        }
+      }
+    },
+    "the file is too large to be a language pack": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "the file is too large to be a language pack"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件过大，不是有效的语言包"
+          }
+        }
+      }
+    },
+    "the pack contains too many entries": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "the pack contains too many entries"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言包包含过多词条"
+          }
+        }
+      }
+    },
+    "the pack was made by a newer version of the app": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "the pack was made by a newer version of the app"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此语言包由更新版本的应用创建"
+          }
+        }
+      }
+    },
+    "there are no entries to export": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "there are no entries to export"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可导出的词条"
+          }
+        }
+      }
+    },
+    "unable to read the active language pack": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "unable to read the active language pack"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取当前启用的语言包"
+          }
+        }
+      }
+    },
+    "unable to read the file": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "unable to read the file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取文件"
+          }
+        }
+      }
+    },
+    "unable to serialize the pack": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "unable to serialize the pack"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法序列化语言包"
+          }
+        }
+      }
+    },
+    "unable to write the file": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "unable to write the file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法写入文件"
+          }
+        }
+      }
+    },
+    "unable to write the pack": {
+      "comment": "Language pack error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "unable to write the pack"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法写入语言包"
+          }
+        }
+      }
+    },
     "▁ Underline": {
       "localizations": {
         "en": {
@@ -4912,2216 +7377,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "█ 方块"
-          }
-        }
-      }
-    },
-    "Adjust listing appearance, file size formatting, and preview behavior.": {
-      "comment": "Panels presentation settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Adjust listing appearance, file size formatting, and preview behavior."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "调整文件列表外观、文件大小格式与预览行为。"
-          }
-        }
-      }
-    },
-    "Application": {
-      "comment": "Tools preferences: application label",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Application"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "应用程序"
-          }
-        }
-      }
-    },
-    "Choose the interface language and manage installed language packs.": {
-      "comment": "Language settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose the interface language and manage installed language packs."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择界面显示语言并管理已安装的语言包。"
-          }
-        }
-      }
-    },
-    "Command-line external tools are not supported in Mac App Store builds.": {
-      "comment": "Tools preferences: sandbox note",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command-line external tools are not supported in Mac App Store builds."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac App Store 版本不支持命令行外部工具。"
-          }
-        }
-      }
-    },
-    "Configure interactive keyboard filtering and matching rules.": {
-      "comment": "Panels quick search settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configure interactive keyboard filtering and matching rules."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "配置键盘即时筛选与匹配规则。"
-          }
-        }
-      }
-    },
-    "Configure system integration, external folder opening, and settings migration.": {
-      "comment": "General settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configure system integration, external folder opening, and settings migration."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "控制系统集成、默认打开行为以及配置导入与重置。"
-          }
-        }
-      }
-    },
-    "Configure the integrated terminal shell and display behavior.": {
-      "comment": "Terminal settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configure the integrated terminal shell and display behavior."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "配置内置终端 Shell 与显示行为。"
-          }
-        }
-      }
-    },
-    "Control startup restoration, file operation confirmations, and notifications.": {
-      "comment": "Panels behaviour settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Control startup restoration, file operation confirmations, and notifications."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "控制启动恢复、文件操作确认与系统通知。"
-          }
-        }
-      }
-    },
-    "Customize list columns, brief/gallery views, and per-layout defaults.": {
-      "comment": "Panels layouts settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Customize list columns, brief/gallery views, and per-layout defaults."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自定义列表列项、简洁/画廊视图与各布局默认值。"
-          }
-        }
-      }
-    },
-    "Manage archive format presets and compression tool options.": {
-      "comment": "Compression settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Manage archive format presets and compression tool options."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "管理归档格式预设与压缩工具参数。"
-          }
-        }
-      }
-    },
-    "Manage Finder tags and panel coloring rules.": {
-      "comment": "Panels tags settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Manage Finder tags and panel coloring rules."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "管理访达标签与面板着色规则。"
-          }
-        }
-      }
-    },
-    "Parameters": {
-      "comment": "Tools preferences: parameters label",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Parameters"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "参数"
-          }
-        }
-      }
-    },
-    "Set default fonts, text encodings, and internal viewer history.": {
-      "comment": "Viewer settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set default fonts, text encodings, and internal viewer history."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置内置查看器的默认字体、文本编码与历史记录。"
-          }
-        }
-      }
-    },
-    "Startup mode": {
-      "comment": "Tools preferences: startup mode label",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Startup mode"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动方式"
-          }
-        }
-      }
-    },
-    "Tool title": {
-      "comment": "Tools preferences: tool title label",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tool title"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工具标题"
-          }
-        }
-      }
-    },
-    "Back": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Back"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "返回"
-          }
-        }
-      }
-    },
-    "Forward": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Forward"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前进"
-          }
-        }
-      }
-    },
-    "Clear search": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear search"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清除搜索"
-          }
-        }
-      }
-    },
-    "When choosing an editor to start, editors are checked in order of appearance in this list.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When choosing an editor to start, editors are checked in order of appearance in this list."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择要启动的编辑器时，将按此列表中的出现顺序检查编辑器。"
-          }
-        }
-      }
-    },
-    "File mask": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "File mask"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件掩码"
-          }
-        }
-      }
-    },
-    "External editor": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "External editor"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "外部编辑器"
-          }
-        }
-      }
-    },
-    "Files only": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Files only"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅文件"
-          }
-        }
-      }
-    },
-    "Arguments:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arguments:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "参数："
-          }
-        }
-      }
-    },
-    "File mask:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "File mask:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件掩码："
-          }
-        }
-      }
-    },
-    "Run in terminal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run in terminal"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在终端中运行"
-          }
-        }
-      }
-    },
-    "...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "…"
-          }
-        }
-      }
-    },
-    "*, *.*, *.cpp, *.*m, etc.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "*, *.*, *.cpp, *.*m, etc."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "*、*.*、*.cpp、*.*m 等"
-          }
-        }
-      }
-    },
-    "Name:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Name:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "名称："
-          }
-        }
-      }
-    },
-    "%%": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%%"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%%"
-          }
-        }
-      }
-    },
-    "Any occurrences of %% will be replaced with file path. You can use backslashes to escape spaces, so that they are not interpreted as parameter delimiters.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Any occurrences of %% will be replaced with file path. You can use backslashes to escape spaces, so that they are not interpreted as parameter delimiters."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所有 %% 都将替换为文件路径。你可以使用反斜杠转义空格，使其不被解释为参数分隔符。"
-          }
-        }
-      }
-    },
-    "Application path:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Application path:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "应用程序路径："
-          }
-        }
-      }
-    },
-    "All": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全部"
-          }
-        }
-      }
-    },
-    "Filter": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filter"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "过滤器"
-          }
-        }
-      }
-    },
-    "Always use the Fn buttons as F1 ... F19": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Always use the Fn buttons as F1 ... F19"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "始终将 Fn 键用作 F1 ... F19"
-          }
-        }
-      }
-    },
-    "Customized": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Customized"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已自定义"
-          }
-        }
-      }
-    },
-    "Customized (%@)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Customized (%@)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已自定义 (%@)"
-          }
-        }
-      }
-    },
-    "Record…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Record…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请按键…"
-          }
-        }
-      }
-    },
-    "Revert to Default": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Revert to Default"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "恢复默认"
-          }
-        }
-      }
-    },
-    "Clear Shortcut": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear Shortcut"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清除快捷键"
-          }
-        }
-      }
-    },
-    "Conflicts with:\n%@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conflicts with:\n%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "与以下快捷键冲突：\n%@"
-          }
-        }
-      }
-    },
-    "Third": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Third"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "第三"
-          }
-        }
-      }
-    },
-    "Action": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Action"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "操作"
-          }
-        }
-      }
-    },
-    "Primary": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Primary"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主"
-          }
-        }
-      }
-    },
-    "Conflicts": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conflicts"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "冲突"
-          }
-        }
-      }
-    },
-    "Fourth": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fourth"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "第四"
-          }
-        }
-      }
-    },
-    "Secondary": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Secondary"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "次"
-          }
-        }
-      }
-    },
-    "Symbolic link": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Symbolic link"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "符号链接"
-          }
-        }
-      }
-    },
-    "Hidden": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hidden"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏"
-          }
-        }
-      }
-    },
-    "Regular file": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Regular file"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "普通文件"
-          }
-        }
-      }
-    },
-    "Filename mask:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filename mask:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件名掩码："
-          }
-        }
-      }
-    },
-    "Executable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Executable"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可执行文件"
-          }
-        }
-      }
-    },
-    "Directory": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Directory"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "目录"
-          }
-        }
-      }
-    },
-    "Flags:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flags:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "标志："
-          }
-        }
-      }
-    },
-    "Delete, move to Trash": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete, move to Trash"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除、移到废纸篓"
-          }
-        }
-      }
-    },
-    "Choose which operation should be queued.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose which operation should be queued."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择哪些操作应排队。"
-          }
-        }
-      }
-    },
-    "Create directory": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Create directory"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新建目录"
-          }
-        }
-      }
-    },
-    "Compress": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compress"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "压缩"
-          }
-        }
-      }
-    },
-    "Batch rename": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Batch rename"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "批量重命名"
-          }
-        }
-      }
-    },
-    "Change attributes": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change attributes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更改属性"
-          }
-        }
-      }
-    },
-    "Copy, move, rename": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy, move, rename"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拷贝、移动、重命名"
-          }
-        }
-      }
-    },
-    "Not checked operations will always start immediately.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not checked operations will always start immediately."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未勾选的操作将始终立即开始。"
-          }
-        }
-      }
-    },
-    "Link": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Link"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "链接"
-          }
-        }
-      }
-    },
-    "Import theme...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import theme..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导入主题…"
-          }
-        }
-      }
-    },
-    "Configure automatic switching...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configure automatic switching..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "配置自动切换…"
-          }
-        }
-      }
-    },
-    "Revert all themes": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Revert all themes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还原所有主题"
-          }
-        }
-      }
-    },
-    "Revert theme": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Revert theme"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还原主题"
-          }
-        }
-      }
-    },
-    "Export theme...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export theme..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导出主题…"
-          }
-        }
-      }
-    },
-    "Dark theme:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dark theme:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "深色主题："
-          }
-        }
-      }
-    },
-    "Light theme:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Light theme:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "浅色主题："
-          }
-        }
-      }
-    },
-    "Switch when macOS appearance changes:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch when macOS appearance changes:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "macOS 外观更改时切换："
-          }
-        }
-      }
-    },
-    "Name": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Name"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "名称"
-          }
-        }
-      }
-    },
-    "Focused": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Focused"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已聚焦"
-          }
-        }
-      }
-    },
-    "How do you wish to import this theme?": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "How do you wish to import this theme?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你希望如何导入此主题？"
-          }
-        }
-      }
-    },
-    "Overwrite current theme settings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Overwrite current theme settings"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "覆盖当前主题设置"
-          }
-        }
-      }
-    },
-    "Import as a new theme:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import as a new theme:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作为新主题导入："
-          }
-        }
-      }
-    },
-    "Import": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导入"
-          }
-        }
-      }
-    },
-    "Run in Terminal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run in Terminal"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在终端中运行"
-          }
-        }
-      }
-    },
-    "Run Detached": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run Detached"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "独立运行"
-          }
-        }
-      }
-    },
-    "Tool title:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tool title:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工具标题："
-          }
-        }
-      }
-    },
-    "%F\t\tSource filenames as parameters": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%F\t\tSource filenames as parameters"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%F\t\t源文件名作为参数"
-          }
-        }
-      }
-    },
-    "%-p\tTarget item path": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-p\tTarget item path"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-p\t目标项目路径"
-          }
-        }
-      }
-    },
-    "Please note that command-line external tools are not supported in MacAppStore versions": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Please note that command-line external tools are not supported in MacAppStore versions"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请注意，Mac App Store 版本不支持命令行外部工具"
-          }
-        }
-      }
-    },
-    "Insert Current Item": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Insert Current Item"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "插入当前项目"
-          }
-        }
-      }
-    },
-    "%-F \tTarget filenames as parameters": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-F \tTarget filenames as parameters"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-F \t目标文件名作为参数"
-          }
-        }
-      }
-    },
-    "%f\tSource item filename": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%f\tSource item filename"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%f\t源项目文件名"
-          }
-        }
-      }
-    },
-    "%10F\tSource filenames as parameters, limited": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%10F\tSource filenames as parameters, limited"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%10F\t源文件名作为参数（数量受限）"
-          }
-        }
-      }
-    },
-    "%-P \tTarget filepaths as parameters": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-P \tTarget filepaths as parameters"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-P \t目标文件路径作为参数"
-          }
-        }
-      }
-    },
-    "Automatic": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动"
-          }
-        }
-      }
-    },
-    "%10P\tSource filepaths as parameters, limited": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%10P\tSource filepaths as parameters, limited"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%10P\t源文件路径作为参数（数量受限）"
-          }
-        }
-      }
-    },
-    "Other": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Other"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他"
-          }
-        }
-      }
-    },
-    "%5T Limit the total number of output files": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%5T Limit the total number of output files"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%5T 限制输出文件的总数"
-          }
-        }
-      }
-    },
-    "Application:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Application:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "应用程序："
-          }
-        }
-      }
-    },
-    "%-e\tTarget item extension": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-e\tTarget item extension"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-e\t目标项目扩展名"
-          }
-        }
-      }
-    },
-    "%LF\t\tSource filenames in a text file": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%LF\t\tSource filenames in a text file"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%LF\t\t文本文件中的源文件名"
-          }
-        }
-      }
-    },
-    "%p\tSource item path": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%p\tSource item path"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%p\t源项目路径"
-          }
-        }
-      }
-    },
-    "Startup Mode:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Startup Mode:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动方式："
-          }
-        }
-      }
-    },
-    "%10LF \tSource filenames in a text file, limited": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%10LF \tSource filenames in a text file, limited"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%10LF \t文本文件中的源文件名（数量受限）"
-          }
-        }
-      }
-    },
-    "Ask For Value": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask For Value"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "询问值"
-          }
-        }
-      }
-    },
-    "%\"Option name\"? Enter the value of the parameter named": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%\"Option name\"? Enter the value of the parameter named"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%\"Option name\"? 输入所指定参数的值"
-          }
-        }
-      }
-    },
-    "%% Insert the % character": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%% Insert the % character"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%% 插入 % 字符"
-          }
-        }
-      }
-    },
-    "Insert Selected Items": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Insert Selected Items"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "插入所选项"
-          }
-        }
-      }
-    },
-    "%-f\tTarget item filename": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-f\tTarget item filename"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-f\t目标项目文件名"
-          }
-        }
-      }
-    },
-    "Parameters:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Parameters:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "参数："
-          }
-        }
-      }
-    },
-    "%10LP \tSource filepaths in a text file, limited": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%10LP \tSource filepaths in a text file, limited"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%10LP \t文本文件中的源文件路径（数量受限）"
-          }
-        }
-      }
-    },
-    "%P\t\tSource filepaths as parameters": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%P\t\tSource filepaths as parameters"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%P\t\t源文件路径作为参数"
-          }
-        }
-      }
-    },
-    "%-10LP \tTarget filepaths in a text file, limited": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-10LP \tTarget filepaths in a text file, limited"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-10LP \t文本文件中的目标文件路径（数量受限）"
-          }
-        }
-      }
-    },
-    "%e\tSource item extension": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%e\tSource item extension"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%e\t源项目扩展名"
-          }
-        }
-      }
-    },
-    "%-r\tTarget panel path": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-r\tTarget panel path"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-r\t目标面板路径"
-          }
-        }
-      }
-    },
-    "%-n\tTarget item filename without extension": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-n\tTarget item filename without extension"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-n\t不含扩展名的目标项目文件名"
-          }
-        }
-      }
-    },
-    "%LP\t\tSource filepaths in a text file": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%LP\t\tSource filepaths in a text file"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%LP\t\t文本文件中的源文件路径"
-          }
-        }
-      }
-    },
-    "%- Use left/right panels instead of source/target": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%- Use left/right panels instead of source/target"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%- 使用左/右面板代替源/目标"
-          }
-        }
-      }
-    },
-    "%n\tSource item filename without extension": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%n\tSource item filename without extension"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%n\t不含扩展名的源项目文件名"
-          }
-        }
-      }
-    },
-    "%r\tSource panel path": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%r\tSource panel path"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%r\t源面板路径"
-          }
-        }
-      }
-    },
-    "%-10F \tTarget filenames as parameters, limited": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-10F \tTarget filenames as parameters, limited"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-10F \t目标文件名作为参数（数量受限）"
-          }
-        }
-      }
-    },
-    "%? Enter the value of the parameter": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%? Enter the value of the parameter"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%? 输入参数的值"
-          }
-        }
-      }
-    },
-    "%-LP \tTarget filepaths in a text file": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-LP \tTarget filepaths in a text file"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-LP \t文本文件中的目标文件路径"
-          }
-        }
-      }
-    },
-    "%-LF \tTarget filenames in a text file": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-LF \tTarget filenames in a text file"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-LF \t文本文件中的目标文件名"
-          }
-        }
-      }
-    },
-    "%-10LF \tTarget filenames in a text file, limited": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-10LF \tTarget filenames in a text file, limited"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-10LF \t文本文件中的目标文件名（数量受限）"
-          }
-        }
-      }
-    },
-    "%-10P \tTarget filepaths as parameters, limited": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-10P \tTarget filepaths as parameters, limited"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%-10P \t目标文件路径作为参数（数量受限）"
-          }
-        }
-      }
-    },
-    "Syntax color - type": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Syntax color - type"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语法颜色 - 类型"
-          }
-        }
-      }
-    },
-    "Syntax color - function": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Syntax color - function"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语法颜色 - 函数"
-          }
-        }
-      }
-    },
-    "Syntax color - property": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Syntax color - property"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语法颜色 - 属性 / 键"
-          }
-        }
-      }
-    },
-    "Syntax color - constant": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Syntax color - constant"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语法颜色 - 常量"
-          }
-        }
-      }
-    },
-    "Syntax color - escape": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Syntax color - escape"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语法颜色 - 转义 / 正则"
-          }
-        }
-      }
-    },
-    "Syntax color - punctuation": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Syntax color - punctuation"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语法颜色 - 标点"
-          }
-        }
-      }
-    },
-    "Syntax color - tag": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Syntax color - tag"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语法颜色 - 标签 / 标题"
-          }
-        }
-      }
-    },
-    "Syntax color - attribute": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Syntax color - attribute"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语法颜色 - 特性 / 注解"
-          }
-        }
-      }
-    },
-    "Syntax color - diff added": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Syntax color - diff added"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语法颜色 - Diff 新增"
-          }
-        }
-      }
-    },
-    "Syntax color - diff deleted": {
-      "comment": "Theme settings entry title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Syntax color - diff deleted"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语法颜色 - Diff 删除"
-          }
-        }
-      }
-    },
-    "No Matching Hotkeys": {
-      "comment": "Empty state label when no hotkeys match",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Matching Hotkeys"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有匹配的快捷键"
           }
         }
       }

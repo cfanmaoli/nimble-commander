@@ -73,7 +73,6 @@
 #include <Operations/AggregateProgressTracker.h>
 
 #include <Config/ConfigImpl.h>
-#include <Config/ObjCBridge.h>
 #include <Config/FileOverwritesStorage.h>
 #include <Config/Executor.h>
 #include <Config/Log.h>
@@ -691,12 +690,6 @@ static NCAppDelegate *g_Me = nil;
     }
 
     return true;
-}
-
-- (NCConfigObjCBridge *)config
-{
-    static auto global_config_bridge = [[NCConfigObjCBridge alloc] initWithConfig:*g_Config];
-    return global_config_bridge;
 }
 
 - (nc::config::Config &)globalConfig

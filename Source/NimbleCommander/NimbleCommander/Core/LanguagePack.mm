@@ -52,10 +52,16 @@ NSString *ISODateString()
     return [formatter stringFromDate:NSDate.date];
 }
 
-std::string ErrorText(NSError *_error, const char *_fallback)
+std::string L10nPackError(NSString *_key, [[maybe_unused]] const char *_comment)
+{
+    NSString *const localized = NSLocalizedStringFromTable(_key, @"Preferences", _comment);
+    return localized.length ? localized.UTF8String : _key.UTF8String;
+}
+
+std::string ErrorText(NSError *_error, NSString *_fallback_key)
 {
     NSString *const description = _error.localizedDescription;
-    return description.length ? description.UTF8String : std::string{_fallback};
+    return description.length ? description.UTF8String : L10nPackError(_fallback_key, "Language pack error");
 }
 
 std::string Trim(std::string _s)
@@ -598,7 +604,7 @@ std::vector<PackInfo> ListPacks()
 bool RemovePack(const std::string &_identifier, std::string &_error)
 {
     if( !IsValidPackIdentifier(_identifier) ) {
-        _error = "invalid identifier";
+        _error = L10nPackError(@"invalid identifier", "Language pack error");
         return false;
     }
     std::error_code ec;
@@ -624,17 +630,17 @@ static NSDictionary<NSString *, NSString *> *LoadPackTranslations(const std::str
 {
     NSData *const data = [NSData dataWithContentsOfFile:FromPath(PackFileFor(_identifier))];
     if( data.length == 0 ) {
-        _error = "unable to read the active language pack";
+        _error = L10nPackError(@"unable to read the active language pack", "Language pack error");
         return nil;
     }
     const id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     if( ![root isKindOfClass:NSDictionary.class] ) {
-        _error = "the active language pack is not a JSON object";
+        _error = L10nPackError(@"the active language pack is not a JSON object", "Language pack error");
         return nil;
     }
     NSArray *const entries = static_cast<NSDictionary *>(root)[@"entries"];
     if( ![entries isKindOfClass:NSArray.class] ) {
-        _error = "the active language pack has no entries";
+        _error = L10nPackError(@"the active language pack has no entries", "Language pack error");
         return nil;
     }
     NSMutableDictionary<NSString *, NSString *> *const result =
@@ -740,7 +746,7 @@ bool ExportCurrentLanguage(const std::filesystem::path &_destination, std::strin
         }
 
         if( entries.count == 0 ) {
-            _error = "there are no entries to export";
+            _error = L10nPackError(@"there are no entries to export", "Language pack error");
             return false;
         }
 
@@ -772,14 +778,14 @@ bool ExportCurrentLanguage(const std::filesystem::path &_destination, std::strin
                        options:static_cast<NSJSONWritingOptions>(NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys)
                          error:&json_error];
         if( data == nil ) {
-            _error = ErrorText(json_error, "unable to serialize the pack");
+            _error = ErrorText(json_error, @"unable to serialize the pack");
             return false;
         }
         NSError *write_error = nil;
         if( ![data writeToURL:[NSURL fileURLWithPath:FromPath(_destination)]
                       options:NSDataWritingAtomic
                         error:&write_error] ) {
-            _error = ErrorText(write_error, "unable to write the file");
+            _error = ErrorText(write_error, @"unable to write the file");
             return false;
         }
         if( _entry_count )
@@ -794,22 +800,22 @@ bool ImportPack(const std::filesystem::path &_source, ImportStats &_stats, std::
         NSDictionary *const attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:FromPath(_source)
                                                                                           error:nil];
         if( attributes == nil ) {
-            _error = "unable to read the file";
+            _error = L10nPackError(@"unable to read the file", "Language pack error");
             return false;
         }
         if( [attributes[NSFileSize] unsignedLongLongValue] > kMaxPackFileSize ) {
-            _error = "the file is too large to be a language pack";
+            _error = L10nPackError(@"the file is too large to be a language pack", "Language pack error");
             return false;
         }
 
         NSData *const data = [NSData dataWithContentsOfFile:FromPath(_source)];
         if( data.length == 0 ) {
-            _error = "unable to read the file";
+            _error = L10nPackError(@"unable to read the file", "Language pack error");
             return false;
         }
         const id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         if( ![root isKindOfClass:NSDictionary.class] ) {
-            _error = "the file doesn't contain a JSON object";
+            _error = L10nPackError(@"the file doesn't contain a JSON object", "Language pack error");
             return false;
         }
         NSDictionary *const pack = root;
@@ -818,23 +824,23 @@ bool ImportPack(const std::filesystem::path &_source, ImportStats &_stats, std::
         // claims a different format or a newer version must not be interpreted as if it were ours.
         NSString *const format = [pack[@"format"] isKindOfClass:NSString.class] ? pack[@"format"] : nil;
         if( format != nil && ![format isEqualToString:kPackFormat] ) {
-            _error = "the file is not an NC Fork language pack";
+            _error = L10nPackError(@"the file is not an NC Fork language pack", "Language pack error");
             return false;
         }
         NSNumber *const format_version =
             [pack[@"formatVersion"] isKindOfClass:NSNumber.class] ? pack[@"formatVersion"] : nil;
         if( format_version != nil && format_version.longValue > kPackFormatVersion ) {
-            _error = "the pack was made by a newer version of the app";
+            _error = L10nPackError(@"the pack was made by a newer version of the app", "Language pack error");
             return false;
         }
 
         NSArray *const entries = pack[@"entries"];
         if( ![entries isKindOfClass:NSArray.class] || entries.count == 0 ) {
-            _error = "the file doesn't contain any entries";
+            _error = L10nPackError(@"the file doesn't contain any entries", "Language pack error");
             return false;
         }
         if( entries.count > kMaxPackEntries ) {
-            _error = "the pack contains too many entries";
+            _error = L10nPackError(@"the pack contains too many entries", "Language pack error");
             return false;
         }
 
@@ -927,7 +933,7 @@ bool ImportPack(const std::filesystem::path &_source, ImportStats &_stats, std::
                        options:static_cast<NSJSONWritingOptions>(NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys)
                          error:&json_error];
         if( normalized_data == nil ) {
-            _error = ErrorText(json_error, "unable to serialize the pack");
+            _error = ErrorText(json_error, @"unable to serialize the pack");
             return false;
         }
         // Importing over an existing pack replaces it; keep the previous copy next to it, so that
@@ -943,7 +949,7 @@ bool ImportPack(const std::filesystem::path &_source, ImportStats &_stats, std::
 
         NSError *write_error = nil;
         if( ![normalized_data writeToFile:pack_path options:NSDataWritingAtomic error:&write_error] ) {
-            _error = ErrorText(write_error, "unable to write the pack");
+            _error = ErrorText(write_error, @"unable to write the pack");
             return false;
         }
 

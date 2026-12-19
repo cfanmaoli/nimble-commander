@@ -6,7 +6,6 @@
 #include <Cocoa/Cocoa.h>
 #include <filesystem>
 
-@class NCConfigObjCBridge;
 @class NCMainWindowController;
 @class InternalViewerWindowController;
 class ExternalEditorsStorage;
@@ -103,8 +102,6 @@ class NativeHost;
  * This dir is ~/Library/Application Support/NC Fork/State/.
  */
 @property(nonatomic, readonly) const std::filesystem::path &stateDirectory;
-
-@property(nonatomic, readonly) NCConfigObjCBridge *config;
 
 @property(nonatomic, readonly) nc::config::Config &globalConfig;
 
