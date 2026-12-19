@@ -107,6 +107,7 @@
 		CF5BF7AF2BFE855E0057C92E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = tests/Info.plist; sourceTree = "<group>"; };
 		CF5BF7B72BFE8B3B0057C92E /* Client.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = Client.h; path = include/Viewer/Highlighting/Client.h; sourceTree = "<group>"; };
 		CF5BF7B82BFE8B540057C92E /* Client.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Client.cpp; path = source/Highlighting/Client.cpp; sourceTree = "<group>"; };
+		DE7E00020000000000000001 /* ClientInternal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ClientInternal.h; path = source/Highlighting/ClientInternal.h; sourceTree = "<group>"; };
 		CF5BF7C12BFFDD240057C92E /* hlClient_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = hlClient_UT.cpp; path = tests/hlClient_UT.cpp; sourceTree = "<group>"; };
 		CF5BF7C32C0B41F80057C92E /* TextModeWorkingSetHighlighting.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TextModeWorkingSetHighlighting.h; path = include/Viewer/TextModeWorkingSetHighlighting.h; sourceTree = "<group>"; };
 		CF5BF7C52C0B42260057C92E /* TextModeWorkingSetHighlighting.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = TextModeWorkingSetHighlighting.cpp; path = source/TextModeWorkingSetHighlighting.cpp; sourceTree = "<group>"; };
@@ -232,6 +233,7 @@
 			isa = PBXGroup;
 			children = (
 				CF5BF7B82BFE8B540057C92E /* Client.cpp */,
+				DE7E00020000000000000001 /* ClientInternal.h */,
 				CF26778B2C1E041400EE8F06 /* FileSettingsStorage.cpp */,
 				CF5BF7972BFBD9510057C92E /* Highlighter.cpp */,
 				CF5BF7912BFBC9F90057C92E /* LexerSettings.cpp */,

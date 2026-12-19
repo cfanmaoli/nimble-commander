@@ -7215,6 +7215,7 @@
     },
     "invalid identifier": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7232,6 +7233,7 @@
     },
     "the active language pack has no entries": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7249,6 +7251,7 @@
     },
     "the active language pack is not a JSON object": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7266,6 +7269,7 @@
     },
     "the file doesn't contain a JSON object": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7283,6 +7287,7 @@
     },
     "the file doesn't contain any entries": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7300,6 +7305,7 @@
     },
     "the file is not an NC Fork language pack": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7317,6 +7323,7 @@
     },
     "the file is too large to be a language pack": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7334,6 +7341,7 @@
     },
     "the pack contains too many entries": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7351,6 +7359,7 @@
     },
     "the pack was made by a newer version of the app": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7368,6 +7377,7 @@
     },
     "there are no entries to export": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7385,6 +7395,7 @@
     },
     "unable to read the active language pack": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7402,6 +7413,7 @@
     },
     "unable to read the file": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7419,6 +7431,7 @@
     },
     "unable to serialize the pack": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7436,6 +7449,7 @@
     },
     "unable to write the file": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7453,6 +7467,7 @@
     },
     "unable to write the pack": {
       "comment": "Language pack error",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {

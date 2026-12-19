@@ -1,6 +1,13 @@
 // Copyright (C) 2017-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include "CopyingJobInternal.h"
+#include "NativeFSHelpers.h"
+#include <RoutedIO/RoutedIO.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <ranges>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace nc::ops {
 

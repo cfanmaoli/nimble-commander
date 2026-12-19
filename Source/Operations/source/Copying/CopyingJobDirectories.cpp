@@ -1,8 +1,26 @@
 // Copyright (C) 2017-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include "CopyingJobInternal.h"
+#include <RoutedIO/RoutedIO.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace nc::ops {
+
+template <class T>
+static void ReverseForEachDirectoryInString(const std::string &_path, T _callable)
+{
+    size_t range_end = std::string::npos;
+    size_t last_slash;
+    while( (last_slash = _path.find_last_of('/', range_end)) != std::string::npos ) {
+        if( !_callable(_path.substr(0, last_slash + 1)) )
+            break;
+        if( last_slash == 0 )
+            break;
+        range_end = last_slash - 1;
+    }
+}
 
 // build directories for every entrance of '/' in m_DestinationPath
 // for /bin/abra/cadabra/ will check and build: /bin, /bin/abra, /bin/abra/cadabra

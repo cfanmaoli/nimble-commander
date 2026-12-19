@@ -1,6 +1,9 @@
 // Copyright (C) 2017-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include "CopyingJobInternal.h"
+#include <Base/StackAllocator.h>
+#include <cerrno>
+#include <sys/xattr.h>
 
 namespace nc::ops {
 
