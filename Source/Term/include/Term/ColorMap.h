@@ -1,11 +1,11 @@
 // Copyright (C) 2023-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include "Color.h"
 #include <Cocoa/Cocoa.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <Base/CFPtr.h>
 #include <ankerl/unordered_dense.h>
-#include <ghostty/vt/color.h>
 #include <array>
 #include <cstdint>
 
@@ -48,17 +48,17 @@ public:
 
     // Provides a cached 24-bit TrueColor CGColorRef (normal or faint).
     // Returns a non-owned reference valid until the next TrimRGBCacheIfNeeded()/destruction.
-    CGColorRef GetRGBColor(GhosttyColorRgb _rgb, bool _faint = false) noexcept;
+    CGColorRef GetRGBColor(RGB8 _rgb, bool _faint = false) noexcept;
 
     // Clears the TrueColor cache when it exceeds MaxRGBCacheEntries.
     // Must only be called between frames, when no CGColorRef returned by GetRGBColor() is live.
     void TrimRGBCacheIfNeeded() noexcept;
 
-    // Extracts an sRGB GhosttyColorRgb from an NSColor.
-    static GhosttyColorRgb ToGhosttyRgb(NSColor *_color) noexcept;
+    // Extracts an sRGB RGB8 from an NSColor.
+    static RGB8 ToRGB(NSColor *_color) noexcept;
 
     // Builds a 256-color palette matching this ColorMap's ANSI 0..15 and standard 16..255.
-    [[nodiscard]] std::array<GhosttyColorRgb, 256> BuildGhosttyPalette() const noexcept;
+    [[nodiscard]] std::array<RGB8, 256> BuildPalette() const noexcept;
 
 private:
     static constexpr size_t MaxRGBCacheEntries = 4096;

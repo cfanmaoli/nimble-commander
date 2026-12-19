@@ -1,6 +1,7 @@
 // Copyright (C) 2020-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #define _LIBCPP_DISABLE_DEPRECATION_WARNINGS
 #include <Terminal.h>
+#include "../source/TerminalInternal.h"
 #include "Tests.h"
 
 #include <iostream>
@@ -568,7 +569,8 @@ static void Expect(const Terminal &term, const int line_no, const int x_begin, c
     REQUIRE(line_no < term.Height());
     REQUIRE(x_end <= term.Width());
     for( int x = x_begin; x < x_end; ++x ) {
-        const auto cell = term.InspectActiveCell(static_cast<uint16_t>(x), static_cast<uint16_t>(line_no));
+        const auto cell =
+            TerminalBackendAccess::InspectActiveCell(term, static_cast<uint16_t>(x), static_cast<uint16_t>(line_no));
         const auto flags = cell.style.flags;
         CHECK(((flags & GHOSTTY_STYLE_FLAG_FAINT) != 0) == sp.faint);
         CHECK((GHOSTTY_STYLE_UNDERLINE(cell.style) != GHOSTTY_SGR_UNDERLINE_NONE) == sp.underline);

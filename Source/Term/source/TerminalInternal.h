@@ -1,0 +1,33 @@
+// Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
+#pragma once
+
+#include "Terminal.h"
+#include <ghostty/vt.h>
+
+#include <string>
+
+namespace nc::term {
+
+struct CellStyleSummary {
+    GhosttyStyle style{};
+    bool has_text = false;
+    GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+};
+
+struct TerminalBackendAccess {
+    static bool UpdateRenderState(const Terminal &_term, GhosttyRenderState _render_state);
+    static GhosttyKittyKeyFlags KittyKeyboardFlags(const Terminal &_term) noexcept;
+    static std::string EncodeKeyEvent(const Terminal &_term,
+                                      GhosttyKeyEvent _event,
+                                      GhosttyOptionAsAlt _option_as_alt = GHOSTTY_OPTION_AS_ALT_FALSE);
+    static std::string EncodeMouseEvent(const Terminal &_term,
+                                        GhosttyMouseEvent _event,
+                                        const GhosttyMouseEncoderSize &_size,
+                                        bool _any_button_pressed);
+    static CellStyleSummary InspectActiveCell(const Terminal &_term, uint16_t _x, uint16_t _y);
+    static void SetMode(Terminal &_term, GhosttyMode _mode, bool _enabled);
+    static bool GetMode(const Terminal &_term, GhosttyMode _mode) noexcept;
+};
+
+} // namespace nc::term

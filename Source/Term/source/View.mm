@@ -9,6 +9,7 @@
 #include <Base/algo.h>
 #include "OrthodoxMonospace.h"
 #include "Terminal.h"
+#include "TerminalInternal.h"
 #include "Settings.h"
 #include "CTCache.h"
 #include "ColorMap.h"
@@ -26,6 +27,16 @@ using namespace nc::term;
 [[clang::no_destroy]] static CTCacheRegistry g_CacheRegistry;
 
 namespace {
+
+constexpr RGB8 FromGhosttyRGB(GhosttyColorRgb _c) noexcept
+{
+    return {.r = _c.r, .g = _c.g, .b = _c.b};
+}
+
+constexpr GhosttyColorRgb ToGhosttyRGB(RGB8 _c) noexcept
+{
+    return {.r = _c.r, .g = _c.g, .b = _c.b};
+}
 
 struct LazyLineRectFiller {
     LazyLineRectFiller(CGContextRef _ctx, double _origin_x, double _origin_y, double _cell_width, double _cell_height)
@@ -372,15 +383,16 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( !m_Terminal )
         return;
 
-    const auto fg = ColorMap::ToGhosttyRgb(self.foregroundColor);
-    const auto bg = ColorMap::ToGhosttyRgb(self.backgroundColor);
-    const auto cur = ColorMap::ToGhosttyRgb(self.cursorColor);
+    const auto fg = ColorMap::ToRGB(self.foregroundColor);
+    const auto bg = ColorMap::ToRGB(self.backgroundColor);
+    const auto cur = ColorMap::ToRGB(self.cursorColor);
     m_Terminal->SetForegroundColor(fg);
     m_Terminal->SetBackgroundColor(bg);
     m_Terminal->SetCursorColor(cur);
-    const auto palette = m_Colors.BuildGhosttyPalette();
+    const auto palette = m_Colors.BuildPalette();
     m_Terminal->SetPalette(palette);
-    m_Terminal->SetDarkColorScheme(ghostty_color_perceived_luminance(&bg) <= 0.5);
+    const auto ghostty_bg = ToGhosttyRGB(bg);
+    m_Terminal->SetDarkColorScheme(ghostty_color_perceived_luminance(&ghostty_bg) <= 0.5);
     m_Terminal->SetDefaultCursorMode(m_DefaultCursorMode);
 }
 
@@ -751,7 +763,7 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     sb = m_Terminal->GetScrollbar();
     const int64_t viewport_offset = static_cast<int64_t>(sb.offset);
 
-    if( !m_Terminal->UpdateRenderState(m_RenderState) )
+    if( !TerminalBackendAccess::UpdateRenderState(*m_Terminal, m_RenderState) )
         return;
 
     m_Colors.TrimRGBCacheIfNeeded();
@@ -760,8 +772,10 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     const bool has_rs_colors =
         ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_COLORS, &rs_colors) == GHOSTTY_SUCCESS;
     if( has_rs_colors ) {
-        default_bg = m_Colors.GetRGBColor(reverse_video ? rs_colors.foreground : rs_colors.background, false);
-        default_fg = m_Colors.GetRGBColor(reverse_video ? rs_colors.background : rs_colors.foreground, false);
+        default_bg =
+            m_Colors.GetRGBColor(FromGhosttyRGB(reverse_video ? rs_colors.foreground : rs_colors.background), false);
+        default_fg =
+            m_Colors.GetRGBColor(FromGhosttyRGB(reverse_video ? rs_colors.background : rs_colors.foreground), false);
         CGContextSetFillColorWithColor(context, default_bg);
         CGContextFillRect(context, NSRectToCGRect(dirtyRect));
     }
@@ -944,12 +958,12 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
             CGColorRef bg_color = _default_bg;
             if( inverse ) {
                 if( cell.has_fg )
-                    bg_color = m_Colors.GetRGBColor(cell.fg_rgb, false);
+                    bg_color = m_Colors.GetRGBColor(FromGhosttyRGB(cell.fg_rgb), false);
                 else
                     bg_color = _default_fg;
             }
             else if( cell.has_bg ) {
-                bg_color = m_Colors.GetRGBColor(cell.bg_rgb, false);
+                bg_color = m_Colors.GetRGBColor(FromGhosttyRGB(cell.bg_rgb), false);
             }
 
             if( bg_color != _default_bg )
@@ -1013,10 +1027,10 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         CGColorRef fg_color = nullptr;
         if( on_filled_block_cursor ) {
             if( inverse ) {
-                fg_color = attr.has_fg ? m_Colors.GetRGBColor(attr.fg_rgb, false) : _default_fg;
+                fg_color = attr.has_fg ? m_Colors.GetRGBColor(FromGhosttyRGB(attr.fg_rgb), false) : _default_fg;
             }
             else if( attr.has_bg ) {
-                fg_color = m_Colors.GetRGBColor(attr.bg_rgb, false);
+                fg_color = m_Colors.GetRGBColor(FromGhosttyRGB(attr.bg_rgb), false);
             }
             else {
                 fg_color = _default_bg;
@@ -1024,12 +1038,12 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         }
         else if( inverse ) {
             if( attr.has_bg )
-                fg_color = m_Colors.GetRGBColor(attr.bg_rgb, faint);
+                fg_color = m_Colors.GetRGBColor(FromGhosttyRGB(attr.bg_rgb), faint);
             else
                 fg_color = _default_bg;
         }
         else if( attr.has_fg ) {
-            fg_color = m_Colors.GetRGBColor(attr.fg_rgb, faint);
+            fg_color = m_Colors.GetRGBColor(FromGhosttyRGB(attr.fg_rgb), faint);
         }
         else if( bold && !_reverse_video ) {
             fg_color = faint ? m_Colors.GetSpecialFaintColor(ColorMap::Special::BoldForeground)
@@ -1090,12 +1104,12 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         if( underline_style != GHOSTTY_SGR_UNDERLINE_NONE ) {
             CGColorRef ul_color = fg_color;
             if( attr.style.underline_color.tag == GHOSTTY_STYLE_COLOR_RGB ) {
-                ul_color = m_Colors.GetRGBColor(attr.style.underline_color.value.rgb, faint);
+                ul_color = m_Colors.GetRGBColor(FromGhosttyRGB(attr.style.underline_color.value.rgb), faint);
             }
             else if( attr.style.underline_color.tag == GHOSTTY_STYLE_COLOR_PALETTE ) {
                 const uint8_t idx = attr.style.underline_color.value.palette;
                 if( _rs_colors )
-                    ul_color = m_Colors.GetRGBColor(_rs_colors->palette[idx], faint);
+                    ul_color = m_Colors.GetRGBColor(FromGhosttyRGB(_rs_colors->palette[idx]), faint);
                 else
                     ul_color = faint ? m_Colors.GetFaintColor(idx) : m_Colors.GetColor(idx);
             }
@@ -1135,7 +1149,7 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 {
     CGColorRef cur_color = m_Colors.GetSpecialColor(ColorMap::Special::Cursor);
     if( _rs_colors && _rs_colors->cursor_has_value )
-        cur_color = m_Colors.GetRGBColor(_rs_colors->cursor, false);
+        cur_color = m_Colors.GetRGBColor(FromGhosttyRGB(_rs_colors->cursor), false);
 
     const bool is_wnd_active = self.window.isKeyWindow;
     if( is_wnd_active && m_IsFirstResponder ) {
@@ -1307,7 +1321,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 
 - (void)mouseMoved:(NSEvent *)_event
 {
-    if( [self shouldForwardMouseToTerminalForEvent:_event] && m_Terminal->GetMode(GHOSTTY_MODE_MOUSE_EVENT_ANY) ) {
+    if( [self shouldForwardMouseToTerminalForEvent:_event] &&
+        TerminalBackendAccess::GetMode(*m_Terminal, GHOSTTY_MODE_MOUSE_EVENT_ANY) ) {
         [self passMouseEvent:_event];
         return;
     }
@@ -1577,7 +1592,7 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( ![foregroundColor isEqualTo:self.foregroundColor] ) {
         m_Colors.SetSpecialColor(ColorMap::Special::Foreground, foregroundColor);
         if( m_Terminal )
-            m_Terminal->SetForegroundColor(ColorMap::ToGhosttyRgb(foregroundColor));
+            m_Terminal->SetForegroundColor(ColorMap::ToRGB(foregroundColor));
         self.needsDisplay = YES;
     }
 }
@@ -1605,9 +1620,10 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( ![backgroundColor isEqualTo:self.backgroundColor] ) {
         m_Colors.SetSpecialColor(ColorMap::Special::Background, backgroundColor);
         if( m_Terminal ) {
-            const auto bg = ColorMap::ToGhosttyRgb(backgroundColor);
+            const auto bg = ColorMap::ToRGB(backgroundColor);
             m_Terminal->SetBackgroundColor(bg);
-            m_Terminal->SetDarkColorScheme(ghostty_color_perceived_luminance(&bg) <= 0.5);
+            const auto ghostty_bg = ToGhosttyRGB(bg);
+            m_Terminal->SetDarkColorScheme(ghostty_color_perceived_luminance(&ghostty_bg) <= 0.5);
         }
         self.needsDisplay = YES;
     }
@@ -1636,7 +1652,7 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( ![cursorColor isEqualTo:self.cursorColor] ) {
         m_Colors.SetSpecialColor(ColorMap::Special::Cursor, cursorColor);
         if( m_Terminal )
-            m_Terminal->SetCursorColor(ColorMap::ToGhosttyRgb(cursorColor));
+            m_Terminal->SetCursorColor(ColorMap::ToRGB(cursorColor));
         self.needsDisplay = YES;
     }
 }
@@ -1652,7 +1668,7 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         if( ![color isEqualTo:self.getter] ) {                                                                         \
             m_Colors.SetANSIColor(index, color);                                                                       \
             if( m_Terminal )                                                                                           \
-                m_Terminal->SetAnsiColor(index, ColorMap::ToGhosttyRgb(color));                                        \
+                m_Terminal->SetAnsiColor(index, ColorMap::ToRGB(color));                                               \
             self.needsDisplay = YES;                                                                                   \
         }                                                                                                              \
     }

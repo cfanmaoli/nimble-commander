@@ -2,6 +2,7 @@
 #include <Log.h>
 #include <Task.h>
 #include <Terminal.h>
+#include "../source/TerminalInternal.h"
 #include "Tests.h"
 
 #include <atomic>
@@ -34,7 +35,7 @@ TEST_CASE(PREFIX "24-bit truecolor and SGR styles")
     Terminal term(20, 4);
     term.Feed("\x1b[1;3;4:3;9;38;2;12;34;56;48;2;78;90;123mX\x1b[0m");
 
-    const auto cell = term.InspectActiveCell(0, 0);
+    const auto cell = TerminalBackendAccess::InspectActiveCell(term, 0, 0);
     CHECK(cell.has_text == true);
     CHECK((cell.style.flags & GHOSTTY_STYLE_FLAG_BOLD) != 0);
     CHECK((cell.style.flags & GHOSTTY_STYLE_FLAG_ITALIC) != 0);
@@ -152,11 +153,11 @@ TEST_CASE(PREFIX "Unicode grapheme clusters and CJK width")
 
     // '中' (2 cols) + '👨‍👩‍👧‍👦' (2 cols) + 'A' (1 col) = col 5
     CHECK(term.CursorX() == 5);
-    CHECK(term.InspectActiveCell(0, 0).wide == GHOSTTY_CELL_WIDE_WIDE);
-    CHECK(term.InspectActiveCell(1, 0).wide == GHOSTTY_CELL_WIDE_SPACER_TAIL);
-    CHECK(term.InspectActiveCell(2, 0).wide == GHOSTTY_CELL_WIDE_WIDE);
-    CHECK(term.InspectActiveCell(3, 0).wide == GHOSTTY_CELL_WIDE_SPACER_TAIL);
-    CHECK(term.InspectActiveCell(4, 0).wide == GHOSTTY_CELL_WIDE_NARROW);
+    CHECK(TerminalBackendAccess::InspectActiveCell(term, 0, 0).wide == GHOSTTY_CELL_WIDE_WIDE);
+    CHECK(TerminalBackendAccess::InspectActiveCell(term, 1, 0).wide == GHOSTTY_CELL_WIDE_SPACER_TAIL);
+    CHECK(TerminalBackendAccess::InspectActiveCell(term, 2, 0).wide == GHOSTTY_CELL_WIDE_WIDE);
+    CHECK(TerminalBackendAccess::InspectActiveCell(term, 3, 0).wide == GHOSTTY_CELL_WIDE_SPACER_TAIL);
+    CHECK(TerminalBackendAccess::InspectActiveCell(term, 4, 0).wide == GHOSTTY_CELL_WIDE_NARROW);
 }
 
 TEST_CASE(PREFIX "OccupiedOnScreenLines and PromptLineSnapshot for overlapped terminal")
@@ -219,12 +220,12 @@ TEST_CASE(PREFIX "input encoding: keys, mouse, paste, focus")
     REQUIRE(ghostty_key_event_new(nullptr, &key) == GHOSTTY_SUCCESS);
     ghostty_key_event_set_action(key, GHOSTTY_KEY_ACTION_PRESS);
     ghostty_key_event_set_key(key, GHOSTTY_KEY_ARROW_UP);
-    CHECK(term.EncodeKeyEvent(key) == "\x1b[A");
+    CHECK(TerminalBackendAccess::EncodeKeyEvent(term, key) == "\x1b[A");
 
     // Enable DECCKM (Application cursor keys)
     term.Feed("\x1b[?1h");
     CHECK(term.ApplicationCursorKeysEnabled() == true);
-    CHECK(term.EncodeKeyEvent(key) == "\x1bOA");
+    CHECK(TerminalBackendAccess::EncodeKeyEvent(term, key) == "\x1bOA");
     ghostty_key_event_free(key);
 
     // Paste: unbracketed vs bracketed
@@ -252,7 +253,7 @@ TEST_CASE(PREFIX "input encoding: keys, mouse, paste, focus")
     sz.screen_height = 480;
     sz.cell_width = 10;
     sz.cell_height = 20;
-    CHECK(term.EncodeMouseEvent(mev, sz, true) == "\x1b[<0;2;2M");
+    CHECK(TerminalBackendAccess::EncodeMouseEvent(term, mev, sz, true) == "\x1b[<0;2;2M");
     ghostty_mouse_event_free(mev);
 }
 
@@ -272,11 +273,11 @@ TEST_CASE(PREFIX "concurrent Feed and UpdateRenderState")
 
     int updates = 0;
     while( !done.load(std::memory_order_acquire) ) {
-        CHECK(term.UpdateRenderState(rs));
+        CHECK(TerminalBackendAccess::UpdateRenderState(term, rs));
         ++updates;
     }
     writer.join();
-    CHECK(term.UpdateRenderState(rs));
+    CHECK(TerminalBackendAccess::UpdateRenderState(term, rs));
     CHECK(updates >= 0);
 
     ghostty_render_state_free(rs);

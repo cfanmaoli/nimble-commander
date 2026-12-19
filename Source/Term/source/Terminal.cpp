@@ -1,7 +1,9 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Terminal.h"
+#include "TerminalInternal.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstring>
 
@@ -54,81 +56,112 @@ bool CellIsOccupied(const GhosttyGridRef &_ref) noexcept
     return ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &cp) == GHOSTTY_SUCCESS && cp != 0;
 }
 
+constexpr GhosttyColorRgb ToGhosttyRGB(RGB8 _color) noexcept
+{
+    return {.r = _color.r, .g = _color.g, .b = _color.b};
+}
+
 } // namespace
 
-Terminal::Terminal(uint16_t _cols, uint16_t _rows)
-    : m_Cols(std::max<uint16_t>(_cols, 1)), m_Rows(std::max<uint16_t>(_rows, 1))
-{
-    ghostty_color_palette_default(m_Palette.data());
+struct Terminal::Impl {
+    GhosttyTerminal terminal = nullptr;
+    GhosttyKeyEncoder key_encoder = nullptr;
+    GhosttyMouseEncoder mouse_encoder = nullptr;
+    std::array<GhosttyColorRgb, 256> palette{};
 
-    const auto term_rc = ghostty_terminal_new(nullptr, &m_Terminal, m_Cols, m_Rows);
-    assert(term_rc == GHOSTTY_SUCCESS && m_Terminal != nullptr);
+    ~Impl()
+    {
+        if( mouse_encoder )
+            ghostty_mouse_encoder_free(mouse_encoder);
+        if( key_encoder )
+            ghostty_key_encoder_free(key_encoder);
+        if( terminal )
+            ghostty_terminal_free(terminal);
+    }
+
+    static void OnWritePty(GhosttyTerminal _term, void *_userdata, const uint8_t *_data, size_t _len);
+    static void OnBell(GhosttyTerminal _term, void *_userdata);
+    static void OnTitleChanged(GhosttyTerminal _term, void *_userdata);
+    static void OnRenderHold(GhosttyTerminal _term, void *_userdata, bool _held);
+    static void OnReset(GhosttyTerminal _term, void *_userdata);
+    static bool OnSize(GhosttyTerminal _term, void *_userdata, GhosttySizeReportSize *_out_size);
+    static GhosttyString OnXtversion(GhosttyTerminal _term, void *_userdata);
+    static bool OnColorScheme(GhosttyTerminal _term, void *_userdata, GhosttyColorScheme *_out_scheme);
+    static void OnClipboardWrite(GhosttyTerminal _term, void *_userdata, const GhosttyClipboardWrite *_write);
+};
+
+Terminal::Terminal(uint16_t _cols, uint16_t _rows)
+    : m_Impl(std::make_unique<Impl>()), m_Cols(std::max<uint16_t>(_cols, 1)), m_Rows(std::max<uint16_t>(_rows, 1))
+{
+    ghostty_color_palette_default(m_Impl->palette.data());
+
+    const auto term_rc = ghostty_terminal_new(nullptr, &m_Impl->terminal, m_Cols, m_Rows);
+    assert(term_rc == GHOSTTY_SUCCESS && m_Impl->terminal != nullptr);
     (void)term_rc;
 
-    const auto key_rc = ghostty_key_encoder_new(nullptr, &m_KeyEncoder);
-    assert(key_rc == GHOSTTY_SUCCESS && m_KeyEncoder != nullptr);
+    const auto key_rc = ghostty_key_encoder_new(nullptr, &m_Impl->key_encoder);
+    assert(key_rc == GHOSTTY_SUCCESS && m_Impl->key_encoder != nullptr);
     (void)key_rc;
 
-    const auto mouse_rc = ghostty_mouse_encoder_new(nullptr, &m_MouseEncoder);
-    assert(mouse_rc == GHOSTTY_SUCCESS && m_MouseEncoder != nullptr);
+    const auto mouse_rc = ghostty_mouse_encoder_new(nullptr, &m_Impl->mouse_encoder);
+    assert(mouse_rc == GHOSTTY_SUCCESS && m_Impl->mouse_encoder != nullptr);
     (void)mouse_rc;
 
     const bool track_last_cell = true;
-    ghostty_mouse_encoder_set(m_MouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &track_last_cell);
+    ghostty_mouse_encoder_set(m_Impl->mouse_encoder, GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &track_last_cell);
 
     // Configure defaults
     const size_t max_bytes = DefaultScrollbackMaxBytes;
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_bytes);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_bytes);
 
     // Disable Kitty graphics image storage until renderer supports drawing images
     const uint64_t zero_img_limit = 0;
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &zero_img_limit);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &zero_img_limit);
 
     // Enable Unicode grapheme cluster mode (mode 2027) and alternate-screen scroll (mode 1007) by default
     GhosttyTerminalModeConfig grapheme_mode{.mode = GHOSTTY_MODE_GRAPHEME_CLUSTER, .value = true};
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &grapheme_mode);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &grapheme_mode);
 
     GhosttyTerminalModeConfig alt_scroll_mode{.mode = GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL, .value = true};
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &alt_scroll_mode);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &alt_scroll_mode);
 
     // Pull scrollback rows back into the active screen when the terminal grows taller
     const bool pull_scrollback = true;
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK, &pull_scrollback);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK, &pull_scrollback);
 
     const GhosttyString terminfo_str{
         .ptr = reinterpret_cast<const uint8_t *>(g_TerminfoName.data()),
         .len = g_TerminfoName.size(),
     };
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, &terminfo_str);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, &terminfo_str);
 
     // Install effects callbacks
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_USERDATA, this);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_USERDATA, this);
     ghostty_terminal_set(
-        m_Terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reinterpret_cast<const void *>(&Terminal::OnWritePty));
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_BELL, reinterpret_cast<const void *>(&Terminal::OnBell));
+        m_Impl->terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reinterpret_cast<const void *>(&Terminal::Impl::OnWritePty));
     ghostty_terminal_set(
-        m_Terminal, GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, reinterpret_cast<const void *>(&Terminal::OnTitleChanged));
+        m_Impl->terminal, GHOSTTY_TERMINAL_OPT_BELL, reinterpret_cast<const void *>(&Terminal::Impl::OnBell));
+    ghostty_terminal_set(m_Impl->terminal,
+                         GHOSTTY_TERMINAL_OPT_TITLE_CHANGED,
+                         reinterpret_cast<const void *>(&Terminal::Impl::OnTitleChanged));
+    ghostty_terminal_set(m_Impl->terminal,
+                         GHOSTTY_TERMINAL_OPT_RENDER_HOLD,
+                         reinterpret_cast<const void *>(&Terminal::Impl::OnRenderHold));
     ghostty_terminal_set(
-        m_Terminal, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, reinterpret_cast<const void *>(&Terminal::OnRenderHold));
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_RESET, reinterpret_cast<const void *>(&Terminal::OnReset));
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_SIZE, reinterpret_cast<const void *>(&Terminal::OnSize));
+        m_Impl->terminal, GHOSTTY_TERMINAL_OPT_RESET, reinterpret_cast<const void *>(&Terminal::Impl::OnReset));
     ghostty_terminal_set(
-        m_Terminal, GHOSTTY_TERMINAL_OPT_XTVERSION, reinterpret_cast<const void *>(&Terminal::OnXtversion));
+        m_Impl->terminal, GHOSTTY_TERMINAL_OPT_SIZE, reinterpret_cast<const void *>(&Terminal::Impl::OnSize));
     ghostty_terminal_set(
-        m_Terminal, GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, reinterpret_cast<const void *>(&Terminal::OnColorScheme));
-    ghostty_terminal_set(
-        m_Terminal, GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, reinterpret_cast<const void *>(&Terminal::OnClipboardWrite));
+        m_Impl->terminal, GHOSTTY_TERMINAL_OPT_XTVERSION, reinterpret_cast<const void *>(&Terminal::Impl::OnXtversion));
+    ghostty_terminal_set(m_Impl->terminal,
+                         GHOSTTY_TERMINAL_OPT_COLOR_SCHEME,
+                         reinterpret_cast<const void *>(&Terminal::Impl::OnColorScheme));
+    ghostty_terminal_set(m_Impl->terminal,
+                         GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+                         reinterpret_cast<const void *>(&Terminal::Impl::OnClipboardWrite));
 }
 
-Terminal::~Terminal()
-{
-    if( m_MouseEncoder )
-        ghostty_mouse_encoder_free(m_MouseEncoder);
-    if( m_KeyEncoder )
-        ghostty_key_encoder_free(m_KeyEncoder);
-    if( m_Terminal )
-        ghostty_terminal_free(m_Terminal);
-}
+Terminal::~Terminal() = default;
 
 void Terminal::Feed(Bytes _bytes)
 {
@@ -139,7 +172,7 @@ void Terminal::Feed(Bytes _bytes)
     ScreenUpdatedCallback on_updated;
     {
         const std::lock_guard lock{m_Lock};
-        ghostty_terminal_vt_write(m_Terminal, reinterpret_cast<const uint8_t *>(_bytes.data()), _bytes.size());
+        ghostty_terminal_vt_write(m_Impl->terminal, reinterpret_cast<const uint8_t *>(_bytes.data()), _bytes.size());
         effects = std::exchange(m_Pending, {});
         on_updated = m_OnScreenUpdated;
     }
@@ -166,7 +199,7 @@ void Terminal::Resize(uint16_t _cols, uint16_t _rows, uint32_t _cell_width_px, u
         m_Rows = rows;
         m_CellWidthPx = _cell_width_px;
         m_CellHeightPx = _cell_height_px;
-        ghostty_terminal_resize(m_Terminal, cols, rows, _cell_width_px, _cell_height_px);
+        ghostty_terminal_resize(m_Impl->terminal, cols, rows, _cell_width_px, _cell_height_px);
         effects = std::exchange(m_Pending, {});
     }
 
@@ -178,7 +211,7 @@ void Terminal::Reset()
     PendingEffects effects;
     {
         const std::lock_guard lock{m_Lock};
-        ghostty_terminal_reset(m_Terminal);
+        ghostty_terminal_reset(m_Impl->terminal);
         effects = std::exchange(m_Pending, {});
     }
 
@@ -188,45 +221,49 @@ void Terminal::Reset()
 void Terminal::SetScrollbackMaxBytes(size_t _max_bytes)
 {
     const std::lock_guard lock{m_Lock};
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &_max_bytes);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &_max_bytes);
 }
 
 void Terminal::SetResizePullScrollback(bool _pull)
 {
     const std::lock_guard lock{m_Lock};
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK, &_pull);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK, &_pull);
 }
 
-void Terminal::SetForegroundColor(GhosttyColorRgb _color)
+void Terminal::SetForegroundColor(RGB8 _color)
 {
+    const auto ghostty = ToGhosttyRGB(_color);
     const std::lock_guard lock{m_Lock};
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &_color);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &ghostty);
 }
 
-void Terminal::SetBackgroundColor(GhosttyColorRgb _color)
+void Terminal::SetBackgroundColor(RGB8 _color)
 {
+    const auto ghostty = ToGhosttyRGB(_color);
     const std::lock_guard lock{m_Lock};
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &_color);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &ghostty);
 }
 
-void Terminal::SetCursorColor(GhosttyColorRgb _color)
+void Terminal::SetCursorColor(RGB8 _color)
 {
+    const auto ghostty = ToGhosttyRGB(_color);
     const std::lock_guard lock{m_Lock};
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &_color);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &ghostty);
 }
 
-void Terminal::SetPalette(std::span<const GhosttyColorRgb, 256> _palette)
+void Terminal::SetPalette(std::span<const RGB8, 256> _palette)
 {
     const std::lock_guard lock{m_Lock};
-    std::ranges::copy(_palette, m_Palette.begin());
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, m_Palette.data());
+    for( size_t i = 0; i < 256; ++i )
+        m_Impl->palette[i] = ToGhosttyRGB(_palette[i]);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, m_Impl->palette.data());
 }
 
-void Terminal::SetAnsiColor(uint8_t _index, GhosttyColorRgb _color)
+void Terminal::SetAnsiColor(uint8_t _index, RGB8 _color)
 {
     const std::lock_guard lock{m_Lock};
-    m_Palette[_index] = _color;
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, m_Palette.data());
+    m_Impl->palette[_index] = ToGhosttyRGB(_color);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, m_Impl->palette.data());
 }
 
 void Terminal::SetDefaultCursorMode(CursorMode _mode)
@@ -236,8 +273,8 @@ void Terminal::SetDefaultCursorMode(CursorMode _mode)
     MapCursorMode(_mode, style, blink);
 
     const std::lock_guard lock{m_Lock};
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &style);
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, &blink);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &style);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, &blink);
 }
 
 void Terminal::SetDarkColorScheme(bool _is_dark)
@@ -288,15 +325,15 @@ void Terminal::SetOnScreenUpdated(ScreenUpdatedCallback _callback)
     m_OnScreenUpdated = std::move(_callback);
 }
 
-bool Terminal::UpdateRenderState(GhosttyRenderState _render_state) const
+bool TerminalBackendAccess::UpdateRenderState(const Terminal &_term, GhosttyRenderState _render_state)
 {
     if( !_render_state )
         return false;
 
     GhosttyResult begin_rc = GHOSTTY_INVALID_VALUE;
     {
-        const std::lock_guard lock{m_Lock};
-        begin_rc = ghostty_render_state_begin_update(_render_state, m_Terminal);
+        const std::lock_guard lock{_term.m_Lock};
+        begin_rc = ghostty_render_state_begin_update(_render_state, _term.m_Impl->terminal);
     }
     if( begin_rc != GHOSTTY_SUCCESS )
         return false;
@@ -308,7 +345,7 @@ int Terminal::Width() const noexcept
 {
     const std::lock_guard lock{m_Lock};
     uint16_t cols = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
     return static_cast<int>(cols);
 }
 
@@ -316,7 +353,7 @@ int Terminal::Height() const noexcept
 {
     const std::lock_guard lock{m_Lock};
     uint16_t rows = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
     return static_cast<int>(rows);
 }
 
@@ -324,7 +361,7 @@ int Terminal::CursorX() const noexcept
 {
     const std::lock_guard lock{m_Lock};
     uint16_t x = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
     return static_cast<int>(x);
 }
 
@@ -332,7 +369,7 @@ int Terminal::CursorY() const noexcept
 {
     const std::lock_guard lock{m_Lock};
     uint16_t y = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
     return static_cast<int>(y);
 }
 
@@ -340,7 +377,7 @@ size_t Terminal::ScrollbackRows() const noexcept
 {
     const std::lock_guard lock{m_Lock};
     size_t rows = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, &rows);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, &rows);
     return rows;
 }
 
@@ -348,7 +385,7 @@ size_t Terminal::TotalRows() const noexcept
 {
     const std::lock_guard lock{m_Lock};
     size_t rows = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, &rows);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, &rows);
     return rows;
 }
 
@@ -357,8 +394,8 @@ Terminal::ScrollbarState Terminal::GetScrollbar() const noexcept
     const std::lock_guard lock{m_Lock};
     GhosttyTerminalScrollbar sb{};
     bool active = true;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb);
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_VIEWPORT_ACTIVE, &active);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_VIEWPORT_ACTIVE, &active);
     return ScrollbarState{
         .total = sb.total,
         .offset = sb.offset,
@@ -371,7 +408,7 @@ bool Terminal::IsAlternateScreen() const noexcept
 {
     const std::lock_guard lock{m_Lock};
     GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
     return screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
 }
 
@@ -383,14 +420,14 @@ bool Terminal::IsRenderHeld() const noexcept
 
 bool Terminal::VideoReverse() const noexcept
 {
-    return GetMode(GHOSTTY_MODE_REVERSE_COLORS);
+    return TerminalBackendAccess::GetMode(*this, GHOSTTY_MODE_REVERSE_COLORS);
 }
 
 bool Terminal::CursorVisible() const noexcept
 {
     const std::lock_guard lock{m_Lock};
     bool visible = true;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_CURSOR_VISIBLE, &visible);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_CURSOR_VISIBLE, &visible);
     return visible;
 }
 
@@ -398,35 +435,35 @@ bool Terminal::HasMouseTracking() const noexcept
 {
     const std::lock_guard lock{m_Lock};
     bool tracking = false;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &tracking);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &tracking);
     return tracking;
 }
 
 bool Terminal::FocusReportingEnabled() const noexcept
 {
-    return GetMode(GHOSTTY_MODE_FOCUS_EVENT);
+    return TerminalBackendAccess::GetMode(*this, GHOSTTY_MODE_FOCUS_EVENT);
 }
 
 bool Terminal::BracketedPasteEnabled() const noexcept
 {
-    return GetMode(GHOSTTY_MODE_BRACKETED_PASTE);
+    return TerminalBackendAccess::GetMode(*this, GHOSTTY_MODE_BRACKETED_PASTE);
 }
 
 bool Terminal::ApplicationCursorKeysEnabled() const noexcept
 {
-    return GetMode(GHOSTTY_MODE_CURSOR_KEYS);
+    return TerminalBackendAccess::GetMode(*this, GHOSTTY_MODE_CURSOR_KEYS);
 }
 
 bool Terminal::AlternateScrollEnabled() const noexcept
 {
-    return GetMode(GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL);
+    return TerminalBackendAccess::GetMode(*this, GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL);
 }
 
-GhosttyKittyKeyFlags Terminal::KittyKeyboardFlags() const noexcept
+GhosttyKittyKeyFlags TerminalBackendAccess::KittyKeyboardFlags(const Terminal &_term) noexcept
 {
-    const std::lock_guard lock{m_Lock};
+    const std::lock_guard lock{_term.m_Lock};
     uint8_t flags = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags);
+    ghostty_terminal_get(_term.m_Impl->terminal, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags);
     return flags;
 }
 
@@ -434,7 +471,7 @@ std::string Terminal::Title() const
 {
     const std::lock_guard lock{m_Lock};
     GhosttyString str{};
-    if( ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_TITLE, &str) == GHOSTTY_SUCCESS && str.len > 0 )
+    if( ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_TITLE, &str) == GHOSTTY_SUCCESS && str.len > 0 )
         return {reinterpret_cast<const char *>(str.ptr), str.len};
     return {};
 }
@@ -444,7 +481,7 @@ void Terminal::ScrollViewportTop()
     const std::lock_guard lock{m_Lock};
     GhosttyTerminalScrollViewport behavior{};
     behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP;
-    ghostty_terminal_scroll_viewport(m_Terminal, behavior);
+    ghostty_terminal_scroll_viewport(m_Impl->terminal, behavior);
 }
 
 void Terminal::ScrollViewportBottom()
@@ -452,7 +489,7 @@ void Terminal::ScrollViewportBottom()
     const std::lock_guard lock{m_Lock};
     GhosttyTerminalScrollViewport behavior{};
     behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
-    ghostty_terminal_scroll_viewport(m_Terminal, behavior);
+    ghostty_terminal_scroll_viewport(m_Impl->terminal, behavior);
 }
 
 void Terminal::ScrollViewportDelta(intptr_t _delta)
@@ -461,7 +498,7 @@ void Terminal::ScrollViewportDelta(intptr_t _delta)
     GhosttyTerminalScrollViewport behavior{};
     behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
     behavior.value.delta = _delta;
-    ghostty_terminal_scroll_viewport(m_Terminal, behavior);
+    ghostty_terminal_scroll_viewport(m_Impl->terminal, behavior);
 }
 
 void Terminal::ScrollViewportRow(size_t _row)
@@ -470,7 +507,7 @@ void Terminal::ScrollViewportRow(size_t _row)
     GhosttyTerminalScrollViewport behavior{};
     behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW;
     behavior.value.row = _row;
-    ghostty_terminal_scroll_viewport(m_Terminal, behavior);
+    ghostty_terminal_scroll_viewport(m_Impl->terminal, behavior);
 }
 
 std::optional<std::pair<int, int>> Terminal::OccupiedOnScreenLines() const
@@ -478,8 +515,8 @@ std::optional<std::pair<int, int>> Terminal::OccupiedOnScreenLines() const
     const std::lock_guard lock{m_Lock};
     uint16_t cols = 0;
     uint16_t rows = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
 
     int first = -1;
     int last = -1;
@@ -490,7 +527,7 @@ std::optional<std::pair<int, int>> Terminal::OccupiedOnScreenLines() const
             GhosttyPoint pt{};
             pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
             pt.value.coordinate = {.x = x, .y = y};
-            if( ghostty_terminal_grid_ref(m_Terminal, pt, &ref) == GHOSTTY_SUCCESS && CellIsOccupied(ref) ) {
+            if( ghostty_terminal_grid_ref(m_Impl->terminal, pt, &ref) == GHOSTTY_SUCCESS && CellIsOccupied(ref) ) {
                 row_occupied = true;
                 break;
             }
@@ -513,10 +550,10 @@ Terminal::PromptLineSnapshot Terminal::CapturePromptLineTail() const
     uint16_t rows = 0;
     uint16_t cx = 0;
     uint16_t cy = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_CURSOR_X, &cx);
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &cy);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_CURSOR_X, &cx);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &cy);
 
     PromptLineSnapshot snap;
     snap.cursor_x = static_cast<int>(cx);
@@ -531,7 +568,7 @@ Terminal::PromptLineSnapshot Terminal::CapturePromptLineTail() const
         pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
         pt.value.coordinate = {.x = x, .y = cy};
         uint32_t cp = 0;
-        if( ghostty_terminal_grid_ref(m_Terminal, pt, &ref) == GHOSTTY_SUCCESS ) {
+        if( ghostty_terminal_grid_ref(m_Impl->terminal, pt, &ref) == GHOSTTY_SUCCESS ) {
             GhosttyCell cell = 0;
             if( ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS )
                 ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
@@ -548,10 +585,10 @@ bool Terminal::MatchesPromptLineTail(const PromptLineSnapshot &_snapshot) const
     uint16_t rows = 0;
     uint16_t cx = 0;
     uint16_t cy = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_CURSOR_X, &cx);
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &cy);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_CURSOR_X, &cx);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &cy);
 
     if( static_cast<int>(cx) != _snapshot.cursor_x || static_cast<int>(cy) != _snapshot.cursor_y )
         return false;
@@ -568,7 +605,7 @@ bool Terminal::MatchesPromptLineTail(const PromptLineSnapshot &_snapshot) const
         pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
         pt.value.coordinate = {.x = static_cast<uint16_t>(start_x + i), .y = cy};
         uint32_t cp = 0;
-        if( ghostty_terminal_grid_ref(m_Terminal, pt, &ref) == GHOSTTY_SUCCESS ) {
+        if( ghostty_terminal_grid_ref(m_Impl->terminal, pt, &ref) == GHOSTTY_SUCCESS ) {
             GhosttyCell cell = 0;
             if( ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS )
                 ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
@@ -594,14 +631,14 @@ bool Terminal::MatchesPromptLineTail(const PromptLineSnapshot &_snapshot) const
 void Terminal::ClearSelection()
 {
     const std::lock_guard lock{m_Lock};
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nullptr);
+    ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nullptr);
 }
 
 bool Terminal::HasSelection() const
 {
     const std::lock_guard lock{m_Lock};
     GhosttySelection sel{};
-    return ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
+    return ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
 }
 
 bool Terminal::SelectWordAtViewport(uint16_t _col, uint16_t _row)
@@ -611,19 +648,19 @@ bool Terminal::SelectWordAtViewport(uint16_t _col, uint16_t _row)
     pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
     pt.value.coordinate = {.x = _col, .y = _row};
     GhosttyGridRef ref{};
-    if( ghostty_terminal_grid_ref(m_Terminal, pt, &ref) != GHOSTTY_SUCCESS )
+    if( ghostty_terminal_grid_ref(m_Impl->terminal, pt, &ref) != GHOSTTY_SUCCESS )
         return false;
 
     auto opts = GHOSTTY_INIT_SIZED(GhosttyTerminalSelectWordOptions);
     opts.ref = ref;
     GhosttySelection sel{};
-    if( ghostty_terminal_select_word(m_Terminal, &opts, &sel) != GHOSTTY_SUCCESS ) {
+    if( ghostty_terminal_select_word(m_Impl->terminal, &opts, &sel) != GHOSTTY_SUCCESS ) {
         // Fallback to single cell if word selection returns NO_VALUE (e.g. empty cell)
         sel.start = ref;
         sel.end = ref;
         sel.rectangle = false;
     }
-    return ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS;
+    return ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS;
 }
 
 bool Terminal::SelectLineAtViewport(uint16_t _col, uint16_t _row)
@@ -633,15 +670,15 @@ bool Terminal::SelectLineAtViewport(uint16_t _col, uint16_t _row)
     pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
     pt.value.coordinate = {.x = _col, .y = _row};
     GhosttyGridRef ref{};
-    if( ghostty_terminal_grid_ref(m_Terminal, pt, &ref) != GHOSTTY_SUCCESS )
+    if( ghostty_terminal_grid_ref(m_Impl->terminal, pt, &ref) != GHOSTTY_SUCCESS )
         return false;
 
     auto opts = GHOSTTY_INIT_SIZED(GhosttyTerminalSelectLineOptions);
     opts.ref = ref;
     GhosttySelection sel{};
-    if( ghostty_terminal_select_line(m_Terminal, &opts, &sel) != GHOSTTY_SUCCESS )
+    if( ghostty_terminal_select_line(m_Impl->terminal, &opts, &sel) != GHOSTTY_SUCCESS )
         return false;
-    return ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS;
+    return ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS;
 }
 
 bool Terminal::SelectRangeScreen(uint16_t _start_col,
@@ -661,11 +698,11 @@ bool Terminal::SelectRangeScreen(uint16_t _start_col,
 
     GhosttySelection sel{};
     sel.rectangle = _rectangle;
-    if( ghostty_terminal_grid_ref(m_Terminal, start_pt, &sel.start) != GHOSTTY_SUCCESS )
+    if( ghostty_terminal_grid_ref(m_Impl->terminal, start_pt, &sel.start) != GHOSTTY_SUCCESS )
         return false;
-    if( ghostty_terminal_grid_ref(m_Terminal, end_pt, &sel.end) != GHOSTTY_SUCCESS )
+    if( ghostty_terminal_grid_ref(m_Impl->terminal, end_pt, &sel.end) != GHOSTTY_SUCCESS )
         return false;
-    return ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS;
+    return ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS;
 }
 
 bool Terminal::SelectRangeViewport(uint16_t _start_col,
@@ -685,31 +722,31 @@ bool Terminal::SelectRangeViewport(uint16_t _start_col,
 
     GhosttySelection sel{};
     sel.rectangle = _rectangle;
-    if( ghostty_terminal_grid_ref(m_Terminal, start_pt, &sel.start) != GHOSTTY_SUCCESS )
+    if( ghostty_terminal_grid_ref(m_Impl->terminal, start_pt, &sel.start) != GHOSTTY_SUCCESS )
         return false;
-    if( ghostty_terminal_grid_ref(m_Terminal, end_pt, &sel.end) != GHOSTTY_SUCCESS )
+    if( ghostty_terminal_grid_ref(m_Impl->terminal, end_pt, &sel.end) != GHOSTTY_SUCCESS )
         return false;
-    return ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS;
+    return ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS;
 }
 
 bool Terminal::SelectAll()
 {
     const std::lock_guard lock{m_Lock};
     GhosttySelection sel{};
-    if( ghostty_terminal_select_all(m_Terminal, &sel) != GHOSTTY_SUCCESS )
+    if( ghostty_terminal_select_all(m_Impl->terminal, &sel) != GHOSTTY_SUCCESS )
         return false;
-    return ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS;
+    return ghostty_terminal_set(m_Impl->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) == GHOSTTY_SUCCESS;
 }
 
 std::string Terminal::CopySelectionText() const
 {
     const std::lock_guard lock{m_Lock};
     GhosttySelection sel{};
-    if( ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != GHOSTTY_SUCCESS )
+    if( ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != GHOSTTY_SUCCESS )
         return {};
 
     GhosttyFormatter fmt = nullptr;
-    if( ghostty_formatter_terminal_new(nullptr, &fmt, m_Terminal) != GHOSTTY_SUCCESS || !fmt )
+    if( ghostty_formatter_terminal_new(nullptr, &fmt, m_Impl->terminal) != GHOSTTY_SUCCESS || !fmt )
         return {};
 
     const GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_PLAIN;
@@ -732,24 +769,26 @@ std::string Terminal::CopySelectionText() const
     return out;
 }
 
-std::string Terminal::EncodeKeyEvent(GhosttyKeyEvent _event, GhosttyOptionAsAlt _option_as_alt) const
+std::string
+TerminalBackendAccess::EncodeKeyEvent(const Terminal &_term, GhosttyKeyEvent _event, GhosttyOptionAsAlt _option_as_alt)
 {
     if( !_event )
         return {};
 
-    const std::lock_guard lock{m_Lock};
-    ghostty_key_encoder_set_from_terminal(m_KeyEncoder, m_Terminal);
-    ghostty_key_encoder_set(m_KeyEncoder, GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT, &_option_as_alt);
+    const std::lock_guard lock{_term.m_Lock};
+    ghostty_key_encoder_set_from_terminal(_term.m_Impl->key_encoder, _term.m_Impl->terminal);
+    ghostty_key_encoder_set(_term.m_Impl->key_encoder, GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT, &_option_as_alt);
 
     std::array<uint8_t, 128> stack_buf{};
     size_t written = 0;
-    const auto rc = ghostty_key_encoder_encode(m_KeyEncoder, _event, stack_buf.data(), stack_buf.size(), &written);
+    const auto rc =
+        ghostty_key_encoder_encode(_term.m_Impl->key_encoder, _event, stack_buf.data(), stack_buf.size(), &written);
     if( rc == GHOSTTY_SUCCESS )
         return {reinterpret_cast<const char *>(stack_buf.data()), written};
     if( rc == GHOSTTY_OUT_OF_SPACE && written > 0 ) {
         std::string out(written, '\0');
         if( ghostty_key_encoder_encode(
-                m_KeyEncoder, _event, reinterpret_cast<uint8_t *>(out.data()), out.size(), &written) ==
+                _term.m_Impl->key_encoder, _event, reinterpret_cast<uint8_t *>(out.data()), out.size(), &written) ==
             GHOSTTY_SUCCESS ) {
             out.resize(written);
             return out;
@@ -758,27 +797,30 @@ std::string Terminal::EncodeKeyEvent(GhosttyKeyEvent _event, GhosttyOptionAsAlt 
     return {};
 }
 
-std::string Terminal::EncodeMouseEvent(GhosttyMouseEvent _event,
-                                       const GhosttyMouseEncoderSize &_size,
-                                       bool _any_button_pressed) const
+std::string TerminalBackendAccess::EncodeMouseEvent(const Terminal &_term,
+                                                    GhosttyMouseEvent _event,
+                                                    const GhosttyMouseEncoderSize &_size,
+                                                    bool _any_button_pressed)
 {
     if( !_event )
         return {};
 
-    const std::lock_guard lock{m_Lock};
-    ghostty_mouse_encoder_set_from_terminal(m_MouseEncoder, m_Terminal);
-    ghostty_mouse_encoder_set(m_MouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &_size);
-    ghostty_mouse_encoder_set(m_MouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &_any_button_pressed);
+    const std::lock_guard lock{_term.m_Lock};
+    ghostty_mouse_encoder_set_from_terminal(_term.m_Impl->mouse_encoder, _term.m_Impl->terminal);
+    ghostty_mouse_encoder_set(_term.m_Impl->mouse_encoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &_size);
+    ghostty_mouse_encoder_set(
+        _term.m_Impl->mouse_encoder, GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &_any_button_pressed);
 
     std::array<uint8_t, 64> stack_buf{};
     size_t written = 0;
-    const auto rc = ghostty_mouse_encoder_encode(m_MouseEncoder, _event, stack_buf.data(), stack_buf.size(), &written);
+    const auto rc =
+        ghostty_mouse_encoder_encode(_term.m_Impl->mouse_encoder, _event, stack_buf.data(), stack_buf.size(), &written);
     if( rc == GHOSTTY_SUCCESS )
         return {reinterpret_cast<const char *>(stack_buf.data()), written};
     if( rc == GHOSTTY_OUT_OF_SPACE && written > 0 ) {
         std::string out(written, '\0');
         if( ghostty_mouse_encoder_encode(
-                m_MouseEncoder, _event, reinterpret_cast<uint8_t *>(out.data()), out.size(), &written) ==
+                _term.m_Impl->mouse_encoder, _event, reinterpret_cast<uint8_t *>(out.data()), out.size(), &written) ==
             GHOSTTY_SUCCESS ) {
             out.resize(written);
             return out;
@@ -834,8 +876,8 @@ std::string Terminal::DumpActiveScreenAsASCII() const
     const std::lock_guard lock{m_Lock};
     uint16_t cols = 0;
     uint16_t rows = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
 
     std::string out;
     out.reserve(static_cast<size_t>(cols) * static_cast<size_t>(rows));
@@ -846,7 +888,7 @@ std::string Terminal::DumpActiveScreenAsASCII() const
             pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
             pt.value.coordinate = {.x = x, .y = y};
             char ch = ' ';
-            if( ghostty_terminal_grid_ref(m_Terminal, pt, &ref) == GHOSTTY_SUCCESS ) {
+            if( ghostty_terminal_grid_ref(m_Impl->terminal, pt, &ref) == GHOSTTY_SUCCESS ) {
                 GhosttyCell cell = 0;
                 if( ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS ) {
                     uint32_t cp = 0;
@@ -867,8 +909,8 @@ std::u32string Terminal::DumpActiveScreenAsUTF32(bool _break_lines, bool _pad_wi
     const std::lock_guard lock{m_Lock};
     uint16_t cols = 0;
     uint16_t rows = 0;
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
-    ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
+    ghostty_terminal_get(m_Impl->terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
 
     std::u32string out;
     out.reserve(static_cast<size_t>(cols) * static_cast<size_t>(rows));
@@ -883,7 +925,7 @@ std::u32string Terminal::DumpActiveScreenAsUTF32(bool _break_lines, bool _pad_wi
             GhosttyPoint pt{};
             pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
             pt.value.coordinate = {.x = x, .y = y};
-            if( ghostty_terminal_grid_ref(m_Terminal, pt, &ref) != GHOSTTY_SUCCESS ) {
+            if( ghostty_terminal_grid_ref(m_Impl->terminal, pt, &ref) != GHOSTTY_SUCCESS ) {
                 out.push_back(U' ');
                 continue;
             }
@@ -934,7 +976,7 @@ std::string Terminal::FormatPlainText(bool _unwrap, bool _trim) const
 {
     const std::lock_guard lock{m_Lock};
     GhosttyFormatter fmt = nullptr;
-    if( ghostty_formatter_terminal_new(nullptr, &fmt, m_Terminal) != GHOSTTY_SUCCESS || !fmt )
+    if( ghostty_formatter_terminal_new(nullptr, &fmt, m_Impl->terminal) != GHOSTTY_SUCCESS || !fmt )
         return {};
 
     const GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_PLAIN;
@@ -954,15 +996,15 @@ std::string Terminal::FormatPlainText(bool _unwrap, bool _trim) const
     return out;
 }
 
-Terminal::CellStyleSummary Terminal::InspectActiveCell(uint16_t _x, uint16_t _y) const
+CellStyleSummary TerminalBackendAccess::InspectActiveCell(const Terminal &_term, uint16_t _x, uint16_t _y)
 {
-    const std::lock_guard lock{m_Lock};
+    const std::lock_guard lock{_term.m_Lock};
     CellStyleSummary summary;
     GhosttyPoint pt{};
     pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
     pt.value.coordinate = {.x = _x, .y = _y};
     GhosttyGridRef ref{};
-    if( ghostty_terminal_grid_ref(m_Terminal, pt, &ref) != GHOSTTY_SUCCESS )
+    if( ghostty_terminal_grid_ref(_term.m_Impl->terminal, pt, &ref) != GHOSTTY_SUCCESS )
         return summary;
 
     GhosttyCell cell = 0;
@@ -974,18 +1016,18 @@ Terminal::CellStyleSummary Terminal::InspectActiveCell(uint16_t _x, uint16_t _y)
     return summary;
 }
 
-void Terminal::SetMode(GhosttyMode _mode, bool _enabled)
+void TerminalBackendAccess::SetMode(Terminal &_term, GhosttyMode _mode, bool _enabled)
 {
-    const std::lock_guard lock{m_Lock};
+    const std::lock_guard lock{_term.m_Lock};
     GhosttyTerminalModeConfig cfg{.mode = _mode, .value = _enabled};
-    ghostty_terminal_set(m_Terminal, GHOSTTY_TERMINAL_OPT_MODE, &cfg);
+    ghostty_terminal_set(_term.m_Impl->terminal, GHOSTTY_TERMINAL_OPT_MODE, &cfg);
 }
 
-bool Terminal::GetMode(GhosttyMode _mode) const noexcept
+bool TerminalBackendAccess::GetMode(const Terminal &_term, GhosttyMode _mode) noexcept
 {
-    const std::lock_guard lock{m_Lock};
+    const std::lock_guard lock{_term.m_Lock};
     GhosttyTerminalModeConfig cfg{.mode = _mode, .value = false};
-    if( ghostty_terminal_get(m_Terminal, GHOSTTY_TERMINAL_DATA_MODE, &cfg) == GHOSTTY_SUCCESS )
+    if( ghostty_terminal_get(_term.m_Impl->terminal, GHOSTTY_TERMINAL_DATA_MODE, &cfg) == GHOSTTY_SUCCESS )
         return cfg.value;
     return false;
 }
@@ -1028,7 +1070,7 @@ void Terminal::FlushEffects(PendingEffects &_effects)
         on_clipboard(*_effects.clipboard_write);
 }
 
-void Terminal::OnWritePty(GhosttyTerminal /*_term*/, void *_userdata, const uint8_t *_data, size_t _len)
+void Terminal::Impl::OnWritePty(GhosttyTerminal /*_term*/, void *_userdata, const uint8_t *_data, size_t _len)
 {
     if( !_userdata || !_data || _len == 0 )
         return;
@@ -1040,7 +1082,7 @@ void Terminal::OnWritePty(GhosttyTerminal /*_term*/, void *_userdata, const uint
     }
 }
 
-void Terminal::OnBell(GhosttyTerminal /*_term*/, void *_userdata)
+void Terminal::Impl::OnBell(GhosttyTerminal /*_term*/, void *_userdata)
 {
     if( !_userdata )
         return;
@@ -1048,7 +1090,7 @@ void Terminal::OnBell(GhosttyTerminal /*_term*/, void *_userdata)
     self->m_Pending.bell = true;
 }
 
-void Terminal::OnTitleChanged(GhosttyTerminal _term, void *_userdata)
+void Terminal::Impl::OnTitleChanged(GhosttyTerminal _term, void *_userdata)
 {
     if( !_userdata )
         return;
@@ -1064,7 +1106,7 @@ void Terminal::OnTitleChanged(GhosttyTerminal _term, void *_userdata)
     }
 }
 
-void Terminal::OnRenderHold(GhosttyTerminal /*_term*/, void *_userdata, bool _held)
+void Terminal::Impl::OnRenderHold(GhosttyTerminal /*_term*/, void *_userdata, bool _held)
 {
     if( !_userdata )
         return;
@@ -1073,7 +1115,7 @@ void Terminal::OnRenderHold(GhosttyTerminal /*_term*/, void *_userdata, bool _he
     self->m_Pending.render_hold = _held;
 }
 
-void Terminal::OnReset(GhosttyTerminal /*_term*/, void *_userdata)
+void Terminal::Impl::OnReset(GhosttyTerminal /*_term*/, void *_userdata)
 {
     if( !_userdata )
         return;
@@ -1085,7 +1127,7 @@ void Terminal::OnReset(GhosttyTerminal /*_term*/, void *_userdata)
     }
 }
 
-bool Terminal::OnSize(GhosttyTerminal /*_term*/, void *_userdata, GhosttySizeReportSize *_out_size)
+bool Terminal::Impl::OnSize(GhosttyTerminal /*_term*/, void *_userdata, GhosttySizeReportSize *_out_size)
 {
     if( !_userdata || !_out_size )
         return false;
@@ -1097,7 +1139,7 @@ bool Terminal::OnSize(GhosttyTerminal /*_term*/, void *_userdata, GhosttySizeRep
     return true;
 }
 
-GhosttyString Terminal::OnXtversion(GhosttyTerminal /*_term*/, void * /*_userdata*/)
+GhosttyString Terminal::Impl::OnXtversion(GhosttyTerminal /*_term*/, void * /*_userdata*/)
 {
     return GhosttyString{
         .ptr = reinterpret_cast<const uint8_t *>(g_XtversionString.data()),
@@ -1105,7 +1147,7 @@ GhosttyString Terminal::OnXtversion(GhosttyTerminal /*_term*/, void * /*_userdat
     };
 }
 
-bool Terminal::OnColorScheme(GhosttyTerminal /*_term*/, void *_userdata, GhosttyColorScheme *_out_scheme)
+bool Terminal::Impl::OnColorScheme(GhosttyTerminal /*_term*/, void *_userdata, GhosttyColorScheme *_out_scheme)
 {
     if( !_userdata || !_out_scheme )
         return false;
@@ -1114,7 +1156,7 @@ bool Terminal::OnColorScheme(GhosttyTerminal /*_term*/, void *_userdata, Ghostty
     return true;
 }
 
-void Terminal::OnClipboardWrite(GhosttyTerminal /*_term*/, void *_userdata, const GhosttyClipboardWrite *_write)
+void Terminal::Impl::OnClipboardWrite(GhosttyTerminal /*_term*/, void *_userdata, const GhosttyClipboardWrite *_write)
 {
     if( !_userdata || !_write )
         return;
