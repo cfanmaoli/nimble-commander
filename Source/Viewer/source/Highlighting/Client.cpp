@@ -1,7 +1,7 @@
 // Copyright (C) 2024-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Base/algo.h>
 #include <Base/dispatch_cpp.h>
-#include <Viewer/Highlighting/Client.h>
+#include "ClientInternal.h"
 #include <Viewer/Log.h>
 #include <cassert>
 #include <mutex>
@@ -12,8 +12,8 @@ namespace nc::viewer::hl {
 namespace {
 
 static_assert(sizeof(Style) == 1);
-constexpr size_t kMaxDecodedStylesBytes = 64ULL * 1024 * 1024;
 constexpr int64_t kSyncHighlightTimeoutNs = 5LL * NSEC_PER_SEC;
+constexpr uint8_t kMaxValidStyleValue = static_cast<uint8_t>(kStyleCount - 1);
 
 struct SyncReplyState {
     dispatch_semaphore_t sem = nullptr;
@@ -34,6 +34,10 @@ struct SyncReplyState {
     SyncReplyState(const SyncReplyState &) = delete;
     SyncReplyState &operator=(const SyncReplyState &) = delete;
 };
+
+} // namespace
+
+namespace detail {
 
 // Sends an XPC request synchronously with a bounded timeout so an unresponsive XPC service cannot
 // hang the caller indefinitely. Returns {reply, timed_out}; caller owns non-null reply.
@@ -63,6 +67,10 @@ SendMessageWithReplyTimeout(xpc_connection_t _connection, xpc_object_t _message,
     state->reply = nullptr;
     return {result, false};
 }
+
+} // namespace detail
+
+namespace {
 
 class PersistentXPCChannel
 {
@@ -128,7 +136,9 @@ private:
     uint64_t m_NextConnectionId = 1;
 };
 
-constexpr uint8_t kMaxValidStyleValue = static_cast<uint8_t>(kStyleCount - 1);
+} // namespace
+
+namespace detail {
 
 bool IsRetryableXPCError(xpc_object_t _reply) noexcept
 {
@@ -236,6 +246,10 @@ std::expected<std::vector<Style>, std::string> DecodeHighlightReply(xpc_object_t
     return std::vector<Style>(begin, begin + styles_size);
 }
 
+} // namespace detail
+
+namespace {
+
 xpc_object_t BuildHighlightMessage(std::string_view _text, std::string_view _settings) noexcept
 {
     xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
@@ -277,7 +291,7 @@ void SendHighlightAsyncAttempt(std::shared_ptr<AsyncHighlightRequest> _req, int 
     xpc_object_t message = BuildHighlightMessage(_req->text, _req->settings);
     xpc_connection_send_message_with_reply(connection, message, _req->queue, ^(xpc_object_t _reply) {
       Log::Trace("Got a response from the XPC service");
-      if( _attempt == 0 && IsRetryableXPCError(_reply) ) {
+      if( _attempt == 0 && detail::IsRetryableXPCError(_reply) ) {
           if( _reply == XPC_ERROR_CONNECTION_INVALID )
               PersistentXPCChannel::Instance().InvalidateIfMatching(conn_id);
           xpc_release(connection);
@@ -286,7 +300,7 @@ void SendHighlightAsyncAttempt(std::shared_ptr<AsyncHighlightRequest> _req, int 
       }
       xpc_release(connection);
       if( _req->done )
-          _req->done(DecodeHighlightReply(_reply));
+          _req->done(detail::DecodeHighlightReply(_reply));
     });
     xpc_release(message);
 }
@@ -308,7 +322,7 @@ std::expected<std::vector<Style>, std::string> Client::Highlight(std::string_vie
         xpc_object_t message = BuildHighlightMessage(_text, _settings);
         const auto release_message = at_scope_end([&] { xpc_release(message); });
 
-        auto [reply, timed_out] = SendMessageWithReplyTimeout(connection, message, kSyncHighlightTimeoutNs);
+        auto [reply, timed_out] = detail::SendMessageWithReplyTimeout(connection, message, kSyncHighlightTimeoutNs);
         const auto release_reply = at_scope_end([&] {
             if( reply != nullptr )
                 xpc_release(reply);
@@ -320,12 +334,12 @@ std::expected<std::vector<Style>, std::string> Client::Highlight(std::string_vie
         }
         Log::Trace("Got a response from the XPC service");
 
-        if( attempt == 0 && IsRetryableXPCError(reply) ) {
+        if( attempt == 0 && detail::IsRetryableXPCError(reply) ) {
             if( reply == XPC_ERROR_CONNECTION_INVALID )
                 PersistentXPCChannel::Instance().InvalidateIfMatching(conn_id);
             continue;
         }
-        return DecodeHighlightReply(reply);
+        return detail::DecodeHighlightReply(reply);
     }
     return std::unexpected<std::string>("XPC highlighting failed");
 }
