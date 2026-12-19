@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include "SettingsModernUI.h"
+#include <CUI/Alert.h>
 #include <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <cmath>
@@ -1163,7 +1164,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 
 BOOL NCSettingsConfirmDestructive(NSString *_message, NSString *_Nullable _informative)
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
+    Alert *const alert = [[Alert alloc] init];
     alert.messageText = _message ?: @"";
     if( _informative.length > 0 )
         alert.informativeText = _informative;

@@ -1,0 +1,67 @@
+// Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
+#include <CUI/OverlayScrollView.h>
+#include <catch2/catch_all.hpp>
+
+#define PREFIX "CUI::OverlayScrollView "
+
+TEST_CASE(PREFIX "NCFloatingScrollbar clamps proportion and fraction and fires callback")
+{
+    NCFloatingScrollbar *const bar = [[NCFloatingScrollbar alloc] initWithHorizontal:NO];
+    REQUIRE(bar != nil);
+    bar.frame = NSMakeRect(0, 0, NCFloatingScrollbar.stripThickness, 200);
+
+    CHECK_FALSE(bar.isHorizontal);
+    CHECK(NCFloatingScrollbar.stripThickness > 0.0);
+
+    [bar updateProportion:0.001 fraction:1.5];
+    CHECK(bar.fraction == Catch::Approx(1.0));
+    CHECK(bar.proportion >= 0.0);
+    CHECK(bar.proportion <= 1.0);
+
+    [bar updateProportion:2.0 fraction:-0.5];
+    CHECK(bar.fraction == Catch::Approx(0.0));
+    CHECK(bar.proportion == Catch::Approx(1.0));
+
+    [bar updateProportion:0.25 fraction:0.4];
+    CHECK(bar.proportion == Catch::Approx(0.25));
+    CHECK(bar.fraction == Catch::Approx(0.4));
+
+    __block double callback_fraction = -1.0;
+    bar.onScrollToFraction = ^(CGFloat _f) {
+      callback_fraction = _f;
+    };
+    REQUIRE(bar.onScrollToFraction != nil);
+    bar.onScrollToFraction(0.75);
+    CHECK(callback_fraction == Catch::Approx(0.75));
+}
+
+TEST_CASE(PREFIX "NCOverlayScrollView attaches document view and tracks scroll updates")
+{
+    NCOverlayScrollView *const scroll_view = [[NCOverlayScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 120)];
+    REQUIRE(scroll_view != nil);
+
+    NSTextView *const doc_view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 800)];
+    scroll_view.hasVerticalScroller = YES;
+    scroll_view.hasHorizontalScroller = YES;
+    scroll_view.documentView = doc_view;
+    [scroll_view layoutSubtreeIfNeeded];
+
+    CHECK(scroll_view.documentView == doc_view);
+    [scroll_view.contentView scrollToPoint:NSMakePoint(0, 160)];
+    [scroll_view reflectScrolledClipView:scroll_view.contentView];
+    [scroll_view layoutSubtreeIfNeeded];
+
+    CHECK(scroll_view.contentView.bounds.origin.y == Catch::Approx(160.0));
+}
+
+TEST_CASE(PREFIX "NCFloatingScrollbar horizontal orientation initializes cleanly")
+{
+    NCFloatingScrollbar *const bar = [[NCFloatingScrollbar alloc] initWithHorizontal:YES];
+    REQUIRE(bar != nil);
+    CHECK(bar.isHorizontal);
+    bar.frame = NSMakeRect(0, 0, 300, NCFloatingScrollbar.stripThickness);
+    [bar updateProportion:0.5 fraction:0.2];
+    CHECK(bar.proportion == Catch::Approx(0.5));
+    CHECK(bar.fraction == Catch::Approx(0.2));
+}

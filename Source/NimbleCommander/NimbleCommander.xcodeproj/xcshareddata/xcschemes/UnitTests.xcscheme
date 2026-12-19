@@ -57,6 +57,20 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "C017E5700000000000000001"
+               BuildableName = "CUIUT"
+               BlueprintName = "CUIUT"
+               ReferencedContainer = "container:../CUI/CUI.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "CF5DE0B1258414CA00604DEE"
                BuildableName = "NimbleCommanderUT"
                BlueprintName = "NimbleCommanderUT"

@@ -5,6 +5,7 @@
 #include "SettingsConfigBinder.h"
 #include "SettingsModernUI.h"
 #include <Base/dispatch_cpp.h>
+#include <CUI/Alert.h>
 #include <Config/Config.h>
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/Config.h>
@@ -1507,7 +1508,7 @@ NSMenu *BuildTagColorMenu()
             NSString *const fmt_str =
                 NSLocalizedString(@"The name “%@” is already taken.\nPlease choose a different name.",
                                   "Alert shown when a user tries to enter a tag label that is already in use");
-            NSAlert *const alert = [[NSAlert alloc] init];
+            Alert *const alert = [[Alert alloc] init];
             alert.messageText = [NSString localizedStringWithFormat:fmt_str, value];
             alert.alertStyle = NSAlertStyleCritical;
             [alert beginSheetModalForWindow:m_TagsTable.window
@@ -1564,7 +1565,7 @@ NSMenu *BuildTagColorMenu()
             return;
 
         const nc::utility::Tags::Tag tag = m_Tags[static_cast<size_t>(row)];
-        NSAlert *const alert = [[NSAlert alloc] init];
+        Alert *const alert = [[Alert alloc] init];
         NSString *const fmt_str =
             NSLocalizedString(@"Do you want to delete tag “%@”?", "Alert shown when a user removes a tag");
         alert.messageText =
@@ -1620,7 +1621,7 @@ NSMenu *BuildTagColorMenu()
     }
 
     if( added.empty() ) {
-        NSAlert *const alert = [[NSAlert alloc] init];
+        Alert *const alert = [[Alert alloc] init];
         alert.messageText = NSLocalizedString(@"No new tags were found.",
                                               "Information shown when no new tags were found after searching the fs");
         alert.alertStyle = NSAlertStyleInformational;
@@ -1636,7 +1637,7 @@ NSMenu *BuildTagColorMenu()
         for( const auto &tag : added )
             labels.push_back(fmt::format("“{}”", tag.Label()));
 
-        NSAlert *const alert = [[NSAlert alloc] init];
+        Alert *const alert = [[Alert alloc] init];
         NSString *const msg = NSLocalizedString(@"The following tags were added: %@.",
                                                 "Information shown when new tags were found after searching the fs");
         alert.messageText = [NSString
