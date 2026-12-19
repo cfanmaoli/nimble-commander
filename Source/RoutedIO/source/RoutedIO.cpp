@@ -430,8 +430,9 @@ void RoutedIO::TurnOff()
     Log::Info("RoutedIO enabled={}", m_Enabled.load());
 }
 
-bool RoutedIO::SayImAuthenticated(xpc_connection_t _connection, bool *_timed_out) noexcept
+bool RoutedIO::SayImAuthenticatedRaw(void *_raw_connection, bool *_timed_out) noexcept
 {
+    xpc_connection_t _connection = static_cast<xpc_connection_t>(_raw_connection);
     if( _timed_out )
         *_timed_out = false;
 
@@ -535,7 +536,7 @@ bool RoutedIO::Connect(bool *_timed_out)
 
     xpc_connection_resume(connection);
 
-    if( !SayImAuthenticated(connection, _timed_out) ) {
+    if( !SayImAuthenticatedRaw(connection, _timed_out) ) {
         Log::Error("RoutedIO::Connect() failed to call SayImAuthenticated()");
         xpc_connection_cancel(connection);
         xpc_release(connection);
@@ -567,7 +568,7 @@ bool RoutedIO::ConnectionAvailable()
     return m_ConnectionState->connection != nullptr;
 }
 
-xpc_connection_t RoutedIO::Connection()
+void *RoutedIO::ConnectionRaw()
 {
     {
         const std::lock_guard<std::mutex> guard(m_ConnectionState->lock);
@@ -581,19 +582,34 @@ xpc_connection_t RoutedIO::Connection()
     return nullptr;
 }
 
-xpc_connection_t RoutedIO::RetainedConnection()
+void *RoutedIO::RetainedConnectionRaw()
 {
     {
         const std::lock_guard<std::mutex> guard(m_ConnectionState->lock);
         if( m_ConnectionState->connection )
-            return static_cast<xpc_connection_t>(xpc_retain(m_ConnectionState->connection));
+            return xpc_retain(m_ConnectionState->connection);
     }
     if( Connect() ) {
         const std::lock_guard<std::mutex> guard(m_ConnectionState->lock);
         if( m_ConnectionState->connection )
-            return static_cast<xpc_connection_t>(xpc_retain(m_ConnectionState->connection));
+            return xpc_retain(m_ConnectionState->connection);
     }
     return nullptr;
+}
+
+xpc_connection_t RoutedIOXPCInternal::Connection(RoutedIO &_io)
+{
+    return static_cast<xpc_connection_t>(_io.ConnectionRaw());
+}
+
+xpc_connection_t RoutedIOXPCInternal::RetainedConnection(RoutedIO &_io)
+{
+    return static_cast<xpc_connection_t>(_io.RetainedConnectionRaw());
+}
+
+bool RoutedIOXPCInternal::SayImAuthenticated(RoutedIO &_io, xpc_connection_t _connection, bool *_timed_out) noexcept
+{
+    return _io.SayImAuthenticatedRaw(_connection, _timed_out);
 }
 
 bool RoutedIO::IsHelperAlive()

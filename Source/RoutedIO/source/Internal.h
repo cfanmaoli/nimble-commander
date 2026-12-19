@@ -81,6 +81,13 @@ public:
     virtual HelperTimeouts Timeouts() = 0;
 };
 
+class RoutedIO;
 std::shared_ptr<RoutedIOBackend> MakeSystemRoutedIOBackend();
+
+struct RoutedIOXPCInternal {
+    static xpc_connection_t Connection(RoutedIO &_io);
+    static xpc_connection_t RetainedConnection(RoutedIO &_io);
+    static bool SayImAuthenticated(RoutedIO &_io, xpc_connection_t _connection, bool *_timed_out = nullptr) noexcept;
+};
 
 } // namespace nc::routedio

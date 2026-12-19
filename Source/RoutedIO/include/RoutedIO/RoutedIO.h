@@ -1,7 +1,6 @@
 // Copyright (C) 2014-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
-#include <xpc/xpc.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <atomic>
@@ -58,6 +57,7 @@ public:
 };
 
 class RoutedIOBackend;
+struct RoutedIOXPCInternal;
 
 class RoutedIO
 {
@@ -81,8 +81,6 @@ public:
     bool TurnOn();
     void TurnOff();
 
-    xpc_connection_t Connection();
-    xpc_connection_t RetainedConnection();
     bool IsHelperAlive(); // blocking I/O
 
     static void OpenSystemSettingsLoginItems() noexcept;
@@ -90,8 +88,11 @@ public:
     static void UninstallViaRootCLI();
 
 private:
+    friend struct RoutedIOXPCInternal;
     struct ConnectionState;
 
+    void *ConnectionRaw();
+    void *RetainedConnectionRaw();
     bool Connect(bool *_timed_out = nullptr);
     bool CheckHelperAlive(bool *_timed_out);
     void Disconnect() noexcept;
@@ -100,7 +101,7 @@ private:
     void AskStaleHelperToExit();
     bool ConnectionAvailable();
     bool AuthenticateAsAdmin();
-    bool SayImAuthenticated(xpc_connection_t _connection, bool *_timed_out = nullptr) noexcept;
+    bool SayImAuthenticatedRaw(void *_connection, bool *_timed_out = nullptr) noexcept;
 
     std::shared_ptr<RoutedIOBackend> m_Backend;
     // Shared with the XPC event handlers, which may fire after this object is gone.

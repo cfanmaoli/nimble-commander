@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "RoutedIOInterfaces.h"
+#include "Internal.h"
 #include <RoutedIO/Trash.h>
 
 // hack to access function from libc implementation directly.
@@ -285,13 +286,13 @@ xpc_connection_t PosixIOInterfaceRouted::Connection()
 {
     if( !inst.Enabled() )
         return nullptr;
-    return inst.Connection();
+    return RoutedIOXPCInternal::Connection(inst);
 }
 
 xpc_connection_t PosixIOInterfaceRouted::AcquireRetainedConnection()
 {
     if( inst.Enabled() )
-        return inst.RetainedConnection();
+        return RoutedIOXPCInternal::RetainedConnection(inst);
     if( xpc_connection_t conn = Connection() )
         return static_cast<xpc_connection_t>(xpc_retain(conn));
     return nullptr;
