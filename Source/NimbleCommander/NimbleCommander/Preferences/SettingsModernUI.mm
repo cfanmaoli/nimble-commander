@@ -1160,3 +1160,15 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 }
 
 @end
+
+BOOL NCSettingsConfirmDestructive(NSString *_message, NSString *_Nullable _informative)
+{
+    NSAlert *const alert = [[NSAlert alloc] init];
+    alert.messageText = _message ?: @"";
+    if( _informative.length > 0 )
+        alert.informativeText = _informative;
+    [alert addButtonWithTitle:NSLocalizedStringFromTable(@"OK", @"Preferences", "")];
+    [alert addButtonWithTitle:NSLocalizedStringFromTable(@"Cancel", @"Preferences", "")];
+    [alert.buttons objectAtIndex:0].keyEquivalent = @"";
+    return [alert runModal] == NSAlertFirstButtonReturn;
+}

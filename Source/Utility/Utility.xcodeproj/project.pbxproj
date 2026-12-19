@@ -52,6 +52,7 @@
 		CF233AF3219E7E9600693E1A /* tests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = tests.xcconfig; path = config/tests.xcconfig; sourceTree = "<group>"; };
 		CF24E1F32288A9FB00C166FA /* ActionShortcut.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ActionShortcut.h; path = include/Utility/ActionShortcut.h; sourceTree = "<group>"; };
 		CF24E1F52288AA0500C166FA /* ActionShortcut.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ActionShortcut.mm; path = source/ActionShortcut.mm; sourceTree = "<group>"; };
+		A17E20260000000000000035 /* Pinyin_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = Pinyin_UT.mm; path = tests/Pinyin_UT.mm; sourceTree = "<group>"; };
 		CF24E1F7228B525000C166FA /* ActionShortcut_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ActionShortcut_UT.mm; path = tests/ActionShortcut_UT.mm; sourceTree = "<group>"; };
 		CF26DE2821D3EFEE003F0E93 /* TemporaryFileStorageImpl.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TemporaryFileStorageImpl.h; path = include/Utility/TemporaryFileStorageImpl.h; sourceTree = "<group>"; };
 		CF26DE2921D3EFEE003F0E93 /* TemporaryFileStorage.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TemporaryFileStorage.h; path = include/Utility/TemporaryFileStorage.h; sourceTree = "<group>"; };
@@ -250,6 +251,7 @@
 			children = (
 				CFF762372EDA3B6A002DD1EE /* _Utility_UT.mm */,
 				CFF762352EDA3946002DD1EE /* _Utility_UT.cpp */,
+				A17E20260000000000000035 /* Pinyin_UT.mm */,
 				CF24E1F7228B525000C166FA /* ActionShortcut_UT.mm */,
 				CF0A49B2250D685D008EC7B0 /* BlinkScheduler_UT.cpp */,
 				CF308F50213B7CC400915730 /* BriefOnDiskStorageImpl_UnitTests.cpp */,

@@ -515,6 +515,7 @@ NSAttributedString *AttributedBreadcrumbTitle(NSString *_label)
 @interface PreferencesWindowHotkeysTab () <NSMenuItemValidation, NSSearchFieldDelegate>
 
 @property(nonatomic) NSTableView *table;
+@property(nonatomic) NSTextField *emptyLabel;
 @property(nonatomic) NSSwitch *forceFnSwitch;
 @property(nonatomic) NSView *forceFnContainer;
 @property(nonatomic) NSSearchField *filterTextField;
@@ -545,6 +546,7 @@ NSAttributedString *AttributedBreadcrumbTitle(NSString *_label)
 
 @synthesize sourceType = m_SourceType;
 @synthesize table;
+@synthesize emptyLabel;
 @synthesize forceFnSwitch;
 @synthesize forceFnContainer;
 @synthesize filterTextField;
@@ -578,12 +580,18 @@ NSAttributedString *AttributedBreadcrumbTitle(NSString *_label)
     return self;
 }
 
+- (void)reloadTableAndEmptyState
+{
+    [self.table reloadData];
+    self.emptyLabel.hidden = !m_FilteredNodes.empty();
+}
+
 - (void)rebuildAll
 {
     [self buildData];
     [self buildSourceNodes];
     [self buildFilteredNodes];
-    [self.table reloadData];
+    [self reloadTableAndEmptyState];
 }
 
 // At this moment Viewer's hotkey mechanism completely bypasses the normal Cocoa menu-driven
@@ -924,11 +932,11 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     force_fn_label.textColor = NSColor.labelColor;
     force_fn_label.lineBreakMode = NSLineBreakByTruncatingTail;
 
-    NSStackView *const force_fn_stack = [NSStackView stackViewWithViews:@[force_fn_switch, force_fn_label]];
+    NSStackView *const force_fn_stack = [NSStackView stackViewWithViews:@[force_fn_label, force_fn_switch]];
     force_fn_stack.translatesAutoresizingMaskIntoConstraints = false;
     force_fn_stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     force_fn_stack.alignment = NSLayoutAttributeCenterY;
-    force_fn_stack.spacing = 8.;
+    force_fn_stack.spacing = 10.;
     if( nc::base::AmISandboxed() )
         force_fn_stack.hidden = true;
     self.forceFnContainer = force_fn_stack;
@@ -942,17 +950,26 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         });
     });
 
-    NSButton *const defaults_btn = [NSButton buttonWithTitle:NSLocalizedStringFromTable(@"Defaults", @"Preferences", "")
-                                                      target:self
-                                                      action:@selector(OnDefaults:)];
-    defaults_btn.translatesAutoresizingMaskIntoConstraints = false;
-    defaults_btn.bezelStyle = NSBezelStylePush;
-    defaults_btn.font = [NSFont systemFontOfSize:13. weight:NSFontWeightMedium];
+    NSButton *const defaults_btn =
+        [NCSettingsRow destructiveButtonWithTitle:NSLocalizedStringFromTable(@"Defaults", @"Preferences", "")
+                                           target:self
+                                           action:@selector(OnDefaults:)];
+
+    NSTextField *const empty_label = [NSTextField
+        labelWithString:NSLocalizedStringFromTable(
+                            @"No Matching Hotkeys", @"Preferences", "Empty state label when no hotkeys match")];
+    empty_label.translatesAutoresizingMaskIntoConstraints = false;
+    empty_label.font = [NSFont systemFontOfSize:13.];
+    empty_label.textColor = NSColor.secondaryLabelColor;
+    empty_label.alignment = NSTextAlignmentCenter;
+    empty_label.hidden = true;
+    self.emptyLabel = empty_label;
 
     NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 440.)];
     [root addSubview:segmented];
     [root addSubview:filter];
     [root addSubview:scroll];
+    [root addSubview:empty_label];
     [root addSubview:force_fn_stack];
     [root addSubview:defaults_btn];
 
@@ -969,6 +986,9 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         [scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
         [scroll.topAnchor constraintEqualToAnchor:filter.bottomAnchor constant:12.],
         [scroll.bottomAnchor constraintEqualToAnchor:defaults_btn.topAnchor constant:-14.],
+
+        [empty_label.centerXAnchor constraintEqualToAnchor:scroll.centerXAnchor],
+        [empty_label.centerYAnchor constraintEqualToAnchor:scroll.centerYAnchor constant:12.],
 
         [force_fn_stack.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [force_fn_stack.centerYAnchor constraintEqualToAnchor:defaults_btn.centerYAnchor],
@@ -1176,18 +1196,13 @@ static NSView *SpawnConflictBadge(NSString *_tooltip)
 
 - (void)OnDefaults:(id) [[maybe_unused]] sender
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText =
-        NSLocalizedStringFromTable(@"Are you sure you want to reset hotkeys to defaults?",
-                                   @"Preferences",
-                                   "Message text asking if user really wants to reset hotkeys to defaults");
-    alert.informativeText = NSLocalizedStringFromTable(@"This will clear any custom hotkeys.",
-                                                       @"Preferences",
-                                                       "Informative text when user wants to reset hotkeys to defaults");
-    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    [[alert.buttons objectAtIndex:0] setKeyEquivalent:@""];
-    if( [alert runModal] == NSAlertFirstButtonReturn ) {
+    if( NCSettingsConfirmDestructive(
+            NSLocalizedStringFromTable(@"Are you sure you want to reset hotkeys to defaults?",
+                                       @"Preferences",
+                                       "Message text asking if user really wants to reset hotkeys to defaults"),
+            NSLocalizedStringFromTable(@"This will clear any custom hotkeys.",
+                                       @"Preferences",
+                                       "Informative text when user wants to reset hotkeys to defaults")) ) {
         m_ActionsShortcutsManager->RevertToDefaults();
         [NSApp.mainMenu nc_setMenuItemShortcutsWithActionsShortcutsManager:*m_ActionsShortcutsManager];
         [self rebuildAll];
@@ -1211,7 +1226,7 @@ static NSView *SpawnConflictBadge(NSString *_tooltip)
         return;
     m_LastFilter = [current copy];
     [self buildFilteredNodes];
-    [self.table reloadData];
+    [self reloadTableAndEmptyState];
 }
 
 - (void)onFilterChanged:(id) [[maybe_unused]] _sender
@@ -1317,7 +1332,7 @@ static bool ValidateNodeForToken(const std::any &_node, NSString *_token, std::s
     m_SourceType = sourceType;
     [self buildSourceNodes];
     [self buildFilteredNodes];
-    [self.table reloadData];
+    [self reloadTableAndEmptyState];
 }
 
 @end

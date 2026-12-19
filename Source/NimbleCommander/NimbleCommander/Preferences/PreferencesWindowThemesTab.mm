@@ -561,14 +561,11 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
         }
     }
     else if( segment == 1 ) {
-        NSAlert *const alert = [[NSAlert alloc] init];
-        alert.messageText = NSLocalizedString(@"Are you sure you want to remove this theme?",
-                                              "Asking user for confirmation on erasing custom theme - message");
-        alert.informativeText = NSLocalizedString(
-            @"You can’t undo this action.", "Asking user for confirmation on erasing custom theme - informative text");
-        [alert addButtonWithTitle:NSLocalizedString(@"Yes", "")];
-        [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-        if( [alert runModal] == NSAlertFirstButtonReturn ) {
+        if( NCSettingsConfirmDestructive(
+                NSLocalizedString(@"Are you sure you want to remove this theme?",
+                                  "Asking user for confirmation on erasing custom theme - message"),
+                NSLocalizedString(@"You can’t undo this action.",
+                                  "Asking user for confirmation on erasing custom theme - informative text")) ) {
             const auto theme_name = m_ThemeNames.at(m_SelectedTheme);
             if( m_Manager->RemoveTheme(theme_name) )
                 [self reloadAll];
@@ -588,15 +585,11 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
 - (void)onRevertClicked:(id) [[maybe_unused]] sender
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText = NSLocalizedString(@"Are you sure you want to revert the changes of this theme?",
-                                          "Asking user for confirmation on reverting a standard theme - message");
-    alert.informativeText =
-        NSLocalizedString(@"You can’t undo this action.",
-                          "Asking user for confirmation on reverting a standard theme - informative text");
-    [alert addButtonWithTitle:NSLocalizedString(@"Yes", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    if( [alert runModal] == NSAlertFirstButtonReturn ) {
+    if( NCSettingsConfirmDestructive(
+            NSLocalizedString(@"Are you sure you want to revert the changes of this theme?",
+                              "Asking user for confirmation on reverting a standard theme - message"),
+            NSLocalizedString(@"You can’t undo this action.",
+                              "Asking user for confirmation on reverting a standard theme - informative text")) ) {
         const auto &theme_name = m_ThemeNames.at(m_SelectedTheme);
         if( m_Manager->DiscardThemeChanges(theme_name) ) {
             [self reloadSelectedTheme];
@@ -606,15 +599,11 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
 - (void)onRevertAllClicked:(id) [[maybe_unused]] sender
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText = NSLocalizedString(@"Are you sure you want to revert all built-in themes to their defaults?",
-                                          "Asking user for confirmation on reverting all standard themes - message");
-    alert.informativeText =
-        NSLocalizedString(@"Custom themes will be kept. You can’t undo this action.",
-                          "Asking user for confirmation on reverting all standard themes - informative text");
-    [alert addButtonWithTitle:NSLocalizedString(@"Yes", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    if( [alert runModal] == NSAlertFirstButtonReturn ) {
+    if( NCSettingsConfirmDestructive(
+            NSLocalizedString(@"Are you sure you want to revert all built-in themes to their defaults?",
+                              "Asking user for confirmation on reverting all standard themes - message"),
+            NSLocalizedString(@"Custom themes will be kept. You can’t undo this action.",
+                              "Asking user for confirmation on reverting all standard themes - informative text")) ) {
         if( m_Manager->DiscardAllThemesChanges() ) {
             [self reloadAll];
         }

@@ -217,20 +217,16 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 
 - (IBAction)OnFSAccessReset:(id) [[maybe_unused]] _sender
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText =
-        NSLocalizedStringFromTable(@"Are you sure you want to reset granted filesystem access?",
-                                   @"Preferences",
-                                   "Message text asking if user really wants to reset current file system access");
-    alert.informativeText =
-        NSLocalizedStringFromTable(@"This will cause NC Fork to ask you for access when necessary.",
-                                   @"Preferences",
-                                   "Informative text saying that NC Fork will ask for filesystem access when need it");
-    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    [[alert.buttons objectAtIndex:0] setKeyEquivalent:@""];
-    if( [alert runModal] == NSAlertFirstButtonReturn )
+    if( NCSettingsConfirmDestructive(
+            NSLocalizedStringFromTable(@"Are you sure you want to reset granted filesystem access?",
+                                       @"Preferences",
+                                       "Message text asking if user really wants to reset current file system access"),
+            NSLocalizedStringFromTable(
+                @"This will cause NC Fork to ask you for access when necessary.",
+                @"Preferences",
+                "Informative text saying that NC Fork will ask for filesystem access when need it")) ) {
         SandboxManager::Instance().ResetBookmarks();
+    }
 }
 
 @end

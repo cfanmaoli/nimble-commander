@@ -7108,6 +7108,23 @@
           }
         }
       }
+    },
+    "No Matching Hotkeys": {
+      "comment": "Empty state label when no hotkeys match",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Matching Hotkeys"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的快捷键"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

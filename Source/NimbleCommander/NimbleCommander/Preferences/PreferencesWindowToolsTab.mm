@@ -144,16 +144,11 @@ void ConfigureAccessoryButton(NSButton *_button,
 
 bool AskUserToDeleteTool()
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText = NSLocalizedString(@"Are you sure you want to remove this tool?",
-                                          "Asking the user for confirmation on deleting the external tool - message");
-    alert.informativeText =
+    return NCSettingsConfirmDestructive(
+        NSLocalizedString(@"Are you sure you want to remove this tool?",
+                          "Asking the user for confirmation on deleting the external tool - message"),
         NSLocalizedString(@"This operation is not reversible.",
-                          "Asking the user for confirmation on deleting the external tool - message");
-    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    [alert.buttons objectAtIndex:0].keyEquivalent = @"";
-    return [alert runModal] == NSAlertFirstButtonReturn;
+                          "Asking the user for confirmation on deleting the external tool - message"));
 }
 
 NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nullable _accessory)

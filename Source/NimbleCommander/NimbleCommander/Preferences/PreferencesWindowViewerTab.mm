@@ -219,20 +219,16 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 
 - (IBAction)ClearHistory:(id) [[maybe_unused]] _sender
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText =
-        NSLocalizedStringFromTable(@"Are you sure you want to clear saved file states?",
-                                   @"Preferences",
-                                   "Message text asking if user really wants to clear saved viewer file states");
-    alert.informativeText =
-        NSLocalizedStringFromTable(@"This will erase stored positions, encodings, selections, etc.",
-                                   @"Preferences",
-                                   "Informative text displayed when the user is going to clear saved file state");
-    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    [[alert.buttons objectAtIndex:0] setKeyEquivalent:@""];
-    if( [alert runModal] == NSAlertFirstButtonReturn )
+    if( NCSettingsConfirmDestructive(
+            NSLocalizedStringFromTable(@"Are you sure you want to clear saved file states?",
+                                       @"Preferences",
+                                       "Message text asking if user really wants to clear saved viewer file states"),
+            NSLocalizedStringFromTable(
+                @"This will erase stored positions, encodings, selections, etc.",
+                @"Preferences",
+                "Informative text displayed when the user is going to clear saved file state")) ) {
         m_History->ClearHistory();
+    }
 }
 
 @end

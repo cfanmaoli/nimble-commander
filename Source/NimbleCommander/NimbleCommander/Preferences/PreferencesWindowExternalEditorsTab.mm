@@ -16,16 +16,11 @@ static const NSUserInterfaceItemIdentifier g_MaskColumnID = @"editor.mask";
 
 static bool AskUserToDeleteEditor()
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText = NSLocalizedString(@"Are you sure you want to remove this editor?",
-                                          "Asking the user for confirmation on deleting the external editor - message");
-    alert.informativeText =
+    return NCSettingsConfirmDestructive(
+        NSLocalizedString(@"Are you sure you want to remove this editor?",
+                          "Asking the user for confirmation on deleting the external editor - message"),
         NSLocalizedString(@"This operation is not reversible.",
-                          "Asking the user for confirmation on deleting the external editor - informative text");
-    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    [alert.buttons objectAtIndex:0].keyEquivalent = @"";
-    return [alert runModal] == NSAlertFirstButtonReturn;
+                          "Asking the user for confirmation on deleting the external editor - informative text"));
 }
 
 @interface PreferencesWindowExternalEditorsTab ()
