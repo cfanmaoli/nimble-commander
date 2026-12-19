@@ -1,4 +1,5 @@
 // Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
+#include <CUI/OverlayScrollView.h>
 #include <Utility/VolumeInformation.h>
 #include <Utility/NSTimer+Tolerance.h>
 #include <Utility/NativeFSManager.h>
@@ -185,8 +186,7 @@ static NSString *Bool2ToString(const bool b[2])
     [tab_view addTabViewItem:basic_tab];
 
     // Advanced tab
-    NSScrollView *const adv_scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0., 0., 330., 380.)];
-    adv_scroll.scrollerStyle = NSScrollerStyleOverlay;
+    NCOverlayScrollView *const adv_scroll = [[NCOverlayScrollView alloc] initWithFrame:NSMakeRect(0., 0., 330., 380.)];
     adv_scroll.hasVerticalScroller = true;
     adv_scroll.hasHorizontalScroller = false;
     adv_scroll.autohidesScrollers = true;

@@ -1,5 +1,6 @@
 // Copyright (C) 2015-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Base/KeyCodes.h>
+#include <CUI/OverlayScrollView.h>
 using namespace nc::base::keycodes;
 #include <Utility/SheetWithHotkeys.h>
 #include "BatchRenamingDialog.h"
@@ -604,11 +605,10 @@ using SourceReverseMappingStorage =
     self.CounterDigits = digits_popup;
 
     // --- Preview Table ---
-    NSScrollView *const scroll_view = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    NCOverlayScrollView *const scroll_view = [[NCOverlayScrollView alloc] initWithFrame:NSZeroRect];
     scroll_view.translatesAutoresizingMaskIntoConstraints = false;
     scroll_view.toolTip = @"^I";
     scroll_view.borderType = NSBezelBorder;
-    scroll_view.scrollerStyle = NSScrollerStyleOverlay;
     scroll_view.hasVerticalScroller = true;
     scroll_view.hasHorizontalScroller = true;
     scroll_view.autohidesScrollers = true;

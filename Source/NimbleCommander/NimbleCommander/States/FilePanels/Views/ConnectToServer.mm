@@ -1,5 +1,6 @@
 // Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ConnectToServer.h"
+#include <CUI/OverlayScrollView.h>
 #include "FTPConnectionSheetController.h"
 #include "SFTPConnectionSheetController.h"
 #include "NetworkShareSheetController.h"
@@ -138,9 +139,8 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
     path_col.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
     [tbl addTableColumn:path_col];
 
-    NSScrollView *const scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    NCOverlayScrollView *const scroll = [[NCOverlayScrollView alloc] initWithFrame:NSZeroRect];
     scroll.translatesAutoresizingMaskIntoConstraints = false;
-    scroll.scrollerStyle = NSScrollerStyleOverlay;
     scroll.hasVerticalScroller = true;
     scroll.hasHorizontalScroller = false;
     scroll.autohidesScrollers = true;

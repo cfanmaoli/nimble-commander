@@ -6,6 +6,7 @@
 #include "TextModeWorkingSetHighlighting.h"
 #include "TextModeFrame.h"
 #include "Highlighting/SettingsStorage.h"
+#include <CUI/OverlayScrollView.h>
 
 #include <cmath>
 #include <iostream>
@@ -17,7 +18,7 @@ static const auto g_TextModeTabSpaces = 4;
 static const auto g_TextModeWrappingWidth = 10000.;
 static const auto g_TextModeTopInset = 4.;
 static const auto g_TextModeLeftInset = 4.;
-static const auto g_TextModeRightInset = 4.;
+static const auto g_TextModeRightInset = 10.;
 static const auto g_TextModeSyncHighlightingThreshold = std::chrono::milliseconds{0};
 
 struct TextModeScrollPosition {
@@ -69,7 +70,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     int m_HorizontalCharsOffset; // horizontal offset/scroll in monowidth chars
     CGPoint m_PxOffset;          // smooth offset in pixels
 
-    NSScroller *m_VerticalScroller;
+    NCFloatingScrollbar *m_VerticalScroller;
 }
 
 @synthesize delegate;
@@ -95,12 +96,13 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         m_PxOffset = CGPointMake(0., 0.);
         m_EnableSyntaxHighlighting = _highlighting_enabled;
 
-        m_VerticalScroller = [[NSScroller alloc] initWithFrame:NSMakeRect(0, 0, 15, 100)];
-        m_VerticalScroller.scrollerStyle = NSScrollerStyleOverlay;
-        m_VerticalScroller.enabled = true;
-        m_VerticalScroller.target = self;
-        m_VerticalScroller.action = @selector(onVerticalScroll:);
+        m_VerticalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
         m_VerticalScroller.translatesAutoresizingMaskIntoConstraints = false;
+        __weak NCViewerTextModeView *const weak_self = self;
+        m_VerticalScroller.onScrollToFraction = ^(CGFloat _fraction) {
+          if( NCViewerTextModeView *const strong_self = weak_self )
+              [strong_self scrollToVerticalFraction:_fraction];
+        };
         [self addSubview:m_VerticalScroller];
 
         NSDictionary *views = NSDictionaryOfVariableBindings(m_VerticalScroller);
@@ -191,8 +193,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 - (NSSize)contentsSize
 {
     using namespace nc::viewer;
-    auto width =
-        self.bounds.size.width - g_TextModeLeftInset - g_TextModeRightInset - m_VerticalScroller.bounds.size.width;
+    auto width = self.bounds.size.width - g_TextModeLeftInset - g_TextModeRightInset;
     auto height = self.bounds.size.height;
 
     return NSMakeSize(width, height);
@@ -697,35 +698,20 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 {
     const auto scroll_pos =
         CalculateScrollPosition(*m_Frame, *m_Backend, self.contentsSize, m_VerticalLineOffset, m_PxOffset.y);
-    m_VerticalScroller.doubleValue = scroll_pos.position;
-    m_VerticalScroller.knobProportion = scroll_pos.proportion;
-    m_VerticalScroller.hidden = scroll_pos.proportion >= 1.0;
+    [m_VerticalScroller updateProportion:scroll_pos.proportion fraction:scroll_pos.position];
+    m_VerticalScroller.hidden = scroll_pos.proportion >= 1.0 - 1e-4;
 }
 
-- (void)onVerticalScroll:(id _Nonnull)_sender
+- (void)scrollToVerticalFraction:(CGFloat)_fraction
 {
-    switch( m_VerticalScroller.hitPart ) {
-        case NSScrollerIncrementPage:
-            [self pageDown:_sender];
-            break;
-        case NSScrollerDecrementPage:
-            [self pageUp:_sender];
-            break;
-        case NSScrollerKnob: {
-            if( m_Backend->IsFullCoverage() ) {
-                const auto offset = CalculateVerticalPxPositionFromScrollPosition(
-                    *m_Frame, self.contentsSize, m_VerticalScroller.doubleValue);
-                [self scrollToVerticalPxPosition:offset];
-            }
-            else {
-                const auto offset = CalculateGlobalBytesOffsetFromScrollPosition(
-                    *m_Frame, *m_Backend, self.contentsSize, m_VerticalLineOffset, m_VerticalScroller.doubleValue);
-                [self scrollToGlobalBytesOffset:offset];
-            }
-            break;
-        }
-        default:
-            break;
+    if( m_Backend->IsFullCoverage() ) {
+        const auto offset = CalculateVerticalPxPositionFromScrollPosition(*m_Frame, self.contentsSize, _fraction);
+        [self scrollToVerticalPxPosition:offset];
+    }
+    else {
+        const auto offset = CalculateGlobalBytesOffsetFromScrollPosition(
+            *m_Frame, *m_Backend, self.contentsSize, m_VerticalLineOffset, _fraction);
+        [self scrollToGlobalBytesOffset:offset];
     }
 }
 
@@ -809,7 +795,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
                                          ? m_Frame->Line(m_VerticalLineOffset).BytesStart()
                                          : 0) +
                                     m_Frame->WorkingSet().GlobalOffset();
-        const auto scroll_position = m_VerticalScroller.doubleValue;
+        const auto scroll_position = m_VerticalScroller.fraction;
 
         [self.delegate textModeView:self
             didScrollAtGlobalBytePosition:bytes_position

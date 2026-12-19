@@ -1,5 +1,6 @@
 // Copyright (C) 2017-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "FavoritesWindowController.h"
+#include <CUI/OverlayScrollView.h>
 #include "FavoriteComposing.h"
 #include "Favorites.h"
 #include "FilesDraggingSource.h"
@@ -99,9 +100,8 @@ static const auto g_FavoritesWindowControllerDragDataType = @"com.magnumbytes.nc
     loc_col.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
     [tbl addTableColumn:loc_col];
 
-    NSScrollView *const scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    NCOverlayScrollView *const scroll = [[NCOverlayScrollView alloc] initWithFrame:NSZeroRect];
     scroll.translatesAutoresizingMaskIntoConstraints = false;
-    scroll.scrollerStyle = NSScrollerStyleOverlay;
     scroll.hasVerticalScroller = true;
     scroll.hasHorizontalScroller = false;
     scroll.autohidesScrollers = true;

@@ -5,6 +5,25 @@
 #include <Cocoa/Cocoa.h>
 
 /**
+ * A floating, pill-style overlay scrollbar with a minimum draggable thumb length.
+ * Non-pill regions pass mouse events through to underlying content.
+ */
+@interface NCFloatingScrollbar : NSView
+
+- (instancetype _Nullable)initWithHorizontal:(bool)_horizontal;
+
++ (CGFloat)stripThickness;
+
+@property(nonatomic, readonly) bool isHorizontal;
+@property(nonatomic, readonly) CGFloat fraction;
+@property(nonatomic, readonly) CGFloat proportion;
+@property(nonatomic, copy, nullable) void (^onScrollToFraction)(CGFloat fraction);
+
+- (void)updateProportion:(CGFloat)_proportion fraction:(CGFloat)_fraction;
+
+@end
+
+/**
  * An NSScrollView that enforces translucent overlay scrollbars with a floating rounded thumb
  * and a minimum draggable thumb length, preventing space-consuming legacy scrollbar tracks
  * when an external mouse is attached or system scroller preferences change.

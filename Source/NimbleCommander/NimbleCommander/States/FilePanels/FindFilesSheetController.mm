@@ -3,11 +3,11 @@
 #include <Base/DispatchGroup.h>
 #include <Base/dispatch_cpp.h>
 #include <Config/Json.h>
+#include <CUI/OverlayScrollView.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Core/VFSInstanceManager.h>
 #include <NimbleCommander/Core/VFSInstancePromise.h>
 #include <NimbleCommander/States/FilePanels/PanelAux.h>
-#include <NimbleCommander/States/FilePanels/PanelView.h>
 #include <Panel/FindFilesData.h>
 #include <Utility/ByteCountFormatter.h>
 #include <Utility/Encodings.h>
@@ -747,7 +747,7 @@ private:
     self.progressIndicator = spinner;
 
     // Results table
-    NSScrollView *const scroll_view = [[NCPanelOverlayScrollView alloc] initWithFrame:NSZeroRect];
+    NSScrollView *const scroll_view = [[NCOverlayScrollView alloc] initWithFrame:NSZeroRect];
     scroll_view.translatesAutoresizingMaskIntoConstraints = false;
     scroll_view.borderType = NSBezelBorder;
     scroll_view.hasVerticalScroller = true;

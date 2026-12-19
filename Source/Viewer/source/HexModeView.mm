@@ -2,6 +2,7 @@
 #include "HexModeView.h"
 #include "HexModeFrame.h"
 #include "HexModeLayout.h"
+#include <CUI/OverlayScrollView.h>
 
 #include <Base/algo.h>
 #include <Base/CFRange.h>
@@ -20,7 +21,7 @@ static const double g_HexModeViewTopInset = 1.;
     std::shared_ptr<const nc::viewer::HexModeFrame> m_Frame;
     nc::utility::FontGeometryInfo m_FontInfo;
     std::unique_ptr<nc::viewer::HexModeLayout> m_Layout;
-    NSScroller *m_VerticalScroller;
+    NCFloatingScrollbar *m_VerticalScroller;
     std::vector<CFRange> m_SearchHighlightRanges;
 }
 
@@ -47,12 +48,13 @@ static const double g_HexModeViewTopInset = 1.;
         layout_source.scroll_offset = nc::viewer::HexModeLayout::ScrollOffset{};
         m_Layout = std::make_unique<nc::viewer::HexModeLayout>(layout_source);
 
-        m_VerticalScroller = [[NSScroller alloc] initWithFrame:NSMakeRect(0, 0, 15, 100)];
-        m_VerticalScroller.scrollerStyle = NSScrollerStyleOverlay;
-        m_VerticalScroller.enabled = true;
-        m_VerticalScroller.target = self;
-        m_VerticalScroller.action = @selector(onVerticalScroll:);
+        m_VerticalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
         m_VerticalScroller.translatesAutoresizingMaskIntoConstraints = false;
+        __weak NCViewerHexModeView *const weak_self = self;
+        m_VerticalScroller.onScrollToFraction = ^(CGFloat _fraction) {
+          if( NCViewerHexModeView *const strong_self = weak_self )
+              [strong_self scrollToVerticalFraction:_fraction];
+        };
         [self addSubview:m_VerticalScroller];
 
         NSDictionary *views = NSDictionaryOfVariableBindings(m_VerticalScroller);
@@ -135,9 +137,8 @@ static const double g_HexModeViewTopInset = 1.;
 - (void)syncVerticalScrollerPosition
 {
     const auto scroll_pos = m_Layout->CalcScrollerPosition();
-    m_VerticalScroller.doubleValue = scroll_pos.position;
-    m_VerticalScroller.knobProportion = scroll_pos.proportion;
-    m_VerticalScroller.hidden = scroll_pos.proportion >= 1.0;
+    [m_VerticalScroller updateProportion:scroll_pos.proportion fraction:scroll_pos.position];
+    m_VerticalScroller.hidden = scroll_pos.proportion >= 1.0 - 1e-4;
 }
 
 - (void)moveUp:(id _Nullable) [[maybe_unused]] _sender
@@ -172,25 +173,12 @@ static const double g_HexModeViewTopInset = 1.;
     [self scrollPositionDidChange];
 }
 
-- (void)onVerticalScroll:(id _Nullable)_sender
+- (void)scrollToVerticalFraction:(CGFloat)_fraction
 {
-    switch( m_VerticalScroller.hitPart ) {
-        case NSScrollerIncrementPage:
-            [self pageDown:_sender];
-            break;
-        case NSScrollerDecrementPage:
-            [self pageUp:_sender];
-            break;
-        case NSScrollerKnob: {
-            auto scroller_pos = nc::viewer::HexModeLayout::ScrollerPosition{
-                .position = m_VerticalScroller.doubleValue, .proportion = m_VerticalScroller.knobProportion};
-            const auto offset = m_Layout->CalcGlobalOffsetForScrollerPosition(scroller_pos);
-            [self scrollToGlobalBytesOffset:offset];
-            break;
-        }
-        default:
-            break;
-    }
+    const auto scroller_pos =
+        nc::viewer::HexModeLayout::ScrollerPosition{.position = _fraction, .proportion = m_VerticalScroller.proportion};
+    const auto offset = m_Layout->CalcGlobalOffsetForScrollerPosition(scroller_pos);
+    [self scrollToGlobalBytesOffset:offset];
 }
 
 /**
@@ -404,7 +392,7 @@ static const double g_HexModeViewTopInset = 1.;
 
     if( self.delegate ) { // this can be called from the constructor where we don't have a delegate
         const auto bytes_position = m_Layout->CalcGlobalOffset();
-        const auto scroll_position = m_VerticalScroller.doubleValue;
+        const auto scroll_position = m_VerticalScroller.fraction;
         [self.delegate hexModeView:self
             didScrollAtGlobalBytePosition:bytes_position
                      withScrollerPosition:scroll_position];

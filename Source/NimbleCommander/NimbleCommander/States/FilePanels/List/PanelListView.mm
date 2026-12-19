@@ -11,6 +11,7 @@
 #include <Panel/PanelDataSortMode.h>
 
 #include "../Helpers/IconRepositoryCleaner.h"
+#include <CUI/OverlayScrollView.h>
 #include "../PanelView.h"
 #include "Layout.h"
 #include "PanelListViewDateTimeView.h"
@@ -135,7 +136,7 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
 
         [self calculateItemLayout];
 
-        m_ScrollView = [[NCPanelOverlayScrollView alloc] initWithFrame:_frame];
+        m_ScrollView = [[NCOverlayScrollView alloc] initWithFrame:_frame];
         m_ScrollView.translatesAutoresizingMaskIntoConstraints = false;
         m_ScrollView.wantsLayer = true;
         m_ScrollView.layer.drawsAsynchronously = false;

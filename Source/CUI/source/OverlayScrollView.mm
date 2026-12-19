@@ -33,35 +33,35 @@
 
 @end
 
-@interface NCOverlayScrollView ()
-- (void)scrollToVisualFraction:(CGFloat)_fraction horizontal:(bool)_horizontal;
-@end
-
-@interface NCPanelFloatingScrollbar : NSView
-- (instancetype)initWithOwner:(NCOverlayScrollView *)_owner horizontal:(bool)_horizontal;
-- (void)updateProportion:(CGFloat)_proportion fraction:(CGFloat)_fraction;
-@end
-
-@implementation NCPanelFloatingScrollbar {
-    __weak NCOverlayScrollView *m_Owner;
+@implementation NCFloatingScrollbar {
     bool m_IsHorizontal;
     CGFloat m_Proportion;
     CGFloat m_Fraction;
     bool m_Hovered;
     bool m_Dragging;
     NSTrackingArea *m_TrackingArea;
+    void (^m_OnScrollToFraction)(CGFloat);
 }
+
+@synthesize isHorizontal = m_IsHorizontal;
+@synthesize fraction = m_Fraction;
+@synthesize proportion = m_Proportion;
+@synthesize onScrollToFraction = m_OnScrollToFraction;
 
 static constexpr CGFloat kBarStripThickness = 15.0;
 static constexpr CGFloat kBarEndPad = 3.0;
 static constexpr CGFloat kBarMinThumbLen = 40.0;
 static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
-- (instancetype)initWithOwner:(NCOverlayScrollView *)_owner horizontal:(bool)_horizontal
++ (CGFloat)stripThickness
+{
+    return kBarStripThickness;
+}
+
+- (instancetype)initWithHorizontal:(bool)_horizontal
 {
     self = [super initWithFrame:NSZeroRect];
     if( self ) {
-        m_Owner = _owner;
         m_IsHorizontal = _horizontal;
         m_Proportion = 1.0;
         m_Fraction = 0.0;
@@ -129,10 +129,14 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
 - (void)scrollWheel:(NSEvent *)_event
 {
-    if( NSView *const doc = m_Owner.documentView )
-        [doc scrollWheel:_event];
-    else
-        [self.superview scrollWheel:_event];
+    if( NSScrollView *const sv =
+            [self.superview isKindOfClass:NSScrollView.class] ? static_cast<NSScrollView *>(self.superview) : nil ) {
+        if( NSView *const doc = sv.documentView ) {
+            [doc scrollWheel:_event];
+            return;
+        }
+    }
+    [self.superview scrollWheel:_event];
 }
 
 - (NSView *)hitTest:(NSPoint)_point
@@ -226,8 +230,7 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
 - (void)mouseDown:(NSEvent *)_event
 {
-    NCOverlayScrollView *const owner = m_Owner;
-    if( !owner || !self.window )
+    if( !self.window )
         return;
 
     CGFloat track_len = 0.0;
@@ -249,7 +252,8 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
         const CGFloat clicked_fraction =
             std::clamp<CGFloat>((start_coord - kBarEndPad - (thumb_len * 0.5)) / travel, 0.0, 1.0);
         drag_start_fraction = clicked_fraction;
-        [owner scrollToVisualFraction:clicked_fraction horizontal:m_IsHorizontal];
+        if( m_OnScrollToFraction )
+            m_OnScrollToFraction(clicked_fraction);
     }
 
     [self setNeedsDisplay:YES];
@@ -281,7 +285,8 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
         const CGFloat coord = m_IsHorizontal ? pt.x : pt.y;
         const CGFloat delta = (coord - drag_start_coord) / cur_travel;
         const CGFloat target_fraction = std::clamp<CGFloat>(drag_start_fraction + delta, 0.0, 1.0);
-        [owner scrollToVisualFraction:target_fraction horizontal:m_IsHorizontal];
+        if( m_OnScrollToFraction )
+            m_OnScrollToFraction(target_fraction);
     }
 
     m_Dragging = false;
@@ -298,8 +303,8 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 @end
 
 @implementation NCOverlayScrollView {
-    NCPanelFloatingScrollbar *m_VBar;
-    NCPanelFloatingScrollbar *m_HBar;
+    NCFloatingScrollbar *m_VBar;
+    NCFloatingScrollbar *m_HBar;
     __weak NSView *m_ObservedDocView;
     bool m_UpdatingBars;
 }
@@ -312,8 +317,17 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
         self.contentView.postsBoundsChangedNotifications = true;
         self.contentView.postsFrameChangedNotifications = true;
 
-        m_VBar = [[NCPanelFloatingScrollbar alloc] initWithOwner:self horizontal:false];
-        m_HBar = [[NCPanelFloatingScrollbar alloc] initWithOwner:self horizontal:true];
+        m_VBar = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
+        m_HBar = [[NCFloatingScrollbar alloc] initWithHorizontal:true];
+        __weak NCOverlayScrollView *const weak_self = self;
+        m_VBar.onScrollToFraction = ^(CGFloat _fraction) {
+          if( NCOverlayScrollView *const strong_self = weak_self )
+              [strong_self scrollToVisualFraction:_fraction horizontal:false];
+        };
+        m_HBar.onScrollToFraction = ^(CGFloat _fraction) {
+          if( NCOverlayScrollView *const strong_self = weak_self )
+              [strong_self scrollToVisualFraction:_fraction horizontal:true];
+        };
         [self addSubview:m_VBar];
         [self addSubview:m_HBar];
 

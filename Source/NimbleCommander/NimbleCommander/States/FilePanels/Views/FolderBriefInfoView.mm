@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Nimble Commander-Fork contributors. Subject to GNU General Public License version 3.
 #include "FolderBriefInfoView.h"
-#include "../PanelView.h"
+#include <CUI/OverlayScrollView.h>
 #include <Base/dispatch_cpp.h>
 #include <Utility/ByteCountFormatter.h>
 #include <Utility/StringExtras.h>
@@ -158,7 +158,7 @@ NSString *FormatContentsSummary(const nc::panel::FolderDirectContents &_c)
 
 - (void)buildUI
 {
-    m_ScrollView = [[NCPanelOverlayScrollView alloc] initWithFrame:self.bounds];
+    m_ScrollView = [[NCOverlayScrollView alloc] initWithFrame:self.bounds];
     m_ScrollView.translatesAutoresizingMaskIntoConstraints = NO;
     m_ScrollView.hasVerticalScroller = YES;
     m_ScrollView.hasHorizontalScroller = NO;

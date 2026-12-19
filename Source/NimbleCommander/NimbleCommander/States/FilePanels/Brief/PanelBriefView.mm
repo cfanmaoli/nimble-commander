@@ -3,6 +3,7 @@
 #include <VFS/VFS.h>
 #include <Base/algo.h>
 #include <Utility/FontExtras.h>
+#include <CUI/OverlayScrollView.h>
 #include <Panel/PanelData.h>
 #include <Panel/PanelDataSortMode.h>
 #include "../PanelView.h"
@@ -139,7 +140,7 @@ BuildItemsLayout(NSFont *_font, PanelBriefViewColumnsLayout _layout, NSUInteger 
 
     m_IconsRepository = &_ir;
 
-    m_ScrollView = [[NCPanelOverlayScrollView alloc] initWithFrame:frameRect];
+    m_ScrollView = [[NCOverlayScrollView alloc] initWithFrame:frameRect];
     m_ScrollView.translatesAutoresizingMaskIntoConstraints = false;
     m_ScrollView.wantsLayer = true;
     m_ScrollView.hasVerticalScroller = false;
