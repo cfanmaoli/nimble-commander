@@ -38,6 +38,7 @@
 		CF39898D2B4162A5006103C1 /* WriteAtomically.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989682B4162A5006103C1 /* WriteAtomically.h */; };
 		CF39898E2B4162A5006103C1 /* PosixFilesystemImpl.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989692B4162A5006103C1 /* PosixFilesystemImpl.h */; };
 		CF39898F2B4162A5006103C1 /* CFString.h in Headers */ = {isa = PBXBuildFile; fileRef = CF39896A2B4162A5006103C1 /* CFString.h */; };
+		A17E20260000000000000043 /* BulkAttrCursor.h in Headers */ = {isa = PBXBuildFile; fileRef = A17E20260000000000000041 /* BulkAttrCursor.h */; };
 		CF3989902B4162A5006103C1 /* CloseFrom.h in Headers */ = {isa = PBXBuildFile; fileRef = CF39896B2B4162A5006103C1 /* CloseFrom.h */; };
 		CF3989912B4162A5006103C1 /* StringsBulk.h in Headers */ = {isa = PBXBuildFile; fileRef = CF39896C2B4162A5006103C1 /* StringsBulk.h */; };
 		CF3989922B4162A5006103C1 /* SerialQueue.h in Headers */ = {isa = PBXBuildFile; fileRef = CF39896D2B4162A5006103C1 /* SerialQueue.h */; };
@@ -64,6 +65,7 @@
 
 /* Begin PBXFileReference section */
 		CF0A49F125252C40008EC7B0 /* CloseFrom.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = CloseFrom.cpp; path = source/CloseFrom.cpp; sourceTree = "<group>"; };
+		A17E20260000000000000042 /* BulkAttrCursor_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = BulkAttrCursor_UT.cpp; sourceTree = "<group>"; };
 		CF0A49F3252530D2008EC7B0 /* CloseFrom_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = CloseFrom_UT.cpp; sourceTree = "<group>"; };
 		CF19B3ED2544B94800838B45 /* ScopedObservable.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = ScopedObservable.cpp; path = source/ScopedObservable.cpp; sourceTree = "<group>"; };
 		CF19B4392544BD2400838B45 /* SerialQueue.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = SerialQueue.cpp; path = source/SerialQueue.cpp; sourceTree = "<group>"; };
@@ -106,6 +108,7 @@
 		CF3989682B4162A5006103C1 /* WriteAtomically.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = WriteAtomically.h; path = include/Base/WriteAtomically.h; sourceTree = "<group>"; };
 		CF3989692B4162A5006103C1 /* PosixFilesystemImpl.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PosixFilesystemImpl.h; path = include/Base/PosixFilesystemImpl.h; sourceTree = "<group>"; };
 		CF39896A2B4162A5006103C1 /* CFString.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = CFString.h; path = include/Base/CFString.h; sourceTree = "<group>"; };
+		A17E20260000000000000041 /* BulkAttrCursor.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = BulkAttrCursor.h; path = include/Base/BulkAttrCursor.h; sourceTree = "<group>"; };
 		CF39896B2B4162A5006103C1 /* CloseFrom.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = CloseFrom.h; path = include/Base/CloseFrom.h; sourceTree = "<group>"; };
 		CF39896C2B4162A5006103C1 /* StringsBulk.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = StringsBulk.h; path = include/Base/StringsBulk.h; sourceTree = "<group>"; };
 		CF39896D2B4162A5006103C1 /* SerialQueue.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SerialQueue.h; path = include/Base/SerialQueue.h; sourceTree = "<group>"; };
@@ -194,6 +197,7 @@
 				CFD231302AEDC6260000C7CF /* algo_UT.cpp */,
 				CF24E214229196E100C166FA /* CFPtr_UT.cpp */,
 				CF614AD11F9D8EF00005F2DB /* chained_strings_UT.cpp */,
+				A17E20260000000000000042 /* BulkAttrCursor_UT.cpp */,
 				CF0A49F3252530D2008EC7B0 /* CloseFrom_UT.cpp */,
 				CFDA17E52D4651F800EE375B /* Error_UT.mm */,
 				CF614ACD1F9D8EDC0005F2DB /* Hash_UT.cpp */,
@@ -243,6 +247,7 @@
 				CF39895D2B4162A5006103C1 /* CFStackAllocator.h */,
 				CF39896A2B4162A5006103C1 /* CFString.h */,
 				CF3989522B4162A5006103C1 /* chained_strings.h */,
+				A17E20260000000000000041 /* BulkAttrCursor.h */,
 				CF39896B2B4162A5006103C1 /* CloseFrom.h */,
 				CF39894F2B4162A5006103C1 /* CommonPaths.h */,
 				CF3989612B4162A5006103C1 /* debug.h */,
@@ -326,6 +331,7 @@
 				CF3989932B4162A5006103C1 /* variable_container.h in Headers */,
 				CF3989802B4162A5006103C1 /* mach_time.h in Headers */,
 				CF39897E2B4162A5006103C1 /* WhereIs.h in Headers */,
+				A17E20260000000000000043 /* BulkAttrCursor.h in Headers */,
 				CF3989902B4162A5006103C1 /* CloseFrom.h in Headers */,
 				CF3989922B4162A5006103C1 /* SerialQueue.h in Headers */,
 				CF39897D2B4162A5006103C1 /* DispatchGroup.h in Headers */,

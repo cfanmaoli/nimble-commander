@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Nimble Commander-Fork contributors. Subject to GNU General Public License version 3.
 #include "FolderBriefInfo.h"
+#include <Base/BulkAttrCursor.h>
 #include <Base/algo.h>
 #include <RoutedIO/RoutedIO.h>
 #include <algorithm>
@@ -208,79 +209,32 @@ std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::s
         if( retcount == 0 )
             break;
 
-        const char *entry_start = attr_buf.get();
-        const char *const buf_end = attr_buf.get() + kBufSize;
+        nc::base::BulkAttrBatch batch{attr_buf.get(), kBufSize, retcount};
+        nc::base::BulkAttrEntry entry;
         bool hit_budget = false;
-        for( int i = 0; i < retcount; ++i ) {
-            if( entry_start + sizeof(uint32_t) > buf_end )
-                return std::nullopt;
-            const char *field = entry_start;
-            uint32_t length = 0;
-            std::memcpy(&length, field, sizeof(length));
-            if( length < sizeof(uint32_t) + sizeof(attribute_set_t) || entry_start + length > buf_end )
-                return std::nullopt;
-            const char *const entry_end = entry_start + length;
-            entry_start = entry_end;
-            field += sizeof(uint32_t);
+        while( batch.Next(entry) ) {
+            if( entry.ReadError() != 0 )
+                continue;
 
-            attribute_set_t returned{};
-            std::memcpy(&returned, field, sizeof(returned));
-            field += sizeof(returned);
-
-            if( returned.commonattr & ATTR_CMN_ERROR ) {
-                if( field + sizeof(uint32_t) > entry_end )
-                    continue;
-                uint32_t err = 0;
-                std::memcpy(&err, field, sizeof(err));
-                field += sizeof(err);
-                if( err != 0 )
-                    continue;
-            }
-
-            std::string_view filename;
             const char *filename_cstr = nullptr;
-            if( returned.commonattr & ATTR_CMN_NAME ) {
-                if( field + sizeof(attrreference_t) > entry_end )
-                    continue;
-                attrreference_t name_ref{};
-                std::memcpy(&name_ref, field, sizeof(name_ref));
-                const char *const name_ptr = field + name_ref.attr_dataoffset;
-                if( name_ref.attr_dataoffset >= 0 && name_ptr >= field && name_ptr < entry_end &&
-                    name_ref.attr_length > 0 ) {
-                    const size_t max_len = static_cast<size_t>(entry_end - name_ptr);
-                    const size_t bounded_len = std::min<size_t>(name_ref.attr_length, max_len);
-                    const size_t str_len = ::strnlen(name_ptr, bounded_len);
-                    if( str_len < bounded_len )
-                        filename_cstr = name_ptr;
-                    filename = std::string_view{name_ptr, str_len};
-                }
-                field += sizeof(name_ref);
-            }
+            const std::string_view filename =
+                entry.HasCommon(ATTR_CMN_NAME) ? entry.ReadStringRef(&filename_cstr) : std::string_view{};
             if( filename.empty() || filename == "." || filename == ".." )
                 continue;
 
             fsobj_type_t obj_type = VNON;
-            if( returned.commonattr & ATTR_CMN_OBJTYPE ) {
-                if( field + sizeof(obj_type) > entry_end )
-                    continue;
-                std::memcpy(&obj_type, field, sizeof(obj_type));
-                field += sizeof(obj_type);
-            }
+            if( entry.HasCommon(ATTR_CMN_OBJTYPE) && !entry.Read(obj_type) )
+                continue;
 
             uint32_t flags = 0;
-            if( returned.commonattr & ATTR_CMN_FLAGS ) {
-                if( field + sizeof(flags) > entry_end )
-                    continue;
-                std::memcpy(&flags, field, sizeof(flags));
-                field += sizeof(flags);
-            }
+            if( entry.HasCommon(ATTR_CMN_FLAGS) && !entry.Read(flags) )
+                continue;
 
             uint64_t file_size = 0;
-            if( returned.fileattr & ATTR_FILE_TOTALSIZE ) {
-                if( field + sizeof(off_t) > entry_end )
-                    continue;
+            if( entry.HasFile(ATTR_FILE_TOTALSIZE) ) {
                 off_t raw_sz = 0;
-                std::memcpy(&raw_sz, field, sizeof(raw_sz));
+                if( !entry.Read(raw_sz) )
+                    continue;
                 if( raw_sz > 0 )
                     file_size = static_cast<uint64_t>(raw_sz);
             }
@@ -343,6 +297,8 @@ std::optional<FolderDirectContents> CollectNativeFolderDirectContentsFast(std::s
 
             ConsiderPreviewCandidate(top_heap, _max_preview, result.truncated, filename, is_dir, is_symlink, file_size);
         }
+        if( batch.Malformed() )
+            return std::nullopt;
         if( hit_budget )
             break;
     }

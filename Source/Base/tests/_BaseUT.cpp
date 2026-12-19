@@ -1,4 +1,5 @@
 #include "algo_UT.cpp"
+#include "BulkAttrCursor_UT.cpp"
 #include "CFPtr_UT.cpp"
 #include "chained_strings_UT.cpp"
 #include "CloseFrom_UT.cpp"

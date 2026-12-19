@@ -4,6 +4,7 @@
 #include <sys/errno.h>
 #include <sys/vnode.h>
 #include <sys/stat.h>
+#include <Base/BulkAttrCursor.h>
 #include <Base/algo.h>
 #include <Utility/PathManip.h>
 #include <Utility/FSEventsDirUpdate.h>
@@ -1483,7 +1484,6 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
 
         uint64_t local_size = 0;
         bool first_batch = true;
-        const char *const buf_end = _buf.data() + _buf.size();
         while( true ) {
             if( cancelled.load(std::memory_order_relaxed) || (_cancel_checker && _cancel_checker()) ) {
                 cancelled.store(true, std::memory_order_relaxed);
@@ -1502,76 +1502,36 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
             if( count == 0 )
                 break;
 
-            const char *entry_start = _buf.data();
-            for( int i = 0; i < count; ++i ) {
-                if( entry_start + sizeof(uint32_t) > buf_end )
-                    break;
-                uint32_t length = 0;
-                std::memcpy(&length, entry_start, sizeof(length));
-                if( length < sizeof(uint32_t) + sizeof(attribute_set_t) || entry_start + length > buf_end )
-                    break;
-                const char *const entry_end = entry_start + length;
-                const char *field = entry_start + sizeof(length);
-                entry_start = entry_end;
-
-                attribute_set_t returned{};
-                std::memcpy(&returned, field, sizeof(returned));
-                field += sizeof(returned);
-
-                if( (returned.commonattr & ATTR_CMN_ERROR) != 0 )
+            nc::base::BulkAttrBatch batch{_buf.data(), _buf.size(), count};
+            nc::base::BulkAttrEntry entry;
+            while( batch.Next(entry) ) {
+                if( entry.ReadError() != 0 )
                     continue;
 
                 const char *name = nullptr;
-                if( (returned.commonattr & ATTR_CMN_NAME) != 0 ) {
-                    if( field + sizeof(attrreference_t) > entry_end )
-                        continue;
-                    attrreference_t ref{};
-                    std::memcpy(&ref, field, sizeof(ref));
-                    const char *const cand = field + ref.attr_dataoffset;
-                    if( ref.attr_dataoffset < 0 || ref.attr_length == 0 || cand < field ||
-                        cand + ref.attr_length > entry_end || cand[ref.attr_length - 1] != '\0' )
-                        continue;
-                    name = cand;
-                    field += sizeof(ref);
-                }
-                else {
+                if( !entry.HasCommon(ATTR_CMN_NAME) || entry.ReadStringRef(&name).empty() || name == nullptr )
                     continue;
-                }
 
                 if( name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')) )
                     continue;
 
                 fsobj_type_t obj_type = VNON;
-                if( (returned.commonattr & ATTR_CMN_OBJTYPE) != 0 ) {
-                    if( field + sizeof(obj_type) > entry_end )
-                        continue;
-                    std::memcpy(&obj_type, field, sizeof(obj_type));
-                    field += sizeof(obj_type);
-                }
+                if( entry.HasCommon(ATTR_CMN_OBJTYPE) && !entry.Read(obj_type) )
+                    continue;
 
                 uint64_t file_id = 0;
-                if( (returned.commonattr & ATTR_CMN_FILEID) != 0 ) {
-                    if( field + sizeof(file_id) > entry_end )
-                        continue;
-                    std::memcpy(&file_id, field, sizeof(file_id));
-                    field += sizeof(file_id);
-                }
+                if( entry.HasCommon(ATTR_CMN_FILEID) && !entry.Read(file_id) )
+                    continue;
 
                 uint32_t link_count = 1;
-                if( (returned.fileattr & ATTR_FILE_LINKCOUNT) != 0 ) {
-                    if( field + sizeof(link_count) > entry_end )
-                        continue;
-                    std::memcpy(&link_count, field, sizeof(link_count));
-                    field += sizeof(link_count);
-                }
+                if( entry.HasFile(ATTR_FILE_LINKCOUNT) && !entry.Read(link_count) )
+                    continue;
 
                 off_t data_len = -1;
                 bool has_data_len = false;
-                if( (returned.fileattr & ATTR_FILE_DATALENGTH) != 0 ) {
-                    if( field + sizeof(data_len) > entry_end )
+                if( entry.HasFile(ATTR_FILE_DATALENGTH) ) {
+                    if( !entry.Read(data_len) )
                         continue;
-                    std::memcpy(&data_len, field, sizeof(data_len));
-                    field += sizeof(data_len);
                     has_data_len = true;
                 }
 
