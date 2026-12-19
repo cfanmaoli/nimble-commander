@@ -27,6 +27,7 @@ static bool AskUserToDeleteEditor()
 
 @property(nonatomic) NSTableView *tableView;
 @property(nonatomic) NSSegmentedControl *addRemove;
+@property(nonatomic) NSTextField *emptyLabel;
 
 @end
 
@@ -38,6 +39,7 @@ static bool AskUserToDeleteEditor()
 
 @synthesize tableView;
 @synthesize addRemove;
+@synthesize emptyLabel;
 
 - (instancetype)initWithEditorsStorage:(ExternalEditorsStorage &)_storage
 {
@@ -124,18 +126,43 @@ static bool AskUserToDeleteEditor()
     [caption setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
 
-    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 680., 380.)];
+    NCSettingsPageHeaderView *const header = [[NCSettingsPageHeaderView alloc] initWithFrame:NSZeroRect];
+    header.translatesAutoresizingMaskIntoConstraints = false;
+    [header setTitle:NSLocalizedStringFromTable(@"Editors", @"Preferences", "Editors pane header title")
+            subtitle:NSLocalizedStringFromTable(@"Configure external editors and file mask matching order.",
+                                                @"Preferences",
+                                                "Editors pane header subtitle")];
+
+    NSTextField *const empty_label = [NSTextField
+        labelWithString:NSLocalizedStringFromTable(@"No External Editors", @"Preferences", "Empty state label")];
+    empty_label.translatesAutoresizingMaskIntoConstraints = false;
+    empty_label.font = [NSFont systemFontOfSize:13.];
+    empty_label.textColor = NSColor.secondaryLabelColor;
+    empty_label.alignment = NSTextAlignmentCenter;
+    empty_label.hidden = true;
+    self.emptyLabel = empty_label;
+
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 680., 420.)];
+    [root addSubview:header];
     [root addSubview:scroll];
+    [root addSubview:empty_label];
     [root addSubview:seg];
     [root addSubview:caption];
 
     [NSLayoutConstraint activateConstraints:@[
+        [header.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [header.topAnchor constraintEqualToAnchor:root.topAnchor],
+
         [scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-        [scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.],
         [scroll.heightAnchor constraintGreaterThanOrEqualToConstant:200.],
         [scroll.bottomAnchor constraintLessThanOrEqualToAnchor:seg.topAnchor constant:-10.],
         [scroll.bottomAnchor constraintLessThanOrEqualToAnchor:caption.topAnchor constant:-8.],
+
+        [empty_label.centerXAnchor constraintEqualToAnchor:scroll.centerXAnchor],
+        [empty_label.centerYAnchor constraintEqualToAnchor:scroll.centerYAnchor],
 
         [seg.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
         [seg.bottomAnchor constraintLessThanOrEqualToAnchor:root.bottomAnchor],
@@ -205,6 +232,7 @@ static bool AskUserToDeleteEditor()
     const NSInteger row = self.tableView.selectedRow;
     const bool has_selection = row >= 0 && row < static_cast<NSInteger>(m_Editors.count);
     [self.addRemove setEnabled:has_selection forSegment:1];
+    self.emptyLabel.hidden = m_Editors.count > 0;
 }
 
 - (PreferencesWindowExternalEditorsTabNewEditorSheet *)createEditor

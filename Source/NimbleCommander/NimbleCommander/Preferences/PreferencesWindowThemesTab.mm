@@ -213,14 +213,26 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
     self.tableAdditionalMenu = [self buildAdditionalMenu];
 
-    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 420.)];
+    NCSettingsPageHeaderView *const header = [[NCSettingsPageHeaderView alloc] initWithFrame:NSZeroRect];
+    header.translatesAutoresizingMaskIntoConstraints = false;
+    [header setTitle:NSLocalizedStringFromTable(@"Themes", @"Preferences", "Themes pane header title")
+            subtitle:NSLocalizedStringFromTable(@"Customize colors, fonts, and automatic light/dark switching.",
+                                                @"Preferences",
+                                                "Themes pane header subtitle")];
+
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 460.)];
+    [root addSubview:header];
     [root addSubview:themes_scroll];
     [root addSubview:buttons];
     [root addSubview:outline_scroll];
 
     [NSLayoutConstraint activateConstraints:@[
+        [header.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [header.topAnchor constraintEqualToAnchor:root.topAnchor],
+
         [themes_scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-        [themes_scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [themes_scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.],
         [themes_scroll.widthAnchor constraintEqualToConstant:158.],
         [themes_scroll.bottomAnchor constraintEqualToAnchor:buttons.topAnchor constant:-10.],
 
@@ -229,7 +241,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
         [outline_scroll.leadingAnchor constraintEqualToAnchor:themes_scroll.trailingAnchor constant:12.],
         [outline_scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-        [outline_scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [outline_scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.],
         [outline_scroll.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
     ]];
 

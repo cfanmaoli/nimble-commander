@@ -1995,6 +1995,23 @@
         }
       }
     },
+    "Configure external editors and file mask matching order.": {
+      "comment": "Editors pane header subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Configure external editors and file mask matching order."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置外部编辑器与文件掩码匹配顺序。"
+          }
+        }
+      }
+    },
     "Configure interactive keyboard filtering and matching rules.": {
       "comment": "Panels quick search settings page description",
       "localizations": {
@@ -2229,6 +2246,23 @@
         }
       }
     },
+    "Customize colors, fonts, and automatic light/dark switching.": {
+      "comment": "Themes pane header subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Customize colors, fonts, and automatic light/dark switching."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义颜色、字体与自动深浅色切换。"
+          }
+        }
+      }
+    },
     "Customize list columns, brief/gallery views, and per-layout defaults.": {
       "comment": "Panels layouts settings page description",
       "localizations": {
@@ -2374,6 +2408,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "默认设置"
+          }
+        }
+      }
+    },
+    "Define custom external command-line tools and parameters.": {
+      "comment": "Tools pane header subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Define custom external command-line tools and parameters."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义外部命令行工具与启动参数。"
           }
         }
       }
@@ -4450,6 +4501,40 @@
         }
       }
     },
+    "No External Editors": {
+      "comment": "Empty state label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No External Editors"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无外部编辑器"
+          }
+        }
+      }
+    },
+    "No External Tools": {
+      "comment": "Empty state label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No External Tools"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无外部工具"
+          }
+        }
+      }
+    },
     "No Matching Hotkeys": {
       "comment": "Empty state label when no hotkeys match",
       "localizations": {
@@ -4479,6 +4564,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无匹配的设置项"
+          }
+        }
+      }
+    },
+    "No Tags": {
+      "comment": "Panels preferences: empty tags state",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Tags"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无标签"
           }
         }
       }
@@ -5517,6 +5619,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索"
+          }
+        }
+      }
+    },
+    "Search and customize keyboard shortcuts across NC Fork.": {
+      "comment": "Hotkeys pane header subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Search and customize keyboard shortcuts across NC Fork."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索并自定义 NC Fork 全局快捷键。"
           }
         }
       }

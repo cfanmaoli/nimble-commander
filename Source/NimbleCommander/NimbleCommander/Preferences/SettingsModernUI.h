@@ -117,7 +117,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+#ifdef __cplusplus
 // Displays a standardized destructive confirmation modal alert with non-default OK and Cancel buttons.
 BOOL NCSettingsConfirmDestructive(NSString *_message, NSString *_Nullable _informative);
+#endif
 
 NS_ASSUME_NONNULL_END

@@ -359,26 +359,47 @@ pub extern "C" fn nc_rg_validate_regex(
     err_buf: *mut c_char,
     err_buf_len: usize,
 ) -> c_int {
-    if pattern.is_null() {
-        write_error("pattern is null", err_buf, err_buf_len);
-        return -1;
-    }
-    let bytes = unsafe { slice::from_raw_parts(pattern as *const u8, pattern_len) };
-    let Ok(pat_str) = std::str::from_utf8(bytes) else {
-        write_error("pattern is not valid UTF-8", err_buf, err_buf_len);
-        return -1;
-    };
-    match build_matcher(pat_str, true, case_sensitive, whole_word) {
-        Ok(_) => 0,
-        Err(msg) => {
-            write_error(&msg, err_buf, err_buf_len);
-            -1
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if pattern.is_null() {
+            write_error("pattern is null", err_buf, err_buf_len);
+            return -1;
         }
-    }
+        let bytes = unsafe { slice::from_raw_parts(pattern as *const u8, pattern_len) };
+        let Ok(pat_str) = std::str::from_utf8(bytes) else {
+            write_error("pattern is not valid UTF-8", err_buf, err_buf_len);
+            return -1;
+        };
+        match build_matcher(pat_str, true, case_sensitive, whole_word) {
+            Ok(_) => 0,
+            Err(msg) => {
+                write_error(&msg, err_buf, err_buf_len);
+                -1
+            }
+        }
+    }))
+    .unwrap_or_else(|_| {
+        write_error("internal panic in nc_rg_validate_regex", err_buf, err_buf_len);
+        -1
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn nc_rg_search_dir(
+    opts: *const NcRgDirOptions,
+    out_stats: *mut NcRgDirStats,
+    err_buf: *mut c_char,
+    err_buf_len: usize,
+) -> c_int {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        nc_rg_search_dir_inner(opts, out_stats, err_buf, err_buf_len)
+    }))
+    .unwrap_or_else(|_| {
+        write_error("internal panic in nc_rg_search_dir", err_buf, err_buf_len);
+        -1
+    })
+}
+
+fn nc_rg_search_dir_inner(
     opts: *const NcRgDirOptions,
     out_stats: *mut NcRgDirStats,
     err_buf: *mut c_char,
@@ -640,6 +661,34 @@ pub extern "C" fn nc_rg_find_in_buffer(
     err_buf: *mut c_char,
     err_buf_len: usize,
 ) -> c_int {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        nc_rg_find_in_buffer_inner(
+            haystack,
+            haystack_len,
+            start_offset,
+            forward,
+            opts,
+            out_match,
+            err_buf,
+            err_buf_len,
+        )
+    }))
+    .unwrap_or_else(|_| {
+        write_error("internal panic in nc_rg_find_in_buffer", err_buf, err_buf_len);
+        -1
+    })
+}
+
+fn nc_rg_find_in_buffer_inner(
+    haystack: *const u8,
+    haystack_len: usize,
+    start_offset: usize,
+    forward: bool,
+    opts: *const NcRgBufferOptions,
+    out_match: *mut NcRgMatch,
+    err_buf: *mut c_char,
+    err_buf_len: usize,
+) -> c_int {
     if opts.is_null() || out_match.is_null() {
         write_error("null options or out_match", err_buf, err_buf_len);
         return -1;
@@ -762,6 +811,34 @@ pub extern "C" fn nc_rg_find_all_in_buffer(
     err_buf: *mut c_char,
     err_buf_len: usize,
 ) -> i64 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        nc_rg_find_all_in_buffer_inner(
+            haystack,
+            haystack_len,
+            opts,
+            out_matches,
+            max_matches,
+            out_total_count,
+            err_buf,
+            err_buf_len,
+        )
+    }))
+    .unwrap_or_else(|_| {
+        write_error("internal panic in nc_rg_find_all_in_buffer", err_buf, err_buf_len);
+        -1
+    })
+}
+
+fn nc_rg_find_all_in_buffer_inner(
+    haystack: *const u8,
+    haystack_len: usize,
+    opts: *const NcRgBufferOptions,
+    out_matches: *mut NcRgMatch,
+    max_matches: usize,
+    out_total_count: *mut usize,
+    err_buf: *mut c_char,
+    err_buf_len: usize,
+) -> i64 {
     if !out_total_count.is_null() {
         unsafe {
             *out_total_count = 0;
@@ -863,53 +940,61 @@ pub struct NcRgRegex {
 
 #[no_mangle]
 pub extern "C" fn nc_rg_regex_compile_full(pattern: *const c_char, pattern_len: usize) -> *mut NcRgRegex {
-    if pattern.is_null() && pattern_len != 0 {
-        return std::ptr::null_mut();
-    }
-    let pat_bytes = if pattern_len == 0 {
-        &[][..]
-    } else {
-        unsafe { slice::from_raw_parts(pattern as *const u8, pattern_len) }
-    };
-    let Ok(pat_str) = std::str::from_utf8(pat_bytes) else {
-        return std::ptr::null_mut();
-    };
-    // First validate the raw pattern directly with regex-syntax so unbalanced parens like `a)(?:b` cannot escape.
-    if regex_syntax::Parser::new().parse(pat_str).is_err() {
-        return std::ptr::null_mut();
-    }
-    let anchored = format!(r"\A(?:{})\z", pat_str);
-    let Ok(matcher) = RegexMatcherBuilder::new()
-        .multi_line(false)
-        .dot_matches_new_line(false)
-        .build(&anchored)
-    else {
-        return std::ptr::null_mut();
-    };
-    Box::into_raw(Box::new(NcRgRegex { matcher }))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if pattern.is_null() && pattern_len != 0 {
+            return std::ptr::null_mut();
+        }
+        let pat_bytes = if pattern_len == 0 {
+            &[][..]
+        } else {
+            unsafe { slice::from_raw_parts(pattern as *const u8, pattern_len) }
+        };
+        let Ok(pat_str) = std::str::from_utf8(pat_bytes) else {
+            return std::ptr::null_mut();
+        };
+        // First validate the raw pattern directly with regex-syntax so unbalanced parens like `a)(?:b` cannot escape.
+        if regex_syntax::Parser::new().parse(pat_str).is_err() {
+            return std::ptr::null_mut();
+        }
+        let anchored = format!(r"\A(?:{})\z", pat_str);
+        let Ok(matcher) = RegexMatcherBuilder::new()
+            .multi_line(false)
+            .dot_matches_new_line(false)
+            .build(&anchored)
+        else {
+            return std::ptr::null_mut();
+        };
+        Box::into_raw(Box::new(NcRgRegex { matcher }))
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]
 pub extern "C" fn nc_rg_regex_is_match(re: *const NcRgRegex, text: *const c_char, text_len: usize) -> bool {
-    if re.is_null() || (text.is_null() && text_len != 0) {
-        return false;
-    }
-    let compiled = unsafe { &*re };
-    let bytes = if text_len == 0 {
-        &[][..]
-    } else {
-        unsafe { slice::from_raw_parts(text as *const u8, text_len) }
-    };
-    compiled.matcher.is_match(bytes).unwrap_or(false)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if re.is_null() || (text.is_null() && text_len != 0) {
+            return false;
+        }
+        let compiled = unsafe { &*re };
+        let bytes = if text_len == 0 {
+            &[][..]
+        } else {
+            unsafe { slice::from_raw_parts(text as *const u8, text_len) }
+        };
+        compiled.matcher.is_match(bytes).unwrap_or(false)
+    }))
+    .unwrap_or(false)
 }
 
 #[no_mangle]
 pub extern "C" fn nc_rg_regex_free(re: *mut NcRgRegex) {
-    if !re.is_null() {
-        unsafe {
-            drop(Box::from_raw(re));
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !re.is_null() {
+            unsafe {
+                drop(Box::from_raw(re));
+            }
         }
-    }
+    }));
 }
 
 #[cfg(test)]

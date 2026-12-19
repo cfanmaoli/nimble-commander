@@ -108,13 +108,24 @@ NSString *PinyinInitialsNS(NSString *_text)
 {
     if( _text.length == 0 )
         return @"";
-    const std::string initials = nc::utility::PinyinInitialsForText(_text);
+    const NSUInteger len = _text.length;
+    std::u16string buf(len, u'\0');
+    [_text getCharacters:reinterpret_cast<unichar *>(buf.data()) range:NSMakeRange(0, len)];
+    const std::u16string initials = nc::utility::PinyinInitialsPreservingNonIdeographs(buf);
     if( initials.empty() )
         return @"";
-    return [NSString stringWithUTF8StdString:initials];
+    return [NSString stringWithCharacters:reinterpret_cast<const unichar *>(initials.data()) length:initials.size()];
 }
 
-using nc::utility::IsAsciiLetters;
+bool IsPinyinQueryNS(NSString *_folded)
+{
+    if( _folded.length == 0 )
+        return false;
+    const NSUInteger len = _folded.length;
+    std::u16string buf(len, u'\0');
+    [_folded getCharacters:reinterpret_cast<unichar *>(buf.data()) range:NSMakeRange(0, len)];
+    return nc::utility::IsPinyinQuery(buf);
+}
 
 NCSettingsSearchEntry *MakeEntry(NSString *_pane_id,
                                  NSString *_pane_title,
@@ -300,7 +311,7 @@ void WalkView(NSView *_view,
     if( tokens.count == 0 )
         return @[];
 
-    const bool folded_is_ascii = IsAsciiLetters(folded);
+    const bool folded_is_ascii = IsPinyinQueryNS(folded);
 
     NSMutableArray<NCSettingsSearchMatch *> *const results = [NSMutableArray array];
     NSMutableSet<NSString *> *const dedup = [NSMutableSet set];
@@ -319,7 +330,7 @@ void WalkView(NSView *_view,
         bool all_matched = true;
         NSInteger score = 0;
         for( NSString *tok in tokens ) {
-            const bool tok_is_ascii = IsAsciiLetters(tok);
+            const bool tok_is_ascii = IsPinyinQueryNS(tok);
             if( [f_title rangeOfString:tok].location != NSNotFound ) {
                 score += [f_title hasPrefix:tok] ? 120 : 80;
             }

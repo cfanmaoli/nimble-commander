@@ -965,7 +965,15 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     empty_label.hidden = true;
     self.emptyLabel = empty_label;
 
-    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 440.)];
+    NCSettingsPageHeaderView *const header = [[NCSettingsPageHeaderView alloc] initWithFrame:NSZeroRect];
+    header.translatesAutoresizingMaskIntoConstraints = false;
+    [header setTitle:NSLocalizedStringFromTable(@"Hotkeys", @"Preferences", "Hotkeys pane header title")
+            subtitle:NSLocalizedStringFromTable(@"Search and customize keyboard shortcuts across NC Fork.",
+                                                @"Preferences",
+                                                "Hotkeys pane header subtitle")];
+
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 480.)];
+    [root addSubview:header];
     [root addSubview:segmented];
     [root addSubview:filter];
     [root addSubview:scroll];
@@ -974,10 +982,14 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     [root addSubview:defaults_btn];
 
     [NSLayoutConstraint activateConstraints:@[
+        [header.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [header.topAnchor constraintEqualToAnchor:root.topAnchor],
+
         [segmented.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [segmented.centerYAnchor constraintEqualToAnchor:filter.centerYAnchor],
 
-        [filter.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [filter.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.],
         [filter.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
         [filter.leadingAnchor constraintGreaterThanOrEqualToAnchor:segmented.trailingAnchor constant:12.],
         [filter.widthAnchor constraintEqualToConstant:210.],

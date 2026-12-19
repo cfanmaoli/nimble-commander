@@ -6,6 +6,7 @@ cd "${CUR_DIR}"
 
 python3 - "${CUR_DIR}" <<'PY'
 import concurrent.futures
+import hashlib
 import os
 import shutil
 import subprocess
@@ -63,6 +64,34 @@ COMMON_CFLAGS = [
 
 url_cache: dict[str, Path] = {}
 
+URL_SHA256 = {
+    TS_URL: "4aa0c32f52ea3088a26e96caded6c663ff8f10069a0e11011f15f320c0e0e0d7",
+    "https://github.com/tree-sitter/tree-sitter-c/archive/refs/tags/v0.24.2.tar.gz": "2eeb4db31f8fa0865e45488503d13403923bcb485a1bdb637abff8c42dd97364",
+    "https://github.com/tree-sitter/tree-sitter-cpp/archive/refs/tags/v0.23.4.tar.gz": "7a2c55afe3028f4105f25762ea58cc16537d1f5a1dcd9cca90410b3cd5d46051",
+    "https://github.com/alex-pinkus/tree-sitter-swift/releases/download/0.7.3/tree-sitter-swift.tar.gz": "c595b41459b0816f246ec27f60e08392ff453135e12ef47a1852ed37fe6705fe",
+    "https://github.com/tree-sitter/tree-sitter-rust/archive/refs/tags/v0.24.2.tar.gz": "061e90a539a55a6aa65dceb0ad6425c50ab1a6e3e6d4ba430e2795ed4550f10e",
+    "https://github.com/tree-sitter/tree-sitter-python/archive/refs/tags/v0.25.0.tar.gz": "4609a3665a620e117acf795ff01b9e965880f81745f287a16336f4ca86cf270c",
+    "https://github.com/tree-sitter/tree-sitter-javascript/archive/refs/tags/v0.25.0.tar.gz": "9712fc283d3dc01d996d20b6392143445d05867a7aad76fdd723824468428b86",
+    "https://github.com/tree-sitter/tree-sitter-typescript/archive/refs/tags/v0.23.2.tar.gz": "2c4ce711ae8d1218a3b2f899189298159d672870b5b34dff5d937bed2f3e8983",
+    "https://github.com/tree-sitter/tree-sitter-go/archive/refs/tags/v0.25.0.tar.gz": "2dc241b97872c53195e01b86542b411a3c1a6201d9c946c78d5c60c063bba1ef",
+    "https://github.com/tree-sitter/tree-sitter-java/archive/refs/tags/v0.23.5.tar.gz": "cb199e0faae4b2c08425f88cbb51c1a9319612e7b96315a174a624db9bf3d9f0",
+    "https://github.com/tree-sitter/tree-sitter-json/archive/refs/tags/v0.24.8.tar.gz": "acf6e8362457e819ed8b613f2ad9a0e1b621a77556c296f3abea58f7880a9213",
+    "https://github.com/tree-sitter-grammars/tree-sitter-yaml/archive/refs/tags/v0.7.2.tar.gz": "aeaff5731bb8b66c7054c8aed33cd5edea5f4cd2ac71654f3f6c2ba2073d8fac",
+    "https://github.com/tree-sitter-grammars/tree-sitter-toml/archive/refs/tags/v0.7.0.tar.gz": "7d52a7d4884f307aabc872867c69084d94456d8afcdc63b0a73031a8b29036dc",
+    "https://github.com/tree-sitter/tree-sitter-bash/archive/refs/tags/v0.25.1.tar.gz": "2e785a761225b6c433410ef9c7b63cfb0a4e83a35a19e0f2aec140b42c06b52d",
+    "https://github.com/tree-sitter/tree-sitter-html/archive/refs/tags/v0.23.2.tar.gz": "21fa4f2d4dcb890ef12d09f4979a0007814f67f1c7294a9b17b0108a09e45ef7",
+    "https://github.com/tree-sitter/tree-sitter-css/archive/refs/tags/v0.25.0.tar.gz": "03965344d8c0435dc54fb45b281578420bb7db8b99df4d34e7e74105a274cb79",
+    "https://github.com/tree-sitter-grammars/tree-sitter-xml/archive/refs/tags/v0.7.0.tar.gz": "4330a6b3685c2f66d108e1df0448eb40c468518c3a66f2c1607a924c262a3eb9",
+    "https://github.com/tree-sitter-grammars/tree-sitter-markdown/archive/refs/tags/v0.5.4.tar.gz": "481ce2c1cce7b1130bc8455c186052bd0fa461f1ff488666994c6a3da7fca2ac",
+    "https://github.com/tree-sitter-grammars/tree-sitter-diff/archive/refs/tags/v0.2.0.tar.gz": "6092f7fd11e186d96d3c130fdbe8d03cfc426ee9cc62cf4a2112571b1b0372e6",
+    "https://github.com/tree-sitter-grammars/tree-sitter-lua/archive/refs/tags/v0.5.0.tar.gz": "cf01b93f4b61b96a6d27942cf28eeda4cbce7d503c3bef773a8930b3d778a2d9",
+    "https://github.com/tree-sitter-grammars/tree-sitter-make/archive/refs/tags/v1.1.1.tar.gz": "31affca06041623cfa5f6a728cb3f0f2a8eb7fd01607e1a2681ea1f318367211",
+    "https://github.com/uyha/tree-sitter-cmake/archive/refs/tags/v0.7.6.tar.gz": "388129103b886be0f2191c9ddda6ddcee1e21c284838a0e86cc538431c6759c3",
+    "https://github.com/camdencheek/tree-sitter-dockerfile/archive/refs/tags/v0.2.0.tar.gz": "8cbdf50838cc55e841aa9585a1a09e5b8c41454ae30ce0a93a7bd71adb140818",
+    "https://github.com/justinmk/tree-sitter-ini/archive/refs/tags/v1.4.0.tar.gz": "300adc8b5db7604dff2b156a3962c1fbc955d89dc8be6da90e6dfe2adc950d9b",
+    "https://github.com/tree-sitter-grammars/tree-sitter-zig/archive/refs/tags/v1.1.2.tar.gz": "612d67059faa90ec7691e5d786d70d8f7c2c8b15b83de901b9b801122ad4cf25",
+}
+
 def fetch_and_extract(url: str, name: str) -> Path:
     dest = TMP_DIR / "src" / name
     dest.mkdir(parents=True, exist_ok=True)
@@ -70,6 +99,12 @@ def fetch_and_extract(url: str, name: str) -> Path:
     req = urllib.request.Request(url, headers={"User-Agent": "nc-fork-bootstrap"})
     with urllib.request.urlopen(req, timeout=60) as resp, open(tgz, "wb") as f:
         shutil.copyfileobj(resp, f)
+    expected = URL_SHA256.get(url)
+    if not expected:
+        raise RuntimeError(f"Missing SHA256 pin for {url}")
+    actual = hashlib.sha256(tgz.read_bytes()).hexdigest()
+    if actual != expected:
+        raise RuntimeError(f"SHA256 mismatch for {url}: expected {expected}, got {actual}")
     with tarfile.open(tgz, "r:gz") as tf:
         tf.extractall(dest, filter="data")
     # If extracted into a single top-level directory, step into it.

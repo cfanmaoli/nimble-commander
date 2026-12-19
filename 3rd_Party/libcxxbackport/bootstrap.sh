@@ -9,7 +9,7 @@ TMP_DIR=${CUR_DIR}/libcxx.tmp
 mkdir ${TMP_DIR}
 cd ${TMP_DIR} 
 
-git clone -b release/21.x --single-branch --depth=1 https://github.com/llvm/llvm-project.git
+git clone -b llvmorg-21.1.8 --single-branch --depth=1 https://github.com/llvm/llvm-project.git
 
 cd llvm-project
 
@@ -19,7 +19,7 @@ clang++ -c \
   -fvisibility=hidden \
   -flto \
   -Os \
-  -mmacosx-version-min=12.0 \
+  -mmacosx-version-min=13.0 \
   -DNDEBUG \
   -D_LIBCPP_FUNC_VIS= \
   -D'_LIBCPP_ASSERT_NON_NULL(c,m)=((void)0)' \

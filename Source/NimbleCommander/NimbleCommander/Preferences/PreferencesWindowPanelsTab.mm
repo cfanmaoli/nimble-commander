@@ -1220,6 +1220,7 @@ NSMenu *BuildTagColorMenu()
 
     NCSettingsFormView *m_FormView;
     NSTableView *m_TagsTable;
+    NSTextField *m_EmptyTagsLabel;
     NSSegmentedControl *m_PlusMinus;
     NSMenu *m_AdditionalMenu;
 }
@@ -1320,14 +1321,25 @@ NSMenu *BuildTagColorMenu()
     search_item.target = self;
     [m_AdditionalMenu addItem:search_item];
 
+    m_EmptyTagsLabel = [NSTextField labelWithString:Loc(@"No Tags", "Panels preferences: empty tags state")];
+    m_EmptyTagsLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    m_EmptyTagsLabel.font = [NSFont systemFontOfSize:13.];
+    m_EmptyTagsLabel.textColor = NSColor.secondaryLabelColor;
+    m_EmptyTagsLabel.alignment = NSTextAlignmentCenter;
+    m_EmptyTagsLabel.hidden = !m_Tags.empty();
+
     NSView *const table_container = [[NSView alloc] initWithFrame:NSZeroRect];
     table_container.translatesAutoresizingMaskIntoConstraints = NO;
     [table_container addSubview:scroll];
+    [table_container addSubview:m_EmptyTagsLabel];
     [table_container addSubview:m_PlusMinus];
     [NSLayoutConstraint activateConstraints:@[
         [scroll.topAnchor constraintEqualToAnchor:table_container.topAnchor constant:12.0],
         [scroll.leadingAnchor constraintEqualToAnchor:table_container.leadingAnchor constant:14.0],
         [scroll.trailingAnchor constraintEqualToAnchor:table_container.trailingAnchor constant:-14.0],
+
+        [m_EmptyTagsLabel.centerXAnchor constraintEqualToAnchor:scroll.centerXAnchor],
+        [m_EmptyTagsLabel.centerYAnchor constraintEqualToAnchor:scroll.centerYAnchor],
 
         [m_PlusMinus.topAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:8.0],
         [m_PlusMinus.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
@@ -1363,6 +1375,7 @@ NSMenu *BuildTagColorMenu()
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _table
 {
+    m_EmptyTagsLabel.hidden = !m_Tags.empty();
     return static_cast<NSInteger>(m_Tags.size());
 }
 

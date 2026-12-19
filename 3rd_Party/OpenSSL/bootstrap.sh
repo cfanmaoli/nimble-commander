@@ -12,7 +12,7 @@ cd ${TMP_DIR}
 git clone -b openssl-3.6.5 --single-branch --depth 1 https://github.com/openssl/openssl.git openssl
 
 # NB! No -fvisibility=hidden neither -flto passed, since OpenSSL3 is quite a snowflake...
-CFLAGS="-mmacosx-version-min=12.0 -Os -isysroot $(xcrun --sdk macosx --show-sdk-path)"
+CFLAGS="-mmacosx-version-min=13.0 -Os -isysroot $(xcrun --sdk macosx --show-sdk-path)"
 
 cd openssl
 arch -arch arm64 ./config \
@@ -22,11 +22,8 @@ arch -arch arm64 ./config \
   --with-zstd-lib=../../../zstd/lib \
   --prefix=${CUR_DIR}/openssl.tmp/installed/ \
   no-shared \
-  no-asm \
   zlib \
   enable-zstd \
-  enable-md2 \
-  enable-rc5 \
   CFLAGS="${CFLAGS}"
 make -j4
 make -j4 test

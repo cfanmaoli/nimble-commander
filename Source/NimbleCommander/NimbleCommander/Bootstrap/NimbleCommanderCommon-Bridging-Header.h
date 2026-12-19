@@ -4,4 +4,3 @@
 
 #include <NimbleCommander/Preferences/SettingsModernUI.h>
 #include <NimbleCommander/Preferences/SettingsSearch.h>
-#include <NimbleCommander/States/FilePanels/PanelViewImplementationProtocol.h>
