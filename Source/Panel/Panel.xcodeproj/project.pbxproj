@@ -11,10 +11,8 @@
 		CF0B040E281F029A00076FDF /* Internal.h in Headers */ = {isa = PBXBuildFile; fileRef = CF0B040D281F029A00076FDF /* Internal.h */; };
 		CF13B6012C8C5AA6004C1879 /* Tests.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFF33FF025569DF200B3C92C /* Tests.mm */; };
 		CF13B6052C8C682D004C1879 /* Comparator_PT.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CF13B6042C8C682D004C1879 /* Comparator_PT.cpp */; };
-		CF13B6062C8C6882004C1879 /* libTerm.a in Frameworks */ = {isa = PBXBuildFile; fileRef = CF60DF242A6D3BAB00478BA0 /* libTerm.a */; };
 		CF13B6072C8C6886004C1879 /* libConfig.a in Frameworks */ = {isa = PBXBuildFile; fileRef = CF3ED50C25860F7200D67AF2 /* libConfig.a */; };
 		CF13B6082C8C688E004C1879 /* libPanel.a in Frameworks */ = {isa = PBXBuildFile; fileRef = CFF33F5F2556924900B3C92C /* libPanel.a */; };
-		CF13B6092C8C6894004C1879 /* libOperations.a in Frameworks */ = {isa = PBXBuildFile; fileRef = CF465283269A4C150085840A /* libOperations.a */; };
 		CF22060527B851A6008EDE3A /* ExternalTools.h in Headers */ = {isa = PBXBuildFile; fileRef = CF22060427B851A6008EDE3A /* ExternalTools.h */; };
 		CF3ED4E725860BFE00D67AF2 /* PanelViewKeystrokeSink.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3ED4E625860BFE00D67AF2 /* PanelViewKeystrokeSink.h */; };
 		CF3ED4EB25860C8000D67AF2 /* CursorBackup.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3ED4EA25860C8000D67AF2 /* CursorBackup.h */; };
@@ -23,8 +21,6 @@
 		CF465229268D163E0085840A /* Log.h in Headers */ = {isa = PBXBuildFile; fileRef = CF465228268D163E0085840A /* Log.h */; };
 		CF4652592699F97C0085840A /* PanelViewFieldEditor.h in Headers */ = {isa = PBXBuildFile; fileRef = CF4652582699F97C0085840A /* PanelViewFieldEditor.h */; };
 		CF9A00012F010001000AB001 /* PathBar.h in Headers */ = {isa = PBXBuildFile; fileRef = CF9A00002F010001000AB011 /* PathBar.h */; };
-		CF465284269A4C150085840A /* libOperations.a in Frameworks */ = {isa = PBXBuildFile; fileRef = CF465283269A4C150085840A /* libOperations.a */; };
-		CF60DF252A6D3BAB00478BA0 /* libTerm.a in Frameworks */ = {isa = PBXBuildFile; fileRef = CF60DF242A6D3BAB00478BA0 /* libTerm.a */; };
 		CF86B8EE2F54C07900AE36DF /* PanelTabBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF86B8ED2F54C07900AE36DF /* PanelTabBarView.swift */; };
 		CFA89D822804C86E00BEA127 /* FindFilesData.h in Headers */ = {isa = PBXBuildFile; fileRef = CFA89D812804C86E00BEA127 /* FindFilesData.h */; };
 		CFC762CD2D3D2D41000498AA /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762CB2D3D2B17000498AA /* Localizable.xcstrings */; };
@@ -110,11 +106,9 @@
 		CF46525C2699F9830085840A /* PanelViewFieldEditor.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelViewFieldEditor.mm; path = source/PanelViewFieldEditor.mm; sourceTree = "<group>"; };
 		CF9A00002F010001000AB011 /* PathBar.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PathBar.h; path = include/Panel/PathBar.h; sourceTree = "<group>"; };
 		CF9A00022F010001000AB002 /* PathBar.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PathBar.mm; path = source/PathBar.mm; sourceTree = "<group>"; };
-		CF465283269A4C150085840A /* libOperations.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; path = libOperations.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		CF5D1DCA2B56E5AE00750174 /* TagsPresentation.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = TagsPresentation.h; path = include/Panel/UI/TagsPresentation.h; sourceTree = "<group>"; };
 		CF5D1DCB2B56E5C000750174 /* TagsPresentation.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = TagsPresentation.mm; path = source/UI/TagsPresentation.mm; sourceTree = "<group>"; };
 		CF5D1DCE2B58798A00750174 /* TagsPresentation_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = TagsPresentation_UT.mm; path = tests/UI/TagsPresentation_UT.mm; sourceTree = "<group>"; };
-		CF60DF242A6D3BAB00478BA0 /* libTerm.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; path = libTerm.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		CF60DF262A6D47CB00478BA0 /* ExternalTools_IT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ExternalTools_IT.mm; path = tests/ExternalTools_IT.mm; sourceTree = "<group>"; };
 		CF86B8ED2F54C07900AE36DF /* PanelTabBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PanelTabBarView.swift; path = source/UI/PanelTabBarView.swift; sourceTree = "<group>"; };
 		CF86B8EF2F54D4C800AE36DF /* PanelTabBarView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = PanelTabBarView.h; path = include/Panel/UI/PanelTabBarView.h; sourceTree = "<group>"; };
@@ -175,10 +169,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CF13B6092C8C6894004C1879 /* libOperations.a in Frameworks */,
 				CF13B6082C8C688E004C1879 /* libPanel.a in Frameworks */,
 				CF13B6072C8C6886004C1879 /* libConfig.a in Frameworks */,
-				CF13B6062C8C6882004C1879 /* libTerm.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -193,8 +185,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CF60DF252A6D3BAB00478BA0 /* libTerm.a in Frameworks */,
-				CF465284269A4C150085840A /* libOperations.a in Frameworks */,
 				CFF3401F25569F3B00B3C92C /* libPanel.a in Frameworks */,
 				CF3ED50E25860F7E00D67AF2 /* libConfig.a in Frameworks */,
 			);
@@ -359,8 +349,6 @@
 		CFF3401E25569F3B00B3C92C /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-				CF60DF242A6D3BAB00478BA0 /* libTerm.a */,
-				CF465283269A4C150085840A /* libOperations.a */,
 				CF3ED50C25860F7200D67AF2 /* libConfig.a */,
 			);
 			name = Frameworks;

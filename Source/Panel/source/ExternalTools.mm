@@ -7,7 +7,7 @@
 #include <Foundation/Foundation.h>
 #include <Utility/StringExtras.h>
 #include <Utility/PathManip.h>
-#include <Term/Task.h>
+#include <Utility/Process.h>
 #include <Base/dispatch_cpp.h>
 #include <Base/UnorderedUtil.h>
 #include <fmt/core.h>
@@ -807,7 +807,7 @@ std::expected<pid_t, std::string> ExternalToolExecution::StartDetachedFork() con
 {
     const auto args = BuildArguments();
 
-    const int pid = nc::term::Task::RunDetachedProcess(m_ET.m_ExecutablePath, args);
+    const int pid = nc::utility::RunDetachedProcess(m_ET.m_ExecutablePath, args);
     if( pid < 0 ) {
         return std::unexpected(Error{Error::POSIX, errno}.LocalizedFailureReason());
     }

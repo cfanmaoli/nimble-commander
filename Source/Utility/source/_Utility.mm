@@ -6,6 +6,7 @@
 #include "DiskUtility.mm"
 #include "EncodingsAdditions.mm"
 #include "FilenameTextNavigation.mm"
+#include "FilenameTextStorage.mm"
 #include "FontExtras.mm"
 #include "FPSLimitedDrawer.mm"
 #include "FunctionKeysPass.mm"

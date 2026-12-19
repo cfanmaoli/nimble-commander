@@ -165,6 +165,10 @@
 		CFD62BF61C9A799B0021EE7F /* NSView+Sugar.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "NSView+Sugar.mm"; path = "source/NSView+Sugar.mm"; sourceTree = "<group>"; };
 		CFD62BF81C9A7A860021EE7F /* NSTimer+Tolerance.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = "NSTimer+Tolerance.h"; path = "include/Utility/NSTimer+Tolerance.h"; sourceTree = "<group>"; };
 		CFD62BFA1C9A7A8D0021EE7F /* NSTimer+Tolerance.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "NSTimer+Tolerance.mm"; path = "source/NSTimer+Tolerance.mm"; sourceTree = "<group>"; };
+		A17E20260000000000000031 /* Process.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Process.h; path = include/Utility/Process.h; sourceTree = "<group>"; };
+		A17E20260000000000000032 /* Process.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Process.cpp; path = source/Process.cpp; sourceTree = "<group>"; };
+		A17E20260000000000000033 /* FilenameTextStorage.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FilenameTextStorage.h; path = include/Utility/FilenameTextStorage.h; sourceTree = "<group>"; };
+		A17E20260000000000000034 /* FilenameTextStorage.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FilenameTextStorage.mm; path = source/FilenameTextStorage.mm; sourceTree = "<group>"; };
 		A17E20260000000000000011 /* Pinyin.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Pinyin.h; path = include/Utility/Pinyin.h; sourceTree = "<group>"; };
 		A17E20260000000000000012 /* Pinyin.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = Pinyin.mm; path = source/Pinyin.mm; sourceTree = "<group>"; };
 		CFD62BFC1C9A84500021EE7F /* StringExtras.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = StringExtras.h; path = include/Utility/StringExtras.h; sourceTree = "<group>"; };
@@ -347,6 +351,8 @@
 				CFD62C1D1C9B01320021EE7F /* SheetWithHotkeys.h */,
 				CFC4F9711F0DEA3D0000B3EE /* SimpleComboBoxPersistentDataSource.h */,
 				CF71BCE12932387600997E0F /* SpdLogWindow.h */,
+				A17E20260000000000000031 /* Process.h */,
+				A17E20260000000000000033 /* FilenameTextStorage.h */,
 				A17E20260000000000000011 /* Pinyin.h */,
 				CFD62BFC1C9A84500021EE7F /* StringExtras.h */,
 				CF960E1B1C992F2C001D8B02 /* SystemInformation.h */,
@@ -416,6 +422,8 @@
 				CFD62C1F1C9B013A0021EE7F /* SheetWithHotkeys.mm */,
 				CFC4F9731F0DEA4E0000B3EE /* SimpleComboBoxPersistentDataSource.mm */,
 				CF71BCE22932389100997E0F /* SpdLogWindow.mm */,
+				A17E20260000000000000032 /* Process.cpp */,
+				A17E20260000000000000034 /* FilenameTextStorage.mm */,
 				A17E20260000000000000012 /* Pinyin.mm */,
 				CFD62BFE1C9A84570021EE7F /* StringExtras.mm */,
 				CF960E271C992F35001D8B02 /* SystemInformation.mm */,

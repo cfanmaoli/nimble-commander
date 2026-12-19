@@ -63,6 +63,7 @@ struct HostFeatures {
     static constexpr uint64_t SetOwnership = 1 << 4;
     static constexpr uint64_t SetTimes = 1 << 5;
     static constexpr uint64_t NonEmptyRmDir = 1 << 6;
+    static constexpr uint64_t StatsViaParentListing = 1 << 7;
 };
 
 class Host : public std::enable_shared_from_this<Host>

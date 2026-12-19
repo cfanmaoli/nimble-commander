@@ -17,6 +17,7 @@
 #include "Log.cpp"
 #include "NativeFSManagerVolumeLookup.cpp"
 #include "PathManip.cpp"
+#include "Process.cpp"
 #include "Tags.cpp"
 #include "TemporaryFileStorage.cpp"
 #include "TemporaryFileStorageImpl.cpp"
