@@ -1749,19 +1749,51 @@ static __weak PanelView *&ActiveShieldPanelView() noexcept
     id m_EventMonitor;
     __weak NSView *m_AnchorView;
     __weak NSWindow *m_ObservedWindow;
-    NSRect m_AnchorRectInView;
     NSString *m_Filename;
     NSFont *m_Font;
-    bool m_AlignAbove;
     NSTimeInterval m_LastHiddenTime;
 }
 
 static constexpr CGFloat kHoverPadX = 9.0;
 static constexpr CGFloat kHoverPadY = 4.0;
 static constexpr CGFloat kHoverMaxWidth = 520.0;
+static constexpr CGFloat kHoverCursorOffsetBelow = 22.0;
+static constexpr CGFloat kHoverCursorOffsetAbove = 10.0;
 static constexpr NSTimeInterval kHoverInitialDelay = 0.26;
 static constexpr NSTimeInterval kHoverHandoffDelay = 0.08;
 static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
+
++ (NSRect)bubbleFrameForCursorPoint:(NSPoint)_cursor_screen_point
+                         bubbleSize:(NSSize)_bubble_size
+                       visibleFrame:(NSRect)_visible_frame
+{
+    const CGFloat w = std::ceil(_bubble_size.width);
+    const CGFloat h = std::ceil(_bubble_size.height);
+
+    const CGFloat min_x = NSMinX(_visible_frame);
+    const CGFloat max_x = std::max(min_x, NSMaxX(_visible_frame) - w);
+    const CGFloat x = std::clamp(_cursor_screen_point.x, min_x, max_x);
+
+    const CGFloat min_y = NSMinY(_visible_frame);
+    const CGFloat max_y = std::max(min_y, NSMaxY(_visible_frame) - h);
+    const CGFloat below_y = _cursor_screen_point.y - kHoverCursorOffsetBelow - h;
+    const CGFloat above_y = _cursor_screen_point.y + kHoverCursorOffsetAbove;
+
+    CGFloat y = 0.0;
+    if( below_y >= min_y && below_y <= max_y ) {
+        y = below_y;
+    }
+    else if( above_y >= min_y && above_y <= max_y ) {
+        y = above_y;
+    }
+    else {
+        const bool more_space_above =
+            (NSMaxY(_visible_frame) - _cursor_screen_point.y) > (_cursor_screen_point.y - min_y);
+        y = std::clamp(more_space_above ? above_y : below_y, min_y, max_y);
+    }
+
+    return NSMakeRect(std::round(x), std::round(y), w, h);
+}
 
 + (instancetype)shared
 {
@@ -1894,11 +1926,7 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     }
 }
 
-- (void)scheduleForAnchorView:(NSView *)_anchor_view
-                   anchorRect:(NSRect)_anchor_rect_in_view
-                     filename:(NSString *)_filename
-                         font:(NSFont *)_font
-                   alignAbove:(bool)_align_above
+- (void)scheduleForAnchorView:(NSView *)_anchor_view filename:(NSString *)_filename font:(NSFont *)_font
 {
     if( !_anchor_view || !_filename || _filename.length == 0 || !_font )
         return;
@@ -1911,10 +1939,8 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     m_ShowTimer = nil;
 
     m_AnchorView = _anchor_view;
-    m_AnchorRectInView = _anchor_rect_in_view;
     m_Filename = [_filename copy];
     m_Font = _font;
-    m_AlignAbove = _align_above;
 
     [self observeAnchorWindow:_anchor_view.window];
     [self installEventMonitorIfNeeded];
@@ -1968,7 +1994,8 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     }
 
     // Confirm pointer is still inside the anchor view so stale timers never pop up after scrolling.
-    const NSPoint mouse_in_win = [anchor_win convertPointFromScreen:NSEvent.mouseLocation];
+    const NSPoint mouse_screen = NSEvent.mouseLocation;
+    const NSPoint mouse_in_win = [anchor_win convertPointFromScreen:mouse_screen];
     const NSPoint mouse_in_view = [anchor_view convertPoint:mouse_in_win fromView:nil];
     if( !NSPointInRect(mouse_in_view, anchor_view.bounds) ) {
         [self hideImmediately];
@@ -1977,35 +2004,33 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
 
     [self ensurePanelCreated];
 
-    NSScreen *const screen = anchor_win.screen ?: NSScreen.mainScreen;
+    NSScreen *screen = nil;
+    for( NSScreen *const candidate in NSScreen.screens ) {
+        if( NSPointInRect(mouse_screen, candidate.frame) ) {
+            screen = candidate;
+            break;
+        }
+    }
+    if( !screen )
+        screen = anchor_win.screen ?: NSScreen.mainScreen;
     const NSRect visible_frame = screen ? NSInsetRect(screen.visibleFrame, 8.0, 8.0) : NSMakeRect(0, 0, 1440, 900);
-    const NSRect win_rect = [anchor_view convertRect:m_AnchorRectInView toView:nil];
-    const NSRect screen_anchor = [anchor_win convertRectToScreen:win_rect];
 
     const CGFloat max_text_w =
         std::max<CGFloat>(120.0, std::min<CGFloat>(kHoverMaxWidth, visible_frame.size.width - (2.0 * kHoverPadX)));
 
     m_Label.font = m_Font;
-    m_Label.alignment = m_AlignAbove ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+    m_Label.alignment = NSTextAlignmentLeft;
     m_Label.stringValue = m_Filename;
 
     const NSSize cell_size = [m_Label.cell cellSizeForBounds:NSMakeRect(0.0, 0.0, max_text_w, CGFLOAT_MAX)];
     const CGFloat text_w = std::min<CGFloat>(max_text_w, std::ceil(cell_size.width) + 2.0);
     const CGFloat text_h = std::ceil(cell_size.height);
 
-    const CGFloat bubble_w = text_w + (2.0 * kHoverPadX);
-    const CGFloat padded_text_h = text_h + (2.0 * kHoverPadY);
-    const CGFloat min_h =
-        m_AlignAbove ? padded_text_h : std::max<CGFloat>(screen_anchor.size.height + 2.0, padded_text_h);
-    const CGFloat bubble_h = std::max<CGFloat>(min_h, padded_text_h);
-
-    CGFloat x = m_AlignAbove ? (NSMidX(screen_anchor) - (bubble_w * 0.5)) : (screen_anchor.origin.x - kHoverPadX);
-    CGFloat y = m_AlignAbove ? (NSMaxY(screen_anchor) + 4.0) : (NSMidY(screen_anchor) - (bubble_h * 0.5));
-
-    x = std::min(x, NSMaxX(visible_frame) - bubble_w);
-    x = std::max(x, NSMinX(visible_frame));
-    y = std::min(y, NSMaxY(visible_frame) - bubble_h);
-    y = std::max(y, NSMinY(visible_frame));
+    const CGFloat bubble_w = std::ceil(text_w + (2.0 * kHoverPadX));
+    const CGFloat bubble_h = std::ceil(text_h + (2.0 * kHoverPadY));
+    const NSRect bubble_frame = [NCPanelFilenameHoverController bubbleFrameForCursorPoint:mouse_screen
+                                                                               bubbleSize:NSMakeSize(bubble_w, bubble_h)
+                                                                             visibleFrame:visible_frame];
 
     const bool is_dark = [anchor_view.effectiveAppearance
                              bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
@@ -2014,11 +2039,11 @@ static constexpr NSTimeInterval kHoverHandoffWindow = 0.35;
     m_EffectView.layer.borderColor =
         (is_dark ? [NSColor colorWithWhite:1.0 alpha:0.18] : [NSColor colorWithWhite:0.0 alpha:0.12]).CGColor;
 
-    m_Label.frame = NSMakeRect(kHoverPadX, std::floor((bubble_h - text_h) * 0.5), text_w, text_h);
+    m_Label.frame = NSMakeRect(kHoverPadX, std::floor((bubble_frame.size.height - text_h) * 0.5), text_w, text_h);
 
     const bool was_visible = m_Panel.isVisible;
     m_Panel.level = anchor_win.level + 1;
-    [m_Panel setFrame:NSMakeRect(std::round(x), std::round(y), std::ceil(bubble_w), std::ceil(bubble_h)) display:YES];
+    [m_Panel setFrame:bubble_frame display:YES];
 
     if( !was_visible ) {
         m_Panel.alphaValue = 0.0;

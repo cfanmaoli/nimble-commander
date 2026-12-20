@@ -155,18 +155,19 @@ struct PresentationFactory {
 @end
 
 /**
- * Displays a non-activating, click-through frosted expansion pill revealing the full filename
- * when hovering over a truncated filename in List, Brief, or Gallery panel views.
+ * Displays a non-activating, click-through frosted hover pill anchored below the mouse cursor
+ * (flipping above near the bottom edge) to reveal the full filename when hovering over a
+ * truncated filename in List, Brief, or Gallery panel views.
  */
 @interface NCPanelFilenameHoverController : NSObject
 
 + (instancetype)shared;
 
-- (void)scheduleForAnchorView:(NSView *)_anchor_view
-                   anchorRect:(NSRect)_anchor_rect_in_view
-                     filename:(NSString *)_filename
-                         font:(NSFont *)_font
-                   alignAbove:(bool)_align_above;
++ (NSRect)bubbleFrameForCursorPoint:(NSPoint)_cursor_screen_point
+                         bubbleSize:(NSSize)_bubble_size
+                       visibleFrame:(NSRect)_visible_frame;
+
+- (void)scheduleForAnchorView:(NSView *)_anchor_view filename:(NSString *)_filename font:(NSFont *)_font;
 
 - (void)cancelForAnchorView:(NSView *)_anchor_view;
 - (void)hideImmediately;

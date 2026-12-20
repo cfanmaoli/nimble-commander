@@ -698,11 +698,7 @@ static bool HasNoModifiers(NSEvent *_event)
     }
 
     if( truncated ) {
-        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self
-                                                          anchorRect:text_rect
-                                                            filename:m_Filename
-                                                                font:font
-                                                          alignAbove:true];
+        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self filename:m_Filename font:font];
     }
     else {
         [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
