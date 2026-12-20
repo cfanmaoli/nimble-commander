@@ -2,6 +2,7 @@
 #include "DataBackend.cpp"
 #include "FileTypeMode.cpp"
 #include "HexModeFrame.cpp"
+#include "HexModeInspector.cpp"
 #include "HexModeLayout.cpp"
 #include "HexModeProcessing.cpp"
 #include "History.cpp"

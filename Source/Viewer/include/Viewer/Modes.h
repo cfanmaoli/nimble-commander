@@ -12,4 +12,11 @@ enum class ViewMode : uint8_t {
     Preview = 2
 };
 
+enum class HexBytesPerRowMode : uint8_t {
+    Auto = 0,
+    Bytes8 = 8,
+    Bytes16 = 16,
+    Bytes32 = 32
+};
+
 } // namespace nc::viewer

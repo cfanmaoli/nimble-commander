@@ -30,5 +30,22 @@ NSString *ViewControllerRecentSearchesMenuTitle();
 NSString *ViewControllerRecentsMenuTitle();
 NSString *ViewControllerTitleFormat();
 NSString *ViewControllerOpeningFileTitle();
+NSString *HexRulerOffsetTitle();
+NSString *HexRulerDecodedTitle();
+NSString *HexFooterAutoTitle();
+NSString *HexFooterBytesPerRowTooltip();
+NSString *HexFooterInspectorTooltip();
+NSString *HexInspectorHideTooltip();
+NSString *HexInspectorEndianTooltip();
+NSString *HexMenuCopyHexTitle();
+NSString *HexMenuCopyCompactHexTitle();
+NSString *HexMenuCopyTextTitle();
+NSString *HexMenuCopyCArrayTitle();
+NSString *HexMenuCopyOffsetTitle();
+NSString *HexMenuBytesPerRowTitle();
+NSString *HexMenuBytes8Title();
+NSString *HexMenuBytes16Title();
+NSString *HexMenuBytes32Title();
+NSString *HexMenuInspectorTitle();
 
 } // namespace nc::viewer::localizable

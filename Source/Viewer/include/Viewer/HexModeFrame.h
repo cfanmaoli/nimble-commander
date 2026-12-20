@@ -25,8 +25,15 @@ public:
         CTFontRef font = nullptr;
         nc::utility::FontGeometryInfo font_info;
         CGColorRef foreground_color = nullptr;
+        CGColorRef address_color = nullptr;
+        CGColorRef null_byte_color = nullptr;
+        CGColorRef control_byte_color = nullptr;
+        CGColorRef high_byte_color = nullptr;
+        CGColorRef non_printable_snippet_color = nullptr;
+        bool replace_non_printable_in_snippet = true;
     };
 
+    struct RowPalette;
     class Row;
     class RowsBuilder;
 
@@ -82,6 +89,15 @@ public:
         std::vector<base::CFPtr<CFStringRef>> &&_strings,
         std::vector<base::CFPtr<CTLineRef>> &&_lines,
         base::CFPtr<CFDictionaryRef> _attributes = {});
+    Row(std::pair<int, int> _chars_indices, // start index, number of characters
+        std::pair<int, int> _string_bytes,  // start index, number of bytes
+        std::pair<int, int> _row_bytes,     // start index, number of bytes
+        std::vector<base::CFPtr<CFStringRef>> &&_strings,
+        std::vector<base::CFPtr<CTLineRef>> &&_lines,
+        std::shared_ptr<const RowPalette> _palette,
+        std::vector<uint8_t> &&_byte_categories,
+        std::vector<uint8_t> &&_snippet_dim_flags,
+        int _bytes_per_column);
     Row(const Row &) = delete;
     Row(Row &&) noexcept;
     ~Row();
@@ -133,6 +149,10 @@ private:
     int m_RowBytesStart;    // byte index of the row start in the working set
     int m_RowBytesNum;      // amount of bytes occupied by the row
     base::CFPtr<CFDictionaryRef> m_Attributes;
+    std::shared_ptr<const RowPalette> m_Palette;
+    std::vector<uint8_t> m_ByteCategories;
+    std::vector<uint8_t> m_SnippetDimFlags;
+    int m_BytesPerColumn = 0;
 };
 
 class HexModeFrame::RowsBuilder
@@ -147,7 +167,7 @@ public:
 private:
     const Source &m_Source;
     const int m_RawBytesNumber;
-    base::CFPtr<CFDictionaryRef> m_Attributes;
+    std::shared_ptr<const RowPalette> m_Palette;
 };
 
 inline int HexModeFrame::BytesPerRow() const noexcept

@@ -88,6 +88,69 @@ TEST_CASE(PREFIX "Verify RowsBuilder against Hello, World!")
     }
 }
 
+TEST_CASE(PREFIX "Replaces control and invalid bytes with middle dot while keeping 1:1 length")
+{
+    const char raw_bytes[] = {'\x00', 'A', '\x0A', '\x1F', '\x7F', '\x89', '\xFF', 'Z'};
+    const std::string data{raw_bytes, sizeof(raw_bytes)};
+    const auto ws = ProduceWorkingSet(data.data(), static_cast<int>(data.size()));
+    const auto font = CTFontCreateWithName(CFSTR("Menlo-Regular"), 13., nullptr);
+    const auto release_font = at_scope_end([&] { CFRelease(font); });
+
+    HexModeFrame::Source source;
+    source.working_set = ws;
+    source.raw_bytes_begin = reinterpret_cast<const std::byte *>(data.data());
+    source.raw_bytes_end = reinterpret_cast<const std::byte *>(data.data()) + data.size();
+    source.font = font;
+    source.font_info = nc::utility::FontGeometryInfo{font};
+    source.foreground_color = CGColorGetConstantColor(kCGColorBlack);
+    source.address_color = CGColorGetConstantColor(kCGColorBlack);
+    source.null_byte_color = CGColorCreateGenericRGB(0.5, 0.5, 0.5, 1.0);
+    source.control_byte_color = CGColorCreateGenericRGB(0.8, 0.3, 0.2, 1.0);
+    source.high_byte_color = CGColorCreateGenericRGB(0.2, 0.4, 0.8, 1.0);
+    source.non_printable_snippet_color = CGColorCreateGenericRGB(0.5, 0.5, 0.5, 1.0);
+    const auto release_colors = at_scope_end([&] {
+        CFRelease(source.null_byte_color);
+        CFRelease(source.control_byte_color);
+        CFRelease(source.high_byte_color);
+        CFRelease(source.non_printable_snippet_color);
+    });
+    source.digits_in_address = 8;
+    source.bytes_per_column = 8;
+    source.number_of_columns = 1;
+
+    const HexModeFrame frame(source);
+    REQUIRE(frame.NumberOfRows() == 1);
+    const auto &row = frame.RowAtIndex(0);
+    CHECK(CFStringGetLength(row.SnippetString()) == row.CharsNum());
+    CHECK(Equal(row.SnippetString(), CFSTR("·A·····Z")));
+    CHECK(row.AddressLine() != nullptr);
+    CHECK(row.ColumnLine(0) != nullptr);
+    CHECK(row.SnippetLine() != nullptr);
+}
+
+TEST_CASE(PREFIX "Preserves valid UTF-8 text in snippet")
+{
+    const auto data = std::string{reinterpret_cast<const char *>(u8"Привет")};
+    const auto ws = ProduceWorkingSet(data.data(), static_cast<int>(data.size()));
+    const auto font = CTFontCreateWithName(CFSTR("Menlo-Regular"), 13., nullptr);
+    const auto release_font = at_scope_end([&] { CFRelease(font); });
+
+    HexModeFrame::Source source;
+    source.working_set = ws;
+    source.raw_bytes_begin = reinterpret_cast<const std::byte *>(data.data());
+    source.raw_bytes_end = reinterpret_cast<const std::byte *>(data.data()) + data.size();
+    source.font = font;
+    source.font_info = nc::utility::FontGeometryInfo{font};
+    source.foreground_color = CGColorGetConstantColor(kCGColorBlack);
+    source.digits_in_address = 8;
+    source.bytes_per_column = 8;
+    source.number_of_columns = 2;
+
+    const HexModeFrame frame(source);
+    REQUIRE(frame.NumberOfRows() == 1);
+    CHECK(Equal(frame.RowAtIndex(0).SnippetString(), CFSTR("Привет")));
+}
+
 [[maybe_unused]] static std::shared_ptr<const TextModeWorkingSet>
 ProduceWorkingSet(const char16_t *_chars, const int _chars_number, long _ws_offset)
 {

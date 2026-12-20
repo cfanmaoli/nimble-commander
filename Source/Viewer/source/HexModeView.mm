@@ -1,35 +1,461 @@
-// Copyright (C) 2019-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2019-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
+// version 3.
 #include "HexModeView.h"
 #include "HexModeFrame.h"
+#include "HexModeInspector.h"
 #include "HexModeLayout.h"
 #include <CUI/OverlayScrollView.h>
+#include <Viewer/Localizable.h>
 
-#include <Base/algo.h>
 #include <Base/CFRange.h>
-#include <Base/mach_time.h>
+#include <Base/algo.h>
+#include <Utility/ObjCpp.h>
+#include <Utility/StringExtras.h>
 
-#include <iostream>
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
 
-static const double g_HexModeViewTopInset = 1.;
+namespace nc::viewer {
+
+namespace {
+
+constexpr double g_HexModeViewTopInset = 2.;
+constexpr double g_HexInspectorHeight = 68.;
+constexpr double g_ScrollerThickness = 15.;
+constexpr int g_BytesPerColumn = 8;
+
+constexpr HexModeLayout::Gaps g_ModernGaps{
+    .left_inset = 8.,
+    .address_columns_gap = 24.,
+    .between_columns_gap = 14.,
+    .columns_snippet_gap = 24.,
+};
+
+NSColor *BlendColors(NSColor *_a, NSColor *_b, CGFloat _t)
+{
+    NSColor *const sa = [_a colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColor *const sb = [_b colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if( sa != nil && sb != nil ) {
+        if( NSColor *const blended = [sa blendedColorWithFraction:_t ofColor:sb] )
+            return blended;
+    }
+    return _a;
+}
+
+bool ColorsAreClose(NSColor *_a, NSColor *_b)
+{
+    NSColor *const sa = [_a colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColor *const sb = [_b colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if( sa == nil || sb == nil )
+        return false;
+    return std::abs(sa.redComponent - sb.redComponent) < 0.02 &&
+           std::abs(sa.greenComponent - sb.greenComponent) < 0.02 &&
+           std::abs(sa.blueComponent - sb.blueComponent) < 0.02;
+}
+
+struct HexDerivedPalette {
+    NSColor *background = nil;
+    NSColor *text = nil;
+    NSColor *address = nil;
+    NSColor *null_byte = nil;
+    NSColor *control_byte = nil;
+    NSColor *high_byte = nil;
+    NSColor *non_printable_snippet = nil;
+    NSColor *header_bg = nil;
+    NSColor *divider = nil;
+    NSColor *hover_bg = nil;
+    NSColor *selection_bg = nil;
+};
+
+HexDerivedPalette BuildHexPalette(const Theme &_theme)
+{
+    NSColor *const bg = _theme.ViewerBackgroundColor();
+    NSColor *const text = _theme.TextColor();
+    NSColor *const comment = _theme.TextSyntaxCommentColor();
+    NSColor *const number = _theme.TextSyntaxNumberColor();
+    NSColor *const keyword = _theme.TextSyntaxKeywordColor();
+    NSColor *const selection = _theme.ViewerSelectionColor();
+
+    HexDerivedPalette p;
+    p.background = bg;
+    p.text = text;
+    p.address = BlendColors(comment, text, 0.15);
+    p.null_byte = BlendColors(text, bg, 0.62);
+    p.control_byte = BlendColors(number, text, 0.25);
+    p.high_byte = BlendColors(keyword, text, 0.30);
+    p.non_printable_snippet = BlendColors(text, bg, 0.58);
+    p.header_bg = BlendColors(bg, text, 0.045);
+    p.divider = BlendColors(bg, text, 0.14);
+    p.selection_bg = selection;
+    if( ColorsAreClose(bg, selection) )
+        p.hover_bg = BlendColors(bg, text, 0.12);
+    else
+        p.hover_bg = BlendColors(bg, selection, 0.42);
+    return p;
+}
+
+int AddressDigitsForFileSize(uint64_t _file_size) noexcept
+{
+    if( _file_size <= 0xFFFFFFFFULL )
+        return 8;
+    if( _file_size <= 0xFFFFFFFFFFULL )
+        return 10;
+    return 12;
+}
+
+void CopyStringToPasteboard(NSString *_string)
+{
+    if( _string == nil )
+        return;
+    NSPasteboard *const pb = NSPasteboard.generalPasteboard;
+    [pb clearContents];
+    [pb setString:_string forType:NSPasteboardTypeString];
+}
+
+enum class HexSelectionOrigin : uint8_t {
+    Hex = 0,
+    Snippet = 1
+};
+
+} // namespace
+
+} // namespace nc::viewer
+
+@interface NCViewerHexInspectorView : NSView
+
+@property(nonatomic, copy) void (^onToggleEndian)();
+@property(nonatomic, copy) void (^onCollapse)();
+@property(nonatomic) bool bigEndian;
+
+- (void)updatePalette:(const nc::viewer::HexDerivedPalette &)_palette;
+- (void)updateValues:(const nc::viewer::HexInspectorValues &)_values
+        globalOffset:(int64_t)_offset
+     selectionLength:(int64_t)_selection_length;
+
+@end
+
+@implementation NCViewerHexInspectorView {
+    nc::viewer::HexDerivedPalette m_Palette;
+    nc::viewer::HexInspectorValues m_Values;
+    int64_t m_GlobalOffset;
+    int64_t m_SelectionLength;
+    bool m_BigEndian;
+    NSFont *m_MonoFont;
+    NSButton *m_EndianButton;
+    NSButton *m_CollapseButton;
+}
+
+@synthesize onToggleEndian;
+@synthesize onCollapse;
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        self.translatesAutoresizingMaskIntoConstraints = false;
+        self.clipsToBounds = true;
+        m_GlobalOffset = -1;
+        m_SelectionLength = 0;
+        m_BigEndian = false;
+        m_MonoFont = [NSFont monospacedSystemFontOfSize:11.0 weight:NSFontWeightRegular];
+
+        m_EndianButton = [NSButton buttonWithTitle:@"LE" target:self action:@selector(handleToggleEndian:)];
+        m_EndianButton.translatesAutoresizingMaskIntoConstraints = false;
+        m_EndianButton.bezelStyle = NSBezelStyleInline;
+        m_EndianButton.font = [NSFont monospacedSystemFontOfSize:10.0 weight:NSFontWeightMedium];
+        m_EndianButton.toolTip = nc::viewer::localizable::HexInspectorEndianTooltip();
+        [self addSubview:m_EndianButton];
+
+        m_CollapseButton = [[NSButton alloc] initWithFrame:NSZeroRect];
+        m_CollapseButton.translatesAutoresizingMaskIntoConstraints = false;
+        m_CollapseButton.bordered = false;
+        m_CollapseButton.buttonType = NSButtonTypeMomentaryChange;
+        NSImageSymbolConfiguration *const sym_cfg =
+            [NSImageSymbolConfiguration configurationWithPointSize:10.0 weight:NSFontWeightMedium];
+        NSImage *const chevron = [[NSImage imageWithSystemSymbolName:@"chevron.down"
+                                            accessibilityDescription:nil] imageWithSymbolConfiguration:sym_cfg];
+        [chevron setTemplate:true];
+        m_CollapseButton.image = chevron;
+        m_CollapseButton.imagePosition = NSImageOnly;
+        m_CollapseButton.target = self;
+        m_CollapseButton.action = @selector(handleCollapse:);
+        m_CollapseButton.toolTip = nc::viewer::localizable::HexInspectorHideTooltip();
+        [self addSubview:m_CollapseButton];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [m_CollapseButton.topAnchor constraintEqualToAnchor:self.topAnchor constant:4.],
+            [m_CollapseButton.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-8.],
+            [m_CollapseButton.widthAnchor constraintEqualToConstant:18.],
+            [m_CollapseButton.heightAnchor constraintEqualToConstant:18.],
+
+            [m_EndianButton.centerYAnchor constraintEqualToAnchor:m_CollapseButton.centerYAnchor],
+            [m_EndianButton.trailingAnchor constraintEqualToAnchor:m_CollapseButton.leadingAnchor constant:-6.],
+            [m_EndianButton.widthAnchor constraintGreaterThanOrEqualToConstant:30.],
+            [m_EndianButton.heightAnchor constraintEqualToConstant:17.],
+        ]];
+    }
+    return self;
+}
+
+- (BOOL)isFlipped
+{
+    return true;
+}
+
+- (BOOL)isOpaque
+{
+    return true;
+}
+
+- (bool)bigEndian
+{
+    return m_BigEndian;
+}
+
+- (void)setBigEndian:(bool)_big_endian
+{
+    m_BigEndian = _big_endian;
+    m_EndianButton.title = m_BigEndian ? @"BE" : @"LE";
+    [self setNeedsDisplay:true];
+}
+
+- (void)handleToggleEndian:(id) [[maybe_unused]] _sender
+{
+    if( self.onToggleEndian )
+        self.onToggleEndian();
+}
+
+- (void)handleCollapse:(id) [[maybe_unused]] _sender
+{
+    if( self.onCollapse )
+        self.onCollapse();
+}
+
+- (void)updatePalette:(const nc::viewer::HexDerivedPalette &)_palette
+{
+    m_Palette = _palette;
+    m_CollapseButton.contentTintColor = m_Palette.address ?: NSColor.secondaryLabelColor;
+    [self setNeedsDisplay:true];
+}
+
+- (void)updateValues:(const nc::viewer::HexInspectorValues &)_values
+        globalOffset:(int64_t)_offset
+     selectionLength:(int64_t)_selection_length
+{
+    m_Values = _values;
+    m_GlobalOffset = _offset;
+    m_SelectionLength = _selection_length;
+    [self setNeedsDisplay:true];
+}
+
+- (void)drawKey:(NSString *)_key
+          value:(NSString *)_value
+         dimmed:(bool)_dimmed
+             at:(CGPoint)_pt
+       maxWidth:(CGFloat)_max_width
+       keyAttrs:(NSDictionary *)_key_attrs
+       valAttrs:(NSDictionary *)_val_attrs
+       dimAttrs:(NSDictionary *)_dim_attrs
+{
+    const CGSize key_sz = [_key sizeWithAttributes:_key_attrs];
+    [_key drawAtPoint:_pt withAttributes:_key_attrs];
+    const CGFloat val_x = _pt.x + key_sz.width + 4.;
+    const CGFloat avail = _max_width - (key_sz.width + 4.);
+    if( avail <= 4. )
+        return;
+    NSDictionary *const chosen = _dimmed ? _dim_attrs : _val_attrs;
+    [_value drawWithRect:NSMakeRect(val_x, _pt.y, avail, 16.)
+                 options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine
+              attributes:chosen];
+}
+
+- (void)drawRect:(NSRect) [[maybe_unused]] _dirty_rect
+{
+    const CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    NSColor *const bg = m_Palette.header_bg ?: NSColor.controlBackgroundColor;
+    NSColor *const divider = m_Palette.divider ?: NSColor.separatorColor;
+    NSColor *const key_color = m_Palette.address ?: NSColor.secondaryLabelColor;
+    NSColor *const val_color = m_Palette.text ?: NSColor.labelColor;
+    NSColor *const dim_color = m_Palette.non_printable_snippet ?: NSColor.tertiaryLabelColor;
+
+    CGContextSetFillColorWithColor(ctx, bg.CGColor);
+    CGContextFillRect(ctx, NSRectToCGRect(self.bounds));
+
+    CGContextSetFillColorWithColor(ctx, divider.CGColor);
+    CGContextFillRect(ctx, CGRectMake(0., 0., self.bounds.size.width, 1.));
+
+    NSDictionary *const key_attrs = @{
+        NSFontAttributeName: m_MonoFont,
+        NSForegroundColorAttributeName: key_color,
+    };
+    NSDictionary *const val_attrs = @{
+        NSFontAttributeName: m_MonoFont,
+        NSForegroundColorAttributeName: val_color,
+    };
+    NSDictionary *const dim_attrs = @{
+        NSFontAttributeName: m_MonoFont,
+        NSForegroundColorAttributeName: dim_color,
+    };
+
+    const CGFloat pad_x = 10.;
+    const CGFloat right_reserve = 72.;
+    const CGFloat row1_y = 6.;
+    const CGFloat row2_y = 26.;
+    const CGFloat row3_y = 46.;
+
+    // Row 1: Offset, optional Sel, Bin
+    const CGFloat row1_width = std::max<CGFloat>(100., self.bounds.size.width - pad_x - right_reserve);
+    NSString *offset_str = @"—";
+    if( m_Values.valid && m_GlobalOffset >= 0 ) {
+        const std::string hex_off = nc::viewer::FormatOffsetHex(m_GlobalOffset);
+        offset_str = [NSString stringWithFormat:@"%s (%lld)", hex_off.c_str(), static_cast<long long>(m_GlobalOffset)];
+    }
+    [self drawKey:@"Offset"
+            value:offset_str
+           dimmed:!m_Values.valid
+               at:CGPointMake(pad_x, row1_y)
+         maxWidth:row1_width * 0.44
+         keyAttrs:key_attrs
+         valAttrs:val_attrs
+         dimAttrs:dim_attrs];
+
+    const CGFloat sel_x = pad_x + (row1_width * 0.45);
+    if( m_SelectionLength > 0 ) {
+        NSString *const sel_str = [NSString stringWithFormat:@"%lld B", static_cast<long long>(m_SelectionLength)];
+        [self drawKey:@"Sel"
+                value:sel_str
+               dimmed:false
+                   at:CGPointMake(sel_x, row1_y)
+             maxWidth:row1_width * 0.22
+             keyAttrs:key_attrs
+             valAttrs:val_attrs
+             dimAttrs:dim_attrs];
+    }
+
+    const CGFloat bin_x = pad_x + (row1_width * 0.68);
+    NSString *bin_str = @"—";
+    if( m_Values.valid )
+        bin_str = [NSString stringWithUTF8StdString:m_Values.binary];
+    [self drawKey:@"Bin"
+            value:bin_str
+           dimmed:!m_Values.valid
+               at:CGPointMake(bin_x, row1_y)
+         maxWidth:row1_width * 0.32
+         keyAttrs:key_attrs
+         valAttrs:val_attrs
+         dimAttrs:dim_attrs];
+
+    // Row 2 & 3: 5 aligned numeric columns
+    const CGFloat usable_w = std::max<CGFloat>(160., self.bounds.size.width - (pad_x * 2.));
+    const std::array<CGFloat, 5> col_fracs = {0.0, 0.14, 0.31, 0.52, 0.78};
+    const std::array<CGFloat, 5> col_widths = {0.13, 0.16, 0.20, 0.25, 0.22};
+
+    const auto draw_opt_u = [&](size_t col, NSString *key, std::optional<uint64_t> val, CGFloat y) {
+        NSString *const str = val ? [NSString stringWithFormat:@"%llu", static_cast<unsigned long long>(*val)] : @"—";
+        [self drawKey:key
+                value:str
+               dimmed:!val.has_value()
+                   at:CGPointMake(pad_x + (usable_w * col_fracs[col]), y)
+             maxWidth:usable_w * col_widths[col]
+             keyAttrs:key_attrs
+             valAttrs:val_attrs
+             dimAttrs:dim_attrs];
+    };
+    const auto draw_opt_i = [&](size_t col, NSString *key, std::optional<int64_t> val, CGFloat y) {
+        NSString *const str = val ? [NSString stringWithFormat:@"%lld", static_cast<long long>(*val)] : @"—";
+        [self drawKey:key
+                value:str
+               dimmed:!val.has_value()
+                   at:CGPointMake(pad_x + (usable_w * col_fracs[col]), y)
+             maxWidth:usable_w * col_widths[col]
+             keyAttrs:key_attrs
+             valAttrs:val_attrs
+             dimAttrs:dim_attrs];
+    };
+
+    const auto to_u64 = [](const auto &_opt) -> std::optional<uint64_t> {
+        if( !_opt )
+            return std::nullopt;
+        return static_cast<uint64_t>(*_opt);
+    };
+    const auto to_i64 = [](const auto &_opt) -> std::optional<int64_t> {
+        if( !_opt )
+            return std::nullopt;
+        return static_cast<int64_t>(*_opt);
+    };
+
+    draw_opt_u(0, @"u8 ", to_u64(m_Values.u8), row2_y);
+    draw_opt_u(1, @"u16", to_u64(m_Values.u16), row2_y);
+    draw_opt_u(2, @"u32", to_u64(m_Values.u32), row2_y);
+    draw_opt_u(3, @"u64", m_Values.u64, row2_y);
+
+    NSString *f32_str = @"—";
+    if( m_Values.f32 )
+        f32_str = [NSString stringWithUTF8StdString:nc::viewer::FormatHexInspectorFloat(*m_Values.f32)];
+    [self drawKey:@"f32"
+            value:f32_str
+           dimmed:!m_Values.f32.has_value()
+               at:CGPointMake(pad_x + (usable_w * col_fracs[4]), row2_y)
+         maxWidth:usable_w * col_widths[4]
+         keyAttrs:key_attrs
+         valAttrs:val_attrs
+         dimAttrs:dim_attrs];
+
+    draw_opt_i(0, @"i8 ", to_i64(m_Values.i8), row3_y);
+    draw_opt_i(1, @"i16", to_i64(m_Values.i16), row3_y);
+    draw_opt_i(2, @"i32", to_i64(m_Values.i32), row3_y);
+    draw_opt_i(3, @"i64", m_Values.i64, row3_y);
+
+    NSString *f64_str = @"—";
+    if( m_Values.f64 )
+        f64_str = [NSString stringWithUTF8StdString:nc::viewer::FormatHexInspectorDouble(*m_Values.f64)];
+    [self drawKey:@"f64"
+            value:f64_str
+           dimmed:!m_Values.f64.has_value()
+               at:CGPointMake(pad_x + (usable_w * col_fracs[4]), row3_y)
+         maxWidth:usable_w * col_widths[4]
+         keyAttrs:key_attrs
+         valAttrs:val_attrs
+         dimAttrs:dim_attrs];
+}
+
+@end
 
 @implementation NCViewerHexModeView {
     std::shared_ptr<const nc::viewer::DataBackend> m_Backend;
     const nc::viewer::Theme *m_Theme;
-    NSScrollView *m_ScrollView;
+    nc::viewer::HexDerivedPalette m_Palette;
     std::shared_ptr<const nc::viewer::TextModeWorkingSet> m_WorkingSet;
     std::shared_ptr<const nc::viewer::HexModeFrame> m_Frame;
     nc::utility::FontGeometryInfo m_FontInfo;
     std::unique_ptr<nc::viewer::HexModeLayout> m_Layout;
     NCFloatingScrollbar *m_VerticalScroller;
+    NCFloatingScrollbar *m_HorizontalScroller;
+    NSLayoutConstraint *m_VerticalScrollerTopConstraint;
+    NCViewerHexInspectorView *m_InspectorView;
+    NSLayoutConstraint *m_InspectorHeightConstraint;
+    NSTrackingArea *m_TrackingArea;
     std::vector<CFRange> m_SearchHighlightRanges;
+    std::optional<nc::viewer::HexModeLayout::HoverHit> m_HoverHit;
+    nc::viewer::HexBytesPerRowMode m_BytesPerRowMode;
+    nc::viewer::HexSelectionOrigin m_SelectionOrigin;
+    bool m_InspectorVisible;
+    bool m_InspectorBigEndian;
+    int m_NumColumns;
 }
 
 @synthesize delegate;
 
-- (instancetype _Nonnull)initWithFrame:(NSRect)_frame
-                               backend:(std::shared_ptr<const nc::viewer::DataBackend>)_backend
-                                 theme:(const nc::viewer::Theme &)_theme
+- (instancetype)initWithFrame:(NSRect)_frame
+                      backend:(std::shared_ptr<const nc::viewer::DataBackend>)_backend
+                        theme:(const nc::viewer::Theme &)_theme
 {
     self = [super initWithFrame:_frame];
     if( self ) {
@@ -38,34 +464,26 @@ static const double g_HexModeViewTopInset = 1.;
         m_Backend = _backend;
         m_Theme = &_theme;
         m_FontInfo = nc::utility::FontGeometryInfo{(__bridge CTFontRef)m_Theme->Font()};
+        m_Palette = nc::viewer::BuildHexPalette(*m_Theme);
+        m_BytesPerRowMode = nc::viewer::HexBytesPerRowMode::Auto;
+        m_SelectionOrigin = nc::viewer::HexSelectionOrigin::Hex;
+        m_InspectorVisible = true;
+        m_InspectorBigEndian = false;
         m_WorkingSet = nc::viewer::MakeEmptyWorkingSet();
+        m_NumColumns = [self desiredColumnCountForWidth:_frame.size.width];
         m_Frame = [self buildFrame];
 
         nc::viewer::HexModeLayout::Source layout_source;
         layout_source.file_size = static_cast<long>(m_Backend->FileSize());
         layout_source.frame = m_Frame;
-        layout_source.view_size = self.frame.size;
+        layout_source.view_size =
+            CGSizeMake(_frame.size.width, std::max(0., _frame.size.height - nc::viewer::g_HexInspectorHeight));
         layout_source.scroll_offset = nc::viewer::HexModeLayout::ScrollOffset{};
+        layout_source.header_height = [self headerHeight];
         m_Layout = std::make_unique<nc::viewer::HexModeLayout>(layout_source);
+        m_Layout->SetGaps(nc::viewer::g_ModernGaps);
 
-        m_VerticalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
-        m_VerticalScroller.translatesAutoresizingMaskIntoConstraints = false;
-        __weak NCViewerHexModeView *const weak_self = self;
-        m_VerticalScroller.onScrollToFraction = ^(CGFloat _fraction) {
-          if( NCViewerHexModeView *const strong_self = weak_self )
-              [strong_self scrollToVerticalFraction:_fraction];
-        };
-        [self addSubview:m_VerticalScroller];
-
-        NSDictionary *views = NSDictionaryOfVariableBindings(m_VerticalScroller);
-        [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"[m_VerticalScroller(15)]-(0)-|"
-                                                                     options:0
-                                                                     metrics:nil
-                                                                       views:views]];
-        [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-(0)-[m_VerticalScroller]-(0)-|"
-                                                                     options:0
-                                                                     metrics:nil
-                                                                       views:views]];
+        [self setupSubviews];
 
         [NSNotificationCenter.defaultCenter addObserver:self
                                                selector:@selector(frameDidChange)
@@ -75,6 +493,170 @@ static const double g_HexModeViewTopInset = 1.;
         [self backendContentHasChanged];
     }
     return self;
+}
+
+- (void)setupSubviews
+{
+    __weak NCViewerHexModeView *const weak_self = self;
+
+    m_InspectorView = [[NCViewerHexInspectorView alloc] initWithFrame:NSZeroRect];
+    [m_InspectorView updatePalette:m_Palette];
+    m_InspectorView.bigEndian = m_InspectorBigEndian;
+    m_InspectorView.onToggleEndian = ^{
+      if( NCViewerHexModeView *const strong_self = weak_self )
+          strong_self.inspectorBigEndian = !strong_self.inspectorBigEndian;
+    };
+    m_InspectorView.onCollapse = ^{
+      if( NCViewerHexModeView *const strong_self = weak_self ) {
+          strong_self.inspectorVisible = false;
+          if( [strong_self.delegate respondsToSelector:@selector(hexModeView:didChangeInspectorVisible:)] )
+              [strong_self.delegate hexModeView:strong_self didChangeInspectorVisible:false];
+      }
+    };
+    [self addSubview:m_InspectorView];
+
+    m_VerticalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
+    m_VerticalScroller.translatesAutoresizingMaskIntoConstraints = false;
+    m_VerticalScroller.onScrollToFraction = ^(CGFloat _fraction) {
+      if( NCViewerHexModeView *const strong_self = weak_self )
+          [strong_self scrollToVerticalFraction:_fraction];
+    };
+    [self addSubview:m_VerticalScroller];
+
+    m_HorizontalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:true];
+    m_HorizontalScroller.translatesAutoresizingMaskIntoConstraints = false;
+    m_HorizontalScroller.onScrollToFraction = ^(CGFloat _fraction) {
+      if( NCViewerHexModeView *const strong_self = weak_self )
+          [strong_self scrollToHorizontalFraction:_fraction];
+    };
+    [self addSubview:m_HorizontalScroller];
+
+    m_InspectorHeightConstraint = [m_InspectorView.heightAnchor
+        constraintEqualToConstant:m_InspectorVisible ? nc::viewer::g_HexInspectorHeight : 0.];
+    m_VerticalScrollerTopConstraint = [m_VerticalScroller.topAnchor constraintEqualToAnchor:self.topAnchor
+                                                                                   constant:[self headerHeight]];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [m_InspectorView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_InspectorView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [m_InspectorView.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        m_InspectorHeightConstraint,
+
+        [m_VerticalScroller.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [m_VerticalScroller.widthAnchor constraintEqualToConstant:nc::viewer::g_ScrollerThickness],
+        m_VerticalScrollerTopConstraint,
+        [m_VerticalScroller.bottomAnchor constraintEqualToAnchor:m_InspectorView.topAnchor],
+
+        [m_HorizontalScroller.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_HorizontalScroller.trailingAnchor constraintEqualToAnchor:self.trailingAnchor
+                                                            constant:-nc::viewer::g_ScrollerThickness],
+        [m_HorizontalScroller.bottomAnchor constraintEqualToAnchor:m_InspectorView.topAnchor],
+        [m_HorizontalScroller.heightAnchor constraintEqualToConstant:nc::viewer::g_ScrollerThickness],
+    ]];
+}
+
+- (double)headerHeight
+{
+    return std::ceil(m_FontInfo.LineHeight()) + 8.;
+}
+
+- (double)inspectorHeight
+{
+    return m_InspectorVisible ? nc::viewer::g_HexInspectorHeight : 0.;
+}
+
+- (double)bodyHeight
+{
+    return std::max(0., self.bounds.size.height - [self inspectorHeight]);
+}
+
+- (int)desiredColumnCountForWidth:(double)_width
+{
+    switch( m_BytesPerRowMode ) {
+        case nc::viewer::HexBytesPerRowMode::Bytes8:
+            return 1;
+        case nc::viewer::HexBytesPerRowMode::Bytes16:
+            return 2;
+        case nc::viewer::HexBytesPerRowMode::Bytes32:
+            return 4;
+        case nc::viewer::HexBytesPerRowMode::Auto: {
+            const int digits = nc::viewer::AddressDigitsForFileSize(m_Backend ? m_Backend->FileSize() : 0);
+            return nc::viewer::HexModeLayout::ChooseColumnsForWidth(
+                _width, m_FontInfo, digits, nc::viewer::g_BytesPerColumn, nc::viewer::g_ModernGaps);
+        }
+    }
+    return 2;
+}
+
+- (nc::viewer::HexBytesPerRowMode)bytesPerRowMode
+{
+    return m_BytesPerRowMode;
+}
+
+- (void)setBytesPerRowMode:(nc::viewer::HexBytesPerRowMode)_mode
+{
+    if( m_BytesPerRowMode == _mode )
+        return;
+    m_BytesPerRowMode = _mode;
+    [self updateColumnsIfNeeded];
+    [self setNeedsDisplay:true];
+}
+
+- (bool)inspectorVisible
+{
+    return m_InspectorVisible;
+}
+
+- (void)setInspectorVisible:(bool)_visible
+{
+    if( m_InspectorVisible == _visible )
+        return;
+    m_InspectorVisible = _visible;
+    m_InspectorView.hidden = !m_InspectorVisible;
+    m_InspectorHeightConstraint.constant = [self inspectorHeight];
+    m_Layout->SetViewSize(CGSizeMake(self.bounds.size.width, [self bodyHeight]));
+    [self scrollPositionDidChange];
+    [self updateInspector];
+    [self.window invalidateCursorRectsForView:self];
+    [self setNeedsDisplay:true];
+}
+
+- (int)effectiveBytesPerRow
+{
+    return m_Frame ? m_Frame->BytesPerRow() : (m_NumColumns * nc::viewer::g_BytesPerColumn);
+}
+
+- (bool)inspectorBigEndian
+{
+    return m_InspectorBigEndian;
+}
+
+- (void)setInspectorBigEndian:(bool)_big_endian
+{
+    if( m_InspectorBigEndian == _big_endian )
+        return;
+    m_InspectorBigEndian = _big_endian;
+    m_InspectorView.bigEndian = m_InspectorBigEndian;
+    [self updateInspector];
+}
+
+- (void)updateColumnsIfNeeded
+{
+    const int desired = [self desiredColumnCountForWidth:self.bounds.size.width];
+    if( desired == m_NumColumns )
+        return;
+    const auto old_frame = m_Frame;
+    const auto scroll_offset = m_Layout->GetOffset();
+    m_NumColumns = desired;
+    m_Frame = [self buildFrame];
+    m_Layout->SetFrame(m_Frame);
+    const int new_row =
+        nc::viewer::HexModeLayout::FindEqualVerticalOffsetForRebuiltFrame(*old_frame, scroll_offset.row, *m_Frame);
+    m_Layout->SetOffset({.row = std::max(0, new_row), .smooth = scroll_offset.smooth});
+    m_HoverHit.reset();
+    [self scrollPositionDidChange];
+    [self updateInspector];
+    [self setNeedsDisplay:true];
 }
 
 - (BOOL)isFlipped
@@ -96,6 +678,31 @@ static const double g_HexModeViewTopInset = 1.;
     }
 }
 
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_TrackingArea != nil )
+        [self removeTrackingArea:m_TrackingArea];
+    const NSTrackingAreaOptions opts =
+        NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
+    m_TrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
+    [self addTrackingArea:m_TrackingArea];
+}
+
+- (void)resetCursorRects
+{
+    [super resetCursorRects];
+    const double hdr_h = [self headerHeight];
+    const double body_h = [self bodyHeight];
+    const double w = self.bounds.size.width;
+    if( hdr_h > 0. )
+        [self addCursorRect:NSMakeRect(0., 0., w, hdr_h) cursor:NSCursor.arrowCursor];
+    if( body_h > hdr_h )
+        [self addCursorRect:NSMakeRect(0., hdr_h, w, body_h - hdr_h) cursor:NSCursor.IBeamCursor];
+    if( m_InspectorVisible )
+        [self addCursorRect:NSMakeRect(0., body_h, w, [self inspectorHeight]) cursor:NSCursor.arrowCursor];
+}
+
 - (void)backendContentHasChanged
 {
     [self rebuildWorkingSetAndFrame];
@@ -110,11 +717,13 @@ static const double g_HexModeViewTopInset = 1.;
 - (void)rebuildWorkingSetAndFrame
 {
     m_WorkingSet = nc::viewer::BuildWorkingSetForBackendState(*m_Backend);
-
+    m_NumColumns = [self desiredColumnCountForWidth:self.bounds.size.width];
     m_Frame = [self buildFrame];
+    m_HoverHit.reset();
 
     m_Layout->SetFileSize(m_Backend->FileSize());
     m_Layout->SetFrame(m_Frame);
+    [self updateInspector];
     [self setNeedsDisplay:true];
     [self scrollPositionDidChange];
 }
@@ -124,12 +733,19 @@ static const double g_HexModeViewTopInset = 1.;
     nc::viewer::HexModeFrame::Source source;
     source.font = (__bridge CTFontRef)m_Theme->Font();
     source.font_info = m_FontInfo;
-    source.foreground_color = m_Theme->TextColor().CGColor;
+    source.foreground_color = m_Palette.text.CGColor;
+    source.address_color = m_Palette.address.CGColor;
+    source.null_byte_color = m_Palette.null_byte.CGColor;
+    source.control_byte_color = m_Palette.control_byte.CGColor;
+    source.high_byte_color = m_Palette.high_byte.CGColor;
+    source.non_printable_snippet_color = m_Palette.non_printable_snippet.CGColor;
+    source.replace_non_printable_in_snippet = true;
     source.working_set = m_WorkingSet;
     source.raw_bytes_begin = reinterpret_cast<const std::byte *>(m_Backend->Raw());
     source.raw_bytes_end = reinterpret_cast<const std::byte *>(m_Backend->Raw()) + m_Backend->RawSize();
-    source.number_of_columns = 2;
-    source.bytes_per_column = 8;
+    source.number_of_columns = m_NumColumns;
+    source.bytes_per_column = nc::viewer::g_BytesPerColumn;
+    source.digits_in_address = nc::viewer::AddressDigitsForFileSize(m_Backend->FileSize());
 
     return std::make_shared<nc::viewer::HexModeFrame>(source);
 }
@@ -141,33 +757,74 @@ static const double g_HexModeViewTopInset = 1.;
     m_VerticalScroller.hidden = scroll_pos.proportion >= 1.0 - 1e-4;
 }
 
-- (void)moveUp:(id _Nullable) [[maybe_unused]] _sender
+- (void)syncHorizontalScrollerPosition
+{
+    const auto h_pos = m_Layout->CalcHorizontalScrollerPosition();
+    [m_HorizontalScroller updateProportion:h_pos.proportion fraction:h_pos.position];
+    m_HorizontalScroller.hidden = h_pos.proportion >= 1.0 - 1e-4;
+}
+
+- (void)updateInspector
+{
+    if( !m_InspectorVisible || !m_Backend )
+        return;
+
+    const auto raw_begin = reinterpret_cast<const std::byte *>(m_Backend->Raw());
+    const auto raw_size = static_cast<size_t>(m_Backend->RawSize());
+
+    const auto local_sel = [self localBytesSelection];
+    if( local_sel.location >= 0 && local_sel.length > 0 && static_cast<size_t>(local_sel.location) < raw_size ) {
+        const auto start = static_cast<size_t>(local_sel.location);
+        const auto avail = std::min<size_t>(8, raw_size - start);
+        const auto values =
+            nc::viewer::DecodeHexInspectorValues(std::span{raw_begin + start, avail}, m_InspectorBigEndian);
+        const auto global_sel = self.delegate ? [self.delegate hexModeViewProvideSelection:self] : CFRangeMake(-1, 0);
+        const int64_t global_off = global_sel.location >= 0 ? global_sel.location : -1;
+        [m_InspectorView updateValues:values globalOffset:global_off selectionLength:global_sel.length];
+        return;
+    }
+
+    if( m_HoverHit && m_HoverHit->local_byte_index >= 0 &&
+        static_cast<size_t>(m_HoverHit->local_byte_index) < raw_size ) {
+        const auto start = static_cast<size_t>(m_HoverHit->local_byte_index);
+        const auto avail = std::min<size_t>(8, raw_size - start);
+        const auto values =
+            nc::viewer::DecodeHexInspectorValues(std::span{raw_begin + start, avail}, m_InspectorBigEndian);
+        const int64_t global_off = m_WorkingSet->GlobalOffset() + static_cast<int64_t>(start);
+        [m_InspectorView updateValues:values globalOffset:global_off selectionLength:0];
+        return;
+    }
+
+    [m_InspectorView updateValues:nc::viewer::HexInspectorValues {} globalOffset:-1 selectionLength:0];
+}
+
+- (void)moveUp:(id) [[maybe_unused]] _sender
 {
     m_Layout->SetOffset(m_Layout->GetOffset().WithoutSmoothOffset());
     [self doMoveUpByOneLine];
     [self scrollPositionDidChange];
 }
 
-- (void)moveDown:(id _Nullable) [[maybe_unused]] _sender
+- (void)moveDown:(id) [[maybe_unused]] _sender
 {
     m_Layout->SetOffset(m_Layout->GetOffset().WithoutSmoothOffset());
     [self doMoveDownByOneLine];
     [self scrollPositionDidChange];
 }
 
-- (void)pageDown:(nullable id) [[maybe_unused]] _sender
+- (void)pageDown:(id) [[maybe_unused]] _sender
 {
     m_Layout->SetOffset(m_Layout->GetOffset().WithoutSmoothOffset());
-    int lines_to_scroll = m_Layout->RowsInView();
+    int lines_to_scroll = std::max(1, m_Layout->RowsInView());
     while( lines_to_scroll-- > 0 )
         [self doMoveDownByOneLine];
     [self scrollPositionDidChange];
 }
 
-- (void)pageUp:(nullable id) [[maybe_unused]] _sender
+- (void)pageUp:(id) [[maybe_unused]] _sender
 {
     m_Layout->SetOffset(m_Layout->GetOffset().WithoutSmoothOffset());
-    int lines_to_scroll = m_Layout->RowsInView();
+    int lines_to_scroll = std::max(1, m_Layout->RowsInView());
     while( lines_to_scroll-- > 0 )
         [self doMoveUpByOneLine];
     [self scrollPositionDidChange];
@@ -181,22 +838,97 @@ static const double g_HexModeViewTopInset = 1.;
     [self scrollToGlobalBytesOffset:offset];
 }
 
-/**
- * Returns local view coordinates of the left-top corner of text.
- * Does move on both vertical movement.
- */
+- (void)scrollToHorizontalFraction:(CGFloat)_fraction
+{
+    m_Layout->SetHorizontalOffset(_fraction * m_Layout->MaxHorizontalOffset());
+    m_HoverHit.reset();
+    [self syncHorizontalScrollerPosition];
+    [self setNeedsDisplay:true];
+}
+
 - (CGPoint)textOrigin
 {
-    const auto origin = CGPointMake(m_Layout->GetGaps().left_inset, g_HexModeViewTopInset);
+    const auto origin =
+        CGPointMake(m_Layout->GetGaps().left_inset, [self headerHeight] + nc::viewer::g_HexModeViewTopInset);
     const auto offset = m_Layout->GetOffset();
     const auto vertical_shift = (offset.row * m_FontInfo.LineHeight()) + offset.smooth;
     return CGPointMake(origin.x, origin.y - vertical_shift);
 }
 
-- (void)drawRect:(NSRect)dirtyRect
+- (std::optional<int>)activeRulerColumnIndex:(CFRange)_local_bytes_selection
+{
+    const int bpr = m_Frame->BytesPerRow();
+    if( bpr <= 0 )
+        return std::nullopt;
+    if( m_HoverHit && m_HoverHit->local_byte_index >= 0 )
+        return m_HoverHit->local_byte_index % bpr;
+    if( _local_bytes_selection.location >= 0 && _local_bytes_selection.length == 1 )
+        return static_cast<int>(_local_bytes_selection.location % bpr);
+    return std::nullopt;
+}
+
+- (void)drawColumnRulerWithContext:(CGContextRef)_context
+                           offsets:(const nc::viewer::HexModeLayout::HorizontalOffsets &)_offsets
+                      activeColumn:(std::optional<int>)_active_col
+{
+    const double hdr_h = [self headerHeight];
+    const double view_w = self.bounds.size.width;
+
+    CGContextSaveGState(_context);
+    CGContextSetFillColorWithColor(_context, m_Palette.header_bg.CGColor);
+    CGContextFillRect(_context, CGRectMake(0., 0., view_w, hdr_h));
+
+    CGContextSetFillColorWithColor(_context, m_Palette.divider.CGColor);
+    CGContextFillRect(_context, CGRectMake(0., hdr_h - 1., view_w, 1.));
+
+    const double baseline_y =
+        std::floor((hdr_h - m_FontInfo.LineHeight()) / 2.) + m_FontInfo.LineHeight() - m_FontInfo.Descent();
+    NSFont *const mono_font = m_Theme->Font();
+    NSDictionary *const muted_attrs = @{
+        NSFontAttributeName: mono_font,
+        NSForegroundColorAttributeName: m_Palette.address,
+    };
+    NSDictionary *const active_attrs = @{
+        NSFontAttributeName: mono_font,
+        NSForegroundColorAttributeName: m_Palette.text,
+    };
+
+    const auto draw_str = [&](NSString *_s, double _x, NSDictionary *_attrs) {
+        const CFAttributedStringRef attr =
+            CFAttributedStringCreate(nullptr, (__bridge CFStringRef)_s, (__bridge CFDictionaryRef)_attrs);
+        const CTLineRef line = CTLineCreateWithAttributedString(attr);
+        CGContextSetTextPosition(_context, _x, baseline_y);
+        CTLineDraw(line, _context);
+        CFRelease(line);
+        CFRelease(attr);
+    };
+
+    draw_str(nc::viewer::localizable::HexRulerOffsetTitle(), _offsets.address, muted_attrs);
+
+    const double symb_w = m_FontInfo.PreciseMonospaceWidth();
+    const int bpc = m_Frame->BytesPerColumn();
+    for( int col = 0; col < m_Frame->NumberOfColumns(); ++col ) {
+        const double col_x = _offsets.columns.at(col);
+        for( int b = 0; b < bpc; ++b ) {
+            const int byte_idx = (col * bpc) + b;
+            NSString *const label = [NSString stringWithFormat:@"%02X", byte_idx];
+            const bool is_active = _active_col && *_active_col == byte_idx;
+            draw_str(label, col_x + (static_cast<double>(b) * symb_w * 3.), is_active ? active_attrs : muted_attrs);
+        }
+    }
+
+    draw_str(nc::viewer::localizable::HexRulerDecodedTitle(), _offsets.snippet, muted_attrs);
+    CGContextRestoreGState(_context);
+}
+
+- (void)drawRect:(NSRect) [[maybe_unused]] dirtyRect
 {
     const auto context = NSGraphicsContext.currentContext.CGContext;
-    CGContextSetFillColorWithColor(context, m_Theme->ViewerBackgroundColor().CGColor);
+    const double view_w = self.bounds.size.width;
+    const double hdr_h = [self headerHeight];
+    const double body_h = [self bodyHeight];
+
+    CGContextSetFillColorWithColor(context, m_Palette.background.CGColor);
     CGContextFillRect(context, NSRectToCGRect(self.bounds));
 
     CGAffineTransform transform;
@@ -211,18 +943,39 @@ static const double g_HexModeViewTopInset = 1.;
     CGContextSetShouldSmoothFonts(context, true);
     CGContextSetShouldAntialias(context, true);
 
-    const auto origin = [self textOrigin];
-
-    const auto lines_per_screen = static_cast<int>(std::ceil(self.bounds.size.height / m_FontInfo.LineHeight()));
-    const int lines_start = static_cast<int>(std::floor((0. - origin.y) / m_FontInfo.LineHeight()));
-
-    // +1 to ensure that selection of a following line is also visible
-    const int lines_end = lines_start + lines_per_screen + 1;
-
+    const auto offsets = m_Layout->CalcHorizontalOffsets();
+    const auto gaps = m_Layout->GetGaps();
     const auto bytes_selection = [self localBytesSelection];
     const auto chars_selection = [self localCharsSelection];
-    const auto offsets = m_Layout->CalcHorizontalOffsets();
-    const auto line_height = m_Frame->FontInfo().LineHeight();
+
+    // Draw subtle vertical column dividers across the scrollable body
+    if( body_h > hdr_h ) {
+        CGContextSaveGState(context);
+        CGContextSetFillColorWithColor(context, m_Palette.divider.CGColor);
+        const double div1_x = std::floor(offsets.columns.front() - (gaps.address_columns_gap / 2.));
+        const double div2_x = std::floor(offsets.snippet - (gaps.columns_snippet_gap / 2.));
+        CGContextFillRect(context, CGRectMake(div1_x, hdr_h, 1., body_h - hdr_h));
+        CGContextFillRect(context, CGRectMake(div2_x, hdr_h, 1., body_h - hdr_h));
+        CGContextRestoreGState(context);
+    }
+
+    // Hover byte/char ranges for dual-pane cross-highlighting
+    CFRange hover_bytes = CFRangeMake(-1, 0);
+    CFRange hover_chars = CFRangeMake(-1, 0);
+    if( m_HoverHit && m_HoverHit->local_byte_index >= 0 ) {
+        if( m_HoverHit->in_snippet && m_HoverHit->local_char_index >= 0 &&
+            m_HoverHit->local_char_index < m_WorkingSet->Length() ) {
+            const int b0 = m_WorkingSet->ToLocalByteOffset(m_HoverHit->local_char_index);
+            const int b1 = m_WorkingSet->ToLocalByteOffset(m_HoverHit->local_char_index + 1);
+            hover_bytes = CFRangeMake(b0, std::max(1, b1 - b0));
+            hover_chars = CFRangeMake(m_HoverHit->local_char_index, 1);
+        }
+        else {
+            hover_bytes = CFRangeMake(m_HoverHit->local_byte_index, 1);
+            if( m_HoverHit->local_char_index >= 0 && m_HoverHit->local_char_index < m_WorkingSet->Length() )
+                hover_chars = CFRangeMake(m_HoverHit->local_char_index, 1);
+        }
+    }
 
     // Collect secondary search highlights overlapping the current working set
     std::vector<std::pair<CFRange, CFRange>> local_highlights;
@@ -248,79 +1001,105 @@ static const double g_HexModeViewTopInset = 1.;
     const CGColorRef secondary_hl_color =
         local_highlights.empty() ? nullptr : [NSColor.findHighlightColor colorWithAlphaComponent:0.28].CGColor;
 
-    auto line_pos = CGPointMake(origin.x, origin.y + (lines_start * m_FontInfo.LineHeight()));
+    // Clip body rows strictly below pinned ruler and above bottom inspector
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, CGRectMake(0., hdr_h, view_w, std::max(0., body_h - hdr_h)));
+
+    const auto origin = [self textOrigin];
+    const auto line_height = m_Frame->FontInfo().LineHeight();
+    const auto lines_per_screen = static_cast<int>(std::ceil(std::max(0., body_h - hdr_h) / line_height));
+    const int lines_start = static_cast<int>(std::floor((hdr_h - origin.y) / line_height));
+    const int lines_end = lines_start + lines_per_screen + 2;
+
+    auto line_pos = CGPointMake(origin.x, origin.y + (lines_start * line_height));
     for( int row_index = lines_start; row_index < lines_end; ++row_index, line_pos.y += line_height ) {
         if( row_index < 0 || row_index >= m_Frame->NumberOfRows() )
             continue;
 
-        const auto text_origin =
-            CGPointMake(line_pos.x, line_pos.y + m_Frame->FontInfo().LineHeight() - m_Frame->FontInfo().Descent());
-
+        const auto text_origin = CGPointMake(line_pos.x, line_pos.y + line_height - m_Frame->FontInfo().Descent());
         auto &row = m_Frame->RowAtIndex(row_index);
 
         // address
         CGContextSetTextPosition(context, offsets.address, text_origin.y);
         CTLineDraw(row.AddressLine(), context);
 
-        // columns
+        // hex columns
         for( int column_index = 0; column_index < row.ColumnsNumber(); ++column_index ) {
             if( secondary_hl_color != nullptr ) {
                 for( const auto &[hl_bytes, hl_chars] : local_highlights ) {
                     const auto hl_bg =
                         m_Layout->CalcColumnSelectionBackground(hl_bytes, row_index, column_index, offsets);
                     if( hl_bg.first < hl_bg.second ) {
-                        CGContextSaveGState(context);
-                        CGContextSetShouldAntialias(context, false);
-                        CGContextSetFillColorWithColor(context, secondary_hl_color);
-                        CGContextFillRect(context,
-                                          CGRectMake(hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height));
-                        CGContextRestoreGState(context);
+                        [self fillHighlightRect:CGRectMake(
+                                                    hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height)
+                                      withColor:secondary_hl_color];
                     }
+                }
+            }
+            if( hover_bytes.location >= 0 && hover_bytes.length > 0 ) {
+                const auto hov_bg =
+                    m_Layout->CalcColumnSelectionBackground(hover_bytes, row_index, column_index, offsets);
+                if( hov_bg.first < hov_bg.second ) {
+                    [self fillHighlightRect:CGRectMake(hov_bg.first - 2.,
+                                                       line_pos.y,
+                                                       hov_bg.second - hov_bg.first + 4.,
+                                                       line_height)
+                                  withColor:m_Palette.hover_bg.CGColor];
                 }
             }
             const auto sel_bg =
                 m_Layout->CalcColumnSelectionBackground(bytes_selection, row_index, column_index, offsets);
-            if( sel_bg.first < sel_bg.second )
-                [self highlightSelectionWithRect:CGRectMake(sel_bg.first,
-                                                            line_pos.y,
-                                                            sel_bg.second - sel_bg.first,
-                                                            line_height)];
+            if( sel_bg.first < sel_bg.second ) {
+                [self fillHighlightRect:CGRectMake(sel_bg.first, line_pos.y, sel_bg.second - sel_bg.first, line_height)
+                              withColor:m_Palette.selection_bg.CGColor];
+            }
 
             CGContextSetTextPosition(context, offsets.columns.at(column_index), text_origin.y);
             CTLineDraw(row.ColumnLine(column_index), context);
         }
 
-        // snippet
+        // decoded snippet column
         if( secondary_hl_color != nullptr ) {
             for( const auto &[hl_bytes, hl_chars] : local_highlights ) {
                 if( hl_chars.location < 0 || hl_chars.length <= 0 )
                     continue;
                 const auto hl_bg = m_Layout->CalcSnippetSelectionBackground(hl_chars, row_index, offsets);
                 if( hl_bg.first < hl_bg.second ) {
-                    CGContextSaveGState(context);
-                    CGContextSetShouldAntialias(context, false);
-                    CGContextSetFillColorWithColor(context, secondary_hl_color);
-                    CGContextFillRect(context,
-                                      CGRectMake(hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height));
-                    CGContextRestoreGState(context);
+                    [self fillHighlightRect:CGRectMake(hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height)
+                                  withColor:secondary_hl_color];
                 }
             }
         }
+        if( hover_chars.location >= 0 && hover_chars.length > 0 ) {
+            const auto hov_bg = m_Layout->CalcSnippetSelectionBackground(hover_chars, row_index, offsets);
+            if( hov_bg.first < hov_bg.second ) {
+                [self fillHighlightRect:CGRectMake(hov_bg.first, line_pos.y, hov_bg.second - hov_bg.first, line_height)
+                              withColor:m_Palette.hover_bg.CGColor];
+            }
+        }
         const auto sel_bg = m_Layout->CalcSnippetSelectionBackground(chars_selection, row_index, offsets);
-        if( sel_bg.first < sel_bg.second )
-            [self highlightSelectionWithRect:CGRectMake(
-                                                 sel_bg.first, line_pos.y, sel_bg.second - sel_bg.first, line_height)];
+        if( sel_bg.first < sel_bg.second ) {
+            [self fillHighlightRect:CGRectMake(sel_bg.first, line_pos.y, sel_bg.second - sel_bg.first, line_height)
+                          withColor:m_Palette.selection_bg.CGColor];
+        }
         CGContextSetTextPosition(context, offsets.snippet, text_origin.y);
         CTLineDraw(row.SnippetLine(), context);
     }
+
+    CGContextRestoreGState(context);
+
+    // Draw pinned top column ruler last so it cleanly covers scrolled content
+    [self drawColumnRulerWithContext:context
+                             offsets:offsets
+                        activeColumn:[self activeRulerColumnIndex:bytes_selection]];
 }
 
-- (void)highlightSelectionWithRect:(CGRect)_rc
+- (void)fillHighlightRect:(CGRect)_rc withColor:(CGColorRef)_color
 {
     const auto context = NSGraphicsContext.currentContext.CGContext;
     CGContextSaveGState(context);
     CGContextSetShouldAntialias(context, false);
-    CGContextSetFillColorWithColor(context, m_Theme->ViewerSelectionColor().CGColor);
+    CGContextSetFillColorWithColor(context, _color);
     CGContextFillRect(context, _rc);
     CGContextRestoreGState(context);
 }
@@ -337,28 +1116,25 @@ static const double g_HexModeViewTopInset = 1.;
 
 - (void)frameDidChange
 {
-    m_Layout->SetViewSize(self.frame.size);
+    m_Layout->SetViewSize(CGSizeMake(self.bounds.size.width, [self bodyHeight]));
+    [self updateColumnsIfNeeded];
+    m_HoverHit.reset();
+    [self.window invalidateCursorRectsForView:self];
     [self scrollPositionDidChange];
+    [self updateInspector];
 }
 
-/**
- * Non-binding request to show content located at the '_offset' position within the file.
- */
 - (bool)scrollToGlobalBytesOffset:(int64_t)_offset
 {
-
     auto probe_instant = m_Layout->FindRowToScrollWithGlobalOffset(_offset);
 
     if( probe_instant != std::nullopt ) {
-        // great, can satisfy the request instantly
         m_Layout->SetOffset({.row = *probe_instant, .smooth = 0.});
-
         [self setNeedsDisplay:true];
         [self scrollPositionDidChange];
         return true;
     }
     else {
-        // nope, we need to perform I/O to move the file window
         const int64_t max_wnd_pos = (m_Backend->FileSize() > m_Backend->RawSize())
                                         ? static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize())
                                         : int64_t{0};
@@ -374,23 +1150,20 @@ static const double g_HexModeViewTopInset = 1.;
         auto second_probe = m_Layout->FindRowToScrollWithGlobalOffset(_offset);
         if( second_probe != std::nullopt ) {
             m_Layout->SetOffset({.row = *second_probe, .smooth = 0.});
-
             [self setNeedsDisplay:true];
             [self scrollPositionDidChange];
             return true;
         }
-        else {
-            // this shouldn't happen... famous last words.
-            return false;
-        }
+        return false;
     }
 }
 
 - (void)scrollPositionDidChange
 {
     [self syncVerticalScrollerPosition];
+    [self syncHorizontalScrollerPosition];
 
-    if( self.delegate ) { // this can be called from the constructor where we don't have a delegate
+    if( self.delegate ) {
         const auto bytes_position = m_Layout->CalcGlobalOffset();
         const auto scroll_position = m_VerticalScroller.fraction;
         [self.delegate hexModeView:self
@@ -399,10 +1172,6 @@ static const double g_HexModeViewTopInset = 1.;
     }
 }
 
-/**
- * Returns true if either the row offset is greater than zero or
- * the working set global position is not at the beginning of the file.
- */
 - (bool)canScrollUp
 {
     return m_Layout->GetOffset().row > 0 || m_WorkingSet->GlobalOffset() > 0;
@@ -413,10 +1182,6 @@ static const double g_HexModeViewTopInset = 1.;
     return ![self canScrollUp];
 }
 
-/**
- * Returns true if either the backend is not positioned at the bottom of the file or
- * there's something to show in the backend below current screen position.
- */
 - (bool)canScrollDown
 {
     return (m_Backend->FilePos() + m_Backend->RawSize() < m_Backend->FileSize()) ||
@@ -475,12 +1240,9 @@ static const double g_HexModeViewTopInset = 1.;
 
         m_Layout->SetOffset({.row = new_offset, .smooth = scroll_offset.smooth});
         [self setNeedsDisplay:true];
-
         return true;
     }
-    else {
-        return false;
-    }
+    return false;
 }
 
 - (bool)doMoveDownByOneLine
@@ -500,14 +1262,14 @@ static const double g_HexModeViewTopInset = 1.;
             old_frame->WorkingSet().GlobalOffset();
         const auto raw_desired =
             std::max<int64_t>(old_anchor_glob_offset - (static_cast<int64_t>(m_Backend->RawSize()) / 4),
-                              static_cast<int64_t>(m_Backend->FilePos()) + 16);
+                              static_cast<int64_t>(m_Backend->FilePos()) + m_Frame->BytesPerRow());
         const int64_t max_wnd_pos = (m_Backend->FileSize() > m_Backend->RawSize())
                                         ? static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize())
                                         : int64_t{0};
         const auto desired_window_offset = std::clamp(raw_desired, static_cast<int64_t>(0), max_wnd_pos);
 
         if( desired_window_offset <= static_cast<int64_t>(m_Backend->FilePos()) )
-            return false; // singular situation. don't handle for now.
+            return false;
 
         const auto rc = [self.delegate hexModeView:self requestsSyncBackendWindowMovementAt:desired_window_offset];
         if( !rc )
@@ -522,19 +1284,16 @@ static const double g_HexModeViewTopInset = 1.;
 
         m_Layout->SetOffset({.row = new_offset, .smooth = scroll_offset.smooth});
         [self setNeedsDisplay:true];
-
         return true;
     }
-    else {
-        return false;
-    }
+    return false;
 }
 
 - (void)scrollWheelVertical:(double)_delta_y
 {
     [self setNeedsDisplay:true];
     const auto delta_y = _delta_y;
-    if( delta_y > 0 ) { // going up
+    if( delta_y > 0 ) {
         double smooth_offset = m_Layout->GetOffset().smooth;
         if( [self canScrollUp] ) {
             smooth_offset -= delta_y;
@@ -551,7 +1310,7 @@ static const double g_HexModeViewTopInset = 1.;
         }
         m_Layout->SetOffset({.row = m_Layout->GetOffset().row, .smooth = smooth_offset});
     }
-    if( delta_y < 0 ) { // going down
+    if( delta_y < 0 ) {
         double smooth_offset = m_Layout->GetOffset().smooth;
         if( [self canScrollDown] ) {
             smooth_offset -= delta_y;
@@ -570,16 +1329,52 @@ static const double g_HexModeViewTopInset = 1.;
     }
 }
 
-- (void)scrollWheel:(NSEvent *_Nonnull)_event
+- (void)scrollWheelHorizontal:(double)_delta_x
+{
+    if( m_Layout->MaxHorizontalOffset() <= 0. )
+        return;
+    m_Layout->SetHorizontalOffset(m_Layout->HorizontalOffset() - _delta_x);
+    [self setNeedsDisplay:true];
+}
+
+- (void)scrollWheel:(NSEvent *)_event
 {
     const auto delta_y =
         _event.hasPreciseScrollingDeltas ? _event.scrollingDeltaY : _event.scrollingDeltaY * m_FontInfo.LineHeight();
-    [self scrollWheelVertical:delta_y];
+    const auto delta_x = _event.hasPreciseScrollingDeltas ? _event.scrollingDeltaX
+                                                          : _event.scrollingDeltaX * m_FontInfo.MonospaceWidth() * 3.;
+
+    m_HoverHit.reset();
+    if( std::abs(delta_y) >= std::abs(delta_x) )
+        [self scrollWheelVertical:delta_y];
+    else
+        [self scrollWheelHorizontal:delta_x];
 
     [self scrollPositionDidChange];
+    [self updateInspector];
 }
 
-- (void)keyDown:(NSEvent *_Nonnull)event
+- (void)mouseMoved:(NSEvent *)_event
+{
+    const auto coords = [self convertPoint:_event.locationInWindow fromView:nil];
+    const auto hit = m_Layout->HitTestByte(coords);
+    if( hit == m_HoverHit )
+        return;
+    m_HoverHit = hit;
+    [self updateInspector];
+    [self setNeedsDisplay:true];
+}
+
+- (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
+{
+    if( !m_HoverHit )
+        return;
+    m_HoverHit.reset();
+    [self updateInspector];
+    [self setNeedsDisplay:true];
+}
+
+- (void)keyDown:(NSEvent *)event
 {
     if( event.charactersIgnoringModifiers.length != 1 ) {
         [super keyDown:event];
@@ -598,13 +1393,45 @@ static const double g_HexModeViewTopInset = 1.;
     }
 }
 
-- (void)mouseDown:(NSEvent *_Nonnull)_event
+- (void)mouseDown:(NSEvent *)_event
 {
-    // TODO: selection with double- and triple- click
+    const auto coords = [self convertPoint:_event.locationInWindow fromView:nil];
+    if( coords.y < [self headerHeight] || coords.y >= [self bodyHeight] )
+        return;
+
+    if( _event.clickCount == 2 ) {
+        [self handleDoubleClickAtPoint:coords];
+        return;
+    }
     [self handleSelectionWithMouseDragging:_event];
 }
 
-- (bool)shouldDoDraggingSelectionInColumns:(NSEvent *_Nonnull)_event
+- (void)handleDoubleClickAtPoint:(CGPoint)_coords
+{
+    if( !self.delegate )
+        return;
+    const auto hit = m_Layout->HitTestByte(_coords);
+    if( !hit )
+        return;
+
+    if( !hit->in_snippet ) {
+        m_SelectionOrigin = nc::viewer::HexSelectionOrigin::Hex;
+        const auto global = CFRangeMake(m_WorkingSet->GlobalOffset() + hit->local_byte_index, 1);
+        [self.delegate hexModeView:self setSelection:global];
+    }
+    else if( hit->local_char_index >= 0 && hit->local_char_index < m_WorkingSet->Length() ) {
+        m_SelectionOrigin = nc::viewer::HexSelectionOrigin::Snippet;
+        const auto [start, end] =
+            nc::viewer::FindSnippetWordRange(m_WorkingSet->Characters(), m_WorkingSet->Length(), hit->local_char_index);
+        if( end > start ) {
+            const long g0 = m_WorkingSet->ToGlobalByteOffset(start);
+            const long g1 = m_WorkingSet->ToGlobalByteOffset(end);
+            [self.delegate hexModeView:self setSelection:CFRangeMake(g0, g1 - g0)];
+        }
+    }
+}
+
+- (bool)shouldDoDraggingSelectionInColumns:(NSEvent *)_event
 {
     const auto coords = [self convertPoint:_event.locationInWindow fromView:nil];
     const auto hit_part = m_Layout->HitTest(coords.x);
@@ -620,7 +1447,7 @@ static const double g_HexModeViewTopInset = 1.;
     return false;
 }
 
-- (bool)shouldDoDraggingSelectionInSnippet:(NSEvent *_Nonnull)_event
+- (bool)shouldDoDraggingSelectionInSnippet:(NSEvent *)_event
 {
     const auto coords = [self convertPoint:_event.locationInWindow fromView:nil];
     const auto hit_part = m_Layout->HitTest(coords.x);
@@ -635,12 +1462,13 @@ static const double g_HexModeViewTopInset = 1.;
     return false;
 }
 
-- (void)handleSelectionWithMouseDragging:(NSEvent *_Nonnull)_event
+- (void)handleSelectionWithMouseDragging:(NSEvent *)_event
 {
     const auto event_mask = NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
     const auto modifying_existing_selection = bool(_event.modifierFlags & NSEventModifierFlagShift);
     const auto first_down_view_coords = [self convertPoint:_event.locationInWindow fromView:nil];
     if( [self shouldDoDraggingSelectionInColumns:_event] ) {
+        m_SelectionOrigin = nc::viewer::HexSelectionOrigin::Hex;
         const auto first_ind = m_Layout->ByteOffsetFromColumnHit(first_down_view_coords);
         const auto original_selection = [self localBytesSelection];
         for( auto event = _event; event && event.type != NSEventTypeLeftMouseUp;
@@ -659,6 +1487,7 @@ static const double g_HexModeViewTopInset = 1.;
         }
     }
     else if( [self shouldDoDraggingSelectionInSnippet:_event] ) {
+        m_SelectionOrigin = nc::viewer::HexSelectionOrigin::Snippet;
         const auto first_ind = m_Layout->CharOffsetFromSnippetHit(first_down_view_coords);
         const auto original_selection = [self localCharsSelection];
         for( auto event = _event; event && event.type != NSEventTypeLeftMouseUp;
@@ -699,8 +1528,213 @@ static const double g_HexModeViewTopInset = 1.;
     return CFRangeMake(first, last - first);
 }
 
+- (std::span<const std::byte>)bytesSpanForLocalRange:(CFRange)_local_range
+{
+    if( !m_Backend || _local_range.location < 0 || _local_range.length <= 0 )
+        return {};
+    const auto raw_begin = reinterpret_cast<const std::byte *>(m_Backend->Raw());
+    const auto raw_size = static_cast<size_t>(m_Backend->RawSize());
+    const auto start = static_cast<size_t>(_local_range.location);
+    if( start >= raw_size )
+        return {};
+    const auto len = std::min(static_cast<size_t>(_local_range.length), raw_size - start);
+    return std::span{raw_begin + start, len};
+}
+
+- (void)copy:(id) [[maybe_unused]] _sender
+{
+    if( !m_Backend )
+        return;
+    const auto local_bytes = [self localBytesSelection];
+    if( local_bytes.location < 0 || local_bytes.length <= 0 )
+        return;
+
+    if( m_SelectionOrigin == nc::viewer::HexSelectionOrigin::Hex ) {
+        const auto bytes = [self bytesSpanForLocalRange:local_bytes];
+        nc::viewer::CopyStringToPasteboard([NSString stringWithUTF8StdString:nc::viewer::FormatBytesAsHex(bytes)]);
+    }
+    else {
+        const auto local_chars = [self localCharsSelection];
+        if( local_chars.location >= 0 && local_chars.length > 0 &&
+            local_chars.location + local_chars.length <= static_cast<CFIndex>(m_Backend->UniCharsSize()) ) {
+            NSString *const str = [[NSString alloc] initWithCharacters:m_Backend->UniChars() + local_chars.location
+                                                                length:static_cast<NSUInteger>(local_chars.length)];
+            nc::viewer::CopyStringToPasteboard(str);
+        }
+    }
+}
+
+- (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)_item
+{
+    if( _item.action == @selector(copy:) ) {
+        const auto local_bytes = [self localBytesSelection];
+        return local_bytes.location >= 0 && local_bytes.length > 0;
+    }
+    return [self respondsToSelector:_item.action];
+}
+
+- (CFRange)contextTargetLocalRange:(NSEvent *)_event
+{
+    const auto local_sel = [self localBytesSelection];
+    if( local_sel.location >= 0 && local_sel.length > 0 )
+        return local_sel;
+    if( _event != nil ) {
+        const auto coords = [self convertPoint:_event.locationInWindow fromView:nil];
+        if( const auto hit = m_Layout->HitTestByte(coords) )
+            return CFRangeMake(hit->local_byte_index, 1);
+    }
+    return CFRangeMake(-1, 0);
+}
+
+- (NSMenu *)menuForEvent:(NSEvent *)_event
+{
+    const auto coords = [self convertPoint:_event.locationInWindow fromView:nil];
+    if( coords.y >= [self bodyHeight] )
+        return nil;
+
+    const auto target_range = [self contextTargetLocalRange:_event];
+    const bool has_bytes = target_range.location >= 0 && target_range.length > 0;
+    const int64_t global_offset = has_bytes ? (m_WorkingSet->GlobalOffset() + target_range.location) : -1;
+
+    NSValue *const range_val =
+        [NSValue valueWithRange:NSMakeRange(has_bytes ? static_cast<NSUInteger>(target_range.location) : 0,
+                                            has_bytes ? static_cast<NSUInteger>(target_range.length) : 0)];
+
+    NSMenu *const menu = [[NSMenu alloc] init];
+    menu.autoenablesItems = false;
+
+    const auto add_copy_item = [&](NSString *title, SEL action, bool enabled) {
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:@""];
+        item.target = self;
+        item.enabled = enabled;
+        item.representedObject = range_val;
+        [menu addItem:item];
+    };
+
+    add_copy_item(nc::viewer::localizable::HexMenuCopyHexTitle(), @selector(onContextCopyHex:), has_bytes);
+    add_copy_item(
+        nc::viewer::localizable::HexMenuCopyCompactHexTitle(), @selector(onContextCopyCompactHex:), has_bytes);
+    add_copy_item(nc::viewer::localizable::HexMenuCopyTextTitle(), @selector(onContextCopyText:), has_bytes);
+    add_copy_item(nc::viewer::localizable::HexMenuCopyCArrayTitle(), @selector(onContextCopyCArray:), has_bytes);
+
+    NSMenuItem *const copy_off = [[NSMenuItem alloc] initWithTitle:nc::viewer::localizable::HexMenuCopyOffsetTitle()
+                                                            action:@selector(onContextCopyOffset:)
+                                                     keyEquivalent:@""];
+    copy_off.target = self;
+    copy_off.enabled = global_offset >= 0;
+    copy_off.representedObject = @(global_offset);
+    [menu addItem:copy_off];
+
+    [menu addItem:NSMenuItem.separatorItem];
+
+    NSMenu *const bpr_submenu = [[NSMenu alloc] init];
+    const auto add_bpr = [&](NSString *title, nc::viewer::HexBytesPerRowMode mode) {
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:title
+                                                            action:@selector(onContextSelectBytesPerRow:)
+                                                     keyEquivalent:@""];
+        item.target = self;
+        item.tag = static_cast<NSInteger>(mode);
+        item.state = (m_BytesPerRowMode == mode) ? NSControlStateValueOn : NSControlStateValueOff;
+        [bpr_submenu addItem:item];
+    };
+    add_bpr(nc::viewer::localizable::HexFooterAutoTitle(), nc::viewer::HexBytesPerRowMode::Auto);
+    add_bpr(nc::viewer::localizable::HexMenuBytes8Title(), nc::viewer::HexBytesPerRowMode::Bytes8);
+    add_bpr(nc::viewer::localizable::HexMenuBytes16Title(), nc::viewer::HexBytesPerRowMode::Bytes16);
+    add_bpr(nc::viewer::localizable::HexMenuBytes32Title(), nc::viewer::HexBytesPerRowMode::Bytes32);
+
+    NSMenuItem *const bpr_parent = [[NSMenuItem alloc] initWithTitle:nc::viewer::localizable::HexMenuBytesPerRowTitle()
+                                                              action:nullptr
+                                                       keyEquivalent:@""];
+    bpr_parent.submenu = bpr_submenu;
+    [menu addItem:bpr_parent];
+
+    NSMenuItem *const insp_item = [[NSMenuItem alloc] initWithTitle:nc::viewer::localizable::HexMenuInspectorTitle()
+                                                             action:@selector(onContextToggleInspector:)
+                                                      keyEquivalent:@""];
+    insp_item.target = self;
+    insp_item.state = m_InspectorVisible ? NSControlStateValueOn : NSControlStateValueOff;
+    [menu addItem:insp_item];
+
+    return menu;
+}
+
+- (CFRange)localRangeFromSender:(id)_sender
+{
+    if( auto *item = nc::objc_cast<NSMenuItem>(_sender) ) {
+        if( auto *val = nc::objc_cast<NSValue>(item.representedObject) ) {
+            const NSRange r = val.rangeValue;
+            if( r.length > 0 )
+                return CFRangeMake(static_cast<CFIndex>(r.location), static_cast<CFIndex>(r.length));
+        }
+    }
+    return CFRangeMake(-1, 0);
+}
+
+- (void)onContextCopyHex:(id)_sender
+{
+    const auto bytes = [self bytesSpanForLocalRange:[self localRangeFromSender:_sender]];
+    nc::viewer::CopyStringToPasteboard([NSString stringWithUTF8StdString:nc::viewer::FormatBytesAsHex(bytes)]);
+}
+
+- (void)onContextCopyCompactHex:(id)_sender
+{
+    const auto bytes = [self bytesSpanForLocalRange:[self localRangeFromSender:_sender]];
+    nc::viewer::CopyStringToPasteboard([NSString stringWithUTF8StdString:nc::viewer::FormatBytesAsCompactHex(bytes)]);
+}
+
+- (void)onContextCopyText:(id)_sender
+{
+    const auto range = [self localRangeFromSender:_sender];
+    if( range.location < 0 || range.length <= 0 || !m_Backend )
+        return;
+    const int first = m_WorkingSet->ToLocalCharIndex(static_cast<int>(range.location));
+    const int last = m_WorkingSet->ToLocalCharIndex(static_cast<int>(range.location + range.length));
+    if( first >= 0 && last > first && last <= static_cast<int>(m_Backend->UniCharsSize()) ) {
+        NSString *const str = [[NSString alloc] initWithCharacters:m_Backend->UniChars() + first
+                                                            length:static_cast<NSUInteger>(last - first)];
+        nc::viewer::CopyStringToPasteboard(str);
+    }
+}
+
+- (void)onContextCopyCArray:(id)_sender
+{
+    const auto bytes = [self bytesSpanForLocalRange:[self localRangeFromSender:_sender]];
+    nc::viewer::CopyStringToPasteboard([NSString stringWithUTF8StdString:nc::viewer::FormatBytesAsCArray(bytes)]);
+}
+
+- (void)onContextCopyOffset:(id)_sender
+{
+    if( auto *item = nc::objc_cast<NSMenuItem>(_sender) ) {
+        if( auto *num = nc::objc_cast<NSNumber>(item.representedObject) ) {
+            const int64_t off = num.longLongValue;
+            if( off >= 0 ) {
+                nc::viewer::CopyStringToPasteboard([NSString stringWithUTF8StdString:nc::viewer::FormatOffsetHex(off)]);
+            }
+        }
+    }
+}
+
+- (void)onContextSelectBytesPerRow:(id)_sender
+{
+    if( auto *item = nc::objc_cast<NSMenuItem>(_sender) ) {
+        const auto mode = static_cast<nc::viewer::HexBytesPerRowMode>(item.tag);
+        self.bytesPerRowMode = mode;
+        if( [self.delegate respondsToSelector:@selector(hexModeView:didChangeBytesPerRowMode:)] )
+            [self.delegate hexModeView:self didChangeBytesPerRowMode:mode];
+    }
+}
+
+- (void)onContextToggleInspector:(id) [[maybe_unused]] _sender
+{
+    const bool next = !self.inspectorVisible;
+    self.inspectorVisible = next;
+    if( [self.delegate respondsToSelector:@selector(hexModeView:didChangeInspectorVisible:)] )
+        [self.delegate hexModeView:self didChangeInspectorVisible:next];
+}
+
 - (void)selectionHasChanged
 {
+    [self updateInspector];
     [self setNeedsDisplay:true];
 }
 
@@ -713,14 +1747,25 @@ static const double g_HexModeViewTopInset = 1.;
 - (void)themeHasChanged
 {
     m_FontInfo = nc::utility::FontGeometryInfo{(__bridge CTFontRef)m_Theme->Font()};
+    m_Palette = nc::viewer::BuildHexPalette(*m_Theme);
+    [m_InspectorView updatePalette:m_Palette];
+
+    const double hdr_h = [self headerHeight];
+    m_Layout->SetHeaderHeight(hdr_h);
+    m_VerticalScrollerTopConstraint.constant = hdr_h;
+
     const auto scroll_offset = m_Layout->GetOffset();
     const auto old_frame = m_Frame;
+    m_NumColumns = [self desiredColumnCountForWidth:self.bounds.size.width];
     m_Frame = [self buildFrame];
     m_Layout->SetFrame(m_Frame);
     auto new_offset =
         nc::viewer::HexModeLayout::FindEqualVerticalOffsetForRebuiltFrame(*old_frame, scroll_offset.row, *m_Frame);
-    m_Layout->SetOffset({.row = new_offset, .smooth = scroll_offset.smooth});
+    m_Layout->SetOffset({.row = std::max(0, new_offset), .smooth = scroll_offset.smooth});
+    m_HoverHit.reset();
     [self scrollPositionDidChange];
+    [self updateInspector];
+    [self.window invalidateCursorRectsForView:self];
     [self setNeedsDisplay:true];
 }
 

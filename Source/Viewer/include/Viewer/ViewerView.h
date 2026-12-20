@@ -107,6 +107,10 @@ class SettingsStorage;
 // Language for syntax highlighting in the text mode.
 @property(nonatomic) std::string language;
 
+// Hex viewer bytes-per-row mode and Data Inspector visibility.
+@property(nonatomic) nc::viewer::HexBytesPerRowMode hexBytesPerRowMode;
+@property(nonatomic) bool hexInspectorVisible;
+
 // Secondary all-match highlight ranges (global byte offsets, sorted) shown during Viewer search.
 - (void)setSearchHighlightRanges:(std::vector<CFRange>)_ranges;
 

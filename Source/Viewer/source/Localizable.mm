@@ -132,4 +132,90 @@ NSString *ViewControllerOpeningFileTitle()
     return NSLocalizedString(@"Opening file...", "Title for process sheet when opening a vfs file");
 }
 
+NSString *HexRulerOffsetTitle()
+{
+    return NSLocalizedString(@"Offset", "Column ruler title for byte offset column in hex viewer");
+}
+
+NSString *HexRulerDecodedTitle()
+{
+    return NSLocalizedString(@"Decoded", "Column ruler title for decoded text column in hex viewer");
+}
+
+NSString *HexFooterAutoTitle()
+{
+    return NSLocalizedString(@"Auto", "Automatic bytes-per-row option in hex viewer");
+}
+
+NSString *HexFooterBytesPerRowTooltip()
+{
+    return NSLocalizedString(@"Bytes per row", "Tooltip for hex viewer bytes-per-row selector");
+}
+
+NSString *HexFooterInspectorTooltip()
+{
+    return NSLocalizedString(@"Toggle Data Inspector", "Tooltip for hex viewer data inspector toggle button");
+}
+
+NSString *HexInspectorHideTooltip()
+{
+    return NSLocalizedString(@"Hide Data Inspector", "Tooltip for hex viewer data inspector collapse button");
+}
+
+NSString *HexInspectorEndianTooltip()
+{
+    return NSLocalizedString(@"Byte order (Little-Endian / Big-Endian)",
+                             "Tooltip for hex viewer data inspector endianness toggle");
+}
+
+NSString *HexMenuCopyHexTitle()
+{
+    return NSLocalizedString(@"Copy as Hex", "Hex viewer context menu item");
+}
+
+NSString *HexMenuCopyCompactHexTitle()
+{
+    return NSLocalizedString(@"Copy as Compact Hex", "Hex viewer context menu item");
+}
+
+NSString *HexMenuCopyTextTitle()
+{
+    return NSLocalizedString(@"Copy as Text", "Hex viewer context menu item");
+}
+
+NSString *HexMenuCopyCArrayTitle()
+{
+    return NSLocalizedString(@"Copy as C Byte Array", "Hex viewer context menu item");
+}
+
+NSString *HexMenuCopyOffsetTitle()
+{
+    return NSLocalizedString(@"Copy Offset", "Hex viewer context menu item");
+}
+
+NSString *HexMenuBytesPerRowTitle()
+{
+    return NSLocalizedString(@"Bytes per Row", "Hex viewer context menu submenu title");
+}
+
+NSString *HexMenuBytes8Title()
+{
+    return NSLocalizedString(@"8 Bytes", "Hex viewer context menu item");
+}
+
+NSString *HexMenuBytes16Title()
+{
+    return NSLocalizedString(@"16 Bytes", "Hex viewer context menu item");
+}
+
+NSString *HexMenuBytes32Title()
+{
+    return NSLocalizedString(@"32 Bytes", "Hex viewer context menu item");
+}
+
+NSString *HexMenuInspectorTitle()
+{
+    return NSLocalizedString(@"Data Inspector", "Hex viewer context menu item");
+}
+
 } // namespace nc::viewer::localizable

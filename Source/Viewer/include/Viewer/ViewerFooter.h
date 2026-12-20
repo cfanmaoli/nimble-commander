@@ -26,6 +26,10 @@ class SettingsStorage;
 
 @property(nonatomic, readwrite) const std::string &highlightingLanguage; // KVO-compatible
 
+@property(nonatomic, readwrite) nc::viewer::HexBytesPerRowMode hexBytesPerRowMode; // KVO-compatible
+
+@property(nonatomic, readwrite) bool hexInspectorVisible; // KVO-compatible
+
 @property(nonatomic, readwrite, weak) id filePositionClickTarget;
 
 @property(nonatomic, readwrite) SEL filePositionClickAction;
