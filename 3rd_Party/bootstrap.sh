@@ -20,7 +20,6 @@ set -e
 ./Sparkle/bootstrap.sh
 ./frozen/bootstrap.sh
 ./pstld/bootstrap.sh
-./libcxxbackport/bootstrap.sh
 ./unordered_dense/bootstrap.sh
 ./Catch2/bootstrap.sh
 ./yyjson/bootstrap.sh

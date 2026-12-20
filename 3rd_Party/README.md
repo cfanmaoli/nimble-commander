@@ -16,7 +16,7 @@ The following flags or their equivalents (e.g., when the 3rd-party library uses 
 | -------------------------- | -------------------------------------------------------
 | -std=c++23                 | Enable C++23
 | -arch arm64                | Build for Apple Silicon (the only architecture the app uses; Sparkle is thinned to arm64)
-| -mmacosx-version-min=13.0  | Minimum supported target version of macOS is 13.0
+| -mmacosx-version-min=14.0  | Minimum supported target version of macOS is 14.0
 | -DNDEBUG                   | Disable debug assertions
 | -fvisibility=hidden        | Set symbol visibility to hidden
 | -flto                      | Enable link-time optimization
@@ -44,7 +44,6 @@ already built `.a` files.
 | fmt             | 12.2.1     | 2026.11.07 | https://github.com/fmtlib/fmt.git
 | frozen          | 1.2.0      | 2024.06.02 | https://github.com/serge-sans-paille/frozen
 | libarchive      | 3.8.11     | 2026.10.30 | https://github.com/libarchive/libarchive.git
-| libcxx          | 21.x       | 2024.03.05 | https://github.com/llvm/llvm-project.git
 | libghostty-vt   | 1.0.2      | 2026.11.25 | https://github.com/ghostty-org/ghostty
 | libssh2         | 1.11.1     | 2024.10.16 | https://github.com/libssh2/libssh2.git
 | lz4             | 1.11.1     | 2026.11.10 | https://github.com/lz4/lz4.git

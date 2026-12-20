@@ -39,7 +39,7 @@ The project website, with downloads and release notes, is
   Dark, Tokyo Night, Catppuccin, GitHub, Rosé Pine, Monokai) with synchronized titlebar appearance
   and one-click reset.
 - **Apple Silicon only** — the app and its bundled Sparkle framework are built for arm64 only;
-  Intel support was dropped (requires macOS 13 Ventura or later).
+  Intel support was dropped (requires macOS 14 Sonoma or later).
 - **Language packs** — the app ships English and Simplified Chinese only; translations for other
   languages are collected in [nc-language](https://github.com/cfanmaoli/nc-language) and can be
   imported at any time. *Settings → Language* switches between the built-in languages and imported

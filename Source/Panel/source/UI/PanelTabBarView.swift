@@ -532,12 +532,7 @@ private class CloseTabButton: NSButton {
     private static let hoverImage : NSImage = makeHoverImage()
     
     private static func makeHoverImage() -> NSImage {
-        let conf : NSImage.SymbolConfiguration
-        if #available(macOS 13.0, *) {
-            conf = NSImage.SymbolConfiguration.preferringHierarchical().applying(NSImage.SymbolConfiguration(pointSize: 14, weight: .regular))
-        } else {
-            conf = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-        }
+        let conf = NSImage.SymbolConfiguration.preferringHierarchical().applying(NSImage.SymbolConfiguration(pointSize: 14, weight: .regular))
         return NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "")!.withSymbolConfiguration(conf)!
     }
     

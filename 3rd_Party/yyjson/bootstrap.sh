@@ -17,7 +17,7 @@ clang \
   -c \
   -std=c99 \
   -arch arm64 \
-  -mmacosx-version-min=13.0 \
+  -mmacosx-version-min=14.0 \
   -Os \
   -flto \
   -fvisibility=hidden \

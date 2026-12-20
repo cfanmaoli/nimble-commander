@@ -23,7 +23,7 @@ The `Scripts` directory contains development, CI, testing, and packaging utiliti
 - **`scrub_build_paths.py`**: Rewrites local checkout paths in generated compilation databases.
 
 ## Prerequisites
-- **Xcode** (matching `.github/workflows/build.yml`, currently Xcode 27.x / macOS 13.0+ deployment target)
+- **Xcode** (matching `.github/workflows/build.yml`, currently Xcode 27.x / macOS 14.0+ deployment target)
 - **xcpretty**: `gem install xcpretty`
 - **clang-format & clang-tidy**: `brew install clang-format llvm` (`/opt/homebrew/opt/llvm/bin/`)
 - **jq & create-dmg**: `brew install jq create-dmg`
