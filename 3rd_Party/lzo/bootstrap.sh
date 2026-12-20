@@ -21,8 +21,8 @@ mkdir build && cd build
 cmake \
   -D CMAKE_BUILD_TYPE=Release \
   -D CMAKE_OSX_ARCHITECTURES="arm64" \
-  -D CMAKE_OSX_DEPLOYMENT_TARGET="13.0" \
-  -D CMAKE_C_FLAGS="-fvisibility=hidden -flto" \
+  -D CMAKE_OSX_DEPLOYMENT_TARGET="14.0" \
+  -D CMAKE_C_FLAGS="-Os -fvisibility=hidden -flto -ffile-prefix-map=${TMP_DIR}=/nc-build" \
   -D ENABLE_STATIC=ON \
   -D ENABLE_SHARED=OFF \
   ..

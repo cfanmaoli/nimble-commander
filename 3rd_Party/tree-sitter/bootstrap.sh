@@ -21,80 +21,86 @@ if TMP_DIR.exists():
     shutil.rmtree(TMP_DIR)
 TMP_DIR.mkdir(parents=True)
 
-TS_VERSION = "v0.27.3"
-TS_URL = f"https://github.com/tree-sitter/tree-sitter/archive/refs/tags/{TS_VERSION}.tar.gz"
+TS_REPO = "https://github.com/tree-sitter/tree-sitter.git"
+TS_COMMIT = "a1e07467b9bcfffe154936c496450ef0f7c0e80a"  # v0.27.3
 
-# Slim Core Pack (22 high-frequency languages, pure C99/C++17 scanners, pinned official releases).
-# Tuple: (key, c_symbol, repo_url, subdir, query_relpath, inherit_keys)
+# Slim Core Pack (25 high-frequency languages, pure C99/C++17 scanners, pinned to commit SHAs or release assets).
+# Tuple: (key, c_symbol, source, subdir, query_relpath, inherit_keys)
+#   source is either (git_repo_url, commit_sha) or a release asset tarball URL verified via URL_SHA256.
 GRAMMARS = [
-    ("c",          "c",          "https://github.com/tree-sitter/tree-sitter-c/archive/refs/tags/v0.24.2.tar.gz",                       "",                     "queries/highlights.scm", ()),
-    ("cpp",        "cpp",        "https://github.com/tree-sitter/tree-sitter-cpp/archive/refs/tags/v0.23.4.tar.gz",                     "",                     "queries/highlights.scm", ("c",)),
-    ("swift",      "swift",      "https://github.com/alex-pinkus/tree-sitter-swift/releases/download/0.7.3/tree-sitter-swift.tar.gz",   "",                     "queries/highlights.scm", ()),
-    ("rust",       "rust",       "https://github.com/tree-sitter/tree-sitter-rust/archive/refs/tags/v0.24.2.tar.gz",                    "",                     "queries/highlights.scm", ()),
-    ("python",     "python",     "https://github.com/tree-sitter/tree-sitter-python/archive/refs/tags/v0.25.0.tar.gz",                  "",                     "queries/highlights.scm", ()),
-    ("javascript", "javascript", "https://github.com/tree-sitter/tree-sitter-javascript/archive/refs/tags/v0.25.0.tar.gz",              "",                     "queries/highlights.scm", ()),
-    ("typescript", "typescript", "https://github.com/tree-sitter/tree-sitter-typescript/archive/refs/tags/v0.23.2.tar.gz",              "typescript",           "queries/highlights.scm", ("javascript",)),
-    ("tsx",        "tsx",        "https://github.com/tree-sitter/tree-sitter-typescript/archive/refs/tags/v0.23.2.tar.gz",              "tsx",                  "queries/highlights.scm", ("javascript", "typescript")),
-    ("go",         "go",         "https://github.com/tree-sitter/tree-sitter-go/archive/refs/tags/v0.25.0.tar.gz",                      "",                     "queries/highlights.scm", ()),
-    ("java",       "java",       "https://github.com/tree-sitter/tree-sitter-java/archive/refs/tags/v0.23.5.tar.gz",                    "",                     "queries/highlights.scm", ()),
-    ("json",       "json",       "https://github.com/tree-sitter/tree-sitter-json/archive/refs/tags/v0.24.8.tar.gz",                    "",                     "queries/highlights.scm", ()),
-    ("yaml",       "yaml",       "https://github.com/tree-sitter-grammars/tree-sitter-yaml/archive/refs/tags/v0.7.2.tar.gz",            "",                     "queries/highlights.scm", ()),
-    ("toml",       "toml",       "https://github.com/tree-sitter-grammars/tree-sitter-toml/archive/refs/tags/v0.7.0.tar.gz",            "",                     "queries/highlights.scm", ()),
-    ("bash",       "bash",       "https://github.com/tree-sitter/tree-sitter-bash/archive/refs/tags/v0.25.1.tar.gz",                    "",                     "queries/highlights.scm", ()),
-    ("html",       "html",       "https://github.com/tree-sitter/tree-sitter-html/archive/refs/tags/v0.23.2.tar.gz",                    "",                     "queries/highlights.scm", ()),
-    ("css",        "css",        "https://github.com/tree-sitter/tree-sitter-css/archive/refs/tags/v0.25.0.tar.gz",                     "",                     "queries/highlights.scm", ()),
-    ("xml",        "xml",        "https://github.com/tree-sitter-grammars/tree-sitter-xml/archive/refs/tags/v0.7.0.tar.gz",             "xml",                  "queries/xml/highlights.scm", ()),
-    ("markdown",   "markdown",   "https://github.com/tree-sitter-grammars/tree-sitter-markdown/archive/refs/tags/v0.5.4.tar.gz",        "tree-sitter-markdown", "tree-sitter-markdown/queries/highlights.scm", ()),
-    ("diff",       "diff",       "https://github.com/tree-sitter-grammars/tree-sitter-diff/archive/refs/tags/v0.2.0.tar.gz",            "",                     "queries/highlights.scm", ()),
-    ("lua",        "lua",        "https://github.com/tree-sitter-grammars/tree-sitter-lua/archive/refs/tags/v0.5.0.tar.gz",             "",                     "queries/highlights.scm", ()),
-    ("make",       "make",       "https://github.com/tree-sitter-grammars/tree-sitter-make/archive/refs/tags/v1.1.1.tar.gz",            "",                     "queries/highlights.scm", ()),
-    ("cmake",      "cmake",      "https://github.com/uyha/tree-sitter-cmake/archive/refs/tags/v0.7.6.tar.gz",                           "",                     "queries/highlights.scm", ()),
-    ("dockerfile", "dockerfile", "https://github.com/camdencheek/tree-sitter-dockerfile/archive/refs/tags/v0.2.0.tar.gz",               "",                     "queries/highlights.scm", ()),
-    ("ini",        "ini",        "https://github.com/justinmk/tree-sitter-ini/archive/refs/tags/v1.4.0.tar.gz",                         "",                     "queries/highlights.scm", ()),
-    ("zig",        "zig",        "https://github.com/tree-sitter-grammars/tree-sitter-zig/archive/refs/tags/v1.1.2.tar.gz",             "",                     "queries/highlights.scm", ()),
+    ("c",          "c",          ("https://github.com/tree-sitter/tree-sitter-c.git", "b780e47fc780ddc8da13afa35a3f4ed5c157823d"),                         "",                     "queries/highlights.scm", ()),
+    ("cpp",        "cpp",        ("https://github.com/tree-sitter/tree-sitter-cpp.git", "f41e1a044c8a84ea9fa8577fdd2eab92ec96de02"),                       "",                     "queries/highlights.scm", ("c",)),
+    ("swift",      "swift",      "https://github.com/alex-pinkus/tree-sitter-swift/releases/download/0.7.3/tree-sitter-swift.tar.gz",                       "",                     "queries/highlights.scm", ()),
+    ("rust",       "rust",       ("https://github.com/tree-sitter/tree-sitter-rust.git", "77a3747266f4d621d0757825e6b11edcbf991ca5"),                      "",                     "queries/highlights.scm", ()),
+    ("python",     "python",     ("https://github.com/tree-sitter/tree-sitter-python.git", "293fdc02038ee2bf0e2e206711b69c90ac0d413f"),                    "",                     "queries/highlights.scm", ()),
+    ("javascript", "javascript", ("https://github.com/tree-sitter/tree-sitter-javascript.git", "44c892e0be055ac465d5eeddae6d3e194424e7de"),                "",                     "queries/highlights.scm", ()),
+    ("typescript", "typescript", ("https://github.com/tree-sitter/tree-sitter-typescript.git", "f975a621f4e7f532fe322e13c4f79495e0a7b2e7"),                "typescript",           "queries/highlights.scm", ("javascript",)),
+    ("tsx",        "tsx",        ("https://github.com/tree-sitter/tree-sitter-typescript.git", "f975a621f4e7f532fe322e13c4f79495e0a7b2e7"),                "tsx",                  "queries/highlights.scm", ("javascript", "typescript")),
+    ("go",         "go",         ("https://github.com/tree-sitter/tree-sitter-go.git", "1547678a9da59885853f5f5cc8a99cc203fa2e2c"),                        "",                     "queries/highlights.scm", ()),
+    ("java",       "java",       ("https://github.com/tree-sitter/tree-sitter-java.git", "94703d5a6bed02b98e438d7cad1136c01a60ba2c"),                      "",                     "queries/highlights.scm", ()),
+    ("json",       "json",       ("https://github.com/tree-sitter/tree-sitter-json.git", "ee35a6ebefcef0c5c416c0d1ccec7370cfca5a24"),                      "",                     "queries/highlights.scm", ()),
+    ("yaml",       "yaml",       ("https://github.com/tree-sitter-grammars/tree-sitter-yaml.git", "7708026449bed86239b1cd5bce6e3c34dbca6415"),             "",                     "queries/highlights.scm", ()),
+    ("toml",       "toml",       ("https://github.com/tree-sitter-grammars/tree-sitter-toml.git", "64b56832c2cffe41758f28e05c756a3a98d16f41"),             "",                     "queries/highlights.scm", ()),
+    ("bash",       "bash",       ("https://github.com/tree-sitter/tree-sitter-bash.git", "a06c2e4415e9bc0346c6b86d401879ffb44058f7"),                      "",                     "queries/highlights.scm", ()),
+    ("html",       "html",       ("https://github.com/tree-sitter/tree-sitter-html.git", "5a5ca8551a179998360b4a4ca2c0f366a35acc03"),                      "",                     "queries/highlights.scm", ()),
+    ("css",        "css",        ("https://github.com/tree-sitter/tree-sitter-css.git", "dda5cfc5722c429eaba1c910ca32c2c0c5bb1a3f"),                       "",                     "queries/highlights.scm", ()),
+    ("xml",        "xml",        ("https://github.com/tree-sitter-grammars/tree-sitter-xml.git", "4b64dd3a03ec002258d6268d712fd93716d6ab57"),              "xml",                  "queries/xml/highlights.scm", ()),
+    ("markdown",   "markdown",   ("https://github.com/tree-sitter-grammars/tree-sitter-markdown.git", "41ff24a6c775492c543b09228aeb98d1cd2b3a0f"),         "tree-sitter-markdown", "tree-sitter-markdown/queries/highlights.scm", ()),
+    ("diff",       "diff",       ("https://github.com/tree-sitter-grammars/tree-sitter-diff.git", "ada384ac7bfc1307f32de474620120add29998fb"),             "",                     "queries/highlights.scm", ()),
+    ("lua",        "lua",        ("https://github.com/tree-sitter-grammars/tree-sitter-lua.git", "10fe0054734eec83049514ea2e718b2a56acd0c9"),              "",                     "queries/highlights.scm", ()),
+    ("make",       "make",       ("https://github.com/tree-sitter-grammars/tree-sitter-make.git", "5e9e8f8ff3387b0edcaa90f46ddf3629f4cfeb1d"),             "",                     "queries/highlights.scm", ()),
+    ("cmake",      "cmake",      ("https://github.com/uyha/tree-sitter-cmake.git", "a3ec2b2144daf7132e7ee824d8cab9610523d10f"),                            "",                     "queries/highlights.scm", ()),
+    ("dockerfile", "dockerfile", ("https://github.com/camdencheek/tree-sitter-dockerfile.git", "868e44ce378deb68aac902a9db68ff82d2299dd0"),                "",                     "queries/highlights.scm", ()),
+    ("ini",        "ini",        ("https://github.com/justinmk/tree-sitter-ini.git", "f0285fe577ad298ad79f8633e643ad60646e3027"),                          "",                     "queries/highlights.scm", ()),
+    ("zig",        "zig",        ("https://github.com/tree-sitter-grammars/tree-sitter-zig.git", "b670c8df85a1568f498aa5c8cae42f51a90473c0"),              "",                     "queries/highlights.scm", ()),
 ]
 
 COMMON_CFLAGS = [
     "-Os",
     "-arch", "arm64",
-    "-mmacosx-version-min=13.0",
+    "-mmacosx-version-min=14.0",
+    f"-ffile-prefix-map={TMP_DIR}=/nc-build",
     "-fPIC",
     "-w",
 ]
 
-url_cache: dict[str, Path] = {}
+source_cache: dict = {}
 
 URL_SHA256 = {
-    TS_URL: "4aa0c32f52ea3088a26e96caded6c663ff8f10069a0e11011f15f320c0e0e0d7",
-    "https://github.com/tree-sitter/tree-sitter-c/archive/refs/tags/v0.24.2.tar.gz": "2eeb4db31f8fa0865e45488503d13403923bcb485a1bdb637abff8c42dd97364",
-    "https://github.com/tree-sitter/tree-sitter-cpp/archive/refs/tags/v0.23.4.tar.gz": "7a2c55afe3028f4105f25762ea58cc16537d1f5a1dcd9cca90410b3cd5d46051",
     "https://github.com/alex-pinkus/tree-sitter-swift/releases/download/0.7.3/tree-sitter-swift.tar.gz": "c595b41459b0816f246ec27f60e08392ff453135e12ef47a1852ed37fe6705fe",
-    "https://github.com/tree-sitter/tree-sitter-rust/archive/refs/tags/v0.24.2.tar.gz": "061e90a539a55a6aa65dceb0ad6425c50ab1a6e3e6d4ba430e2795ed4550f10e",
-    "https://github.com/tree-sitter/tree-sitter-python/archive/refs/tags/v0.25.0.tar.gz": "4609a3665a620e117acf795ff01b9e965880f81745f287a16336f4ca86cf270c",
-    "https://github.com/tree-sitter/tree-sitter-javascript/archive/refs/tags/v0.25.0.tar.gz": "9712fc283d3dc01d996d20b6392143445d05867a7aad76fdd723824468428b86",
-    "https://github.com/tree-sitter/tree-sitter-typescript/archive/refs/tags/v0.23.2.tar.gz": "2c4ce711ae8d1218a3b2f899189298159d672870b5b34dff5d937bed2f3e8983",
-    "https://github.com/tree-sitter/tree-sitter-go/archive/refs/tags/v0.25.0.tar.gz": "2dc241b97872c53195e01b86542b411a3c1a6201d9c946c78d5c60c063bba1ef",
-    "https://github.com/tree-sitter/tree-sitter-java/archive/refs/tags/v0.23.5.tar.gz": "cb199e0faae4b2c08425f88cbb51c1a9319612e7b96315a174a624db9bf3d9f0",
-    "https://github.com/tree-sitter/tree-sitter-json/archive/refs/tags/v0.24.8.tar.gz": "acf6e8362457e819ed8b613f2ad9a0e1b621a77556c296f3abea58f7880a9213",
-    "https://github.com/tree-sitter-grammars/tree-sitter-yaml/archive/refs/tags/v0.7.2.tar.gz": "aeaff5731bb8b66c7054c8aed33cd5edea5f4cd2ac71654f3f6c2ba2073d8fac",
-    "https://github.com/tree-sitter-grammars/tree-sitter-toml/archive/refs/tags/v0.7.0.tar.gz": "7d52a7d4884f307aabc872867c69084d94456d8afcdc63b0a73031a8b29036dc",
-    "https://github.com/tree-sitter/tree-sitter-bash/archive/refs/tags/v0.25.1.tar.gz": "2e785a761225b6c433410ef9c7b63cfb0a4e83a35a19e0f2aec140b42c06b52d",
-    "https://github.com/tree-sitter/tree-sitter-html/archive/refs/tags/v0.23.2.tar.gz": "21fa4f2d4dcb890ef12d09f4979a0007814f67f1c7294a9b17b0108a09e45ef7",
-    "https://github.com/tree-sitter/tree-sitter-css/archive/refs/tags/v0.25.0.tar.gz": "03965344d8c0435dc54fb45b281578420bb7db8b99df4d34e7e74105a274cb79",
-    "https://github.com/tree-sitter-grammars/tree-sitter-xml/archive/refs/tags/v0.7.0.tar.gz": "4330a6b3685c2f66d108e1df0448eb40c468518c3a66f2c1607a924c262a3eb9",
-    "https://github.com/tree-sitter-grammars/tree-sitter-markdown/archive/refs/tags/v0.5.4.tar.gz": "481ce2c1cce7b1130bc8455c186052bd0fa461f1ff488666994c6a3da7fca2ac",
-    "https://github.com/tree-sitter-grammars/tree-sitter-diff/archive/refs/tags/v0.2.0.tar.gz": "6092f7fd11e186d96d3c130fdbe8d03cfc426ee9cc62cf4a2112571b1b0372e6",
-    "https://github.com/tree-sitter-grammars/tree-sitter-lua/archive/refs/tags/v0.5.0.tar.gz": "cf01b93f4b61b96a6d27942cf28eeda4cbce7d503c3bef773a8930b3d778a2d9",
-    "https://github.com/tree-sitter-grammars/tree-sitter-make/archive/refs/tags/v1.1.1.tar.gz": "31affca06041623cfa5f6a728cb3f0f2a8eb7fd01607e1a2681ea1f318367211",
-    "https://github.com/uyha/tree-sitter-cmake/archive/refs/tags/v0.7.6.tar.gz": "388129103b886be0f2191c9ddda6ddcee1e21c284838a0e86cc538431c6759c3",
-    "https://github.com/camdencheek/tree-sitter-dockerfile/archive/refs/tags/v0.2.0.tar.gz": "8cbdf50838cc55e841aa9585a1a09e5b8c41454ae30ce0a93a7bd71adb140818",
-    "https://github.com/justinmk/tree-sitter-ini/archive/refs/tags/v1.4.0.tar.gz": "300adc8b5db7604dff2b156a3962c1fbc955d89dc8be6da90e6dfe2adc950d9b",
-    "https://github.com/tree-sitter-grammars/tree-sitter-zig/archive/refs/tags/v1.1.2.tar.gz": "612d67059faa90ec7691e5d786d70d8f7c2c8b15b83de901b9b801122ad4cf25",
 }
 
-def fetch_and_extract(url: str, name: str) -> Path:
+def safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
+    if hasattr(tarfile, "data_filter"):
+        tf.extractall(dest, filter="data")
+        return
+    dest_resolved = dest.resolve()
+    for member in tf.getmembers():
+        if member.isdev() or member.isfifo():
+            raise RuntimeError(f"Refusing special tar member: {member.name}")
+        target = (dest_resolved / member.name).resolve()
+        if not str(target).startswith(str(dest_resolved) + os.sep) and target != dest_resolved:
+            raise RuntimeError(f"Tar path traversal blocked: {member.name}")
+        if member.issym() or member.islnk():
+            link_target = (target.parent / member.linkname).resolve() if member.issym() else (dest_resolved / member.linkname).resolve()
+            if not str(link_target).startswith(str(dest_resolved) + os.sep) and link_target != dest_resolved:
+                raise RuntimeError(f"Tar link escape blocked: {member.name} -> {member.linkname}")
+    tf.extractall(dest)
+
+def fetch_source(source, name: str) -> Path:
     dest = TMP_DIR / "src" / name
     dest.mkdir(parents=True, exist_ok=True)
+    if isinstance(source, tuple):
+        repo_url, commit_sha = source
+        subprocess.run(["git", "init", "-q"], cwd=dest, check=True)
+        subprocess.run(["git", "remote", "add", "origin", repo_url], cwd=dest, check=True)
+        subprocess.run(["git", "fetch", "-q", "--depth", "1", "origin", commit_sha], cwd=dest, check=True)
+        subprocess.run(["git", "checkout", "-q", "--detach", "FETCH_HEAD"], cwd=dest, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dest, text=True).strip()
+        if head != commit_sha:
+            raise RuntimeError(f"Commit mismatch for {repo_url}: expected {commit_sha}, got {head}")
+        return dest
+    url = source
     tgz = TMP_DIR / f"{name}.tar.gz"
     req = urllib.request.Request(url, headers={"User-Agent": "nc-fork-bootstrap"})
     with urllib.request.urlopen(req, timeout=60) as resp, open(tgz, "wb") as f:
@@ -106,27 +112,28 @@ def fetch_and_extract(url: str, name: str) -> Path:
     if actual != expected:
         raise RuntimeError(f"SHA256 mismatch for {url}: expected {expected}, got {actual}")
     with tarfile.open(tgz, "r:gz") as tf:
-        tf.extractall(dest, filter="data")
+        safe_extract_tar(tf, dest)
     # If extracted into a single top-level directory, step into it.
     kids = [p for p in dest.iterdir() if not p.name.startswith(".")]
     if len(kids) == 1 and kids[0].is_dir():
         return kids[0]
     return dest
 
-# Download all unique URLs in parallel
-unique_urls: dict[str, str] = {"tree-sitter": TS_URL}
-for key, _, url, _, _, _ in GRAMMARS:
-    if url not in unique_urls.values():
-        unique_urls[key] = url
+# Fetch all unique sources in parallel
+ts_source = (TS_REPO, TS_COMMIT)
+unique_sources: dict[str, object] = {"tree-sitter": ts_source}
+for key, _, source, _, _, _ in GRAMMARS:
+    if source not in unique_sources.values():
+        unique_sources[key] = source
 
-print(f"Downloading {len(unique_urls)} tarballs...")
+print(f"Fetching {len(unique_sources)} pinned sources...")
 with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
-    futs = {ex.submit(fetch_and_extract, url, name): (name, url) for name, url in unique_urls.items()}
+    futs = {ex.submit(fetch_source, src, name): (name, src) for name, src in unique_sources.items()}
     for fut in concurrent.futures.as_completed(futs):
-        name, url = futs[fut]
-        url_cache[url] = fut.result()
+        name, src = futs[fut]
+        source_cache[src] = fut.result()
 
-ts_root = url_cache[TS_URL]
+ts_root = source_cache[ts_source]
 ts_include = ts_root / "lib" / "include"
 ts_src = ts_root / "lib" / "src"
 
@@ -145,8 +152,8 @@ print(f"Compiled runtime: {rt_obj.stat().st_size / 1024:.1f} KiB")
 
 # 2. Compile each grammar in parallel and localize internal symbols via ld -r
 def build_grammar(spec):
-    key, c_sym, url, subdir, query_rel, _ = spec
-    repo_dir = url_cache[url]
+    key, c_sym, source, subdir, query_rel, _ = spec
+    repo_dir = source_cache[source]
     gram_dir = (repo_dir / subdir) if subdir else repo_dir
     src_dir = gram_dir / "src"
     parser_c = src_dir / "parser.c"
@@ -370,16 +377,16 @@ int main(void) {
 """, encoding="utf-8")
 verify_bin = TMP_DIR / "verify"
 subprocess.run([
-    "clang", "-arch", "arm64", "-mmacosx-version-min=13.0",
+    "clang", "-arch", "arm64", "-mmacosx-version-min=14.0",
     f"-I{CUR_DIR / 'include'}",
     str(verify_c), str(out_lib), "-lc++",
     "-o", str(verify_bin),
 ], check=True)
 subprocess.run([str(verify_bin)], check=True)
 
-# 6. Verify deployment target 13.0
+# 6. Verify deployment target 14.0
 otool_out = subprocess.check_output(["otool", "-l", str(out_lib)], text=True)
-assert "minos 13.0" in otool_out, "Missing minos 13.0 in libtree-sitter-pack.a"
+assert "minos 14.0" in otool_out, "Missing minos 14.0 in libtree-sitter-pack.a"
 
 print(f"\nSUCCESS: {out_lib} ({out_lib.stat().st_size / (1024 * 1024):.2f} MiB)")
 shutil.rmtree(TMP_DIR)

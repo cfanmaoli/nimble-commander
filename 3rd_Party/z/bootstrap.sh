@@ -18,9 +18,10 @@ gunzip -c "zlib-${VER}.tar.gz" | tar xopf -
 cd "zlib-${VER}"
 mkdir build && cd build
 cmake \
+  -D CMAKE_BUILD_TYPE=Release \
   -D CMAKE_OSX_ARCHITECTURES="arm64" \
-  -D CMAKE_C_FLAGS="-fvisibility=hidden -flto" \
-  -D CMAKE_OSX_DEPLOYMENT_TARGET="13.0" \
+  -D CMAKE_C_FLAGS="-Os -fvisibility=hidden -flto -ffile-prefix-map=${TMP_DIR}=/nc-build" \
+  -D CMAKE_OSX_DEPLOYMENT_TARGET="14.0" \
   ..
 make -j zlibstatic
 
