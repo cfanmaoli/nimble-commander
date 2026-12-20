@@ -214,9 +214,39 @@ static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_
     }
 }
 
+namespace {
+
+NSColor *BlendColor(NSColor *_base, NSColor *_overlay, CGFloat _alpha)
+{
+    NSColor *const base = [_base colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColor *const overlay = [_overlay colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if( !base || !overlay )
+        return _base;
+    const CGFloat r = (overlay.redComponent * _alpha) + (base.redComponent * (1.0 - _alpha));
+    const CGFloat g = (overlay.greenComponent * _alpha) + (base.greenComponent * (1.0 - _alpha));
+    const CGFloat b = (overlay.blueComponent * _alpha) + (base.blueComponent * (1.0 - _alpha));
+    const CGFloat a = (overlay.alphaComponent * _alpha) + (base.alphaComponent * (1.0 - _alpha));
+    return [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
+}
+
+NSColor *TagAccentColorForBackground(NSColor *_bg)
+{
+    NSColor *const srgb = _bg ? [_bg colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
+    if( !srgb )
+        return [NSColor colorWithWhite:1.0 alpha:0.88];
+    const CGFloat luminance =
+        (0.2126 * srgb.redComponent) + (0.7152 * srgb.greenComponent) + (0.0722 * srgb.blueComponent);
+    return luminance > 0.65 ? [NSColor colorWithWhite:0.0 alpha:0.28] : [NSColor colorWithWhite:1.0 alpha:0.88];
+}
+
+} // namespace
+
 - (NSColor *)findCurrentBackgroundColor
 {
-    return FindBackgroundColor(self.selected, m_PanelActive, m_VD.is_selected(), m_ItemIndex % 2);
+    NSColor *const base = FindBackgroundColor(self.selected, m_PanelActive, m_VD.is_selected(), m_ItemIndex % 2);
+    if( m_DropTarget || m_Highlighted )
+        return BlendColor(base, nc::CurrentTheme()->FilePanelsGeneralDropBorderColor(), 0.12);
+    return base;
 }
 
 - (NSColor *)findCurrentTextColor
@@ -238,7 +268,7 @@ static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_
 - (NSColor *)findCurrentTagAccentColor
 {
     if( m_Item && m_PanelActive && m_Item.HasTags() && (m_VD.is_selected() || self.selected) ) {
-        return NSColor.whiteColor; // TODO: Pick from Themes
+        return TagAccentColorForBackground(m_RowColor);
     }
     else {
         return nil;
@@ -250,7 +280,7 @@ static NSColor *FindBackgroundColor(bool _is_focused, bool _is_active, bool _is_
     auto colors_has_changed = false;
 
     auto new_row_bg_color = [self findCurrentBackgroundColor];
-    if( m_RowColor != new_row_bg_color ) {
+    if( ![m_RowColor isEqual:new_row_bg_color] ) {
         m_RowColor = new_row_bg_color;
         colors_has_changed = true;
     }
@@ -577,11 +607,15 @@ static NSPoint g_LastMouseDownPos = {};
 - (void)updateBorder
 {
     if( m_DropTarget || m_Highlighted ) {
-        self.layer.borderWidth = 1;
+        self.layer.borderWidth = 1.5;
+        self.layer.cornerRadius = 4.0;
         self.layer.borderColor = nc::CurrentTheme()->FilePanelsGeneralDropBorderColor().CGColor;
     }
-    else
+    else {
         self.layer.borderWidth = 0;
+        self.layer.cornerRadius = 0;
+    }
+    [self updateColors];
 }
 
 @end

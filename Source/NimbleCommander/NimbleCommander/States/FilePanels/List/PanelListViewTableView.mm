@@ -156,7 +156,7 @@ using namespace nc::panel;
     if( m_IsDropTarget != isDropTarget ) {
         m_IsDropTarget = isDropTarget;
         if( m_IsDropTarget ) {
-            self.layer.borderWidth = 1;
+            self.layer.borderWidth = 2.0;
             self.layer.borderColor = CurrentTheme()->FilePanelsGeneralDropBorderColor().CGColor;
         }
         else

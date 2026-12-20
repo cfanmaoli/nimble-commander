@@ -22,7 +22,7 @@
     using namespace nc::viewer;
     self = [super initWithFrame:_frame];
     if( self ) {
-        m_BorderColor = NSColor.placeholderTextColor;
+        m_BorderColor = NSColor.separatorColor;
 
         m_SearchField = [[NSSearchField alloc] initWithFrame:NSRect()];
         m_SearchField.translatesAutoresizingMaskIntoConstraints = false;
@@ -158,8 +158,9 @@
         [self makeBackingLayer];
 
         NSShadow *shadow = [[NSShadow alloc] init];
-        shadow.shadowOffset = NSMakeSize(0, 0);
-        shadow.shadowBlurRadius = 2;
+        shadow.shadowOffset = NSMakeSize(0, -2);
+        shadow.shadowBlurRadius = 6;
+        shadow.shadowColor = [NSColor colorWithWhite:0.0 alpha:0.18];
         self.shadow = shadow;
     }
     return self;

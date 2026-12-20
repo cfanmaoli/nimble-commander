@@ -115,8 +115,18 @@ std::pair<NSDragOperation, int> DragReceiver::ValidateOperation() const
 NSDragOperation DragReceiver::Validate()
 {
     const auto [operation, valid_items] = ValidateOperation();
-    UpdateValidDropNumber(m_Dragging, valid_items, operation);
-    m_Dragging.draggingFormation = NSDraggingFormationList;
+    const bool is_local_source = objc_cast<FilesDraggingSource>(m_Dragging.draggingSource) != nil;
+    if( is_local_source ) {
+        // Our own drag card already displays the item count badge in DragSender, so keep the
+        // reported drop count at 1 and formation at None to avoid a duplicate red system badge
+        // overlapping the card or list-formation repositioning.
+        UpdateValidDropNumber(m_Dragging, valid_items > 0 ? 1 : 0, operation);
+        m_Dragging.draggingFormation = NSDraggingFormationNone;
+    }
+    else {
+        UpdateValidDropNumber(m_Dragging, valid_items, operation);
+        m_Dragging.draggingFormation = NSDraggingFormationList;
+    }
     return operation;
 }
 

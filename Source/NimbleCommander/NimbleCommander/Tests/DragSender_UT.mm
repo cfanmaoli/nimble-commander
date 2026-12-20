@@ -442,6 +442,19 @@ TEST_CASE("DragReceiver subfolder shield mode")
         CHECK(make_receiver(dst_panel, info, subfolder_idx, true, true).Validate() == NSDragOperationNone);
         CHECK(make_receiver(dst_panel, info, dotdot_idx, true, true).Validate() == NSDragOperationNone);
         CHECK(make_receiver(dst_panel, info, -1, true, true).Validate() != NSDragOperationNone);
+
+        // External multi-URL drag keeps reporting its full item count and list formation.
+        NSURL *const file_url2 =
+            [NSURL fileURLWithPath:[NSString stringWithUTF8String:(dst_dir / "existing.txt").c_str()]];
+        auto *multi_pb = [[DragReceiverTestPasteboard alloc] initWithTypes:@[FilesDraggingSource.fileURLsDragUTI]
+                                                                      urls:@[file_url, file_url2]];
+        auto *multi_info = [DragReceiverTestDraggingInfo new];
+        multi_info.draggingSource = nil;
+        multi_info.draggingSourceOperationMask = NSDragOperationEvery;
+        multi_info.draggingPasteboard = AsPasteboard(multi_pb);
+        CHECK(make_receiver(dst_panel, multi_info, -1, true, true).Validate() != NSDragOperationNone);
+        CHECK(multi_info.numberOfValidItemsForDrop == 2);
+        CHECK(multi_info.draggingFormation == NSDraggingFormationList);
     }
 }
 
@@ -508,6 +521,8 @@ TEST_CASE("Large selection (20k) drag source, OpenWith dedup, and JoinItemString
 
         CHECK(DragReceiver(AsPanel(dst_panel), AsDragInfo(drag), -1, *env.fs_man, *env.host, true, true).Validate() ==
               NSDragOperationMove);
+        CHECK(drag.numberOfValidItemsForDrop == 1);
+        CHECK(drag.draggingFormation == NSDraggingFormationNone);
 
         // Verify <= 2000 items keeps external drop enabled.
         std::vector<VFSListingItem> small_batch(all_items.begin(), all_items.begin() + 200);

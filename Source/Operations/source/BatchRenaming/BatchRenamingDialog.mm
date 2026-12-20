@@ -1027,7 +1027,7 @@ using SourceReverseMappingStorage =
         }
 
         if( !is_valid ) {
-            m_LabelsAfter[index].textColor = NSColor.redColor;
+            m_LabelsAfter[index].textColor = NSColor.systemRedColor;
             self.isValidRenaming = false;
         }
         else {
