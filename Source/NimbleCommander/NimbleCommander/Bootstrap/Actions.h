@@ -264,7 +264,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.file.close_other_tabs",                          "⌥⌘w"     }, // alt+cmd+w
     {"menu.file.find",                                      "⌘f"      }, // cmd+f
     {"menu.file.find_next",                                 "⌘g"      }, // cmd+g
-    {"menu.file.find_previous",                             "⇧⌘g"     }, // shift+cmd+g
+    {"menu.file.find_previous",                             ""        },
     {"menu.file.find_with_spotlight",                       "⌥⌘f"     }, // alt+cmd+f
     {"menu.file.page_setup",                                "⇧⌘p"     }, // shift+cmd+p
     {"menu.file.print",                                     ""        }, // legacy action, no menu item
