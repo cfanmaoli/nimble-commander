@@ -1,3 +1,4 @@
+#include "ArchiveTree.cpp"
 #include "BufferSearch.cpp"
 #include "DataBackend.cpp"
 #include "FileTypeMode.cpp"

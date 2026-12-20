@@ -1,3 +1,4 @@
+#include "ArchiveTree_UT.cpp"
 #include "BufferSearch_UT.cpp"
 #include "FileTypeMode_UT.cpp"
 #include "HexModeFrame_UT.cpp"

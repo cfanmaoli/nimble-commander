@@ -733,6 +733,230 @@
           }
         }
       }
+    },
+    "Archive": {
+      "comment": "Menu item title for archive contents viewer mode",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Archive" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "压缩包" } }
+      }
+    },
+    "Filter archive entries": {
+      "comment": "Placeholder for search text field in internal viewer archive mode",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Filter archive entries" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "过滤压缩包内的文件" } }
+      }
+    },
+    "Name": {
+      "comment": "Archive viewer column header",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Name" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "名称" } }
+      }
+    },
+    "Size": {
+      "comment": "Archive viewer column header",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Size" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "大小" } }
+      }
+    },
+    "Modified": {
+      "comment": "Archive viewer column header",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Modified" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "修改日期" } }
+      }
+    },
+    "Encrypted": {
+      "comment": "Archive viewer encrypted badge",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Encrypted" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已加密" } }
+      }
+    },
+    "Inspecting archive…": {
+      "comment": "Archive viewer loading state",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Inspecting archive…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在读取压缩包内容…" } }
+      }
+    },
+    "Empty archive": {
+      "comment": "Archive viewer empty state title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Empty archive" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "空压缩包" } }
+      }
+    },
+    "This archive contains no files or folders.": {
+      "comment": "Archive viewer empty state detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This archive contains no files or folders." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "此压缩包不包含任何文件或文件夹。" } }
+      }
+    },
+    "Large streaming archive": {
+      "comment": "Archive viewer deferred large streaming title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Large streaming archive" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "大型流式压缩包" } }
+      }
+    },
+    "Remote archive": {
+      "comment": "Archive viewer deferred remote archive title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Remote archive" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "远程压缩包" } }
+      }
+    },
+    "Compressed size is %@. Listing contents requires reading the archive stream.": {
+      "comment": "Archive viewer deferred scan detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Compressed size is %@. Listing contents requires reading the archive stream." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "压缩包大小为 %@，列出目录需要读取完整数据流。" } }
+      }
+    },
+    "Encrypted Archive": {
+      "comment": "Archive viewer encrypted headers state title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Encrypted Archive" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已加密压缩包" } }
+      }
+    },
+    "Headers are password-protected. Press Enter in the panel to enter the password and browse.": {
+      "comment": "Archive viewer encrypted headers state detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Headers are password-protected. Press Enter in the panel to enter the password and browse." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "文件列表受密码保护。在文件面板中按 Enter 输入密码浏览。" } }
+      }
+    },
+    "Unable to inspect archive": {
+      "comment": "Archive viewer unsupported or corrupt archive title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Unable to inspect archive" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法解析压缩包内容" } }
+      }
+    },
+    "This file is not a valid or supported archive format.": {
+      "comment": "Archive viewer unsupported or corrupt archive detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This file is not a valid or supported archive format." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "此文件不是有效或受支持的压缩包格式。" } }
+      }
+    },
+    "Scan Contents": {
+      "comment": "Archive viewer action button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Scan Contents" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "扫描内容" } }
+      }
+    },
+    "View as Hex": {
+      "comment": "Archive viewer action button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "View as Hex" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "以十六进制查看" } }
+      }
+    },
+    "Quick Look": {
+      "comment": "Archive viewer action button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Quick Look" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "快速查看" } }
+      }
+    },
+    "Copy Path": {
+      "comment": "Archive viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Copy Path" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "复制路径" } }
+      }
+    },
+    "Copy Name": {
+      "comment": "Archive viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Copy Name" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "复制名称" } }
+      }
+    },
+    "Expand All": {
+      "comment": "Archive viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Expand All" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "全部展开" } }
+      }
+    },
+    "Collapse All": {
+      "comment": "Archive viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Collapse All" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "全部折叠" } }
+      }
+    },
+    "Showing first %zu entries. Press Enter in the panel to browse the full archive.": {
+      "comment": "Archive viewer truncation notice",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Showing first %zu entries. Press Enter in the panel to browse the full archive." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仅显示前 %zu 个条目。在文件面板中按 Enter 浏览完整内容。" } }
+      }
+    },
+    "Contains encrypted entries. Press Enter in the panel to extract with a password.": {
+      "comment": "Archive viewer encrypted entries notice",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Contains encrypted entries. Press Enter in the panel to extract with a password." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "包含加密条目。在文件面板中按 Enter 输入密码解压。" } }
+      }
+    },
+    "%zu folders, %zu files": {
+      "comment": "Archive viewer summary counts",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%zu folders, %zu files" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%zu 个文件夹，%zu 个文件" } }
+      }
+    },
+    "%zu+ folders, %zu+ files": {
+      "comment": "Archive viewer truncated summary counts",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%zu+ folders, %zu+ files" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%zu+ 个文件夹，%zu+ 个文件" } }
+      }
+    },
+    "%zu items": {
+      "comment": "Archive viewer filter match count",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%zu items" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%zu 项" } }
+      }
     }
   },
   "version": "1.0"

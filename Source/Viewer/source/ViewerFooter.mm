@@ -104,6 +104,8 @@
         static_cast<int>(ViewMode::Hex);
     [mode_menu addItemWithTitle:localizable::FooterModePreviewTitle() action:nullptr keyEquivalent:@""].tag =
         static_cast<int>(ViewMode::Preview);
+    [mode_menu addItemWithTitle:localizable::FooterModeArchiveTitle() action:nullptr keyEquivalent:@""].tag =
+        static_cast<int>(ViewMode::Archive);
 
     m_ModeButton = [[NSPopUpButton alloc] initWithFrame:NSRect() pullsDown:false];
     m_ModeButton.imagePosition = NSNoImage;
@@ -311,6 +313,7 @@
     m_EncodingButton.hidden = !is_text_or_hex;
     m_VSep4.hidden = !is_text_or_hex;
     m_LinePositionButton.hidden = !is_text_or_hex;
+    m_VSep5.hidden = !is_text_or_hex;
 }
 
 - (void)setMode:(nc::viewer::ViewMode)_mode

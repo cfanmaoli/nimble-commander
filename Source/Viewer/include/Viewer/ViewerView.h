@@ -80,7 +80,7 @@ class SettingsStorage;
 @property(nonatomic) bool wordWrap;
 
 /**
- * Visual presentation mode. Currently supports three: Text, Hex and Preview.
+ * Visual presentation mode. Currently supports Text, Hex, Preview and Archive.
  * KVO-compatible.
  */
 @property(nonatomic) nc::viewer::ViewMode mode;
@@ -113,6 +113,9 @@ class SettingsStorage;
 
 // Secondary all-match highlight ranges (global byte offsets, sorted) shown during Viewer search.
 - (void)setSearchHighlightRanges:(std::vector<CFRange>)_ranges;
+
+// Applies a live substring filter when in Archive mode and returns the number of matching items.
+- (size_t)setArchiveFilterQuery:(NSString *)_query;
 
 - (void)scrollToVerticalPosition:(double)_p; // [0..1]
 - (void)scrollToSelection;

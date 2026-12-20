@@ -13,6 +13,7 @@ enum class FileTypeGroup : uint8_t {
     Text,
     PDFAndImage,
     DocumentAndMedia,
+    Archive,
     Other
 };
 

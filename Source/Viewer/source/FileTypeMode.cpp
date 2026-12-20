@@ -76,6 +76,17 @@ bool IsKnownDocumentOrMediaExtension(std::string_view _ext) noexcept
     return std::ranges::binary_search(docs, _ext);
 }
 
+bool IsKnownArchiveExtension(std::string_view _ext) noexcept
+{
+    static constexpr std::array<std::string_view, 38> exts{
+        "7z",   "apk", "ar",  "bz2", "bzip2", "cab",  "cpgz", "cpio",  "deb", "ear", "gz",  "gzip", "ipa",
+        "iso",  "jar", "lha", "lz",  "lz4",   "lzma", "lzo",  "mtree", "pax", "rar", "rpm", "tar",  "tbz",
+        "tbz2", "tgz", "tlz", "txz", "tzst",  "war",  "whl",  "xar",   "xz",  "z",   "zip", "zst",
+    };
+    static_assert(std::ranges::is_sorted(exts));
+    return std::ranges::binary_search(exts, _ext);
+}
+
 } // namespace
 
 FileTypeGroup ClassifyViewerFileType(std::string_view _path, bool _has_syntax_highlighting) noexcept
@@ -96,6 +107,9 @@ FileTypeGroup ClassifyViewerFileType(std::string_view _path, bool _has_syntax_hi
 
         if( IsKnownDocumentOrMediaExtension(extension) )
             return FileTypeGroup::DocumentAndMedia;
+
+        if( IsKnownArchiveExtension(extension) )
+            return FileTypeGroup::Archive;
 
         if( _has_syntax_highlighting || IsKnownTextExtension(extension) )
             return FileTypeGroup::Text;
@@ -124,6 +138,8 @@ std::optional<ViewMode> DefaultModeForFileType(std::string_view _path, bool _has
         case FileTypeGroup::PDFAndImage:
         case FileTypeGroup::DocumentAndMedia:
             return ViewMode::Preview;
+        case FileTypeGroup::Archive:
+            return ViewMode::Archive;
         case FileTypeGroup::Other:
             return std::nullopt;
     }

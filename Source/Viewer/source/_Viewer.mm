@@ -1,3 +1,4 @@
+#include "ArchiveModeView.mm"
 #include "HexModeView.mm"
 #include "Internal.mm"
 #include "InternalViewerWindowController.mm"
