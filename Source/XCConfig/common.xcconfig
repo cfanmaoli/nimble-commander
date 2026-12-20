@@ -51,6 +51,7 @@ LLVM_LTO[config=Release] = YES
 
 COPY_PHASE_STRIP[config=Debug]   = NO
 COPY_PHASE_STRIP[config=Release] = YES
+ASSETCATALOG_COMPILER_OPTIMIZATION = space
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Linker
