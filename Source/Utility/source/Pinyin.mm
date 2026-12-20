@@ -80,7 +80,7 @@ bool IsAsciiLetters(NSString *_text) noexcept
     const NSUInteger len = _text.length;
     for( NSUInteger i = 0; i < len; ++i ) {
         const unichar c = [_text characterAtIndex:i];
-        if( !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) )
+        if( (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') )
             return false;
     }
     return true;

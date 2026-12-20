@@ -30,7 +30,7 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
     std::shared_ptr<std::atomic_bool> m_Closed;
     std::shared_ptr<std::atomic_ullong> m_CurrentTicket;
     std::chrono::steady_clock::time_point m_LastPreviewSwitchTime;
-    void (^m_OnUnmountClear)(void);
+    void (^m_OnUnmountClear)();
 }
 
 @synthesize onUnmountClear = m_OnUnmountClear;

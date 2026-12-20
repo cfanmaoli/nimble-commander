@@ -171,12 +171,6 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
                                                                     "QuickLook status for dataless cloud file"));
                              break;
                          case NCQuickLookPreviewOutcome::ReadyNativeURL:
-                             main_me.previewItem = _url;
-                             if( _url != nil )
-                                 [main_me->m_Coordinator markPreviewCommittedAtPath:_path.native()];
-                             if( _status_callback )
-                                 _status_callback(nil);
-                             break;
                          case NCQuickLookPreviewOutcome::ReadyVFSURL:
                              main_me.previewItem = _url;
                              if( _url != nil )

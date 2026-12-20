@@ -33,7 +33,7 @@ enum class NCQuickLookPreviewOutcome : uint8_t {
 - (instancetype _Nullable)initWithBridge:(nc::panel::QuickLookVFSBridge &)_bridge
                  hazardousExtensionsList:(const std::string &)_hazard_list;
 
-@property(nonatomic, copy, nullable) void (^onUnmountClear)(void);
+@property(nonatomic, copy, nullable) void (^onUnmountClear)();
 @property(nonatomic, readonly) bool isClosed;
 @property(nonatomic, readonly) bool currentPreviewIsHazardous;
 @property(nonatomic, readonly) uint64_t currentTicket;

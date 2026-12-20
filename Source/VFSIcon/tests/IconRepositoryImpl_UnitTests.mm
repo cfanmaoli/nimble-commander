@@ -60,7 +60,7 @@ struct FakeLimitedConcurrentQueue final : base::LimitedConcurrentQueue {
             on_execute(std::move(_block));
     }
 
-    int QueueLength() const override
+    [[nodiscard]] int QueueLength() const override
     {
         ++const_cast<FakeLimitedConcurrentQueue *>(this)->queue_length_calls;
         return on_queue_length ? on_queue_length() : 0;
@@ -307,7 +307,7 @@ TEST_CASE("IconRepositoryImpl doesn't call IconBuilder concurrently for a single
     queue->on_execute = [](const std::function<void()> &f) { f(); };
     executor->on_execute = [](const std::function<void()> &) { /* no-op */ };
 
-    const auto br = CookSomeBuildResult();
+    auto br = CookSomeBuildResult();
     icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
@@ -326,7 +326,7 @@ TEST_CASE("IconRepositoryImpl doesn't call IconBuilder again if entry didn't cha
     queue->on_execute = [](const std::function<void()> &f) { f(); };
     executor->on_execute = [](const std::function<void()> &f) { f(); };
 
-    const auto br = CookSomeBuildResult();
+    auto br = CookSomeBuildResult();
     icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
@@ -345,7 +345,7 @@ TEST_CASE("IconRepositoryImpl call IconBuilder again if entry did change")
     queue->on_execute = [](const std::function<void()> &f) { f(); };
     executor->on_execute = [](const std::function<void()> &f) { f(); };
 
-    const auto br = CookSomeBuildResult();
+    auto br = CookSomeBuildResult();
     icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
@@ -380,7 +380,7 @@ TEST_CASE("IconRepositoryImpl calls a callback when icon changes")
     queue->on_execute = [](const std::function<void()> &f) { f(); };
     executor->on_execute = [](const std::function<void()> &f) { f(); };
 
-    const auto br = CookSomeBuildResult();
+    auto br = CookSomeBuildResult();
     icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};

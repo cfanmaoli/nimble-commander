@@ -647,6 +647,7 @@ TEST_CASE(PREFIX "Concurrent CurrentTheme and SelectedTheme snapshots stay valid
     std::atomic_bool saw_invalid{false};
 
     std::vector<std::thread> readers;
+    readers.reserve(4);
     for( int i = 0; i < 4; ++i ) {
         readers.emplace_back([&] {
             while( !done.load(std::memory_order_relaxed) ) {

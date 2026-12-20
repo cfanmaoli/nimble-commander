@@ -149,7 +149,6 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     if( potentially_ql && !is_dataless ) {
         __weak NCPanelGalleryCentralView *const weak_self = self;
         const std::string path_str = _item.Path();
-        const VFSListingItem item_copy = _item;
         [m_Coordinator resolvePreviewForPath:path_str
                                         host:_item.Host()
                                    unixFlags:_item.UnixFlags()
@@ -163,7 +162,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
                                         [strong_self setStatusMessage:NSLocalizedString(
                                                                           @"Cloud-only file (not downloaded locally).",
                                                                           "QuickLook status for dataless cloud file")];
-                                        [strong_self commitPreviewedIconNow:FallbackIconForItem(item_copy)];
+                                        [strong_self commitPreviewedIconNow:FallbackIconForItem(_item)];
                                         return;
                                     }
                                     if( (_outcome == NCQuickLookPreviewOutcome::ReadyNativeURL ||
@@ -172,7 +171,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
                                         [strong_self commitQLURL:_url path:path_str];
                                     }
                                     else {
-                                        [strong_self commitPreviewedIconNow:FallbackIconForItem(item_copy)];
+                                        [strong_self commitPreviewedIconNow:FallbackIconForItem(_item)];
                                     }
                                   }];
         return;

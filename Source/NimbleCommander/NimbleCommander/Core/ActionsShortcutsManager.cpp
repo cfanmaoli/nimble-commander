@@ -92,7 +92,7 @@ void ActionsShortcutsManager::ReadOverrideFromConfig()
             for( size_t idx = 0; idx < shortcuts_size; ++idx ) {
                 const auto &shortcut = it->value[idx];
                 if( shortcut.IsString() )
-                    shortcuts.push_back(Shortcut{shortcut.GetString()});
+                    shortcuts.emplace_back(shortcut.GetString());
             }
             m_ShortcutsOverrides[att->second] = SanitizedShortcuts(shortcuts);
         }

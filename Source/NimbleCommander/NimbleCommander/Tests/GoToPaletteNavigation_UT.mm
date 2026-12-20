@@ -60,66 +60,73 @@ private:
 class PaletteUTNetworkManager final : public NetworkConnectionsManager
 {
 public:
-    std::optional<Connection> ConnectionByUUID(const nc::base::UUID &) const override
+    [[nodiscard]] std::optional<Connection>
+    ConnectionByUUID([[maybe_unused]] const nc::base::UUID &_uuid) const override
     {
         FAIL("Unexpected NetworkConnectionsManager::ConnectionByUUID call");
         return std::nullopt;
     }
-    std::optional<Connection> ConnectionForVFS(const VFSHost &) const override
+    [[nodiscard]] std::optional<Connection> ConnectionForVFS([[maybe_unused]] const VFSHost &_vfs) const override
     {
         FAIL("Unexpected NetworkConnectionsManager::ConnectionForVFS call");
         return std::nullopt;
     }
-    void InsertConnection(const Connection &) override
+    void InsertConnection([[maybe_unused]] const Connection &_connection) override
     {
         FAIL("Unexpected NetworkConnectionsManager::InsertConnection call");
     }
-    void RemoveConnection(const Connection &) override
+    void RemoveConnection([[maybe_unused]] const Connection &_connection) override
     {
         FAIL("Unexpected NetworkConnectionsManager::RemoveConnection call");
     }
-    void ReportUsage(const Connection &) override { FAIL("Unexpected NetworkConnectionsManager::ReportUsage call"); }
-    std::vector<Connection> AllConnectionsByMRU() const override
+    void ReportUsage([[maybe_unused]] const Connection &_connection) override
+    {
+        FAIL("Unexpected NetworkConnectionsManager::ReportUsage call");
+    }
+    [[nodiscard]] std::vector<Connection> AllConnectionsByMRU() const override
     {
         FAIL("Unexpected NetworkConnectionsManager::AllConnectionsByMRU call");
         return {};
     }
-    std::vector<Connection> FTPConnectionsByMRU() const override
+    [[nodiscard]] std::vector<Connection> FTPConnectionsByMRU() const override
     {
         FAIL("Unexpected NetworkConnectionsManager::FTPConnectionsByMRU call");
         return {};
     }
-    std::vector<Connection> SFTPConnectionsByMRU() const override
+    [[nodiscard]] std::vector<Connection> SFTPConnectionsByMRU() const override
     {
         FAIL("Unexpected NetworkConnectionsManager::SFTPConnectionsByMRU call");
         return {};
     }
-    std::vector<Connection> LANShareConnectionsByMRU() const override
+    [[nodiscard]] std::vector<Connection> LANShareConnectionsByMRU() const override
     {
         FAIL("Unexpected NetworkConnectionsManager::LANShareConnectionsByMRU call");
         return {};
     }
-    bool SetPassword(const Connection &, const std::string &) override
+    bool SetPassword([[maybe_unused]] const Connection &_conn, [[maybe_unused]] const std::string &_password) override
     {
         FAIL("Unexpected NetworkConnectionsManager::SetPassword call");
         return false;
     }
-    bool GetPassword(const Connection &, std::string &) override
+    bool GetPassword([[maybe_unused]] const Connection &_conn, [[maybe_unused]] std::string &_password) override
     {
         FAIL("Unexpected NetworkConnectionsManager::GetPassword call");
         return false;
     }
-    bool AskForPassword(const Connection &, std::string &) override
+    bool AskForPassword([[maybe_unused]] const Connection &_conn, [[maybe_unused]] std::string &_password) override
     {
         FAIL("Unexpected NetworkConnectionsManager::AskForPassword call");
         return false;
     }
-    VFSHostPtr SpawnHostFromConnection(const Connection &, bool) override
+    VFSHostPtr SpawnHostFromConnection([[maybe_unused]] const Connection &_conn,
+                                       [[maybe_unused]] bool _allow_password_ui) override
     {
         FAIL("Unexpected NetworkConnectionsManager::SpawnHostFromConnection call");
         return {};
     }
-    bool MountShareAsync(const Connection &, const std::string &, MountShareCallback) override
+    bool MountShareAsync([[maybe_unused]] const Connection &_conn,
+                         [[maybe_unused]] const std::string &_password,
+                         [[maybe_unused]] MountShareCallback _callback) override
     {
         FAIL("Unexpected NetworkConnectionsManager::MountShareAsync call");
         return false;

@@ -276,8 +276,8 @@ bool ThemesManager::SetThemeValue(const std::string &_theme_name,
 
     auto &d = *it->second;
 
-    if( d.HasMember(_key.c_str()) )
-        if( d[_key.c_str()] == _value )
+    if( d.HasMember(_key) )
+        if( d[_key] == _value )
             return true;
 
     nc::config::Document new_doc{d};
