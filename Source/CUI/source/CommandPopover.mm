@@ -1,5 +1,6 @@
 // Copyright (C) 2024-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "CommandPopover.h"
+#include "OverlayScrollView.h"
 #include <Base/KeyCodes.h>
 using namespace nc::base::keycodes;
 #include <vector>
@@ -236,9 +237,9 @@ static constexpr double g_ContentViewCornerRadius = 10.;
     m_LabelTextField.delegate = self;
     [v addSubview:m_LabelTextField];
 
-    m_ScrollView = [[NSScrollView alloc] initWithFrame:NSRect()];
+    m_ScrollView = [[NCOverlayScrollView alloc] initWithFrame:NSRect()];
     m_ScrollView.borderType = NSNoBorder;
-    m_ScrollView.hasVerticalScroller = false;
+    m_ScrollView.hasVerticalScroller = true;
     m_ScrollView.hasHorizontalScroller = false;
     m_ScrollView.verticalScrollElasticity = NSScrollElasticityNone;
     m_ScrollView.horizontalScrollElasticity = NSScrollElasticityNone;

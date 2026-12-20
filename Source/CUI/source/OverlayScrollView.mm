@@ -43,6 +43,7 @@
     bool m_HasInitialState;
     bool m_IsVisible;
     uint64_t m_FadeGeneration;
+    NSColor *m_BackdropColor;
     NSTrackingArea *m_TrackingArea;
     void (^m_OnScrollToFraction)(CGFloat);
 }
@@ -51,6 +52,7 @@
 @synthesize isVisuallyVisible = m_IsVisible;
 @synthesize fraction = m_Fraction;
 @synthesize proportion = m_Proportion;
+@synthesize backdropColor = m_BackdropColor;
 @synthesize onScrollToFraction = m_OnScrollToFraction;
 
 static constexpr CGFloat kBarStripThickness = 15.0;
@@ -215,6 +217,14 @@ static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
     }
 }
 
+- (void)setBackdropColor:(NSColor *)_backdrop_color
+{
+    if( m_BackdropColor == _backdrop_color || [m_BackdropColor isEqual:_backdrop_color] )
+        return;
+    m_BackdropColor = _backdrop_color;
+    [self setNeedsDisplay:YES];
+}
+
 - (void)viewDidChangeEffectiveAppearance
 {
     [super viewDidChangeEffectiveAppearance];
@@ -285,9 +295,20 @@ static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
     if( track_len <= 1.0 || thumb_len <= 1.0 )
         return;
 
-    const bool is_dark = [self.effectiveAppearance
-                             bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
-                         NSAppearanceNameDarkAqua;
+    bool is_dark = [self.effectiveAppearance
+                       bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
+                   NSAppearanceNameDarkAqua;
+    if( m_BackdropColor != nil ) {
+        NSColor *__block resolved = nil;
+        [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+          resolved = [self->m_BackdropColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        }];
+        if( resolved != nil && resolved.alphaComponent >= 0.5 ) {
+            const CGFloat lum = (0.2126 * resolved.redComponent) + (0.7152 * resolved.greenComponent) +
+                                (0.0722 * resolved.blueComponent);
+            is_dark = lum < 0.5;
+        }
+    }
     const bool expanded = m_Hovered || m_Dragging;
     const CGFloat pill_thickness = expanded ? 8.0 : 6.0;
     const CGFloat edge_inset = 2.5;
@@ -496,6 +517,27 @@ static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
         self.horizontalScroller.scrollerStyle = NSScrollerStyleOverlay;
 }
 
+- (void)syncBackdropColor
+{
+    NSColor *const color = self.drawsBackground ? self.backgroundColor : nil;
+    if( m_VBar )
+        m_VBar.backdropColor = color;
+    if( m_HBar )
+        m_HBar.backdropColor = color;
+}
+
+- (void)setBackgroundColor:(NSColor *)_background_color
+{
+    [super setBackgroundColor:_background_color];
+    [self syncBackdropColor];
+}
+
+- (void)setDrawsBackground:(BOOL)_flag
+{
+    [super setDrawsBackground:_flag];
+    [self syncBackdropColor];
+}
+
 - (void)setHasVerticalScroller:(BOOL)_flag
 {
     [super setHasVerticalScroller:_flag];
@@ -608,8 +650,10 @@ static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
     const bool show_v = self.hasVerticalScroller && vis_h > 1.0 && max_scroll_y > 1.0;
     const bool show_h = self.hasHorizontalScroller && vis_w > 1.0 && max_scroll_x > 1.0;
 
-    if( show_v || show_h )
+    if( show_v || show_h ) {
+        [self syncBackdropColor];
         [self ensureFloatingBarsOnTop];
+    }
 
     const NSRect area = clip.frame;
     const bool self_flipped = self.isFlipped;

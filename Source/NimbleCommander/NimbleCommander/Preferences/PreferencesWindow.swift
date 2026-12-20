@@ -10,7 +10,7 @@ private final class SettingsDetailViewController: NSViewController {
     private let chevronView = NSImageView()
     private let pageTitleLabel = NSTextField(labelWithString: "")
     private let headerDivider = SettingsSurfaceView(fillColor: SettingsPalette.divider)
-    private let scrollView = NSScrollView()
+    private let scrollView = NCOverlayScrollView()
     private let documentView = SettingsDetailDocumentView()
 
     private var activeController: SettingsPaneController?
@@ -77,7 +77,6 @@ private final class SettingsDetailViewController: NSViewController {
         scrollView.drawsBackground = true
         scrollView.backgroundColor = SettingsPalette.detailBackground
         scrollView.borderType = .noBorder
-        scrollView.scrollerStyle = .overlay
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <Cocoa/Cocoa.h>
+#include <CUI/OverlayScrollView.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -101,7 +102,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Rounded Studio-styled scroll view for tables/outlines that updates card background and border
 // dynamically across Light and Dark appearances.
-@interface NCSettingsTableScrollView : NSScrollView
+@interface NCSettingsTableScrollView : NCOverlayScrollView
 @property(nonatomic) CGFloat cornerRadius;
 - (instancetype)initWithDocumentView:(NSView *)_document_view;
 @end

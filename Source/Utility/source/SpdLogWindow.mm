@@ -174,6 +174,8 @@ void SpdLogUISink::DoFlush()
     sv.translatesAutoresizingMaskIntoConstraints = false;
     sv.hasVerticalScroller = true;
     sv.hasHorizontalScroller = true;
+    sv.scrollerStyle = NSScrollerStyleOverlay;
+    sv.autohidesScrollers = true;
     sv.documentView = tv;
     [cv addSubview:sv];
 

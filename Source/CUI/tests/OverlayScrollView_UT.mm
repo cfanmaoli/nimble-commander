@@ -147,3 +147,22 @@ TEST_CASE(PREFIX "NCFloatingScrollbar renders cleanly in Aqua and DarkAqua")
         [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:rep];
     }
 }
+
+TEST_CASE(PREFIX "NCFloatingScrollbar supports explicit dark and light backdropColor")
+{
+    NCFloatingScrollbar *const bar = [[NCFloatingScrollbar alloc] initWithHorizontal:NO];
+    REQUIRE(bar != nil);
+    bar.frame = NSMakeRect(0, 0, NCFloatingScrollbar.stripThickness, 200);
+    bar.hidden = NO;
+    [bar updateProportion:0.3 fraction:0.4];
+    [bar flashScroller];
+    bar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+
+    for( NSColor *bg in @[NSColor.blackColor, NSColor.whiteColor, [NSColor colorWithWhite:0.5 alpha:0.1]] ) {
+        bar.backdropColor = bg;
+        CHECK(bar.backdropColor == bg);
+        NSBitmapImageRep *const rep = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
+        REQUIRE(rep != nil);
+        [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:rep];
+    }
+}

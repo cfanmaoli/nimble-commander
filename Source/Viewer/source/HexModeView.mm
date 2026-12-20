@@ -517,6 +517,7 @@ enum class HexSelectionOrigin : uint8_t {
 
     m_VerticalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
     m_VerticalScroller.translatesAutoresizingMaskIntoConstraints = false;
+    m_VerticalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
     m_VerticalScroller.onScrollToFraction = ^(CGFloat _fraction) {
       if( NCViewerHexModeView *const strong_self = weak_self )
           [strong_self scrollToVerticalFraction:_fraction];
@@ -525,6 +526,7 @@ enum class HexSelectionOrigin : uint8_t {
 
     m_HorizontalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:true];
     m_HorizontalScroller.translatesAutoresizingMaskIntoConstraints = false;
+    m_HorizontalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
     m_HorizontalScroller.onScrollToFraction = ^(CGFloat _fraction) {
       if( NCViewerHexModeView *const strong_self = weak_self )
           [strong_self scrollToHorizontalFraction:_fraction];
@@ -1754,6 +1756,8 @@ enum class HexSelectionOrigin : uint8_t {
 {
     m_FontInfo = nc::utility::FontGeometryInfo{(__bridge CTFontRef)m_Theme->Font()};
     m_Palette = nc::viewer::BuildHexPalette(*m_Theme);
+    m_VerticalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
+    m_HorizontalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
     [m_InspectorView updatePalette:m_Palette];
 
     const double hdr_h = [self headerHeight];
