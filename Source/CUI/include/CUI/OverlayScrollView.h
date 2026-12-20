@@ -15,11 +15,13 @@
 + (CGFloat)stripThickness;
 
 @property(nonatomic, readonly) bool isHorizontal;
+@property(nonatomic, readonly) bool isVisuallyVisible;
 @property(nonatomic, readonly) CGFloat fraction;
 @property(nonatomic, readonly) CGFloat proportion;
 @property(nonatomic, copy, nullable) void (^onScrollToFraction)(CGFloat fraction);
 
 - (void)updateProportion:(CGFloat)_proportion fraction:(CGFloat)_fraction;
+- (void)flashScroller;
 
 @end
 

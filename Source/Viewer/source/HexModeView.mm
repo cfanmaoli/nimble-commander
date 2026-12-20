@@ -1345,10 +1345,16 @@ enum class HexSelectionOrigin : uint8_t {
                                                           : _event.scrollingDeltaX * m_FontInfo.MonospaceWidth() * 3.;
 
     m_HoverHit.reset();
-    if( std::abs(delta_y) >= std::abs(delta_x) )
+    if( std::abs(delta_y) >= std::abs(delta_x) ) {
         [self scrollWheelVertical:delta_y];
-    else
+        if( !m_VerticalScroller.isHidden )
+            [m_VerticalScroller flashScroller];
+    }
+    else {
         [self scrollWheelHorizontal:delta_x];
+        if( !m_HorizontalScroller.isHidden )
+            [m_HorizontalScroller flashScroller];
+    }
 
     [self scrollPositionDidChange];
     [self updateInspector];

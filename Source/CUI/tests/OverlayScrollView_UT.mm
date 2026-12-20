@@ -92,3 +92,58 @@ TEST_CASE(PREFIX "NCFloatingScrollbar ignores NaN and preserves exact endpoints"
     bar.hidden = YES;
     CHECK(bar.isHidden);
 }
+
+TEST_CASE(PREFIX "NCFloatingScrollbar auto-fades when idle and flashes on scroll")
+{
+    NCFloatingScrollbar *const bar = [[NCFloatingScrollbar alloc] initWithHorizontal:NO];
+    REQUIRE(bar != nil);
+    bar.frame = NSMakeRect(0, 0, NCFloatingScrollbar.stripThickness, 200);
+
+    // Starts hidden and faded out
+    CHECK_FALSE(bar.isVisuallyVisible);
+    CHECK(bar.alphaValue == 0.0);
+
+    // flashScroller is a no-op while hidden
+    [bar flashScroller];
+    CHECK_FALSE(bar.isVisuallyVisible);
+    CHECK(bar.alphaValue == 0.0);
+
+    // Initial state update does not flash so idle panels start clean
+    bar.hidden = NO;
+    [bar updateProportion:0.3 fraction:0.0];
+    CHECK_FALSE(bar.isVisuallyVisible);
+    CHECK(bar.alphaValue == 0.0);
+
+    // Subsequent fraction change flashes visible
+    [bar updateProportion:0.3 fraction:0.25];
+    CHECK(bar.isVisuallyVisible);
+    CHECK(bar.alphaValue == Catch::Approx(1.0));
+
+    // Hiding resets visual visibility and alpha immediately
+    bar.hidden = YES;
+    CHECK_FALSE(bar.isVisuallyVisible);
+    CHECK(bar.alphaValue == 0.0);
+
+    // Re-showing + explicit flashScroller reveals the bar
+    bar.hidden = NO;
+    [bar flashScroller];
+    CHECK(bar.isVisuallyVisible);
+    CHECK(bar.alphaValue == Catch::Approx(1.0));
+}
+
+TEST_CASE(PREFIX "NCFloatingScrollbar renders cleanly in Aqua and DarkAqua")
+{
+    NCFloatingScrollbar *const bar = [[NCFloatingScrollbar alloc] initWithHorizontal:NO];
+    REQUIRE(bar != nil);
+    bar.frame = NSMakeRect(0, 0, NCFloatingScrollbar.stripThickness, 200);
+    bar.hidden = NO;
+    [bar updateProportion:0.3 fraction:0.4];
+    [bar flashScroller];
+
+    for( NSAppearanceName name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua] ) {
+        bar.appearance = [NSAppearance appearanceNamed:name];
+        NSBitmapImageRep *const rep = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
+        REQUIRE(rep != nil);
+        [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:rep];
+    }
+}

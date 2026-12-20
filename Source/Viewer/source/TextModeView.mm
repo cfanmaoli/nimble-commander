@@ -686,6 +686,8 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     // how it works under the hood.
     if( std::abs(delta_y) > std::abs(delta_x) ) {
         [self scrollWheelVertical:delta_y];
+        if( !m_VerticalScroller.isHidden )
+            [m_VerticalScroller flashScroller];
     }
     else {
         [self scrollWheelHorizontal:delta_x];
