@@ -348,7 +348,7 @@ bool DragReceiver::PerformWithURLsSource(NSArray<NSURL *> *_source, const vfs::V
         // refuse the drag and show an error message asynchronously.
         const Error &error = source_items.error();
         dispatch_to_main_queue([error] {
-            Alert *const alert = [[Alert alloc] init];
+            NCAlert *const alert = [[NCAlert alloc] init];
             alert.messageText = NSLocalizedString(@"Failed to access the dragged item:",
                                                   "Showing error when failed to access the dragged items");
             alert.informativeText = [NSString stringWithUTF8StdString:error.LocalizedFailureReason()];

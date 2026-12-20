@@ -314,7 +314,7 @@ using namespace nc::prefs::panels;
             NSString *const fmt_str =
                 NSLocalizedString(@"The name “%@” is already taken.\nPlease choose a different name.",
                                   "Alert shown when a user tries to enter a tag label that is already in use");
-            Alert *const alert = [[Alert alloc] init];
+            NCAlert *const alert = [[NCAlert alloc] init];
             alert.messageText = [NSString localizedStringWithFormat:fmt_str, value];
             alert.alertStyle = NSAlertStyleCritical;
             [alert beginSheetModalForWindow:m_TagsTable.window
@@ -371,7 +371,7 @@ using namespace nc::prefs::panels;
             return;
 
         const nc::utility::Tags::Tag tag = m_Tags[static_cast<size_t>(row)];
-        Alert *const alert = [[Alert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         NSString *const fmt_str =
             NSLocalizedString(@"Do you want to delete tag “%@”?", "Alert shown when a user removes a tag");
         alert.messageText =
@@ -427,7 +427,7 @@ using namespace nc::prefs::panels;
     }
 
     if( added.empty() ) {
-        Alert *const alert = [[Alert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         alert.messageText = NSLocalizedString(@"No new tags were found.",
                                               "Information shown when no new tags were found after searching the fs");
         alert.alertStyle = NSAlertStyleInformational;
@@ -443,7 +443,7 @@ using namespace nc::prefs::panels;
         for( const auto &tag : added )
             labels.push_back(fmt::format("“{}”", tag.Label()));
 
-        Alert *const alert = [[Alert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         NSString *const msg = NSLocalizedString(@"The following tags were added: %@.",
                                                 "Information shown when new tags were found after searching the fs");
         alert.messageText = [NSString

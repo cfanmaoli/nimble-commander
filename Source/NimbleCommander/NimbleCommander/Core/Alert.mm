@@ -9,7 +9,7 @@ namespace nc::core {
 void ShowExceptionAlert(const std::string &_message)
 {
     if( dispatch_is_main_queue() ) {
-        const auto alert = [[Alert alloc] init];
+        const auto alert = [[NCAlert alloc] init];
         alert.messageText =
             NSLocalizedString(@"Unexpected exception was caught:", "Alert message for an unhandled exception");
         alert.informativeText =

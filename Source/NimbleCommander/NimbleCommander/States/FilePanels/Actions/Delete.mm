@@ -15,6 +15,7 @@
 #include <NimbleCommander/Bootstrap/NativeVFSHostInstance.h>
 
 #include <AppKit/AppKit.h>
+#include <CUI/Alert.h>
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
@@ -229,7 +230,7 @@ void OpenFullDiskAccessSettings()
 
 void ShowTrashErrorAlert(PanelController *_target, NSString *_message, NSString *_informative)
 {
-    NSAlert *const alert = [NSAlert new];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = _message;
     if( _informative != nil )
         alert.informativeText = _informative;
@@ -239,7 +240,7 @@ void ShowTrashErrorAlert(PanelController *_target, NSString *_message, NSString 
 
 void ShowTrashAccessDeniedAlert(PanelController *_target)
 {
-    NSAlert *const alert = [NSAlert new];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = TrashLocalizedText(@"NC Fork needs Full Disk Access to work with the Trash.");
     alert.informativeText =
         TrashLocalizedText(@"Grant access in System Settings → Privacy & Security → Full Disk Access and try again.");
@@ -321,7 +322,7 @@ void PutBack::Perform(PanelController *_target, id /*_sender*/) const
     auto cancelled = std::make_shared<std::atomic_bool>(false);
     auto finished = std::make_shared<std::atomic_bool>(false);
 
-    NSAlert *const progress = [NSAlert new];
+    NCAlert *const progress = [[NCAlert alloc] init];
     progress.messageText = TrashLocalizedText(@"Restoring items…");
     progress.informativeText = TrashLocalizedText(@"The items are being moved back to their original locations.");
     NSProgressIndicator *const spinner = [[NSProgressIndicator alloc] init];
@@ -376,21 +377,21 @@ void PutBack::Perform(PanelController *_target, id /*_sender*/) const
                 return;
             [target hintAboutFilesystemChange];
             if( was_cancelled && failures == 0 && leftovers == 0 ) {
-                NSAlert *const alert = [[NSAlert alloc] init];
+                NCAlert *const alert = [[NCAlert alloc] init];
                 alert.messageText = TrashLocalizedText(@"The put back was cancelled.");
                 [alert addButtonWithTitle:TrashLocalizedText(@"OK")];
                 [alert beginSheetModalForWindow:target.window completionHandler:nil];
                 return;
             }
             if( failures > 0 ) {
-                NSAlert *const alert = [[NSAlert alloc] init];
+                NCAlert *const alert = [[NCAlert alloc] init];
                 alert.messageText = failures == 1 ? TrashLocalizedText(@"Failed to put back an item.")
                                                   : TrashLocalizedText(@"Failed to put back some of the items.");
                 [alert addButtonWithTitle:TrashLocalizedText(@"OK")];
                 [alert beginSheetModalForWindow:target.window completionHandler:nil];
             }
             else if( leftovers > 0 ) {
-                NSAlert *const alert = [[NSAlert alloc] init];
+                NCAlert *const alert = [[NCAlert alloc] init];
                 alert.messageText =
                     leftovers == 1
                         ? TrashLocalizedText(@"The item was restored, but the copy in the Trash couldn't be removed.")

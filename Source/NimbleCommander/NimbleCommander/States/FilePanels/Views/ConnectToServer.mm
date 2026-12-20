@@ -456,7 +456,7 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
         return;
     auto connection = m_Connections.at(row);
 
-    Alert *alert = [[Alert alloc] init];
+    NCAlert *alert = [[NCAlert alloc] init];
     alert.messageText =
         NSLocalizedString(@"Are you sure you want to delete this connection?",
                           "Asking user if he really wants to delete information about a stored connection");

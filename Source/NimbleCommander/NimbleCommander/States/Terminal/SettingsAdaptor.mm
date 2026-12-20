@@ -3,6 +3,7 @@
 #include <Term/Settings.h>
 #include <Term/ShellTask.h>
 #include <Cocoa/Cocoa.h>
+#include <CUI/Alert.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
@@ -122,7 +123,7 @@ void ConfigureTerminalShell(ShellTask &_shell)
 
 void ReportTerminalLaunchFailure(NSWindow *_window, bool _supported_shell)
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = NSLocalizedString(@"NC Fork couldn’t start the terminal", "Terminal startup error");
     alert.informativeText =
         _supported_shell

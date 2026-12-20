@@ -452,7 +452,7 @@ bool FileOpener::AskUserForPermissionToOpen(NSString *_message_str, NSString *_i
     std::atomic<std::optional<bool>> allow;
     dispatch_async(dispatch_get_main_queue(), [&allow, _message_str, _informative_str, _panel] {
         dispatch_assert_main_queue();
-        Alert *const alert = [[Alert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         alert.messageText = _message_str;
         alert.informativeText = _informative_str;
         [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];

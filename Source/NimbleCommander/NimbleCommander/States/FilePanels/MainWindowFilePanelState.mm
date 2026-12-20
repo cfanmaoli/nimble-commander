@@ -766,7 +766,7 @@ static const std::string &SessionTag()
 static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<void(NSModalResponse)> _handler)
 {
     assert(_window && _handler);
-    Alert *const dialog = [[Alert alloc] init];
+    NCAlert *const dialog = [[NCAlert alloc] init];
     [dialog addButtonWithTitle:NSLocalizedString(@"Stop and Close",
                                                  "User action to stop running actions and close window")];
     [dialog addButtonWithTitle:NSLocalizedString(@"Cancel", "")];

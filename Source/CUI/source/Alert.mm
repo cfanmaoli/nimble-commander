@@ -2,10 +2,10 @@
 // version 3.
 #include <CUI/Alert.h>
 
-@interface AlertWindowController : NSWindowController
+@interface NCAlertWindowController : NSWindowController
 @end
 
-@implementation AlertWindowController
+@implementation NCAlertWindowController
 
 - (void)moveRight:(id)sender
 {
@@ -19,15 +19,15 @@
 
 @end
 
-@implementation Alert {
+@implementation NCAlert {
     NSAlert *m_Alert;
-    AlertWindowController *m_Controller;
+    NCAlertWindowController *m_Controller;
 }
 
-+ (Alert *)alertWithError:(NSError *)error
++ (NCAlert *)alertWithError:(NSError *)error
 {
     NSAlert *a = [NSAlert alertWithError:error];
-    return [[Alert alloc] initWithAlert:a];
+    return [[NCAlert alloc] initWithAlert:a];
 }
 
 - (instancetype)init
@@ -43,7 +43,7 @@
 
         // m_Alert.window has no controller set, at least in 10.12/13.
         // use this fact to hijack the panel's window and move focus with arrow buttons:
-        m_Controller = [[AlertWindowController alloc] initWithWindow:m_Alert.window];
+        m_Controller = [[NCAlertWindowController alloc] initWithWindow:m_Alert.window];
     }
     return self;
 }
@@ -118,6 +118,16 @@
     m_Alert.alertStyle = alertStyle;
 }
 
+- (NSView *)accessoryView
+{
+    return m_Alert.accessoryView;
+}
+
+- (void)setAccessoryView:(NSView *)accessoryView
+{
+    m_Alert.accessoryView = accessoryView;
+}
+
 - (NSModalResponse)runModal
 {
     return [m_Alert runModal];
@@ -127,7 +137,7 @@
                completionHandler:(void (^__nullable)(NSModalResponse returnCode))handler
 {
     // Retain `self` for the lifetime of the sheet without creating a persistent ivar cycle.
-    Alert *const kept_alive = self;
+    NCAlert *const kept_alive = self;
     [m_Alert beginSheetModalForWindow:sheetWindow
                     completionHandler:^(NSModalResponse returnCode) {
                       if( handler )

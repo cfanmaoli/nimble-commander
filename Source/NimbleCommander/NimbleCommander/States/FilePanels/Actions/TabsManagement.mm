@@ -73,7 +73,7 @@ static void
 AskAboutClosingWindowWithExtraTabs(int _amount, NSWindow *_window, std::function<void(NSModalResponse)> _handler)
 {
     assert(_window && _handler);
-    Alert *const dialog = [[Alert alloc] init];
+    NCAlert *const dialog = [[NCAlert alloc] init];
     [dialog addButtonWithTitle:NSLocalizedString(@"Close", "User action to close a window")];
     [dialog addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
     const auto fmt = NSLocalizedString(@"The window has %@ tabs. Are you sure you want to close this window?",

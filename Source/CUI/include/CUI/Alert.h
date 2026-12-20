@@ -8,10 +8,10 @@
 // 1. it allows focus movement via arrow keys
 // 2. it sets an appropriate appearance
 // full mimic of NSAlert's interface:
-@interface Alert : NSObject
+@interface NCAlert : NSObject
 NS_ASSUME_NONNULL_BEGIN
 
-+ (Alert *)alertWithError:(NSError *)error;
++ (NCAlert *)alertWithError:(NSError *)error;
 - (instancetype)init;
 
 @property NSString *messageText;
@@ -24,6 +24,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property BOOL showsHelp;
 @property(nullable) NSString *helpAnchor;
 @property NSAlertStyle alertStyle;
+@property(nullable) NSView *accessoryView;
 
 - (NSModalResponse)runModal;
 - (void)beginSheetModalForWindow:(NSWindow *)sheetWindow

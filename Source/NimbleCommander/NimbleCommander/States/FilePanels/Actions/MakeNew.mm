@@ -132,7 +132,7 @@ void MakeNewFile::Perform(PanelController *_target, id /*_sender*/) const
         const std::expected<void, Error> ret = vfs::easy::VFSEasyCreateEmptyFile((dir / name).c_str(), vfs);
         if( !ret ) {
             dispatch_to_main_queue([=] {
-                Alert *const alert = [[Alert alloc] init];
+                NCAlert *const alert = [[NCAlert alloc] init];
                 alert.messageText = NSLocalizedString(@"Failed to create an empty file:",
                                                       "Showing error when trying to create an empty file");
                 alert.informativeText = [NSString stringWithUTF8StdString:ret.error().LocalizedFailureReason()];

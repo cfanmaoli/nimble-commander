@@ -2295,7 +2295,7 @@ std::pair<NSColor *, NSColor *> ActionBadgeColors(const dc::Entry &_entry, dc::S
 
 - (void)showMessage:(NSString *)_message details:(NSString *)_details
 {
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = _message;
     alert.informativeText = _details;
     [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];

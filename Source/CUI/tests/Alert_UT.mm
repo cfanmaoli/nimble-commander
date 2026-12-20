@@ -3,11 +3,11 @@
 #include <CUI/Alert.h>
 #include <catch2/catch_all.hpp>
 
-#define PREFIX "CUI::Alert "
+#define PREFIX "CUI::NCAlert "
 
-TEST_CASE(PREFIX "forwards properties and buttons to backing NSAlert")
+TEST_CASE(PREFIX "forwards properties, accessoryView, and buttons to backing NSAlert")
 {
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     REQUIRE(alert != nil);
 
     alert.messageText = @"Test Message";
@@ -15,12 +15,17 @@ TEST_CASE(PREFIX "forwards properties and buttons to backing NSAlert")
     alert.alertStyle = NSAlertStyleCritical;
     alert.showsHelp = YES;
     alert.helpAnchor = @"help-anchor";
+    NSView *const accessory = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
+    alert.accessoryView = accessory;
 
     CHECK([alert.messageText isEqualToString:@"Test Message"]);
     CHECK([alert.informativeText isEqualToString:@"More details"]);
     CHECK(alert.alertStyle == NSAlertStyleCritical);
     CHECK(alert.showsHelp == YES);
     CHECK([alert.helpAnchor isEqualToString:@"help-anchor"]);
+    CHECK(alert.accessoryView == accessory);
+    alert.accessoryView = nil;
+    CHECK(alert.accessoryView == nil);
 
     NSButton *const ok = [alert addButtonWithTitle:@"OK"];
     NSButton *const cancel = [alert addButtonWithTitle:@"Cancel"];
@@ -31,7 +36,7 @@ TEST_CASE(PREFIX "forwards properties and buttons to backing NSAlert")
 
 TEST_CASE(PREFIX "attaches window controller handling arrow navigation")
 {
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     [alert addButtonWithTitle:@"First"];
     [alert addButtonWithTitle:@"Second"];
 
@@ -49,7 +54,7 @@ TEST_CASE(PREFIX "alertWithError creates Alert populated from NSError")
     NSError *const err = [NSError errorWithDomain:@"CUIUTDomain"
                                              code:42
                                          userInfo:@{NSLocalizedDescriptionKey: @"Something failed"}];
-    Alert *const alert = [Alert alertWithError:err];
+    NCAlert *const alert = [NCAlert alertWithError:err];
     REQUIRE(alert != nil);
     CHECK([alert.messageText isEqualToString:@"Something failed"]);
     CHECK(alert.window.windowController != nil);

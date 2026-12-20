@@ -14,7 +14,7 @@ bool AskUserToResetDefaults()
     const auto info = NSLocalizedString(@"This will erase all your custom settings.",
                                         "Asking user for confirmation on erasing custom settings - informative text");
 
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = msg;
     alert.informativeText = info;
     [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
@@ -29,7 +29,7 @@ bool AskToExitWithRunningOperations()
         NSLocalizedString(@"The application has running operations. Do you want to stop all operations and quit?",
                           "Asking user for quitting app with activity");
 
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = msg;
     [alert addButtonWithTitle:NSLocalizedString(@"Stop and Quit",
                                                 "Asking user for quitting app with activity - confirmation")];
@@ -44,7 +44,7 @@ void WarnAboutFailingToAccessPrivilegedHelper()
     const auto msg = NSLocalizedString(@"Failed to access the privileged helper.",
                                        "Information that toggling admin mode on has failed");
 
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = msg;
     [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
     [alert runModal];
@@ -59,7 +59,7 @@ void InformAboutPrivilegedHelperApprovalRequired()
         @"Admin Mode on again.",
         "Alert text explaining how to approve the privileged helper daemon in System Settings");
 
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = msg;
     alert.informativeText = info;
     [alert addButtonWithTitle:NSLocalizedString(@"Open System Settings",

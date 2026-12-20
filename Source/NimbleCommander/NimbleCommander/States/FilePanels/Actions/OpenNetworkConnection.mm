@@ -50,7 +50,7 @@ static bool GoToFTP(PanelController *_target,
         return true;
     } catch( const ErrorException &e ) {
         dispatch_to_main_queue([=] {
-            Alert *const alert = [[Alert alloc] init];
+            NCAlert *const alert = [[NCAlert alloc] init];
             alert.messageText =
                 NSLocalizedString(@"FTP connection error:", "Showing error when connecting to FTP server");
             alert.informativeText = [NSString stringWithUTF8StdString:e.error().LocalizedFailureReason()];
@@ -85,7 +85,7 @@ static bool GoToSFTP(PanelController *_target,
         return true;
     } catch( const ErrorException &e ) {
         dispatch_to_main_queue([=] {
-            Alert *const alert = [[Alert alloc] init];
+            NCAlert *const alert = [[NCAlert alloc] init];
             alert.messageText =
                 NSLocalizedString(@"SFTP connection error:", "Showing error when connecting to SFTP server");
             alert.informativeText = [NSString stringWithUTF8StdString:e.error().LocalizedFailureReason()];
@@ -121,7 +121,7 @@ static bool GoToWebDAV(PanelController *_target,
         return true;
     } catch( const ErrorException &e ) {
         dispatch_to_main_queue([=] {
-            Alert *const alert = [[Alert alloc] init];
+            NCAlert *const alert = [[NCAlert alloc] init];
             alert.messageText =
                 NSLocalizedString(@"WebDAV connection error:", "Showing error when connecting to WebDAV server");
             alert.informativeText = [NSString stringWithUTF8StdString:e.error().LocalizedFailureReason()];
@@ -158,7 +158,7 @@ static void GoToLANShare(PanelController *_target,
             }
             else {
                 dispatch_to_main_queue([=] {
-                    Alert *const alert = [[Alert alloc] init];
+                    NCAlert *const alert = [[NCAlert alloc] init];
                     alert.messageText = NSLocalizedString(@"Unable to connect to a network share",
                                                           "Informing a user that NC can't connect to network share");
                     alert.informativeText = [NSString stringWithUTF8StdString:_err];

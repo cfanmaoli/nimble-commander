@@ -1164,7 +1164,7 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 
 BOOL NCSettingsConfirmDestructive(NSString *_message, NSString *_Nullable _informative)
 {
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = _message ?: @"";
     if( _informative.length > 0 )
         alert.informativeText = _informative;

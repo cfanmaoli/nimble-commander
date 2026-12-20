@@ -162,7 +162,7 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     const bool turn_on = _sender.state == NSControlStateValueOn;
     if( !nc::core::SystemIntegration::SetDefaultFolderHandler(turn_on) ) {
         _sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
-        Alert *const alert = [[Alert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         alert.alertStyle = NSAlertStyleWarning;
         alert.messageText =
             Loc(@"Could not change the default folder handler", "General preferences: folder handler failure title");
@@ -179,7 +179,7 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     const bool turn_on = _sender.state == NSControlStateValueOn;
     if( !nc::core::SystemIntegration::SetDefaultFileViewer(turn_on) ) {
         _sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
-        Alert *const alert = [[Alert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         alert.alertStyle = NSAlertStyleWarning;
         alert.messageText =
             Loc(@"Could not update macOS NSFileViewer", "General preferences: NSFileViewer error title");

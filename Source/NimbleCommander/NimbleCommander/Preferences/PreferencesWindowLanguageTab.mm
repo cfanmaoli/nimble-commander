@@ -307,7 +307,7 @@ NSStackView *MakeHorizontalGroup(NSArray<NSView *> *_views)
 
 - (void)onRestart:(id) [[maybe_unused]] _sender
 {
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = NSLocalizedStringFromTable(
         @"Restart NC Fork to apply the new language?", @"Preferences", "Language preferences tab restart confirmation");
     alert.informativeText =
@@ -334,7 +334,7 @@ NSStackView *MakeHorizontalGroup(NSArray<NSView *> *_views)
     std::string error;
     std::size_t exported_entries = 0;
     if( nc::lang::ExportCurrentLanguage(panel.URL.fileSystemRepresentation, error, &exported_entries) ) {
-        Alert *const alert = [[Alert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         alert.messageText =
             NSLocalizedStringFromTable(@"Export Complete", @"Preferences", "Language preferences tab export result");
         alert.informativeText =
@@ -417,7 +417,7 @@ NSStackView *MakeHorizontalGroup(NSArray<NSView *> *_views)
                                                              "Language preferences tab import result"),
                                                          @(stats.identical_to_current)]];
 
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText =
         NSLocalizedStringFromTable(@"Import Complete", @"Preferences", "Language preferences tab import result");
     alert.informativeText = message;
@@ -449,7 +449,7 @@ NSStackView *MakeHorizontalGroup(NSArray<NSView *> *_views)
         return;
     const bool was_active = identifier == nc::lang::ActivePackIdentifier();
 
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = [NSString
         stringWithFormat:NSLocalizedStringFromTable(@"Are you sure you want to remove the language pack “%@”?",
                                                     @"Preferences",
@@ -480,7 +480,7 @@ NSStackView *MakeHorizontalGroup(NSArray<NSView *> *_views)
 
 - (void)reportError:(NSString *)_detail
 {
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText =
         NSLocalizedStringFromTable(@"Unable to use this file", @"Preferences", "Language preferences tab error");
     alert.informativeText = _detail ?: @"";

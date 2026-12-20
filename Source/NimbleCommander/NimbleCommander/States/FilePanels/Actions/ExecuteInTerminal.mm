@@ -59,7 +59,7 @@ void ExecuteInTerminal::PerformForItem(const VFSListingItem &_item, PanelControl
             NSBeep();
             return;
         }
-        Alert *const alert = [[Alert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         alert.alertStyle = NSAlertStyleWarning;
         alert.messageText =
             [NSString localizedStringWithFormat:NSLocalizedString(@"“%@” is quarantined.",
