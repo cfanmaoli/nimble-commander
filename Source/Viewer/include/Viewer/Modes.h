@@ -9,7 +9,15 @@ namespace nc::viewer {
 enum class ViewMode : uint8_t {
     Text = 0,
     Hex = 1,
-    Preview = 2
+    Preview = 2,
+    Archive = 3
+};
+
+enum class HexBytesPerRowMode : uint8_t {
+    Auto = 0,
+    Bytes8 = 8,
+    Bytes16 = 16,
+    Bytes32 = 32
 };
 
 } // namespace nc::viewer

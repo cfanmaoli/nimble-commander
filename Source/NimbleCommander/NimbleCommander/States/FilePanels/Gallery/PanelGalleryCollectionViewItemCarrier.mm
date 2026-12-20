@@ -126,6 +126,11 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 
     CGContextSetFillColorWithColor(context, m_BackgroundColor.CGColor);
     CGContextFillRect(context, bounds);
+    if( m_IsDropTarget || m_Highlighted ) {
+        CGContextSetFillColorWithColor(
+            context, [nc::CurrentTheme()->FilePanelsGeneralDropBorderColor() colorWithAlphaComponent:0.12].CGColor);
+        CGContextFillRect(context, bounds);
+    }
 
     if( m_ItemLayout.icon_size > 0 ) {
         const NSRect icon_rect = [self calculateIconSegmentFromBounds:bounds];
@@ -559,11 +564,15 @@ static bool HasNoModifiers(NSEvent *_event)
 - (void)updateBorder
 {
     if( m_IsDropTarget || m_Highlighted ) {
-        self.layer.borderWidth = 1;
+        self.layer.borderWidth = 1.5;
+        self.layer.cornerRadius = 6.0;
         self.layer.borderColor = nc::CurrentTheme()->FilePanelsGeneralDropBorderColor().CGColor;
     }
-    else
+    else {
         self.layer.borderWidth = 0;
+        self.layer.cornerRadius = 0;
+    }
+    [self setNeedsDisplay:true];
 }
 
 - (bool)validateDropHitTest:(id<NSDraggingInfo>)_sender
@@ -698,11 +707,7 @@ static bool HasNoModifiers(NSEvent *_event)
     }
 
     if( truncated ) {
-        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self
-                                                          anchorRect:text_rect
-                                                            filename:m_Filename
-                                                                font:font
-                                                          alignAbove:true];
+        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self filename:m_Filename font:font];
     }
     else {
         [NCPanelFilenameHoverController.shared cancelForAnchorView:self];

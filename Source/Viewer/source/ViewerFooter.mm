@@ -20,6 +20,8 @@
     uint64_t m_FileSize;
     bool m_WrapLines;
     std::string m_HighlightingLanguage;
+    nc::viewer::HexBytesPerRowMode m_HexBytesPerRowMode;
+    bool m_HexInspectorVisible;
 
     ColoredSeparatorLine *m_SeparatorLine;
     ColoredSeparatorLine *m_VSep1;
@@ -31,6 +33,8 @@
     NSPopUpButton *m_EncodingButton;
     NSPopUpButton *m_LanguageButton;
     NSButton *m_LineWrapButton;
+    NSButton *m_HexInspectorButton;
+    NSPopUpButton *m_HexBytesPerRowButton;
     NSTextField *m_FileSizeLabel;
     NSButton *m_LinePositionButton;
 
@@ -47,12 +51,15 @@
         m_Encoding = nc::utility::Encoding::ENCODING_UTF8;
         m_FileSize = 0;
         m_WrapLines = false;
+        m_HexBytesPerRowMode = HexBytesPerRowMode::Auto;
+        m_HexInspectorVisible = true;
 
         m_Languages = _stor.List();
         m_Languages.insert(m_Languages.begin(), localizable::FooterSyntaxPlainText().UTF8String);
 
         [self buildControls];
         [self layoutControls];
+        [self updateControlsVisibility];
     }
     return self;
 }
@@ -97,6 +104,8 @@
         static_cast<int>(ViewMode::Hex);
     [mode_menu addItemWithTitle:localizable::FooterModePreviewTitle() action:nullptr keyEquivalent:@""].tag =
         static_cast<int>(ViewMode::Preview);
+    [mode_menu addItemWithTitle:localizable::FooterModeArchiveTitle() action:nullptr keyEquivalent:@""].tag =
+        static_cast<int>(ViewMode::Archive);
 
     m_ModeButton = [[NSPopUpButton alloc] initWithFrame:NSRect() pullsDown:false];
     m_ModeButton.imagePosition = NSNoImage;
@@ -162,6 +171,49 @@
     m_LineWrapButton.action = @selector(onWrappingChanged:);
     m_LineWrapButton.toolTip = localizable::FooterWrapLinesTooltip();
     [self addSubview:m_LineWrapButton];
+
+    m_HexInspectorButton = [[NSButton alloc] initWithFrame:NSRect()];
+    NSImageSymbolConfiguration *const sym_cfg =
+        [NSImageSymbolConfiguration configurationWithPointSize:11.0 weight:NSFontWeightRegular];
+    NSImage *const inspector_img = [[NSImage imageWithSystemSymbolName:@"dock.rectangle"
+                                              accessibilityDescription:nil] imageWithSymbolConfiguration:sym_cfg];
+    [inspector_img setTemplate:true];
+    m_HexInspectorButton.image = inspector_img;
+    m_HexInspectorButton.imagePosition = NSImageOnly;
+    m_HexInspectorButton.imageScaling = NSImageScaleNone;
+    m_HexInspectorButton.translatesAutoresizingMaskIntoConstraints = false;
+    m_HexInspectorButton.bordered = false;
+    m_HexInspectorButton.bezelStyle = NSBezelStyleToolbar;
+    m_HexInspectorButton.buttonType = NSButtonTypeToggle;
+    m_HexInspectorButton.state = m_HexInspectorVisible ? NSControlStateValueOn : NSControlStateValueOff;
+    m_HexInspectorButton.contentTintColor =
+        m_HexInspectorVisible ? NSColor.controlAccentColor : NSColor.secondaryLabelColor;
+    m_HexInspectorButton.target = self;
+    m_HexInspectorButton.action = @selector(onHexInspectorToggled:);
+    m_HexInspectorButton.toolTip = localizable::HexFooterInspectorTooltip();
+    [self addSubview:m_HexInspectorButton];
+
+    NSMenu *bpr_menu = [[NSMenu alloc] init];
+    [bpr_menu addItemWithTitle:localizable::HexFooterAutoTitle() action:nullptr keyEquivalent:@""].tag =
+        std::to_underlying(HexBytesPerRowMode::Auto);
+    [bpr_menu addItemWithTitle:@"8 B" action:nullptr keyEquivalent:@""].tag =
+        std::to_underlying(HexBytesPerRowMode::Bytes8);
+    [bpr_menu addItemWithTitle:@"16 B" action:nullptr keyEquivalent:@""].tag =
+        std::to_underlying(HexBytesPerRowMode::Bytes16);
+    [bpr_menu addItemWithTitle:@"32 B" action:nullptr keyEquivalent:@""].tag =
+        std::to_underlying(HexBytesPerRowMode::Bytes32);
+
+    m_HexBytesPerRowButton = [[NSPopUpButton alloc] initWithFrame:NSRect() pullsDown:false];
+    m_HexBytesPerRowButton.imagePosition = NSNoImage;
+    m_HexBytesPerRowButton.bordered = false;
+    m_HexBytesPerRowButton.menu = bpr_menu;
+    [m_HexBytesPerRowButton selectItemWithTag:std::to_underlying(m_HexBytesPerRowMode)];
+    m_HexBytesPerRowButton.target = self;
+    m_HexBytesPerRowButton.action = @selector(onHexBytesPerRowChanged:);
+    m_HexBytesPerRowButton.translatesAutoresizingMaskIntoConstraints = false;
+    m_HexBytesPerRowButton.contentTintColor = NSColor.secondaryLabelColor;
+    m_HexBytesPerRowButton.toolTip = localizable::HexFooterBytesPerRowTooltip();
+    [self addSubview:m_HexBytesPerRowButton];
 
     m_FileSizeLabel = [[NSTextField alloc] initWithFrame:NSRect()];
     m_FileSizeLabel.translatesAutoresizingMaskIntoConstraints = false;
@@ -229,19 +281,39 @@
                                                forOrientation:NSLayoutConstraintOrientationHorizontal];
     [m_EncodingButton setContentCompressionResistancePriority:NSLayoutPriorityDragThatCannotResizeWindow
                                                forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_HexBytesPerRowButton setContentCompressionResistancePriority:NSLayoutPriorityDragThatCannotResizeWindow
+                                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [m_HexInspectorButton.leadingAnchor constraintEqualToAnchor:m_LineWrapButton.leadingAnchor],
+        [m_HexInspectorButton.trailingAnchor constraintEqualToAnchor:m_LineWrapButton.trailingAnchor],
+        [m_HexInspectorButton.topAnchor constraintEqualToAnchor:m_SeparatorLine.bottomAnchor],
+        [m_HexInspectorButton.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+
+        [m_HexBytesPerRowButton.leadingAnchor constraintEqualToAnchor:m_VSep2.trailingAnchor constant:2.],
+        [m_HexBytesPerRowButton.trailingAnchor constraintEqualToAnchor:m_VSep3.leadingAnchor constant:-2.],
+        [m_HexBytesPerRowButton.topAnchor constraintEqualToAnchor:m_SeparatorLine.bottomAnchor],
+        [m_HexBytesPerRowButton.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+    ]];
 }
 
 - (void)updateControlsVisibility
 {
     using namespace nc::viewer;
-    m_VSep1.hidden = !(m_Mode == ViewMode::Text);
-    m_LineWrapButton.hidden = !(m_Mode == ViewMode::Text);
-    m_VSep2.hidden = !(m_Mode == ViewMode::Text);
-    m_LanguageButton.hidden = !(m_Mode == ViewMode::Text);
-    m_VSep3.hidden = m_Mode != ViewMode::Text && m_Mode != ViewMode::Hex;
-    m_EncodingButton.hidden = m_Mode != ViewMode::Text && m_Mode != ViewMode::Hex;
-    m_VSep4.hidden = m_Mode != ViewMode::Text && m_Mode != ViewMode::Hex;
-    m_LinePositionButton.hidden = m_Mode != ViewMode::Text && m_Mode != ViewMode::Hex;
+    const bool is_text = m_Mode == ViewMode::Text;
+    const bool is_hex = m_Mode == ViewMode::Hex;
+    const bool is_text_or_hex = is_text || is_hex;
+    m_VSep1.hidden = !is_text_or_hex;
+    m_LineWrapButton.hidden = !is_text;
+    m_HexInspectorButton.hidden = !is_hex;
+    m_VSep2.hidden = !is_text_or_hex;
+    m_LanguageButton.hidden = !is_text;
+    m_HexBytesPerRowButton.hidden = !is_hex;
+    m_VSep3.hidden = !is_text_or_hex;
+    m_EncodingButton.hidden = !is_text_or_hex;
+    m_VSep4.hidden = !is_text_or_hex;
+    m_LinePositionButton.hidden = !is_text_or_hex;
+    m_VSep5.hidden = !is_text_or_hex;
 }
 
 - (void)setMode:(nc::viewer::ViewMode)_mode
@@ -401,6 +473,54 @@
     else {
         self.highlightingLanguage = m_Languages.at(tag);
     }
+}
+
+- (nc::viewer::HexBytesPerRowMode)hexBytesPerRowMode
+{
+    return m_HexBytesPerRowMode;
+}
+
+- (void)setHexBytesPerRowMode:(nc::viewer::HexBytesPerRowMode)_mode
+{
+    if( m_HexBytesPerRowMode == _mode )
+        return;
+
+    [self willChangeValueForKey:@"hexBytesPerRowMode"];
+    m_HexBytesPerRowMode = _mode;
+    [self didChangeValueForKey:@"hexBytesPerRowMode"];
+
+    [m_HexBytesPerRowButton selectItemWithTag:std::to_underlying(m_HexBytesPerRowMode)];
+}
+
+- (IBAction)onHexBytesPerRowChanged:(id)_sender
+{
+    assert(_sender == m_HexBytesPerRowButton);
+    self.hexBytesPerRowMode = static_cast<nc::viewer::HexBytesPerRowMode>(m_HexBytesPerRowButton.selectedTag);
+}
+
+- (bool)hexInspectorVisible
+{
+    return m_HexInspectorVisible;
+}
+
+- (void)setHexInspectorVisible:(bool)_visible
+{
+    if( m_HexInspectorVisible == _visible )
+        return;
+
+    [self willChangeValueForKey:@"hexInspectorVisible"];
+    m_HexInspectorVisible = _visible;
+    [self didChangeValueForKey:@"hexInspectorVisible"];
+
+    m_HexInspectorButton.state = m_HexInspectorVisible ? NSControlStateValueOn : NSControlStateValueOff;
+    m_HexInspectorButton.contentTintColor =
+        m_HexInspectorVisible ? NSColor.controlAccentColor : NSColor.secondaryLabelColor;
+}
+
+- (IBAction)onHexInspectorToggled:(id)_sender
+{
+    assert(_sender == m_HexInspectorButton);
+    self.hexInspectorVisible = m_HexInspectorButton.state == NSControlStateValueOn;
 }
 
 @end

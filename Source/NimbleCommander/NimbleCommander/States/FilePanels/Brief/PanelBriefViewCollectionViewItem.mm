@@ -157,13 +157,27 @@ using namespace nc::panel;
     }
 }
 
+namespace {
+
+NSColor *TagAccentColorForBackground(NSColor *_bg)
+{
+    NSColor *const srgb = _bg ? [_bg colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
+    if( !srgb )
+        return [NSColor colorWithWhite:1.0 alpha:0.88];
+    const CGFloat luminance =
+        (0.2126 * srgb.redComponent) + (0.7152 * srgb.greenComponent) + (0.0722 * srgb.blueComponent);
+    return luminance > 0.65 ? [NSColor colorWithWhite:0.0 alpha:0.28] : [NSColor colorWithWhite:1.0 alpha:0.88];
+}
+
+} // namespace
+
 - (void)updateAccentColor
 {
     if( !m_Item )
         return;
 
     if( m_PanelActive && m_Item.HasTags() && (m_VD.is_selected() || self.selected) ) {
-        self.carrier.tagAccentColor = NSColor.whiteColor; // TODO: Pick from Themes
+        self.carrier.tagAccentColor = TagAccentColorForBackground(self.carrier.backgroundColor);
     }
     else {
         self.carrier.tagAccentColor = nil;

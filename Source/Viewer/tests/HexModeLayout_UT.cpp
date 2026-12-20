@@ -115,6 +115,93 @@ TEST_CASE(PREFIX "Correctly calculates a selection background range")
     }
 }
 
+TEST_CASE(PREFIX "Adaptive columns, header height, and horizontal scroll")
+{
+    const auto font = CTFontCreateWithName(CFSTR("Menlo-Regular"), 13., nullptr);
+    const auto release_font = at_scope_end([&] { CFRelease(font); });
+    const nc::utility::FontGeometryInfo fi{font};
+    const HexModeLayout::Gaps gaps{
+        .left_inset = 8., .address_columns_gap = 24., .between_columns_gap = 14., .columns_snippet_gap = 24.};
+    CHECK(HexModeLayout::ChooseColumnsForWidth(420., fi, 8, 8, gaps) == 1);
+    CHECK(HexModeLayout::ChooseColumnsForWidth(760., fi, 8, 8, gaps) == 2);
+    CHECK(HexModeLayout::ChooseColumnsForWidth(1400., fi, 8, 8, gaps) == 4);
+
+    const auto string = std::string(128, 'A');
+    const auto ws = ProduceWorkingSet(string.data(), static_cast<int>(string.length()));
+    const auto frame = ProduceFrame(ws, string.data(), static_cast<int>(string.length()));
+    const auto layout = ProduceLayout(frame);
+    const double lh = fi.LineHeight();
+
+    layout->SetHeaderHeight(24.);
+    CHECK(layout->RowsInView() == static_cast<int>(std::floor((1000. - 24.) / lh)));
+    CHECK(layout->RowIndexFromYCoordinate(10.) == -1);
+    CHECK(layout->RowIndexFromYCoordinate(25.) == 0);
+    CHECK(layout->RowIndexFromYCoordinate(24. + lh + 1.) == 1);
+
+    const auto unshifted = layout->CalcHorizontalOffsets();
+    const double content_w = layout->ContentWidth();
+    layout->SetViewSize(CGSizeMake(300., 500.));
+    REQUIRE(content_w > 300.);
+    const auto hpos_start = layout->CalcHorizontalScrollerPosition();
+    CHECK(hpos_start.proportion == Approx(300. / content_w));
+    CHECK(hpos_start.position == Approx(0.));
+
+    layout->SetHorizontalOffset(50.);
+    const auto shifted = layout->CalcHorizontalOffsets();
+    CHECK(shifted.address == Approx(unshifted.address - 50.));
+    CHECK(shifted.columns.front() == Approx(unshifted.columns.front() - 50.));
+    CHECK(shifted.snippet == Approx(unshifted.snippet - 50.));
+
+    // Clamps when growing view width
+    layout->SetHorizontalOffset(99999.);
+    CHECK(layout->HorizontalOffset() == Approx(layout->MaxHorizontalOffset()));
+    layout->SetViewSize(CGSizeMake(2000., 500.));
+    CHECK(layout->HorizontalOffset() == Approx(0.));
+    CHECK(layout->CalcHorizontalScrollerPosition().proportion == Approx(1.));
+}
+
+TEST_CASE(PREFIX "HitTestByte maps hex columns, snippet, and multi-byte UTF-8")
+{
+    const auto string = std::string{reinterpret_cast<const char *>(u8"HiПр")}; // 2 + 4 = 6 bytes, 4 chars
+    const auto ws = ProduceWorkingSet(string.data(), static_cast<int>(string.length()));
+    const auto frame = ProduceFrame(ws, string.data(), static_cast<int>(string.length()));
+    const auto layout = ProduceLayout(frame);
+    layout->SetHeaderHeight(20.);
+    const auto offsets = layout->CalcHorizontalOffsets();
+    const double symb_w = frame->FontInfo().PreciseMonospaceWidth();
+    const double y_row0 = 25.;
+
+    // Header & address column return nullopt
+    CHECK_FALSE(layout->HitTestByte({.x = offsets.columns.front() + 2., .y = 5.}));
+    CHECK_FALSE(layout->HitTestByte({.x = offsets.address + 2., .y = y_row0}));
+
+    // First hex byte ('H')
+    const auto h0 = layout->HitTestByte({.x = offsets.columns.front() + 1., .y = y_row0});
+    REQUIRE(h0.has_value());
+    CHECK(h0->local_byte_index == 0);
+    CHECK(h0->local_char_index == 0);
+    CHECK(h0->row_index == 0);
+    CHECK_FALSE(h0->in_snippet);
+
+    // Second byte of UTF-8 'П' (byte index 3 -> maps back to char index 2)
+    const auto h3 = layout->HitTestByte({.x = offsets.columns.front() + (3 * symb_w * 3.) + 1., .y = y_row0});
+    REQUIRE(h3.has_value());
+    CHECK(h3->local_byte_index == 3);
+    CHECK(h3->local_char_index == 2);
+    CHECK_FALSE(h3->in_snippet);
+
+    // Snippet hit on 'П' (char index 2 -> byte index 2)
+    const auto s2 = layout->HitTestByte({.x = offsets.snippet + (2.2 * symb_w), .y = y_row0});
+    REQUIRE(s2.has_value());
+    CHECK(s2->in_snippet);
+    CHECK(s2->local_char_index == 2);
+    CHECK(s2->local_byte_index == 2);
+
+    // Beyond row content returns nullopt
+    CHECK_FALSE(layout->HitTestByte({.x = offsets.columns.front() + (7 * symb_w * 3.), .y = y_row0}));
+    CHECK_FALSE(layout->HitTestByte({.x = offsets.snippet + 200., .y = y_row0}));
+}
+
 static std::shared_ptr<const TextModeWorkingSet>
 ProduceWorkingSet(const char *_chars, const int _chars_number, long _ws_offset)
 {

@@ -41,6 +41,30 @@ TEST_CASE(PREFIX "Routes images, PDFs, Office documents, and media to Preview (Q
     CHECK(DefaultModeForFileType("/tmp/song.mp3") == ViewMode::Preview);
 }
 
+TEST_CASE(PREFIX "Routes archive formats to Archive mode while keeping Office ZIPs in Preview")
+{
+    CHECK(ClassifyViewerFileType("/tmp/bundle.zip") == FileTypeGroup::Archive);
+    CHECK(DefaultModeForFileType("/tmp/bundle.zip") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/backup.tar") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/src.tar.gz") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/src.tgz") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/pack.7z") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/pack.rar") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/data.xz") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/data.bz2") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/data.zst") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/disk.iso") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/app.jar") == ViewMode::Archive);
+    CHECK(DefaultModeForFileType("/tmp/setup.cab") == ViewMode::Archive);
+
+    // ZIP-based Office/book containers must stay in QuickLook Preview mode.
+    CHECK(DefaultModeForFileType("/tmp/report.docx") == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/sheet.xlsx") == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/slides.pptx") == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/book.epub") == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/doc.pages") == ViewMode::Preview);
+}
+
 TEST_CASE(PREFIX "Leaves unknown and binary extensions to content analysis")
 {
     CHECK(ClassifyViewerFileType("/tmp/archive.bin") == FileTypeGroup::Other);

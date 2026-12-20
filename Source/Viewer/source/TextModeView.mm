@@ -71,6 +71,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     CGPoint m_PxOffset;          // smooth offset in pixels
 
     NCFloatingScrollbar *m_VerticalScroller;
+    NCFloatingScrollbar *m_HorizontalScroller;
 }
 
 @synthesize delegate;
@@ -98,6 +99,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 
         m_VerticalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
         m_VerticalScroller.translatesAutoresizingMaskIntoConstraints = false;
+        m_VerticalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
         __weak NCViewerTextModeView *const weak_self = self;
         m_VerticalScroller.onScrollToFraction = ^(CGFloat _fraction) {
           if( NCViewerTextModeView *const strong_self = weak_self )
@@ -105,12 +107,29 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         };
         [self addSubview:m_VerticalScroller];
 
-        NSDictionary *views = NSDictionaryOfVariableBindings(m_VerticalScroller);
+        m_HorizontalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:true];
+        m_HorizontalScroller.translatesAutoresizingMaskIntoConstraints = false;
+        m_HorizontalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
+        m_HorizontalScroller.onScrollToFraction = ^(CGFloat _fraction) {
+          if( NCViewerTextModeView *const strong_self = weak_self )
+              [strong_self scrollToHorizontalFraction:_fraction];
+        };
+        [self addSubview:m_HorizontalScroller];
+
+        NSDictionary *views = NSDictionaryOfVariableBindings(m_VerticalScroller, m_HorizontalScroller);
         [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"[m_VerticalScroller(15)]-(0)-|"
                                                                      options:0
                                                                      metrics:nil
                                                                        views:views]];
         [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-(0)-[m_VerticalScroller]-(0)-|"
+                                                                     options:0
+                                                                     metrics:nil
+                                                                       views:views]];
+        [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-(0)-[m_HorizontalScroller]-(15)-|"
+                                                                     options:0
+                                                                     metrics:nil
+                                                                       views:views]];
+        [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[m_HorizontalScroller(15)]-(0)-|"
                                                                      options:0
                                                                      metrics:nil
                                                                        views:views]];
@@ -686,9 +705,13 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     // how it works under the hood.
     if( std::abs(delta_y) > std::abs(delta_x) ) {
         [self scrollWheelVertical:delta_y];
+        if( !m_VerticalScroller.isHidden )
+            [m_VerticalScroller flashScroller];
     }
     else {
         [self scrollWheelHorizontal:delta_x];
+        if( !m_HorizontalScroller.isHidden )
+            [m_HorizontalScroller flashScroller];
     }
     assert(std::abs(m_PxOffset.y) <= m_FontInfo.LineHeight());
     [self scrollPositionDidChange];
@@ -700,6 +723,52 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         CalculateScrollPosition(*m_Frame, *m_Backend, self.contentsSize, m_VerticalLineOffset, m_PxOffset.y);
     [m_VerticalScroller updateProportion:scroll_pos.proportion fraction:scroll_pos.position];
     m_VerticalScroller.hidden = scroll_pos.proportion >= 1.0 - 1e-4;
+}
+
+- (void)syncHorizontalScrollerPosition
+{
+    if( !m_Frame ) {
+        m_HorizontalScroller.hidden = true;
+        return;
+    }
+    if( m_LineWrap ) {
+        m_HorizontalCharsOffset = 0;
+        m_PxOffset.x = 0.;
+        m_HorizontalScroller.hidden = true;
+        return;
+    }
+    const double vis_w = self.contentsSize.width;
+    const double content_w = m_Frame->Bounds().width;
+    if( vis_w > 0. && content_w > vis_w + 0.5 ) {
+        const double max_scroll = content_w - vis_w;
+        const double cur_x = (m_HorizontalCharsOffset * m_FontInfo.PreciseMonospaceWidth()) + m_PxOffset.x;
+        const double proportion = std::clamp(vis_w / content_w, 0., 1.);
+        const double fraction = std::clamp(cur_x / max_scroll, 0., 1.);
+        [m_HorizontalScroller updateProportion:proportion fraction:fraction];
+        m_HorizontalScroller.hidden = false;
+    }
+    else {
+        m_HorizontalScroller.hidden = true;
+    }
+}
+
+- (void)scrollToHorizontalFraction:(CGFloat)_fraction
+{
+    if( !m_Frame || m_LineWrap )
+        return;
+    const double vis_w = self.contentsSize.width;
+    const double content_w = m_Frame->Bounds().width;
+    if( content_w <= vis_w + 0.5 )
+        return;
+    const double max_scroll = content_w - vis_w;
+    const double target_x = std::clamp<double>(_fraction, 0., 1.) * max_scroll;
+    const double mono_w = m_FontInfo.PreciseMonospaceWidth();
+    if( mono_w > 0. ) {
+        m_HorizontalCharsOffset = static_cast<int>(std::floor(target_x / mono_w));
+        m_PxOffset.x = std::fmod(target_x, mono_w);
+    }
+    [self setNeedsDisplay:true];
+    [self syncHorizontalScrollerPosition];
 }
 
 - (void)scrollToVerticalFraction:(CGFloat)_fraction
@@ -789,6 +858,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 - (void)scrollPositionDidChange
 {
     [self syncVerticalScrollerPosition];
+    [self syncHorizontalScrollerPosition];
 
     if( self.delegate ) {
         const auto bytes_position = ((m_VerticalLineOffset >= 0 && m_VerticalLineOffset < m_Frame->LinesNumber())
@@ -936,6 +1006,8 @@ static int base_index_with_existing_selection(const CFRange _existing_selection,
 - (void)themeHasChanged
 {
     m_FontInfo = nc::utility::FontGeometryInfo{(__bridge CTFontRef)m_Theme->Font()};
+    m_VerticalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
+    m_HorizontalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
     const auto new_frame = [self buildLayout];
     m_VerticalLineOffset = FindEqualVerticalOffsetForRebuiltFrame(*m_Frame, m_VerticalLineOffset, *new_frame);
     m_Frame = new_frame;

@@ -1,3 +1,4 @@
+#include "ArchiveInspection_UT.cpp"
 #include "ArchiveWrite_UT.cpp"
 #include "EasyOps_UT.cpp"
 #include "FileWindow_UT.cpp"

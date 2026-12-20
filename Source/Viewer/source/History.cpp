@@ -54,8 +54,13 @@ static std::optional<History::Entry> JSONObjectToHistoryEntry(const nc::config::
     if( has_bool("wrapping") )
         e.wrapping = _object["wrapping"].GetBool();
 
-    if( has_number("mode") )
-        e.view_mode = static_cast<ViewMode>(_object["mode"].GetInt());
+    if( has_number("mode") ) {
+        const int raw_mode = _object["mode"].GetInt();
+        if( raw_mode >= static_cast<int>(ViewMode::Text) && raw_mode <= static_cast<int>(ViewMode::Archive) )
+            e.view_mode = static_cast<ViewMode>(raw_mode);
+        else
+            e.view_mode = ViewMode::Text;
+    }
 
     if( has_string("encoding") )
         e.encoding = utility::EncodingFromName(_object["encoding"].GetString());

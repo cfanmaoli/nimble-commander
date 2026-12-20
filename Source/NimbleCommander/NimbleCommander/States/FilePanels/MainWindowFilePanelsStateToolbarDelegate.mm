@@ -23,8 +23,6 @@ static std::string_view g_ExternalToolsIdentifiersPrefix = "external_tool_";
 
 @implementation MainWindowFilePanelsStateToolbarDelegate {
     NSToolbar *m_Toolbar;
-    NSButton *m_LeftPanelGoToButton;
-    NSButton *m_RightPanelGoToButton;
 
     NCOpsPoolViewController *m_PoolViewController;
     NSToolbarItem *m_PoolViewToolbarItem;
@@ -38,8 +36,6 @@ static std::string_view g_ExternalToolsIdentifiersPrefix = "external_tool_";
 }
 
 @synthesize toolbar = m_Toolbar;
-@synthesize leftPanelGoToButton = m_LeftPanelGoToButton;
-@synthesize rightPanelGoToButton = m_RightPanelGoToButton;
 @synthesize operationsPoolViewController = m_PoolViewController;
 
 - (instancetype)initWithToolsStorage:(nc::panel::ExternalToolsStorage &)_storage
@@ -51,7 +47,6 @@ static std::string_view g_ExternalToolsIdentifiersPrefix = "external_tool_";
         m_Storage = &_storage;
         m_ActionsShortcutsManager = &_actions_shortcuts_manager;
 
-        [self buildBasicControls];
         [self buildToolbar];
         [self buildAllowedIdentifiers];
 
@@ -65,25 +60,6 @@ static std::string_view g_ExternalToolsIdentifiersPrefix = "external_tool_";
         [m_PoolViewController loadView];
     }
     return self;
-}
-
-- (void)buildBasicControls
-{
-    m_LeftPanelGoToButton = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 42, 27)];
-    m_LeftPanelGoToButton.bezelStyle = NSBezelStyleTexturedRounded;
-    m_LeftPanelGoToButton.refusesFirstResponder = true;
-    m_LeftPanelGoToButton.title = @"";
-    m_LeftPanelGoToButton.image = [NSImage imageNamed:NSImageNamePathTemplate];
-    m_LeftPanelGoToButton.target = nil;
-    m_LeftPanelGoToButton.action = @selector(onLeftPanelGoToButtonAction:);
-
-    m_RightPanelGoToButton = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 42, 27)];
-    m_RightPanelGoToButton.bezelStyle = NSBezelStyleTexturedRounded;
-    m_RightPanelGoToButton.refusesFirstResponder = true;
-    m_RightPanelGoToButton.title = @"";
-    m_RightPanelGoToButton.image = [NSImage imageNamed:NSImageNamePathTemplate];
-    m_RightPanelGoToButton.target = nil;
-    m_RightPanelGoToButton.action = @selector(onRightPanelGoToButtonAction:);
 }
 
 - (void)buildToolbar
@@ -171,17 +147,29 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
     willBeInsertedIntoToolbar:(BOOL) [[maybe_unused]] _flag
 {
     if( [itemIdentifier isEqualToString:@"filepanels_left_goto_button"] ) {
-        NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
-        item.view = m_LeftPanelGoToButton;
-        item.paletteLabel = item.label = NSLocalizedString(@"Left GoTo", "Toolbar palette");
+        NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
+        NSString *const label = NSLocalizedString(@"Left GoTo", "Toolbar palette");
+        item.label = label;
+        item.paletteLabel = label;
+        item.bordered = true;
+        item.image = [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:label]
+                         ?: [NSImage imageNamed:NSImageNamePathTemplate];
+        item.target = nil;
+        item.action = @selector(onLeftPanelGoToButtonAction:);
         auto shortcuts = m_ActionsShortcutsManager->ShortcutsFromAction("menu.go.left_panel").value();
         item.toolTip = shortcuts.empty() ? @"" : shortcuts.front().PrettyString();
         return item;
     }
     if( [itemIdentifier isEqualToString:@"filepanels_right_goto_button"] ) {
-        NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
-        item.view = m_RightPanelGoToButton;
-        item.paletteLabel = item.label = NSLocalizedString(@"Right GoTo", "Toolbar palette");
+        NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
+        NSString *const label = NSLocalizedString(@"Right GoTo", "Toolbar palette");
+        item.label = label;
+        item.paletteLabel = label;
+        item.bordered = true;
+        item.image = [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:label]
+                         ?: [NSImage imageNamed:NSImageNamePathTemplate];
+        item.target = nil;
+        item.action = @selector(onRightPanelGoToButtonAction:);
         auto shortcuts = m_ActionsShortcutsManager->ShortcutsFromAction("menu.go.right_panel").value();
         item.toolTip = shortcuts.empty() ? @"" : shortcuts.front().PrettyString();
         return item;

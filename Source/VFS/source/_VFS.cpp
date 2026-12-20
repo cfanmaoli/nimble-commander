@@ -1,4 +1,5 @@
 #include "AppleDoubleEA.cpp"
+#include "ArchiveInspection.cpp"
 #include "FileWindow.cpp"
 #include "Host.cpp"
 #include "Listing.cpp"

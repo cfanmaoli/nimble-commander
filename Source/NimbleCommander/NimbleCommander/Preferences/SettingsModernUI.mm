@@ -1056,7 +1056,6 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         self.borderType = NSNoBorder;
         self.drawsBackground = true;
         self.backgroundColor = NCSettingsPalette.cardBackground;
-        self.scrollerStyle = NSScrollerStyleOverlay;
         self.hasVerticalScroller = true;
         self.hasHorizontalScroller = false;
         self.autohidesScrollers = true;
@@ -1069,11 +1068,6 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
         [self updateAppearanceColors];
     }
     return self;
-}
-
-- (void)setScrollerStyle:(NSScrollerStyle) [[maybe_unused]] _scroller_style
-{
-    [super setScrollerStyle:NSScrollerStyleOverlay];
 }
 
 - (void)setCornerRadius:(CGFloat)_corner_radius

@@ -25,6 +25,15 @@ public:
         CGSize view_size;
         ScrollOffset scroll_offset;
         long file_size;
+        double header_height = 0.;
+        double horizontal_offset = 0.;
+    };
+    struct HoverHit {
+        int local_byte_index = -1; // [0, WorkingSet().BytesLength())
+        int local_char_index = -1; // [0, WorkingSet().Length()) or -1
+        int row_index = -1;
+        bool in_snippet = false;
+        bool operator==(const HoverHit &) const noexcept = default;
     };
     struct ScrollerPosition {
         double position = 0.;
@@ -51,11 +60,27 @@ public:
     HexModeLayout(const Source &_source);
 
     [[nodiscard]] ScrollerPosition CalcScrollerPosition() const noexcept;
+    [[nodiscard]] ScrollerPosition CalcHorizontalScrollerPosition() const noexcept;
     [[nodiscard]] int64_t CalcGlobalOffset() const noexcept;
     [[nodiscard]] int64_t CalcGlobalOffsetForScrollerPosition(ScrollerPosition _scroller_position) const noexcept;
 
     [[nodiscard]] ScrollOffset GetOffset() const noexcept;
     void SetOffset(ScrollOffset _new_offset);
+
+    [[nodiscard]] double HeaderHeight() const noexcept;
+    void SetHeaderHeight(double _header_height);
+
+    [[nodiscard]] double HorizontalOffset() const noexcept;
+    void SetHorizontalOffset(double _offset);
+
+    [[nodiscard]] double ContentWidth() const noexcept;
+    [[nodiscard]] double MaxHorizontalOffset() const noexcept;
+
+    [[nodiscard]] static int ChooseColumnsForWidth(double _available_width,
+                                                   const nc::utility::FontGeometryInfo &_font_info,
+                                                   int _digits_in_address,
+                                                   int _bytes_per_column,
+                                                   const Gaps &_gaps) noexcept;
 
     /** Number of rows that can theoretically fit in the view without being clipped */
     [[nodiscard]] int RowsInView() const noexcept;
@@ -110,6 +135,12 @@ public:
     /** Returns a char offset inside a working set which corresponds to the position. */
     [[nodiscard]] int CharOffsetFromSnippetHit(CGPoint _position) const;
 
+    /**
+     * Exact byte/character hit-test for hover cross-highlight and double-click.
+     * Returns std::nullopt when hitting the header, address column, gaps, or outside content.
+     */
+    [[nodiscard]] std::optional<HoverHit> HitTestByte(CGPoint _position) const;
+
     static int FindEqualVerticalOffsetForRebuiltFrame(const HexModeFrame &old_frame,
                                                       const int old_vertical_offset,
                                                       const HexModeFrame &new_frame);
@@ -131,8 +162,20 @@ private:
     CGSize m_ViewSize;
     ScrollOffset m_ScrollOffset;
     long m_FileSize = 0;
+    double m_HeaderHeight = 0.;
+    double m_HorizontalOffset = 0.;
     Gaps m_Gaps;
 };
+
+inline double HexModeLayout::HeaderHeight() const noexcept
+{
+    return m_HeaderHeight;
+}
+
+inline double HexModeLayout::HorizontalOffset() const noexcept
+{
+    return m_HorizontalOffset;
+}
 
 inline HexModeLayout::ScrollOffset HexModeLayout::GetOffset() const noexcept
 {

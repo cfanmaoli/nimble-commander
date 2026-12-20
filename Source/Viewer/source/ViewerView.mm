@@ -12,6 +12,7 @@
 #include <Base/dispatch_cpp.h>
 #include <VFS/VFS.h>
 
+#include "ArchiveModeView.h"
 #include "HexModeView.h"
 #include "PreviewModeView.h"
 #include "TextModeView.h"
@@ -61,6 +62,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
     // layout
     bool m_WrapWords;
+    nc::viewer::HexBytesPerRowMode m_HexBytesPerRowMode;
+    bool m_HexInspectorVisible;
 
     NSView<NCViewerImplementationProtocol> *m_View;
     NCViewerFooter *m_Footer;
@@ -117,6 +120,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     m_VerticalPositionPercentage = 0.;
     m_VerticalPositionInBytes = 0;
     m_WrapWords = true;
+    m_HexBytesPerRowMode = HexBytesPerRowMode::Auto;
+    m_HexInspectorVisible = true;
     m_SelectionInFile = CFRangeMake(-1, 0);
     m_SelectionInWindow = CFRangeMake(-1, 0);
     m_SelectionInWindowUnichars = CFRangeMake(-1, 0);
@@ -193,7 +198,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
 - (void)resetCursorRects
 {
-    if( m_View ) {
+    if( m_View && ![m_View isKindOfClass:NCViewerPreviewModeView.class] &&
+        ![m_View isKindOfClass:NCViewerArchiveModeView.class] ) {
         [self addCursorRect:m_View.frame cursor:NSCursor.IBeamCursor];
     }
 }
@@ -204,6 +210,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
         [preview_view releasePreviewForUnmount];
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+        [archive_view cancelInspection];
     m_View = nil;
     nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
 }
@@ -259,6 +267,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     if( m_View ) {
         if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
             [preview_view releasePreviewForUnmount];
+        if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+            [archive_view cancelInspection];
         [m_View removeFromSuperview];
         m_View = nil;
     }
@@ -288,6 +298,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
     if( m_PreviewExtractTicket )
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+        [archive_view cancelInspection];
     [m_View removeFromSuperview];
     m_View = nil;
     m_Data = nullptr;
@@ -308,6 +320,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
         [preview_view releasePreviewForUnmount];
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+        [archive_view cancelInspection];
 }
 
 - (bool)isAtTheEnd
@@ -342,6 +356,9 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     }
     else if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) ) {
         [self requestPreviewPathForView:preview_view];
+    }
+    else if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) ) {
+        [archive_view attachToNewFile:m_File];
     }
 }
 
@@ -402,6 +419,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         return ViewMode::Hex;
     if( [m_View isKindOfClass:NCViewerPreviewModeView.class] )
         return ViewMode::Preview;
+    if( [m_View isKindOfClass:NCViewerArchiveModeView.class] )
+        return ViewMode::Archive;
     return ViewMode::Text;
 }
 
@@ -414,6 +433,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         return;
     if( _mode == ViewMode::Preview && [m_View isKindOfClass:NCViewerPreviewModeView.class] )
         return;
+    if( _mode == ViewMode::Archive && [m_View isKindOfClass:NCViewerArchiveModeView.class] )
+        return;
 
     const auto is_first_responder = m_View && self.window && self.window.firstResponder == m_View;
 
@@ -423,6 +444,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     [self willChangeValueForKey:@"mode"];
 
     if( m_View ) {
+        if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+            [archive_view cancelInspection];
         [m_View removeFromSuperview];
     }
 
@@ -443,6 +466,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
                                                        backend:m_Data
                                                          theme:*m_Theme];
         view.delegate = self;
+        view.bytesPerRowMode = m_HexBytesPerRowMode;
+        view.inspectorVisible = m_HexInspectorVisible;
         [self addFillingSubview:view];
         m_View = view;
     }
@@ -455,6 +480,18 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         m_View = view;
         if( immediate_path.empty() )
             [self requestPreviewPathForView:view];
+    }
+    if( _mode == ViewMode::Archive ) {
+        auto view = [[NCViewerArchiveModeView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
+                                                              file:m_File
+                                                             theme:*m_Theme];
+        __weak NCViewerView *const weak_self = self;
+        view.onRequestModeSwitch = ^(ViewMode _target_mode) {
+          if( NCViewerView *const me = weak_self )
+              me.mode = _target_mode;
+        };
+        [self addFillingSubview:view];
+        m_View = view;
     }
 
     if( [m_View respondsToSelector:@selector(scrollToGlobalBytesOffset:)] )
@@ -473,6 +510,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
     [m_View setFocusRingType:self.focusRingType];
     m_Footer.mode = _mode;
+    m_Footer.hexBytesPerRowMode = m_HexBytesPerRowMode;
+    m_Footer.hexInspectorVisible = m_HexInspectorVisible;
 }
 
 - (void)addFillingSubview:(NSView *)_view
@@ -603,6 +642,15 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         [m_View setSearchHighlightRanges:m_SearchHighlightRanges];
 }
 
+- (size_t)setArchiveFilterQuery:(NSString *)_query
+{
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) ) {
+        [archive_view setFilterQuery:_query];
+        return archive_view.filteredMatchCount;
+    }
+    return 0;
+}
+
 - (uint64_t)verticalPositionInBytes
 {
     // should always be = uint64_t(m_ViewImpl->GetOffsetWithinWindow()) + m_File->WindowPos()
@@ -730,6 +778,14 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
 - (void)copy:(id) [[maybe_unused]] _sender
 {
+    if( auto *hex_view = nc::objc_cast<NCViewerHexModeView>(m_View) ) {
+        [hex_view copy:_sender];
+        return;
+    }
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) ) {
+        [archive_view copy:_sender];
+        return;
+    }
     if( !m_Data )
         return;
 
@@ -834,6 +890,49 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     self.selectionInFile = _selection;
 }
 
+- (void)hexModeView:(NCViewerHexModeView *) [[maybe_unused]] _view
+    didChangeBytesPerRowMode:(nc::viewer::HexBytesPerRowMode)_mode
+{
+    m_HexBytesPerRowMode = _mode;
+    m_Footer.hexBytesPerRowMode = _mode;
+}
+
+- (void)hexModeView:(NCViewerHexModeView *) [[maybe_unused]] _view didChangeInspectorVisible:(bool)_visible
+{
+    m_HexInspectorVisible = _visible;
+    m_Footer.hexInspectorVisible = _visible;
+}
+
+- (nc::viewer::HexBytesPerRowMode)hexBytesPerRowMode
+{
+    return m_HexBytesPerRowMode;
+}
+
+- (void)setHexBytesPerRowMode:(nc::viewer::HexBytesPerRowMode)_mode
+{
+    if( m_HexBytesPerRowMode == _mode )
+        return;
+    m_HexBytesPerRowMode = _mode;
+    if( auto *hex_view = nc::objc_cast<NCViewerHexModeView>(m_View) )
+        hex_view.bytesPerRowMode = _mode;
+    m_Footer.hexBytesPerRowMode = _mode;
+}
+
+- (bool)hexInspectorVisible
+{
+    return m_HexInspectorVisible;
+}
+
+- (void)setHexInspectorVisible:(bool)_visible
+{
+    if( m_HexInspectorVisible == _visible )
+        return;
+    m_HexInspectorVisible = _visible;
+    if( auto *hex_view = nc::objc_cast<NCViewerHexModeView>(m_View) )
+        hex_view.inspectorVisible = _visible;
+    m_Footer.hexInspectorVisible = _visible;
+}
+
 - (bool)textModeViewProvideLineWrapping:(NCViewerTextModeView *) [[maybe_unused]] _view
 {
     return m_WrapWords;
@@ -841,6 +940,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
 - (NSResponder *)keyboardResponder
 {
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+        return archive_view.keyboardResponder;
     return m_View;
 }
 

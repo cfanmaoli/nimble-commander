@@ -1,6 +1,7 @@
 // Copyright (C) 2015-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include <CUI/OverlayScrollView.h>
 #include <functional>
 #include <memory>
 
@@ -10,7 +11,7 @@ class Terminal;
 class Settings;
 } // namespace nc::term
 
-@interface NCTermScrollView : NSScrollView
+@interface NCTermScrollView : NCOverlayScrollView
 
 - (id)initWithFrame:(NSRect)frameRect attachToTop:(bool)top;
 - (id)initWithFrame:(NSRect)frameRect attachToTop:(bool)top settings:(std::shared_ptr<nc::term::Settings>)settings;

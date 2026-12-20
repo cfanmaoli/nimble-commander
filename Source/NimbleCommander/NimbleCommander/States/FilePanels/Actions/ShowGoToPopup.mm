@@ -15,7 +15,7 @@
 #include "../Favorites.h"
 #include "../MainWindowFilePanelState.h"
 #include "../PanelController.h"
-#include "../MainWindowFilePanelsStateToolbarDelegate.h"
+#include "../StateActionsDispatcher.h"
 #include "NavigateHistory.h"
 #include "OpenNetworkConnection.h"
 #include "../PanelHistory.h"
@@ -473,28 +473,43 @@ GoToPopupsBase::BuildHistoryQuickList(PanelController *_panel) const
     return {popover, mediator};
 }
 
-static bool RerouteGoToEventToLeftToolbarButton(MainWindowFilePanelState *_target, id _sender)
+static NSButton *FindButtonInViewSubtree(NSView *_view, NSView *_skip, SEL _action)
 {
-    if( objc_cast<NSButton>(_sender) )
-        return false;
-
-    const auto toolbar = _target.windowStateToolbar;
-    const auto delegate = objc_cast<MainWindowFilePanelsStateToolbarDelegate>(toolbar.delegate);
-    if( !delegate )
-        return false;
-
-    if( !delegate.leftPanelGoToButton || !delegate.leftPanelGoToButton.window )
-        return false;
-
-    dispatch_to_main_queue([b = delegate.leftPanelGoToButton, t = _target] { [b performClick:t]; });
-    return true;
+    if( _view == nil || _view == _skip )
+        return nil;
+    if( NSButton *const button = objc_cast<NSButton>(_view) ) {
+        if( button.action == _action && !button.hiddenOrHasHiddenAncestor && !NSIsEmptyRect(button.bounds) )
+            return button;
+    }
+    for( NSView *const subview in _view.subviews ) {
+        if( NSButton *const found = FindButtonInViewSubtree(subview, _skip, _action) )
+            return found;
+    }
+    return nil;
 }
 
-void ShowLeftGoToPopup::Perform(MainWindowFilePanelState *_target, id _sender) const
+static NSButton *FindToolbarButtonForAction(NSWindow *_window, SEL _action)
 {
-    if( RerouteGoToEventToLeftToolbarButton(_target, _sender) )
-        return;
+    NSToolbar *const toolbar = _window.toolbar;
+    if( toolbar == nil || !toolbar.visible )
+        return nil;
 
+    bool item_visible = false;
+    for( NSToolbarItem *const item in toolbar.visibleItems ) {
+        if( item.action == _action ) {
+            item_visible = true;
+            break;
+        }
+    }
+    if( !item_visible )
+        return nil;
+
+    NSView *const content_view = _window.contentView;
+    return FindButtonInViewSubtree(content_view.superview, content_view, _action);
+}
+
+void ShowLeftGoToPopup::Perform(MainWindowFilePanelState *_target, [[maybe_unused]] id _sender) const
+{
     const std::pair<NCCommandPopover *, GoToPopupListActionMediator *> menu =
         BuildGoToMenu(_target, _target.leftPanelController);
 
@@ -502,8 +517,8 @@ void ShowLeftGoToPopup::Perform(MainWindowFilePanelState *_target, id _sender) c
     g_CurrentMediator = menu.second;
     (void)g_CurrentMediator; // keep clang happy: clang-diagnostic-unused-but-set-global
 
-    if( const auto button = objc_cast<NSButton>(_sender) ) {
-        [g_CurrentPopover showRelativeToRect:button.bounds ofView:button alignment:NCCommandPopoverAlignment::Left];
+    if( NSButton *const anchor = FindToolbarButtonForAction(_target.window, @selector(onLeftPanelGoToButtonAction:)) ) {
+        [g_CurrentPopover showRelativeToRect:anchor.bounds ofView:anchor alignment:NCCommandPopoverAlignment::Left];
     }
     else {
         [g_CurrentPopover
@@ -513,36 +528,17 @@ void ShowLeftGoToPopup::Perform(MainWindowFilePanelState *_target, id _sender) c
     }
 }
 
-static bool RerouteGoToEventToRightToolbarButton(MainWindowFilePanelState *_target, id _sender)
+void ShowRightGoToPopup::Perform(MainWindowFilePanelState *_target, [[maybe_unused]] id _sender) const
 {
-    if( objc_cast<NSButton>(_sender) )
-        return false;
-
-    const auto toolbar = _target.windowStateToolbar;
-    const auto delegate = objc_cast<MainWindowFilePanelsStateToolbarDelegate>(toolbar.delegate);
-    if( !delegate )
-        return false;
-
-    if( !delegate.rightPanelGoToButton || !delegate.rightPanelGoToButton.window )
-        return false;
-
-    dispatch_to_main_queue([b = delegate.rightPanelGoToButton, t = _target] { [b performClick:t]; });
-    return true;
-}
-
-void ShowRightGoToPopup::Perform(MainWindowFilePanelState *_target, id _sender) const
-{
-    if( RerouteGoToEventToRightToolbarButton(_target, _sender) )
-        return;
-
     const std::pair<NCCommandPopover *, GoToPopupListActionMediator *> menu =
         BuildGoToMenu(_target, _target.rightPanelController);
 
     g_CurrentPopover = menu.first;
     g_CurrentMediator = menu.second;
 
-    if( const auto button = objc_cast<NSButton>(_sender) ) {
-        [g_CurrentPopover showRelativeToRect:button.bounds ofView:button alignment:NCCommandPopoverAlignment::Right];
+    if( NSButton *const anchor =
+            FindToolbarButtonForAction(_target.window, @selector(onRightPanelGoToButtonAction:)) ) {
+        [g_CurrentPopover showRelativeToRect:anchor.bounds ofView:anchor alignment:NCCommandPopoverAlignment::Right];
     }
     else {
         [g_CurrentPopover

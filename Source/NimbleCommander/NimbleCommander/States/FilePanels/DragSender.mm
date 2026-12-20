@@ -4,8 +4,8 @@
 #include "PanelController.h"
 #include <Panel/PanelData.h>
 #include <Panel/PanelDataItemVolatileData.h>
-#include <Utility/FontExtras.h>
 #include <VFS/Native.h>
+#include <algorithm>
 #include <cmath>
 
 /*//////////////////////////////////////////////////////////////////////////////////////////////////
@@ -38,8 +38,28 @@ Check table:
 
 namespace nc::panel {
 
-static NSArray *BuildImageComponentsForLabel(NSImage *_icon, NSString *_label);
-static NSArray *BuildImageComponentsForItem(NSImage *_icon, NSString *_filename);
+static NSArray *
+BuildImageComponentsForCard(NSImage *_icon, NSString *_label, size_t _badge_count, NSAppearance *_appearance);
+
+namespace {
+constexpr CGFloat kShadowPad = 8.0;
+constexpr CGFloat kPillHeight = 24.0;
+constexpr CGFloat kCornerRadius = 7.0;
+constexpr CGFloat kIconSize = 16.0;
+constexpr CGFloat kPaddingLeft = 8.0;
+constexpr CGFloat kIconTextGap = 6.0;
+constexpr CGFloat kPaddingRight = 10.0;
+constexpr CGFloat kPaddingRightWithBadge = 6.0;
+constexpr CGFloat kTextBadgeGap = 6.0;
+constexpr CGFloat kBadgeHeight = 16.0;
+constexpr CGFloat kBadgePadX = 5.0;
+constexpr CGFloat kMaxTextWidth = 190.0;
+constexpr CGFloat kMaxTextWidthWithBadge = 160.0;
+constexpr CGFloat kMinPillWidth = 48.0;
+constexpr CGFloat kCursorOffsetRight = 12.0;
+constexpr CGFloat kCursorOffsetBelow = 20.0;
+constexpr CGFloat kDefaultDraggingFrameWidth = 120.0;
+} // namespace
 
 static NSPasteboardItem *MakePrivateDragPasteboardItem()
 {
@@ -59,13 +79,18 @@ DragSender::~DragSender() = default;
 
 void DragSender::Start(NSView *_from_view, NSEvent *_via_event, int _dragged_panel_item_sorted_index)
 {
+    const auto clicked_item = m_Panel.data.EntryAtSortPosition(_dragged_panel_item_sorted_index);
     auto vfs_items = Impl::ComposeItemsForDragging(_dragged_panel_item_sorted_index, m_Panel.data);
     if( vfs_items.empty() )
         return;
 
-    auto position = [_from_view convertPoint:_via_event.locationInWindow fromView:nil];
-    position.x -= 16;
-    position.y -= 16;
+    const NSPoint cursor = [_from_view convertPoint:_via_event.locationInWindow fromView:nil];
+    const CGFloat origin_x = std::floor(cursor.x + kCursorOffsetRight);
+    const CGFloat origin_y = _from_view.isFlipped ? std::floor(cursor.y + kCursorOffsetBelow)
+                                                  : std::floor(cursor.y - kCursorOffsetBelow - kPillHeight);
+    const NSRect drag_frame = NSMakeRect(origin_x, origin_y, kDefaultDraggingFrameWidth, kPillHeight);
+
+    NSAppearance *const appearance = _from_view.effectiveAppearance ?: NSApp.effectiveAppearance;
 
     const size_t total_count = vfs_items.size();
     const bool allow_external = total_count <= Impl::kMaxExternalDragItems;
@@ -74,79 +99,51 @@ void DragSender::Start(NSView *_from_view, NSEvent *_via_event, int _dragged_pan
     [dragging_source setItems:std::move(vfs_items) allowExternalDrop:allow_external];
 
     const auto &items = dragging_source.items;
-    NSMutableArray<NSDraggingItem *> *drag_items = nil;
+    const auto &lead_item = clicked_item ? clicked_item : items.front();
+    NSImage *const lead_icon = m_IconCallback(lead_item);
+    NSString *const card_label = lead_item.DisplayNameNS();
+    const size_t badge_count = total_count > 1 ? total_count : 0;
 
-    if( total_count <= Impl::kMaxIndividualVisualDragItems ) {
+    // Always render a single compact floating pill card (O(1) bitmap work and minimal target obstruction).
+    // For <= kMaxExternalDragItems non-native VFS items, still attach file promise writers without visual
+    // components on trailing items so external drops keep working; native items get file URLs via writeURLsPBoard().
+    NSMutableArray<NSDraggingItem *> *drag_items = nil;
+    const bool attach_vfs_promises = allow_external && !dragging_source.areAllHostsNative;
+    if( attach_vfs_promises ) {
         drag_items = [[NSMutableArray alloc] initWithCapacity:total_count];
-        for( const auto &item : items ) {
-            // Native items get direct file URLs from writeURLsPBoard(); only non-native VFS items
-            // need NSFilePromiseProvider for asynchronous materialization on external drops.
-            const id<NSPasteboardWriting> pasteboard_writer =
+        for( size_t idx = 0; idx < total_count; ++idx ) {
+            const auto &item = items[idx];
+            const id<NSPasteboardWriting> writer =
                 item.Host()->IsNativeFS()
                     ? static_cast<id<NSPasteboardWriting>>(MakePrivateDragPasteboardItem())
                     : static_cast<id<NSPasteboardWriting>>([[PanelDraggingFilePromiseProvider alloc]
                           initWithItem:item
                             nativeHost:m_NativeHost.SharedPtr()]);
-
-            NSDraggingItem *const drag_item = [[NSDraggingItem alloc] initWithPasteboardWriter:pasteboard_writer];
-            drag_item.draggingFrame = NSMakeRect(std::floor(position.x), std::floor(position.y), 32, 32);
-
-            NSImage *const icon = m_IconCallback(item);
-            NSString *const filename = item.FilenameNS();
-            drag_item.imageComponentsProvider = ^{
-              return BuildImageComponentsForItem(icon, filename);
-            };
-
+            NSDraggingItem *const drag_item = [[NSDraggingItem alloc] initWithPasteboardWriter:writer];
+            drag_item.draggingFrame = drag_frame;
+            if( idx == 0 ) {
+                drag_item.imageComponentsProvider = ^{
+                  return BuildImageComponentsForCard(lead_icon, card_label, badge_count, appearance);
+                };
+            }
+            else {
+                drag_item.imageComponentsProvider = ^NSArray<NSDraggingImageComponent *> *
+                {
+                    return @[];
+                };
+            }
             [drag_items addObject:drag_item];
-            position.y -= 16;
         }
     }
     else {
-        // Large selection: build a single compact summary drag card to avoid rendering thousands of
-        // NSImage bitmaps on the main thread. For <= kMaxExternalDragItems non-native VFS items,
-        // still attach file promise writers without visual components so external drops keep working.
-        NSImage *const lead_icon = m_IconCallback(items.front());
-        NSString *const summary_label = [NSString
-            stringWithFormat:NSLocalizedString(@"%zu items", "Drag badge label when dragging many items at once"),
-                             total_count];
-
-        const bool attach_vfs_promises = allow_external && !dragging_source.areAllHostsNative;
-        if( attach_vfs_promises ) {
-            drag_items = [[NSMutableArray alloc] initWithCapacity:total_count];
-            for( size_t idx = 0; idx < total_count; ++idx ) {
-                const auto &item = items[idx];
-                const id<NSPasteboardWriting> writer =
-                    item.Host()->IsNativeFS()
-                        ? static_cast<id<NSPasteboardWriting>>(MakePrivateDragPasteboardItem())
-                        : static_cast<id<NSPasteboardWriting>>([[PanelDraggingFilePromiseProvider alloc]
-                              initWithItem:item
-                                nativeHost:m_NativeHost.SharedPtr()]);
-                NSDraggingItem *const drag_item = [[NSDraggingItem alloc] initWithPasteboardWriter:writer];
-                drag_item.draggingFrame = NSMakeRect(std::floor(position.x), std::floor(position.y), 32, 32);
-                if( idx == 0 ) {
-                    drag_item.imageComponentsProvider = ^{
-                      return BuildImageComponentsForLabel(lead_icon, summary_label);
-                    };
-                }
-                else {
-                    drag_item.imageComponentsProvider = ^NSArray<NSDraggingImageComponent *> *
-                    {
-                        return @[];
-                    };
-                }
-                [drag_items addObject:drag_item];
-            }
-        }
-        else {
-            drag_items = [[NSMutableArray alloc] initWithCapacity:1];
-            NSDraggingItem *const summary_item =
-                [[NSDraggingItem alloc] initWithPasteboardWriter:MakePrivateDragPasteboardItem()];
-            summary_item.draggingFrame = NSMakeRect(std::floor(position.x), std::floor(position.y), 32, 32);
-            summary_item.imageComponentsProvider = ^{
-              return BuildImageComponentsForLabel(lead_icon, summary_label);
-            };
-            [drag_items addObject:summary_item];
-        }
+        drag_items = [[NSMutableArray alloc] initWithCapacity:1];
+        NSDraggingItem *const card_item =
+            [[NSDraggingItem alloc] initWithPasteboardWriter:MakePrivateDragPasteboardItem()];
+        card_item.draggingFrame = drag_frame;
+        card_item.imageComponentsProvider = ^{
+          return BuildImageComponentsForCard(lead_icon, card_label, badge_count, appearance);
+        };
+        [drag_items addObject:card_item];
     }
 
     const auto session = [_from_view beginDraggingSessionWithItems:drag_items event:_via_event source:dragging_source];
@@ -175,93 +172,152 @@ std::vector<VFSListingItem> DragSender::Impl::ComposeItemsForDragging(int _sorte
     return items;
 }
 
-static NSDraggingImageComponent *BuildIconComponent(NSImage *_icon)
+static NSRect AspectFitRect(NSImage *_image, NSRect _bounds)
 {
-    if( _icon == nil )
-        return nil;
-    const auto icon_image = static_cast<NSImage *>(_icon.copy);
-    const auto key = NSDraggingImageComponentIconKey;
-    icon_image.size = NSMakeSize(16, 16);
-
-    const auto component = [NSDraggingImageComponent draggingImageComponentWithKey:key];
-    component.frame = NSMakeRect(0, 0, 16, 16);
-    component.contents = icon_image;
-
-    return component;
+    const NSSize size = _image.size;
+    if( size.width <= 0 || size.height <= 0 )
+        return _bounds;
+    const CGFloat scale = std::min(_bounds.size.width / size.width, _bounds.size.height / size.height);
+    const NSSize fitted = NSMakeSize(size.width * scale, size.height * scale);
+    return NSMakeRect(
+        NSMidX(_bounds) - (fitted.width / 2.0), NSMidY(_bounds) - (fitted.height / 2.0), fitted.width, fitted.height);
 }
 
-static void DrawRoundedRect(NSImage *_context)
+static NSArray *
+BuildImageComponentsForCard(NSImage *_icon, NSString *_label, size_t _badge_count, NSAppearance *_appearance)
 {
-    const auto sz = _context.size;
-    const auto r = std::floor(sz.height / 2);
-    const auto rect = NSMakeRect(0, 0, sz.width, sz.height);
-    const auto bezier_path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:r yRadius:r];
-    [NSColor.blueColor set];
-    [bezier_path fill];
-}
-
-static NSDraggingImageComponent *
-BuildLabelComponent(NSString *_label, NSFont *_font, const utility::FontGeometryInfo &_fi)
-{
-    const auto key = NSDraggingImageComponentLabelKey;
-    const auto max_label_width = 250.;
-    const auto height = _fi.LineHeight();
-
-    static const auto attributes = [&] {
-        NSMutableParagraphStyle *const item_text_pstyle = [NSMutableParagraphStyle new];
-        item_text_pstyle.alignment = NSTextAlignmentLeft;
-        item_text_pstyle.lineBreakMode = NSLineBreakByTruncatingMiddle;
-        const auto attrs = @{
-            NSFontAttributeName: _font,
-            NSForegroundColorAttributeName: NSColor.whiteColor,
-            NSParagraphStyleAttributeName: item_text_pstyle
-        };
-        return attrs;
-    }();
-
-    NSString *const text = _label ?: @"";
-    const auto estimated_label_bounds = [text boundingRectWithSize:NSMakeSize(max_label_width, 0)
-                                                           options:0
-                                                        attributes:attributes];
-    const auto label_width = std::min(max_label_width, std::ceil(estimated_label_bounds.size.width)) + height;
-
-    const auto label_image = [[NSImage alloc] initWithSize:CGSizeMake(label_width, height)];
-
-    [label_image lockFocus];
-    DrawRoundedRect(label_image);
-    [text drawWithRect:NSMakeRect(std::floor(height / 2), _fi.Descent(), label_width - height, 0)
-               options:0
-            attributes:attributes];
-    [label_image unlockFocus];
-
-    const auto label_component = [NSDraggingImageComponent draggingImageComponentWithKey:key];
-    label_component.frame = NSMakeRect(17, 0, label_image.size.width, label_image.size.height);
-    label_component.contents = label_image;
-
-    return label_component;
-}
-
-static NSArray *BuildImageComponentsForLabel(NSImage *_icon, NSString *_label)
-{
-    static const auto font = [NSFont systemFontOfSize:13];
-    static const utility::FontGeometryInfo font_info{(__bridge CTFontRef)font};
-
     if( _label == nil )
         return nil;
 
-    const auto label_component = BuildLabelComponent(_label, font, font_info);
-    assert(label_component != nil);
+    NSAppearance *const effective_appearance =
+        _appearance ?: (NSApp.effectiveAppearance ?: [NSAppearance appearanceNamed:NSAppearanceNameAqua]);
+    const NSAppearanceName matched =
+        [effective_appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    const bool is_dark = [matched isEqualToString:NSAppearanceNameDarkAqua];
 
-    const auto icon_component = BuildIconComponent(_icon);
-    if( icon_component != nil )
-        return @[icon_component, label_component];
-    else
-        return @[label_component];
-}
+    NSColor *const fill_color =
+        is_dark ? [NSColor colorWithWhite:0.17 alpha:0.84] : [NSColor colorWithWhite:0.99 alpha:0.86];
+    NSColor *const border_color =
+        is_dark ? [NSColor colorWithWhite:1.0 alpha:0.18] : [NSColor colorWithWhite:0.0 alpha:0.14];
+    NSColor *const text_color =
+        is_dark ? [NSColor colorWithWhite:0.95 alpha:1.0] : [NSColor colorWithWhite:0.10 alpha:1.0];
+    NSColor *const shadow_color =
+        is_dark ? [NSColor colorWithWhite:0.0 alpha:0.40] : [NSColor colorWithWhite:0.0 alpha:0.18];
 
-static NSArray *BuildImageComponentsForItem(NSImage *_icon, NSString *_filename)
-{
-    return BuildImageComponentsForLabel(_icon, _filename);
+    NSFont *const font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+    NSMutableParagraphStyle *const pstyle = [NSMutableParagraphStyle new];
+    pstyle.alignment = NSTextAlignmentLeft;
+    pstyle.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    NSDictionary<NSAttributedStringKey, id> *const attrs = @{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: text_color,
+        NSParagraphStyleAttributeName: pstyle,
+    };
+
+    const bool has_badge = (_badge_count > 1);
+    NSString *badge_text = nil;
+    NSDictionary<NSAttributedStringKey, id> *badge_attrs = nil;
+    CGFloat badge_width = 0.0;
+    CGFloat badge_text_height = 0.0;
+    CGFloat badge_text_width = 0.0;
+    if( has_badge ) {
+        badge_text = [NSString stringWithFormat:@"%zu", _badge_count];
+        NSFont *const badge_font = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightSemibold];
+        badge_attrs = @{
+            NSFontAttributeName: badge_font,
+            NSForegroundColorAttributeName: NSColor.whiteColor,
+        };
+        const NSSize badge_size = [badge_text sizeWithAttributes:badge_attrs];
+        badge_text_width = std::ceil(badge_size.width);
+        badge_text_height = std::ceil(badge_size.height);
+        badge_width = std::max<CGFloat>(kBadgeHeight, badge_text_width + (kBadgePadX * 2.0));
+    }
+
+    const CGFloat max_text_width = has_badge ? kMaxTextWidthWithBadge : kMaxTextWidth;
+    NSString *const text = _label;
+    const NSRect text_bounds = [text boundingRectWithSize:NSMakeSize(max_text_width, 0) options:0 attributes:attrs];
+    const CGFloat line_height = std::ceil([text sizeWithAttributes:attrs].height);
+    const CGFloat text_width = std::min(max_text_width, std::ceil(text_bounds.size.width));
+    const bool has_icon = (_icon != nil);
+    const CGFloat trailing_width = has_badge ? (kTextBadgeGap + badge_width + kPaddingRightWithBadge) : kPaddingRight;
+    const CGFloat content_width =
+        kPaddingLeft + (has_icon ? (kIconSize + kIconTextGap) : 0.0) + text_width + trailing_width;
+    const CGFloat pill_width = std::max(kMinPillWidth, content_width);
+    const NSSize canvas_size = NSMakeSize(pill_width + (kShadowPad * 2.0), kPillHeight + (kShadowPad * 2.0));
+    const NSRect pill_rect = NSMakeRect(kShadowPad, kShadowPad, pill_width, kPillHeight);
+
+    NSImage *const card_image = [NSImage
+         imageWithSize:canvas_size
+               flipped:NO
+        drawingHandler:^BOOL(NSRect) {
+          [effective_appearance performAsCurrentDrawingAppearance:^{
+            NSBezierPath *const pill_path = [NSBezierPath bezierPathWithRoundedRect:pill_rect
+                                                                            xRadius:kCornerRadius
+                                                                            yRadius:kCornerRadius];
+            [NSGraphicsContext saveGraphicsState];
+            NSShadow *const shadow = [[NSShadow alloc] init];
+            shadow.shadowOffset = NSMakeSize(0.0, -2.0);
+            shadow.shadowBlurRadius = 6.0;
+            shadow.shadowColor = shadow_color;
+            [shadow set];
+            [fill_color setFill];
+            [pill_path fill];
+            [NSGraphicsContext restoreGraphicsState];
+
+            const NSRect border_rect = NSInsetRect(pill_rect, 0.5, 0.5);
+            const CGFloat border_radius = kCornerRadius - 0.5;
+            NSBezierPath *const border_path = [NSBezierPath bezierPathWithRoundedRect:border_rect
+                                                                              xRadius:border_radius
+                                                                              yRadius:border_radius];
+            border_path.lineWidth = 1.0;
+            [border_color setStroke];
+            [border_path stroke];
+
+            CGFloat text_x = pill_rect.origin.x + kPaddingLeft;
+            if( has_icon ) {
+                const NSRect icon_slot = NSMakeRect(pill_rect.origin.x + kPaddingLeft,
+                                                    pill_rect.origin.y + ((kPillHeight - kIconSize) / 2.0),
+                                                    kIconSize,
+                                                    kIconSize);
+                const NSRect draw_rect = AspectFitRect(_icon, icon_slot);
+                [_icon drawInRect:draw_rect
+                          fromRect:NSZeroRect
+                         operation:NSCompositingOperationSourceOver
+                          fraction:1.0
+                    respectFlipped:NO
+                             hints:nil];
+                text_x += kIconSize + kIconTextGap;
+            }
+
+            const CGFloat text_y = pill_rect.origin.y + std::floor((kPillHeight - line_height) / 2.0);
+            [text drawInRect:NSMakeRect(text_x, text_y, text_width + 1.0, line_height) withAttributes:attrs];
+
+            if( has_badge ) {
+                const NSRect badge_rect = NSMakeRect(NSMaxX(pill_rect) - kPaddingRightWithBadge - badge_width,
+                                                     pill_rect.origin.y + ((kPillHeight - kBadgeHeight) / 2.0),
+                                                     badge_width,
+                                                     kBadgeHeight);
+                const CGFloat badge_radius = kBadgeHeight / 2.0;
+                NSBezierPath *const badge_path = [NSBezierPath bezierPathWithRoundedRect:badge_rect
+                                                                                 xRadius:badge_radius
+                                                                                 yRadius:badge_radius];
+                [[NSColor.controlAccentColor colorWithAlphaComponent:0.92] setFill];
+                [badge_path fill];
+
+                const CGFloat badge_text_x = badge_rect.origin.x + ((badge_width - badge_text_width) / 2.0);
+                const CGFloat badge_text_y = badge_rect.origin.y + std::floor((kBadgeHeight - badge_text_height) / 2.0);
+                [badge_text drawInRect:NSMakeRect(badge_text_x, badge_text_y, badge_text_width + 1.0, badge_text_height)
+                        withAttributes:badge_attrs];
+            }
+          }];
+          return YES;
+        }];
+
+    NSDraggingImageComponent *const component =
+        [NSDraggingImageComponent draggingImageComponentWithKey:NSDraggingImageComponentIconKey];
+    component.frame = NSMakeRect(-kShadowPad, -kShadowPad, canvas_size.width, canvas_size.height);
+    component.contents = card_image;
+    return @[component];
 }
 
 } // namespace nc::panel

@@ -3,6 +3,9 @@
 #pragma once
 
 #include <Cocoa/Cocoa.h>
+#ifndef __cplusplus
+#include <stdbool.h>
+#endif
 
 /**
  * A floating, pill-style overlay scrollbar with a minimum draggable thumb length.
@@ -15,11 +18,14 @@
 + (CGFloat)stripThickness;
 
 @property(nonatomic, readonly) bool isHorizontal;
+@property(nonatomic, readonly) bool isVisuallyVisible;
 @property(nonatomic, readonly) CGFloat fraction;
 @property(nonatomic, readonly) CGFloat proportion;
+@property(nonatomic, nullable) NSColor *backdropColor;
 @property(nonatomic, copy, nullable) void (^onScrollToFraction)(CGFloat fraction);
 
 - (void)updateProportion:(CGFloat)_proportion fraction:(CGFloat)_fraction;
+- (void)flashScroller;
 
 @end
 

@@ -381,7 +381,7 @@ final class SidebarTableView: NSTableView {
 @MainActor
 final class SettingsSidebarViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     private let searchContainer = SettingsSearchFieldContainer()
-    private let scrollView = NSScrollView()
+    private let scrollView = NCOverlayScrollView()
     private let tableView = SidebarTableView()
     private let emptyLabel = NSTextField(labelWithString: "")
 
@@ -426,7 +426,6 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         scrollView.drawsBackground = true
         scrollView.backgroundColor = SettingsPalette.sidebarBackground
         scrollView.borderType = .noBorder
-        scrollView.scrollerStyle = .overlay
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.documentView = tableView

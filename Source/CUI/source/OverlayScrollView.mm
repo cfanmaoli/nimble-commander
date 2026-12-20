@@ -3,6 +3,7 @@
 #include <CUI/OverlayScrollView.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 @interface NCEmptyOverlayScroller : NSScroller
 @end
@@ -39,19 +40,29 @@
     CGFloat m_Fraction;
     bool m_Hovered;
     bool m_Dragging;
+    bool m_HasInitialState;
+    bool m_IsVisible;
+    uint64_t m_FadeGeneration;
+    NSColor *m_BackdropColor;
     NSTrackingArea *m_TrackingArea;
     void (^m_OnScrollToFraction)(CGFloat);
 }
 
 @synthesize isHorizontal = m_IsHorizontal;
+@synthesize isVisuallyVisible = m_IsVisible;
 @synthesize fraction = m_Fraction;
 @synthesize proportion = m_Proportion;
+@synthesize backdropColor = m_BackdropColor;
 @synthesize onScrollToFraction = m_OnScrollToFraction;
 
 static constexpr CGFloat kBarStripThickness = 15.0;
 static constexpr CGFloat kBarEndPad = 3.0;
 static constexpr CGFloat kBarMinThumbLen = 40.0;
 static constexpr CGFloat kBarThumbGrabSlop = 4.0;
+static constexpr NSTimeInterval kBarFadeInDuration = 0.12;
+static constexpr NSTimeInterval kBarFadeOutDuration = 0.25;
+static constexpr NSTimeInterval kBarIdleHideDelay = 0.85;
+static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
 
 + (CGFloat)stripThickness
 {
@@ -67,10 +78,64 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
         m_Fraction = 0.0;
         m_Hovered = false;
         m_Dragging = false;
+        m_HasInitialState = false;
+        m_IsVisible = false;
+        m_FadeGeneration = 0;
         self.hidden = YES;
+        self.alphaValue = 0.0;
         self.wantsLayer = YES;
     }
     return self;
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)_new_window
+{
+    [super viewWillMoveToWindow:_new_window];
+    if( _new_window == nil )
+        ++m_FadeGeneration;
+}
+
+- (void)setVisualAlpha:(CGFloat)_alpha duration:(NSTimeInterval)_duration
+{
+    if( self.window != nil && _duration > 0.0 ) {
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *_ctx) {
+          _ctx.duration = _duration;
+          _ctx.allowsImplicitAnimation = YES;
+          self.animator.alphaValue = _alpha;
+        }];
+    }
+    else {
+        self.alphaValue = _alpha;
+    }
+}
+
+- (void)scheduleFadeOutAfter:(NSTimeInterval)_delay
+{
+    const uint64_t gen = ++m_FadeGeneration;
+    __weak NCFloatingScrollbar *const weak_self = self;
+    const auto when =
+        dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(_delay * static_cast<double>(NSEC_PER_SEC)));
+    dispatch_after(when, dispatch_get_main_queue(), ^{
+      NCFloatingScrollbar *const strong_self = weak_self;
+      if( !strong_self || strong_self->m_FadeGeneration != gen || strong_self->m_Hovered || strong_self->m_Dragging ||
+          strong_self.isHidden )
+          return;
+      strong_self->m_IsVisible = false;
+      [strong_self setVisualAlpha:0.0 duration:kBarFadeOutDuration];
+    });
+}
+
+- (void)flashScroller
+{
+    if( self.isHidden )
+        return;
+    ++m_FadeGeneration;
+    if( !m_IsVisible ) {
+        m_IsVisible = true;
+        [self setVisualAlpha:1.0 duration:kBarFadeInDuration];
+    }
+    if( !m_Hovered && !m_Dragging )
+        [self scheduleFadeOutAfter:kBarIdleHideDelay];
 }
 
 - (BOOL)isFlipped
@@ -93,9 +158,16 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
     const CGFloat old_frac = m_Fraction;
     m_Proportion = clamped_prop;
     m_Fraction = clamped_frac;
-    if( std::abs(old_prop - clamped_prop) > 1e-4 || std::abs(old_frac - clamped_frac) > 1e-4 ||
-        (clamped_frac == 0.0 && old_frac != 0.0) || (clamped_frac == 1.0 && old_frac != 1.0) ) {
+    const bool fraction_changed = std::abs(old_frac - clamped_frac) > 1e-4 ||
+                                  (clamped_frac == 0.0 && old_frac != 0.0) || (clamped_frac == 1.0 && old_frac != 1.0);
+    if( std::abs(old_prop - clamped_prop) > 1e-4 || fraction_changed ) {
         [self setNeedsDisplay:YES];
+    }
+    if( !m_HasInitialState ) {
+        m_HasInitialState = true;
+    }
+    else if( fraction_changed ) {
+        [self flashScroller];
     }
 }
 
@@ -103,8 +175,12 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 {
     [super setHidden:_hidden];
     if( _hidden ) {
+        ++m_FadeGeneration;
         m_Hovered = false;
         m_Dragging = false;
+        m_IsVisible = false;
+        m_HasInitialState = false;
+        self.alphaValue = 0.0;
     }
 }
 
@@ -121,9 +197,14 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
 
 - (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
 {
+    ++m_FadeGeneration;
     if( !m_Hovered ) {
         m_Hovered = true;
         [self setNeedsDisplay:YES];
+    }
+    if( !m_IsVisible && !self.isHidden ) {
+        m_IsVisible = true;
+        [self setVisualAlpha:1.0 duration:kBarFadeInDuration];
     }
 }
 
@@ -132,7 +213,16 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
     if( m_Hovered && !m_Dragging ) {
         m_Hovered = false;
         [self setNeedsDisplay:YES];
+        [self scheduleFadeOutAfter:kBarHoverExitHideDelay];
     }
+}
+
+- (void)setBackdropColor:(NSColor *)_backdrop_color
+{
+    if( m_BackdropColor == _backdrop_color || [m_BackdropColor isEqual:_backdrop_color] )
+        return;
+    m_BackdropColor = _backdrop_color;
+    [self setNeedsDisplay:YES];
 }
 
 - (void)viewDidChangeEffectiveAppearance
@@ -205,12 +295,23 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
     if( track_len <= 1.0 || thumb_len <= 1.0 )
         return;
 
-    const bool is_dark = [self.effectiveAppearance
-                             bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
-                         NSAppearanceNameDarkAqua;
+    bool is_dark = [self.effectiveAppearance
+                       bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
+                   NSAppearanceNameDarkAqua;
+    if( m_BackdropColor != nil ) {
+        NSColor *__block resolved = nil;
+        [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+          resolved = [self->m_BackdropColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        }];
+        if( resolved != nil && resolved.alphaComponent >= 0.5 ) {
+            const CGFloat lum = (0.2126 * resolved.redComponent) + (0.7152 * resolved.greenComponent) +
+                                (0.0722 * resolved.blueComponent);
+            is_dark = lum < 0.5;
+        }
+    }
     const bool expanded = m_Hovered || m_Dragging;
-    const CGFloat pill_thickness = expanded ? 8.0 : 5.0;
-    const CGFloat edge_inset = expanded ? 2.5 : 3.0;
+    const CGFloat pill_thickness = expanded ? 8.0 : 6.0;
+    const CGFloat edge_inset = 2.5;
     const NSRect bounds = self.bounds;
 
     if( expanded ) {
@@ -230,11 +331,23 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
             ? NSMakeRect(thumb_offset, bounds.size.height - edge_inset - pill_thickness, thumb_len, pill_thickness)
             : NSMakeRect(bounds.size.width - edge_inset - pill_thickness, thumb_offset, pill_thickness, thumb_len);
 
-    CGFloat alpha = is_dark ? 0.30 : 0.24;
+    // Subtle 0.5pt outer halo stroke for crisp separation over saturated selection rows
+    const NSRect halo_rect = NSInsetRect(thumb_rect, -0.25, -0.25);
+    const CGFloat halo_radius = (pill_thickness + 0.5) * 0.5;
+    NSBezierPath *const halo_path = [NSBezierPath bezierPathWithRoundedRect:halo_rect
+                                                                    xRadius:halo_radius
+                                                                    yRadius:halo_radius];
+    halo_path.lineWidth = 0.5;
+    NSColor *const halo_color =
+        is_dark ? [NSColor colorWithWhite:0.0 alpha:0.32] : [NSColor colorWithWhite:1.0 alpha:0.34];
+    [halo_color setStroke];
+    [halo_path stroke];
+
+    CGFloat alpha = is_dark ? 0.40 : 0.38;
     if( m_Dragging )
-        alpha = is_dark ? 0.68 : 0.62;
+        alpha = is_dark ? 0.72 : 0.70;
     else if( m_Hovered )
-        alpha = is_dark ? 0.52 : 0.46;
+        alpha = is_dark ? 0.56 : 0.54;
     NSColor *const thumb_color =
         is_dark ? [NSColor colorWithWhite:1.0 alpha:alpha] : [NSColor colorWithWhite:0.0 alpha:alpha];
     [thumb_color setFill];
@@ -258,6 +371,9 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
     const NSPoint start_pt = [self convertPoint:_event.locationInWindow fromView:nil];
     const CGFloat start_coord = m_IsHorizontal ? start_pt.x : start_pt.y;
 
+    ++m_FadeGeneration;
+    m_IsVisible = true;
+    [self setVisualAlpha:1.0 duration:0.0];
     m_Dragging = true;
     CGFloat drag_start_coord = start_coord;
     CGFloat drag_start_fraction = m_Fraction;
@@ -311,6 +427,8 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
     else {
         m_Hovered = false;
     }
+    if( !m_Hovered )
+        [self scheduleFadeOutAfter:kBarIdleHideDelay];
     [self setNeedsDisplay:YES];
 }
 
@@ -399,6 +517,27 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
         self.horizontalScroller.scrollerStyle = NSScrollerStyleOverlay;
 }
 
+- (void)syncBackdropColor
+{
+    NSColor *const color = self.drawsBackground ? self.backgroundColor : nil;
+    if( m_VBar )
+        m_VBar.backdropColor = color;
+    if( m_HBar )
+        m_HBar.backdropColor = color;
+}
+
+- (void)setBackgroundColor:(NSColor *)_background_color
+{
+    [super setBackgroundColor:_background_color];
+    [self syncBackdropColor];
+}
+
+- (void)setDrawsBackground:(BOOL)_flag
+{
+    [super setDrawsBackground:_flag];
+    [self syncBackdropColor];
+}
+
 - (void)setHasVerticalScroller:(BOOL)_flag
 {
     [super setHasVerticalScroller:_flag];
@@ -458,6 +597,15 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
     [self updateFloatingScrollbars];
 }
 
+- (void)scrollWheel:(NSEvent *)_event
+{
+    [super scrollWheel:_event];
+    if( m_VBar && !m_VBar.isHidden && std::abs(_event.scrollingDeltaY) > 0.01 )
+        [m_VBar flashScroller];
+    if( m_HBar && !m_HBar.isHidden && std::abs(_event.scrollingDeltaX) > 0.01 )
+        [m_HBar flashScroller];
+}
+
 - (void)onScrollGeometryChanged:(NSNotification *) [[maybe_unused]] _notification
 {
     [self updateFloatingScrollbars];
@@ -502,8 +650,10 @@ static constexpr CGFloat kBarThumbGrabSlop = 4.0;
     const bool show_v = self.hasVerticalScroller && vis_h > 1.0 && max_scroll_y > 1.0;
     const bool show_h = self.hasHorizontalScroller && vis_w > 1.0 && max_scroll_x > 1.0;
 
-    if( show_v || show_h )
+    if( show_v || show_h ) {
+        [self syncBackdropColor];
         [self ensureFloatingBarsOnTop];
+    }
 
     const NSRect area = clip.frame;
     const bool self_flipped = self.isFlipped;

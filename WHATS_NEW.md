@@ -1,5 +1,27 @@
 # What's New in NC Fork
 
+## Version 2.1.1 (21 Dec 2026)
+
+### Platform Requirement
+- **Minimum macOS Raised to 14.0 Sonoma**: Dropped macOS 13 Ventura support and removed `libcxxbackport`; rebuilt bundled libraries (`z`, `lzo`, `OpenSSL`, `nc-ripgrep`, `tree-sitter`) targeting macOS 14.0 with hardened flags and enabled Release binary stripping.
+
+### Features
+- **Tree-sitter Syntax Highlighting & `nc-ripgrep` Search**: Migrated Viewer syntax highlighting to Tree-sitter (18 semantic tokens across tuned Light/Dark themes) and integrated `nc-ripgrep` into Find Files and Viewer search, replacing `lexilla`, `abseil`, `re2`, `rapidjson` (migrated to `yyjson 0.13.0`), and `googletest` (unified on Catch2).
+- **Built-in Archive Contents Mode (`ViewMode::Archive`)**: Pressing Space or `F3` on supported archives now displays a theme-aware summary header and virtualized scrollable directory tree instead of raw Hex.
+- **Modernized Read-Only Hex Viewer**: Refreshed Hex Viewer with semantic colors, byte-offset ruler, and a live Data Inspector.
+- **Unified Opposite-Panel Preview & Pinyin Search**: Pressing Space routes through the Internal Viewer with automatic file-type mode selection; added Pinyin initials matching to both the Command Palette (`⌘P` / `⌃⌘P`) and Settings search.
+- **Clickable Breadcrumb Path Bar**: Added an interactive breadcrumb path bar to the panel header.
+
+### UI & Visual Consistency
+- **100% Programmatic AppKit UI (XIB-Zero)**: Eliminated all remaining XIB files across NimbleCommander, Operations, Panel, CUI, and Viewer, and fixed half-point text blurriness, stuck hover highlights, and the default `⇧⌘G` hotkey conflict (`menu.file.find_previous` now unbound by default).
+- **Unified Floating Auto-Fade Scrollbars**: Promoted `OverlayScrollView` / `NCFloatingScrollbar` to `CUI` and unified auto-fading overlay scrollbars (40pt min thumb, 15pt hit strip, 0.5pt outer halo) across panels, Settings, Command Palette, Viewer, and Terminal.
+- **Drag & Chrome Polish**: Redesigned file dragging into a compact translucent floating pill anchored below-right of the cursor (displaying the clicked item and a single accent count badge for multi-item drags, suppressing duplicate system red count badges for in-app drags); upgraded tab drag snapshots to Retina `drawingHandler`; unified rounded tinted drop-target highlights and 2pt panel borders across List/Brief/Gallery; switched Left/Right GoTo toolbar buttons to native bordered `NSToolbarItem`s anchored under the buttons; modernized the Dock progress pill, Developer Log window, Batch Rename error tint, adaptive tag-dot strokes, and Viewer search bar shadow/border.
+
+### Architecture, Safety & Stability
+- Added `AppServices` DI seam, decoupled `Panel` from `Term`/`Operations`/concrete VFS hosts, promoted `NCAlert` to `CUI`, introduced atomic `CurrentTheme` snapshots, unified `BulkAttrCursor` and `NCQuickLookPreviewCoordinator`, hid raw XPC and `libghostty-vt` headers from public APIs, hardened `nc-ripgrep` panic unwinding, and resolved concurrency, QuickLook, Viewer XPC, and LLVM 23 `clang-tidy` issues.
+
+This build is signed with an Apple Development certificate (team 359W39ZS37) and is not notarised. On the first launch allow it in System Settings → Privacy & Security ("Open Anyway"), or remove the quarantine attribute (`xattr -dr com.apple.quarantine "/Applications/NC Fork.app"`) after verifying the published SHA256. Administrator Mode works: the privileged helper is signed with the same certificate.
+
 ## Version 2.1.0 (15 Dec 2026)
 
 ### Rebranding, New Icon & Smooth Transition

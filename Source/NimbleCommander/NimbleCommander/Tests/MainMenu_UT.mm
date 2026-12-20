@@ -20,12 +20,14 @@
 #include <Operations/CreateSymlinkDialog.h>
 #include <Operations/DeletionDialog.h>
 #include <Operations/DirectoryCreationDialog.h>
+#include <Utility/ActionShortcut.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
 #include <Utility/NSMenu+Hierarchical.h>
 #include <Utility/NativeFSManagerImpl.h>
 #include <VFS/Native.h>
 #include <fstream>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 
 #define PREFIX "MainMenu "
@@ -113,6 +115,35 @@ TEST_CASE(PREFIX "BuildMainMenu populates all system menus, references, alternat
             continue;
         INFO("Missing menu item for action " << sv << " tag=" << tag);
         CHECK([refs.main_menu itemWithTagHierarchical:tag] != nil);
+    }
+}
+
+TEST_CASE(PREFIX "Default action shortcuts have no conflicts within any hotkey domain")
+{
+    std::unordered_map<nc::utility::ActionShortcut, std::string_view> global_owners;
+    std::unordered_map<nc::utility::ActionShortcut, std::string_view> viewer_owners;
+    std::unordered_map<nc::utility::ActionShortcut, std::string_view> palette_owners;
+
+    for( const auto &[action_name, shortcut_str] : nc::bootstrap::g_DefaultActionShortcuts ) {
+        const std::string_view shortcut{shortcut_str};
+        if( shortcut.empty() )
+            continue;
+        const std::string_view name{action_name};
+        // Submenu-only entries (e.g. Option-modified "Always Open With") are excluded from hotkeys conflict tracking.
+        if( name == "menu.file.open_with_submenu" || name == "menu.file.always_open_with_submenu" )
+            continue;
+        const nc::utility::ActionShortcut sc{shortcut};
+        INFO("Action " << name << " has invalid default shortcut '" << shortcut << "'");
+        REQUIRE(static_cast<bool>(sc));
+
+        std::unordered_map<nc::utility::ActionShortcut, std::string_view> *owners = &global_owners;
+        if( name.starts_with("viewer.") )
+            owners = &viewer_owners;
+        else if( name.starts_with("palette.") )
+            owners = &palette_owners;
+        const auto [it, inserted] = owners->emplace(sc, name);
+        INFO("Default shortcut '" << shortcut << "' conflicts between '" << it->second << "' and '" << name << "'");
+        CHECK(inserted);
     }
 }
 

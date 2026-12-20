@@ -7434,6 +7434,16 @@
         }
       }
     },
+    "Viewer ▶ Toggle Archive": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看器 ▶ 切换压缩包视图"
+          }
+        }
+      }
+    },
     "Viewer ▶ Toggle Preview": {
       "localizations": {
         "zh-Hans": {

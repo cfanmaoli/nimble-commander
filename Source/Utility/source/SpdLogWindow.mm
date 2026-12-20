@@ -165,64 +165,82 @@ void SpdLogUISink::DoFlush()
     tv.maxSize = NSMakeSize(std::numeric_limits<double>::max(), std::numeric_limits<double>::max());
     tv.textContainer.containerSize = NSMakeSize(std::numeric_limits<double>::max(), std::numeric_limits<double>::max());
     tv.textContainer.widthTracksTextView = false;
+    tv.textContainerInset = NSMakeSize(8.0, 6.0);
     tv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [tv setHorizontallyResizable:true];
     [tv setVerticallyResizable:true];
 
     NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    sv.borderType = NSLineBorder;
+    sv.borderType = NSNoBorder;
     sv.translatesAutoresizingMaskIntoConstraints = false;
     sv.hasVerticalScroller = true;
     sv.hasHorizontalScroller = true;
+    sv.scrollerStyle = NSScrollerStyleOverlay;
+    sv.autohidesScrollers = true;
     sv.documentView = tv;
     [cv addSubview:sv];
 
-    NSButton *now = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    now.translatesAutoresizingMaskIntoConstraints = false;
-    now.image = [NSImage imageNamed:NSImageNameFollowLinkFreestandingTemplate];
-    now.bordered = false;
-    now.bezelStyle = NSBezelStyleShadowlessSquare;
+    NSBox *sep = [[NSBox alloc] initWithFrame:NSZeroRect];
+    sep.boxType = NSBoxSeparator;
+    sep.translatesAutoresizingMaskIntoConstraints = false;
+    [cv addSubview:sep];
+
+    auto make_toolbar_button = ^(NSString *symbol_name, NSImageName fallback_name, NSString *tooltip) {
+      NSButton *btn = [[NSButton alloc] initWithFrame:NSZeroRect];
+      btn.translatesAutoresizingMaskIntoConstraints = false;
+      NSImage *sym = [NSImage imageWithSystemSymbolName:symbol_name accessibilityDescription:tooltip];
+      if( sym != nil ) {
+          NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:13.0
+                                                                                            weight:NSFontWeightMedium];
+          btn.image = [sym imageWithSymbolConfiguration:cfg];
+      }
+      else {
+          btn.image = [NSImage imageNamed:fallback_name];
+      }
+      btn.imagePosition = NSImageOnly;
+      btn.imageScaling = NSImageScaleProportionallyDown;
+      btn.bordered = false;
+      btn.bezelStyle = NSBezelStyleToolbar;
+      btn.target = self;
+      btn.toolTip = tooltip;
+      [cv addSubview:btn];
+      return btn;
+    };
+
+    NSButton *now = make_toolbar_button(@"arrow.down.to.line",
+                                        NSImageNameFollowLinkFreestandingTemplate,
+                                        nc::utility::localizable::SpdLogWindowAutoscrollToTheBottomToolTip());
     now.state = NSControlStateValueOn;
     now.allowsMixedState = false;
     [now setButtonType:NSButtonTypeToggle];
-    now.target = self;
     now.action = @selector(onNowButtonClicked:);
-    now.toolTip = nc::utility::localizable::SpdLogWindowAutoscrollToTheBottomToolTip();
-    [cv addSubview:now];
 
-    NSButton *clear = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    clear.translatesAutoresizingMaskIntoConstraints = false;
-    clear.image = [NSImage imageNamed:NSImageNameStopProgressFreestandingTemplate];
-    clear.bordered = false;
-    clear.bezelStyle = NSBezelStyleShadowlessSquare;
+    NSButton *clear = make_toolbar_button(@"trash",
+                                          NSImageNameStopProgressFreestandingTemplate,
+                                          nc::utility::localizable::SpdLogWindowClearTheLogsToolTip());
     [clear setButtonType:NSButtonTypeMomentaryPushIn];
-    clear.target = self;
+    clear.contentTintColor = NSColor.secondaryLabelColor;
     clear.action = @selector(onClearButtonClicked:);
-    clear.toolTip = nc::utility::localizable::SpdLogWindowClearTheLogsToolTip();
-    [cv addSubview:clear];
 
-    NSButton *settings = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
-    settings.translatesAutoresizingMaskIntoConstraints = false;
-    settings.image = [NSImage imageNamed:NSImageNameSmartBadgeTemplate];
-    settings.bordered = false;
-    settings.bezelStyle = NSBezelStyleShadowlessSquare;
+    NSButton *settings = make_toolbar_button(@"gearshape",
+                                             NSImageNameSmartBadgeTemplate,
+                                             nc::utility::localizable::SpdLogWindowAdjustTheLoggingSettingsToolTip());
     [settings setButtonType:NSButtonTypeMomentaryPushIn];
-    settings.target = self;
+    settings.contentTintColor = NSColor.secondaryLabelColor;
     settings.action = @selector(onSettingsButtonClicked:);
-    settings.toolTip = nc::utility::localizable::SpdLogWindowAdjustTheLoggingSettingsToolTip();
-    [cv addSubview:settings];
 
-    const auto constraints = std::to_array({@"|-[now(==24)]-[clear(==24)]-[settings(==24)]",
-                                            @"|-[sv]-|",
-                                            @"V:|-(==4)-[now(==24)]-(==4)-[sv]-|",
-                                            @"V:|-(==4)-[clear(==24)]",
-                                            @"V:|-(==4)-[settings(==24)]"});
+    const auto constraints = std::to_array({@"H:|-(==8)-[now(==26)]-(==4)-[clear(==26)]-(==4)-[settings(==26)]",
+                                            @"H:|[sep]|",
+                                            @"H:|[sv]|",
+                                            @"V:|-(==6)-[now(==24)]-(==6)-[sep(==1)][sv]|",
+                                            @"V:|-(==6)-[clear(==24)]",
+                                            @"V:|-(==6)-[settings(==24)]"});
     for( auto constraint : constraints )
-        [cv addConstraints:[NSLayoutConstraint
-                               constraintsWithVisualFormat:constraint
-                                                   options:0
-                                                   metrics:nil
-                                                     views:NSDictionaryOfVariableBindings(sv, now, clear, settings)]];
+        [cv addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:constraint
+                                                                   options:0
+                                                                   metrics:nil
+                                                                     views:NSDictionaryOfVariableBindings(
+                                                                               sv, sep, now, clear, settings)]];
 
     m_TextAttrs = @{
         NSFontAttributeName: [NSFont monospacedSystemFontOfSize:10. weight:NSFontWeightRegular],
@@ -247,8 +265,14 @@ void SpdLogUISink::DoFlush()
     m_NowButton = now;
     m_ClearButton = clear;
     m_SettingsButton = settings;
+    [self updateNowButtonTint];
 
     [self.window makeFirstResponder:tv];
+}
+
+- (void)updateNowButtonTint
+{
+    m_NowButton.contentTintColor = m_AutoScroll ? NSColor.controlAccentColor : NSColor.secondaryLabelColor;
 }
 
 + (NSWindow *)makeWindow
@@ -307,6 +331,7 @@ void SpdLogUISink::DoFlush()
 - (void)onNowButtonClicked:(id)_sender
 {
     m_AutoScroll = !m_AutoScroll;
+    [self updateNowButtonTint];
 }
 
 - (void)onClearButtonClicked:(id)_sender

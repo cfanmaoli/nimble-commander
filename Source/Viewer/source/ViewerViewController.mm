@@ -478,6 +478,8 @@ struct BackgroundFileOpener {
     [m_View.footer removeObserver:self forKeyPath:@"encoding"];
     [m_View.footer removeObserver:self forKeyPath:@"wrapLines"];
     [m_View.footer removeObserver:self forKeyPath:@"highlightingLanguage"];
+    [m_View.footer removeObserver:self forKeyPath:@"hexBytesPerRowMode"];
+    [m_View.footer removeObserver:self forKeyPath:@"hexInspectorVisible"];
     [self clear];
 }
 
@@ -688,6 +690,8 @@ struct BackgroundFileOpener {
     [m_View.footer addObserver:self forKeyPath:@"encoding" options:0 context:nullptr];
     [m_View.footer addObserver:self forKeyPath:@"wrapLines" options:0 context:nullptr];
     [m_View.footer addObserver:self forKeyPath:@"highlightingLanguage" options:0 context:nullptr];
+    [m_View.footer addObserver:self forKeyPath:@"hexBytesPerRowMode" options:0 context:nullptr];
+    [m_View.footer addObserver:self forKeyPath:@"hexInspectorVisible" options:0 context:nullptr];
     m_View.footer.filePositionClickTarget = self;
     m_View.footer.filePositionClickAction = @selector(onPositionButtonClicked:);
 
@@ -720,10 +724,39 @@ struct BackgroundFileOpener {
 {
     if( m_SearchField == nil || m_View == nil )
         return;
+    const auto mode = m_View.mode;
+    const bool is_archive = (mode == nc::viewer::ViewMode::Archive);
     auto *const cell = static_cast<NSSearchFieldCell *>(m_SearchField.cell);
-    cell.placeholderString = (m_View.mode == nc::viewer::ViewMode::Hex)
-                                 ? nc::viewer::localizable::ViewControllerSearchInHexPlaceholder()
-                                 : nc::viewer::localizable::ViewControllerSearchInFilePlaceholder();
+    if( is_archive )
+        cell.placeholderString = nc::viewer::localizable::ViewControllerSearchInArchivePlaceholder();
+    else if( mode == nc::viewer::ViewMode::Hex )
+        cell.placeholderString = nc::viewer::localizable::ViewControllerSearchInHexPlaceholder();
+    else
+        cell.placeholderString = nc::viewer::localizable::ViewControllerSearchInFilePlaceholder();
+
+    if( NCViewerSearchView *const sv = m_View.searchView ) {
+        sv.regexButton.hidden = is_archive;
+        sv.previousButton.hidden = is_archive;
+        sv.nextButton.hidden = is_archive;
+    }
+}
+
+- (void)applyArchiveFilterFromSearchField
+{
+    NSString *const str = m_SearchField.stringValue ?: @"";
+    const size_t matches = [m_View setArchiveFilterQuery:str];
+    m_View.searchView.statusLabel.textColor = NSColor.secondaryLabelColor;
+    if( str.length == 0 ) {
+        m_View.searchView.statusLabel.stringValue = @"";
+    }
+    else if( matches == 0 ) {
+        m_View.searchView.statusLabel.stringValue = nc::viewer::localizable::ViewControllerSearchNotFoundStatus();
+    }
+    else {
+        m_View.searchView.statusLabel.stringValue =
+            [NSString stringWithFormat:nc::viewer::localizable::ArchiveFilterMatchesFormat(), matches];
+    }
+    m_View.searchView.statusLabel.toolTip = nil;
 }
 
 - (void)onSearchViewClosed
@@ -735,6 +768,7 @@ struct BackgroundFileOpener {
     m_SearchInFileQueue.Stop();
     m_LastHighlightedWindowPos.reset();
     [m_View setSearchHighlightRanges:{}];
+    [m_View setArchiveFilterQuery:@""];
     m_View.searchView.statusLabel.stringValue = @"";
     m_View.searchView.statusLabel.toolTip = nil;
     [m_View.window makeFirstResponder:m_View.keyboardResponder];
@@ -768,6 +802,10 @@ struct BackgroundFileOpener {
         return true;
     }
     if( control == m_SearchField && commandSelector == @selector(insertNewline:) ) {
+        if( m_View.mode == nc::viewer::ViewMode::Archive ) {
+            [self applyArchiveFilterFromSearchField];
+            return true;
+        }
         const bool shift = (NSApp.currentEvent.modifierFlags & NSEventModifierFlagShift) != 0;
         [self performSearchForward:!shift incremental:false];
         return true;
@@ -779,6 +817,12 @@ struct BackgroundFileOpener {
 {
     if( _notification.object != m_SearchField )
         return;
+
+    if( m_View.mode == nc::viewer::ViewMode::Archive ) {
+        ++m_IncrementalDebounceGen;
+        [self applyArchiveFilterFromSearchField];
+        return;
+    }
 
     NSString *const str = m_SearchField.stringValue ?: @"";
     if( str.length == 0 ) {
@@ -875,6 +919,10 @@ struct BackgroundFileOpener {
     [self updateSearchPlaceholder];
     self.view.searchView.hidden = false;
     [self.view.window makeFirstResponder:m_SearchField];
+    if( m_View.mode == nc::viewer::ViewMode::Archive ) {
+        [self applyArchiveFilterFromSearchField];
+        return;
+    }
     if( m_SearchField.stringValue.length > 0 )
         [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
 }
@@ -883,6 +931,10 @@ struct BackgroundFileOpener {
 {
     [self updateSearchPlaceholder];
     self.view.searchView.hidden = false;
+    if( m_View.mode == nc::viewer::ViewMode::Archive ) {
+        [self applyArchiveFilterFromSearchField];
+        return;
+    }
     [self performSearchForward:true incremental:false];
 }
 
@@ -890,6 +942,10 @@ struct BackgroundFileOpener {
 {
     [self updateSearchPlaceholder];
     self.view.searchView.hidden = false;
+    if( m_View.mode == nc::viewer::ViewMode::Archive ) {
+        [self applyArchiveFilterFromSearchField];
+        return;
+    }
     [self performSearchForward:false incremental:false];
 }
 
@@ -937,6 +993,8 @@ struct BackgroundFileOpener {
     }
 
     const ViewMode mode = m_View.mode;
+    if( mode == ViewMode::Archive || mode == ViewMode::Preview )
+        return;
     const bool is_regex = m_Config->GetBool(g_ConfigSearchRegex);
     const bool case_sensitive = m_Config->GetBool(g_ConfigSearchCaseSensitive);
     const bool whole_phrase = m_Config->GetBool(g_ConfigSearchForWholePhrase);
@@ -1011,6 +1069,11 @@ struct BackgroundFileOpener {
     using nc::vfs::SearchInFile;
     using Options = SearchInFile::Options;
 
+    if( m_View.mode == ViewMode::Archive ) {
+        [self applyArchiveFilterFromSearchField];
+        return;
+    }
+
     NSString *str = m_SearchField.stringValue;
     if( str.length == 0 ) {
         ++m_SearchGeneration;
@@ -1041,6 +1104,8 @@ struct BackgroundFileOpener {
 
     const nc::utility::Encoding encoding = m_View.encoding;
     const ViewMode mode = m_View.mode;
+    if( mode == ViewMode::Archive || mode == ViewMode::Preview )
+        return;
     const bool case_sensitive = m_Config->GetBool(g_ConfigSearchCaseSensitive);
     const bool whole_phrase = m_Config->GetBool(g_ConfigSearchForWholePhrase);
     const bool is_regex = m_Config->GetBool(g_ConfigSearchRegex);
@@ -1553,39 +1618,61 @@ struct BackgroundFileOpener {
     if( !m_View || m_View.hiddenOrHasHiddenAncestor || ![self viewerHasKeyboardFocus] )
         return false;
     struct Tags {
-        int toggle_text;
-        int toggle_hex;
-        int toggle_preview;
-        int show_goto;
-        int refresh;
+        int toggle_text = -1;
+        int toggle_hex = -1;
+        int toggle_preview = -1;
+        int toggle_archive = -1;
+        int show_goto = -1;
+        int refresh = -1;
     };
     static const Tags tags = [&] {
         Tags t;
         t.toggle_text = m_Shortcuts->TagFromAction("viewer.toggle_text").value();
         t.toggle_hex = m_Shortcuts->TagFromAction("viewer.toggle_hex").value();
         t.toggle_preview = m_Shortcuts->TagFromAction("viewer.toggle_preview").value();
+        t.toggle_archive = m_Shortcuts->TagFromAction("viewer.toggle_archive").value_or(-1);
         t.show_goto = m_Shortcuts->TagFromAction("viewer.show_goto").value();
         t.refresh = m_Shortcuts->TagFromAction("viewer.refresh").value();
         return t;
     }();
 
+    int active_tags[6];
+    size_t active_count = 0;
+    active_tags[active_count++] = tags.toggle_text;
+    active_tags[active_count++] = tags.toggle_hex;
+    active_tags[active_count++] = tags.toggle_preview;
+    if( tags.toggle_archive >= 0 )
+        active_tags[active_count++] = tags.toggle_archive;
+    active_tags[active_count++] = tags.show_goto;
+    active_tags[active_count++] = tags.refresh;
+
     const auto event_shortcut = nc::utility::ActionShortcut(nc::utility::ActionShortcut::EventData(_event));
-    const std::optional<int> event_action_tag = m_Shortcuts->FirstOfActionTagsFromShortcut(
-        {reinterpret_cast<const int *>(&tags), sizeof(tags) / sizeof(int)}, event_shortcut, "viewer.");
+    const std::optional<int> event_action_tag =
+        m_Shortcuts->FirstOfActionTagsFromShortcut({active_tags, active_count}, event_shortcut, "viewer.");
 
     if( event_action_tag == tags.toggle_text ) {
         [m_View setMode:ViewMode::Text];
+        [self updateSearchPlaceholder];
         return true;
     }
     if( event_action_tag == tags.toggle_hex ) {
         [m_View setMode:ViewMode::Hex];
+        [self updateSearchPlaceholder];
         return true;
     }
     if( event_action_tag == tags.toggle_preview ) {
         [m_View setMode:ViewMode::Preview];
+        [self updateSearchPlaceholder];
+        return true;
+    }
+    if( tags.toggle_archive >= 0 && event_action_tag == tags.toggle_archive ) {
+        [m_View setMode:ViewMode::Archive];
+        [self updateSearchPlaceholder];
         return true;
     }
     if( event_action_tag == tags.show_goto ) {
+        if( m_View.mode == ViewMode::Preview || m_View.mode == ViewMode::Archive )
+            return false;
         [m_View.footer performFilePositionClick:self];
         return true;
     }
@@ -1604,10 +1691,17 @@ struct BackgroundFileOpener {
     dispatch_assert_main_queue();
     if( _object == m_View.footer ) {
         if( [_key_path isEqualToString:@"mode"] ) {
-            m_View.mode = m_View.footer.mode;
+            const auto new_mode = m_View.footer.mode;
+            if( new_mode != nc::viewer::ViewMode::Archive )
+                [m_View setArchiveFilterQuery:@""];
+            m_View.mode = new_mode;
             [self updateSearchPlaceholder];
-            if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 )
-                [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
+            if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 ) {
+                if( new_mode == nc::viewer::ViewMode::Archive )
+                    [self applyArchiveFilterFromSearchField];
+                else
+                    [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
+            }
         }
         if( [_key_path isEqualToString:@"encoding"] ) {
             m_View.encoding = m_View.footer.encoding;
@@ -1619,6 +1713,12 @@ struct BackgroundFileOpener {
         }
         if( [_key_path isEqualToString:@"highlightingLanguage"] ) {
             m_View.language = m_View.footer.highlightingLanguage;
+        }
+        if( [_key_path isEqualToString:@"hexBytesPerRowMode"] ) {
+            m_View.hexBytesPerRowMode = m_View.footer.hexBytesPerRowMode;
+        }
+        if( [_key_path isEqualToString:@"hexInspectorVisible"] ) {
+            m_View.hexInspectorVisible = m_View.footer.hexInspectorVisible;
         }
     }
     else if( _object == m_View ) {

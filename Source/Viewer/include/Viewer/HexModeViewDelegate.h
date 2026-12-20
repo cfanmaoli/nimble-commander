@@ -3,6 +3,7 @@
 
 #include <Cocoa/Cocoa.h>
 #include <Base/Error.h>
+#include "Modes.h"
 
 @class NCViewerHexModeView;
 
@@ -26,10 +27,9 @@
  * '_selection' represents the selected bytes range within the entire file.
  */
 - (void)hexModeView:(NCViewerHexModeView *)_view setSelection:(CFRange)_selection;
-//
-///**
-// * Returns the current line wrapping setting.
-// */
-//- (bool) textModeViewProvideLineWrapping:(NCViewerTextModeView*)_view;
+
+@optional
+- (void)hexModeView:(NCViewerHexModeView *)_view didChangeBytesPerRowMode:(nc::viewer::HexBytesPerRowMode)_mode;
+- (void)hexModeView:(NCViewerHexModeView *)_view didChangeInspectorVisible:(bool)_visible;
 
 @end

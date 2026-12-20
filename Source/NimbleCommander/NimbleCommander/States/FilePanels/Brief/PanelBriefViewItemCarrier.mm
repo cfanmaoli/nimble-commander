@@ -197,6 +197,11 @@ static NSColor *Blend(NSColor *_front, NSColor *_back)
     NSColor *background = [self deduceBackground:bounds];
     CGContextSetFillColorWithColor(context, background.CGColor);
     CGContextFillRect(context, bounds);
+    if( m_IsDropTarget || m_Highlighted ) {
+        CGContextSetFillColorWithColor(
+            context, [nc::CurrentTheme()->FilePanelsGeneralDropBorderColor() colorWithAlphaComponent:0.12].CGColor);
+        CGContextFillRect(context, bounds);
+    }
 
     const auto grid_color = nc::CurrentTheme()->FilePanelsBriefGridColor();
     CGContextSetFillColorWithColor(context, grid_color.CGColor);
@@ -604,11 +609,15 @@ static bool HasNoModifiers(NSEvent *_event)
 - (void)updateBorder
 {
     if( m_IsDropTarget || m_Highlighted ) {
-        self.layer.borderWidth = 1;
+        self.layer.borderWidth = 1.5;
+        self.layer.cornerRadius = 4.0;
         self.layer.borderColor = nc::CurrentTheme()->FilePanelsGeneralDropBorderColor().CGColor;
     }
-    else
+    else {
         self.layer.borderWidth = 0;
+        self.layer.cornerRadius = 0;
+    }
+    [self setNeedsDisplay:true];
 }
 
 - (void)setLayoutConstants:(PanelBriefViewItemLayoutConstants)layoutConstants
@@ -661,11 +670,7 @@ static bool HasNoModifiers(NSEvent *_event)
     const NSRect text_rect = [self calculateTextSegmentFromBounds:self.bounds];
     const CGFloat full_width = [m_Filename sizeWithAttributes:@{NSFontAttributeName: font}].width;
     if( full_width > text_rect.size.width + 0.5 ) {
-        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self
-                                                          anchorRect:text_rect
-                                                            filename:m_Filename
-                                                                font:font
-                                                          alignAbove:false];
+        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self filename:m_Filename font:font];
     }
     else {
         [NCPanelFilenameHoverController.shared cancelForAnchorView:self];

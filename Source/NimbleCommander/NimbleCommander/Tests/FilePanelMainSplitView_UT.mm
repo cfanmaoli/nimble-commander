@@ -603,20 +603,77 @@ TEST_CASE("NCPanelFilenameHoverController schedules, cancels, and hides cleanly"
         CHECK(hover == NCPanelFilenameHoverController.shared);
 
         NSFont *const font = [NSFont systemFontOfSize:13.0];
-        [hover scheduleForAnchorView:anchor_a
-                          anchorRect:NSMakeRect(22, 0, 110, 22)
-                            filename:@"VeryLongTruncatedExampleFilename_2026_12_18.xlsx"
-                                font:font
-                          alignAbove:false];
+        [hover scheduleForAnchorView:anchor_a filename:@"VeryLongTruncatedExampleFilename_2026_12_18.xlsx" font:font];
         [hover cancelForAnchorView:anchor_b];
-        [hover scheduleForAnchorView:anchor_b
-                          anchorRect:NSMakeRect(4, 0, 80, 28)
-                            filename:@"AnotherLongGalleryFilename_2026_12_18.pdf"
-                                font:font
-                          alignAbove:true];
+        [hover scheduleForAnchorView:anchor_b filename:@"AnotherLongGalleryFilename_2026_12_18.pdf" font:font];
         [hover cancelForAnchorView:anchor_b];
         [hover hideImmediately];
 
         [window close];
+    }
+}
+
+TEST_CASE("NCPanelFilenameHoverController places bubble below cursor and flips above near bottom edge")
+{
+    const NSRect visible = NSMakeRect(8.0, 8.0, 1424.0, 884.0);
+
+    SECTION("Standard mid-screen cursor places bubble below cursor without overlap")
+    {
+        const NSPoint cursor = NSMakePoint(400.0, 500.0);
+        const NSRect frame = [NCPanelFilenameHoverController bubbleFrameForCursorPoint:cursor
+                                                                            bubbleSize:NSMakeSize(260.0, 24.0)
+                                                                          visibleFrame:visible];
+        CHECK(frame.origin.x == 400.0);
+        CHECK(NSMaxY(frame) == 478.0);
+        CHECK(frame.size.width == 260.0);
+        CHECK(frame.size.height == 24.0);
+        CHECK(!NSPointInRect(cursor, frame));
+        CHECK(NSContainsRect(visible, frame));
+    }
+
+    SECTION("Near bottom edge flips single-line bubble above cursor")
+    {
+        const NSPoint cursor = NSMakePoint(400.0, 30.0);
+        const NSRect frame = [NCPanelFilenameHoverController bubbleFrameForCursorPoint:cursor
+                                                                            bubbleSize:NSMakeSize(260.0, 24.0)
+                                                                          visibleFrame:visible];
+        CHECK(frame.origin.x == 400.0);
+        CHECK(NSMinY(frame) == 40.0);
+        CHECK(!NSPointInRect(cursor, frame));
+        CHECK(NSContainsRect(visible, frame));
+    }
+
+    SECTION("Near bottom edge flips tall 4-line bubble above cursor")
+    {
+        const NSPoint cursor = NSMakePoint(400.0, 80.0);
+        const NSRect frame = [NCPanelFilenameHoverController bubbleFrameForCursorPoint:cursor
+                                                                            bubbleSize:NSMakeSize(520.0, 72.0)
+                                                                          visibleFrame:visible];
+        CHECK(NSMinY(frame) == 90.0);
+        CHECK(!NSPointInRect(cursor, frame));
+        CHECK(NSContainsRect(visible, frame));
+    }
+
+    SECTION("Near right edge and bottom-right corner clamps horizontally without overlapping cursor")
+    {
+        const NSPoint cursor = NSMakePoint(1400.0, 32.0);
+        const NSRect frame = [NCPanelFilenameHoverController bubbleFrameForCursorPoint:cursor
+                                                                            bubbleSize:NSMakeSize(300.0, 28.0)
+                                                                          visibleFrame:visible];
+        CHECK(NSMaxX(frame) == NSMaxX(visible));
+        CHECK(NSMinY(frame) == 42.0);
+        CHECK(!NSPointInRect(cursor, frame));
+        CHECK(NSContainsRect(visible, frame));
+    }
+
+    SECTION("Near left edge clamps horizontally to visible frame left bound")
+    {
+        const NSPoint cursor = NSMakePoint(2.0, 500.0);
+        const NSRect frame = [NCPanelFilenameHoverController bubbleFrameForCursorPoint:cursor
+                                                                            bubbleSize:NSMakeSize(220.0, 24.0)
+                                                                          visibleFrame:visible];
+        CHECK(NSMinX(frame) == NSMinX(visible));
+        CHECK(NSMaxY(frame) == 478.0);
+        CHECK(NSContainsRect(visible, frame));
     }
 }

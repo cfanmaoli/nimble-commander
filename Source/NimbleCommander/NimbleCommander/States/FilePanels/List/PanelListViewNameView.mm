@@ -375,11 +375,7 @@ static bool HasNoModifiers(NSEvent *_event)
     const NSRect text_rect = [self calculateTextSegmentFromBounds:self.bounds andGeometry:list_view.geometry];
     const CGFloat full_width = [m_Filename sizeWithAttributes:@{NSFontAttributeName: list_view.font}].width;
     if( full_width > text_rect.size.width + 0.5 ) {
-        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self
-                                                          anchorRect:text_rect
-                                                            filename:m_Filename
-                                                                font:list_view.font
-                                                          alignAbove:false];
+        [NCPanelFilenameHoverController.shared scheduleForAnchorView:self filename:m_Filename font:list_view.font];
     }
     else {
         [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
