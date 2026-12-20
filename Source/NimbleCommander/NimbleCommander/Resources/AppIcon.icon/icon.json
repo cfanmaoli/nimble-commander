@@ -29,7 +29,7 @@
       "layers": [
         {
           "name": "ShutterLight",
-          "image-name": "shutter-light.png",
+          "image-name": "shutter-light.svg",
           "hidden-specializations": [
             {
               "value": false
@@ -47,7 +47,7 @@
         },
         {
           "name": "ShutterDark",
-          "image-name": "shutter-dark.png",
+          "image-name": "shutter-dark.svg",
           "hidden-specializations": [
             {
               "value": true
@@ -61,7 +61,7 @@
         },
         {
           "name": "ShutterTinted",
-          "image-name": "shutter-tinted.png",
+          "image-name": "shutter-tinted.svg",
           "hidden-specializations": [
             {
               "value": true
@@ -89,7 +89,7 @@
       "layers": [
         {
           "name": "LabelLight",
-          "image-name": "label-light.png",
+          "image-name": "label-light.svg",
           "hidden-specializations": [
             {
               "value": false
@@ -107,7 +107,7 @@
         },
         {
           "name": "LabelDark",
-          "image-name": "label-dark.png",
+          "image-name": "label-dark.svg",
           "hidden-specializations": [
             {
               "value": true
@@ -121,7 +121,7 @@
         },
         {
           "name": "LabelTinted",
-          "image-name": "label-tinted.png",
+          "image-name": "label-tinted.svg",
           "hidden-specializations": [
             {
               "value": true
@@ -149,7 +149,7 @@
       "layers": [
         {
           "name": "ShellLight",
-          "image-name": "shell-light.png",
+          "image-name": "shell-light.svg",
           "hidden-specializations": [
             {
               "value": false
@@ -167,7 +167,7 @@
         },
         {
           "name": "ShellDark",
-          "image-name": "shell-dark.png",
+          "image-name": "shell-dark.svg",
           "hidden-specializations": [
             {
               "value": true
@@ -181,7 +181,7 @@
         },
         {
           "name": "ShellTinted",
-          "image-name": "shell-tinted.png",
+          "image-name": "shell-tinted.svg",
           "hidden-specializations": [
             {
               "value": true
