@@ -274,6 +274,34 @@ NSArray *BuildThemeSettingsNodesTree()
         SpawnColorNode(
             NSLocalizedStringFromTable(@"Syntax color - preprocessor", @"Preferences", "Theme settings entry title"),
             "viewerTextSyntaxPreprocessorColor"),
+        SpawnColorNode(NSLocalizedStringFromTable(@"Syntax color - type", @"Preferences", "Theme settings entry title"),
+                       "viewerTextSyntaxTypeColor"),
+        SpawnColorNode(
+            NSLocalizedStringFromTable(@"Syntax color - function", @"Preferences", "Theme settings entry title"),
+            "viewerTextSyntaxFunctionColor"),
+        SpawnColorNode(
+            NSLocalizedStringFromTable(@"Syntax color - property", @"Preferences", "Theme settings entry title"),
+            "viewerTextSyntaxPropertyColor"),
+        SpawnColorNode(
+            NSLocalizedStringFromTable(@"Syntax color - constant", @"Preferences", "Theme settings entry title"),
+            "viewerTextSyntaxConstantColor"),
+        SpawnColorNode(
+            NSLocalizedStringFromTable(@"Syntax color - escape", @"Preferences", "Theme settings entry title"),
+            "viewerTextSyntaxEscapeColor"),
+        SpawnColorNode(
+            NSLocalizedStringFromTable(@"Syntax color - punctuation", @"Preferences", "Theme settings entry title"),
+            "viewerTextSyntaxPunctuationColor"),
+        SpawnColorNode(NSLocalizedStringFromTable(@"Syntax color - tag", @"Preferences", "Theme settings entry title"),
+                       "viewerTextSyntaxTagColor"),
+        SpawnColorNode(
+            NSLocalizedStringFromTable(@"Syntax color - attribute", @"Preferences", "Theme settings entry title"),
+            "viewerTextSyntaxAttributeColor"),
+        SpawnColorNode(
+            NSLocalizedStringFromTable(@"Syntax color - diff added", @"Preferences", "Theme settings entry title"),
+            "viewerTextSyntaxDiffAddColor"),
+        SpawnColorNode(
+            NSLocalizedStringFromTable(@"Syntax color - diff deleted", @"Preferences", "Theme settings entry title"),
+            "viewerTextSyntaxDiffDeleteColor"),
         SpawnColorNode(NSLocalizedStringFromTable(@"Selection color", @"Preferences", "Theme settings entry title"),
                        "viewerSelectionColor"),
         SpawnColorNode(NSLocalizedStringFromTable(@"Background color", @"Preferences", "Theme settings entry title"),

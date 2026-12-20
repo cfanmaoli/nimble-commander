@@ -2,7 +2,7 @@
 #include "Tests.h"
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <NimbleCommander/Core/ConfigBackedNetworkConnectionsManager.h>
 #include <Utility/NativeFSManager.h>
 #include <future>

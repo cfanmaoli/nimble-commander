@@ -325,7 +325,8 @@ static nc::panel::QuickLookVFSBridge *g_QLVFSBridgeInstance = nullptr;
 
 - (NCPanelQLPanelAdaptor *)QLPanelAdaptor
 {
-    static const auto instance = [[NCPanelQLPanelAdaptor alloc] initWithBridge:[self QLVFSBridge]];
+    static const auto instance = [[NCPanelQLPanelAdaptor alloc] initWithBridge:[self QLVFSBridge]
+                                                                        config:GlobalConfig()];
     return instance;
 }
 

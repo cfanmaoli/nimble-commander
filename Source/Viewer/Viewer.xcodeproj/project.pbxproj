@@ -10,7 +10,6 @@
 		CF26778A2C1E03FD00EE8F06 /* FileSettingsStorage.h in Headers */ = {isa = PBXBuildFile; fileRef = CF2677892C1E03FD00EE8F06 /* FileSettingsStorage.h */; };
 		CF3989B62B41707F006103C1 /* libBase.a in Frameworks */ = {isa = PBXBuildFile; fileRef = CF3989B52B41707F006103C1 /* libBase.a */; };
 		CF46FEFF255EF4480095FC73 /* Internal.h in Headers */ = {isa = PBXBuildFile; fileRef = CF46FEFE255EF4480095FC73 /* Internal.h */; };
-		CF5BF7832BF90FF20057C92E /* Document.h in Headers */ = {isa = PBXBuildFile; fileRef = CF5BF7822BF90FF20057C92E /* Document.h */; };
 		CF5BF78B2BFA12F70057C92E /* Style.h in Headers */ = {isa = PBXBuildFile; fileRef = CF5BF78A2BFA12F70057C92E /* Style.h */; };
 		CF5BF7942BFBCA030057C92E /* LexerSettings.h in Headers */ = {isa = PBXBuildFile; fileRef = CF5BF7932BFBCA030057C92E /* LexerSettings.h */; };
 		CF5BF7962BFBD9480057C92E /* Highlighter.h in Headers */ = {isa = PBXBuildFile; fileRef = CF5BF7952BFBD9480057C92E /* Highlighter.h */; };
@@ -93,9 +92,6 @@
 		CF3989B52B41707F006103C1 /* libBase.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; path = libBase.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		CF46FEFE255EF4480095FC73 /* Internal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Internal.h; path = source/Internal.h; sourceTree = "<group>"; };
 		CF46FF03255EF4690095FC73 /* Bundle.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = Bundle.h; path = include/Viewer/Bundle.h; sourceTree = "<group>"; };
-		CF5BF7822BF90FF20057C92E /* Document.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Document.h; path = include/Viewer/Highlighting/Document.h; sourceTree = "<group>"; };
-		CF5BF7852BF910100057C92E /* Document.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Document.cpp; path = source/Highlighting/Document.cpp; sourceTree = "<group>"; };
-		CF5BF7872BF9209E0057C92E /* hlDocument_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = hlDocument_UT.cpp; path = tests/hlDocument_UT.cpp; sourceTree = "<group>"; };
 		CF5BF78A2BFA12F70057C92E /* Style.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Style.h; path = include/Viewer/Highlighting/Style.h; sourceTree = "<group>"; };
 		CF5BF78C2BFA13A80057C92E /* Style.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Style.cpp; path = source/Highlighting/Style.cpp; sourceTree = "<group>"; };
 		CF5BF78E2BFA19F50057C92E /* hlStyle_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = hlStyle_UT.cpp; path = tests/hlStyle_UT.cpp; sourceTree = "<group>"; };
@@ -111,6 +107,7 @@
 		CF5BF7AF2BFE855E0057C92E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = tests/Info.plist; sourceTree = "<group>"; };
 		CF5BF7B72BFE8B3B0057C92E /* Client.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = Client.h; path = include/Viewer/Highlighting/Client.h; sourceTree = "<group>"; };
 		CF5BF7B82BFE8B540057C92E /* Client.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Client.cpp; path = source/Highlighting/Client.cpp; sourceTree = "<group>"; };
+		DE7E00020000000000000001 /* ClientInternal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ClientInternal.h; path = source/Highlighting/ClientInternal.h; sourceTree = "<group>"; };
 		CF5BF7C12BFFDD240057C92E /* hlClient_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = hlClient_UT.cpp; path = tests/hlClient_UT.cpp; sourceTree = "<group>"; };
 		CF5BF7C32C0B41F80057C92E /* TextModeWorkingSetHighlighting.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TextModeWorkingSetHighlighting.h; path = include/Viewer/TextModeWorkingSetHighlighting.h; sourceTree = "<group>"; };
 		CF5BF7C52C0B42260057C92E /* TextModeWorkingSetHighlighting.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = TextModeWorkingSetHighlighting.cpp; path = source/TextModeWorkingSetHighlighting.cpp; sourceTree = "<group>"; };
@@ -223,7 +220,6 @@
 			isa = PBXGroup;
 			children = (
 				CF5BF7B72BFE8B3B0057C92E /* Client.h */,
-				CF5BF7822BF90FF20057C92E /* Document.h */,
 				CF2677892C1E03FD00EE8F06 /* FileSettingsStorage.h */,
 				CF5BF7952BFBD9480057C92E /* Highlighter.h */,
 				CF5BF7932BFBCA030057C92E /* LexerSettings.h */,
@@ -237,7 +233,7 @@
 			isa = PBXGroup;
 			children = (
 				CF5BF7B82BFE8B540057C92E /* Client.cpp */,
-				CF5BF7852BF910100057C92E /* Document.cpp */,
+				DE7E00020000000000000001 /* ClientInternal.h */,
 				CF26778B2C1E041400EE8F06 /* FileSettingsStorage.cpp */,
 				CF5BF7972BFBD9510057C92E /* Highlighter.cpp */,
 				CF5BF7912BFBC9F90057C92E /* LexerSettings.cpp */,
@@ -371,7 +367,6 @@
 				CF24E1D1227F0B2400C166FA /* HexModeLayout_UT.cpp */,
 				CF9BF9052269FD7000AD36D9 /* HexModeProcessing_UT.cpp */,
 				CF5BF7C12BFFDD240057C92E /* hlClient_UT.cpp */,
-				CF5BF7872BF9209E0057C92E /* hlDocument_UT.cpp */,
 				CF26778D2C1E0A0E00EE8F06 /* hlFileSettingsStorage_UT.cpp */,
 				CF5BF7992BFBDF1F0057C92E /* hlHighlighter_UT.cpp */,
 				CF5BF79B2BFD39A60057C92E /* hlLexerSettings_UT.cpp */,
@@ -418,7 +413,6 @@
 				CF5BF7C82C0B89B40057C92E /* SettingsStorage.h in Headers */,
 				CF46FEFF255EF4480095FC73 /* Internal.h in Headers */,
 				CF5BF7942BFBCA030057C92E /* LexerSettings.h in Headers */,
-				CF5BF7832BF90FF20057C92E /* Document.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -639,6 +633,7 @@
 				INFOPLIST_FILE = resources/Highlighter.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Highlighter;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2024 Michael G. Kazakov. All rights reserved.";
+				OTHER_LDFLAGS = "-lfmt -ltree-sitter-pack -lyyjson";
 				PRODUCT_BUNDLE_IDENTIFIER = com.magnumbytes.NimbleCommander.Highlighter;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -652,14 +647,17 @@
 				CODE_SIGN_ENTITLEMENTS = resources/Highlighter.entitlements;
 				CODE_SIGN_IDENTITY = "";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				DEPLOYMENT_POSTPROCESSING = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = resources/Highlighter.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Highlighter;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2024 Michael G. Kazakov. All rights reserved.";
+				OTHER_LDFLAGS = "-lfmt -ltree-sitter-pack -lyyjson";
 				PRODUCT_BUNDLE_IDENTIFIER = com.magnumbytes.NimbleCommander.Highlighter;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
+				STRIP_INSTALLED_PRODUCT = YES;
 			};
 			name = Release;
 		};

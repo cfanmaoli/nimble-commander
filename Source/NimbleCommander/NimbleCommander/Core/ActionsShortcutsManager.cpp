@@ -1,7 +1,8 @@
 // Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ActionsShortcutsManager.h"
+#include <algorithm>
 #include <Config/Config.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <cassert>
 #include <ranges>
 
@@ -67,7 +68,7 @@ std::optional<std::string_view> ActionsShortcutsManager::ActionFromTag(int _tag)
 
 void ActionsShortcutsManager::ReadOverrideFromConfig()
 {
-    using namespace rapidjson;
+    using namespace nc::config;
 
     auto v = m_Config.Get(g_OverridesConfigPath);
     if( v.GetType() != kObjectType )
@@ -87,11 +88,11 @@ void ActionsShortcutsManager::ReadOverrideFromConfig()
         }
         if( it->value.GetType() == kArrayType ) {
             Shortcuts shortcuts;
-            const unsigned shortcuts_size = it->value.Size();
-            for( unsigned idx = 0; idx < shortcuts_size; ++idx ) {
+            const size_t shortcuts_size = it->value.Size();
+            for( size_t idx = 0; idx < shortcuts_size; ++idx ) {
                 const auto &shortcut = it->value[idx];
                 if( shortcut.IsString() )
-                    shortcuts.push_back(Shortcut{shortcut.GetString()});
+                    shortcuts.emplace_back(shortcut.GetString());
             }
             m_ShortcutsOverrides[att->second] = SanitizedShortcuts(shortcuts);
         }
@@ -243,8 +244,7 @@ void ActionsShortcutsManager::RevertToDefaults()
 
 void ActionsShortcutsManager::WriteOverridesToConfig() const
 {
-    using namespace rapidjson;
-    nc::config::Value overrides{kObjectType};
+    nc::config::Value overrides{nc::config::kObjectType};
 
     for( auto &i : m_OriginalOrderedActions ) {
         const auto scover = m_ShortcutsOverrides.find(i.second);
@@ -253,16 +253,14 @@ void ActionsShortcutsManager::WriteOverridesToConfig() const
         }
         if( scover->second.size() < 2 ) {
             const std::string shortcut = scover->second.empty() ? std::string{} : scover->second.front().ToPersString();
-            overrides.AddMember(nc::config::MakeStandaloneString(i.first),
-                                nc::config::MakeStandaloneString(shortcut),
-                                nc::config::g_CrtAllocator);
+            overrides.AddMember(nc::config::MakeStandaloneString(i.first), nc::config::MakeStandaloneString(shortcut));
         }
         else {
-            nc::config::Value shortcuts{kArrayType};
+            nc::config::Value shortcuts{nc::config::kArrayType};
             for( const Shortcut &sc : scover->second ) {
-                shortcuts.PushBack(nc::config::MakeStandaloneString(sc.ToPersString()), nc::config::g_CrtAllocator);
+                shortcuts.PushBack(nc::config::MakeStandaloneString(sc.ToPersString()));
             }
-            overrides.AddMember(nc::config::MakeStandaloneString(i.first), shortcuts, nc::config::g_CrtAllocator);
+            overrides.AddMember(nc::config::MakeStandaloneString(i.first), std::move(shortcuts));
         }
     }
 

@@ -47,13 +47,12 @@
 		CF0A49B2250D685D008EC7B0 /* BlinkScheduler_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = BlinkScheduler_UT.cpp; path = tests/BlinkScheduler_UT.cpp; sourceTree = "<group>"; };
 		CF1846F51E3F1FC8008B7C9F /* VerticallyCenteredTextFieldCell.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = VerticallyCenteredTextFieldCell.h; path = include/Utility/VerticallyCenteredTextFieldCell.h; sourceTree = "<group>"; };
 		CF1846F71E3F1FD1008B7C9F /* VerticallyCenteredTextFieldCell.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = VerticallyCenteredTextFieldCell.mm; path = source/VerticallyCenteredTextFieldCell.mm; sourceTree = "<group>"; };
-		CF1E3D091D57562800609ADB /* ButtonWithTextColor.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ButtonWithTextColor.h; path = include/Utility/ButtonWithTextColor.h; sourceTree = "<group>"; };
-		CF1E3D0B1D57563100609ADB /* ButtonWithTextColor.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ButtonWithTextColor.mm; path = source/ButtonWithTextColor.mm; sourceTree = "<group>"; };
 		CF22060A27C2644B008EDE3A /* HexadecimalColor_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = HexadecimalColor_UT.mm; path = tests/HexadecimalColor_UT.mm; sourceTree = "<group>"; };
 		CF233AF2219E7E9600693E1A /* default.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = default.xcconfig; path = config/default.xcconfig; sourceTree = "<group>"; };
 		CF233AF3219E7E9600693E1A /* tests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = tests.xcconfig; path = config/tests.xcconfig; sourceTree = "<group>"; };
 		CF24E1F32288A9FB00C166FA /* ActionShortcut.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ActionShortcut.h; path = include/Utility/ActionShortcut.h; sourceTree = "<group>"; };
 		CF24E1F52288AA0500C166FA /* ActionShortcut.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ActionShortcut.mm; path = source/ActionShortcut.mm; sourceTree = "<group>"; };
+		A17E20260000000000000035 /* Pinyin_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = Pinyin_UT.mm; path = tests/Pinyin_UT.mm; sourceTree = "<group>"; };
 		CF24E1F7228B525000C166FA /* ActionShortcut_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ActionShortcut_UT.mm; path = tests/ActionShortcut_UT.mm; sourceTree = "<group>"; };
 		CF26DE2821D3EFEE003F0E93 /* TemporaryFileStorageImpl.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TemporaryFileStorageImpl.h; path = include/Utility/TemporaryFileStorageImpl.h; sourceTree = "<group>"; };
 		CF26DE2921D3EFEE003F0E93 /* TemporaryFileStorage.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TemporaryFileStorage.h; path = include/Utility/TemporaryFileStorage.h; sourceTree = "<group>"; };
@@ -157,8 +156,6 @@
 		CFC5462E2136DB4100D288A4 /* UnitTests_main.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = UnitTests_main.cpp; path = tests/UnitTests_main.cpp; sourceTree = SOURCE_ROOT; };
 		CFD3CAF01DA4AD2A006DA143 /* KeychainServices.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = KeychainServices.h; path = include/Utility/KeychainServices.h; sourceTree = "<group>"; };
 		CFD3CAF21DA4AD32006DA143 /* KeychainServices.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = KeychainServices.cpp; path = source/KeychainServices.cpp; sourceTree = "<group>"; };
-		CFD62BD11C9A679F0021EE7F /* NSObject+MassObserving.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = "NSObject+MassObserving.h"; path = "include/Utility/NSObject+MassObserving.h"; sourceTree = "<group>"; };
-		CFD62BD31C9A67A60021EE7F /* NSObject+MassObserving.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "NSObject+MassObserving.mm"; path = "source/NSObject+MassObserving.mm"; sourceTree = "<group>"; };
 		CFD62BD51C9A6B4B0021EE7F /* FontCache.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FontCache.h; path = include/Utility/FontCache.h; sourceTree = "<group>"; };
 		CFD62BD71C9A6B630021EE7F /* FontCache.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = FontCache.cpp; path = source/FontCache.cpp; sourceTree = "<group>"; };
 		CFD62BD91C9A6BE30021EE7F /* FontExtras.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FontExtras.h; path = include/Utility/FontExtras.h; sourceTree = "<group>"; };
@@ -169,13 +166,17 @@
 		CFD62BF61C9A799B0021EE7F /* NSView+Sugar.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "NSView+Sugar.mm"; path = "source/NSView+Sugar.mm"; sourceTree = "<group>"; };
 		CFD62BF81C9A7A860021EE7F /* NSTimer+Tolerance.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = "NSTimer+Tolerance.h"; path = "include/Utility/NSTimer+Tolerance.h"; sourceTree = "<group>"; };
 		CFD62BFA1C9A7A8D0021EE7F /* NSTimer+Tolerance.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "NSTimer+Tolerance.mm"; path = "source/NSTimer+Tolerance.mm"; sourceTree = "<group>"; };
+		A17E20260000000000000031 /* Process.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Process.h; path = include/Utility/Process.h; sourceTree = "<group>"; };
+		A17E20260000000000000032 /* Process.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Process.cpp; path = source/Process.cpp; sourceTree = "<group>"; };
+		A17E20260000000000000033 /* FilenameTextStorage.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FilenameTextStorage.h; path = include/Utility/FilenameTextStorage.h; sourceTree = "<group>"; };
+		A17E20260000000000000034 /* FilenameTextStorage.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FilenameTextStorage.mm; path = source/FilenameTextStorage.mm; sourceTree = "<group>"; };
+		B17E20260000000000000011 /* Pinyin.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Pinyin.h; path = include/Utility/Pinyin.h; sourceTree = "<group>"; };
+		A17E20260000000000000012 /* Pinyin.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = Pinyin.mm; path = source/Pinyin.mm; sourceTree = "<group>"; };
 		CFD62BFC1C9A84500021EE7F /* StringExtras.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = StringExtras.h; path = include/Utility/StringExtras.h; sourceTree = "<group>"; };
 		CFD62BFE1C9A84570021EE7F /* StringExtras.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = StringExtras.mm; path = source/StringExtras.mm; sourceTree = "<group>"; };
 		CFD62C001C9A87170021EE7F /* FontExtras.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FontExtras.mm; path = source/FontExtras.mm; sourceTree = "<group>"; };
 		CFD62C021C9A89B50021EE7F /* NSMenu+Hierarchical.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = "NSMenu+Hierarchical.h"; path = "include/Utility/NSMenu+Hierarchical.h"; sourceTree = "<group>"; };
 		CFD62C041C9A89BD0021EE7F /* NSMenu+Hierarchical.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = "NSMenu+Hierarchical.mm"; path = "source/NSMenu+Hierarchical.mm"; sourceTree = "<group>"; };
-		CFD62C061C9A95240021EE7F /* SyncMessageBox.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SyncMessageBox.h; path = include/Utility/SyncMessageBox.h; sourceTree = "<group>"; };
-		CFD62C081C9A952C0021EE7F /* SyncMessageBox.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = SyncMessageBox.mm; path = source/SyncMessageBox.mm; sourceTree = "<group>"; };
 		CFD62C0F1C9AB4770021EE7F /* FSEventsDirUpdate.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = FSEventsDirUpdate.cpp; path = source/FSEventsDirUpdate.cpp; sourceTree = "<group>"; };
 		CFD62C111C9AB47F0021EE7F /* FSEventsDirUpdate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FSEventsDirUpdate.h; path = include/Utility/FSEventsDirUpdate.h; sourceTree = "<group>"; };
 		CFD62C151C9AEC9D0021EE7F /* NativeFSManager.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = NativeFSManager.h; path = include/Utility/NativeFSManager.h; sourceTree = "<group>"; };
@@ -250,6 +251,7 @@
 			children = (
 				CFF762372EDA3B6A002DD1EE /* _Utility_UT.mm */,
 				CFF762352EDA3946002DD1EE /* _Utility_UT.cpp */,
+				A17E20260000000000000035 /* Pinyin_UT.mm */,
 				CF24E1F7228B525000C166FA /* ActionShortcut_UT.mm */,
 				CF0A49B2250D685D008EC7B0 /* BlinkScheduler_UT.cpp */,
 				CF308F50213B7CC400915730 /* BriefOnDiskStorageImpl_UnitTests.cpp */,
@@ -313,7 +315,6 @@
 				CFDAC2281DFBD8690039A104 /* BlinkScheduler.h */,
 				CF308F2C213ABFAA00915730 /* BriefOnDiskStorage.h */,
 				CF308F32213ACD2500915730 /* BriefOnDiskStorageImpl.h */,
-				CF1E3D091D57562800609ADB /* ButtonWithTextColor.h */,
 				CF56C2D01DC3719000F0DF0F /* ByteCountFormatter.h */,
 				CF0A49AA250D2C6F008EC7B0 /* CharInfo.h */,
 				CF34BEEE1E225EB3006A6B72 /* ColoredSeparatorLine.h */,
@@ -344,7 +345,6 @@
 				CF3E6DF41E386F52002B4AAD /* NSEventModifierFlagsHolder.h */,
 				CF6BFA8C2D2B383800257029 /* NSMenu+ActionsShortcutsManager.h */,
 				CFD62C021C9A89B50021EE7F /* NSMenu+Hierarchical.h */,
-				CFD62BD11C9A679F0021EE7F /* NSObject+MassObserving.h */,
 				CFD62BF81C9A7A860021EE7F /* NSTimer+Tolerance.h */,
 				CFD62BF41C9A79910021EE7F /* NSView+Sugar.h */,
 				CF960E191C992F2C001D8B02 /* ObjCpp.h */,
@@ -353,8 +353,10 @@
 				CFD62C1D1C9B01320021EE7F /* SheetWithHotkeys.h */,
 				CFC4F9711F0DEA3D0000B3EE /* SimpleComboBoxPersistentDataSource.h */,
 				CF71BCE12932387600997E0F /* SpdLogWindow.h */,
+				A17E20260000000000000031 /* Process.h */,
+				A17E20260000000000000033 /* FilenameTextStorage.h */,
+				B17E20260000000000000011 /* Pinyin.h */,
 				CFD62BFC1C9A84500021EE7F /* StringExtras.h */,
-				CFD62C061C9A95240021EE7F /* SyncMessageBox.h */,
 				CF960E1B1C992F2C001D8B02 /* SystemInformation.h */,
 				CF5D1DC52B52B9D900750174 /* Tags.h */,
 				CF26DE2921D3EFEE003F0E93 /* TemporaryFileStorage.h */,
@@ -383,7 +385,6 @@
 				CFDAC22A1DFBD8740039A104 /* BlinkScheduler.cpp */,
 				CF308F2E213ABFB300915730 /* BriefOnDiskStorage.cpp */,
 				CF308F30213ACD1900915730 /* BriefOnDiskStorageImpl.cpp */,
-				CF1E3D0B1D57563100609ADB /* ButtonWithTextColor.mm */,
 				CF56C2D21DC3719F00F0DF0F /* ByteCountFormatter.mm */,
 				CF0A49AC250D2C83008EC7B0 /* CharInfo.cpp */,
 				CF34BEF01E225EB9006A6B72 /* ColoredSeparatorLine.mm */,
@@ -415,7 +416,6 @@
 				CF371DAB2D1849FF0034EB3F /* NSEventModifierFlagsHolder.mm */,
 				CF6BFA8D2D2B385A00257029 /* NSMenu+ActionsShortcutsManager.mm */,
 				CFD62C041C9A89BD0021EE7F /* NSMenu+Hierarchical.mm */,
-				CFD62BD31C9A67A60021EE7F /* NSObject+MassObserving.mm */,
 				CFD62BFA1C9A7A8D0021EE7F /* NSTimer+Tolerance.mm */,
 				CFD62BF61C9A799B0021EE7F /* NSView+Sugar.mm */,
 				CF46524E269103D90085840A /* ObjCpp.mm */,
@@ -424,8 +424,10 @@
 				CFD62C1F1C9B013A0021EE7F /* SheetWithHotkeys.mm */,
 				CFC4F9731F0DEA4E0000B3EE /* SimpleComboBoxPersistentDataSource.mm */,
 				CF71BCE22932389100997E0F /* SpdLogWindow.mm */,
+				A17E20260000000000000032 /* Process.cpp */,
+				A17E20260000000000000034 /* FilenameTextStorage.mm */,
+				A17E20260000000000000012 /* Pinyin.mm */,
 				CFD62BFE1C9A84570021EE7F /* StringExtras.mm */,
-				CFD62C081C9A952C0021EE7F /* SyncMessageBox.mm */,
 				CF960E271C992F35001D8B02 /* SystemInformation.mm */,
 				CF5D1DC62B52B9E900750174 /* Tags.cpp */,
 				CF26DE2C21D3F033003F0E93 /* TemporaryFileStorage.cpp */,

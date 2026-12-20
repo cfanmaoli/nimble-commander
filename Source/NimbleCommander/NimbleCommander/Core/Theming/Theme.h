@@ -6,18 +6,9 @@
 #include <vector>
 #include <Cocoa/Cocoa.h>
 #include "Appearance.h"
-#include <swift/bridging>
-
-namespace rapidjson {
-template <typename E, typename A>
-class GenericValue;
-template <typename C>
-struct UTF8;
-class CrtAllocator;
-} // namespace rapidjson
 
 namespace nc::config {
-using Value = rapidjson::GenericValue<rapidjson::UTF8<char>, rapidjson::CrtAllocator>;
+class Value;
 }
 
 namespace nc::panel {
@@ -30,12 +21,12 @@ class Theme;
 class ThemesManager;
 
 /**
- * Thread-safe.
- * Returned reference should not be stored.
+ * Thread-safe. Returns a snapshot shared pointer that keeps the Theme alive safely across
+ * concurrent theme switches without delayed-release hacks.
  */
-const Theme &CurrentTheme() noexcept;
+std::shared_ptr<const Theme> CurrentTheme() noexcept;
 
-class SWIFT_UNSAFE_REFERENCE Theme
+class Theme
 {
 public:
     Theme(const nc::config::Value &_theme_data, const nc::config::Value &_backup_theme_data);
@@ -170,6 +161,16 @@ public:
     [[nodiscard]] NSColor *ViewerTextSyntaxIdentifierColor() const noexcept;
     [[nodiscard]] NSColor *ViewerTextSyntaxNumberColor() const noexcept;
     [[nodiscard]] NSColor *ViewerTextSyntaxStringColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxTypeColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxFunctionColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxPropertyColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxConstantColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxEscapeColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxPunctuationColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxTagColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxAttributeColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxDiffAddColor() const noexcept;
+    [[nodiscard]] NSColor *ViewerTextSyntaxDiffDeleteColor() const noexcept;
     [[nodiscard]] NSColor *ViewerSelectionColor() const noexcept;
     [[nodiscard]] NSColor *ViewerBackgroundColor() const noexcept;
 

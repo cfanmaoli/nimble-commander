@@ -4,6 +4,7 @@
 #include <Cocoa/Cocoa.h>
 #include <memory>
 #include <filesystem>
+#include <vector>
 
 namespace nc::viewer {
 class DataBackend;
@@ -74,5 +75,10 @@ class DataBackend;
  * Updates the current language syntax used for highlighting.
  */
 - (void)setHighlightingLanguage:(const std::string &)_language;
+
+/**
+ * Updates secondary search match highlight ranges (global file byte ranges, sorted).
+ */
+- (void)setSearchHighlightRanges:(const std::vector<CFRange> &)_ranges;
 
 @end

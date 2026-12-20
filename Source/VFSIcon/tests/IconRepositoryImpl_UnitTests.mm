@@ -9,34 +9,62 @@
 #include "Tests.h"
 
 using namespace nc::vfsicon;
-using ::testing::_;
-using ::testing::AnyNumber;
-using ::testing::NiceMock;
-using ::testing::Return;
 using base = detail::IconRepositoryImplBase;
 
 namespace {
 
-struct IconBuilderMock : IconBuilder {
-    MOCK_METHOD2(LookupExistingIcon, LookupResult(const VFSListingItem &, int));
-    MOCK_METHOD3(BuildRealIcon, BuildResult(const VFSListingItem &, int, const CancelChecker &));
+struct FakeIconBuilder final : IconBuilder {
+    std::function<LookupResult(const VFSListingItem &, int)> on_lookup;
+    std::function<BuildResult(const VFSListingItem &, int, const CancelChecker &)> on_build;
+    int lookup_calls = 0;
+    int build_calls = 0;
+
+    LookupResult LookupExistingIcon(const VFSListingItem &_item, int _icon_px_size) override
+    {
+        ++lookup_calls;
+        return on_lookup ? on_lookup(_item, _icon_px_size) : LookupResult{};
+    }
 
     void BuildRealIconAsync(const VFSListingItem &_item,
                             int _icon_px_size,
                             BuildCallback _callback,
                             const CancelChecker &_cancel_checker) override
     {
-        _callback(BuildRealIcon(_item, _icon_px_size, _cancel_checker));
+        ++build_calls;
+        _callback(on_build ? on_build(_item, _icon_px_size, _cancel_checker) : BuildResult{});
     }
 };
 
-struct ExecutorMock : base::Executor {
-    MOCK_METHOD1(Execute, void(std::function<void()>));
+struct FakeExecutor final : base::Executor {
+    std::function<void(std::function<void()>)> on_execute;
+    int execute_calls = 0;
+
+    void Execute(std::function<void()> _block) override
+    {
+        ++execute_calls;
+        if( on_execute )
+            on_execute(std::move(_block));
+    }
 };
 
-struct LimitedConcurrentQueueMock : base::LimitedConcurrentQueue {
-    MOCK_METHOD1(Execute, void(std::function<void()>));
-    MOCK_CONST_METHOD0(QueueLength, int());
+struct FakeLimitedConcurrentQueue final : base::LimitedConcurrentQueue {
+    std::function<void(std::function<void()>)> on_execute;
+    std::function<int()> on_queue_length;
+    int execute_calls = 0;
+    int queue_length_calls = 0;
+
+    void Execute(std::function<void()> _block) override
+    {
+        ++execute_calls;
+        if( on_execute )
+            on_execute(std::move(_block));
+    }
+
+    [[nodiscard]] int QueueLength() const override
+    {
+        ++const_cast<FakeLimitedConcurrentQueue *>(this)->queue_length_calls;
+        return on_queue_length ? on_queue_length() : 0;
+    }
 };
 
 } // namespace
@@ -47,55 +75,54 @@ static IconBuilder::BuildResult CookSomeBuildResult();
 
 TEST_CASE("IconRepositoryImpl allocates a valid slot")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<NiceMock<LimitedConcurrentQueueMock>>();
-    EXPECT_CALL(*icon_builder, LookupExistingIcon);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
 
     const auto key = repository.Register(CookListingItem());
 
     CHECK(repository.IsValidSlot(key));
+    CHECK(icon_builder->lookup_calls == 1);
 }
 
 TEST_CASE("IconRepositoryImpl tracks its capacity")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<NiceMock<LimitedConcurrentQueueMock>>();
-    EXPECT_CALL(*icon_builder, LookupExistingIcon);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
     const auto some_big_max_length = 500;
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor, some_big_max_length, 1};
 
     const auto item = CookListingItem();
     CHECK(repository.IsValidSlot(repository.Register(item)) == true);
     CHECK(repository.IsValidSlot(repository.Register(item)) == false);
+    CHECK(icon_builder->lookup_calls == 1);
 }
 
 TEST_CASE("IconRepositoryImpl does lookup for existing icon when registering")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<LimitedConcurrentQueueMock>();
-
-    EXPECT_CALL(*icon_builder, LookupExistingIcon).Times(1);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
 
     repository.Register(CookListingItem());
+    CHECK(icon_builder->lookup_calls == 1);
 }
 
 TEST_CASE("IconRepositoryImpl returns lookup results got from IconBuilder")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<LimitedConcurrentQueueMock>();
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
 
     SECTION("only generic")
     {
         IconBuilder::LookupResult lr;
         lr.generic = [[NSImage alloc] init];
-        EXPECT_CALL(*icon_builder, LookupExistingIcon).WillRepeatedly(Return(lr));
+        icon_builder->on_lookup = [lr](const VFSListingItem &, int) { return lr; };
         IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
 
         const auto key = repository.Register(CookListingItem());
@@ -107,7 +134,7 @@ TEST_CASE("IconRepositoryImpl returns lookup results got from IconBuilder")
     {
         IconBuilder::LookupResult lr;
         lr.filetype = [[NSImage alloc] init];
-        EXPECT_CALL(*icon_builder, LookupExistingIcon).WillRepeatedly(Return(lr));
+        icon_builder->on_lookup = [lr](const VFSListingItem &, int) { return lr; };
         IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
 
         const auto key = repository.Register(CookListingItem());
@@ -119,7 +146,7 @@ TEST_CASE("IconRepositoryImpl returns lookup results got from IconBuilder")
     {
         IconBuilder::LookupResult lr;
         lr.thumbnail = [[NSImage alloc] init];
-        EXPECT_CALL(*icon_builder, LookupExistingIcon).WillRepeatedly(Return(lr));
+        icon_builder->on_lookup = [lr](const VFSListingItem &, int) { return lr; };
         IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
 
         const auto key = repository.Register(CookListingItem());
@@ -133,7 +160,7 @@ TEST_CASE("IconRepositoryImpl returns lookup results got from IconBuilder")
         lr.thumbnail = [[NSImage alloc] init];
         lr.filetype = [[NSImage alloc] init];
         lr.generic = [[NSImage alloc] init];
-        EXPECT_CALL(*icon_builder, LookupExistingIcon).WillRepeatedly(Return(lr));
+        icon_builder->on_lookup = [lr](const VFSListingItem &, int) { return lr; };
         IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
 
         const auto key = repository.Register(CookListingItem());
@@ -145,10 +172,9 @@ TEST_CASE("IconRepositoryImpl returns lookup results got from IconBuilder")
 
 TEST_CASE("IconRepositoryImpl returns a valid array of registered slot keys")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<LimitedConcurrentQueueMock>();
-    EXPECT_CALL(*icon_builder, LookupExistingIcon).Times(2);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
 
     const auto item = CookListingItem();
@@ -159,14 +185,14 @@ TEST_CASE("IconRepositoryImpl returns a valid array of registered slot keys")
     REQUIRE(all_keys.size() == 2);
     CHECK(all_keys[0] == key1);
     CHECK(all_keys[1] == key2);
+    CHECK(icon_builder->lookup_calls == 2);
 }
 
 TEST_CASE("IconRepositoryImpl makes an unregistered key invalid")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<LimitedConcurrentQueueMock>();
-    EXPECT_CALL(*icon_builder, LookupExistingIcon);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
 
     const auto key = repository.Register(CookListingItem());
@@ -174,14 +200,14 @@ TEST_CASE("IconRepositoryImpl makes an unregistered key invalid")
 
     CHECK(repository.IsValidSlot(key) == false);
     CHECK(repository.AllSlots().empty());
+    CHECK(icon_builder->lookup_calls == 1);
 }
 
 TEST_CASE("IconRepositoryImpl reuses unregistered keys")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<LimitedConcurrentQueueMock>();
-    EXPECT_CALL(*icon_builder, LookupExistingIcon).Times(AnyNumber());
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
 
     const auto item = CookListingItem();
@@ -205,43 +231,49 @@ TEST_CASE("IconRepositoryImpl reuses unregistered keys")
 
 TEST_CASE("IconRepositoryImpl passes the right icon size to IconBuilder")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<LimitedConcurrentQueueMock>();
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
     const auto px_size = 96;
-    EXPECT_CALL(*icon_builder, LookupExistingIcon(_, px_size));
+    int seen_px_size = 0;
+    icon_builder->on_lookup = [&](const VFSListingItem &, int _px_size) {
+        seen_px_size = _px_size;
+        return IconBuilder::LookupResult{};
+    };
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
     repository.SetPxSize(px_size);
     repository.Register(CookListingItem());
+    CHECK(icon_builder->lookup_calls == 1);
+    CHECK(seen_px_size == px_size);
 }
 
 TEST_CASE("IconRepositoryImpl uses a concurrent queue to produce real icons")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<NiceMock<LimitedConcurrentQueueMock>>();
-    EXPECT_CALL(*icon_builder, LookupExistingIcon);
-    EXPECT_CALL(*queue, Execute);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+    auto *const queue_ptr = queue.get();
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
     const auto item = CookListingItem();
     const auto key = repository.Register(item);
     repository.ScheduleIconProduction(key, item);
+    CHECK(icon_builder->lookup_calls == 1);
+    CHECK(queue_ptr->execute_calls == 1);
 }
 
 TEST_CASE("IconRepositoryImpl uses updated results from IconBuilder")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<NiceMock<LimitedConcurrentQueueMock>>();
-    EXPECT_CALL(*queue, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
-    EXPECT_CALL(*executor, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
-    EXPECT_CALL(*icon_builder, LookupExistingIcon);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+    queue->on_execute = [](const std::function<void()> &f) { f(); };
+    executor->on_execute = [](const std::function<void()> &f) { f(); };
 
     SECTION("Thumbnail passage")
     {
         IconBuilder::BuildResult br;
         br.thumbnail = [[NSImage alloc] init];
-        EXPECT_CALL(*icon_builder, BuildRealIcon).WillRepeatedly(Return(br));
+        icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
         IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
         const auto item = CookListingItem();
@@ -255,7 +287,7 @@ TEST_CASE("IconRepositoryImpl uses updated results from IconBuilder")
     {
         IconBuilder::BuildResult br;
         br.filetype = [[NSImage alloc] init];
-        EXPECT_CALL(*icon_builder, BuildRealIcon).WillRepeatedly(Return(br));
+        icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
         IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
         const auto item = CookListingItem();
@@ -269,53 +301,52 @@ TEST_CASE("IconRepositoryImpl uses updated results from IconBuilder")
 
 TEST_CASE("IconRepositoryImpl doesn't call IconBuilder concurrently for a single item")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<NiceMock<LimitedConcurrentQueueMock>>();
-    EXPECT_CALL(*queue, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
-    EXPECT_CALL(*executor, Execute).WillRepeatedly([](const std::function<void()> &) { /* no-op */ });
-    EXPECT_CALL(*icon_builder, LookupExistingIcon);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+    queue->on_execute = [](const std::function<void()> &f) { f(); };
+    executor->on_execute = [](const std::function<void()> &) { /* no-op */ };
 
-    const auto br = CookSomeBuildResult();
-    EXPECT_CALL(*icon_builder, BuildRealIcon).Times(1).WillRepeatedly(Return(br));
+    auto br = CookSomeBuildResult();
+    icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
     const auto item = CookListingItem();
     const auto key = repository.Register(item);
     repository.ScheduleIconProduction(key, item);
     repository.ScheduleIconProduction(key, item);
+    CHECK(icon_builder->build_calls == 1);
 }
 
 TEST_CASE("IconRepositoryImpl doesn't call IconBuilder again if entry didn't change")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<NiceMock<LimitedConcurrentQueueMock>>();
-    EXPECT_CALL(*queue, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
-    EXPECT_CALL(*executor, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
-    EXPECT_CALL(*icon_builder, LookupExistingIcon);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+    queue->on_execute = [](const std::function<void()> &f) { f(); };
+    executor->on_execute = [](const std::function<void()> &f) { f(); };
 
-    const auto br = CookSomeBuildResult();
-    EXPECT_CALL(*icon_builder, BuildRealIcon).Times(1).WillRepeatedly(Return(br));
+    auto br = CookSomeBuildResult();
+    icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
     const auto item = CookListingItem();
     const auto key = repository.Register(item);
     repository.ScheduleIconProduction(key, item);
     repository.ScheduleIconProduction(key, item);
+    CHECK(icon_builder->build_calls == 1);
 }
 
 TEST_CASE("IconRepositoryImpl call IconBuilder again if entry did change")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<NiceMock<LimitedConcurrentQueueMock>>();
-    EXPECT_CALL(*queue, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
-    EXPECT_CALL(*executor, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
-    EXPECT_CALL(*icon_builder, LookupExistingIcon);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+    queue->on_execute = [](const std::function<void()> &f) { f(); };
+    executor->on_execute = [](const std::function<void()> &f) { f(); };
 
-    const auto br = CookSomeBuildResult();
-    EXPECT_CALL(*icon_builder, BuildRealIcon).Times(2).WillRepeatedly(Return(br));
+    auto br = CookSomeBuildResult();
+    icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
     const auto item1 = CookListingItem(1234, 4567, 2467);
@@ -325,30 +356,32 @@ TEST_CASE("IconRepositoryImpl call IconBuilder again if entry did change")
     {
         const auto item2 = CookListingItem(3456, 4567, 2467);
         repository.ScheduleIconProduction(key, item2);
+        CHECK(icon_builder->build_calls == 2);
     }
     SECTION("Changed mtime")
     {
         const auto item2 = CookListingItem(1234, 3244, 2467);
         repository.ScheduleIconProduction(key, item2);
+        CHECK(icon_builder->build_calls == 2);
     }
     SECTION("Changed mode")
     {
         const auto item2 = CookListingItem(1234, 3244, 453);
         repository.ScheduleIconProduction(key, item2);
+        CHECK(icon_builder->build_calls == 2);
     }
 }
 
 TEST_CASE("IconRepositoryImpl calls a callback when icon changes")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<NiceMock<LimitedConcurrentQueueMock>>();
-    EXPECT_CALL(*queue, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
-    EXPECT_CALL(*executor, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
-    EXPECT_CALL(*icon_builder, LookupExistingIcon);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+    queue->on_execute = [](const std::function<void()> &f) { f(); };
+    executor->on_execute = [](const std::function<void()> &f) { f(); };
 
-    const auto br = CookSomeBuildResult();
-    EXPECT_CALL(*icon_builder, BuildRealIcon).Times(1).WillRepeatedly(Return(br));
+    auto br = CookSomeBuildResult();
+    icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
     const auto item = CookListingItem();
@@ -361,24 +394,25 @@ TEST_CASE("IconRepositoryImpl calls a callback when icon changes")
     };
     repository.SetUpdateCallback(callback);
     repository.ScheduleIconProduction(key, item);
+    CHECK(icon_builder->build_calls == 1);
     CHECK(called == true);
 }
 
 TEST_CASE("IconRepositoryImpl doesn't call a callback when icon is the same")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<NiceMock<LimitedConcurrentQueueMock>>();
-    EXPECT_CALL(*queue, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
-    EXPECT_CALL(*executor, Execute).WillRepeatedly([](const std::function<void()> &f) { f(); });
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+    queue->on_execute = [](const std::function<void()> &f) { f(); };
+    executor->on_execute = [](const std::function<void()> &f) { f(); };
     const auto img = [[NSImage alloc] init];
     IconBuilder::LookupResult lr;
     lr.thumbnail = img;
-    EXPECT_CALL(*icon_builder, LookupExistingIcon).WillRepeatedly(Return(lr));
+    icon_builder->on_lookup = [lr](const VFSListingItem &, int) { return lr; };
 
     IconBuilder::BuildResult br;
     br.thumbnail = img;
-    EXPECT_CALL(*icon_builder, BuildRealIcon).WillRepeatedly(Return(br));
+    icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
     const auto item = CookListingItem();
@@ -392,12 +426,11 @@ TEST_CASE("IconRepositoryImpl doesn't call a callback when icon is the same")
 
 TEST_CASE("IconRepositoryImpl doesn't call IconBuilder concurrently when prod queue is too long")
 {
-    const auto icon_builder = std::make_shared<IconBuilderMock>();
-    const auto executor = std::make_shared<ExecutorMock>();
-    auto queue = std::make_unique<NiceMock<LimitedConcurrentQueueMock>>();
-    EXPECT_CALL(*queue, Execute).Times(1);
-    EXPECT_CALL(*queue, QueueLength).WillOnce(Return(0)).WillOnce(Return(1));
-    EXPECT_CALL(*icon_builder, LookupExistingIcon).Times(2);
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+    auto *const queue_ptr = queue.get();
+    queue->on_queue_length = [queue_ptr] { return queue_ptr->queue_length_calls == 1 ? 0 : 1; };
 
     IconRepositoryImpl repository{icon_builder, std::move(queue), executor, 1};
     const auto item = CookListingItem();
@@ -405,6 +438,9 @@ TEST_CASE("IconRepositoryImpl doesn't call IconBuilder concurrently when prod qu
     const auto key2 = repository.Register(item);
     repository.ScheduleIconProduction(key1, item);
     repository.ScheduleIconProduction(key2, item);
+    CHECK(icon_builder->lookup_calls == 2);
+    CHECK(queue_ptr->queue_length_calls == 2);
+    CHECK(queue_ptr->execute_calls == 1);
 }
 
 TEST_CASE("IconRepositoryImpl teardown does not hang on stalled async builder and ignores late callbacks")
@@ -426,11 +462,9 @@ TEST_CASE("IconRepositoryImpl teardown does not hang on stalled async builder an
     };
 
     const auto icon_builder = std::make_shared<StalledIconBuilder>();
-    const auto executor = std::make_shared<ExecutorMock>();
+    const auto executor = std::make_shared<FakeExecutor>();
     std::vector<std::function<void()>> queued_ui_blocks;
-    EXPECT_CALL(*executor, Execute).WillRepeatedly([&](std::function<void()> f) {
-        queued_ui_blocks.emplace_back(std::move(f));
-    });
+    executor->on_execute = [&](std::function<void()> f) { queued_ui_blocks.emplace_back(std::move(f)); };
 
     bool updated = false;
     const auto begin = [&] {

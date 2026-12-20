@@ -1,9 +1,11 @@
 // Copyright (C) 2015-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "InputTranslatorImpl.h"
 #include "Terminal.h"
+#include "TerminalInternal.h"
 
-#include <Carbon/Carbon.h>
+#include <Base/KeyCodes.h>
 #include <IOKit/hidsystem/IOLLEvent.h>
+#include <ghostty/vt.h>
 
 #include <algorithm>
 #include <array>
@@ -13,6 +15,8 @@
 #include <string_view>
 
 namespace nc::term {
+
+using namespace nc::base::keycodes;
 
 static_assert(sizeof(InputTranslator::MouseEvent) == 6);
 
@@ -567,29 +571,42 @@ void PopulateGhosttyMouseEvent(GhosttyMouseEvent _dst,
 
 } // namespace
 
-InputTranslatorImpl::InputTranslatorImpl()
+struct InputTranslatorImpl::Impl {
+    GhosttyKeyEncoder key_encoder = nullptr;
+    GhosttyMouseEncoder mouse_encoder = nullptr;
+
+    ~Impl()
+    {
+        if( mouse_encoder )
+            ghostty_mouse_encoder_free(mouse_encoder);
+        if( key_encoder )
+            ghostty_key_encoder_free(key_encoder);
+    }
+
+    void ProcessKeyEvent(NSEvent *_event,
+                         GhosttyKeyAction _action,
+                         Terminal *_terminal,
+                         const InputTranslator::Output &_output,
+                         const std::function<void(std::string_view)> &_emit) const;
+};
+
+InputTranslatorImpl::InputTranslatorImpl() : m_Impl(std::make_unique<Impl>())
 {
-    const auto key_rc = ghostty_key_encoder_new(nullptr, &m_KeyEncoder);
-    assert(key_rc == GHOSTTY_SUCCESS && m_KeyEncoder != nullptr);
+    const auto key_rc = ghostty_key_encoder_new(nullptr, &m_Impl->key_encoder);
+    assert(key_rc == GHOSTTY_SUCCESS && m_Impl->key_encoder != nullptr);
     (void)key_rc;
 
-    const auto mouse_rc = ghostty_mouse_encoder_new(nullptr, &m_MouseEncoder);
-    assert(mouse_rc == GHOSTTY_SUCCESS && m_MouseEncoder != nullptr);
+    const auto mouse_rc = ghostty_mouse_encoder_new(nullptr, &m_Impl->mouse_encoder);
+    assert(mouse_rc == GHOSTTY_SUCCESS && m_Impl->mouse_encoder != nullptr);
     (void)mouse_rc;
 
     const GhosttyOptionAsAlt opt_as_alt = GHOSTTY_OPTION_AS_ALT_FALSE;
-    ghostty_key_encoder_set(m_KeyEncoder, GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT, &opt_as_alt);
+    ghostty_key_encoder_set(m_Impl->key_encoder, GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT, &opt_as_alt);
 
     SetMouseReportingMode(m_ReportingMode);
 }
 
-InputTranslatorImpl::~InputTranslatorImpl()
-{
-    if( m_MouseEncoder )
-        ghostty_mouse_encoder_free(m_MouseEncoder);
-    if( m_KeyEncoder )
-        ghostty_key_encoder_free(m_KeyEncoder);
-}
+InputTranslatorImpl::~InputTranslatorImpl() = default;
 
 void InputTranslatorImpl::SetOuput(Output _output)
 {
@@ -611,18 +628,23 @@ void InputTranslatorImpl::ProcessKeyDown(NSEvent *_event)
 {
     assert(_event);
     const GhosttyKeyAction action = _event.ARepeat ? GHOSTTY_KEY_ACTION_REPEAT : GHOSTTY_KEY_ACTION_PRESS;
-    ProcessKeyEvent(_event, action);
+    m_Impl->ProcessKeyEvent(_event, action, m_Terminal, m_Output, [this](std::string_view _bytes) { Emit(_bytes); });
 }
 
 void InputTranslatorImpl::ProcessKeyUp(NSEvent *_event)
 {
     assert(_event);
-    ProcessKeyEvent(_event, GHOSTTY_KEY_ACTION_RELEASE);
+    m_Impl->ProcessKeyEvent(
+        _event, GHOSTTY_KEY_ACTION_RELEASE, m_Terminal, m_Output, [this](std::string_view _bytes) { Emit(_bytes); });
 }
 
-void InputTranslatorImpl::ProcessKeyEvent(NSEvent *_event, GhosttyKeyAction _action)
+void InputTranslatorImpl::Impl::ProcessKeyEvent(NSEvent *_event,
+                                                GhosttyKeyAction _action,
+                                                Terminal *_terminal,
+                                                const InputTranslator::Output &_output,
+                                                const std::function<void(std::string_view)> &_emit) const
 {
-    if( !m_Output )
+    if( !_output )
         return;
     assert(_event);
 
@@ -718,17 +740,18 @@ void InputTranslatorImpl::ProcessKeyEvent(NSEvent *_event, GhosttyKeyAction _act
     }
 
     std::string encoded;
-    if( m_Terminal )
-        encoded = m_Terminal->EncodeKeyEvent(key_event, GHOSTTY_OPTION_AS_ALT_FALSE);
+    if( _terminal )
+        encoded = TerminalBackendAccess::EncodeKeyEvent(*_terminal, key_event, GHOSTTY_OPTION_AS_ALT_FALSE);
     else
-        encoded = EncodeStandaloneKey(m_KeyEncoder, key_event);
+        encoded = EncodeStandaloneKey(key_encoder, key_event);
 
     ghostty_key_event_free(key_event);
 
     // libghostty-vt emits fixterms CSI-u sequences for Ctrl+[, Ctrl+I, Ctrl+M, and Ctrl+@ even when
     // Kitty keyboard protocol is disabled. Map those back to traditional C0 control bytes in legacy
     // mode so bash/zsh/vim/ssh work as expected while modern Kitty-protocol apps still receive CSI-u.
-    const bool kitty_active = m_Terminal && m_Terminal->KittyKeyboardFlags() != GHOSTTY_KITTY_KEY_DISABLED;
+    const bool kitty_active =
+        _terminal && TerminalBackendAccess::KittyKeyboardFlags(*_terminal) != GHOSTTY_KITTY_KEY_DISABLED;
     if( !kitty_active && _action != GHOSTTY_KEY_ACTION_RELEASE ) {
         if( encoded == "\x1B[91;5u" )
             encoded = "\x1B";
@@ -740,7 +763,7 @@ void InputTranslatorImpl::ProcessKeyEvent(NSEvent *_event, GhosttyKeyAction _act
             encoded.assign(1, '\0');
     }
 
-    Emit(encoded);
+    _emit(encoded);
 }
 
 void InputTranslatorImpl::ProcessTextInput(NSString *_str)
@@ -798,12 +821,13 @@ void InputTranslatorImpl::ProcessPixelMouseEvent(PixelMouseEvent _event)
 
     std::string encoded;
     if( m_Terminal ) {
-        encoded = m_Terminal->EncodeMouseEvent(ev, size, any_button_pressed);
+        encoded = TerminalBackendAccess::EncodeMouseEvent(*m_Terminal, ev, size, any_button_pressed);
     }
     else {
-        ghostty_mouse_encoder_set(m_MouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
-        ghostty_mouse_encoder_set(m_MouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &any_button_pressed);
-        encoded = EncodeStandaloneMouse(m_MouseEncoder, ev);
+        ghostty_mouse_encoder_set(m_Impl->mouse_encoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
+        ghostty_mouse_encoder_set(
+            m_Impl->mouse_encoder, GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &any_button_pressed);
+        encoded = EncodeStandaloneMouse(m_Impl->mouse_encoder, ev);
     }
 
     ghostty_mouse_event_free(ev);
@@ -860,7 +884,7 @@ void InputTranslatorImpl::ProcessAlternateScroll(int _delta_lines)
 
     ghostty_key_event_set_action(key_event, GHOSTTY_KEY_ACTION_PRESS);
     ghostty_key_event_set_key(key_event, _delta_lines > 0 ? GHOSTTY_KEY_ARROW_UP : GHOSTTY_KEY_ARROW_DOWN);
-    const std::string seq = m_Terminal->EncodeKeyEvent(key_event, GHOSTTY_OPTION_AS_ALT_FALSE);
+    const std::string seq = TerminalBackendAccess::EncodeKeyEvent(*m_Terminal, key_event, GHOSTTY_OPTION_AS_ALT_FALSE);
     ghostty_key_event_free(key_event);
 
     if( seq.empty() )
@@ -877,7 +901,8 @@ void InputTranslatorImpl::ProcessAlternateScroll(int _delta_lines)
 void InputTranslatorImpl::SetApplicationCursorKeys(bool _enabled)
 {
     m_ApplicationCursorKeys = _enabled;
-    ghostty_key_encoder_set(m_KeyEncoder, GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION, &m_ApplicationCursorKeys);
+    ghostty_key_encoder_set(
+        m_Impl->key_encoder, GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION, &m_ApplicationCursorKeys);
 }
 
 void InputTranslatorImpl::SetBracketedPaste(bool _bracketed)
@@ -908,8 +933,8 @@ void InputTranslatorImpl::SetMouseReportingMode(MouseReportingMode _mode)
             format = GHOSTTY_MOUSE_FORMAT_SGR;
             break;
     }
-    ghostty_mouse_encoder_set(m_MouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_EVENT, &tracking);
-    ghostty_mouse_encoder_set(m_MouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_FORMAT, &format);
+    ghostty_mouse_encoder_set(m_Impl->mouse_encoder, GHOSTTY_MOUSE_ENCODER_OPT_EVENT, &tracking);
+    ghostty_mouse_encoder_set(m_Impl->mouse_encoder, GHOSTTY_MOUSE_ENCODER_OPT_FORMAT, &format);
 }
 
 } // namespace nc::term

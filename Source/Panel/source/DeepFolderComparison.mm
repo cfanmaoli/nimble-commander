@@ -3,8 +3,6 @@
 #include <Panel/DeepFolderComparison.h>
 #include <Base/algo.h>
 #include <CoreFoundation/CoreFoundation.h>
-#include <VFS/NetFTP.h>
-#include <VFS/NetWebDAV.h>
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -279,10 +277,9 @@ IdentifyCopyRoot(VFSHost &_host, std::string_view _root, const VFSCancelChecker 
         _root.remove_suffix(1);
     auto info = _host.Stat(_root, VFSFlags::F_NoFollow | VFSFlags::F_ForceRefresh, _cancel);
     if( !info ) {
-        // These backends stat a folder via its parent listing. The selected folder may be
-        // readable even when its parent is hidden. The caller still has to list the root itself.
-        const std::string_view tag = _host.Tag();
-        if( tag == nc::vfs::FTPHost::UniqueTag || tag == nc::vfs::WebDAVHost::UniqueTag )
+        // Backends that stat folders via parent listings may fail to stat a root whose parent is
+        // hidden even though the selected folder itself is readable. The caller still lists the root.
+        if( (_host.Features() & nc::vfs::HostFeatures::StatsViaParentListing) != 0 )
             return CopyRootIdentity{};
         return std::nullopt;
     }

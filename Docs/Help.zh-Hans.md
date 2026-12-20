@@ -17,7 +17,6 @@ NC Fork 遵循[正统文件管理器（Orthodox File Managers）](https://en.wik
 - macOS 26 Tahoe
 - macOS 15 Sequoia
 - macOS 14 Sonoma
-- macOS 13 Ventura
 
 维护目标是持续支持近几代主流 macOS 系统。
 
@@ -27,7 +26,8 @@ NC Fork 2.0 及以上版本仅原生支持 Apple Silicon（ARM64）Mac。
 
 | 版本           | 架构        | 最低 macOS 版本         |
 | -------------- | ----------- | ----------------------- |
-| 2.0+           | ARM64       | macOS 13 Ventura        |
+| 2.2+           | ARM64       | macOS 14 Sonoma         |
+| 2.0 - 2.1.x    | ARM64       | macOS 13 Ventura        |
 | 1.9.0 - 1.9.3c | x64 & ARM64 | macOS 12 Monterey       |
 | 1.8.0          | x64 & ARM64 | macOS 11 Big Sur        |
 | 1.2.9 - 1.7.0  | x64 & ARM64 | macOS 10.15 Catalina    |
@@ -830,7 +830,7 @@ NC Fork 内置基于 `libghostty-vt` 的终端模拟器，支持真彩色（`COL
 ---
 
 **问**：2.0 版本支持 Intel Mac 或 macOS 12 Monterey 吗？  
-**答**：不支持。自 2.0 版本起，NC Fork 仅支持 Apple Silicon（`arm64`）芯片及 macOS 13 Ventura 及以上系统。如需 Intel（`x64`）或 macOS 12 支持，请从 [GitHub Releases](https://github.com/cfanmaoli/nimble-commander/releases) 下载 1.9.3c 版本。
+**答**：不支持。自 2.2 版本起，NC Fork 仅支持 Apple Silicon（`arm64`）芯片及 macOS 14 Sonoma 及以上系统。如需 macOS 13 Ventura 支持，请使用 2.0–2.1.x 版本；如需 Intel（`x64`）或 macOS 12 支持，请从 [GitHub Releases](https://github.com/cfanmaoli/nimble-commander/releases) 下载 1.9.3c 版本。
 
 ---
 

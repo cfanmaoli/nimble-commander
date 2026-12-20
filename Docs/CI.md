@@ -32,8 +32,8 @@ A newer run on the same branch cancels the stale one (`concurrency`), and every 
   starts.
 - **unit-tests** - `Scripts/run_all_unit_tests.sh <configuration>` builds the `UnitTests` umbrella
   and runs every test binary (`Debug`, `Release`, `ASAN`, `UBSAN`).
-  Full runs group the four configurations onto **2** `macos-26` runners (`Debug-Release` and
-  `ASAN-UBSAN`, with `max-parallel: 2`) instead of requesting 4 macOS runners simultaneously,
+  Full runs group the four configurations onto 2 sequential `macos-26` legs (`Debug-Release` and
+  `ASAN-UBSAN`, serialized via `max-parallel: 1`) instead of requesting 4 macOS runners simultaneously,
   reducing runner-acquisition timeouts.
   The `Debug` configuration also builds the whole project (`All`) and keeps its compilation
   database so `clang-tidy` can reuse it without rebuilding everything a second time. Because the

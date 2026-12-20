@@ -119,16 +119,16 @@ using namespace nc::panel::gallery;
 {
     if( self.selected ) {
         if( m_PanelActive )
-            return nc::CurrentTheme().FilePanelsGalleryFocusedActiveItemBackgroundColor();
+            return nc::CurrentTheme()->FilePanelsGalleryFocusedActiveItemBackgroundColor();
         else
-            return nc::CurrentTheme().FilePanelsGalleryFocusedInactiveItemBackgroundColor();
+            return nc::CurrentTheme()->FilePanelsGalleryFocusedInactiveItemBackgroundColor();
     }
     else {
         if( m_VD.is_selected() ) {
-            return nc::CurrentTheme().FilePanelsGallerySelectedItemBackgroundColor();
+            return nc::CurrentTheme()->FilePanelsGallerySelectedItemBackgroundColor();
         }
         else {
-            return nc::CurrentTheme().FilePanelsGalleryBackgroundColor();
+            return nc::CurrentTheme()->FilePanelsGalleryBackgroundColor();
         }
     }
 }
@@ -143,7 +143,8 @@ using namespace nc::panel::gallery;
     if( !m_Item )
         return;
 
-    const auto &rules = nc::CurrentTheme().FilePanelsItemsColoringRules();
+    const auto theme = nc::CurrentTheme();
+    const auto &rules = theme->FilePanelsItemsColoringRules();
     const bool focus = self.selected && m_PanelActive;
     for( const auto &i : rules )
         if( i.filter.Filter(m_Item, m_VD) ) {

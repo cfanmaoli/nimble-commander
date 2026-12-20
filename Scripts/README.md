@@ -1,56 +1,30 @@
 # Helper Scripts
-The `Scripts` directory contains a set of useful scripts to be used during development, continuous integration, testing and packaging.
 
-## `build_for_codeql.sh`
-Builds tests and the main application without running so that CodeQL can intercept the commands and perform its analysis afterwards.  
-`xcodebuild` and `xcpretty` must be available in the environment in order for this script to run.  
+The `Scripts` directory contains development, CI, testing, and packaging utilities.
 
-## `build_mas_archive.sh`
-Builds and archive NC Fork for submission to MacAppStore.
+## Local Quality Gates
+- **`precommit.sh [--format-only]`**: Runs `clang-format` on changed C/C++/ObjC++ files under `Source/` and (unless `--format-only` is given) runs incremental `clang-tidy` via `check_tidy_local.sh`.
+- **`run_clang_format.sh [--check]`**: Formats (or verifies formatting of) all `.h`, `.cpp`, and `.mm` files under `Source/` using `Source/.clang-format`.
+- **`run_clang_tidy.sh [--check] [--use-db <dir>] [--files <file>]`**: Runs `clang-tidy` against `Source/` using `Source/.clang-tidy`. Resolves unity-build TUs and headers when `--files` is supplied.
+- **`check_tidy_local.sh`**: Convenience wrapper around `run_clang_tidy.sh` for changed files against a local compilation database.
 
-## `build_nightly.sh`
-Builds NC Fork with the `NimbleCommander-NonMAS` scheme / `Release` configuration, signs it, packages the runnable build into a `.dmg` image and notarizes the final image.  
-`xcodebuild`, `xcpretty` and `create-dmg` must be available in the environment in order for this script to run.  
-It also requires the codesigning certificate to be properly signed.  
+## Testing
+- **`run_all_unit_tests.sh [Debug|Release|ASAN|UBSAN]`**: Builds the `UnitTests` scheme and executes all unit test targets (plus local non-Docker integration tests when `RUN_LOCAL_INTEGRATION_TESTS=1`).
+- **`run_all_integration_tests.sh`**: Builds and runs integration tests (including Docker-backed VFS tests).
 
-## `build_release.sh`  
-Same a `build_nightly.sh`, but creates a release build. 
+## Packaging & Release
+- **`build_release.sh`**: Builds and archives `NimbleCommander-NonMAS` (`Release`), verifies code signature and tag match, exports a signed `.app`, packages `.dmg` + `.dSYM.zip`, and optionally notarizes.
+- **`build_nightly.sh`**: Same pipeline for rolling nightly builds.
+- **`build_unsigned.sh`**: Builds an unsigned `Release` `.dmg` for CI / local testing.
+- **`build_unsigned_and_run.sh`**: Builds and launches an unsigned `Debug` app.
+- **`build_mas_archive.sh`**: Archives the `NimbleCommander-MAS` target.
+- **`build_for_codeql.sh`**: Non-executing build entrypoint for CodeQL scanning.
+- **`update_appcast.py`**: Updates `appcast.xml` with new release metadata and Sparkle EdDSA signature.
+- **`scrub_build_paths.py`**: Rewrites local checkout paths in generated compilation databases.
 
-## `build_unsigned.sh`
-Builds NC Fork with the `NimbleCommander-Unsigned` scheme / `Release` configuration and packages the runnable build into a `.dmg` image.  
-`xcodebuild`, `xcpretty` and `create-dmg` must be available in the environment in order for this script to run.  
-
-## `build_unsigned_and_run.sh`
-Builds NC Fork with the `NimbleCommander-Unsigned` scheme / `Debug` configuration and runs it afterwards.  
-`xcodebuild` must be available in the environment in order for this script to run.
-
-## `run_all_integration_tests.sh`
-Builds and executes all integration tests with the Debug/ASAN configuration.  
-`xcodebuild` and `xcpretty` must be available in the environment in order for this script to run.  
-`docker` must be available to run the VMs required for NC's virtual file systems.  
-
-## `run_all_unit_tests.sh [Debug|Release|ASAN|UBSAN]`
-Builds and executes all unit tests with the specified configuration.  
-`xcodebuild` and `xcpretty` must be available in the environment in order for this script to run.  
-
-## `run_clang_format.sh`
-Executes `clang-format` against all source files in the `Source` directory, re-formatting them in-place if necessary.  
-Rules from `Source/.clang-format` are used in the process.  
-`clang-format` must be available in order for this script to run.
-
-## `run_clang_tidy.sh`
-Executes `clang-tidy` against all source files in the `Source` directory, updating them in-place if necessary.  
-`xcodebuild`, `xcpretty` and `jq` must be available in the environment in order for this script to run.  
-`clang-tidy` must be installed via Brew and is expected to be located at `/opt/homebrew/opt/llvm/bin/`.  
-Rules from `Source/.clang-tidy` are used in the process.  
-It's recommended to execute `run_clang_format.sh` afterwards.
-
-## Dependencies installation:
-  * xcodebuild:
-    * XCode: https://download.developer.apple.com/Developer_Tools/Xcode_16/Xcode_16.xip             
-    * Or just build tools: https://download.developer.apple.com/Developer_Tools/Command_Line_Tools_for_Xcode_16/Command_Line_Tools_for_Xcode_16.dmg
-  * [xcpretty](https://github.com/xcpretty/xcpretty): `gem install xcpretty`
-  * [clang-format](https://clang.llvm.org/docs/ClangFormat.html): `brew install clang-format`
-  * [clang-tidy](https://clang.llvm.org/extra/clang-tidy/): `brew install llvm`
-  * [jq](https://jqlang.github.io/jq/): `brew install jq`
-  * [create-dmg](https://github.com/create-dmg/create-dmg): `brew install create-dmg`
+## Prerequisites
+- **Xcode** (matching `.github/workflows/build.yml`, currently Xcode 27.x / macOS 14.0+ deployment target)
+- **xcpretty**: `gem install xcpretty`
+- **clang-format & clang-tidy**: `brew install clang-format llvm` (`/opt/homebrew/opt/llvm/bin/`)
+- **jq & create-dmg**: `brew install jq create-dmg`
+- **Rust toolchain** (only needed when rebuilding `3rd_Party/nc-ripgrep/`): `rustup` / `cargo`

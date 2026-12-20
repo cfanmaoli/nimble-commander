@@ -2,6 +2,7 @@
 #include "CommandPalette.h"
 #include <Utility/ActionShortcut.h>
 #include <Utility/ActionsShortcutsManager.h>
+#include <Utility/Pinyin.h>
 
 #include <algorithm>
 #include <cmath>
@@ -23,10 +24,18 @@ constexpr int g_ConsecutiveBonus = 8;     // a matched character right after the
 constexpr int g_GapPenalty = 1;           // every skipped character between two matched ones
 constexpr int g_MaxLeadingGapPenalty = 5; // cap of the penalty for the characters before the first match
 constexpr int g_TitleMatchBonus = 20;     // a match within the title rather than within the full menu path
+constexpr int g_PinyinPenalty = 15;       // keeps literal matches ahead of equivalent pinyin-initials matches
 constexpr int g_Impossible = std::numeric_limits<int>::min() / 2;
 constexpr size_t g_MaxVisits = 64;
 constexpr size_t g_MaxRecordedQueryLength = 128;
 constexpr double g_Day = 24 * 60 * 60;
+
+using nc::utility::IsPinyinQuery;
+
+std::u16string BuildPinyinInitials(std::u16string_view _folded)
+{
+    return nc::utility::PinyinInitialsPreservingNonIdeographs(_folded);
+}
 
 bool IsWordSeparator(char16_t _c) noexcept
 {
@@ -282,8 +291,8 @@ std::vector<std::string> RecentKeys(std::span<const MenuCommand> _commands)
 }
 
 Candidate::Candidate(NSString *_title, NSString *_path, bool _enabled, std::string _key)
-    : title(Fold(_title)), exact_title(FoldQuery(_title)), path(Fold(_path)),
-      key(_key.empty() ? ToUTF8(_path) : std::move(_key)), enabled(_enabled)
+    : title(Fold(_title)), exact_title(FoldQuery(_title)), path(Fold(_path)), title_pinyin(BuildPinyinInitials(title)),
+      path_pinyin(BuildPinyinInitials(path)), key(_key.empty() ? ToUTF8(_path) : std::move(_key)), enabled(_enabled)
 {
 }
 
@@ -294,6 +303,16 @@ std::optional<int> CandidateScore(std::u16string_view _query, const Candidate &_
         score = *title_score + g_TitleMatchBonus;
     if( const auto path_score = FuzzyScore(_query, _candidate.path) )
         score = std::max(score.value_or(g_Impossible), *path_score);
+    if( IsPinyinQuery(_query) ) {
+        if( !_candidate.title_pinyin.empty() ) {
+            if( const auto py_title_score = FuzzyScore(_query, _candidate.title_pinyin) )
+                score = std::max(score.value_or(g_Impossible), *py_title_score + g_TitleMatchBonus - g_PinyinPenalty);
+        }
+        if( !_candidate.path_pinyin.empty() ) {
+            if( const auto py_path_score = FuzzyScore(_query, _candidate.path_pinyin) )
+                score = std::max(score.value_or(g_Impossible), *py_path_score - g_PinyinPenalty);
+        }
+    }
     return score;
 }
 

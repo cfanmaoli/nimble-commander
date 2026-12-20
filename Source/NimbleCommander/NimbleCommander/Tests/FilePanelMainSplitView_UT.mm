@@ -527,7 +527,7 @@ TEST_CASE("NCPanelOverlayScrollView stays overlay and autohides across legacy re
             NSView *vbar = nil;
             NSView *hbar = nil;
             for( NSView *sub in scroll_view.subviews ) {
-                if( [NSStringFromClass(sub.class) isEqualToString:@"NCPanelFloatingScrollbar"] ) {
+                if( [NSStringFromClass(sub.class) isEqualToString:@"NCFloatingScrollbar"] ) {
                     if( vbar == nil )
                         vbar = sub;
                     else

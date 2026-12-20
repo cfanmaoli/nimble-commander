@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <magic_enum.hpp>
+#include <optional>
 #include <spdlog/sinks/stdout_sinks.h>
 
 #include <Base/CommonPaths.h>
@@ -73,7 +74,6 @@
 #include <Operations/AggregateProgressTracker.h>
 
 #include <Config/ConfigImpl.h>
-#include <Config/ObjCBridge.h>
 #include <Config/FileOverwritesStorage.h>
 #include <Config/Executor.h>
 #include <Config/Log.h>
@@ -229,6 +229,7 @@ static NCAppDelegate *g_Me = nil;
     std::unique_ptr<nc::utility::FSEventsFileUpdateImpl> m_FSEventsFileUpdate;
     nc::ops::PoolEnqueueFilter m_PoolEnqueueFilter;
     std::unique_ptr<ConfigWiring> m_ConfigWiring;
+    std::optional<nc::AppServices> m_Services;
     std::unique_ptr<nc::SystemThemeDetector> m_SystemThemeDetector;
     std::unique_ptr<nc::ThemesManager> m_ThemesManager;
     NCSpdLogWindowController *m_LogWindowController;
@@ -294,7 +295,7 @@ static NCAppDelegate *g_Me = nil;
     auto update_tm_appearance = [self] {
         m_ThemesManager->NotifyAboutSystemAppearanceChange(m_SystemThemeDetector->SystemAppearance());
     };
-    auto update_app_appearance = [self] { [NSApp setAppearance:m_ThemesManager->SelectedTheme().Appearance()]; };
+    auto update_app_appearance = [self] { [NSApp setAppearance:m_ThemesManager->SelectedTheme()->Appearance()]; };
     update_tm_appearance();
     update_app_appearance();
     // observe forever
@@ -693,12 +694,6 @@ static NCAppDelegate *g_Me = nil;
     return true;
 }
 
-- (NCConfigObjCBridge *)config
-{
-    static auto global_config_bridge = [[NCConfigObjCBridge alloc] initWithConfig:*g_Config];
-    return global_config_bridge;
-}
-
 - (nc::config::Config &)globalConfig
 {
     assert(g_Config);
@@ -883,7 +878,7 @@ static void DoTemporaryFileStoragePurge()
 
 - (nc::utility::TemporaryFileStorage &)temporaryFileStorage
 {
-    const auto instance = [] {
+    static const auto instance = [] {
         const std::string &base_dir = nc::base::CommonPaths::AppTemporaryDirectory();
         const auto prefix = nc::utility::GetBundleID() + ".tmp.";
         g_TemporaryFileStorage = new nc::utility::TemporaryFileStorageImpl(base_dir, prefix);
@@ -990,6 +985,29 @@ static void DoTemporaryFileStoragePurge()
     [[clang::no_destroy]] static nc::core::ActionsShortcutsManager manager(
         g_ActionsTags, g_DefaultActionShortcuts, GlobalConfig());
     return manager;
+}
+
+- (const nc::AppServices &)services
+{
+    if( !m_Services ) {
+        assert(m_ThemesManager != nullptr);
+        m_Services.emplace(nc::AppServices{
+            .global_config = self.globalConfig,
+            .state_config = self.stateConfig,
+            .themes_manager = self.themesManager,
+            .panel_layouts = self.panelLayouts,
+            .tags_storage = self.tagsStorage,
+            .native_fs_manager = self.nativeFSManager,
+            .temporary_file_storage = self.temporaryFileStorage,
+            .fs_events_file_update = self.fsEventsFileUpdate,
+            .native_host = self.nativeHost,
+            .native_host_ptr = self.nativeHostPtr,
+            .external_tools = self.externalTools,
+            .external_editors = self.externalEditorsStorage,
+            .actions_shortcuts_manager = self.actionsShortcutsManager,
+        });
+    }
+    return *m_Services;
 }
 
 @end

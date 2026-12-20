@@ -2,7 +2,7 @@
 #include "Tests.h"
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <NimbleCommander/Core/ConfigBackedNetworkConnectionsManager.h>
 #include <NimbleCommander/States/FilePanels/PanelDataPersistency.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
@@ -27,11 +27,9 @@ const auto g_EmptyNetworkConfigJSON = R"({
 
 nc::config::Value ParseJSON(const char *_json)
 {
-    rapidjson::Document doc;
-    REQUIRE_FALSE(doc.Parse(_json).HasParseError());
-    nc::config::Value v;
-    v.CopyFrom(doc, nc::config::g_CrtAllocator);
-    return v;
+    auto parsed = nc::config::ParseJSON(_json, false);
+    REQUIRE(parsed);
+    return std::move(*parsed.value);
 }
 
 struct Fixture {

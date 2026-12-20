@@ -412,8 +412,10 @@ static NSString *const g_PreferencesWindowThemesTabColoringRulesControlDataType 
         scroll.cornerRadius = 6.;
         [tbl sizeToFit];
 
-        NSImage *const add_img = [NSImage imageNamed:NSImageNameAddTemplate];
-        NSImage *const remove_img = [NSImage imageNamed:NSImageNameRemoveTemplate];
+        NSImage *const add_img = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"Add"]
+                                     ?: [NSImage imageNamed:NSImageNameAddTemplate];
+        NSImage *const remove_img = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:@"Remove"]
+                                        ?: [NSImage imageNamed:NSImageNameRemoveTemplate];
         NSSegmentedControl *const seg = [NSSegmentedControl segmentedControlWithImages:@[add_img, remove_img]
                                                                           trackingMode:NSSegmentSwitchTrackingMomentary
                                                                                 target:self

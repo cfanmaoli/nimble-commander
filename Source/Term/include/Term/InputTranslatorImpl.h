@@ -1,9 +1,9 @@
 // Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include <memory>
 #include <span>
 #include <Cocoa/Cocoa.h>
-#include <ghostty/vt.h>
 #include "InputTranslator.h"
 
 namespace nc::term {
@@ -31,13 +31,13 @@ public:
     void SetMouseReportingMode(MouseReportingMode _mode) override;
 
 private:
-    void ProcessKeyEvent(NSEvent *_event, GhosttyKeyAction _action);
+    struct Impl;
+
     void Emit(std::string_view _bytes);
 
+    std::unique_ptr<Impl> m_Impl;
     Output m_Output;
     Terminal *m_Terminal = nullptr;
-    GhosttyKeyEncoder m_KeyEncoder = nullptr;
-    GhosttyMouseEncoder m_MouseEncoder = nullptr;
     bool m_ApplicationCursorKeys = false;
     bool m_BracketedPaste = false;
     MouseReportingMode m_ReportingMode = MouseReportingMode::Normal;

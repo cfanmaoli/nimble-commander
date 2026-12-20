@@ -6,7 +6,7 @@
 #include "PanelDataPersistency.h"
 #include <VFS/Native.h>
 #include <Base/CommonPaths.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <Base/dispatch_cpp.h>
 #include <Utility/PathManip.h>
 #include <NimbleCommander/Bootstrap/NativeVFSHostInstance.h>
@@ -25,10 +25,10 @@ ControllerStateJSONEncoder::ControllerStateJSONEncoder(PanelController *_panel, 
 config::Value ControllerStateJSONEncoder::Encode(ControllerStateEncoding::Options _options)
 {
     assert(dispatch_is_main_queue());
-    config::Value json(rapidjson::kObjectType);
+    config::Value json(config::kObjectType);
 
     if( _options & ControllerStateEncoding::EncodeContentState ) {
-        config::Value path{rapidjson::kNullType};
+        config::Value path{config::kNullType};
         if( !m_Panel.data.IsLoaded() && m_Panel.pendingInitialLocation ) {
             path = m_Persistency.LocationToJSON(*m_Panel.pendingInitialLocation);
         }
@@ -43,22 +43,18 @@ config::Value ControllerStateJSONEncoder::Encode(ControllerStateEncoding::Option
             path = m_Persistency.EncodeVFSPath(m_Panel.data.Listing());
         }
 
-        if( path.GetType() != rapidjson::kNullType )
-            json.AddMember(config::MakeStandaloneString(g_RestorationDataKey), std::move(path), config::g_CrtAllocator);
+        if( path.GetType() != config::kNullType )
+            json.AddMember(g_RestorationDataKey, std::move(path));
         else
-            return config::Value{rapidjson::kNullType};
+            return config::Value{config::kNullType};
     }
 
     if( _options & ControllerStateEncoding::EncodeDataOptions ) {
-        json.AddMember(config::MakeStandaloneString(g_RestorationSortingKey),
-                       data::OptionsExporter{m_Panel.data}.Export(),
-                       config::g_CrtAllocator);
+        json.AddMember(g_RestorationSortingKey, data::OptionsExporter{m_Panel.data}.Export());
     }
 
     if( _options & ControllerStateEncoding::EncodeViewOptions ) {
-        json.AddMember(config::MakeStandaloneString(g_RestorationLayoutKey),
-                       config::Value(m_Panel.layoutIndex),
-                       config::g_CrtAllocator);
+        json.AddMember(g_RestorationLayoutKey, config::Value(m_Panel.layoutIndex));
     }
 
     return json;

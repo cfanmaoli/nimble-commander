@@ -2,11 +2,11 @@
 
 #pragma once
 
+#include "AppServices.h"
 #include <VFS/VFS_fwd.h>
 #include <Cocoa/Cocoa.h>
 #include <filesystem>
 
-@class NCConfigObjCBridge;
 @class NCMainWindowController;
 @class InternalViewerWindowController;
 class ExternalEditorsStorage;
@@ -104,8 +104,6 @@ class NativeHost;
  */
 @property(nonatomic, readonly) const std::filesystem::path &stateDirectory;
 
-@property(nonatomic, readonly) NCConfigObjCBridge *config;
-
 @property(nonatomic, readonly) nc::config::Config &globalConfig;
 
 @property(nonatomic, readonly) nc::config::Config &stateConfig;
@@ -153,5 +151,7 @@ class NativeHost;
 @property(nonatomic, readonly) nc::panel::PanelDataPersistency &panelDataPersistency;
 
 @property(nonatomic, readonly) nc::utility::ActionsShortcutsManager &actionsShortcutsManager;
+
+@property(nonatomic, readonly) const nc::AppServices &services;
 
 @end

@@ -4,7 +4,7 @@
 #include <Panel/Log.h>
 #include "ThemePersistence.h"
 #include <Utility/HexadecimalColor.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 
 namespace nc {
 
@@ -113,6 +113,16 @@ struct Theme::Internals {
     NSColor *m_ViewerTextSyntaxIdentifierColor;
     NSColor *m_ViewerTextSyntaxNumberColor;
     NSColor *m_ViewerTextSyntaxStringColor;
+    NSColor *m_ViewerTextSyntaxTypeColor;
+    NSColor *m_ViewerTextSyntaxFunctionColor;
+    NSColor *m_ViewerTextSyntaxPropertyColor;
+    NSColor *m_ViewerTextSyntaxConstantColor;
+    NSColor *m_ViewerTextSyntaxEscapeColor;
+    NSColor *m_ViewerTextSyntaxPunctuationColor;
+    NSColor *m_ViewerTextSyntaxTagColor;
+    NSColor *m_ViewerTextSyntaxAttributeColor;
+    NSColor *m_ViewerTextSyntaxDiffAddColor;
+    NSColor *m_ViewerTextSyntaxDiffDeleteColor;
     NSColor *m_ViewerSelectionColor;
     NSColor *m_ViewerBackgroundColor;
 };
@@ -146,6 +156,13 @@ Theme::Theme(const nc::config::Value &_theme_data, const nc::config::Value &_bac
             return v;
         panel::Log::Warn("Theme: unable to extract {} from both primary and backup documents", _path);
         return I->m_ViewerTextColor;
+    };
+    const auto ExtractSyntaxColorWithFallback = [&](const char *_path, NSColor *_fallback) -> NSColor * {
+        if( NSColor *const v = ThemePersistence::ExtractColor(doc, _path) )
+            return v;
+        if( NSColor *const v = ThemePersistence::ExtractColor(backup, _path) )
+            return v;
+        return _fallback;
     };
     const auto ExtractFont = [&](const char *_path) -> NSFont * {
         if( NSFont *const v = ThemePersistence::ExtractFont(doc, _path) )
@@ -292,6 +309,26 @@ Theme::Theme(const nc::config::Value &_theme_data, const nc::config::Value &_bac
     I->m_ViewerTextSyntaxIdentifierColor = ExtractSyntaxColor("viewerTextSyntaxIdentifierColor");
     I->m_ViewerTextSyntaxNumberColor = ExtractSyntaxColor("viewerTextSyntaxNumberColor");
     I->m_ViewerTextSyntaxStringColor = ExtractSyntaxColor("viewerTextSyntaxStringColor");
+    I->m_ViewerTextSyntaxTypeColor =
+        ExtractSyntaxColorWithFallback("viewerTextSyntaxTypeColor", I->m_ViewerTextSyntaxKeywordColor);
+    I->m_ViewerTextSyntaxFunctionColor =
+        ExtractSyntaxColorWithFallback("viewerTextSyntaxFunctionColor", I->m_ViewerTextSyntaxIdentifierColor);
+    I->m_ViewerTextSyntaxPropertyColor =
+        ExtractSyntaxColorWithFallback("viewerTextSyntaxPropertyColor", I->m_ViewerTextSyntaxIdentifierColor);
+    I->m_ViewerTextSyntaxConstantColor =
+        ExtractSyntaxColorWithFallback("viewerTextSyntaxConstantColor", I->m_ViewerTextSyntaxNumberColor);
+    I->m_ViewerTextSyntaxEscapeColor =
+        ExtractSyntaxColorWithFallback("viewerTextSyntaxEscapeColor", I->m_ViewerTextSyntaxOperatorColor);
+    I->m_ViewerTextSyntaxPunctuationColor =
+        ExtractSyntaxColorWithFallback("viewerTextSyntaxPunctuationColor", I->m_ViewerTextSyntaxOperatorColor);
+    I->m_ViewerTextSyntaxTagColor =
+        ExtractSyntaxColorWithFallback("viewerTextSyntaxTagColor", I->m_ViewerTextSyntaxKeywordColor);
+    I->m_ViewerTextSyntaxAttributeColor =
+        ExtractSyntaxColorWithFallback("viewerTextSyntaxAttributeColor", I->m_ViewerTextSyntaxPreprocessorColor);
+    I->m_ViewerTextSyntaxDiffAddColor =
+        ExtractSyntaxColorWithFallback("viewerTextSyntaxDiffAddColor", I->m_ViewerTextSyntaxStringColor);
+    I->m_ViewerTextSyntaxDiffDeleteColor =
+        ExtractSyntaxColorWithFallback("viewerTextSyntaxDiffDeleteColor", I->m_ViewerTextSyntaxPreprocessorColor);
     I->m_ViewerSelectionColor = ExtractColor("viewerSelectionColor");
     I->m_ViewerBackgroundColor = ExtractColor("viewerBackgroundColor");
 }
@@ -746,6 +783,56 @@ NSColor *Theme::ViewerTextSyntaxNumberColor() const noexcept
 NSColor *Theme::ViewerTextSyntaxStringColor() const noexcept
 {
     return I->m_ViewerTextSyntaxStringColor;
+}
+
+NSColor *Theme::ViewerTextSyntaxTypeColor() const noexcept
+{
+    return I->m_ViewerTextSyntaxTypeColor;
+}
+
+NSColor *Theme::ViewerTextSyntaxFunctionColor() const noexcept
+{
+    return I->m_ViewerTextSyntaxFunctionColor;
+}
+
+NSColor *Theme::ViewerTextSyntaxPropertyColor() const noexcept
+{
+    return I->m_ViewerTextSyntaxPropertyColor;
+}
+
+NSColor *Theme::ViewerTextSyntaxConstantColor() const noexcept
+{
+    return I->m_ViewerTextSyntaxConstantColor;
+}
+
+NSColor *Theme::ViewerTextSyntaxEscapeColor() const noexcept
+{
+    return I->m_ViewerTextSyntaxEscapeColor;
+}
+
+NSColor *Theme::ViewerTextSyntaxPunctuationColor() const noexcept
+{
+    return I->m_ViewerTextSyntaxPunctuationColor;
+}
+
+NSColor *Theme::ViewerTextSyntaxTagColor() const noexcept
+{
+    return I->m_ViewerTextSyntaxTagColor;
+}
+
+NSColor *Theme::ViewerTextSyntaxAttributeColor() const noexcept
+{
+    return I->m_ViewerTextSyntaxAttributeColor;
+}
+
+NSColor *Theme::ViewerTextSyntaxDiffAddColor() const noexcept
+{
+    return I->m_ViewerTextSyntaxDiffAddColor;
+}
+
+NSColor *Theme::ViewerTextSyntaxDiffDeleteColor() const noexcept
+{
+    return I->m_ViewerTextSyntaxDiffDeleteColor;
 }
 
 NSColor *Theme::ViewerSelectionColor() const noexcept

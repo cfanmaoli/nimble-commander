@@ -3,6 +3,7 @@
 
 #include <Base/Observable.h>
 #include <Base/UnorderedUtil.h>
+#include <Base/spinlock.h>
 #include <Config/Config.h>
 
 #include "Appearance.h"
@@ -42,8 +43,8 @@ public:
      */
     std::string SelectedThemeName() const;
 
-    // Returns the currently active theme.
-    const Theme &SelectedTheme() const;
+    // Returns a thread-safe snapshot of the currently active theme.
+    std::shared_ptr<const Theme> SelectedTheme() const noexcept;
 
     /**
      * Changes currently selected name, updates config, updates current theme object and
@@ -184,6 +185,8 @@ private:
     std::vector<std::string> m_OrderedThemeNames;
     ThemesDataT m_DefaultThemes;
     std::vector<std::string> m_OrderedDefaultThemeNames;
+    mutable nc::spinlock m_CurrentThemeLock;
+    std::shared_ptr<const Theme> m_CurrentTheme;
     ObservationTicket m_AppearanceObservation;
 };
 

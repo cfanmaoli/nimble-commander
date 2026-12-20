@@ -128,7 +128,7 @@ TEST_CASE(PREFIX "TurnOn connects to a healthy helper without touching the regis
     CHECK(f.backend->Count("unregister") == 0);
     CHECK(f.helper.Count("auth") == 1);
     CHECK(f.helper.Count("heartbeat") == 1);
-    CHECK(f.routed->Connection() != nullptr);
+    CHECK(RoutedIOXPCInternal::Connection(*f.routed) != nullptr);
 
     // A second TurnOn is a no-op.
     REQUIRE(f.routed->TurnOn());
@@ -256,7 +256,7 @@ TEST_CASE(PREFIX "TurnOn gives up after the re-registration attempts are exhaust
     CHECK_FALSE(f.routed->Enabled());
     CHECK(f.backend->Count("sleep") == 4);
     CHECK(f.backend->Count("register") == 4);
-    CHECK(f.routed->Connection() == nullptr);
+    CHECK(RoutedIOXPCInternal::Connection(*f.routed) == nullptr);
 }
 
 TEST_CASE(PREFIX "TurnOn reports approval required during the re-registration")
@@ -286,7 +286,7 @@ TEST_CASE(PREFIX "TurnOff drops the connection and forgets the authentication")
     f.routed->TurnOff();
     CHECK_FALSE(f.routed->Enabled());
     // Not authenticated any more - no new connection is made behind the user's back.
-    CHECK(f.routed->Connection() == nullptr);
+    CHECK(RoutedIOXPCInternal::Connection(*f.routed) == nullptr);
     CHECK(f.backend->Count("connect") == 1);
 
     // Turning it on again asks for the credentials again.
@@ -315,7 +315,7 @@ TEST_CASE(PREFIX "Concurrent RetainedConnection and TurnOff do not leak or resur
     std::atomic<bool> stop{false};
     std::thread worker([&] {
         for( int i = 0; i < 64 && !stop.load(std::memory_order_relaxed); ++i ) {
-            if( xpc_connection_t conn = f.routed->RetainedConnection() )
+            if( xpc_connection_t conn = RoutedIOXPCInternal::RetainedConnection(*f.routed) )
                 xpc_release(conn);
         }
     });
@@ -323,5 +323,5 @@ TEST_CASE(PREFIX "Concurrent RetainedConnection and TurnOff do not leak or resur
     stop.store(true, std::memory_order_relaxed);
     worker.join();
     CHECK_FALSE(f.routed->Enabled());
-    CHECK(f.routed->Connection() == nullptr);
+    CHECK(RoutedIOXPCInternal::Connection(*f.routed) == nullptr);
 }

@@ -27,7 +27,7 @@ void OpenXAttr::Perform(PanelController *_target, id /*_sender*/) const
         context->InitiatedByUser = true;
         [_target GoToDirWithContext:context];
     } catch( const ErrorException &e ) {
-        Alert *const alert = [[Alert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         alert.messageText = NSLocalizedString(@"Failed to open extended attributes",
                                               "Alert message text when failed to open xattr vfs");
         alert.informativeText = [NSString stringWithUTF8StdString:e.error().LocalizedFailureReason()];

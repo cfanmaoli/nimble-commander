@@ -9,7 +9,8 @@ TMP_DIR=${CUR_DIR}/liblzo.tmp
 mkdir ${TMP_DIR}
 cd ${TMP_DIR} 
 
-wget http://www.oberhumer.com/opensource/lzo/download/lzo-2.10.tar.gz
+curl -fsSL -o lzo-2.10.tar.gz https://www.oberhumer.com/opensource/lzo/download/lzo-2.10.tar.gz
+echo "c0f892943208266f9b6543b3ae308fab6284c5c90e627931446fb49b4221a072  lzo-2.10.tar.gz" | shasum -a 256 -c -
 gunzip -c lzo-2.10.tar.gz | tar xopf -
 
 cd lzo-2.10
@@ -20,8 +21,8 @@ mkdir build && cd build
 cmake \
   -D CMAKE_BUILD_TYPE=Release \
   -D CMAKE_OSX_ARCHITECTURES="arm64" \
-  -D CMAKE_OSX_DEPLOYMENT_TARGET="12.0" \
-  -D CMAKE_C_FLAGS="-fvisibility=hidden -flto" \
+  -D CMAKE_OSX_DEPLOYMENT_TARGET="14.0" \
+  -D CMAKE_C_FLAGS="-Os -fvisibility=hidden -flto -ffile-prefix-map=${TMP_DIR}=/nc-build" \
   -D ENABLE_STATIC=ON \
   -D ENABLE_SHARED=OFF \
   ..

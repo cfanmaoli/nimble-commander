@@ -8,9 +8,6 @@
 #include <Base/intrusive_ptr.h>
 #include <Cocoa/Cocoa.h>
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wignored-qualifiers" // working around __strong and gmock
-
 namespace nc::vfsicon {
 
 namespace detail {
@@ -32,10 +29,10 @@ struct WorkspaceIconsCacheImplBase {
     };
     struct IconBuilder {
         virtual ~IconBuilder() = default;
-        virtual NSImage *__strong Build(const std::string &_file_path) = 0;
+        virtual NSImage *Build(const std::string &_file_path) = 0;
     };
     struct IconBuilderImpl final : IconBuilder {
-        NSImage *__strong Build(const std::string &_file_path) override;
+        NSImage *Build(const std::string &_file_path) override;
         static IconBuilderImpl instance;
     };
 };
@@ -82,5 +79,3 @@ private:
 };
 
 } // namespace nc::vfsicon
-
-#pragma clang diagnostic pop

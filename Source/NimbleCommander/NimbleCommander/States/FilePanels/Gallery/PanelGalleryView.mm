@@ -4,6 +4,7 @@
 #include "PanelGalleryCollectionView.h"
 #include "PanelGalleryCollectionViewItem.h"
 #include "../Helpers/IconRepositoryCleaner.h"
+#include <CUI/OverlayScrollView.h>
 #include "../PanelView.h"
 #include <NimbleCommander/Bootstrap/Config.h>      // TODO: evil! DI instead!
 #include <NimbleCommander/Bootstrap/AppDelegate.h> // TODO: evil! DI instead!
@@ -78,7 +79,7 @@ static constexpr auto g_SmoothScrolling = "filePanel.presentation.smoothScrollin
     m_CollectionView.smoothScrolling = GlobalConfig().GetBool(g_SmoothScrolling);
     [m_CollectionView registerClass:NCPanelGalleryCollectionViewItem.class forItemWithIdentifier:@"GalleryItem"];
 
-    m_CollectionScrollView = [[NCPanelOverlayScrollView alloc] initWithFrame:_frame];
+    m_CollectionScrollView = [[NCOverlayScrollView alloc] initWithFrame:_frame];
     m_CollectionScrollView.translatesAutoresizingMaskIntoConstraints = false;
     m_CollectionScrollView.hasVerticalScroller = false;
     m_CollectionScrollView.hasHorizontalScroller = true;
@@ -394,7 +395,7 @@ static constexpr auto g_SmoothScrolling = "filePanel.presentation.smoothScrollin
         m_IconRepository->SetPxSize(physical_icon_size);
     }
 
-    nc::utility::FontGeometryInfo info(nc::CurrentTheme().FilePanelsGalleryFont());
+    nc::utility::FontGeometryInfo info(nc::CurrentTheme()->FilePanelsGalleryFont());
     m_ItemLayout = BuildItemLayout(
         logical_icon_size, static_cast<unsigned>(info.LineHeight()), static_cast<unsigned>(info.Descent()), text_lines);
 
@@ -416,9 +417,9 @@ static constexpr auto g_SmoothScrolling = "filePanel.presentation.smoothScrollin
         [m_CollectionView reloadData];
         self.cursorPosition = cursor_position; // TODO: why is this here?
     }
-    m_CollectionView.backgroundColors = @[nc::CurrentTheme().FilePanelsGalleryBackgroundColor()];
-    m_CollectionScrollView.backgroundColor = nc::CurrentTheme().FilePanelsGalleryBackgroundColor();
-    m_CentralView.backgroundColor = nc::CurrentTheme().FilePanelsGalleryBackgroundColor();
+    m_CollectionView.backgroundColors = @[nc::CurrentTheme()->FilePanelsGalleryBackgroundColor()];
+    m_CollectionScrollView.backgroundColor = nc::CurrentTheme()->FilePanelsGalleryBackgroundColor();
+    m_CentralView.backgroundColor = nc::CurrentTheme()->FilePanelsGalleryBackgroundColor();
 }
 
 - (void)viewDidMoveToWindow

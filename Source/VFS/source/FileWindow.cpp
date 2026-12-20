@@ -71,8 +71,21 @@ void FileWindow::CloseFile()
 {
     m_File.reset();
     m_Window.reset();
+    m_Scratch.reset();
+    m_ScratchSize = 0;
     m_WindowPos = std::numeric_limits<size_t>::max();
     m_WindowSize = std::numeric_limits<size_t>::max();
+}
+
+uint8_t *FileWindow::EnsureScratch(size_t _min_size)
+{
+    if( _min_size == 0 )
+        return nullptr;
+    if( m_ScratchSize < _min_size ) {
+        m_Scratch = std::make_unique<uint8_t[]>(_min_size);
+        m_ScratchSize = _min_size;
+    }
+    return m_Scratch.get();
 }
 
 std::expected<void, Error> FileWindow::ReadFileWindowRandomPart(size_t _file_offset, uint8_t *_dst, size_t _len)
@@ -140,34 +153,36 @@ std::expected<void, Error> FileWindow::DoMoveWindowRandom(size_t _offset)
     if( _offset >= m_WindowPos && _offset <= m_WindowPos + m_WindowSize ) {
         const size_t shift = _offset - m_WindowPos;
         const size_t keep = m_WindowSize - shift;
-        auto delta = std::make_unique<uint8_t[]>(shift);
-        if( const auto rc = ReadFileWindowRandomPart(_offset + keep, delta.get(), shift); !rc )
-            return rc;
+        uint8_t *const delta = EnsureScratch(shift);
+        if( shift > 0 ) {
+            if( const auto rc = ReadFileWindowRandomPart(_offset + keep, delta, shift); !rc )
+                return rc;
+        }
 
         std::memmove(m_Window.get(), m_Window.get() + shift, keep);
         if( shift > 0 )
-            std::memcpy(m_Window.get() + keep, delta.get(), shift);
+            std::memcpy(m_Window.get() + keep, delta, shift);
         m_WindowPos = _offset;
         return {};
     }
     else if( _offset < m_WindowPos && _offset + m_WindowSize >= m_WindowPos ) {
         const size_t shift = m_WindowPos - _offset;
         const size_t keep = m_WindowSize - shift;
-        auto delta = std::make_unique<uint8_t[]>(shift);
-        if( const auto rc = ReadFileWindowRandomPart(_offset, delta.get(), shift); !rc )
+        uint8_t *const delta = EnsureScratch(shift);
+        if( const auto rc = ReadFileWindowRandomPart(_offset, delta, shift); !rc )
             return rc;
 
         std::memmove(m_Window.get() + shift, m_Window.get(), keep);
-        std::memcpy(m_Window.get(), delta.get(), shift);
+        std::memcpy(m_Window.get(), delta, shift);
         m_WindowPos = _offset;
         return {};
     }
     else {
-        auto fresh = std::make_unique<uint8_t[]>(m_WindowSize);
-        if( const auto rc = ReadFileWindowRandomPart(_offset, fresh.get(), m_WindowSize); !rc )
+        uint8_t *const fresh = EnsureScratch(m_WindowSize);
+        if( const auto rc = ReadFileWindowRandomPart(_offset, fresh, m_WindowSize); !rc )
             return rc;
 
-        m_Window = std::move(fresh);
+        std::memcpy(m_Window.get(), fresh, m_WindowSize);
         m_WindowPos = _offset;
         return {};
     }
@@ -179,11 +194,11 @@ std::expected<void, Error> FileWindow::DoMoveWindowSeek(size_t _offset)
     if( !ret )
         return std::unexpected(ret.error());
 
-    auto fresh = std::make_unique<uint8_t[]>(m_WindowSize);
-    if( const auto read_rc = ReadFileWindowSeqPart(fresh.get(), m_WindowSize); !read_rc )
+    uint8_t *const fresh = EnsureScratch(m_WindowSize);
+    if( const auto read_rc = ReadFileWindowSeqPart(fresh, m_WindowSize); !read_rc )
         return read_rc;
 
-    m_Window = std::move(fresh);
+    std::memcpy(m_Window.get(), fresh, m_WindowSize);
     m_WindowPos = _offset;
     return {};
 }
@@ -194,13 +209,15 @@ std::expected<void, Error> FileWindow::DoMoveWindowSeqential(size_t _offset)
     if( _offset >= m_WindowPos && _offset <= m_WindowPos + m_WindowSize ) {
         const size_t shift = _offset - m_WindowPos;
         const size_t keep = m_WindowSize - shift;
-        auto delta = std::make_unique<uint8_t[]>(shift);
-        if( const auto ret = ReadFileWindowSeqPart(delta.get(), shift); !ret )
-            return ret;
+        uint8_t *const delta = EnsureScratch(shift);
+        if( shift > 0 ) {
+            if( const auto ret = ReadFileWindowSeqPart(delta, shift); !ret )
+                return ret;
+        }
 
         std::memmove(m_Window.get(), m_Window.get() + shift, keep);
         if( shift > 0 )
-            std::memcpy(m_Window.get() + keep, delta.get(), shift);
+            std::memcpy(m_Window.get() + keep, delta, shift);
         m_WindowPos = _offset;
         return {};
     }
@@ -218,11 +235,11 @@ std::expected<void, Error> FileWindow::DoMoveWindowSeqential(size_t _offset)
                 return ret;
         }
 
-        auto fresh = std::make_unique<uint8_t[]>(m_WindowSize);
-        if( const auto read_rc = ReadFileWindowSeqPart(fresh.get(), m_WindowSize); !read_rc )
+        uint8_t *const fresh = EnsureScratch(m_WindowSize);
+        if( const auto read_rc = ReadFileWindowSeqPart(fresh, m_WindowSize); !read_rc )
             return read_rc;
 
-        m_Window = std::move(fresh);
+        std::memcpy(m_Window.get(), fresh, m_WindowSize);
         m_WindowPos = _offset;
         return {};
     }

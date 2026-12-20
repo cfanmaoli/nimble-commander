@@ -72,7 +72,7 @@ TEST_CASE(PREFIX "Basic geomtery initialization")
                                              highlightingSettings:ctx.hl_settings
                                                enableHighlighting:false];
     // let's pretend that I happen to know the internal insets and sizes.
-    CHECK(view.contentsSize.width == Approx(477.)); // 500-4-4-15
+    CHECK(view.contentsSize.width == Approx(486.)); // 500-4-10 (floating overlay scrollbar reserves 0pt)
     CHECK(view.contentsSize.height == Approx(100.));
     CHECK(view.numberOfLinesFittingInView == 6); // floor(100 / 15);
     auto &frame = view.textFrame;

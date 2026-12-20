@@ -310,6 +310,12 @@ bool QueryFitsBudget(NSString *_query, const Snapshot &_snapshot)
         if( candidate.path.size() > remaining_text )
             return false;
         remaining_text -= candidate.path.size();
+        if( candidate.title_pinyin.size() > remaining_text )
+            return false;
+        remaining_text -= candidate.title_pinyin.size();
+        if( candidate.path_pinyin.size() > remaining_text )
+            return false;
+        remaining_text -= candidate.path_pinyin.size();
     }
     return true;
 }

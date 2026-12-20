@@ -1,5 +1,6 @@
 // Copyright (C) 2019-2023 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "TextModeWorkingSet.h"
+#include "DataBackend.h"
 #include "TextProcessing.h"
 #include <stdexcept>
 #include <algorithm>
@@ -84,6 +85,30 @@ int TextModeWorkingSet::ToLocalCharIndex(int _local_byte_offset) const noexcept
     auto it =
         std::lower_bound(m_ToByteIndices.get(), m_ToByteIndices.get() + m_CharactersNumber + 1, _local_byte_offset);
     return int(it - m_ToByteIndices.get());
+}
+
+std::shared_ptr<const TextModeWorkingSet> MakeEmptyWorkingSet()
+{
+    char16_t chars[1] = {' '};
+    int offsets[1] = {0};
+    TextModeWorkingSet::Source source;
+    source.unprocessed_characters = chars;
+    source.mapping_to_byte_offsets = offsets;
+    source.characters_number = 0;
+    source.bytes_offset = 0;
+    source.bytes_length = 0;
+    return std::make_shared<TextModeWorkingSet>(source);
+}
+
+std::shared_ptr<const TextModeWorkingSet> BuildWorkingSetForBackendState(const DataBackend &_backend)
+{
+    TextModeWorkingSet::Source source;
+    source.unprocessed_characters = reinterpret_cast<const char16_t *>(_backend.UniChars());
+    source.mapping_to_byte_offsets = reinterpret_cast<const int *>(_backend.UniCharToByteIndeces());
+    source.characters_number = _backend.UniCharsSize();
+    source.bytes_offset = static_cast<long>(_backend.FilePos());
+    source.bytes_length = static_cast<int>(_backend.RawSize());
+    return std::make_shared<TextModeWorkingSet>(source);
 }
 
 } // namespace nc::viewer

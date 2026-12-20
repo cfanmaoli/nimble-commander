@@ -17,7 +17,6 @@ The current version of NC Fork supports any Apple Silicon Mac running one of the
 - macOS 26 Tahoe
 - macOS 15 Sequoia
 - macOS 14 Sonoma
-- macOS 13 Ventura
 
 While not a strict policy, a maintenance goal is to support the recent major releases of macOS.
 
@@ -27,7 +26,8 @@ Below is the compatibility table for current and older releases:
 
 | Versions       | Architecture | Minimum macOS Version  |
 | -------------- | ------------ | ---------------------- |
-| 2.0+           | ARM64        | macOS 13 Ventura       |
+| 2.2+           | ARM64        | macOS 14 Sonoma        |
+| 2.0 - 2.1.x    | ARM64        | macOS 13 Ventura       |
 | 1.9.0 - 1.9.3c | x64 & ARM64  | macOS 12 Monterey      |
 | 1.8.0          | x64 & ARM64  | macOS 11 Big Sur       |
 | 1.2.9 - 1.7.0  | x64 & ARM64  | macOS 10.15 Catalina   |
@@ -912,7 +912,7 @@ Rendering and behavior for individual file types depend on the Quick Look extens
 ---
 
 **Q**: Does NC Fork 2.0 run on Intel Macs or macOS 12 Monterey?  
-**A**: No. Starting with version 2.0, NC Fork requires an Apple Silicon (`arm64`) Mac running macOS 13 Ventura or newer. If you need Intel (`x64`) or macOS 12 support, use version 1.9.3c from [GitHub Releases](https://github.com/cfanmaoli/nimble-commander/releases).
+**A**: No. Starting with version 2.2, NC Fork requires an Apple Silicon (`arm64`) Mac running macOS 14 Sonoma or newer. If you need macOS 13 Ventura support, use version 2.0–2.1.x; if you need Intel (`x64`) or macOS 12 support, use version 1.9.3c from [GitHub Releases](https://github.com/cfanmaoli/nimble-commander/releases).
 
 ---
 

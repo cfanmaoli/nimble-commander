@@ -1,7 +1,7 @@
 // Copyright (C) 2016-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "PanelViewLayoutSupport.h"
 #include <NimbleCommander/Bootstrap/Config.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <Base/dispatch_cpp.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
@@ -58,55 +58,47 @@ static const auto g_DisabledKey = "disabled";
 
 static config::Value SaveLayout(const PanelViewLayout &_l)
 {
-    using namespace rapidjson;
     using namespace nc::config;
     config::Value v{kObjectType};
 
-    v.AddMember(MakeStandaloneString(g_TitleKey), MakeStandaloneString(_l.name), g_CrtAllocator);
+    v.AddMember(g_TitleKey, MakeStandaloneString(_l.name));
     if( auto list = _l.list() ) {
         config::Value d{kObjectType};
-        config::Value columns{rapidjson::kArrayType};
+        config::Value columns{kArrayType};
         for( auto &c : list->columns ) {
             config::Value col{kObjectType};
-            col.AddMember(
-                MakeStandaloneString(g_ListColumKind), config::Value(static_cast<int>(c.kind)), g_CrtAllocator);
+            col.AddMember(g_ListColumKind, config::Value(static_cast<int>(c.kind)));
             if( c.width >= 0 )
-                col.AddMember(MakeStandaloneString(g_ListColumWidth), config::Value(c.width), g_CrtAllocator);
+                col.AddMember(g_ListColumWidth, config::Value(c.width));
             if( c.min_width >= 0 )
-                col.AddMember(MakeStandaloneString(g_ListColumMinWidth), config::Value(c.min_width), g_CrtAllocator);
+                col.AddMember(g_ListColumMinWidth, config::Value(c.min_width));
             if( c.max_width >= 0 )
-                col.AddMember(MakeStandaloneString(g_ListColumMaxWidth), config::Value(c.max_width), g_CrtAllocator);
-            columns.PushBack(std::move(col), g_CrtAllocator);
+                col.AddMember(g_ListColumMaxWidth, config::Value(c.max_width));
+            columns.PushBack(std::move(col));
         }
-        d.AddMember(MakeStandaloneString(g_ListColumns), std::move(columns), g_CrtAllocator);
-        d.AddMember(MakeStandaloneString(g_ListIconScale), config::Value(list->icon_scale), g_CrtAllocator);
-        v.AddMember(MakeStandaloneString(g_ListKey), std::move(d), g_CrtAllocator);
+        d.AddMember(g_ListColumns, std::move(columns));
+        d.AddMember(g_ListIconScale, config::Value(list->icon_scale));
+        v.AddMember(g_ListKey, std::move(d));
     }
     else if( auto brief = _l.brief() ) {
         config::Value d{kObjectType};
-        d.AddMember(MakeStandaloneString(g_BriefModeKey), config::Value(static_cast<int>(brief->mode)), g_CrtAllocator);
-        d.AddMember(
-            MakeStandaloneString(g_BriefFixedModeWidthKey), config::Value(brief->fixed_mode_width), g_CrtAllocator);
-        d.AddMember(
-            MakeStandaloneString(g_BriefFixedAmountValueKey), config::Value(brief->fixed_amount_value), g_CrtAllocator);
-        d.AddMember(
-            MakeStandaloneString(g_BriefDynamicWidthMinKey), config::Value(brief->dynamic_width_min), g_CrtAllocator);
-        d.AddMember(
-            MakeStandaloneString(g_BriefDynamicWidthMaxKey), config::Value(brief->dynamic_width_max), g_CrtAllocator);
-        d.AddMember(MakeStandaloneString(g_BriefDynamicWidthEqualKey),
-                    config::Value(brief->dynamic_width_equal),
-                    g_CrtAllocator);
-        d.AddMember(MakeStandaloneString(g_BriefIconScale), config::Value(brief->icon_scale), g_CrtAllocator);
-        v.AddMember(MakeStandaloneString(g_BriefKey), std::move(d), g_CrtAllocator);
+        d.AddMember(g_BriefModeKey, config::Value(static_cast<int>(brief->mode)));
+        d.AddMember(g_BriefFixedModeWidthKey, config::Value(brief->fixed_mode_width));
+        d.AddMember(g_BriefFixedAmountValueKey, config::Value(brief->fixed_amount_value));
+        d.AddMember(g_BriefDynamicWidthMinKey, config::Value(brief->dynamic_width_min));
+        d.AddMember(g_BriefDynamicWidthMaxKey, config::Value(brief->dynamic_width_max));
+        d.AddMember(g_BriefDynamicWidthEqualKey, config::Value(brief->dynamic_width_equal));
+        d.AddMember(g_BriefIconScale, config::Value(brief->icon_scale));
+        v.AddMember(g_BriefKey, std::move(d));
     }
     else if( auto gallery = _l.gallery() ) {
         config::Value d{kObjectType};
-        d.AddMember(MakeStandaloneString(g_GalleryIconScale), config::Value(gallery->icon_scale), g_CrtAllocator);
-        d.AddMember(MakeStandaloneString(g_GalleryTextLines), config::Value(gallery->text_lines), g_CrtAllocator);
-        v.AddMember(MakeStandaloneString(g_GalleryKey), std::move(d), g_CrtAllocator);
+        d.AddMember(g_GalleryIconScale, config::Value(gallery->icon_scale));
+        d.AddMember(g_GalleryTextLines, config::Value(gallery->text_lines));
+        v.AddMember(g_GalleryKey, std::move(d));
     }
     else if( _l.is_disabled() ) {
-        v.AddMember(MakeStandaloneString(g_DisabledKey), config::Value{kNullType}, g_CrtAllocator);
+        v.AddMember(g_DisabledKey, config::Value{kNullType});
     }
 
     return v;
@@ -114,7 +106,6 @@ static config::Value SaveLayout(const PanelViewLayout &_l)
 
 static std::optional<PanelViewLayout> LoadLayout(const config::Value &_from)
 {
-    using namespace rapidjson;
     if( !_from.IsObject() )
         return std::nullopt;
 
@@ -310,9 +301,9 @@ void PanelViewLayoutsStorage::WriteLayoutsToConfig() const
         layouts = m_Layouts;
     }
 
-    config::Value json_layouts{rapidjson::kArrayType};
+    config::Value json_layouts{config::kArrayType};
     for( const auto &l : layouts )
-        json_layouts.PushBack(SaveLayout(*l), config::g_CrtAllocator);
+        json_layouts.PushBack(SaveLayout(*l));
     GlobalConfig().Set(m_ConfigPath, json_layouts);
 }
 

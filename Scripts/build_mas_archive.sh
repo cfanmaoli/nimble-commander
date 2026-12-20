@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 
 set -e
 set -o pipefail
@@ -19,14 +19,16 @@ BUILD_DIR="${SCRIPTS_DIR}/build_mas_archive.tmp"
 BUILT_PATH="${BUILD_DIR}/built"
 mkdir -p "${BUILD_DIR}"
 
-# Gather common flags in the XC variable
-XC="xcodebuild \
- -project ${XCODEPROJ} \
- -scheme NimbleCommander-MAS \
- -configuration Release \
- OTHER_CFLAGS=\"-fdebug-prefix-map=${ROOT_DIR}=.\""
+# Gather common flags in the XC array
+XC=(
+    xcodebuild
+    -project "${XCODEPROJ}"
+    -scheme NimbleCommander-MAS
+    -configuration Release
+    "OTHER_CFLAGS=\$(inherited) -fdebug-prefix-map=${ROOT_DIR}=."
+)
 
 # Build and archive the project
-$XC archive | xcpretty
+"${XC[@]}" archive | xcpretty
 
 ## Done!

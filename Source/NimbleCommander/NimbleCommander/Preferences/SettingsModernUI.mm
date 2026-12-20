@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include "SettingsModernUI.h"
+#include <CUI/Alert.h>
 #include <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <cmath>
@@ -370,6 +371,11 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     return NSMakeSize(std::max<CGFloat>(base.width + 22., 68.), 24.);
 }
 
+- (void)dealloc
+{
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
 - (void)updateTrackingAreas
 {
     [super updateTrackingAreas];
@@ -381,6 +387,16 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
                owner:self
             userInfo:nil];
     [self addTrackingArea:m_TrackingArea];
+
+    bool now_hovered = false;
+    if( self.isEnabled && self.window != nil && self.window.isKeyWindow ) {
+        const NSPoint pt = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+        now_hovered = NSPointInRect(pt, self.visibleRect);
+    }
+    if( m_IsHovered != now_hovered ) {
+        m_IsHovered = now_hovered;
+        self.needsDisplay = true;
+    }
 }
 
 - (void)setTitle:(NSString *)_title
@@ -402,9 +418,24 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 - (void)viewDidMoveToWindow
 {
     [super viewDidMoveToWindow];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
+    if( self.window != nil ) {
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(windowDidResignKey:)
+                                                   name:NSWindowDidResignKeyNotification
+                                                 object:self.window];
+    }
     m_IsHovered = false;
     [self updateStyledTitle];
     self.needsDisplay = true;
+}
+
+- (void)windowDidResignKey:(NSNotification *) [[maybe_unused]] _note
+{
+    if( m_IsHovered ) {
+        m_IsHovered = false;
+        self.needsDisplay = true;
+    }
 }
 
 - (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
@@ -1040,6 +1071,11 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
     return self;
 }
 
+- (void)setScrollerStyle:(NSScrollerStyle) [[maybe_unused]] _scroller_style
+{
+    [super setScrollerStyle:NSScrollerStyleOverlay];
+}
+
 - (void)setCornerRadius:(CGFloat)_corner_radius
 {
     m_CornerRadius = _corner_radius;
@@ -1125,3 +1161,15 @@ NSTextField *MakeLabel(NSString *_text, NSFont *_font, NSColor *_color, bool _wr
 }
 
 @end
+
+BOOL NCSettingsConfirmDestructive(NSString *_message, NSString *_Nullable _informative)
+{
+    NCAlert *const alert = [[NCAlert alloc] init];
+    alert.messageText = _message ?: @"";
+    if( _informative.length > 0 )
+        alert.informativeText = _informative;
+    [alert addButtonWithTitle:NSLocalizedStringFromTable(@"OK", @"Preferences", "")];
+    [alert addButtonWithTitle:NSLocalizedStringFromTable(@"Cancel", @"Preferences", "")];
+    [alert.buttons objectAtIndex:0].keyEquivalent = @"";
+    return [alert runModal] == NSAlertFirstButtonReturn;
+}

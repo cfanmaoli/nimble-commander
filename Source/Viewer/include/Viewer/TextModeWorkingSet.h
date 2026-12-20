@@ -116,4 +116,9 @@ inline int TextModeWorkingSet::BytesLength() const noexcept
     return m_WorkingSetSize;
 }
 
+class DataBackend;
+
+[[nodiscard]] std::shared_ptr<const TextModeWorkingSet> MakeEmptyWorkingSet();
+[[nodiscard]] std::shared_ptr<const TextModeWorkingSet> BuildWorkingSetForBackendState(const DataBackend &_backend);
+
 } // namespace nc::viewer

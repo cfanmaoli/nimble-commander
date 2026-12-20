@@ -1,5 +1,6 @@
 // Copyright (C) 2013-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ViewerView.h"
+#include "FileTypeMode.h"
 #include "Highlighting/SettingsStorage.h"
 #include <Utility/HexadecimalColor.h>
 #include <Utility/NSView+Sugar.h>
@@ -75,6 +76,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
                                          // updated when windows moves, regarding current selection
                                          // in bytes
     std::string m_HighlightingLanguage;
+    std::vector<CFRange> m_SearchHighlightRanges;
     nc::utility::TemporaryFileStorage *m_TempFileStorage;
     nc::config::Config *m_Config;
     nc::viewer::hl::SettingsStorage *m_HighlightingSettings;
@@ -235,7 +237,11 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         }
     }
 
-    const ViewMode mode = stat.is_binary ? ViewMode::Hex : ViewMode::Text;
+    const std::string_view file_path = (_file && _file->File()) ? std::string_view{_file->File()->Path()} : "";
+    const std::filesystem::path filename = std::filesystem::path{file_path}.filename();
+    const bool has_syntax = m_HighlightingSettings && m_HighlightingSettings->Language(filename.native()).has_value();
+    const ViewMode mode =
+        DefaultModeForFileType(file_path, has_syntax).value_or(stat.is_binary ? ViewMode::Hex : ViewMode::Text);
 
     [self setKnownFile:_file encoding:encoding mode:mode language:std::nullopt];
 }
@@ -286,6 +292,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     m_View = nil;
     m_Data = nullptr;
     m_File = nullptr;
+    m_SearchHighlightRanges.clear();
     nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
 }
 
@@ -456,6 +463,9 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     if( [m_View respondsToSelector:@selector(setHighlightingLanguage:)] )
         [m_View setHighlightingLanguage:m_HighlightingLanguage];
 
+    if( !m_SearchHighlightRanges.empty() && [m_View respondsToSelector:@selector(setSearchHighlightRanges:)] )
+        [m_View setSearchHighlightRanges:m_SearchHighlightRanges];
+
     [self didChangeValueForKey:@"mode"];
 
     if( is_first_responder )
@@ -584,6 +594,13 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
             [m_View scrollToGlobalBytesOffset:m_SelectionInFile.location];
         }
     }
+}
+
+- (void)setSearchHighlightRanges:(std::vector<CFRange>)_ranges
+{
+    m_SearchHighlightRanges = std::move(_ranges);
+    if( [m_View respondsToSelector:@selector(setSearchHighlightRanges:)] )
+        [m_View setSearchHighlightRanges:m_SearchHighlightRanges];
 }
 
 - (uint64_t)verticalPositionInBytes

@@ -100,7 +100,8 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
     }
 
     if( event_action_tag == tags.show_preview ) {
-        // For an ordinary folder, Space calculates its size and displays brief folder info in the opposite panel.
+        // Space toggles the unified opposite-panel Internal Viewer (which auto-selects Text/Hex/QuickLook).
+        // For an ordinary folder, Space also calculates its size and displays brief folder info.
         if( [self showPreviewShouldCalculateFolderSize] ) {
             if( _handle ) {
                 if( m_PC.data.Stats().selected_entries_amount > 0 ) {
@@ -118,13 +119,17 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
             }
             return view::BiddingPriority::High;
         }
+        if( !m_PC.view.item )
+            return view::BiddingPriority::Skip;
         if( _handle ) {
-            [self OnFileViewCommand:self];
-            return view::BiddingPriority::High;
+            if( [m_PC.state quickLookOverlayForPanel:m_PC make:false] != nil ) {
+                [m_PC.state closeAttachedUI:m_PC];
+            }
+            else if( [m_PC.state quickLookOverlayForPanel:m_PC make:true] != nil ) {
+                [m_PC updateAttachedQuickLook];
+            }
         }
-        else
-            return [self validateActionBySelector:@selector(OnFileViewCommand:)] ? view::BiddingPriority::High
-                                                                                 : view::BiddingPriority::Skip;
+        return view::BiddingPriority::High;
     }
 
     if( event_action_tag == tags.go_home ) {
@@ -509,7 +514,7 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
     const auto item = m_PC.view.item;
     if( !item || !item.IsDir() || item.IsDotDot() )
         return false;
-    if( [m_PC.state quickLookForPanel:m_PC make:false] != nil )
+    if( [m_PC.state quickLookOverlayForPanel:m_PC make:false] != nil )
         return false;
     if( item.Host()->IsNativeFS() ) {
         NSString *const path = [NSString stringWithUTF8StdString:item.Path()];

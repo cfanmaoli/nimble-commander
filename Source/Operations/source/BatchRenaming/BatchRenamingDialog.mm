@@ -1,5 +1,7 @@
 // Copyright (C) 2015-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Base/KeyCodes.h>
+#include <CUI/Alert.h>
+#include <CUI/OverlayScrollView.h>
 using namespace nc::base::keycodes;
 #include <Utility/SheetWithHotkeys.h>
 #include "BatchRenamingDialog.h"
@@ -604,7 +606,7 @@ using SourceReverseMappingStorage =
     self.CounterDigits = digits_popup;
 
     // --- Preview Table ---
-    NSScrollView *const scroll_view = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    NCOverlayScrollView *const scroll_view = [[NCOverlayScrollView alloc] initWithFrame:NSZeroRect];
     scroll_view.translatesAutoresizingMaskIntoConstraints = false;
     scroll_view.toolTip = @"^I";
     scroll_view.borderType = NSBezelBorder;
@@ -1289,7 +1291,7 @@ using SourceReverseMappingStorage =
     using namespace nc::ops;
     assert(_index < m_FileInfos.size());
     if( _index == 0 && m_FileInfos.size() == 1 ) {
-        NSAlert *alert = [[NSAlert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         [alert setMessageText:localizable::BatchRenamingCantRemoveLastItemMessage()];
         [alert runModal];
         return;

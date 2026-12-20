@@ -10,6 +10,7 @@
 #include <list>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -45,6 +46,12 @@ public:
     // Pins/unpins an active local preview path so LRU eviction never unlinks a file currently open in QuickLook.
     void PinPath(const std::filesystem::path &_local_path) noexcept;
     void UnpinPath(const std::filesystem::path &_local_path) noexcept;
+
+    // Updates a caller-owned pinned path to match _url (pinning the new file URL and unpinning the previous one).
+    static void UpdatePinnedURL(QuickLookVFSBridge *_bridge, std::filesystem::path &_pinned_path, NSURL *_url) noexcept;
+
+    // Returns true if _path lies at or beneath the mounted volume path _mount.
+    [[nodiscard]] static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) noexcept;
 
     [[nodiscard]] size_t CachedItemsCount() const noexcept;
     [[nodiscard]] uint64_t CachedBytes() const noexcept;

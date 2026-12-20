@@ -1,6 +1,6 @@
 // Copyright (C) 2015-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "SimpleComboBoxPersistentDataSource.h"
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <algorithm>
 #include <vector>
@@ -21,9 +21,9 @@
         m_Clean = true;
 
         auto history = StateConfig().Get(m_ConfigPath);
-        if( history.GetType() == rapidjson::kArrayType )
+        if( history.GetType() == nc::config::kArrayType )
             for( auto i = history.Begin(), e = history.End(); i != e; ++i )
-                if( i->GetType() == rapidjson::kStringType )
+                if( i->GetType() == nc::config::kStringType )
                     m_Items.emplace_back([NSString stringWithUTF8String:i->GetString()]);
     }
     return self;
@@ -37,9 +37,9 @@
         return;
 
     if( !m_ConfigPath.empty() ) {
-        Value arr(rapidjson::kArrayType);
+        Value arr(kArrayType);
         for( auto &s : m_Items )
-            arr.PushBack(Value(s.UTF8String, g_CrtAllocator), g_CrtAllocator);
+            arr.PushBack(Value(s.UTF8String));
         StateConfig().Set(m_ConfigPath, arr);
     }
 }

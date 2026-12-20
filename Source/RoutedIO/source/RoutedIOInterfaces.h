@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../include/RoutedIO/RoutedIO.h"
+#include <xpc/xpc.h>
 
 namespace nc::routedio {
 

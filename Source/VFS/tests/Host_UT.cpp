@@ -9,17 +9,23 @@ namespace HostTest {
 
 using namespace nc;
 using namespace nc::vfs;
-using ::testing::_;
 
 TEST_CASE(PREFIX "FetchSingleItemListing")
 {
-    struct MockHost : Host {
-        MockHost() : Host("/", nullptr, "mock") {}
+    struct FakeHost final : Host {
+        FakeHost() : Host("/", nullptr, "fake") {}
         using EST = std::expected<VFSStat, Error>;
-        MOCK_METHOD(EST, Stat, (std::string_view, unsigned long, const VFSCancelChecker &), (override));
+        std::function<EST(std::string_view, unsigned long, const VFSCancelChecker &)> on_stat;
+        EST Stat(std::string_view _path, unsigned long _flags, const VFSCancelChecker &_cancel_checker) override
+        {
+            if( on_stat )
+                return on_stat(_path, _flags, _cancel_checker);
+            FAIL("Unexpected Host::Stat call");
+            return std::unexpected(Error{Error::POSIX, ENOTSUP});
+        }
     };
 
-    auto host = std::make_shared<MockHost>();
+    auto host = std::make_shared<FakeHost>();
 
     VFSListingPtr listing;
     SECTION("Not absolute path")
@@ -28,14 +34,13 @@ TEST_CASE(PREFIX "FetchSingleItemListing")
     }
     SECTION("Single reg-file listing")
     {
-        EXPECT_CALL(*host, Stat(_, _, _))
-            .WillRepeatedly([](std::string_view _path, unsigned long, const VFSCancelChecker &) {
-                REQUIRE(_path == "/my/file.txt");
-                VFSStat st;
-                st.size = 42;
-                st.mode_bits.reg = true;
-                return st;
-            });
+        host->on_stat = [](std::string_view _path, unsigned long, const VFSCancelChecker &) -> FakeHost::EST {
+            REQUIRE(_path == "/my/file.txt");
+            VFSStat st;
+            st.size = 42;
+            st.mode_bits.reg = true;
+            return st;
+        };
         listing = host->FetchSingleItemListing("/my/file.txt", VFSFlags::None).value();
         REQUIRE(listing);
         REQUIRE(listing->Host() == host);
@@ -50,14 +55,13 @@ TEST_CASE(PREFIX "FetchSingleItemListing")
     }
     SECTION("Removes trailing slashes")
     {
-        EXPECT_CALL(*host, Stat(_, _, _))
-            .WillRepeatedly([](std::string_view _path, unsigned long, const VFSCancelChecker &) {
-                REQUIRE(_path == "/my/file.txt");
-                VFSStat st;
-                st.size = 42;
-                st.mode_bits.reg = true;
-                return st;
-            });
+        host->on_stat = [](std::string_view _path, unsigned long, const VFSCancelChecker &) -> FakeHost::EST {
+            REQUIRE(_path == "/my/file.txt");
+            VFSStat st;
+            st.size = 42;
+            st.mode_bits.reg = true;
+            return st;
+        };
         listing = host->FetchSingleItemListing("/my/file.txt///", VFSFlags::None).value();
         REQUIRE(listing);
         REQUIRE(listing->Directory() == "/my/");

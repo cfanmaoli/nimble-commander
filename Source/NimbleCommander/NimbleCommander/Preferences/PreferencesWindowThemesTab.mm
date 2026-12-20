@@ -6,7 +6,7 @@
 #include "PreferencesWindowThemesTabImportSheet.h"
 #include "PreferencesWindowThemesTabModel.h"
 #include "SettingsModernUI.h"
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Core/Theming/ThemePersistence.h>
@@ -16,10 +16,6 @@
 #include <Utility/StringExtras.h>
 #include <algorithm>
 #include <fstream>
-#include <rapidjson/error/en.h>
-#include <rapidjson/memorystream.h>
-#include <rapidjson/prettywriter.h>
-#include <rapidjson/stringbuffer.h>
 #include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 using namespace std::literals;
@@ -197,9 +193,12 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
     NCSettingsTableScrollView *const outline_scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:outline];
 
-    NSImage *const add_img = [NSImage imageNamed:NSImageNameAddTemplate];
-    NSImage *const remove_img = [NSImage imageNamed:NSImageNameRemoveTemplate];
-    NSImage *const action_img = [NSImage imageNamed:NSImageNameActionTemplate];
+    NSImage *const add_img = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"Add"]
+                                 ?: [NSImage imageNamed:NSImageNameAddTemplate];
+    NSImage *const remove_img = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:@"Remove"]
+                                    ?: [NSImage imageNamed:NSImageNameRemoveTemplate];
+    NSImage *const action_img = [NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"More"]
+                                    ?: [NSImage imageNamed:NSImageNameActionTemplate];
     NSSegmentedControl *const buttons =
         [NSSegmentedControl segmentedControlWithImages:@[add_img, remove_img, action_img]
                                           trackingMode:NSSegmentSwitchTrackingMomentary
@@ -214,14 +213,26 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
     self.tableAdditionalMenu = [self buildAdditionalMenu];
 
-    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 420.)];
+    NCSettingsPageHeaderView *const header = [[NCSettingsPageHeaderView alloc] initWithFrame:NSZeroRect];
+    header.translatesAutoresizingMaskIntoConstraints = false;
+    [header setTitle:NSLocalizedStringFromTable(@"Themes", @"Preferences", "Themes pane header title")
+            subtitle:NSLocalizedStringFromTable(@"Customize colors, fonts, and automatic light/dark switching.",
+                                                @"Preferences",
+                                                "Themes pane header subtitle")];
+
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 700., 460.)];
+    [root addSubview:header];
     [root addSubview:themes_scroll];
     [root addSubview:buttons];
     [root addSubview:outline_scroll];
 
     [NSLayoutConstraint activateConstraints:@[
+        [header.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [header.topAnchor constraintEqualToAnchor:root.topAnchor],
+
         [themes_scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-        [themes_scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [themes_scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.],
         [themes_scroll.widthAnchor constraintEqualToConstant:158.],
         [themes_scroll.bottomAnchor constraintEqualToAnchor:buttons.topAnchor constant:-10.],
 
@@ -230,7 +241,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
         [outline_scroll.leadingAnchor constraintEqualToAnchor:themes_scroll.trailingAnchor constant:12.],
         [outline_scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-        [outline_scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [outline_scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.],
         [outline_scroll.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
     ]];
 
@@ -543,7 +554,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
     if( m_SelectedTheme >= m_ThemeNames.size() )
         return;
     const auto &theme_name = m_ThemeNames[m_SelectedTheme];
-    m_Doc.CopyFrom(*m_Manager->ThemeData(theme_name), nc::config::g_CrtAllocator);
+    m_Doc.CopyFrom(*m_Manager->ThemeData(theme_name));
 
     m_SelectedThemeCanBeRemoved = m_Manager->CanBeRemoved(theme_name);
     m_SelectedThemeCanBeReverted = m_Manager->HasDefaultSettings(theme_name);
@@ -562,14 +573,11 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
         }
     }
     else if( segment == 1 ) {
-        NSAlert *const alert = [[NSAlert alloc] init];
-        alert.messageText = NSLocalizedString(@"Are you sure you want to remove this theme?",
-                                              "Asking user for confirmation on erasing custom theme - message");
-        alert.informativeText = NSLocalizedString(
-            @"You can’t undo this action.", "Asking user for confirmation on erasing custom theme - informative text");
-        [alert addButtonWithTitle:NSLocalizedString(@"Yes", "")];
-        [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-        if( [alert runModal] == NSAlertFirstButtonReturn ) {
+        if( NCSettingsConfirmDestructive(
+                NSLocalizedString(@"Are you sure you want to remove this theme?",
+                                  "Asking user for confirmation on erasing custom theme - message"),
+                NSLocalizedString(@"You can’t undo this action.",
+                                  "Asking user for confirmation on erasing custom theme - informative text")) ) {
             const auto theme_name = m_ThemeNames.at(m_SelectedTheme);
             if( m_Manager->RemoveTheme(theme_name) )
                 [self reloadAll];
@@ -589,15 +597,11 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
 - (void)onRevertClicked:(id) [[maybe_unused]] sender
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText = NSLocalizedString(@"Are you sure you want to revert the changes of this theme?",
-                                          "Asking user for confirmation on reverting a standard theme - message");
-    alert.informativeText =
-        NSLocalizedString(@"You can’t undo this action.",
-                          "Asking user for confirmation on reverting a standard theme - informative text");
-    [alert addButtonWithTitle:NSLocalizedString(@"Yes", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    if( [alert runModal] == NSAlertFirstButtonReturn ) {
+    if( NCSettingsConfirmDestructive(
+            NSLocalizedString(@"Are you sure you want to revert the changes of this theme?",
+                              "Asking user for confirmation on reverting a standard theme - message"),
+            NSLocalizedString(@"You can’t undo this action.",
+                              "Asking user for confirmation on reverting a standard theme - informative text")) ) {
         const auto &theme_name = m_ThemeNames.at(m_SelectedTheme);
         if( m_Manager->DiscardThemeChanges(theme_name) ) {
             [self reloadSelectedTheme];
@@ -607,15 +611,11 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 
 - (void)onRevertAllClicked:(id) [[maybe_unused]] sender
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText = NSLocalizedString(@"Are you sure you want to revert all built-in themes to their defaults?",
-                                          "Asking user for confirmation on reverting all standard themes - message");
-    alert.informativeText =
-        NSLocalizedString(@"Custom themes will be kept. You can’t undo this action.",
-                          "Asking user for confirmation on reverting all standard themes - informative text");
-    [alert addButtonWithTitle:NSLocalizedString(@"Yes", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    if( [alert runModal] == NSAlertFirstButtonReturn ) {
+    if( NCSettingsConfirmDestructive(
+            NSLocalizedString(@"Are you sure you want to revert all built-in themes to their defaults?",
+                              "Asking user for confirmation on reverting all standard themes - message"),
+            NSLocalizedString(@"Custom themes will be kept. You can’t undo this action.",
+                              "Asking user for confirmation on reverting all standard themes - informative text")) ) {
         if( m_Manager->DiscardAllThemesChanges() ) {
             [self reloadAll];
         }
@@ -626,9 +626,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
 {
     const auto &theme_name = m_ThemeNames.at(m_SelectedTheme);
     if( auto v = m_Manager->ThemeData(theme_name) ) {
-        rapidjson::StringBuffer buffer;
-        rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
-        v->Accept(writer);
+        const std::string json = nc::config::SerializeJSON(*v, true);
 
         NSSavePanel *const panel = [NSSavePanel savePanel];
         panel.nameFieldStringValue = [NSString stringWithUTF8StdString:theme_name];
@@ -641,7 +639,7 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
                                                                      error:nil];
         if( [panel runModal] == NSModalResponseOK )
             if( panel.URL != nil ) {
-                NSData *const data = [NSData dataWithBytes:buffer.GetString() length:buffer.GetSize()];
+                NSData *const data = [NSData dataWithBytes:json.data() length:json.size()];
                 [data writeToURL:panel.URL atomically:true];
             }
     }
@@ -654,10 +652,10 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
             return;
         const std::string str{static_cast<const char *>(d.bytes), d.length};
 
-        auto doc = std::make_shared<rapidjson::Document>();
-        const rapidjson::ParseResult ok = doc->Parse<rapidjson::kParseCommentsFlag>(str.c_str());
-        if( !ok )
+        auto parsed = nc::config::ParseJSON(str, true);
+        if( !parsed )
             return;
+        auto doc = std::make_shared<nc::config::Document>(std::move(*parsed.value));
 
         PreferencesWindowThemesTabImportSheet *const sheet = [[PreferencesWindowThemesTabImportSheet alloc] init];
         sheet.importAsName = url.lastPathComponent.stringByDeletingPathExtension;
@@ -675,10 +673,8 @@ static NSTableCellView *SpawnEntryTitle(NSString *_title)
                                          ? strong_self->m_ThemeNames[strong_self->m_SelectedTheme]
                                          : std::string(sheet.importAsName.UTF8String ?: "");
 
-                   nc::config::Document sdoc;
-                   sdoc.CopyFrom(*doc, nc::config::g_CrtAllocator);
-                   const bool result = sheet.overwriteCurrentTheme ? strong_self->m_Manager->ImportThemeData(name, sdoc)
-                                                                   : strong_self->m_Manager->AddTheme(name, sdoc);
+                   const bool result = sheet.overwriteCurrentTheme ? strong_self->m_Manager->ImportThemeData(name, *doc)
+                                                                   : strong_self->m_Manager->AddTheme(name, *doc);
 
                    if( result )
                        [strong_self reloadAll];

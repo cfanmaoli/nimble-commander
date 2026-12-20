@@ -1,7 +1,7 @@
 // Copyright (C) 2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "TagsStorage.h"
 #include <Config/Config.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <algorithm>
 
 namespace nc::panel {
@@ -61,13 +61,13 @@ bool TagsStorage::Load()
     if( !tags.IsArray() )
         return false;
 
-    const unsigned tags_size = tags.Size();
+    const size_t tags_size = tags.Size();
     if( tags_size % 2 != 0 )
         return false;
 
     m_Tags.clear();
 
-    for( unsigned i = 0; i < tags_size; i += 2 ) {
+    for( size_t i = 0; i < tags_size; i += 2 ) {
         auto &label_elem = tags[i];
         auto &color_elem = tags[i + 1];
         if( !label_elem.IsString() || !color_elem.IsString() )
@@ -80,14 +80,12 @@ bool TagsStorage::Load()
 
 void TagsStorage::Store()
 {
-    using namespace rapidjson;
-    nc::config::Value tags{kArrayType};
+    nc::config::Value tags{nc::config::kArrayType};
     {
         const std::lock_guard lock{m_Mut};
         for( const auto &tag : m_Tags ) {
-            tags.PushBack(nc::config::MakeStandaloneString(tag.Label()), nc::config::g_CrtAllocator);
-            tags.PushBack(nc::config::MakeStandaloneString(std::to_string(std::to_underlying(tag.Color()))),
-                          nc::config::g_CrtAllocator);
+            tags.PushBack(nc::config::MakeStandaloneString(tag.Label()));
+            tags.PushBack(nc::config::MakeStandaloneString(std::to_string(std::to_underlying(tag.Color()))));
         }
     }
     m_Storage.Set(m_PathV1, tags);

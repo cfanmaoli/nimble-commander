@@ -112,6 +112,11 @@ struct Candidate {
     // Folded full path of the menu item, e.g. "command › copy to...".
     std::u16string path;
 
+    // Pinyin initials of title/path for CJK/kana matching (preserving ASCII letters, digits, and separators);
+    // empty when the corresponding string contains no CJK/kana characters.
+    std::u16string title_pinyin;
+    std::u16string path_pinyin;
+
     // An identifier of the command to remember it as recently used, see RecentKeys().
     std::string key;
 

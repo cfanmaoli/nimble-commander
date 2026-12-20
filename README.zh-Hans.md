@@ -42,7 +42,7 @@ Nimble Commander 是一款面向 macOS 的免费双栏文件管理器，主打�
 - **现代化设置窗口与 18 套高可读主题** —— 侧边栏分组卡片式设置界面并支持实时搜索；全面校对 18 套内置主题
   （Light、Dark、Classic、Solarized、Nord、Dracula、Gruvbox、One Dark、Tokyo Night、Catppuccin、GitHub、
   Rosé Pine、Monokai），顶栏外观与主题同步，支持一键还原全部主题。
-- **仅支持 Apple Silicon** —— 应用本身和所有随附的静态库都只构建 arm64，不再支持 Intel（需 macOS 13 Ventura 及以上）。
+- **仅支持 Apple Silicon** —— 应用本身和所有随附的静态库都只构建 arm64，不再支持 Intel（需 macOS 14 Sonoma 及以上）。
 - **语言包** —— 应用只内置英文和简体中文；其它语言的翻译集中在
   [nc-language](https://github.com/cfanmaoli/nc-language) 仓库，下载 JSON 后在 *设置 → 语言* 导入即可，
   不需要 Xcode、重新编译或重新签名。详见 [Tools/language-packs.md](Tools/language-packs.md)。

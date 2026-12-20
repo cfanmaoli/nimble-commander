@@ -23,6 +23,12 @@ struct FindFilesSheetControllerFoundItem {
     std::string full_filename;
     VFSStat st;
     CFRange content_pos;
+    uint64_t match_line = 0; // 1-based line number of first match (0 if unavailable)
+    uint64_t match_count = 0;
+    bool match_count_capped = false;
+    std::string match_snippet; // single-line UTF-8 excerpt around first match
+    size_t match_snippet_offset = 0;
+    size_t match_snippet_len = 0;
 };
 
 struct FindFilesSheetViewRequest {

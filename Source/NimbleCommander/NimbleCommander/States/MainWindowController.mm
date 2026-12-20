@@ -1,10 +1,7 @@
 // Copyright (C) 2013-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "MainWindowController.h"
 #include <Base/debug.h>
-#include <Config/RapidJSON.h>
-#include <rapidjson/stringbuffer.h>
-#include <rapidjson/writer.h>
-#include <rapidjson/prettywriter.h>
+#include <Config/Json.h>
 #include <VFS/Native.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include "Terminal/ExternalEditorState.h"
@@ -112,12 +109,9 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
 
 - (void)encodeRestorableStateWithCoder:(NSCoder *)coder
 {
-    if( auto panels_state = [m_PanelState encodeRestorableState]; panels_state.GetType() != rapidjson::kNullType ) {
-        rapidjson::StringBuffer buffer;
-        rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
-        panels_state.Accept(writer);
-        [coder encodeObject:[NSString stringWithUTF8String:buffer.GetString()]
-                     forKey:g_CocoaRestorationFilePanelsStateKey];
+    if( auto panels_state = [m_PanelState encodeRestorableState]; panels_state.GetType() != nc::config::kNullType ) {
+        const std::string json = nc::config::SerializeJSON(panels_state, true);
+        [coder encodeObject:[NSString stringWithUTF8String:json.c_str()] forKey:g_CocoaRestorationFilePanelsStateKey];
     }
 
     [super encodeRestorableStateWithCoder:coder];
@@ -161,8 +155,12 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
     bool has_system_state = false;
     const id encoded_state = [coder decodeObjectOfClass:NSString.class forKey:g_CocoaRestorationFilePanelsStateKey];
     if( auto json = objc_cast<NSString>(encoded_state) ) {
-        const rapidjson::ParseResult ok = system_state.Parse<rapidjson::kParseCommentsFlag>(json.UTF8String);
-        has_system_state = ok && system_state.IsObject();
+        if( const char *const utf8 = json.UTF8String ) {
+            if( auto parsed = nc::config::ParseJSON(utf8, true); parsed && parsed.value->IsObject() ) {
+                system_state = std::move(*parsed.value);
+                has_system_state = true;
+            }
+        }
     }
 
     // Only the first window restored in a launch may take the app's own saved state - there is just one.
@@ -241,7 +239,7 @@ static int CountMainWindows()
 
     // the are the last main window - need to save current state as "default" in state config
     if( CountMainWindows() == 1 ) {
-        if( auto panels_state = [m_PanelState encodeRestorableState]; panels_state.GetType() != rapidjson::kNullType )
+        if( auto panels_state = [m_PanelState encodeRestorableState]; panels_state.GetType() != nc::config::kNullType )
             StateConfig().Set(g_JSONRestorationFilePanelsStateKey, panels_state);
         [m_PanelState saveDefaultInitialState];
     }

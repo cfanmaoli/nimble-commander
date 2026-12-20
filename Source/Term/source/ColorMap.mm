@@ -1,6 +1,7 @@
 // Copyright (C) 2023-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ColorMap.h"
 #include <Utility/HexadecimalColor.h>
+#include <ghostty/vt/color.h>
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -96,7 +97,7 @@ CGColorRef ColorMap::GetFaintColor(uint8_t _color) noexcept
         return BuiltInFaintColors()[_color];
 }
 
-CGColorRef ColorMap::GetRGBColor(GhosttyColorRgb _rgb, bool _faint) noexcept
+CGColorRef ColorMap::GetRGBColor(RGB8 _rgb, bool _faint) noexcept
 {
     const uint32_t key = (static_cast<uint32_t>(_faint ? 1u : 0u) << 24) | (static_cast<uint32_t>(_rgb.r) << 16) |
                          (static_cast<uint32_t>(_rgb.g) << 8) | static_cast<uint32_t>(_rgb.b);
@@ -150,7 +151,7 @@ CGColorRef ColorMap::GetSpecialFaintColor(Special _color_type) noexcept
     return m_FaintSpecial[static_cast<size_t>(_color_type)].get();
 }
 
-GhosttyColorRgb ColorMap::ToGhosttyRgb(NSColor *_color) noexcept
+RGB8 ColorMap::ToRGB(NSColor *_color) noexcept
 {
     if( !_color )
         return {.r = 0, .g = 0, .b = 0};
@@ -167,14 +168,17 @@ GhosttyColorRgb ColorMap::ToGhosttyRgb(NSColor *_color) noexcept
     };
 }
 
-std::array<GhosttyColorRgb, 256> ColorMap::BuildGhosttyPalette() const noexcept
+std::array<RGB8, 256> ColorMap::BuildPalette() const noexcept
 {
-    std::array<GhosttyColorRgb, 256> palette{};
-    ghostty_color_palette_default(palette.data());
+    std::array<GhosttyColorRgb, 256> ghostty_palette{};
+    ghostty_color_palette_default(ghostty_palette.data());
+    std::array<RGB8, 256> palette{};
+    for( size_t i = 0; i < 256; ++i )
+        palette[i] = RGB8{.r = ghostty_palette[i].r, .g = ghostty_palette[i].g, .b = ghostty_palette[i].b};
     for( uint8_t i = 0; i < 16; ++i ) {
         CGColorRef cg = m_ANSI[i] ? m_ANSI[i].get() : BuiltInColors()[i];
         if( NSColor *ns = [NSColor colorWithCGColor:cg] )
-            palette[i] = ToGhosttyRgb(ns);
+            palette[i] = ToRGB(ns);
     }
     return palette;
 }

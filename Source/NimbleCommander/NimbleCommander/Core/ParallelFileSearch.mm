@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ParallelFileSearch.h"
 
+#include <Base/BulkAttrCursor.h>
 #include <Utility/FileMask.h>
 
 #include <algorithm>
@@ -101,141 +102,83 @@ bool ScanDirectoryBulk(SearchContext &_ctx,
             break;
         }
 
-        const char *cursor = _bulk_buf.data();
-        const char *const buf_end = _bulk_buf.data() + _bulk_buf.size();
-        for( int i = 0; i < count; ++i ) {
+        nc::base::BulkAttrBatch batch{_bulk_buf.data(), _bulk_buf.size(), count};
+        nc::base::BulkAttrEntry entry;
+        while( batch.Next(entry) ) {
             if( _cancelled() )
                 break;
-            if( cursor + sizeof(uint32_t) > buf_end )
-                break;
-            uint32_t entry_len = 0;
-            std::memcpy(&entry_len, cursor, sizeof(entry_len));
-            if( entry_len < sizeof(uint32_t) + sizeof(attribute_set_t) || cursor + entry_len > buf_end )
-                break;
 
-            const char *field = cursor + sizeof(uint32_t);
-            const char *const entry_end = cursor + entry_len;
-            attribute_set_t ret{};
-            std::memcpy(&ret, field, sizeof(ret));
-            field += sizeof(ret);
-            cursor = entry_end;
+            if( entry.ReadError() != 0 )
+                continue;
 
-            if( ret.commonattr & ATTR_CMN_ERROR ) {
-                if( field + sizeof(uint32_t) > entry_end )
-                    continue;
-                uint32_t entry_err = 0;
-                std::memcpy(&entry_err, field, sizeof(entry_err));
-                field += sizeof(entry_err);
-                if( entry_err != 0 )
-                    continue;
-            }
-
-            std::string_view name;
-            if( ret.commonattr & ATTR_CMN_NAME ) {
-                if( field + sizeof(attrreference_t) > entry_end )
-                    continue;
-                attrreference_t ref{};
-                std::memcpy(&ref, field, sizeof(ref));
-                const char *const name_ptr = field + ref.attr_dataoffset;
-                if( ref.attr_dataoffset < 0 || name_ptr < field || name_ptr >= entry_end )
-                    continue;
-                const size_t max_len = static_cast<size_t>(entry_end - name_ptr);
-                const size_t raw_len = std::min<size_t>(ref.attr_length, max_len);
-                const size_t str_len = ::strnlen(name_ptr, raw_len);
-                name = std::string_view{name_ptr, str_len};
-                field += sizeof(attrreference_t);
-            }
+            const std::string_view name = entry.HasCommon(ATTR_CMN_NAME) ? entry.ReadStringRef() : std::string_view{};
             if( name.empty() || name == "." || name == ".." )
                 continue;
 
             fsobj_type_t obj_type = VNON;
-            if( ret.commonattr & ATTR_CMN_OBJTYPE ) {
-                if( field + sizeof(fsobj_type_t) > entry_end )
-                    continue;
-                std::memcpy(&obj_type, field, sizeof(obj_type));
-                field += sizeof(fsobj_type_t);
-            }
+            if( entry.HasCommon(ATTR_CMN_OBJTYPE) && !entry.Read(obj_type) )
+                continue;
 
             VFSStat vfs_st{};
             bool has_bulk_stat = true;
             bool has_mtime = false;
             bool has_mode_perm = false;
             bool has_file_size = false;
-            if( ret.commonattr & ATTR_CMN_CRTIME ) {
-                if( field + sizeof(timespec) > entry_end )
+            if( entry.HasCommon(ATTR_CMN_CRTIME) ) {
+                if( !entry.Read(vfs_st.btime) )
                     continue;
-                std::memcpy(&vfs_st.btime, field, sizeof(timespec));
                 vfs_st.meaning.btime = 1;
-                field += sizeof(timespec);
             }
-            if( ret.commonattr & ATTR_CMN_MODTIME ) {
-                if( field + sizeof(timespec) > entry_end )
+            if( entry.HasCommon(ATTR_CMN_MODTIME) ) {
+                if( !entry.Read(vfs_st.mtime) )
                     continue;
-                std::memcpy(&vfs_st.mtime, field, sizeof(timespec));
                 vfs_st.meaning.mtime = 1;
                 has_mtime = true;
-                field += sizeof(timespec);
             }
-            if( ret.commonattr & ATTR_CMN_CHGTIME ) {
-                if( field + sizeof(timespec) > entry_end )
+            if( entry.HasCommon(ATTR_CMN_CHGTIME) ) {
+                if( !entry.Read(vfs_st.ctime) )
                     continue;
-                std::memcpy(&vfs_st.ctime, field, sizeof(timespec));
                 vfs_st.meaning.ctime = 1;
-                field += sizeof(timespec);
             }
-            if( ret.commonattr & ATTR_CMN_ACCTIME ) {
-                if( field + sizeof(timespec) > entry_end )
+            if( entry.HasCommon(ATTR_CMN_ACCTIME) ) {
+                if( !entry.Read(vfs_st.atime) )
                     continue;
-                std::memcpy(&vfs_st.atime, field, sizeof(timespec));
                 vfs_st.meaning.atime = 1;
-                field += sizeof(timespec);
             }
-            if( ret.commonattr & ATTR_CMN_OWNERID ) {
-                if( field + sizeof(uid_t) > entry_end )
+            if( entry.HasCommon(ATTR_CMN_OWNERID) ) {
+                if( !entry.Read(vfs_st.uid) )
                     continue;
-                std::memcpy(&vfs_st.uid, field, sizeof(uid_t));
                 vfs_st.meaning.uid = 1;
-                field += sizeof(uid_t);
             }
-            if( ret.commonattr & ATTR_CMN_GRPID ) {
-                if( field + sizeof(gid_t) > entry_end )
+            if( entry.HasCommon(ATTR_CMN_GRPID) ) {
+                if( !entry.Read(vfs_st.gid) )
                     continue;
-                std::memcpy(&vfs_st.gid, field, sizeof(gid_t));
                 vfs_st.meaning.gid = 1;
-                field += sizeof(gid_t);
             }
-            if( ret.commonattr & ATTR_CMN_ACCESSMASK ) {
-                if( field + sizeof(uint32_t) > entry_end )
-                    continue;
+            if( entry.HasCommon(ATTR_CMN_ACCESSMASK) ) {
                 uint32_t access = 0;
-                std::memcpy(&access, field, sizeof(access));
+                if( !entry.Read(access) )
+                    continue;
                 vfs_st.mode = static_cast<mode_t>(access & 07777u);
                 has_mode_perm = true;
-                field += sizeof(uint32_t);
             }
-            if( ret.commonattr & ATTR_CMN_FLAGS ) {
-                if( field + sizeof(uint32_t) > entry_end )
+            if( entry.HasCommon(ATTR_CMN_FLAGS) ) {
+                if( !entry.Read(vfs_st.flags) )
                     continue;
-                std::memcpy(&vfs_st.flags, field, sizeof(uint32_t));
                 vfs_st.meaning.flags = 1;
-                field += sizeof(uint32_t);
             }
-            if( ret.commonattr & ATTR_CMN_FILEID ) {
-                if( field + sizeof(uint64_t) > entry_end )
+            if( entry.HasCommon(ATTR_CMN_FILEID) ) {
+                if( !entry.Read(vfs_st.inode) )
                     continue;
-                std::memcpy(&vfs_st.inode, field, sizeof(uint64_t));
                 vfs_st.meaning.inode = 1;
-                field += sizeof(uint64_t);
             }
-            if( ret.fileattr & ATTR_FILE_DATALENGTH ) {
-                if( field + sizeof(off_t) > entry_end )
-                    continue;
+            if( entry.HasFile(ATTR_FILE_DATALENGTH) ) {
                 off_t data_len = 0;
-                std::memcpy(&data_len, field, sizeof(data_len));
+                if( !entry.Read(data_len) )
+                    continue;
                 vfs_st.size = data_len > 0 ? static_cast<uint64_t>(data_len) : 0;
                 vfs_st.meaning.size = 1;
                 has_file_size = true;
-                field += sizeof(off_t);
             }
 
             switch( obj_type ) {

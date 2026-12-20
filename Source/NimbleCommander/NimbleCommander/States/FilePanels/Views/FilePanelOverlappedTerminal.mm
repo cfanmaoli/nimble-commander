@@ -169,18 +169,18 @@ static const auto g_HintBarHeight = 20.;
     }
 
     if( m_HintBar == nil ) {
-        const auto &theme = nc::CurrentTheme();
+        const auto theme = nc::CurrentTheme();
         m_HintBar = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 100, g_HintBarHeight)];
         m_HintBar.translatesAutoresizingMaskIntoConstraints = false;
         m_HintBar.boxType = NSBoxCustom;
         m_HintBar.borderWidth = 0.;
         m_HintBar.contentViewMargins = NSMakeSize(0, 0);
-        m_HintBar.fillColor = theme.FilePanelsFooterInactiveBackgroundColor();
+        m_HintBar.fillColor = theme->FilePanelsFooterInactiveBackgroundColor();
 
         m_HintLabel = [NSTextField labelWithString:@""];
         m_HintLabel.translatesAutoresizingMaskIntoConstraints = false;
-        m_HintLabel.font = theme.FilePanelsFooterFont();
-        m_HintLabel.textColor = theme.FilePanelsFooterTextColor();
+        m_HintLabel.font = theme->FilePanelsFooterFont();
+        m_HintLabel.textColor = theme->FilePanelsFooterTextColor();
         m_HintLabel.alignment = NSTextAlignmentCenter;
         m_HintLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         [m_HintLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow

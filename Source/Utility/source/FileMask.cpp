@@ -1,5 +1,6 @@
 // Copyright (C) 2013-2024 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "FileMask.h"
+#include <nc_ripgrep.h>
 #include <Base/CFPtr.h>
 #include <Base/CFStackAllocator.h>
 #include <Base/algo.h>
@@ -73,8 +74,10 @@ private:
 
 InplaceFormCLowercaseString::InplaceFormCLowercaseString(std::string_view _string) noexcept
 {
-    if( !string_needs_normalization(_string) )
+    if( !string_needs_normalization(_string) ) {
         m_View = _string; // using the original string! The characters are not copied.
+        return;
+    }
 
     using base::CFPtr;
     const base::CFStackAllocator allocator;
@@ -176,6 +179,14 @@ static std::optional<std::string> GetSimpleMask(const std::string &_regexp)
 
 FileMask::FileMask() noexcept = default;
 
+static std::shared_ptr<const nc_rg_regex> CompileFullRegex(std::string_view _pattern)
+{
+    nc_rg_regex_t *const raw = nc_rg_regex_compile_full(_pattern.data(), _pattern.size());
+    if( raw == nullptr )
+        return nullptr;
+    return {raw, [](const nc_rg_regex *_re) noexcept { nc_rg_regex_free(const_cast<nc_rg_regex_t *>(_re)); }};
+}
+
 FileMask::FileMask(const std::string_view _mask, const Type _type) : m_Mask(_mask)
 {
     if( _mask.empty() )
@@ -190,18 +201,17 @@ FileMask::FileMask(const std::string_view _mask, const Type _type) : m_Mask(_mas
                 m_Masks.emplace_back(std::move(*sm));
             }
             else {
-                auto regex = std::make_shared<re2::RE2>(string_needs_normalization(s) ? ProduceFormCLowercase(s) : s,
-                                                        re2::RE2::Quiet);
-                if( regex->ok() )
+                const std::string normalized = string_needs_normalization(s) ? ProduceFormCLowercase(s) : s;
+                if( auto regex = CompileFullRegex(normalized) )
                     m_Masks.emplace_back(std::move(regex));
             }
         }
     }
 
     if( _type == Type::RegEx ) {
-        auto regex = std::make_shared<re2::RE2>(
-            string_needs_normalization(_mask) ? ProduceFormCLowercase(_mask) : _mask, re2::RE2::Quiet);
-        if( regex->ok() )
+        const std::string normalized =
+            string_needs_normalization(_mask) ? ProduceFormCLowercase(_mask) : std::string{_mask};
+        if( auto regex = CompileFullRegex(normalized) )
             m_Masks.emplace_back(std::move(regex));
     }
 }
@@ -209,8 +219,9 @@ FileMask::FileMask(const std::string_view _mask, const Type _type) : m_Mask(_mas
 bool FileMask::Validate(const std::string_view _mask, const Type _type)
 {
     if( _type == Type::RegEx ) {
-        const re2::RE2 regex(string_needs_normalization(_mask) ? ProduceFormCLowercase(_mask) : _mask, re2::RE2::Quiet);
-        return regex.ok();
+        const std::string normalized =
+            string_needs_normalization(_mask) ? ProduceFormCLowercase(_mask) : std::string{_mask};
+        return CompileFullRegex(normalized) != nullptr;
     }
     return true;
 }
@@ -231,11 +242,14 @@ bool FileMask::MatchName(std::string_view _name) const noexcept
     if( m_Masks.empty() || _name.empty() )
         return false;
 
-    const InplaceFormCLowercaseString normalized_name(_name);
+    std::optional<InplaceFormCLowercaseString> normalized_name;
     return std::ranges::any_of(m_Masks, [&](auto &m) {
         if( m.index() == 0 ) {
-            const auto &re = std::get<std::shared_ptr<const re2::RE2>>(m);
-            if( re2::RE2::FullMatch(normalized_name.str(), *re) )
+            if( !normalized_name )
+                normalized_name.emplace(_name);
+            const auto &re = std::get<std::shared_ptr<const nc_rg_regex>>(m);
+            const std::string_view norm = normalized_name->str();
+            if( nc_rg_regex_is_match(re.get(), norm.data(), norm.size()) )
                 return true;
         }
         else {

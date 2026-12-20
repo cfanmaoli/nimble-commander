@@ -50,7 +50,7 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
         AddItem(menu_1, @"About NC Fork", @selector(orderFrontStandardAboutPanel:), _app, 10000, @"", 0, false, true);
         [menu_1 addItem:NSMenuItem.separatorItem];
         AddItem(menu_1,
-                @"Preferences\u2026",
+                @"Settings\u2026",
                 @selector(OnPreferencesCommand:),
                 nil,
                 10010,
@@ -196,6 +196,8 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
                 false,
                 true);
         AddItem(menu_3, @"Find Next", @selector(onMainMenuPerformFindNextAction:), nil, 11051, @"", 0, false, true);
+        AddItem(
+            menu_3, @"Find Previous", @selector(onMainMenuPerformFindPreviousAction:), nil, 11052, @"", 0, false, true);
         AddItem(menu_3, @"Find with Spotlight...", @selector(OnSpotlightSearch:), nil, 11130, @"", 0, false, true);
         NSMenuItem *const item = AddItem(main_menu, @"File", nil, nil, 0, @"", 0, false, true);
         item.submenu = menu_3;

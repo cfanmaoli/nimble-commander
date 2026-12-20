@@ -3,9 +3,9 @@
 #include <Viewer/Log.h>
 #include <Utility/FSEventsDirUpdate.h>
 #include <fstream>
-#include <rapidjson/document.h>
-#include <rapidjson/error/en.h>
+#include <yyjson.h>
 #include <iterator>
+#include <memory>
 #include <ranges>
 #include <fmt/format.h>
 
@@ -65,18 +65,24 @@ std::vector<FileSettingsStorage::Lang> FileSettingsStorage::LoadLangs(const std:
     }
 
     const std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    rapidjson::Document data;
-    data.Parse<rapidjson::kParseCommentsFlag>(content.data(), content.size());
-    if( data.HasParseError() ) {
-        const std::string message = fmt::format("Unable to parse '{}': {} at offset {}",
-                                                _path.native(),
-                                                rapidjson::GetParseError_En(data.GetParseError()),
-                                                static_cast<size_t>(data.GetErrorOffset()));
+    yyjson_read_err err{};
+    const std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> doc{
+        yyjson_read_opts(const_cast<char *>(content.data()),
+                         content.size(),
+                         YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS,
+                         nullptr,
+                         &err),
+        &yyjson_doc_free};
+    if( !doc ) {
+        const std::string message = fmt::format(
+            "Unable to parse '{}': {} at offset {}", _path.native(), err.msg ? err.msg : "parse error", err.pos);
         Log::Error("{}", message);
         throw std::invalid_argument(message);
     }
 
-    if( !data.IsObject() || !data.HasMember("langs") || !data["langs"].IsArray() ) {
+    yyjson_val *const root = yyjson_doc_get_root(doc.get());
+    yyjson_val *const langs = yyjson_is_obj(root) ? yyjson_obj_get(root, "langs") : nullptr;
+    if( langs == nullptr || !yyjson_is_arr(langs) ) {
         Log::Error("Invalid JSON format '{}': no 'langs' array", _path.native());
         throw std::invalid_argument(fmt::format("Invalid JSON format '{}': no 'langs' array", _path.native()));
     }
@@ -88,20 +94,22 @@ std::vector<FileSettingsStorage::Lang> FileSettingsStorage::LoadLangs(const std:
     };
 
     std::vector<FileSettingsStorage::Lang> output;
-    for( const auto &entry : data["langs"].GetArray() ) {
-        if( !entry.IsObject() )
+    yyjson_arr_iter iter;
+    yyjson_arr_iter_init(langs, &iter);
+    while( yyjson_val *const entry = yyjson_arr_iter_next(&iter) ) {
+        if( !yyjson_is_obj(entry) )
             fail("an entry is not an object");
-        const auto name_it = entry.FindMember("name");
-        const auto settings_it = entry.FindMember("settings");
-        const auto filemask_it = entry.FindMember("filemask");
-        if( name_it == entry.MemberEnd() || settings_it == entry.MemberEnd() || filemask_it == entry.MemberEnd() ) {
+        yyjson_val *const name_val = yyjson_obj_get(entry, "name");
+        yyjson_val *const settings_val = yyjson_obj_get(entry, "settings");
+        yyjson_val *const filemask_val = yyjson_obj_get(entry, "filemask");
+        if( name_val == nullptr || settings_val == nullptr || filemask_val == nullptr ) {
             fail("an entry is missing one of name/settings/filemask");
         }
-        if( !name_it->value.IsString() || !settings_it->value.IsString() || !filemask_it->value.IsString() )
+        if( !yyjson_is_str(name_val) || !yyjson_is_str(settings_val) || !yyjson_is_str(filemask_val) )
             fail("name/settings/filemask must be strings");
-        const std::string name = name_it->value.GetString();
-        const std::string settings = settings_it->value.GetString();
-        const std::string filemask = filemask_it->value.GetString();
+        const std::string name{yyjson_get_str(name_val), yyjson_get_len(name_val)};
+        const std::string settings{yyjson_get_str(settings_val), yyjson_get_len(settings_val)};
+        const std::string filemask{yyjson_get_str(filemask_val), yyjson_get_len(filemask_val)};
         if( name.empty() )
             fail("empty name is not allowed");
         if( settings.empty() )

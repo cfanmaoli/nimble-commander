@@ -20,6 +20,16 @@ public:
     [[nodiscard]] virtual NSColor *TextSyntaxIdentifierColor() const = 0;
     [[nodiscard]] virtual NSColor *TextSyntaxNumberColor() const = 0;
     [[nodiscard]] virtual NSColor *TextSyntaxStringColor() const = 0;
+    [[nodiscard]] virtual NSColor *TextSyntaxTypeColor() const { return TextSyntaxKeywordColor(); }
+    [[nodiscard]] virtual NSColor *TextSyntaxFunctionColor() const { return TextSyntaxIdentifierColor(); }
+    [[nodiscard]] virtual NSColor *TextSyntaxPropertyColor() const { return TextSyntaxIdentifierColor(); }
+    [[nodiscard]] virtual NSColor *TextSyntaxConstantColor() const { return TextSyntaxNumberColor(); }
+    [[nodiscard]] virtual NSColor *TextSyntaxEscapeColor() const { return TextSyntaxOperatorColor(); }
+    [[nodiscard]] virtual NSColor *TextSyntaxPunctuationColor() const { return TextSyntaxOperatorColor(); }
+    [[nodiscard]] virtual NSColor *TextSyntaxTagColor() const { return TextSyntaxKeywordColor(); }
+    [[nodiscard]] virtual NSColor *TextSyntaxAttributeColor() const { return TextSyntaxPreprocessorColor(); }
+    [[nodiscard]] virtual NSColor *TextSyntaxDiffAddColor() const { return TextSyntaxStringColor(); }
+    [[nodiscard]] virtual NSColor *TextSyntaxDiffDeleteColor() const { return TextSyntaxPreprocessorColor(); }
     [[nodiscard]] virtual NSColor *ViewerSelectionColor() const = 0;
     [[nodiscard]] virtual NSColor *ViewerBackgroundColor() const = 0;
     virtual void ObserveChanges(std::function<void()> _callback) = 0;

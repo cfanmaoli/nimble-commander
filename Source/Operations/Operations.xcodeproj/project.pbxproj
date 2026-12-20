@@ -90,6 +90,11 @@
 		CF47861F2EE716AE00736117 /* PoolEnqueueFilter.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = PoolEnqueueFilter.h; path = include/Operations/PoolEnqueueFilter.h; sourceTree = "<group>"; };
 		CF4786202EE7171400736117 /* Localizable.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = Localizable.mm; path = source/Localizable.mm; sourceTree = "<group>"; };
 		CF4BCEE41F1D9CAA005F8414 /* CopyingJob.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = CopyingJob.cpp; path = source/Copying/CopyingJob.cpp; sourceTree = "<group>"; };
+		DA5C00010000000000000001 /* CopyingJobInternal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = CopyingJobInternal.h; path = source/Copying/CopyingJobInternal.h; sourceTree = "<group>"; };
+		DA5C00010000000000000002 /* CopyingJobDirectories.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = CopyingJobDirectories.cpp; path = source/Copying/CopyingJobDirectories.cpp; sourceTree = "<group>"; };
+		DA5C00010000000000000003 /* CopyingJobStagedReplacement.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = CopyingJobStagedReplacement.cpp; path = source/Copying/CopyingJobStagedReplacement.cpp; sourceTree = "<group>"; };
+		DA5C00010000000000000004 /* CopyingJobSymlinks.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = CopyingJobSymlinks.cpp; path = source/Copying/CopyingJobSymlinks.cpp; sourceTree = "<group>"; };
+		DA5C00010000000000000005 /* CopyingJobXattrs.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = CopyingJobXattrs.cpp; path = source/Copying/CopyingJobXattrs.cpp; sourceTree = "<group>"; };
 		CF4BCEE51F1D9CAA005F8414 /* CopyingJob.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = CopyingJob.h; path = source/Copying/CopyingJob.h; sourceTree = "<group>"; };
 		CF4BCEE61F1D9CAA005F8414 /* SourceItems.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = SourceItems.cpp; path = source/Copying/SourceItems.cpp; sourceTree = "<group>"; };
 		CF4BCEE71F1D9CAA005F8414 /* Options.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Options.h; path = source/Copying/Options.h; sourceTree = "<group>"; };
@@ -283,6 +288,11 @@
 				CF4BCF4E1F2F07DB005F8414 /* CopyingDialog.h */,
 				CF4BCF4F1F2F07DB005F8414 /* CopyingDialog.mm */,
 				CF4BCEE41F1D9CAA005F8414 /* CopyingJob.cpp */,
+				DA5C00010000000000000001 /* CopyingJobInternal.h */,
+				DA5C00010000000000000002 /* CopyingJobDirectories.cpp */,
+				DA5C00010000000000000003 /* CopyingJobStagedReplacement.cpp */,
+				DA5C00010000000000000004 /* CopyingJobSymlinks.cpp */,
+				DA5C00010000000000000005 /* CopyingJobXattrs.cpp */,
 				CF4BCEE51F1D9CAA005F8414 /* CopyingJob.h */,
 				CFF544942620F2BC00A6C49C /* CopyingJobCallbacks.h */,
 				CFAAF0721FA9D8B8009230B3 /* CopyingTitleBuilder.h */,

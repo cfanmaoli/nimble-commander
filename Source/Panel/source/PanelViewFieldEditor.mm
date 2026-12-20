@@ -1,6 +1,6 @@
 // Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "PanelViewFieldEditor.h"
-#include <Operations/FilenameTextControl.h>
+#include <Utility/FilenameTextStorage.h>
 #include <Utility/StringExtras.h>
 #include <Utility/NSEventModifierFlagsHolder.h>
 #include <Panel/Log.h>

@@ -172,6 +172,7 @@ if [ -n "${files_list}" ]; then
     python3 - "${DB_DIR}/compile_commands.json" "${files_list}" "${ROOT_DIR}" "${FILTERED_DB_DIR}/compile_commands.json" <<'PYTHON'
 import json
 import os
+import re
 import sys
 
 database_path, list_path, root, output_path = sys.argv[1:]
@@ -183,10 +184,75 @@ with open(list_path) as file:
         line = line.strip()
         if line:
             wanted.add(os.path.normpath(os.path.join(root, line)))
-selected = [entry for entry in database if os.path.normpath(entry["file"]) in wanted]
+
+# Map each unity compilation unit (e.g. Source/Base/source/_Base.cpp) to the files it #includes,
+# and also index TUs by their top-level Source/<Module> so header changes still trigger analysis.
+include_re = re.compile(r'^\s*#\s*(?:include|import)\s+["<]([^">]+)[">]')
+unity_includes = {}
+module_tus = {}
+source_root = os.path.normpath(os.path.join(root, "Source")) + os.sep
+
+for entry in database:
+    tu = os.path.normpath(entry["file"])
+    if tu.startswith(source_root):
+        mod = tu[len(source_root):].split(os.sep, 1)[0]
+        module_tus.setdefault(mod, []).append(tu)
+    if os.path.basename(tu).startswith("_") and os.path.isfile(tu):
+        tu_dir = os.path.dirname(tu)
+        included = set()
+        try:
+            with open(tu, encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    m = include_re.match(line)
+                    if m:
+                        inc = m.group(1)
+                        included.add(os.path.normpath(os.path.join(tu_dir, inc)))
+                        included.add(os.path.basename(inc))
+        except OSError:
+            pass
+        unity_includes[tu] = included
+
+resolved_tus = set()
+for target in wanted:
+    direct_hit = False
+    for entry in database:
+        tu = os.path.normpath(entry["file"])
+        if tu == target:
+            resolved_tus.add(tu)
+            direct_hit = True
+    if direct_hit:
+        continue
+
+    # Match unity TU that directly #includes this source file
+    unity_hit = False
+    target_base = os.path.basename(target)
+    for tu, incs in unity_includes.items():
+        if target in incs or (target_base in incs and os.path.dirname(tu) == os.path.dirname(target)):
+            resolved_tus.add(tu)
+            unity_hit = True
+    if unity_hit:
+        continue
+
+    # Header or sub-file in a unity-built module: check the module's unity TUs (or matching subdir TUs)
+    if target.startswith(source_root):
+        mod = target[len(source_root):].split(os.sep, 1)[0]
+        candidates = module_tus.get(mod, [])
+        unity_candidates = [tu for tu in candidates if os.path.basename(tu).startswith("_")]
+        if unity_candidates:
+            resolved_tus.update(unity_candidates)
+        elif target.endswith((".h", ".hpp")):
+            # Fallback for non-unity modules when a header changes: pick TUs in the same directory
+            tdir = os.path.dirname(target)
+            dir_tus = [tu for tu in candidates if os.path.dirname(tu) == tdir]
+            resolved_tus.update(dir_tus if dir_tus else candidates)
+
+selected = [entry for entry in database if os.path.normpath(entry["file"]) in resolved_tus]
 with open(output_path, "w") as file:
     json.dump(selected, file, indent=1)
-print(f"Restricted the compilation database to {len(selected)} of {len(database)} entries.")
+print(f"Restricted the compilation database to {len(selected)} of {len(database)} entries (from {len(wanted)} changed file(s)).")
+if wanted and not selected:
+    print("ERROR: None of the requested files mapped to any compilation unit in compile_commands.json.", file=sys.stderr)
+    sys.exit(2)
 PYTHON
     TIDY_DB_DIR="${FILTERED_DB_DIR}"
 fi

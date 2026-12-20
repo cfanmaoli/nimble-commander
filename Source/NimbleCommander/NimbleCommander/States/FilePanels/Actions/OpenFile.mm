@@ -112,7 +112,7 @@ static bool ConfirmOpeningManyItems(size_t _count, PanelController *_target)
 {
     if( _count <= g_OpenManyItemsConfirmThreshold )
         return true;
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = [NSString
         stringWithFormat:NSLocalizedString(@"Are you sure you want to open %zu items?",
                                            "Confirmation dialog title when opening many selected items at once"),

@@ -1,14 +1,13 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include "Color.h"
 #include "CursorMode.h"
 
-#include <ghostty/vt.h>
-
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -18,6 +17,8 @@
 #include <vector>
 
 namespace nc::term {
+
+struct TerminalBackendAccess;
 
 class Terminal
 {
@@ -46,12 +47,6 @@ public:
         std::vector<char32_t> tail;
     };
 
-    struct CellStyleSummary {
-        GhosttyStyle style{};
-        bool has_text = false;
-        GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
-    };
-
     static constexpr size_t DefaultScrollbackMaxBytes = 10ULL * 1024ULL * 1024ULL; // 10 MiB
 
     Terminal(uint16_t _cols, uint16_t _rows);
@@ -75,12 +70,12 @@ public:
     void SetScrollbackMaxBytes(size_t _max_bytes);
     void SetResizePullScrollback(bool _pull);
 
-    // Theme & appearance synchronization with libghostty-vt (also used to answer OSC 4/10/11/12 queries).
-    void SetForegroundColor(GhosttyColorRgb _color);
-    void SetBackgroundColor(GhosttyColorRgb _color);
-    void SetCursorColor(GhosttyColorRgb _color);
-    void SetPalette(std::span<const GhosttyColorRgb, 256> _palette);
-    void SetAnsiColor(uint8_t _index, GhosttyColorRgb _color);
+    // Theme & appearance synchronization with the terminal emulator (also used to answer OSC 4/10/11/12 queries).
+    void SetForegroundColor(RGB8 _color);
+    void SetBackgroundColor(RGB8 _color);
+    void SetCursorColor(RGB8 _color);
+    void SetPalette(std::span<const RGB8, 256> _palette);
+    void SetAnsiColor(uint8_t _index, RGB8 _color);
     void SetDefaultCursorMode(CursorMode _mode);
     void SetDarkColorScheme(bool _is_dark);
 
@@ -92,10 +87,6 @@ public:
     void SetOnReset(ResetCallback _callback);
     void SetOnClipboardWrite(ClipboardWriteCallback _callback);
     void SetOnScreenUpdated(ScreenUpdatedCallback _callback);
-
-    // Two-phase render-state update: acquires internal lock only during begin_update,
-    // then finishes end_update lock-free.
-    bool UpdateRenderState(GhosttyRenderState _render_state) const;
 
     // Geometry & state queries (thread-safe).
     [[nodiscard]] int Width() const noexcept;
@@ -114,7 +105,6 @@ public:
     [[nodiscard]] bool BracketedPasteEnabled() const noexcept;
     [[nodiscard]] bool ApplicationCursorKeysEnabled() const noexcept;
     [[nodiscard]] bool AlternateScrollEnabled() const noexcept;
-    [[nodiscard]] GhosttyKittyKeyFlags KittyKeyboardFlags() const noexcept;
     [[nodiscard]] std::string Title() const;
 
     // Viewport scrolling (thread-safe).
@@ -148,10 +138,6 @@ public:
     [[nodiscard]] std::string CopySelectionText() const;
 
     // Input encoding synced with terminal modes (thread-safe).
-    [[nodiscard]] std::string EncodeKeyEvent(GhosttyKeyEvent _event,
-                                             GhosttyOptionAsAlt _option_as_alt = GHOSTTY_OPTION_AS_ALT_FALSE) const;
-    [[nodiscard]] std::string
-    EncodeMouseEvent(GhosttyMouseEvent _event, const GhosttyMouseEncoderSize &_size, bool _any_button_pressed) const;
     [[nodiscard]] std::string EncodePaste(std::string_view _utf8) const;
     [[nodiscard]] std::string EncodeFocus(bool _focused) const;
 
@@ -159,11 +145,11 @@ public:
     [[nodiscard]] std::string DumpActiveScreenAsASCII() const;
     [[nodiscard]] std::u32string DumpActiveScreenAsUTF32(bool _break_lines = false, bool _pad_wide_tail = false) const;
     [[nodiscard]] std::string FormatPlainText(bool _unwrap = false, bool _trim = true) const;
-    [[nodiscard]] CellStyleSummary InspectActiveCell(uint16_t _x, uint16_t _y) const;
-    void SetMode(GhosttyMode _mode, bool _enabled);
-    [[nodiscard]] bool GetMode(GhosttyMode _mode) const noexcept;
 
 private:
+    friend struct TerminalBackendAccess;
+
+    struct Impl;
     struct PendingEffects {
         std::vector<std::byte> pty_writes;
         bool bell = false;
@@ -175,20 +161,8 @@ private:
 
     void FlushEffects(PendingEffects &_effects);
 
-    static void OnWritePty(GhosttyTerminal _term, void *_userdata, const uint8_t *_data, size_t _len);
-    static void OnBell(GhosttyTerminal _term, void *_userdata);
-    static void OnTitleChanged(GhosttyTerminal _term, void *_userdata);
-    static void OnRenderHold(GhosttyTerminal _term, void *_userdata, bool _held);
-    static void OnReset(GhosttyTerminal _term, void *_userdata);
-    static bool OnSize(GhosttyTerminal _term, void *_userdata, GhosttySizeReportSize *_out_size);
-    static GhosttyString OnXtversion(GhosttyTerminal _term, void *_userdata);
-    static bool OnColorScheme(GhosttyTerminal _term, void *_userdata, GhosttyColorScheme *_out_scheme);
-    static void OnClipboardWrite(GhosttyTerminal _term, void *_userdata, const GhosttyClipboardWrite *_write);
-
     mutable std::mutex m_Lock;
-    GhosttyTerminal m_Terminal = nullptr;
-    GhosttyKeyEncoder m_KeyEncoder = nullptr;
-    GhosttyMouseEncoder m_MouseEncoder = nullptr;
+    std::unique_ptr<Impl> m_Impl;
 
     uint16_t m_Cols = 80;
     uint16_t m_Rows = 24;
@@ -196,7 +170,6 @@ private:
     uint32_t m_CellHeightPx = 0;
     bool m_RenderHeld = false;
     bool m_IsDarkScheme = true;
-    std::array<GhosttyColorRgb, 256> m_Palette{};
 
     // Accumulated synchronously inside callbacks while m_Lock is held; flushed immediately after unlock.
     PendingEffects m_Pending;

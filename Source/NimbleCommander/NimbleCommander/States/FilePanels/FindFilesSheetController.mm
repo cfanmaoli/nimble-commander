@@ -2,12 +2,12 @@
 #include "FindFilesSheetController.h"
 #include <Base/DispatchGroup.h>
 #include <Base/dispatch_cpp.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
+#include <CUI/OverlayScrollView.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Core/VFSInstanceManager.h>
 #include <NimbleCommander/Core/VFSInstancePromise.h>
 #include <NimbleCommander/States/FilePanels/PanelAux.h>
-#include <NimbleCommander/States/FilePanels/PanelView.h>
 #include <Panel/FindFilesData.h>
 #include <Utility/ByteCountFormatter.h>
 #include <Utility/Encodings.h>
@@ -27,7 +27,39 @@
 
 static const auto g_StateMaskHistory = "filePanel.findFilesSheet.maskHistory";
 static const auto g_StateTextHistory = "filePanel.findFilesSheet.textHistory";
+static const auto g_StateTextRegex = "filePanel.findFilesSheet.textRegex";
+static const auto g_StateSkipBinary = "filePanel.findFilesSheet.skipBinary";
+static const auto g_StateRespectGitignore = "filePanel.findFilesSheet.respectGitignore";
 static const int g_MaximumSearchResults = 262144;
+
+namespace {
+
+struct ContentMatchMeta {
+    uint64_t line = 0;
+    uint64_t count = 0;
+    bool count_capped = false;
+    std::string snippet;
+    size_t snippet_offset = 0;
+    size_t snippet_len = 0;
+};
+
+// Converts a UTF-8 byte range inside `_utf8` to a UTF-16 NSRange suitable for NSAttributedString.
+NSRange Utf8ByteRangeToNSRange(const std::string &_utf8, size_t _byte_offset, size_t _byte_len)
+{
+    const size_t clamped_start = std::min(_byte_offset, _utf8.size());
+    const size_t clamped_end = std::min(clamped_start + _byte_len, _utf8.size());
+    NSString *const prefix = [[NSString alloc] initWithBytes:_utf8.data()
+                                                      length:clamped_start
+                                                    encoding:NSUTF8StringEncoding];
+    NSString *const matched = [[NSString alloc] initWithBytes:_utf8.data() + clamped_start
+                                                       length:clamped_end - clamped_start
+                                                     encoding:NSUTF8StringEncoding];
+    if( prefix == nil || matched == nil )
+        return NSMakeRange(NSNotFound, 0);
+    return NSMakeRange(prefix.length, matched.length);
+}
+
+} // namespace
 
 static constexpr size_t g_MaximumMaskHistoryElements = 16;
 
@@ -71,17 +103,17 @@ public:
     FindFilesSheetComboHistory(int _max, const char *_config_path) : m_Max(_max), m_Path(_config_path)
     {
         auto arr = StateConfig().Get(m_Path);
-        if( arr.GetType() == rapidjson::kArrayType )
+        if( arr.GetType() == nc::config::kArrayType )
             for( auto i = arr.Begin(), e = arr.End(); i != e; ++i )
-                if( i->GetType() == rapidjson::kStringType )
+                if( i->GetType() == nc::config::kStringType )
                     emplace_back(i->GetString());
     }
 
     ~FindFilesSheetComboHistory()
     {
-        nc::config::Value arr(rapidjson::kArrayType);
+        nc::config::Value arr(nc::config::kArrayType);
         for( const auto &s : *this )
-            arr.PushBack(nc::config::Value(s.c_str(), nc::config::g_CrtAllocator), nc::config::g_CrtAllocator);
+            arr.PushBack(nc::config::Value(s));
         StateConfig().Set(m_Path, arr);
     }
 
@@ -221,15 +253,22 @@ private:
 @property(nonatomic) NSPopUpButton *SizeMetricPopUp;
 @property(nonatomic) NSButton *SearchInSubDirsButton;
 @property(nonatomic) NSButton *SearchInArchivesButton;
+@property(nonatomic) NSButton *TextRegexButton;
+@property(nonatomic) NSButton *SkipBinaryButton;
+@property(nonatomic) NSButton *RespectGitignoreButton;
 @property(nonatomic) NSPopUpButton *searchForPopup;
 @property(nonatomic) NSTextField *itemsFoundLabel;
 @property(nonatomic) NSTextField *itemsFoundCountLabel;
 @property(nonatomic) NSProgressIndicator *progressIndicator;
 @property(nonatomic) NSTextField *invalidMaskWarningLabel;
+@property(nonatomic) NSTextField *invalidTextRegexWarningLabel;
+@property(nonatomic) NSBox *matchPreviewBox;
+@property(nonatomic) NSTextField *matchPreviewField;
 @property(nonatomic) NSMutableArray *FoundItems;
 @property(nonatomic) FindFilesSheetFoundItem *focusedItem; // may be nullptr
 @property(nonatomic) bool focusedItemIsReg;
 @property(nonatomic) bool filenameMaskIsOk;
+@property(nonatomic) bool textRegexIsOk;
 
 @end
 
@@ -250,12 +289,20 @@ private:
     bool m_SearchingNow;
     bool m_FocusedItemIsReg;
     bool m_FilenameMaskIsOk;
+    bool m_TextRegexIsOk;
+    bool m_LastSearchHadContent;
+    NSString *m_TextRegexError;
+    NSLayoutConstraint *m_MatchPreviewHeightConstraint;
+    NSLayoutConstraint *m_MatchPreviewTopConstraint;
     FindFilesSheetFoundItem *m_FocusedItem;
     NSMutableArray *m_FoundItems; // is controlled by ArrayController
     FindFilesSheetSizeToStringTransformer *m_SizeTransformer;
     FindFilesSheetTimeToStringTransformer *m_TimeTransformer;
 
     bool m_RegexSearch;
+    bool m_RegexTextSearch;
+    bool m_SkipBinaryContentSearch;
+    bool m_RespectGitignore;
     bool m_CaseSensitiveTextSearch;
     bool m_WholePhraseTextSearch;
     bool m_NotContainingTextSearch;
@@ -304,14 +351,21 @@ private:
 @synthesize SizeMetricPopUp;
 @synthesize SearchInSubDirsButton;
 @synthesize SearchInArchivesButton;
+@synthesize TextRegexButton;
+@synthesize SkipBinaryButton;
+@synthesize RespectGitignoreButton;
 @synthesize searchForPopup;
 @synthesize itemsFoundLabel;
 @synthesize itemsFoundCountLabel;
 @synthesize progressIndicator;
 @synthesize invalidMaskWarningLabel;
+@synthesize invalidTextRegexWarningLabel;
+@synthesize matchPreviewBox;
+@synthesize matchPreviewField;
 @synthesize focusedItem = m_FocusedItem;
 @synthesize focusedItemIsReg = m_FocusedItemIsReg;
 @synthesize filenameMaskIsOk = m_FilenameMaskIsOk;
+@synthesize textRegexIsOk = m_TextRegexIsOk;
 
 - (instancetype)init
 {
@@ -324,6 +378,11 @@ private:
         m_TimeTransformer = [[FindFilesSheetTimeToStringTransformer alloc] init];
         m_QueuedResultsCount.store(0, std::memory_order_relaxed);
         m_RegexSearch = false;
+        m_RegexTextSearch = StateConfig().Has(g_StateTextRegex) ? StateConfig().GetBool(g_StateTextRegex) : false;
+        m_SkipBinaryContentSearch =
+            StateConfig().Has(g_StateSkipBinary) ? StateConfig().GetBool(g_StateSkipBinary) : true;
+        m_RespectGitignore =
+            StateConfig().Has(g_StateRespectGitignore) ? StateConfig().GetBool(g_StateRespectGitignore) : false;
         m_CaseSensitiveTextSearch = false;
         m_WholePhraseTextSearch = false;
         m_NotContainingTextSearch = false;
@@ -336,6 +395,9 @@ private:
         m_DidAnySearchStarted = false;
         m_SearchingNow = false;
         m_FilenameMaskIsOk = true;
+        m_TextRegexIsOk = true;
+        m_LastSearchHadContent = false;
+        m_TextRegexError = nil;
     }
     return self;
 }
@@ -375,6 +437,79 @@ private:
         [self syncUIState];
 }
 
+- (void)setTextRegexIsOk:(bool)_ok
+{
+    m_TextRegexIsOk = _ok;
+    if( self.isWindowLoaded )
+        [self syncUIState];
+}
+
+- (void)updateMatchPreviewBar
+{
+    if( !self.isWindowLoaded || self.matchPreviewBox == nil )
+        return;
+
+    const bool show = m_LastSearchHadContent && m_FocusedItem != nil && !m_FocusedItem.data.match_snippet.empty();
+    self.matchPreviewBox.hidden = !show;
+    m_MatchPreviewHeightConstraint.constant = show ? 26. : 0.;
+    m_MatchPreviewTopConstraint.constant = show ? 6. : 0.;
+
+    if( !show ) {
+        self.matchPreviewField.attributedStringValue = [[NSAttributedString alloc] initWithString:@""];
+        self.matchPreviewField.toolTip = nil;
+        return;
+    }
+
+    const auto &data = m_FocusedItem.data;
+    NSString *const count_str =
+        data.match_count_capped
+            ? [NSString stringWithFormat:@"%llu+", static_cast<unsigned long long>(data.match_count)]
+            : [NSString stringWithFormat:@"%llu", static_cast<unsigned long long>(data.match_count)];
+    NSString *const prefix_fmt =
+        (data.match_count == 1 && !data.match_count_capped)
+            ? NSLocalizedString(@"Line %llu · %@ match: ", "Find files content preview prefix (singular)")
+            : NSLocalizedString(@"Line %llu · %@ matches: ", "Find files content preview prefix (plural)");
+    NSString *const prefix_str =
+        [NSString stringWithFormat:prefix_fmt, static_cast<unsigned long long>(data.match_line), count_str];
+    NSString *const snippet_str = [NSString stringWithUTF8StdString:data.match_snippet];
+
+    NSFont *const prefix_font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightMedium];
+    NSFont *const mono_font = [NSFont monospacedSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular];
+    NSFont *const mono_bold = [NSFont monospacedSystemFontOfSize:NSFont.smallSystemFontSize
+                                                          weight:NSFontWeightSemibold];
+
+    NSMutableAttributedString *const attr = [[NSMutableAttributedString alloc] init];
+    [attr appendAttributedString:[[NSAttributedString alloc]
+                                     initWithString:prefix_str
+                                         attributes:@{
+                                             NSFontAttributeName: prefix_font,
+                                             NSForegroundColorAttributeName: NSColor.secondaryLabelColor,
+                                         }]];
+    const NSUInteger snippet_base = attr.length;
+    [attr appendAttributedString:[[NSAttributedString alloc] initWithString:snippet_str
+                                                                 attributes:@{
+                                                                     NSFontAttributeName: mono_font,
+                                                                     NSForegroundColorAttributeName: NSColor.labelColor,
+                                                                 }]];
+
+    if( data.match_snippet_len > 0 ) {
+        const NSRange rel =
+            Utf8ByteRangeToNSRange(data.match_snippet, data.match_snippet_offset, data.match_snippet_len);
+        if( rel.location != NSNotFound && rel.length > 0 && snippet_base + rel.location + rel.length <= attr.length ) {
+            const NSRange full_range = NSMakeRange(snippet_base + rel.location, rel.length);
+            [attr addAttributes:@{
+                NSFontAttributeName: mono_bold,
+                NSBackgroundColorAttributeName: [NSColor.findHighlightColor colorWithAlphaComponent:0.42],
+                NSForegroundColorAttributeName: NSColor.labelColor,
+            }
+                          range:full_range];
+        }
+    }
+
+    self.matchPreviewField.attributedStringValue = attr;
+    self.matchPreviewField.toolTip = [NSString stringWithFormat:@"%@%@", prefix_str, snippet_str];
+}
+
 - (void)syncUIState
 {
     const bool searching = m_SearchingNow;
@@ -382,6 +517,7 @@ private:
 
     self.SearchButton.title = searching ? NSLocalizedString(@"Stop", "Find files stop button title")
                                         : NSLocalizedString(@"Search", "Find files search button title");
+    self.SearchButton.enabled = searching || m_TextRegexIsOk;
     if( searching )
         [self.progressIndicator startAnimation:nil];
     else
@@ -395,15 +531,23 @@ private:
     self.GoToButton.enabled = (m_FocusedItem != nil);
     self.PanelButton.enabled = (count > 0) && !searching;
     self.invalidMaskWarningLabel.hidden = m_FilenameMaskIsOk;
+    self.invalidTextRegexWarningLabel.hidden = m_TextRegexIsOk;
+    self.invalidTextRegexWarningLabel.toolTip =
+        m_TextRegexError ?: NSLocalizedString(@"The regular expression is invalid", "Find files invalid regex tooltip");
 
     self.SearchInSubDirsButton.enabled = !searching;
     self.SearchInArchivesButton.enabled = !searching;
+    self.TextRegexButton.enabled = !searching;
+    self.SkipBinaryButton.enabled = !searching;
+    self.RespectGitignoreButton.enabled = !searching;
     self.searchForPopup.enabled = !searching;
     self.maskSearchField.enabled = !searching;
     self.textSearchField.enabled = !searching;
     self.SizeRelationPopUp.enabled = !searching;
     self.SizeTextField.enabled = !searching;
     self.SizeMetricPopUp.enabled = !searching;
+
+    [self updateMatchPreviewBar];
 }
 
 - (void)loadWindow
@@ -518,6 +662,46 @@ private:
     [content addSubview:text_sf];
     self.textSearchField = text_sf;
 
+    NSTextField *const text_warn_lbl = [NSTextField labelWithString:@"\u26A0\uFE0F"];
+    text_warn_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    text_warn_lbl.toolTip = NSLocalizedString(@"The regular expression is invalid", "Find files invalid regex tooltip");
+    text_warn_lbl.hidden = true;
+    [content addSubview:text_warn_lbl];
+    self.invalidTextRegexWarningLabel = text_warn_lbl;
+
+    NSButton *const text_regex_cb =
+        [NSButton checkboxWithTitle:NSLocalizedString(@"Regular expression", "Find files content regex checkbox")
+                             target:self
+                             action:@selector(onTextRegexCheckboxClicked:)];
+    text_regex_cb.translatesAutoresizingMaskIntoConstraints = false;
+    text_regex_cb.controlSize = NSControlSizeSmall;
+    text_regex_cb.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    text_regex_cb.state = m_RegexTextSearch ? NSControlStateValueOn : NSControlStateValueOff;
+    [content addSubview:text_regex_cb];
+    self.TextRegexButton = text_regex_cb;
+
+    NSButton *const skip_binary_cb =
+        [NSButton checkboxWithTitle:NSLocalizedString(@"Skip binary files", "Find files skip binary checkbox")
+                             target:self
+                             action:@selector(onSkipBinaryCheckboxClicked:)];
+    skip_binary_cb.translatesAutoresizingMaskIntoConstraints = false;
+    skip_binary_cb.controlSize = NSControlSizeSmall;
+    skip_binary_cb.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    skip_binary_cb.state = m_SkipBinaryContentSearch ? NSControlStateValueOn : NSControlStateValueOff;
+    [content addSubview:skip_binary_cb];
+    self.SkipBinaryButton = skip_binary_cb;
+
+    NSButton *const gitignore_cb =
+        [NSButton checkboxWithTitle:NSLocalizedString(@"Respect .gitignore", "Find files respect gitignore checkbox")
+                             target:self
+                             action:@selector(onRespectGitignoreCheckboxClicked:)];
+    gitignore_cb.translatesAutoresizingMaskIntoConstraints = false;
+    gitignore_cb.controlSize = NSControlSizeSmall;
+    gitignore_cb.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    gitignore_cb.state = m_RespectGitignore ? NSControlStateValueOn : NSControlStateValueOff;
+    [content addSubview:gitignore_cb];
+    self.RespectGitignoreButton = gitignore_cb;
+
     NSTextField *const size_lbl = make_right_label(NSLocalizedString(@"With size:", ""));
 
     NSPopUpButton *const size_rel = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
@@ -563,7 +747,7 @@ private:
     self.progressIndicator = spinner;
 
     // Results table
-    NSScrollView *const scroll_view = [[NCPanelOverlayScrollView alloc] initWithFrame:NSZeroRect];
+    NSScrollView *const scroll_view = [[NCOverlayScrollView alloc] initWithFrame:NSZeroRect];
     scroll_view.translatesAutoresizingMaskIntoConstraints = false;
     scroll_view.borderType = NSBezelBorder;
     scroll_view.hasVerticalScroller = true;
@@ -623,6 +807,33 @@ private:
     [content addSubview:scroll_view];
     self.TableView = tv;
 
+    NSBox *const preview_box = [[NSBox alloc] initWithFrame:NSZeroRect];
+    preview_box.translatesAutoresizingMaskIntoConstraints = false;
+    preview_box.boxType = NSBoxCustom;
+    preview_box.titlePosition = NSNoTitle;
+    preview_box.cornerRadius = 5.;
+    preview_box.borderWidth = 1.;
+    preview_box.borderColor = NSColor.separatorColor;
+    preview_box.fillColor = NSColor.controlBackgroundColor;
+    preview_box.contentViewMargins = NSMakeSize(8., 3.);
+    preview_box.hidden = true;
+    [content addSubview:preview_box];
+    self.matchPreviewBox = preview_box;
+
+    NSTextField *const preview_field = [NSTextField labelWithString:@""];
+    preview_field.translatesAutoresizingMaskIntoConstraints = false;
+    preview_field.lineBreakMode = NSLineBreakByTruncatingTail;
+    preview_field.usesSingleLineMode = true;
+    preview_field.selectable = true;
+    [preview_field setContentCompressionResistancePriority:100. forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [preview_box.contentView addSubview:preview_field];
+    [NSLayoutConstraint activateConstraints:@[
+        [preview_field.leadingAnchor constraintEqualToAnchor:preview_box.contentView.leadingAnchor],
+        [preview_field.trailingAnchor constraintEqualToAnchor:preview_box.contentView.trailingAnchor],
+        [preview_field.centerYAnchor constraintEqualToAnchor:preview_box.contentView.centerYAnchor],
+    ]];
+    self.matchPreviewField = preview_field;
+
     NSTextField *const looking_in = [NSTextField labelWithString:@""];
     looking_in.translatesAutoresizingMaskIntoConstraints = false;
     looking_in.controlSize = NSControlSizeSmall;
@@ -680,7 +891,10 @@ private:
     subdirs_cb.nextKeyView = archives_cb;
     archives_cb.nextKeyView = search_for_popup;
     search_for_popup.nextKeyView = text_sf;
-    text_sf.nextKeyView = size_rel;
+    text_sf.nextKeyView = text_regex_cb;
+    text_regex_cb.nextKeyView = skip_binary_cb;
+    skip_binary_cb.nextKeyView = gitignore_cb;
+    gitignore_cb.nextKeyView = size_rel;
     size_rel.nextKeyView = size_tf;
     size_tf.nextKeyView = size_metric;
     size_metric.nextKeyView = tv;
@@ -727,7 +941,22 @@ private:
         [text_lbl.leadingAnchor constraintGreaterThanOrEqualToAnchor:content.leadingAnchor constant:20.],
         [text_lbl.firstBaselineAnchor constraintEqualToAnchor:text_sf.firstBaselineAnchor],
 
-        [size_rel.topAnchor constraintEqualToAnchor:text_sf.bottomAnchor constant:6.],
+        [text_warn_lbl.leadingAnchor constraintEqualToAnchor:text_sf.trailingAnchor constant:8.],
+        [text_warn_lbl.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+        [text_warn_lbl.firstBaselineAnchor constraintEqualToAnchor:text_sf.firstBaselineAnchor],
+
+        [text_regex_cb.topAnchor constraintEqualToAnchor:text_sf.bottomAnchor constant:4.],
+        [text_regex_cb.leadingAnchor constraintEqualToAnchor:text_sf.leadingAnchor constant:6.],
+
+        [skip_binary_cb.firstBaselineAnchor constraintEqualToAnchor:text_regex_cb.firstBaselineAnchor],
+        [skip_binary_cb.leadingAnchor constraintEqualToAnchor:text_regex_cb.trailingAnchor constant:12.],
+        [skip_binary_cb.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [gitignore_cb.topAnchor constraintEqualToAnchor:text_regex_cb.bottomAnchor constant:3.],
+        [gitignore_cb.leadingAnchor constraintEqualToAnchor:text_regex_cb.leadingAnchor],
+        [gitignore_cb.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [size_rel.topAnchor constraintEqualToAnchor:gitignore_cb.bottomAnchor constant:6.],
         [size_rel.leadingAnchor constraintEqualToAnchor:text_sf.leadingAnchor],
         [size_rel.widthAnchor constraintGreaterThanOrEqualToConstant:40.],
 
@@ -747,11 +976,14 @@ private:
         [spinner.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
         [spinner.centerYAnchor constraintEqualToAnchor:size_metric.centerYAnchor],
 
-        [scroll_view.topAnchor constraintEqualToAnchor:size_rel.bottomAnchor constant:16.],
+        [scroll_view.topAnchor constraintEqualToAnchor:size_rel.bottomAnchor constant:12.],
         [scroll_view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
         [scroll_view.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
         [scroll_view.widthAnchor constraintGreaterThanOrEqualToConstant:100.],
         [scroll_view.heightAnchor constraintGreaterThanOrEqualToConstant:100.],
+
+        [preview_box.leadingAnchor constraintEqualToAnchor:scroll_view.leadingAnchor],
+        [preview_box.trailingAnchor constraintEqualToAnchor:scroll_view.trailingAnchor],
 
         [looking_in.leadingAnchor constraintEqualToAnchor:scroll_view.leadingAnchor],
         [looking_in.trailingAnchor constraintEqualToAnchor:scroll_view.trailingAnchor],
@@ -776,7 +1008,7 @@ private:
         [goto_btn.firstBaselineAnchor constraintEqualToAnchor:search_btn.firstBaselineAnchor],
         [goto_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
 
-        [search_btn.topAnchor constraintEqualToAnchor:scroll_view.bottomAnchor constant:20.],
+        [search_btn.topAnchor constraintEqualToAnchor:preview_box.bottomAnchor constant:20.],
         [search_btn.leadingAnchor constraintEqualToAnchor:goto_btn.trailingAnchor constant:12.],
         [search_btn.firstBaselineAnchor constraintEqualToAnchor:close_btn.firstBaselineAnchor],
         [search_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
@@ -786,6 +1018,11 @@ private:
         [close_btn.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20.],
         [close_btn.widthAnchor constraintGreaterThanOrEqualToConstant:80.],
     ]];
+
+    m_MatchPreviewTopConstraint = [preview_box.topAnchor constraintEqualToAnchor:scroll_view.bottomAnchor constant:0.];
+    m_MatchPreviewHeightConstraint = [preview_box.heightAnchor constraintEqualToConstant:0.];
+    m_MatchPreviewTopConstraint.active = true;
+    m_MatchPreviewHeightConstraint.active = true;
 
     win.initialFirstResponder = mask_sf;
     self.window = win;
@@ -1020,13 +1257,11 @@ private:
     return filter_size;
 }
 
-// The parallel engines only cover the native filesystem and the filters they can express; every
-// other combination (archives, network hosts, non-UTF-8 text, "not containing", size filtering
-// together with a content query) stays with SearchForFiles.
+// The parallel engines cover the native filesystem without archives.
+// ParallelContentSearch (backed by ripgrep core crates) handles UTF-8 literal & regex queries,
+// Unicode case-folding/whole-word, size limits, not-containing, binary skipping, and .gitignore.
 - (bool)canUseParallelSearchWithContent:(bool)_has_content
 {
-    if( !GlobalConfig().GetBool("filePanel.general.parallelSearch") )
-        return false;
     if( !m_Host || !m_Host->IsNativeFS() )
         return false;
     const int options = [self searchOptionsFromUI];
@@ -1035,35 +1270,28 @@ private:
     if( _has_content ) {
         if( m_TextSearchEncoding != nc::utility::Encoding::ENCODING_UTF8 )
             return false;
-        if( m_NotContainingTextSearch )
+        // Content regex is only supported by the ripgrep engine; honor it even if parallelSearch is off.
+        if( !m_RegexTextSearch && !GlobalConfig().GetBool("filePanel.general.parallelSearch") )
             return false;
-        const SearchForFiles::FilterSize size = [self searchFilterSizeFromUI];
-        if( size.min != 0 || size.max != std::numeric_limits<uint64_t>::max() )
-            return false;
-        // ParallelContentSearch uses ASCII case folding and ASCII word-boundary checks; delegate
-        // non-ASCII UTF-8 queries to SearchForFiles for full Unicode case-insensitive / whole-word matching.
-        if( !m_CaseSensitiveTextSearch || m_WholePhraseTextSearch ) {
-            const auto text_query = self.textSearchField.stringValue ? self.textSearchField.stringValue : @"";
-            const std::string utf8_query = text_query.fileSystemRepresentationSafe;
-            for( const unsigned char ch : utf8_query ) {
-                if( ch >= 0x80 )
-                    return false;
-            }
-        }
+    }
+    else if( !GlobalConfig().GetBool("filePanel.general.parallelSearch") ) {
+        return false;
     }
     return true;
 }
 
-- (bool)
-    startParallelSearchWithMask:(const std::string &)_mask
-                       maskType:(nc::utility::FileMask::Type)_mask_type
-                     hasContent:(bool)_has_content
-                         option:(int)_options
-                     foundBlock:
-                         (const std::function<void(std::string_view, const char *, VFSHost &, CFRange, const VFSStat *)>
-                              &)_found
-                    finishBlock:(const std::function<void()> &)_finish
-                 lookingInBlock:(const std::function<void(const char *, VFSHost &)> &)_looking_in
+- (bool)startParallelSearchWithMask:(const std::string &)_mask
+                           maskType:(nc::utility::FileMask::Type)_mask_type
+                         hasContent:(bool)_has_content
+                             option:(int)_options
+                         foundBlock:(const std::function<void(std::string_view,
+                                                              const char *,
+                                                              VFSHost &,
+                                                              CFRange,
+                                                              const VFSStat *,
+                                                              const ContentMatchMeta *)> &)_found
+                        finishBlock:(const std::function<void()> &)_finish
+                     lookingInBlock:(const std::function<void(const char *, VFSHost &)> &)_looking_in
 {
     const VFSHostPtr host = m_Host;
     const bool go_into_subdirs = (_options & SearchForFiles::Options::GoIntoSubDirs) != 0;
@@ -1077,9 +1305,22 @@ private:
         filter.text = text_query.fileSystemRepresentationSafe;
         filter.filename_mask = _mask;
         filter.filename_mask_type = _mask_type;
+        filter.is_regex = m_RegexTextSearch;
         filter.case_sensitive = m_CaseSensitiveTextSearch;
         filter.whole_phrase = m_WholePhraseTextSearch;
+        filter.not_containing = m_NotContainingTextSearch;
+        filter.respect_gitignore = m_RespectGitignore;
+        filter.skip_binary = m_SkipBinaryContentSearch;
         filter.go_into_subdirs = go_into_subdirs;
+        const SearchForFiles::FilterSize size = [self searchFilterSizeFromUI];
+        if( size.min != 0 ) {
+            filter.enforce_min_file_size = true;
+            filter.min_file_size = size.min;
+        }
+        if( size.max != std::numeric_limits<uint64_t>::max() ) {
+            filter.enforce_max_file_size = true;
+            filter.max_file_size = size.max;
+        }
 
         auto engine = std::make_unique<nc::core::ParallelContentSearch>();
         auto *const engine_ptr = engine.get();
@@ -1088,11 +1329,18 @@ private:
             m_ParallelContentSearch = std::move(engine);
         }
         const auto found = [host, _found](const nc::core::ParallelContentSearch::Hit &_hit) {
-            _found(_hit.name,
-                   _hit.dir_path.c_str(),
-                   *host,
-                   CFRangeMake(static_cast<CFIndex>(_hit.offset), static_cast<CFIndex>(_hit.bytes_len)),
-                   _hit.has_stat ? &_hit.st : nullptr);
+            const CFRange content_pos = (_hit.match_count > 0) ? CFRangeMake(static_cast<CFIndex>(_hit.offset),
+                                                                             static_cast<CFIndex>(_hit.bytes_len))
+                                                               : CFRangeMake(-1, 0);
+            const ContentMatchMeta meta{
+                .line = _hit.line_number,
+                .count = _hit.match_count,
+                .count_capped = _hit.match_count_capped,
+                .snippet = _hit.snippet,
+                .snippet_offset = _hit.snippet_match_offset,
+                .snippet_len = _hit.snippet_match_len,
+            };
+            _found(_hit.name, _hit.dir_path.c_str(), *host, content_pos, _hit.has_stat ? &_hit.st : nullptr, &meta);
         };
         const bool ok = engine_ptr->Go(m_Path, filter, found, _finish, look_in);
         if( !ok ) {
@@ -1121,7 +1369,8 @@ private:
         m_ParallelFileSearch = std::move(engine);
     }
     const auto found = [host, _found](const nc::core::ParallelFileSearch::Hit &_hit) {
-        _found(_hit.name, _hit.dir_path.c_str(), *host, CFRangeMake(-1, 0), _hit.has_stat ? &_hit.st : nullptr);
+        _found(
+            _hit.name, _hit.dir_path.c_str(), *host, CFRangeMake(-1, 0), _hit.has_stat ? &_hit.st : nullptr, nullptr);
     };
     const bool ok = engine_ptr->Go(m_Path, filter, found, _finish, look_in);
     if( !ok ) {
@@ -1174,6 +1423,10 @@ private:
     }
 
     const auto text_query = self.textSearchField.stringValue ? self.textSearchField.stringValue : @"";
+    m_LastSearchHadContent = (text_query.length != 0);
+    if( text_query.length != 0 && m_RegexTextSearch && !m_TextRegexIsOk ) {
+        return;
+    }
     if( text_query.length ) {
         SearchForFiles::FilterContent filter_content;
         filter_content.text = text_query.fileSystemRepresentationSafe;
@@ -1194,7 +1447,8 @@ private:
                                         const char *_in_path,
                                         VFSHost &_in_host,
                                         CFRange _cont_pos,
-                                        const VFSStat *_known_stat) {
+                                        const VFSStat *_known_stat,
+                                        const ContentMatchMeta *_match_meta) {
         const size_t total_queued = m_QueuedResultsCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if( total_queued > static_cast<size_t>(g_MaximumSearchResults) ) {
             [self stopSearch];
@@ -1208,6 +1462,14 @@ private:
         it.full_filename = ensure_tr_slash(_in_path) + it.filename;
         it.content_pos = _cont_pos;
         it.rel_path = to_relative_path(it.host, ensure_tr_slash(_in_path), base_rel_prefix);
+        if( _match_meta != nullptr ) {
+            it.match_line = _match_meta->line;
+            it.match_count = _match_meta->count;
+            it.match_count_capped = _match_meta->count_capped;
+            it.match_snippet = _match_meta->snippet;
+            it.match_snippet_offset = _match_meta->snippet_offset;
+            it.match_snippet_len = _match_meta->snippet_len;
+        }
 
         if( _known_stat != nullptr ) {
             it.st = *_known_stat;
@@ -1231,7 +1493,7 @@ private:
             [self stopSearch];
     };
     auto found_callback = [=](std::string_view _filename, const char *_in_path, VFSHost &_in_host, CFRange _cont_pos) {
-        found_with_stat_callback(_filename, _in_path, _in_host, _cont_pos, nullptr);
+        found_with_stat_callback(_filename, _in_path, _in_host, _cont_pos, nullptr, nullptr);
     };
     auto finish_callback = [self, search_gen] { [self onSearchFinishedForGeneration:search_gen]; };
     auto lookin_in_callback = [=](const char *_path, VFSHost &_in_host) {
@@ -1465,6 +1727,25 @@ private:
     const auto filename_mask_type = [self filenameMaskType];
     self.filenameMaskIsOk = nc::utility::FileMask::Validate(filename_mask, filename_mask_type);
 
+    // validate the content regex if enabled
+    NSString *const text_val = self.textSearchField.stringValue ?: @"";
+    if( m_RegexTextSearch && text_val.length > 0 ) {
+        const std::string utf8 = text_val.fileSystemRepresentationSafe;
+        if( const auto err = nc::core::ParallelContentSearch::ValidateRegex(
+                utf8, m_CaseSensitiveTextSearch, m_WholePhraseTextSearch) ) {
+            m_TextRegexError = [NSString stringWithUTF8StdString:*err];
+            self.textRegexIsOk = false;
+        }
+        else {
+            m_TextRegexError = nil;
+            self.textRegexIsOk = true;
+        }
+    }
+    else {
+        m_TextRegexError = nil;
+        self.textRegexIsOk = true;
+    }
+
     [self setupReturnKey];
 }
 
@@ -1620,6 +1901,12 @@ private:
     not_containing.state = m_NotContainingTextSearch ? NSControlStateValueOn : NSControlStateValueOff;
     not_containing.indentationLevel = 1;
 
+    const auto text_regex = [menu addItemWithTitle:NSLocalizedString(@"Regular Expression", "")
+                                            action:@selector(onTextMenuRegExClicked:)
+                                     keyEquivalent:@""];
+    text_regex.state = m_RegexTextSearch ? NSControlStateValueOn : NSControlStateValueOff;
+    text_regex.indentationLevel = 1;
+
     const auto encoding_menu = [[NSMenu alloc] initWithTitle:@""];
     for( const auto &i : nc::utility::LiteralEncodingsList() ) {
         auto item = [encoding_menu addItemWithTitle:(__bridge NSString *)i.second
@@ -1705,6 +1992,37 @@ private:
     [self onSearchSettingsUIChanged:_sender];
 }
 
+- (void)onTextMenuRegExClicked:(id)_sender
+{
+    m_RegexTextSearch = !m_RegexTextSearch;
+    StateConfig().Set(g_StateTextRegex, m_RegexTextSearch);
+    self.TextRegexButton.state = m_RegexTextSearch ? NSControlStateValueOn : NSControlStateValueOff;
+    [self updateTextMenu];
+    [self onSearchSettingsUIChanged:_sender];
+}
+
+- (IBAction)onTextRegexCheckboxClicked:(id)_sender
+{
+    m_RegexTextSearch = (self.TextRegexButton.state == NSControlStateValueOn);
+    StateConfig().Set(g_StateTextRegex, m_RegexTextSearch);
+    [self updateTextMenu];
+    [self onSearchSettingsUIChanged:_sender];
+}
+
+- (IBAction)onSkipBinaryCheckboxClicked:(id)_sender
+{
+    m_SkipBinaryContentSearch = (self.SkipBinaryButton.state == NSControlStateValueOn);
+    StateConfig().Set(g_StateSkipBinary, m_SkipBinaryContentSearch);
+    [self onSearchSettingsUIChanged:_sender];
+}
+
+- (IBAction)onRespectGitignoreCheckboxClicked:(id)_sender
+{
+    m_RespectGitignore = (self.RespectGitignoreButton.state == NSControlStateValueOn);
+    StateConfig().Set(g_StateRespectGitignore, m_RespectGitignore);
+    [self onSearchSettingsUIChanged:_sender];
+}
+
 - (void)onMaskMenuHistoryEntryClicked:(id)_sender
 {
     const auto item = nc::objc_cast<NSMenuItem>(_sender);
@@ -1771,8 +2089,10 @@ private:
     [self updateMasksMenu];
 }
 
-- (BOOL)control:(NSControl *)_control textView:(NSTextView *) [[maybe_unused]] _text_view doCommandBySelector:(SEL)_sel
+- (BOOL)control:(NSControl *)_control textView:(NSTextView *)_text_view doCommandBySelector:(SEL)_sel
 {
+    if( _text_view.hasMarkedText )
+        return false;
     const auto menu_offset = 6.;
     if( _control == self.maskSearchField && _sel == @selector(moveDown:) ) {
         // show the mask field's combo box when the Down key is pressed
@@ -1794,7 +2114,10 @@ private:
     }
     if( _sel == @selector(cancelOperation:) &&
         (_control == self.maskSearchField || _control == self.textSearchField) ) {
-        // Don't allow the search field to swallow the Esc button, instead route it to the Close button
+        if( _control.stringValue.length > 0 ) {
+            _control.stringValue = @"";
+            return true;
+        }
         [self OnClose:self];
         return true;
     }

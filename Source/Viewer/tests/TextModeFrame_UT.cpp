@@ -126,6 +126,35 @@ TEST_CASE(PREFIX "Handles narrow wrapping widths and empty working sets safely")
         CHECK(narrow_frame->MaterializeLine(i).get() != nullptr);
 }
 
+TEST_CASE(PREFIX "UpdateHighlighting invalidates CTLine cache without rebuilding lines")
+{
+    const auto font = CTFontCreateWithName(CFSTR("Menlo-Regular"), 13., nullptr);
+    const auto release_font = at_scope_end([&] { CFRelease(font); });
+
+    const auto ws = ProduceWorkingSet(u"int x = 42;\nreturn x;", 21);
+    TextModeFrame::Source source;
+    source.working_set = ws;
+    source.wrapping_width = 1000.;
+    source.tab_spaces = 4;
+    source.font = font;
+    source.font_info = nc::utility::FontGeometryInfo{font};
+    source.foreground_colors.fill(CGColorGetConstantColor(kCGColorBlack));
+
+    TextModeFrame frame{source};
+    const auto initial_bounds = frame.Bounds();
+    const auto initial_lines = frame.LinesNumber();
+    const auto line0_before = frame.MaterializeLine(0);
+    REQUIRE(line0_before.get() != nullptr);
+
+    frame.UpdateHighlighting(nullptr);
+    const auto line0_after = frame.MaterializeLine(0);
+    REQUIRE(line0_after.get() != nullptr);
+    CHECK(line0_after.get() != line0_before.get());
+    CHECK(frame.LinesNumber() == initial_lines);
+    CHECK(frame.Bounds().width == initial_bounds.width);
+    CHECK(frame.Bounds().height == initial_bounds.height);
+}
+
 static std::shared_ptr<const TextModeFrame> ProduceFrame(std::shared_ptr<const TextModeWorkingSet> _working_set,
                                                          double _wrapping_width,
                                                          int _tab_spaces,

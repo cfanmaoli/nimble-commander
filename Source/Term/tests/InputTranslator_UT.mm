@@ -5,7 +5,7 @@
 #include <Settings.h>
 #include <Terminal.h>
 #include <View.h>
-#include <Carbon/Carbon.h>
+#include <Base/KeyCodes.h>
 #include "Tests.h"
 
 #define PREFIX "nc::term::InputTranslatorImpl "
@@ -13,6 +13,7 @@
 namespace InputTranslatorTest {
 
 using namespace nc::term;
+using namespace nc::base::keycodes;
 using namespace std::string_literals;
 using MouseEvent = InputTranslator::MouseEvent;
 
@@ -838,12 +839,12 @@ TEST_CASE(PREFIX "NCTermView mouse tracking keeps press/release balanced when Op
 TEST_CASE("nc::term::ColorMap GetRGBColor keeps pointers valid past 4096 colors until TrimRGBCacheIfNeeded")
 {
     ColorMap cmap;
-    CGColorRef first = cmap.GetRGBColor(GhosttyColorRgb{.r = 1, .g = 2, .b = 3}, false);
+    CGColorRef first = cmap.GetRGBColor(RGB8{.r = 1, .g = 2, .b = 3}, false);
     REQUIRE(first != nullptr);
 
     // Insert 4200 distinct colors in the same frame; `first` must remain valid and not be freed mid-frame.
     for( uint32_t i = 0; i < 4200; ++i ) {
-        const GhosttyColorRgb rgb{
+        const RGB8 rgb{
             .r = static_cast<uint8_t>((i >> 8) & 0xFF),
             .g = static_cast<uint8_t>(i & 0xFF),
             .b = static_cast<uint8_t>((i * 7) & 0xFF),
@@ -860,7 +861,7 @@ TEST_CASE("nc::term::ColorMap GetRGBColor keeps pointers valid past 4096 colors 
 
     // Between frames, TrimRGBCacheIfNeeded() safely clears the oversized cache and subsequent lookups work.
     cmap.TrimRGBCacheIfNeeded();
-    CGColorRef after_trim = cmap.GetRGBColor(GhosttyColorRgb{.r = 1, .g = 2, .b = 3}, false);
+    CGColorRef after_trim = cmap.GetRGBColor(RGB8{.r = 1, .g = 2, .b = 3}, false);
     REQUIRE(after_trim != nullptr);
     CHECK(CGColorGetComponents(after_trim)[0] == Catch::Approx(1.0 / 255.0));
 }

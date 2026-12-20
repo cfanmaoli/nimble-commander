@@ -1,6 +1,6 @@
 // Copyright (C) 2016-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "PanelDataPersistency.h"
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <Panel/NetworkConnectionsManager.h>
 #include <NimbleCommander/Core/VFSInstanceManager.h>
 #include <VFS/ArcLA.h>
@@ -166,7 +166,7 @@ std::optional<PersistentLocation> PanelDataPersistency::EncodeLocation(const VFS
 Value PanelDataPersistency::EncodeVFSPath(const VFSListing &_listing)
 {
     if( !_listing.IsUniform() )
-        return nc::config::Value{rapidjson::kNullType};
+        return nc::config::Value{nc::config::kNullType};
 
     return EncodeVFSPath(*_listing.Host(), _listing.Directory());
 }
@@ -182,20 +182,17 @@ Value PanelDataPersistency::EncodeVFSPath(const VFSHost &_vfs, const std::string
 
     std::ranges::reverse(hosts);
 
-    Value json(rapidjson::kObjectType);
-    Value json_hosts(rapidjson::kArrayType);
+    Value json(nc::config::kObjectType);
+    Value json_hosts(nc::config::kArrayType);
     for( auto h : hosts )
-        if( auto v = EncodeVFSHostInfo(*h); v.GetType() != rapidjson::kNullType )
-            json_hosts.PushBack(std::move(v), nc::config::g_CrtAllocator);
+        if( auto v = EncodeVFSHostInfo(*h); v.GetType() != nc::config::kNullType )
+            json_hosts.PushBack(std::move(v));
         else
-            return Value{rapidjson::kNullType};
+            return Value{nc::config::kNullType};
     if( !json_hosts.Empty() )
-        json.AddMember(
-            Value(g_StackHostsKey, nc::config::g_CrtAllocator), std::move(json_hosts), nc::config::g_CrtAllocator);
+        json.AddMember(g_StackHostsKey, std::move(json_hosts));
 
-    json.AddMember(Value(g_StackPathKey, nc::config::g_CrtAllocator),
-                   Value(_path.c_str(), nc::config::g_CrtAllocator),
-                   nc::config::g_CrtAllocator);
+    json.AddMember(g_StackPathKey, Value(_path));
 
     return json;
 }
@@ -203,20 +200,17 @@ Value PanelDataPersistency::EncodeVFSPath(const VFSHost &_vfs, const std::string
 // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
 Value PanelDataPersistency::LocationToJSON(const PersistentLocation &_location)
 {
-    Value json(rapidjson::kObjectType);
-    Value json_hosts(rapidjson::kArrayType);
+    Value json(nc::config::kObjectType);
+    Value json_hosts(nc::config::kArrayType);
     for( auto &h : _location.hosts )
-        if( auto v = EncodeAny(h); v.GetType() != rapidjson::kNullType )
-            json_hosts.PushBack(std::move(v), nc::config::g_CrtAllocator);
+        if( auto v = EncodeAny(h); v.GetType() != nc::config::kNullType )
+            json_hosts.PushBack(std::move(v));
         else
-            return Value{rapidjson::kNullType};
+            return Value{nc::config::kNullType};
     if( !json_hosts.Empty() )
-        json.AddMember(
-            Value(g_StackHostsKey, nc::config::g_CrtAllocator), std::move(json_hosts), nc::config::g_CrtAllocator);
+        json.AddMember(g_StackHostsKey, std::move(json_hosts));
 
-    json.AddMember(Value(g_StackPathKey, nc::config::g_CrtAllocator),
-                   Value(_location.path.c_str(), nc::config::g_CrtAllocator),
-                   nc::config::g_CrtAllocator);
+    json.AddMember(g_StackPathKey, Value(_location.path));
 
     return json;
 }
@@ -410,31 +404,26 @@ std::string PanelDataPersistency::MakeVerbosePathString(const VFSHost &_host, co
 
 Value PanelDataPersistency::EncodeVFSHostInfo(const VFSHost &_host)
 {
-    using namespace rapidjson;
     using namespace nc::config;
     auto tag = _host.Tag();
-    Value json(rapidjson::kObjectType);
+    Value json(kObjectType);
     if( tag == VFSNativeHost::UniqueTag || //
         tag == vfs::PSHost::UniqueTag ) {
-        json.AddMember(MakeStandaloneString(g_HostInfoTypeKey), MakeStandaloneString(tag), g_CrtAllocator);
+        json.AddMember(g_HostInfoTypeKey, MakeStandaloneString(tag));
         return json;
     }
     else if( IsNetworkVFS(_host) ) {
         if( auto conn = m_ConnectionsManager.ConnectionForVFS(_host) ) {
-            json.AddMember(MakeStandaloneString(g_HostInfoTypeKey),
-                           MakeStandaloneString(g_HostInfoTypeNetworkValue),
-                           g_CrtAllocator);
-            json.AddMember(
-                MakeStandaloneString(g_HostInfoUuidKey), MakeStandaloneString(conn->Uuid().ToString()), g_CrtAllocator);
+            json.AddMember(g_HostInfoTypeKey, MakeStandaloneString(g_HostInfoTypeNetworkValue));
+            json.AddMember(g_HostInfoUuidKey, MakeStandaloneString(conn->Uuid().ToString()));
             return json;
         }
     }
     else if( tag == vfs::ArchiveHost::UniqueTag ||    //
              tag == vfs::ArchiveRawHost::UniqueTag || //
              tag == vfs::XAttrHost::UniqueTag ) {
-        json.AddMember(MakeStandaloneString(g_HostInfoTypeKey), MakeStandaloneString(tag), g_CrtAllocator);
-        json.AddMember(
-            MakeStandaloneString(g_HostInfoJunctionKey), MakeStandaloneString(_host.JunctionPath()), g_CrtAllocator);
+        json.AddMember(g_HostInfoTypeKey, MakeStandaloneString(tag));
+        json.AddMember(g_HostInfoJunctionKey, MakeStandaloneString(_host.JunctionPath()));
         return json;
     }
     return Value{kNullType};
@@ -442,54 +431,39 @@ Value PanelDataPersistency::EncodeVFSHostInfo(const VFSHost &_host)
 
 static Value EncodeAny(const std::any &_host)
 {
-    using namespace rapidjson;
     using namespace nc::config;
-    Value json(rapidjson::kObjectType);
+    Value json(kObjectType);
     if( std::any_cast<Native>(&_host) ) {
-        json.AddMember(
-            MakeStandaloneString(g_HostInfoTypeKey), MakeStandaloneString(VFSNativeHost::UniqueTag), g_CrtAllocator);
+        json.AddMember(g_HostInfoTypeKey, MakeStandaloneString(VFSNativeHost::UniqueTag));
         return json;
     }
     else if( std::any_cast<PSFS>(&_host) ) {
-        json.AddMember(
-            MakeStandaloneString(g_HostInfoTypeKey), MakeStandaloneString(vfs::PSHost::UniqueTag), g_CrtAllocator);
+        json.AddMember(g_HostInfoTypeKey, MakeStandaloneString(vfs::PSHost::UniqueTag));
         return json;
     }
     else if( auto xattr = std::any_cast<XAttr>(&_host) ) {
-        json.AddMember(
-            MakeStandaloneString(g_HostInfoTypeKey), MakeStandaloneString(vfs::XAttrHost::UniqueTag), g_CrtAllocator);
-        json.AddMember(
-            MakeStandaloneString(g_HostInfoJunctionKey), MakeStandaloneString(xattr->junction), g_CrtAllocator);
+        json.AddMember(g_HostInfoTypeKey, MakeStandaloneString(vfs::XAttrHost::UniqueTag));
+        json.AddMember(g_HostInfoJunctionKey, MakeStandaloneString(xattr->junction));
         return json;
     }
     else if( auto network = std::any_cast<Network>(&_host) ) {
-        json.AddMember(
-            MakeStandaloneString(g_HostInfoTypeKey), MakeStandaloneString(g_HostInfoTypeNetworkValue), g_CrtAllocator);
-        json.AddMember(MakeStandaloneString(g_HostInfoUuidKey),
-                       MakeStandaloneString(network->connection.ToString()),
-                       g_CrtAllocator);
+        json.AddMember(g_HostInfoTypeKey, MakeStandaloneString(g_HostInfoTypeNetworkValue));
+        json.AddMember(g_HostInfoUuidKey, MakeStandaloneString(network->connection.ToString()));
         return json;
     }
     else if( auto la = std::any_cast<ArcLA>(&_host) ) {
-        json.AddMember(
-            MakeStandaloneString(g_HostInfoTypeKey), MakeStandaloneString(vfs::ArchiveHost::UniqueTag), g_CrtAllocator);
-        json.AddMember(MakeStandaloneString(g_HostInfoJunctionKey), MakeStandaloneString(la->junction), g_CrtAllocator);
+        json.AddMember(g_HostInfoTypeKey, MakeStandaloneString(vfs::ArchiveHost::UniqueTag));
+        json.AddMember(g_HostInfoJunctionKey, MakeStandaloneString(la->junction));
         return json;
     }
     else if( auto la_raw = std::any_cast<ArcLARaw>(&_host) ) {
-        json.AddMember(MakeStandaloneString(g_HostInfoTypeKey),
-                       MakeStandaloneString(vfs::ArchiveRawHost::UniqueTag),
-                       g_CrtAllocator);
-        json.AddMember(
-            MakeStandaloneString(g_HostInfoJunctionKey), MakeStandaloneString(la_raw->junction), g_CrtAllocator);
+        json.AddMember(g_HostInfoTypeKey, MakeStandaloneString(vfs::ArchiveRawHost::UniqueTag));
+        json.AddMember(g_HostInfoJunctionKey, MakeStandaloneString(la_raw->junction));
         return json;
     }
     else if( auto rar = std::any_cast<ArcRar>(&_host) ) {
-        json.AddMember(MakeStandaloneString(g_HostInfoTypeKey),
-                       MakeStandaloneString(vfs::rar::RarHelperHostTag()),
-                       g_CrtAllocator);
-        json.AddMember(
-            MakeStandaloneString(g_HostInfoJunctionKey), MakeStandaloneString(rar->junction), g_CrtAllocator);
+        json.AddMember(g_HostInfoTypeKey, MakeStandaloneString(vfs::rar::RarHelperHostTag()));
+        json.AddMember(g_HostInfoJunctionKey, MakeStandaloneString(rar->junction));
         return json;
     }
 

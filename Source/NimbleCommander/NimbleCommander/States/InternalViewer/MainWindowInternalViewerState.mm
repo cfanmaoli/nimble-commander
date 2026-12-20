@@ -58,7 +58,7 @@
         m_ThemeObservation = NCAppDelegate.me.themesManager.ObserveChanges(
             nc::ThemesManager::Notifications::Viewer | nc::ThemesManager::Notifications::Appearance, [weak_self] {
                 if( MainWindowInternalViewerState *const me = weak_self ) {
-                    me.window.backgroundColor = nc::CurrentTheme().ViewerOverlayColor();
+                    me.window.backgroundColor = nc::CurrentTheme()->ViewerOverlayColor();
                     [me setNeedsDisplay:true];
                 }
             });
@@ -104,7 +104,7 @@
                                                         multiplier:1
                                                           constant:0];
     m_TopLayoutConstraint.active = true;
-    self.window.backgroundColor = nc::CurrentTheme().ViewerOverlayColor();
+    self.window.backgroundColor = nc::CurrentTheme()->ViewerOverlayColor();
     [self setNeedsDisplay:true];
     [self layoutSubtreeIfNeeded];
 
@@ -166,7 +166,7 @@
 }
 - (void)updateLayer
 {
-    self.layer.backgroundColor = nc::CurrentTheme().ViewerOverlayColor().CGColor;
+    self.layer.backgroundColor = nc::CurrentTheme()->ViewerOverlayColor().CGColor;
 }
 
 @end

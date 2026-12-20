@@ -8,7 +8,7 @@
 #include <Utility/HexadecimalColor.h>
 #include <Utility/FontExtras.h>
 #include <Panel/UI/PanelViewPresentationItemsColoringFilterPersistence.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 
 namespace nc {
 
@@ -94,33 +94,33 @@ std::vector<nc::panel::PresentationItemsColoringRule> ThemePersistence::ExtractR
 
 ThemePersistence::Value ThemePersistence::EncodeUInt(unsigned _value)
 {
-    return {fmt::format("{}", _value), nc::config::g_CrtAllocator};
+    return Value{fmt::format("{}", _value)};
 }
 
 ThemePersistence::Value ThemePersistence::EncodeColor(NSColor *_color)
 {
-    return {[_color toHexStdString].c_str(), nc::config::g_CrtAllocator};
+    return Value{[_color toHexStdString]};
 }
 
 ThemePersistence::Value ThemePersistence::EncodeFont(NSFont *_font)
 {
-    return {[_font toStringDescription].UTF8String, nc::config::g_CrtAllocator};
+    return Value{[_font toStringDescription].UTF8String};
 }
 
 ThemePersistence::Value
 ThemePersistence::EncodeRules(const std::vector<nc::panel::PresentationItemsColoringRule> &_rules)
 {
-    Value cr(rapidjson::kArrayType);
-    cr.Reserve(static_cast<unsigned>(_rules.size()), nc::config::g_CrtAllocator);
+    Value cr(nc::config::kArrayType);
+    cr.Reserve(_rules.size());
     for( const auto &r : _rules )
-        cr.PushBack(nc::panel::PresentationItemsColoringRulePersistence::ToJSON(r), nc::config::g_CrtAllocator);
+        cr.PushBack(nc::panel::PresentationItemsColoringRulePersistence::ToJSON(r));
     return cr;
 }
 
 ThemePersistence::Value ThemePersistence::EncodeAppearance(ThemeAppearance _appearance)
 {
     const auto v = _appearance == ThemeAppearance::Dark ? "dark" : "aqua";
-    return {v, nc::config::g_CrtAllocator};
+    return Value{v};
 }
 
 ThemeAppearance ThemePersistence::ExtractAppearance(const Value &_doc, const char *_path)

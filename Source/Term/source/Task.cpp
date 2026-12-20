@@ -2,6 +2,7 @@
 #include "Task.h"
 #include <Base/CloseFrom.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <Utility/Process.h>
 #include <algorithm>
 #include <cerrno>
 #include <clocale>
@@ -228,39 +229,9 @@ std::string Task::EscapeShellFeed(std::string_view _feed)
     return result;
 }
 
-static const char *GetImgNameFromPath(const char *_path)
-{
-    if( !_path )
-        return "";
-    const char *img_name = strrchr(_path, '/');
-    if( img_name )
-        img_name++;
-    else
-        img_name = _path;
-    return img_name;
-}
-
 int Task::RunDetachedProcess(const std::string &_process_path, const std::vector<std::string> &_args)
 {
-    if( access(_process_path.c_str(), F_OK | X_OK) < 0 )
-        return -1;
-
-    const int rc = fork();
-    if( rc == 0 ) {
-        char **argvs = static_cast<char **>(std::malloc(sizeof(char *) * (_args.size() + 2)));
-        argvs[0] = strdup(GetImgNameFromPath(_process_path.c_str()));
-        for( size_t i = 0; i < _args.size(); ++i )
-            argvs[i + 1] = strdup(_args[i].c_str());
-        argvs[_args.size() + 1] = nullptr;
-
-        nc::base::CloseFrom(3);
-
-        execvp(_process_path.c_str(), argvs);
-
-        exit(1); // we never get here in normal condition
-    }
-
-    return rc;
+    return nc::utility::RunDetachedProcess(_process_path, _args);
 }
 
 } // namespace nc::term

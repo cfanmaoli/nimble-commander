@@ -45,7 +45,7 @@
 #include <Panel/QuickSearch.h>
 #include <Panel/Log.h>
 #include "PanelViewHeader.h"
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
 #include <Utility/PathManip.h>
@@ -1766,7 +1766,7 @@ namespace {
 
 static void ShowAlertAboutInvalidFilename(const std::string &_filename)
 {
-    Alert *const a = [[Alert alloc] init];
+    NCAlert *const a = [[NCAlert alloc] init];
     auto fn = [NSString stringWithUTF8StdString:_filename];
     if( fn.length > 256 )
         fn = [[fn substringToIndex:256] stringByAppendingString:@"..."];
@@ -2682,7 +2682,7 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         return; // don't nag on every refresh
     m_FlatTruncationReported = true;
 
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = NSLocalizedString(@"The flat view is incomplete", "");
     NSString *const reason = [&] {
         if( cloud_skip_only )

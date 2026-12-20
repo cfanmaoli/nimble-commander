@@ -7,6 +7,7 @@
 #include "FontGeometryInfo_PT.mm"
 #include "HexadecimalColor_UT.mm"
 #include "NativeFSManager_UT.mm"
+#include "Pinyin_UT.mm"
 #include "SystemInformation_UT.mm"
 #include "Tags_UT.mm"
 #include "TemporaryFileStorageImpl_UT.mm"

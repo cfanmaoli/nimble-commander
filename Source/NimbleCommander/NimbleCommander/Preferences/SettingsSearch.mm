@@ -2,6 +2,8 @@
 // version 3.
 #include "SettingsSearch.h"
 #include "SettingsModernUI.h"
+#include <Utility/Pinyin.h>
+#include <Utility/StringExtras.h>
 #include <algorithm>
 
 @implementation NCSettingsSearchMatch {
@@ -51,6 +53,15 @@
 @property(nonatomic, copy) NSString *sectionTitle;
 @property(nonatomic, copy) NSString *title;
 @property(nonatomic, copy) NSString *keywords;
+@property(nonatomic, copy) NSString *foldedTitle;
+@property(nonatomic, copy) NSString *foldedSection;
+@property(nonatomic, copy) NSString *foldedPane;
+@property(nonatomic, copy) NSString *foldedKeywords;
+@property(nonatomic, copy) NSString *foldedCombined;
+@property(nonatomic, copy) NSString *pinyinTitle;
+@property(nonatomic, copy) NSString *pinyinSection;
+@property(nonatomic, copy) NSString *pinyinPane;
+@property(nonatomic, copy) NSString *pinyinKeywords;
 @property(nonatomic, weak, nullable) NSView *targetView;
 @end
 
@@ -60,6 +71,15 @@
 @synthesize sectionTitle;
 @synthesize title;
 @synthesize keywords;
+@synthesize foldedTitle;
+@synthesize foldedSection;
+@synthesize foldedPane;
+@synthesize foldedKeywords;
+@synthesize foldedCombined;
+@synthesize pinyinTitle;
+@synthesize pinyinSection;
+@synthesize pinyinPane;
+@synthesize pinyinKeywords;
 @synthesize targetView;
 @end
 
@@ -82,6 +102,61 @@ NSString *FoldText(NSString *_text)
         return @"";
     return [[_text stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch locale:nil]
         stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+NSString *PinyinInitialsNS(NSString *_text)
+{
+    if( _text.length == 0 )
+        return @"";
+    const NSUInteger len = _text.length;
+    std::u16string buf(len, u'\0');
+    [_text getCharacters:reinterpret_cast<unichar *>(buf.data()) range:NSMakeRange(0, len)];
+    const std::u16string initials = nc::utility::PinyinInitialsPreservingNonIdeographs(buf);
+    if( initials.empty() )
+        return @"";
+    return [NSString stringWithCharacters:reinterpret_cast<const unichar *>(initials.data()) length:initials.size()];
+}
+
+bool IsPinyinQueryNS(NSString *_folded)
+{
+    if( _folded.length == 0 )
+        return false;
+    const NSUInteger len = _folded.length;
+    std::u16string buf(len, u'\0');
+    [_folded getCharacters:reinterpret_cast<unichar *>(buf.data()) range:NSMakeRange(0, len)];
+    return nc::utility::IsPinyinQuery(buf);
+}
+
+NCSettingsSearchEntry *MakeEntry(NSString *_pane_id,
+                                 NSString *_pane_title,
+                                 NSString *_section_title,
+                                 NSString *_title,
+                                 NSString *_keywords,
+                                 NSView *_target_view)
+{
+    NCSettingsSearchEntry *const entry = [[NCSettingsSearchEntry alloc] init];
+    entry.paneIdentifier = _pane_id;
+    entry.paneTitle = _pane_title;
+    entry.sectionTitle = _section_title ?: @"";
+    entry.title = _title;
+    entry.keywords = _keywords ?: @"";
+    entry.targetView = _target_view;
+
+    entry.foldedTitle = FoldText(entry.title);
+    entry.foldedSection = FoldText(entry.sectionTitle);
+    entry.foldedPane = FoldText(entry.paneTitle);
+    entry.foldedKeywords = FoldText(entry.keywords);
+    entry.foldedCombined = [NSString stringWithFormat:@"%@ %@ %@ %@",
+                                                      entry.foldedTitle,
+                                                      entry.foldedSection,
+                                                      entry.foldedPane,
+                                                      entry.foldedKeywords];
+
+    entry.pinyinTitle = PinyinInitialsNS(entry.foldedTitle);
+    entry.pinyinSection = PinyinInitialsNS(entry.foldedSection);
+    entry.pinyinPane = PinyinInitialsNS(entry.foldedPane);
+    entry.pinyinKeywords = PinyinInitialsNS(entry.foldedKeywords);
+    return entry;
 }
 
 NSString *CollectControlKeywords(NSView *_view)
@@ -145,14 +220,12 @@ void WalkView(NSView *_view,
             if( row.trailingView.toolTip.length > 0 )
                 [kw addObject:row.trailingView.toolTip];
 
-            NCSettingsSearchEntry *const entry = [[NCSettingsSearchEntry alloc] init];
-            entry.paneIdentifier = _pane_id;
-            entry.paneTitle = _pane_title;
-            entry.sectionTitle = *_current_section ?: @"";
-            entry.title = title;
-            entry.keywords = [kw componentsJoinedByString:@" "];
-            entry.targetView = row;
-            [_out addObject:entry];
+            [_out addObject:MakeEntry(_pane_id,
+                                      _pane_title,
+                                      *_current_section,
+                                      title,
+                                      [kw componentsJoinedByString:@" "],
+                                      row)];
         }
         return;
     }
@@ -164,14 +237,7 @@ void WalkView(NSView *_view,
         NSButton *const btn = static_cast<NSButton *>(_view);
         NSString *const title = TrimTitle(btn.title);
         if( title.length >= 2 && ![title isEqualToString:@"..."] ) {
-            NCSettingsSearchEntry *const entry = [[NCSettingsSearchEntry alloc] init];
-            entry.paneIdentifier = _pane_id;
-            entry.paneTitle = _pane_title;
-            entry.sectionTitle = *_current_section ?: @"";
-            entry.title = title;
-            entry.keywords = btn.toolTip ?: @"";
-            entry.targetView = btn;
-            [_out addObject:entry];
+            [_out addObject:MakeEntry(_pane_id, _pane_title, *_current_section, title, btn.toolTip, btn)];
         }
         return;
     }
@@ -181,14 +247,7 @@ void WalkView(NSView *_view,
         for( NSTableColumn *col in tv.tableColumns ) {
             NSString *const title = TrimTitle(col.title);
             if( title.length >= 2 ) {
-                NCSettingsSearchEntry *const entry = [[NCSettingsSearchEntry alloc] init];
-                entry.paneIdentifier = _pane_id;
-                entry.paneTitle = _pane_title;
-                entry.sectionTitle = *_current_section ?: @"";
-                entry.title = title;
-                entry.keywords = @"";
-                entry.targetView = tv;
-                [_out addObject:entry];
+                [_out addObject:MakeEntry(_pane_id, _pane_title, *_current_section, title, @"", tv)];
             }
         }
         return;
@@ -196,17 +255,10 @@ void WalkView(NSView *_view,
 
     if( [_view isKindOfClass:NSTextField.class] ) {
         NSTextField *const tf = static_cast<NSTextField *>(_view);
-        if( !tf.isEditable ) {
+        if( !tf.isEditable && ![tf.identifier isEqualToString:@"NCSettingsEmptyStateLabel"] ) {
             NSString *const title = TrimTitle(tf.stringValue);
             if( title.length >= 2 ) {
-                NCSettingsSearchEntry *const entry = [[NCSettingsSearchEntry alloc] init];
-                entry.paneIdentifier = _pane_id;
-                entry.paneTitle = _pane_title;
-                entry.sectionTitle = *_current_section ?: @"";
-                entry.title = title;
-                entry.keywords = tf.toolTip ?: @"";
-                entry.targetView = tf;
-                [_out addObject:entry];
+                [_out addObject:MakeEntry(_pane_id, _pane_title, *_current_section, title, tf.toolTip, tf)];
             }
         }
         return;
@@ -238,14 +290,7 @@ void WalkView(NSView *_view,
 - (void)indexPaneWithIdentifier:(NSString *)_identifier title:(NSString *)_title rootView:(NSView *)_root_view
 {
     // Always add an entry for the pane itself so searching a pane name jumps directly to it.
-    NCSettingsSearchEntry *const pane_entry = [[NCSettingsSearchEntry alloc] init];
-    pane_entry.paneIdentifier = _identifier;
-    pane_entry.paneTitle = _title;
-    pane_entry.sectionTitle = @"";
-    pane_entry.title = _title;
-    pane_entry.keywords = @"";
-    pane_entry.targetView = nil;
-    [m_Entries addObject:pane_entry];
+    [m_Entries addObject:MakeEntry(_identifier, _title, @"", _title, @"", nil)];
 
     NSString *section = @"";
     WalkView(_root_view, _identifier, _title, &section, m_Entries);
@@ -266,30 +311,49 @@ void WalkView(NSView *_view,
     if( tokens.count == 0 )
         return @[];
 
+    const bool folded_is_ascii = IsPinyinQueryNS(folded);
+
     NSMutableArray<NCSettingsSearchMatch *> *const results = [NSMutableArray array];
     NSMutableSet<NSString *> *const dedup = [NSMutableSet set];
 
     for( NCSettingsSearchEntry *entry in m_Entries ) {
-        NSString *const f_title = FoldText(entry.title);
-        NSString *const f_section = FoldText(entry.sectionTitle);
-        NSString *const f_pane = FoldText(entry.paneTitle);
-        NSString *const f_kw = FoldText(entry.keywords);
-        NSString *const combined = [NSString stringWithFormat:@"%@ %@ %@ %@", f_title, f_section, f_pane, f_kw];
+        NSString *const f_title = entry.foldedTitle;
+        NSString *const f_section = entry.foldedSection;
+        NSString *const f_pane = entry.foldedPane;
+        NSString *const f_kw = entry.foldedKeywords;
+        NSString *const combined = entry.foldedCombined;
+        NSString *const p_title = entry.pinyinTitle;
+        NSString *const p_section = entry.pinyinSection;
+        NSString *const p_pane = entry.pinyinPane;
+        NSString *const p_kw = entry.pinyinKeywords;
 
         bool all_matched = true;
         NSInteger score = 0;
         for( NSString *tok in tokens ) {
+            const bool tok_is_ascii = IsPinyinQueryNS(tok);
             if( [f_title rangeOfString:tok].location != NSNotFound ) {
                 score += [f_title hasPrefix:tok] ? 120 : 80;
+            }
+            else if( tok_is_ascii && p_title.length > 0 && [p_title rangeOfString:tok].location != NSNotFound ) {
+                score += [p_title hasPrefix:tok] ? 95 : 65;
             }
             else if( [f_section rangeOfString:tok].location != NSNotFound ) {
                 score += 45;
             }
+            else if( tok_is_ascii && p_section.length > 0 && [p_section rangeOfString:tok].location != NSNotFound ) {
+                score += 38;
+            }
             else if( [f_pane rangeOfString:tok].location != NSNotFound ) {
                 score += 35;
             }
+            else if( tok_is_ascii && p_pane.length > 0 && [p_pane rangeOfString:tok].location != NSNotFound ) {
+                score += 28;
+            }
             else if( [f_kw rangeOfString:tok].location != NSNotFound ) {
                 score += 20;
+            }
+            else if( tok_is_ascii && p_kw.length > 0 && [p_kw rangeOfString:tok].location != NSNotFound ) {
+                score += 14;
             }
             else if( [combined rangeOfString:tok].location != NSNotFound ) {
                 score += 10;
@@ -305,6 +369,12 @@ void WalkView(NSView *_view,
             score += 200;
         else if( [f_title hasPrefix:folded] )
             score += 80;
+        else if( folded_is_ascii && p_title.length > 0 ) {
+            if( [p_title isEqualToString:folded] )
+                score += 160;
+            else if( [p_title hasPrefix:folded] )
+                score += 60;
+        }
 
         NSString *const dedup_key =
             [NSString stringWithFormat:@"%@|%@|%@", entry.paneIdentifier, entry.sectionTitle, entry.title];

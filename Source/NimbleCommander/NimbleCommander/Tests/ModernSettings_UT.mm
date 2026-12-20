@@ -343,8 +343,71 @@ TEST_CASE(PREFIX "SearchIndex matches English and Chinese rows, popup keywords, 
     REQUIRE(zh_matches.count == 1);
     CHECK(zh_matches[0].targetView == zh_row);
 
+    // Pinyin initials match Chinese row title (case-insensitive)
+    NSArray<NCSettingsSearchMatch *> *const pinyin_title_matches = [index matchesForQuery:@"YFGL"];
+    REQUIRE(pinyin_title_matches.count == 1);
+    CHECK(pinyin_title_matches[0].targetView == zh_row);
+
+    // Pinyin initials match Chinese subtitle/keywords
+    NSArray<NCSettingsSearchMatch *> *const pinyin_sub_matches = [index matchesForQuery:@"dmzs"];
+    REQUIRE(pinyin_sub_matches.count == 1);
+    CHECK(pinyin_sub_matches[0].targetView == zh_row);
+
     // Unmatched token returns empty
     CHECK([index matchesForQuery:@"nonexistent_xyz_setting"].count == 0);
+
+    // Chinese pane + section + multi-token Pinyin ranking
+    NCSettingsFormView *const viewer_form = [[NCSettingsFormView alloc] initWithInitialWidth:640.0];
+    NCSettingsCard *const viewer_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    NSSwitch *const viewer_sw = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    NCSettingsRow *const viewer_row = [NCSettingsRow rowWithTitle:@"启用语法高亮"
+                                                         subtitle:@"在内部查看器中为代码着色"
+                                                     trailingView:viewer_sw];
+    [viewer_card addRows:@[viewer_row]];
+    [viewer_form addSectionWithTitle:@"外观设置" card:viewer_card footer:nil];
+    [index indexPaneWithIdentifier:@"Viewer" title:@"查看器" rootView:viewer_form];
+
+    // Exact Pinyin pane query ("ckq" -> "查看器") ranks the pane entry first
+    NSArray<NCSettingsSearchMatch *> *const pane_pinyin = [index matchesForQuery:@"ckq"];
+    REQUIRE(pane_pinyin.count >= 2);
+    CHECK([pane_pinyin[0].paneIdentifier isEqualToString:@"Viewer"]);
+    CHECK([pane_pinyin[0].title isEqualToString:@"查看器"]);
+    CHECK(pane_pinyin[0].targetView == nil);
+
+    // Multi-token Pinyin across pane + section ("ckq wgsz") matches the row
+    NSArray<NCSettingsSearchMatch *> *const multi_pinyin = [index matchesForQuery:@"ckq wgsz"];
+    REQUIRE(multi_pinyin.count == 1);
+    CHECK(multi_pinyin[0].targetView == viewer_row);
+
+    // Mixed Chinese + Pinyin multi-token query ("查看器 dmzs") matches both rows and ranks the Viewer pane row first
+    NSArray<NCSettingsSearchMatch *> *const mixed_pinyin = [index matchesForQuery:@"查看器 dmzs"];
+    REQUIRE(mixed_pinyin.count == 2);
+    CHECK(mixed_pinyin[0].targetView == viewer_row);
+
+    // Mixed Chinese + uppercase ASCII matches lowercase Pinyin/ASCII query
+    NCSettingsFormView *const mixed_form = [[NCSettingsFormView alloc] initWithInitialWidth:640.0];
+    NCSettingsCard *const mixed_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    NSSwitch *const mixed_sw = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+    NCSettingsRow *const mixed_row = [NCSettingsRow rowWithTitle:@"启用 Finder 标签"
+                                                        subtitle:@"使用 NC Fork 打开文件夹"
+                                                    trailingView:mixed_sw];
+    [mixed_card addRows:@[mixed_row]];
+    [mixed_form addSectionWithTitle:@"外部集成" card:mixed_card footer:nil];
+    NSTextField *const empty_label = [NSTextField labelWithString:@"No External Editors"];
+    empty_label.identifier = @"NCSettingsEmptyStateLabel";
+    [mixed_form addSubview:empty_label];
+    [index indexPaneWithIdentifier:@"MixedTest" title:@"测试" rootView:mixed_form];
+
+    NSArray<NCSettingsSearchMatch *> *const mixed_ascii_pinyin = [index matchesForQuery:@"qy finder"];
+    REQUIRE(mixed_ascii_pinyin.count == 1);
+    CHECK(mixed_ascii_pinyin[0].targetView == mixed_row);
+
+    NSArray<NCSettingsSearchMatch *> *const nc_pinyin = [index matchesForQuery:@"sy nc"];
+    REQUIRE(nc_pinyin.count == 1);
+    CHECK(nc_pinyin[0].targetView == mixed_row);
+
+    // Empty-state placeholder labels must not be indexed by settings search
+    CHECK([index matchesForQuery:@"No External Editors"].count == 0);
 }
 
 TEST_CASE(PREFIX "PreferencesWindowController expands page providers, tracks navigation history, and searches panes")

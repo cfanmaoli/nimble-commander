@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Quartz/Quartz.h>
+#include <Config/Config.h>
 #include "../PanelPreview.h"
 
 namespace nc::panel {
@@ -10,7 +11,7 @@ class QuickLookVFSBridge;
 
 @interface NCPanelQLPanelAdaptor : NSObject <NCPanelPreview, QLPreviewPanelDataSource, QLPreviewPanelDelegate>
 
-- (instancetype)initWithBridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge;
+- (instancetype)initWithBridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge config:(nc::config::Config &)_config;
 
 - (bool)registerExistingQLPreviewPanelFor:(id)_controller;
 - (bool)unregisterExistingQLPreviewPanelFor:(id)_controller;

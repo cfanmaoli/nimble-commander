@@ -107,7 +107,7 @@ static bool ConfirmDuplicatingManyItems(size_t _count)
 {
     if( _count <= g_DuplicateManyItemsConfirmThreshold )
         return true;
-    Alert *const alert = [[Alert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText = [NSString
         stringWithFormat:NSLocalizedString(@"Are you sure you want to duplicate %zu items?",
                                            "Confirmation dialog title when duplicating many selected items at once"),

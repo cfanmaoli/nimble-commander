@@ -1,6 +1,7 @@
 // Copyright (C) 2026 cfanmaoli. Subject to GNU General Public License version 3.
 #include "UpstreamSettingsImport.h"
 #include "LanguagePack.h"
+#include <CUI/Alert.h>
 
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
@@ -133,7 +134,7 @@ void ScheduleRelaunch(const nc::upstream::ImportPlan &_plan, const fs::path &_fo
 {
     std::string error;
     if( !nc::upstream::StagePendingImport(_plan, _fork_support_directory, error) ) {
-        NSAlert *const alert = [[NSAlert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         alert.alertStyle = NSAlertStyleWarning;
         alert.messageText =
             NSLocalizedString(@"Couldn't import the settings",
@@ -581,7 +582,7 @@ void PromptToImport(const fs::path &_fork_support_directory)
 {
     const std::optional<ImportPlan> plan = Discover(_fork_support_directory);
     if( !plan ) {
-        NSAlert *const alert = [[NSAlert alloc] init];
+        NCAlert *const alert = [[NCAlert alloc] init];
         alert.messageText = NSLocalizedString(@"No Nimble Commander settings found",
                                               "Alert title when the original app's settings cannot be located");
         alert.informativeText =
@@ -593,7 +594,7 @@ void PromptToImport(const fs::path &_fork_support_directory)
         return;
     }
 
-    NSAlert *const alert = [[NSAlert alloc] init];
+    NCAlert *const alert = [[NCAlert alloc] init];
     alert.messageText =
         NSLocalizedString(@"Import settings from Nimble Commander?",
                           "Menu action question offering to import the settings of the original Nimble Commander app");

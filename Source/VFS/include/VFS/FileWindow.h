@@ -63,8 +63,12 @@ private:
     std::expected<void, Error> DoMoveWindowSeek(size_t _offset);
     std::expected<void, Error> DoMoveWindowSeqential(size_t _offset);
 
+    uint8_t *EnsureScratch(size_t _min_size);
+
     std::shared_ptr<VFSFile> m_File;
     std::unique_ptr<uint8_t[]> m_Window;
+    std::unique_ptr<uint8_t[]> m_Scratch;
+    size_t m_ScratchSize = 0;
     size_t m_WindowSize = std::numeric_limits<size_t>::max();
     size_t m_WindowPos = std::numeric_limits<size_t>::max();
 };

@@ -1,5 +1,6 @@
 // Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ConnectToServer.h"
+#include <CUI/OverlayScrollView.h>
 #include "FTPConnectionSheetController.h"
 #include "SFTPConnectionSheetController.h"
 #include "NetworkShareSheetController.h"
@@ -138,7 +139,7 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
     path_col.resizingMask = NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask;
     [tbl addTableColumn:path_col];
 
-    NSScrollView *const scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    NCOverlayScrollView *const scroll = [[NCOverlayScrollView alloc] initWithFrame:NSZeroRect];
     scroll.translatesAutoresizingMaskIntoConstraints = false;
     scroll.hasVerticalScroller = true;
     scroll.hasHorizontalScroller = false;
@@ -455,7 +456,7 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
         return;
     auto connection = m_Connections.at(row);
 
-    Alert *alert = [[Alert alloc] init];
+    NCAlert *alert = [[NCAlert alloc] init];
     alert.messageText =
         NSLocalizedString(@"Are you sure you want to delete this connection?",
                           "Asking user if he really wants to delete information about a stored connection");

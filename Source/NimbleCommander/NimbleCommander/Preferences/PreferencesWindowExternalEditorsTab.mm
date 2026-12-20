@@ -16,22 +16,18 @@ static const NSUserInterfaceItemIdentifier g_MaskColumnID = @"editor.mask";
 
 static bool AskUserToDeleteEditor()
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText = NSLocalizedString(@"Are you sure you want to remove this editor?",
-                                          "Asking the user for confirmation on deleting the external editor - message");
-    alert.informativeText =
+    return NCSettingsConfirmDestructive(
+        NSLocalizedString(@"Are you sure you want to remove this editor?",
+                          "Asking the user for confirmation on deleting the external editor - message"),
         NSLocalizedString(@"This operation is not reversible.",
-                          "Asking the user for confirmation on deleting the external editor - informative text");
-    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    [alert.buttons objectAtIndex:0].keyEquivalent = @"";
-    return [alert runModal] == NSAlertFirstButtonReturn;
+                          "Asking the user for confirmation on deleting the external editor - informative text"));
 }
 
 @interface PreferencesWindowExternalEditorsTab ()
 
 @property(nonatomic) NSTableView *tableView;
 @property(nonatomic) NSSegmentedControl *addRemove;
+@property(nonatomic) NSTextField *emptyLabel;
 
 @end
 
@@ -43,6 +39,7 @@ static bool AskUserToDeleteEditor()
 
 @synthesize tableView;
 @synthesize addRemove;
+@synthesize emptyLabel;
 
 - (instancetype)initWithEditorsStorage:(ExternalEditorsStorage &)_storage
 {
@@ -106,8 +103,10 @@ static bool AskUserToDeleteEditor()
 
     NCSettingsTableScrollView *const scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:table];
 
-    NSImage *const add_img = [NSImage imageNamed:NSImageNameAddTemplate];
-    NSImage *const remove_img = [NSImage imageNamed:NSImageNameRemoveTemplate];
+    NSImage *const add_img = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"Add"]
+                                 ?: [NSImage imageNamed:NSImageNameAddTemplate];
+    NSImage *const remove_img = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:@"Remove"]
+                                    ?: [NSImage imageNamed:NSImageNameRemoveTemplate];
     NSSegmentedControl *const seg = [NSSegmentedControl segmentedControlWithImages:@[add_img, remove_img]
                                                                       trackingMode:NSSegmentSwitchTrackingMomentary
                                                                             target:self
@@ -127,18 +126,44 @@ static bool AskUserToDeleteEditor()
     [caption setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
 
-    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 680., 380.)];
+    NCSettingsPageHeaderView *const header = [[NCSettingsPageHeaderView alloc] initWithFrame:NSZeroRect];
+    header.translatesAutoresizingMaskIntoConstraints = false;
+    [header setTitle:NSLocalizedStringFromTable(@"Editors", @"Preferences", "Editors pane header title")
+            subtitle:NSLocalizedStringFromTable(@"Configure external editors and file mask matching order.",
+                                                @"Preferences",
+                                                "Editors pane header subtitle")];
+
+    NSTextField *const empty_label = [NSTextField
+        labelWithString:NSLocalizedStringFromTable(@"No External Editors", @"Preferences", "Empty state label")];
+    empty_label.translatesAutoresizingMaskIntoConstraints = false;
+    empty_label.font = [NSFont systemFontOfSize:13.];
+    empty_label.textColor = NSColor.secondaryLabelColor;
+    empty_label.alignment = NSTextAlignmentCenter;
+    empty_label.identifier = @"NCSettingsEmptyStateLabel";
+    empty_label.hidden = true;
+    self.emptyLabel = empty_label;
+
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 680., 420.)];
+    [root addSubview:header];
     [root addSubview:scroll];
+    [root addSubview:empty_label];
     [root addSubview:seg];
     [root addSubview:caption];
 
     [NSLayoutConstraint activateConstraints:@[
+        [header.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [header.topAnchor constraintEqualToAnchor:root.topAnchor],
+
         [scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-        [scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.],
         [scroll.heightAnchor constraintGreaterThanOrEqualToConstant:200.],
         [scroll.bottomAnchor constraintLessThanOrEqualToAnchor:seg.topAnchor constant:-10.],
         [scroll.bottomAnchor constraintLessThanOrEqualToAnchor:caption.topAnchor constant:-8.],
+
+        [empty_label.centerXAnchor constraintEqualToAnchor:scroll.centerXAnchor],
+        [empty_label.centerYAnchor constraintEqualToAnchor:scroll.centerYAnchor],
 
         [seg.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
         [seg.bottomAnchor constraintLessThanOrEqualToAnchor:root.bottomAnchor],
@@ -208,6 +233,7 @@ static bool AskUserToDeleteEditor()
     const NSInteger row = self.tableView.selectedRow;
     const bool has_selection = row >= 0 && row < static_cast<NSInteger>(m_Editors.count);
     [self.addRemove setEnabled:has_selection forSegment:1];
+    self.emptyLabel.hidden = m_Editors.count > 0;
 }
 
 - (PreferencesWindowExternalEditorsTabNewEditorSheet *)createEditor

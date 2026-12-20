@@ -1,6 +1,7 @@
 // Copyright (C) 2019-2022 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ActionShortcut.h"
 #include "UnitTests_main.h"
+#include <Base/KeyCodes.h>
 #include <spdlog/fmt/fmt.h>
 
 using nc::utility::ActionShortcut;
@@ -126,10 +127,91 @@ TEST_CASE(PREFIX "[NSMenuItem nc_setKeyEquivalentWithShortcut]")
         CHECK(it.keyEquivalentModifierMask == NSEventModifierFlagCommand);
     }
     SECTION("Cmd + 0x7f28")
-    { // Special treatment for Forward Delete
+    { // Special treatment for Forward Delete (legacy persisted code)
         [it nc_setKeyEquivalentWithShortcut:ActionShortcut{"⌘\u7f28"}];
         CHECK([it.keyEquivalent isEqualToString:@"\u007f"]);
         CHECK(it.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+    }
+    SECTION("Cmd + NSDeleteFunctionKey (0xF728)")
+    { // Standard AppKit Forward Delete keycode
+        [it nc_setKeyEquivalentWithShortcut:ActionShortcut{NSDeleteFunctionKey, NSEventModifierFlagCommand}];
+        CHECK([it.keyEquivalent isEqualToString:@"\u007f"]);
+        CHECK(it.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+    }
+}
+
+TEST_CASE(PREFIX "RecordKeyInput handles bypass, cancel, menu vs non-menu rules, and layout-unshifted keys")
+{
+    using namespace nc::base::keycodes;
+    using nc::utility::ShortcutRecordDisposition;
+
+    SECTION("Bypassed navigation and window shortcuts")
+    {
+        CHECK(ActionShortcut::RecordKeyInput(kVK_Tab, 0, u"\t", u"\t", true).disposition ==
+              ShortcutRecordDisposition::Bypass);
+        CHECK(ActionShortcut::RecordKeyInput(kVK_Tab, NSEventModifierFlagShift, u"\t", u"\t", false).disposition ==
+              ShortcutRecordDisposition::Bypass);
+        CHECK(ActionShortcut::RecordKeyInput(kVK_Tab, NSEventModifierFlagCommand, u"\t", u"\t", true).disposition ==
+              ShortcutRecordDisposition::Bypass);
+        CHECK(ActionShortcut::RecordKeyInput(kVK_ANSI_Q, NSEventModifierFlagCommand, u"q", u"q", true).disposition ==
+              ShortcutRecordDisposition::Bypass);
+        CHECK(ActionShortcut::RecordKeyInput(kVK_ANSI_W, NSEventModifierFlagCommand, u"w", u"w", false).disposition ==
+              ShortcutRecordDisposition::Bypass);
+    }
+
+    SECTION("Bare Escape cancels recording while modified Escape records")
+    {
+        CHECK(ActionShortcut::RecordKeyInput(kVK_Escape, 0, u"\x1B", u"\x1B", true).disposition ==
+              ShortcutRecordDisposition::Cancel);
+        CHECK(ActionShortcut::RecordKeyInput(kVK_Escape, 0, u"\x1B", u"\x1B", false).disposition ==
+              ShortcutRecordDisposition::Cancel);
+
+        const auto opt_esc =
+            ActionShortcut::RecordKeyInput(kVK_Escape, NSEventModifierFlagOption, u"\x1B", u"\x1B", true);
+        CHECK(opt_esc.disposition == ShortcutRecordDisposition::Recorded);
+        CHECK(opt_esc.shortcut == ActionShortcut{0x001B, NSEventModifierFlagOption});
+    }
+
+    SECTION("Menu hotkeys require modifiers for printable keys, allow bare F-keys, and use unmodified base character")
+    {
+        CHECK(ActionShortcut::RecordKeyInput(kVK_ANSI_A, 0, u"a", u"a", true).disposition ==
+              ShortcutRecordDisposition::Reject);
+
+        const auto f5 = ActionShortcut::RecordKeyInput(kVK_F5, 0, u"\uF708", u"\uF708", true);
+        CHECK(f5.disposition == ShortcutRecordDisposition::Recorded);
+        CHECK(f5.shortcut == ActionShortcut{NSF5FunctionKey, 0});
+
+        // Cmd+Shift+1 yields '!' in charactersIgnoringModifiers on US layout, but '1' in
+        // charactersByApplyingModifiers:0.
+        const auto cmd_shift_1 = ActionShortcut::RecordKeyInput(
+            kVK_ANSI_1, NSEventModifierFlagCommand | NSEventModifierFlagShift, u"!", u"1", true);
+        CHECK(cmd_shift_1.disposition == ShortcutRecordDisposition::Recorded);
+        CHECK(cmd_shift_1.shortcut == ActionShortcut{"⇧⌘1"});
+
+        // Cmd+Shift+A lowercases 'A' -> 'a'.
+        const auto cmd_shift_a = ActionShortcut::RecordKeyInput(
+            kVK_ANSI_A, NSEventModifierFlagCommand | NSEventModifierFlagShift, u"A", u"a", true);
+        CHECK(cmd_shift_a.disposition == ShortcutRecordDisposition::Recorded);
+        CHECK(cmd_shift_a.shortcut == ActionShortcut{"⇧⌘a"});
+
+        // Forward Delete records NSDeleteFunctionKey and pretty-prints as ⌦.
+        const auto fwd_del =
+            ActionShortcut::RecordKeyInput(kVK_ForwardDelete, NSEventModifierFlagCommand, u"\uF728", u"\uF728", true);
+        CHECK(fwd_del.disposition == ShortcutRecordDisposition::Recorded);
+        CHECK(fwd_del.shortcut == ActionShortcut{NSDeleteFunctionKey, NSEventModifierFlagCommand});
+        CHECK([fwd_del.shortcut.PrettyString() isEqualToString:@"⌘⌦"]);
+    }
+
+    SECTION("Non-menu actions allow bare printable keys and strip CapsLock/Function/NumPad flags")
+    {
+        const auto bare_a = ActionShortcut::RecordKeyInput(
+            kVK_ANSI_A, NSEventModifierFlagCapsLock | NSEventModifierFlagFunction, u"a", u"a", false);
+        CHECK(bare_a.disposition == ShortcutRecordDisposition::Recorded);
+        CHECK(bare_a.shortcut == ActionShortcut{"a"});
+
+        const auto bare_space = ActionShortcut::RecordKeyInput(kVK_Space, 0, u" ", u" ", false);
+        CHECK(bare_space.disposition == ShortcutRecordDisposition::Recorded);
+        CHECK(bare_space.shortcut == ActionShortcut{' ', 0});
     }
 }
 

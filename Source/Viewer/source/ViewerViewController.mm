@@ -2,6 +2,7 @@
 #include "ViewerViewController.h"
 #include "ViewerFooter.h"
 #include "ViewerSearchView.h"
+#include <Viewer/BufferSearch.h>
 #include <Viewer/Log.h>
 #include <Viewer/Localizable.h>
 #include <VFS/VFS.h>
@@ -29,10 +30,13 @@ namespace nc::viewer {
 static const auto g_ConfigRespectComAppleTextEncoding = "viewer.respectComAppleTextEncoding";
 static const auto g_ConfigSearchCaseSensitive = "viewer.searchCaseSensitive";
 static const auto g_ConfigSearchForWholePhrase = "viewer.searchForWholePhrase";
+static const auto g_ConfigSearchRegex = "viewer.searchRegex";
 static const auto g_ConfigWindowSize = "viewer.fileWindowSize";
 static const auto g_ConfigAutomaticRefresh = "viewer.automaticRefresh";
 static const auto g_AutomaticRefreshDelay = std::chrono::milliseconds(200);
-static constexpr int g_SearchWindowSize = 2 * 1024 * 1024; // 2 MiB search window
+static constexpr int g_SearchWindowSize = 2 * 1024 * 1024;                     // 2 MiB search window
+static constexpr uint64_t g_IncrementalSearchMaxFileSize = 2ULL * 1024 * 1024; // 2 MiB incremental threshold
+static constexpr auto g_IncrementalSearchDebounce = std::chrono::milliseconds(120);
 
 static bool IsControllerPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
 {
@@ -303,13 +307,19 @@ struct BackgroundFileOpener {
     std::shared_ptr<std::atomic_uint64_t> m_LifecycleGeneration;
     uint64_t m_RefreshGeneration;
     uint64_t m_SearchGeneration;
+    uint64_t m_IncrementalDebounceGen;
     std::shared_ptr<std::atomic_bool> m_SearchCancelled;
     std::shared_ptr<nc::vfs::FileWindow> m_ViewerFileWindow;
     std::shared_ptr<nc::vfs::FileWindow> m_SearchFileWindow;
     std::shared_ptr<nc::vfs::SearchInFile> m_SearchInFile;
     NSString *m_LastSearchQuery;
     nc::utility::Encoding m_LastSearchEncoding;
+    nc::viewer::ViewMode m_LastSearchMode;
+    bool m_LastSearchRegex;
+    bool m_LastSearchCaseSensitive;
+    bool m_LastSearchWholePhrase;
     std::optional<uint64_t> m_PendingSearchStartOffset;
+    std::optional<size_t> m_LastHighlightedWindowPos;
     nc::base::SerialQueue m_SearchInFileQueue;
     nc::viewer::History *m_History;
     nc::config::Config *m_Config;
@@ -510,12 +520,15 @@ struct BackgroundFileOpener {
 
     [m_View detachFromFile];
     m_View.searchView.hidden = true;
+    m_View.searchView.statusLabel.stringValue = @"";
+    m_View.searchView.statusLabel.toolTip = nil;
     m_SearchInFile.reset();
     m_ViewerFileWindow.reset();
     m_SearchFileWindow.reset();
     m_LastSearchQuery = nil;
     m_LastSearchEncoding = nc::utility::Encoding::ENCODING_INVALID;
     m_PendingSearchStartOffset.reset();
+    m_LastHighlightedWindowPos.reset();
     m_WorkFile.reset();
     m_SeqWrapper.reset();
     m_OriginalFile.reset();
@@ -680,6 +693,51 @@ struct BackgroundFileOpener {
 
     [self setSearchField:m_View.searchView.searchField];
     [self setSearchProgressIndicator:m_View.searchView.progressIndicator];
+
+    NCViewerSearchView *const sv = m_View.searchView;
+    sv.regexButton.target = self;
+    sv.regexButton.action = @selector(onSearchFieldMenuRegexAction:);
+    sv.regexButton.state =
+        m_Config->GetBool(nc::viewer::g_ConfigSearchRegex) ? NSControlStateValueOn : NSControlStateValueOff;
+    sv.regexButton.toolTip = nc::viewer::localizable::ViewControllerRegexTooltip();
+
+    sv.previousButton.target = self;
+    sv.previousButton.action = @selector(onMainMenuPerformFindPreviousAction:);
+    sv.previousButton.toolTip = nc::viewer::localizable::ViewControllerFindPreviousTooltip();
+
+    sv.nextButton.target = self;
+    sv.nextButton.action = @selector(onMainMenuPerformFindNextAction:);
+    sv.nextButton.toolTip = nc::viewer::localizable::ViewControllerFindNextTooltip();
+
+    __weak NCViewerViewController *const weak_self = self;
+    sv.onClose = [weak_self] {
+        if( NCViewerViewController *const strong_self = weak_self )
+            [strong_self onSearchViewClosed];
+    };
+}
+
+- (void)updateSearchPlaceholder
+{
+    if( m_SearchField == nil || m_View == nil )
+        return;
+    auto *const cell = static_cast<NSSearchFieldCell *>(m_SearchField.cell);
+    cell.placeholderString = (m_View.mode == nc::viewer::ViewMode::Hex)
+                                 ? nc::viewer::localizable::ViewControllerSearchInHexPlaceholder()
+                                 : nc::viewer::localizable::ViewControllerSearchInFilePlaceholder();
+}
+
+- (void)onSearchViewClosed
+{
+    ++m_SearchGeneration;
+    ++m_IncrementalDebounceGen;
+    if( m_SearchCancelled )
+        m_SearchCancelled->store(true, std::memory_order_release);
+    m_SearchInFileQueue.Stop();
+    m_LastHighlightedWindowPos.reset();
+    [m_View setSearchHighlightRanges:{}];
+    m_View.searchView.statusLabel.stringValue = @"";
+    m_View.searchView.statusLabel.toolTip = nil;
+    [m_View.window makeFirstResponder:m_View.keyboardResponder];
 }
 
 - (void)setSearchField:(NSSearchField *)searchField
@@ -700,16 +758,64 @@ struct BackgroundFileOpener {
     cell.searchMenuTemplate = self.searchFieldMenu;
 }
 
-- (BOOL)control:(NSControl *)control
-               textView:(NSTextView *) [[maybe_unused]] _text_view
-    doCommandBySelector:(SEL)commandSelector
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)_text_view doCommandBySelector:(SEL)commandSelector
 {
+    if( _text_view.hasMarkedText )
+        return false;
     if( control == m_SearchField && commandSelector == @selector(cancelOperation:) ) {
-        [m_View.window makeFirstResponder:m_View.keyboardResponder];
         m_View.searchView.hidden = true;
+        [self onSearchViewClosed];
+        return true;
+    }
+    if( control == m_SearchField && commandSelector == @selector(insertNewline:) ) {
+        const bool shift = (NSApp.currentEvent.modifierFlags & NSEventModifierFlagShift) != 0;
+        [self performSearchForward:!shift incremental:false];
         return true;
     }
     return false;
+}
+
+- (void)controlTextDidChange:(NSNotification *)_notification
+{
+    if( _notification.object != m_SearchField )
+        return;
+
+    NSString *const str = m_SearchField.stringValue ?: @"";
+    if( str.length == 0 ) {
+        ++m_IncrementalDebounceGen;
+        [self performSearchForward:true incremental:true];
+        return;
+    }
+
+    const bool is_regex = m_Config->GetBool(nc::viewer::g_ConfigSearchRegex);
+    const bool case_sensitive = m_Config->GetBool(nc::viewer::g_ConfigSearchCaseSensitive);
+    const bool whole_phrase = m_Config->GetBool(nc::viewer::g_ConfigSearchForWholePhrase);
+    if( is_regex ) {
+        const std::string utf8 = str.UTF8String ?: "";
+        if( const auto err = nc::viewer::ValidateSearchRegex(utf8, case_sensitive, whole_phrase) ) {
+            ++m_IncrementalDebounceGen;
+            [m_View setSearchHighlightRanges:{}];
+            m_View.searchView.statusLabel.textColor = NSColor.systemRedColor;
+            m_View.searchView.statusLabel.stringValue =
+                nc::viewer::localizable::ViewControllerSearchInvalidRegexStatus();
+            m_View.searchView.statusLabel.toolTip = [NSString stringWithUTF8StdString:*err];
+            return;
+        }
+    }
+
+    // Incremental search on files <= 2 MiB; larger files trigger on Return to keep typing instant.
+    if( m_WorkFile && m_WorkFile->Size().value_or(std::numeric_limits<uint64_t>::max()) <=
+                          nc::viewer::g_IncrementalSearchMaxFileSize ) {
+        const uint64_t debounce_gen = ++m_IncrementalDebounceGen;
+        __weak NCViewerViewController *const weak_self = self;
+        dispatch_to_main_queue_after(nc::viewer::g_IncrementalSearchDebounce, [weak_self, debounce_gen] {
+            if( NCViewerViewController *const strong_self = weak_self;
+                strong_self != nil && strong_self->m_IncrementalDebounceGen == debounce_gen &&
+                !strong_self->m_View.searchView.hidden ) {
+                [strong_self performSearchForward:true incremental:true];
+            }
+        });
+    }
 }
 
 - (NSMenu *)searchFieldMenu
@@ -732,44 +838,174 @@ struct BackgroundFileOpener {
     item.target = self;
     [menu insertItem:item atIndex:1];
 
+    item = [[NSMenuItem alloc] initWithTitle:localizable::ViewControllerRegexSearchMenuTitle()
+                                      action:@selector(onSearchFieldMenuRegexAction:)
+                               keyEquivalent:@""];
+    item.state = m_Config->GetBool(g_ConfigSearchRegex);
+    item.target = self;
+    [menu insertItem:item atIndex:2];
+
     item = [[NSMenuItem alloc] initWithTitle:localizable::ViewControllerClearRecentsMenuTitle()
                                       action:nullptr
                                keyEquivalent:@""];
     item.tag = NSSearchFieldClearRecentsMenuItemTag;
-    [menu insertItem:item atIndex:2];
+    [menu insertItem:item atIndex:3];
 
     item = [NSMenuItem separatorItem];
     item.tag = NSSearchFieldRecentsTitleMenuItemTag;
-    [menu insertItem:item atIndex:3];
+    [menu insertItem:item atIndex:4];
 
     item = [[NSMenuItem alloc] initWithTitle:localizable::ViewControllerRecentSearchesMenuTitle()
                                       action:nullptr
                                keyEquivalent:@""];
     item.tag = NSSearchFieldRecentsTitleMenuItemTag;
-    [menu insertItem:item atIndex:4];
+    [menu insertItem:item atIndex:5];
 
     item = [[NSMenuItem alloc] initWithTitle:localizable::ViewControllerRecentsMenuTitle()
                                       action:nullptr
                                keyEquivalent:@""];
     item.tag = NSSearchFieldRecentsMenuItemTag;
-    [menu insertItem:item atIndex:5];
+    [menu insertItem:item atIndex:6];
 
     return menu;
 }
 
 - (IBAction)onMainMenuPerformFindAction:(id) [[maybe_unused]] _sender
 {
+    [self updateSearchPlaceholder];
     self.view.searchView.hidden = false;
     [self.view.window makeFirstResponder:m_SearchField];
+    if( m_SearchField.stringValue.length > 0 )
+        [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
 }
 
 - (IBAction)onMainMenuPerformFindNextAction:(id) [[maybe_unused]] _sender
 {
+    [self updateSearchPlaceholder];
     self.view.searchView.hidden = false;
-    [self onSearchFieldAction:self];
+    [self performSearchForward:true incremental:false];
+}
+
+- (IBAction)onMainMenuPerformFindPreviousAction:(id) [[maybe_unused]] _sender
+{
+    [self updateSearchPlaceholder];
+    self.view.searchView.hidden = false;
+    [self performSearchForward:false incremental:false];
+}
+
+- (nc::viewer::BufferSearchQuery)buildBufferSearchQuery:(NSString *)_str
+                                                   mode:(nc::viewer::ViewMode)_mode
+                                          caseSensitive:(bool)_case_sensitive
+                                            wholePhrase:(bool)_whole_phrase
+                                                  regex:(bool)_regex
+{
+    using namespace nc::viewer;
+    const std::string utf8 = _str.UTF8String ?: "";
+    if( _mode == ViewMode::Hex && !_regex ) {
+        if( const auto parsed = ParseHexBytePattern(utf8) ) {
+            return BufferSearchQuery{
+                .pattern = std::string(reinterpret_cast<const char *>(parsed->data()), parsed->size()),
+                .is_regex = false,
+                .case_sensitive = true,
+                .whole_word = false,
+                .is_hex_bytes = true,
+            };
+        }
+    }
+    return BufferSearchQuery{
+        .pattern = utf8,
+        .is_regex = _regex,
+        .case_sensitive = _case_sensitive,
+        .whole_word = _whole_phrase,
+        .is_hex_bytes = false,
+    };
+}
+
+- (void)refreshWindowSearchHighlightsForActiveSelection:(CFRange)_selection wrapped:(bool)_wrapped
+{
+    using namespace nc::viewer;
+    if( m_View == nil || m_View.searchView.hidden || !m_ViewerFileWindow || !m_ViewerFileWindow->FileOpened() )
+        return;
+
+    NSString *const str = m_SearchField.stringValue ?: @"";
+    if( str.length == 0 ) {
+        [m_View setSearchHighlightRanges:{}];
+        m_View.searchView.statusLabel.stringValue = @"";
+        m_View.searchView.statusLabel.toolTip = nil;
+        m_LastHighlightedWindowPos.reset();
+        return;
+    }
+
+    const ViewMode mode = m_View.mode;
+    const bool is_regex = m_Config->GetBool(g_ConfigSearchRegex);
+    const bool case_sensitive = m_Config->GetBool(g_ConfigSearchCaseSensitive);
+    const bool whole_phrase = m_Config->GetBool(g_ConfigSearchForWholePhrase);
+    const bool can_highlight_window =
+        (mode == ViewMode::Hex || m_View.encoding == nc::utility::Encoding::ENCODING_UTF8 || is_regex);
+    if( !can_highlight_window ) {
+        [m_View setSearchHighlightRanges:{}];
+        m_LastHighlightedWindowPos.reset();
+        return;
+    }
+
+    const BufferSearchQuery query = [self buildBufferSearchQuery:str
+                                                            mode:mode
+                                                   caseSensitive:case_sensitive
+                                                     wholePhrase:whole_phrase
+                                                           regex:is_regex];
+    const auto matches = FindAllMatchesInWindow(static_cast<const uint8_t *>(m_ViewerFileWindow->Window()),
+                                                m_ViewerFileWindow->WindowSize(),
+                                                m_ViewerFileWindow->WindowPos(),
+                                                query);
+    m_LastHighlightedWindowPos = m_ViewerFileWindow->WindowPos();
+    if( matches.invalid_regex ) {
+        [m_View setSearchHighlightRanges:{}];
+        m_View.searchView.statusLabel.textColor = NSColor.systemRedColor;
+        m_View.searchView.statusLabel.stringValue = localizable::ViewControllerSearchInvalidRegexStatus();
+        m_View.searchView.statusLabel.toolTip = [NSString stringWithUTF8StdString:matches.error_message];
+        return;
+    }
+
+    [m_View setSearchHighlightRanges:matches.ranges];
+
+    if( _selection.location < 0 ) {
+        m_View.searchView.statusLabel.textColor = NSColor.secondaryLabelColor;
+        m_View.searchView.statusLabel.stringValue = localizable::ViewControllerSearchNotFoundStatus();
+        m_View.searchView.statusLabel.toolTip = nil;
+        return;
+    }
+
+    const bool partial_file = m_ViewerFileWindow->WindowSize() < m_ViewerFileWindow->FileSize();
+    const bool capped = partial_file || matches.total_count > matches.ranges.size();
+    size_t match_idx = 0;
+    const auto it = std::ranges::lower_bound(matches.ranges, _selection.location, {}, &CFRange::location);
+    if( it != matches.ranges.end() && it->location == _selection.location ) {
+        match_idx = static_cast<size_t>(it - matches.ranges.begin()) + 1;
+    }
+
+    NSString *const wrap_mark = _wrapped ? @" \u21BB" : @"";
+    NSString *const cap_mark = capped ? @"+" : @"";
+    m_View.searchView.statusLabel.textColor = NSColor.secondaryLabelColor;
+    if( match_idx > 0 && matches.total_count > 0 ) {
+        m_View.searchView.statusLabel.stringValue =
+            [NSString stringWithFormat:@"%zu/%zu%@%@", match_idx, matches.total_count, cap_mark, wrap_mark];
+    }
+    else if( matches.total_count > 0 ) {
+        m_View.searchView.statusLabel.stringValue =
+            [NSString stringWithFormat:@"%zu%@%@", matches.total_count, cap_mark, wrap_mark];
+    }
+    else {
+        m_View.searchView.statusLabel.stringValue = _wrapped ? @"\u21BB" : @"";
+    }
+    m_View.searchView.statusLabel.toolTip = nil;
 }
 
 - (void)onSearchFieldAction:(id) [[maybe_unused]] _sender
+{
+    [self performSearchForward:true incremental:false];
+}
+
+- (void)performSearchForward:(bool)_forward incremental:(bool)_incremental
 {
     using namespace nc::viewer;
     using nc::vfs::SearchInFile;
@@ -784,7 +1020,11 @@ struct BackgroundFileOpener {
         m_SearchInFileQueue.Wait();
         m_LastSearchQuery = nil;
         m_PendingSearchStartOffset.reset();
+        m_LastHighlightedWindowPos.reset();
         m_View.selectionInFile = CFRangeMake(-1, 0);
+        [m_View setSearchHighlightRanges:{}];
+        m_View.searchView.statusLabel.stringValue = @"";
+        m_View.searchView.statusLabel.toolTip = nil;
         return;
     }
 
@@ -800,22 +1040,63 @@ struct BackgroundFileOpener {
     }
 
     const nc::utility::Encoding encoding = m_View.encoding;
+    const ViewMode mode = m_View.mode;
+    const bool case_sensitive = m_Config->GetBool(g_ConfigSearchCaseSensitive);
+    const bool whole_phrase = m_Config->GetBool(g_ConfigSearchForWholePhrase);
+    const bool is_regex = m_Config->GetBool(g_ConfigSearchRegex);
+    const bool use_ripgrep = (mode == ViewMode::Hex || encoding == nc::utility::Encoding::ENCODING_UTF8 || is_regex);
+
     const bool query_changed = m_LastSearchQuery == nil || [str compare:m_LastSearchQuery] != NSOrderedSame ||
-                               m_LastSearchEncoding != encoding;
+                               m_LastSearchEncoding != encoding || m_LastSearchMode != mode ||
+                               m_LastSearchRegex != is_regex || m_LastSearchCaseSensitive != case_sensitive ||
+                               m_LastSearchWholePhrase != whole_phrase;
+
     std::optional<uint64_t> explicit_start_offset = m_PendingSearchStartOffset;
     m_PendingSearchStartOffset.reset();
+
+    const CFRange prev_selection = m_View.selectionInFile;
     if( query_changed ) {
-        m_View.selectionInFile = CFRangeMake(-1, 0);
+        if( !_incremental )
+            m_View.selectionInFile = CFRangeMake(-1, 0);
         m_LastSearchQuery = [str copy];
         m_LastSearchEncoding = encoding;
+        m_LastSearchMode = mode;
+        m_LastSearchRegex = is_regex;
+        m_LastSearchCaseSensitive = case_sensitive;
+        m_LastSearchWholePhrase = whole_phrase;
         explicit_start_offset = m_View.verticalPositionInBytes;
     }
 
+    // Compute starting byte offset for ripgrep search
+    uint64_t start_offset = m_View.verticalPositionInBytes;
+    if( explicit_start_offset ) {
+        start_offset = *explicit_start_offset;
+    }
+    else if( _incremental ) {
+        start_offset = (prev_selection.location >= 0) ? static_cast<uint64_t>(prev_selection.location)
+                                                      : m_View.verticalPositionInBytes;
+    }
+    else if( prev_selection.location >= 0 ) {
+        if( _forward ) {
+            const int64_t step = (prev_selection.length > 0) ? prev_selection.length : 1;
+            start_offset = static_cast<uint64_t>(prev_selection.location + step);
+        }
+        else {
+            start_offset = static_cast<uint64_t>(prev_selection.location);
+        }
+    }
+
     auto opts = Options::None;
-    if( m_Config->GetBool(g_ConfigSearchCaseSensitive) )
+    if( case_sensitive )
         opts |= Options::CaseSensitive;
-    if( m_Config->GetBool(g_ConfigSearchForWholePhrase) )
+    if( whole_phrase )
         opts |= Options::FindWholePhrase;
+
+    const BufferSearchQuery rg_query = [self buildBufferSearchQuery:str
+                                                               mode:mode
+                                                      caseSensitive:case_sensitive
+                                                        wholePhrase:whole_phrase
+                                                              regex:is_regex];
 
     const uint64_t search_gen = ++m_SearchGeneration;
     auto cancel_flag = std::make_shared<std::atomic_bool>(false);
@@ -842,6 +1123,10 @@ struct BackgroundFileOpener {
                              query_copy,
                              encoding,
                              opts,
+                             rg_query,
+                             use_ripgrep,
+                             forward = _forward,
+                             start_offset,
                              query_changed,
                              explicit_start_offset,
                              cancel_flag,
@@ -852,7 +1137,7 @@ struct BackgroundFileOpener {
         auto search_win = std::move(existing_win);
         auto search_ptr = std::move(existing_search);
         bool freshly_created = false;
-        if( !search_win || !search_ptr ) {
+        if( !search_win || (!use_ripgrep && !search_ptr) ) {
             VFSFilePtr search_target;
             if( seq_wrapper ) {
                 search_target = seq_wrapper->Share();
@@ -870,42 +1155,99 @@ struct BackgroundFileOpener {
                 return;
 
             search_win = std::make_shared<nc::vfs::FileWindow>();
-            if( !search_win->Attach(
-                    search_target, g_SearchWindowSize, static_cast<size_t>(explicit_start_offset.value_or(0))) )
+            const uint64_t attach_pos = use_ripgrep ? start_offset : explicit_start_offset.value_or(0);
+            const uint64_t fsz = search_target->Size().value_or(0);
+            const uint64_t clamped_attach = (fsz > static_cast<uint64_t>(g_SearchWindowSize))
+                                                ? std::min(attach_pos, fsz - static_cast<uint64_t>(g_SearchWindowSize))
+                                                : 0;
+            if( !search_win->Attach(search_target, g_SearchWindowSize, static_cast<size_t>(clamped_attach)) )
                 return;
-            search_ptr = std::make_shared<SearchInFile>(*search_win);
+            if( !use_ripgrep )
+                search_ptr = std::make_shared<SearchInFile>(*search_win);
             freshly_created = true;
         }
 
         if( cancel_flag->load(std::memory_order_acquire) )
             return;
 
-        search_ptr->SetSearchOptions(opts);
-        if( explicit_start_offset ) {
-            const uint64_t fsz = search_win->FileSize();
-            const uint64_t clamped = (fsz > 0 && *explicit_start_offset < fsz) ? *explicit_start_offset : 0;
-            search_ptr->MoveCurrentPosition(clamped);
+        bool found = false;
+        bool wrapped = false;
+        bool invalid_regex = false;
+        std::string error_msg;
+        CFRange range = CFRangeMake(-1, 0);
+
+        if( use_ripgrep ) {
+            const auto res = SearchInFileWindow(*search_win, start_offset, forward, rg_query, [cancel_flag] {
+                return cancel_flag->load(std::memory_order_acquire);
+            });
+            if( cancel_flag->load(std::memory_order_acquire) || res.status == BufferSearchResult::Status::Cancelled )
+                return;
+            if( res.status == BufferSearchResult::Status::InvalidRegex ) {
+                invalid_regex = true;
+                error_msg = res.error_message;
+            }
+            else if( res.status == BufferSearchResult::Status::Found ) {
+                found = true;
+                wrapped = res.wrapped;
+                range = res.range;
+            }
         }
-        if( query_changed || freshly_created || search_ptr->TextSearchString() == nullptr )
-            search_ptr->ToggleTextSearch((__bridge CFStringRef)query_copy, encoding);
-        if( search_ptr->IsEOF() )
-            search_ptr->MoveCurrentPosition(0);
+        else {
+            search_ptr->SetSearchOptions(opts);
+            if( explicit_start_offset ) {
+                const uint64_t fsz = search_win->FileSize();
+                const uint64_t clamped = (fsz > 0 && *explicit_start_offset < fsz) ? *explicit_start_offset : 0;
+                search_ptr->MoveCurrentPosition(clamped);
+            }
+            if( query_changed || freshly_created || search_ptr->TextSearchString() == nullptr )
+                search_ptr->ToggleTextSearch((__bridge CFStringRef)query_copy, encoding);
+            if( search_ptr->IsEOF() ) {
+                search_ptr->MoveCurrentPosition(0);
+                wrapped = true;
+            }
 
-        const auto result = search_ptr->Search([cancel_flag] { return cancel_flag->load(std::memory_order_acquire); });
-        if( cancel_flag->load(std::memory_order_acquire) )
-            return;
+            const auto result =
+                search_ptr->Search([cancel_flag] { return cancel_flag->load(std::memory_order_acquire); });
+            if( cancel_flag->load(std::memory_order_acquire) )
+                return;
 
-        const bool found = (result.response == SearchInFile::Response::Found);
-        const CFRange range =
-            found ? CFRangeMake(result.location->offset, result.location->bytes_len) : CFRangeMake(-1, 0);
-        dispatch_to_main_queue([weak_self, search_win, search_ptr, found, range, search_gen] {
+            found = (result.response == SearchInFile::Response::Found);
+            if( found )
+                range = CFRangeMake(result.location->offset, result.location->bytes_len);
+        }
+
+        dispatch_to_main_queue([weak_self,
+                                search_win,
+                                search_ptr,
+                                found,
+                                wrapped,
+                                invalid_regex,
+                                error_msg = std::move(error_msg),
+                                range,
+                                search_gen] {
             if( NCViewerViewController *const main_self = weak_self;
                 main_self != nil && main_self->m_SearchGeneration == search_gen ) {
                 main_self->m_SearchFileWindow = search_win;
                 main_self->m_SearchInFile = search_ptr;
-                if( found ) {
+                if( invalid_regex ) {
+                    [main_self->m_View setSearchHighlightRanges:{}];
+                    main_self->m_View.searchView.statusLabel.textColor = NSColor.systemRedColor;
+                    main_self->m_View.searchView.statusLabel.stringValue =
+                        localizable::ViewControllerSearchInvalidRegexStatus();
+                    main_self->m_View.searchView.statusLabel.toolTip = [NSString stringWithUTF8StdString:error_msg];
+                }
+                else if( found ) {
                     main_self->m_View.selectionInFile = range;
                     [main_self->m_View scrollToSelection];
+                    [main_self refreshWindowSearchHighlightsForActiveSelection:range wrapped:wrapped];
+                }
+                else {
+                    main_self->m_View.selectionInFile = CFRangeMake(-1, 0);
+                    [main_self->m_View setSearchHighlightRanges:{}];
+                    main_self->m_View.searchView.statusLabel.textColor = NSColor.secondaryLabelColor;
+                    main_self->m_View.searchView.statusLabel.stringValue =
+                        localizable::ViewControllerSearchNotFoundStatus();
+                    main_self->m_View.searchView.statusLabel.toolTip = nil;
                 }
             }
         });
@@ -954,6 +1296,8 @@ struct BackgroundFileOpener {
     NSMenu *menu = cell.searchMenuTemplate;
     [menu itemAtIndex:0].state = new_case_sensitive;
     cell.searchMenuTemplate = menu;
+    if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 )
+        [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
 }
 
 - (void)onSearchFiledMenuWholePhraseSearch:(id) [[maybe_unused]] _sender
@@ -981,6 +1325,29 @@ struct BackgroundFileOpener {
     NSMenu *menu = cell.searchMenuTemplate;
     [menu itemAtIndex:1].state = new_whole_phrase;
     cell.searchMenuTemplate = menu;
+    if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 )
+        [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
+}
+
+- (void)onSearchFieldMenuRegexAction:(id) [[maybe_unused]] _sender
+{
+    using namespace nc::viewer;
+    if( m_SearchCancelled )
+        m_SearchCancelled->store(true, std::memory_order_release);
+    m_SearchInFileQueue.Stop();
+    m_SearchInFileQueue.Wait();
+
+    const bool new_regex = !m_Config->GetBool(g_ConfigSearchRegex);
+    m_Config->Set(g_ConfigSearchRegex, new_regex);
+    m_View.searchView.regexButton.state = new_regex ? NSControlStateValueOn : NSControlStateValueOff;
+
+    auto cell = static_cast<NSSearchFieldCell *>(m_SearchField.cell);
+    NSMenu *menu = cell.searchMenuTemplate;
+    [menu itemAtIndex:2].state = new_regex;
+    cell.searchMenuTemplate = menu;
+
+    if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 )
+        [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
 }
 
 - (void)setSearchProgressIndicator:(NSProgressIndicator *)searchProgressIndicator
@@ -1053,6 +1420,10 @@ struct BackgroundFileOpener {
     // Defer search window attachment and positioning to background search execution (zero main-thread I/O).
     m_LastSearchQuery = [search_request copy];
     m_LastSearchEncoding = m_View.encoding;
+    m_LastSearchMode = m_View.mode;
+    m_LastSearchRegex = m_Config->GetBool(nc::viewer::g_ConfigSearchRegex);
+    m_LastSearchCaseSensitive = m_Config->GetBool(nc::viewer::g_ConfigSearchCaseSensitive);
+    m_LastSearchWholePhrase = m_Config->GetBool(nc::viewer::g_ConfigSearchForWholePhrase);
     const int64_t next_pos = _selection.location + _selection.length;
     m_PendingSearchStartOffset = next_pos >= 0 ? static_cast<uint64_t>(next_pos) : 0ull;
 }
@@ -1079,6 +1450,8 @@ struct BackgroundFileOpener {
     m_LastSearchQuery = nil;
     m_LastSearchEncoding = nc::utility::Encoding::ENCODING_INVALID;
     m_PendingSearchStartOffset.reset();
+    m_LastHighlightedWindowPos.reset();
+    [m_View setSearchHighlightRanges:{}];
 
     [m_View replaceFile:_opener.viewer_file_window];
 
@@ -1157,9 +1530,28 @@ struct BackgroundFileOpener {
     });
 }
 
+- (bool)viewerHasKeyboardFocus
+{
+    NSWindow *const window = m_View.window;
+    if( !window )
+        return true; // Headless controller tests without a window
+    NSResponder *const responder = window.firstResponder;
+    if( responder == m_View )
+        return true;
+    // Dedicated Viewer hosts (same-window, separate window, sheet) set window.nextResponder = self;
+    // in Quick Look mode the preview view may decline first responder and leave firstResponder on window.
+    if( responder == window && window.nextResponder == self )
+        return true;
+    if( NSView *const view = nc::objc_cast<NSView>(responder) )
+        return [view isDescendantOf:m_View];
+    return false;
+}
+
 - (BOOL)performKeyEquivalent:(NSEvent *)_event
 {
     using namespace nc::viewer;
+    if( !m_View || m_View.hiddenOrHasHiddenAncestor || ![self viewerHasKeyboardFocus] )
+        return false;
     struct Tags {
         int toggle_text;
         int toggle_hex;
@@ -1213,9 +1605,14 @@ struct BackgroundFileOpener {
     if( _object == m_View.footer ) {
         if( [_key_path isEqualToString:@"mode"] ) {
             m_View.mode = m_View.footer.mode;
+            [self updateSearchPlaceholder];
+            if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 )
+                [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
         }
         if( [_key_path isEqualToString:@"encoding"] ) {
             m_View.encoding = m_View.footer.encoding;
+            if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 )
+                [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
         }
         if( [_key_path isEqualToString:@"wrapLines"] ) {
             m_View.wordWrap = m_View.footer.wrapLines;
@@ -1228,6 +1625,10 @@ struct BackgroundFileOpener {
         if( [_key_path isEqualToString:@"verticalPositionPercentage"] ) {
             m_View.footer.filePosition =
                 [NSString stringWithFormat:@"%2.0f%%", 100.0 * m_View.verticalPositionPercentage];
+            if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 && m_ViewerFileWindow &&
+                m_ViewerFileWindow->FileOpened() && m_LastHighlightedWindowPos != m_ViewerFileWindow->WindowPos() ) {
+                [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
+            }
         }
     }
 }

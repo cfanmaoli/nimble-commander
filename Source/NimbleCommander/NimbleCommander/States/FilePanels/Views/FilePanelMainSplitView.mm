@@ -193,7 +193,7 @@ static constexpr double g_DefaultSplitRatio = 0.5;
 
 - (void)drawDividerInRect:(NSRect)rect
 {
-    if( auto c = nc::CurrentTheme().FilePanelsGeneralSplitterColor() ) {
+    if( auto c = nc::CurrentTheme()->FilePanelsGeneralSplitterColor() ) {
         [c set];
         if( c.alphaComponent == 1. )
             NSRectFill(rect);

@@ -1,6 +1,6 @@
 // Copyright (C) 2026 The Das Commander contributors. Subject to GNU General Public License version 3.
 #pragma once
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <cstdint>
 #include <optional>
 #include <string_view>

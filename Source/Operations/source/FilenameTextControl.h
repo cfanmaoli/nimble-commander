@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Cocoa/Cocoa.h>
+#include <Utility/FilenameTextStorage.h>
 #include <VFS/VFS.h>
 
 namespace nc::ops {
@@ -32,12 +33,6 @@ private:
 };
 
 } // namespace nc::ops
-
-@interface NCFilenameTextStorage : NSTextStorage
-@end
-
-@interface NCFilenameTextCell : NSTextFieldCell
-@end
 
 // Either set this object as a delegate or forward @selector(complete:) into this delegate
 @interface NCFilepathAutoCompletionDelegate : NSObject <NSTextFieldDelegate>

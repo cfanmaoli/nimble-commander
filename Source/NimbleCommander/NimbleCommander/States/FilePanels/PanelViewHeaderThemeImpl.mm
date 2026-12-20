@@ -10,62 +10,62 @@ HeaderThemeImpl::HeaderThemeImpl(ThemesManager &_themes_mgr) : m_ThemesManager(_
 
 NSFont *HeaderThemeImpl::Font() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderFont();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderFont();
 }
 
 NSColor *HeaderThemeImpl::TextColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderTextColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderTextColor();
 }
 
 NSColor *HeaderThemeImpl::ActiveTextColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderActiveTextColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderActiveTextColor();
 }
 
 NSColor *HeaderThemeImpl::ActiveBackgroundColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderActiveBackgroundColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderActiveBackgroundColor();
 }
 
 NSColor *HeaderThemeImpl::InactiveBackgroundColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderInactiveBackgroundColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderInactiveBackgroundColor();
 }
 
 NSColor *HeaderThemeImpl::SeparatorColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderSeparatorColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderSeparatorColor();
 }
 
 NSColor *HeaderThemeImpl::PathSeparatorColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderPathSeparatorColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderPathSeparatorColor();
 }
 
 NSColor *HeaderThemeImpl::PathAccentColor() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderPathAccentColor();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderPathAccentColor();
 }
 
 double HeaderThemeImpl::PathHoverPadX() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderPathHoverPadX();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderPathHoverPadX();
 }
 
 double HeaderThemeImpl::PathHoverPadY() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderPathHoverPadY();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderPathHoverPadY();
 }
 
 unsigned HeaderThemeImpl::PathHoverCornerRadius() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderPathHoverCornerRadius();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderPathHoverCornerRadius();
 }
 
 double HeaderThemeImpl::PathSeparatorVerticalNudgeCoefficient() const
 {
-    return m_ThemesManager.SelectedTheme().FilePanelsHeaderPathSeparatorVerticalNudgeCoefficient();
+    return m_ThemesManager.SelectedTheme()->FilePanelsHeaderPathSeparatorVerticalNudgeCoefficient();
 }
 
 void HeaderThemeImpl::ObserveChanges(std::function<void()> _callback)

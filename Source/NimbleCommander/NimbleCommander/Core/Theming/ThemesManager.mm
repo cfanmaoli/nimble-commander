@@ -2,9 +2,10 @@
 #include "ThemesManager.h"
 #include "Theme.h"
 #include <Base/dispatch_cpp.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <algorithm>
 #include <ankerl/unordered_dense.h>
+#include <atomic>
 #include <charconv>
 #include <fmt/core.h>
 #include <fmt/format.h>
@@ -16,6 +17,7 @@ namespace nc {
 
 static const auto g_NameKey = "themeName";
 
+[[clang::no_destroy]] static nc::spinlock g_CurrentThemeLock;
 [[clang::no_destroy]] static std::shared_ptr<const Theme> g_CurrentTheme;
 
 template <size_t size, typename T, size_t... indexes>
@@ -125,6 +127,16 @@ static constexpr std::pair<const char *, uint64_t> g_EntryToNotificationMappingT
     {"viewerTextSyntaxIdentifierColor", TMN::Viewer},
     {"viewerTextSyntaxNumberColor", TMN::Viewer},
     {"viewerTextSyntaxStringColor", TMN::Viewer},
+    {"viewerTextSyntaxTypeColor", TMN::Viewer},
+    {"viewerTextSyntaxFunctionColor", TMN::Viewer},
+    {"viewerTextSyntaxPropertyColor", TMN::Viewer},
+    {"viewerTextSyntaxConstantColor", TMN::Viewer},
+    {"viewerTextSyntaxEscapeColor", TMN::Viewer},
+    {"viewerTextSyntaxPunctuationColor", TMN::Viewer},
+    {"viewerTextSyntaxTagColor", TMN::Viewer},
+    {"viewerTextSyntaxAttributeColor", TMN::Viewer},
+    {"viewerTextSyntaxDiffAddColor", TMN::Viewer},
+    {"viewerTextSyntaxDiffDeleteColor", TMN::Viewer},
     {"viewerSelectionColor", TMN::Viewer},
     {"viewerBackgroundColor", TMN::Viewer},
 };
@@ -173,8 +185,7 @@ void ThemesManager::LoadThemes()
         if( m_Themes.contains(*name) )
             continue; // broken config - duplicate theme declaration, prohibit such stuff
 
-        nc::config::Document doc;
-        doc.CopyFrom(*i, nc::config::g_CrtAllocator);
+        nc::config::Document doc{*i};
 
         m_Themes.emplace(*name, std::make_shared<nc::config::Document>(std::move(doc)));
 
@@ -203,8 +214,7 @@ void ThemesManager::LoadDefaultThemes()
         if( !name )
             continue;
 
-        nc::config::Document doc;
-        doc.CopyFrom(*i, nc::config::g_CrtAllocator);
+        nc::config::Document doc{*i};
 
         m_DefaultThemes.emplace(*name, std::make_shared<nc::config::Document>(std::move(doc)));
         m_OrderedDefaultThemeNames.emplace_back(*name);
@@ -219,7 +229,7 @@ std::string ThemesManager::SelectedThemeName() const
 std::shared_ptr<const nc::config::Value> ThemesManager::SelectedThemeData() const
 {
     auto i = ThemeData(m_SelectedThemeName);
-    if( i->GetType() == rapidjson::kObjectType )
+    if( i->GetType() == nc::config::kObjectType )
         return i;
 
     // at this moment there's some inconsistency in config, lets use a failsafe Light theme.
@@ -232,7 +242,7 @@ std::shared_ptr<const nc::config::Value> ThemesManager::ThemeData(const std::str
     if( it != m_Themes.end() )
         return it->second;
 
-    [[clang::no_destroy]] static const auto dummy = std::make_shared<nc::config::Value>(rapidjson::kNullType);
+    [[clang::no_destroy]] static const auto dummy = std::make_shared<nc::config::Value>(nc::config::kNullType);
     return dummy;
 }
 
@@ -266,16 +276,13 @@ bool ThemesManager::SetThemeValue(const std::string &_theme_name,
 
     auto &d = *it->second;
 
-    if( d.HasMember(_key.c_str()) )
-        if( d[_key.c_str()] == _value )
+    if( d.HasMember(_key) )
+        if( d[_key] == _value )
             return true;
 
-    nc::config::Document new_doc;
-    new_doc.CopyFrom(d, nc::config::g_CrtAllocator);
-    new_doc.RemoveMember(_key.c_str());
-    new_doc.AddMember(nc::config::MakeStandaloneString(_key),
-                      nc::config::Value(_value, nc::config::g_CrtAllocator),
-                      nc::config::g_CrtAllocator);
+    nc::config::Document new_doc{d};
+    new_doc.RemoveMember(_key);
+    new_doc.AddMember(_key, _value);
 
     it->second = std::make_shared<nc::config::Document>(std::move(new_doc));
 
@@ -307,25 +314,40 @@ void ThemesManager::UpdateCurrentTheme()
     }
     const auto new_theme = std::make_shared<Theme>(*theme_data, *BackupThemeData(backup_name));
 
-    // release current theme some time after - dispatch release with 10s delay
-    auto old_theme = g_CurrentTheme;
-    dispatch_to_main_queue_after(5s, [old_theme]() mutable { old_theme = nullptr; });
-
-    // set new theme object
-    g_CurrentTheme = new_theme;
+    // Swap the snapshot atomically under spinlocks so concurrent readers safely retain the Theme
+    // via shared_ptr instead of relying on a delayed-release hack.
+    std::shared_ptr<const Theme> old_instance;
+    std::shared_ptr<const Theme> old_global;
+    {
+        const std::lock_guard lock{m_CurrentThemeLock};
+        old_instance = std::exchange(m_CurrentTheme, new_theme);
+    }
+    {
+        const std::lock_guard lock{g_CurrentThemeLock};
+        old_global = std::exchange(g_CurrentTheme, new_theme);
+    }
 }
 
-const Theme &CurrentTheme() noexcept
+std::shared_ptr<const Theme> CurrentTheme() noexcept
 {
-    assert(g_CurrentTheme != nullptr);
-    return *g_CurrentTheme;
+    std::shared_ptr<const Theme> theme;
+    {
+        const std::lock_guard lock{g_CurrentThemeLock};
+        theme = g_CurrentTheme;
+    }
+    assert(theme != nullptr);
+    return theme;
 }
 
-// NOLINTNEXTLINE(readability-convert-member-functions-to-static)
-const Theme &ThemesManager::SelectedTheme() const
+std::shared_ptr<const Theme> ThemesManager::SelectedTheme() const noexcept
 {
-    assert(g_CurrentTheme != nullptr);
-    return *g_CurrentTheme;
+    std::shared_ptr<const Theme> theme;
+    {
+        const std::lock_guard lock{m_CurrentThemeLock};
+        theme = m_CurrentTheme;
+    }
+    assert(theme != nullptr);
+    return theme;
 }
 
 std::vector<std::string> ThemesManager::ThemeNames() const
@@ -336,14 +358,12 @@ std::vector<std::string> ThemesManager::ThemeNames() const
 // todo: move to background, need to be thread-safe
 void ThemesManager::WriteThemes() const
 {
-    nc::config::Value json_themes{rapidjson::kArrayType};
+    nc::config::Value json_themes{nc::config::kArrayType};
     for( auto &tn : m_OrderedThemeNames ) {
         const auto i = m_Themes.find(tn);
         assert(i != end(m_Themes));
 
-        nc::config::Value theme{rapidjson::kObjectType};
-        theme.CopyFrom(*i->second, nc::config::g_CrtAllocator);
-        json_themes.PushBack(std::move(theme), nc::config::g_CrtAllocator);
+        json_themes.PushBack(*i->second);
     }
     m_Config.Set(m_ThemesArrayPath, json_themes);
 }
@@ -443,7 +463,7 @@ bool ThemesManager::DiscardAllThemesChanges()
 
 bool ThemesManager::ImportThemeData(const std::string &_theme_name, const nc::config::Value &_data)
 {
-    if( _data.GetType() != rapidjson::kObjectType )
+    if( _data.GetType() != nc::config::kObjectType )
         return false;
 
     const auto it = m_Themes.find(_theme_name);
@@ -452,8 +472,7 @@ bool ThemesManager::ImportThemeData(const std::string &_theme_name, const nc::co
 
     auto &old_doc = *it->second;
 
-    nc::config::Document new_doc;
-    new_doc.CopyFrom(old_doc, nc::config::g_CrtAllocator);
+    nc::config::Document new_doc{old_doc};
 
     bool any = false;
     uint64_t changes_mask = 0;
@@ -466,9 +485,7 @@ bool ThemesManager::ImportThemeData(const std::string &_theme_name, const nc::co
                 continue;
 
         new_doc.RemoveMember(i->name);
-        new_doc.AddMember(nc::config::MakeStandaloneString(i->name.GetString()),
-                          nc::config::Value(i->value, nc::config::g_CrtAllocator),
-                          nc::config::g_CrtAllocator);
+        new_doc.AddMember(i->name, i->value);
         changes_mask |= NotificationMaskForKey(i->name.GetString());
         any = true;
     }
@@ -496,13 +513,10 @@ bool ThemesManager::AddTheme(const std::string &_theme_name, const nc::config::V
     if( _theme_name.empty() || m_Themes.contains(_theme_name) )
         return false;
 
-    nc::config::Document doc;
-    doc.CopyFrom(_data, nc::config::g_CrtAllocator);
+    nc::config::Document doc{_data};
 
     doc.RemoveMember(g_NameKey);
-    doc.AddMember(nc::config::MakeStandaloneString(g_NameKey),
-                  nc::config::MakeStandaloneString(_theme_name),
-                  nc::config::g_CrtAllocator);
+    doc.AddMember(g_NameKey, nc::config::MakeStandaloneString(_theme_name));
 
     m_Themes.emplace(_theme_name, std::make_shared<nc::config::Document>(std::move(doc)));
     m_OrderedThemeNames.emplace_back(_theme_name);
@@ -597,16 +611,13 @@ bool ThemesManager::RenameTheme(const std::string &_theme_name, const std::strin
         return false;
 
     const auto old_doc = ThemeData(_theme_name);
-    if( !old_doc || old_doc->GetType() != rapidjson::kObjectType )
+    if( !old_doc || old_doc->GetType() != nc::config::kObjectType )
         return false;
 
-    nc::config::Document doc;
-    doc.CopyFrom(*old_doc, nc::config::g_CrtAllocator);
+    nc::config::Document doc{*old_doc};
 
     doc.RemoveMember(g_NameKey);
-    doc.AddMember(nc::config::MakeStandaloneString(g_NameKey),
-                  nc::config::MakeStandaloneString(_to_name),
-                  nc::config::g_CrtAllocator);
+    doc.AddMember(g_NameKey, nc::config::MakeStandaloneString(_to_name));
 
     m_Themes.erase(_theme_name);
     m_Themes.emplace(_to_name, std::make_shared<nc::config::Document>(std::move(doc)));

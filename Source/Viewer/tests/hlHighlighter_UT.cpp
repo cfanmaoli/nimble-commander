@@ -1,8 +1,7 @@
-// Copyright (C) 2024-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2024-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
 #include "Highlighting/Highlighter.h"
-#include <lexilla/SciLexer.h>
-#include <ankerl/unordered_dense.h>
+#include <tree_sitter/nc_ts_pack.h>
 
 #define PREFIX "hl::Highlighter "
 
@@ -11,141 +10,113 @@ namespace HLHighlighterTests {
 using namespace nc::viewer::hl;
 using nc::viewer::hl::Style;
 
-[[clang::no_destroy]] static const ankerl::unordered_dense::map<char, Style> m{
-    {'D', Style::Default},
-    {'C', Style::Comment},
-    {'W', Style::Keyword},
-    {'P', Style::Preprocessor},
-    {'N', Style::Number},
-    {'O', Style::Operator},
-    {'I', Style::Identifier},
-    {'S', Style::String},
-};
-
-TEST_CASE(PREFIX "Regular use with C++ lexer")
+TEST_CASE(PREFIX "Highlights C++ with semantic tokens (type, function, comment, string, escape, number)")
 {
     LexerSettings set;
     set.name = "cpp";
-    set.wordlists.emplace_back("int");
-    set.mapping.SetMapping(SCE_C_DEFAULT, Style::Default);
-    set.mapping.SetMapping(SCE_C_COMMENT, Style::Comment);
-    set.mapping.SetMapping(SCE_C_COMMENTLINE, Style::Comment);
-    set.mapping.SetMapping(SCE_C_WORD, Style::Keyword);
-    set.mapping.SetMapping(SCE_C_PREPROCESSOR, Style::Preprocessor);
-    set.mapping.SetMapping(SCE_C_NUMBER, Style::Number);
-    set.mapping.SetMapping(SCE_C_OPERATOR, Style::Operator);
-    set.mapping.SetMapping(SCE_C_IDENTIFIER, Style::Identifier);
-    set.mapping.SetMapping(SCE_C_STRING, Style::String);
 
-    const std::string src =
-        R"(#pragma once
-/*Hey!*/
-int hello = 10;)";
-    const std::string hl_exp = "PPPPPPPPPPPPP"
-                               "CCCCCCCCD"
-                               "WWWDIIIIIDODNNO";
-
-    REQUIRE(src.length() == hl_exp.length());
-
+    const std::string src = "/*hi*/\nint add(int a) { return a + 1; }\nconst char *s = \"a\\nb\";\n";
     const Highlighter highlighter(set);
-    std::vector<Style> hl = highlighter.Highlight(src);
-    REQUIRE(hl.size() == hl_exp.size());
+    const std::vector<Style> hl = highlighter.Highlight(src);
+    REQUIRE(hl.size() == src.size());
 
-    for( size_t i = 0; i < hl.size(); ++i ) {
-        CHECK(hl[i] == m.at(hl_exp[i]));
+    // Comment
+    CHECK(hl[src.find("/*hi*/")] == Style::Comment);
+    // Built-in type `int`
+    CHECK(hl[src.find("int")] == Style::Type);
+    // Function name `add`
+    CHECK(hl[src.find("add")] == Style::Function);
+    // Keyword `return`
+    CHECK(hl[src.find("return")] == Style::Keyword);
+    // Number `1`
+    CHECK(hl[src.find('1')] == Style::Number);
+    // String literal
+    const size_t str_pos = src.find("\"a\\nb\"");
+    CHECK(hl[str_pos + 1] == Style::String);
+
+    // Nested escape sequence inside string in Python (child capture overrides parent string capture)
+    LexerSettings py_set;
+    py_set.name = "python";
+    const Highlighter py_hl(py_set);
+    const std::string py_src = "s = \"hello\\nworld\"\n";
+    const auto py_styles = py_hl.Highlight(py_src);
+    REQUIRE(py_styles.size() == py_src.size());
+    const size_t esc_pos = py_src.find("\\n");
+    CHECK(py_styles[py_src.find("hello")] == Style::String);
+    CHECK(py_styles[esc_pos] == Style::Escape);
+}
+
+TEST_CASE(PREFIX "Highlights Diff additions and deletions")
+{
+    LexerSettings set;
+    set.name = "diff";
+
+    const std::string src = "--- a/foo.txt\n+++ b/foo.txt\n@@ -1,2 +1,2 @@\n-old line\n+new line\n";
+    const Highlighter highlighter(set);
+    const std::vector<Style> hl = highlighter.Highlight(src);
+    REQUIRE(hl.size() == src.size());
+
+    CHECK(hl[src.find("-old") + 1] == Style::DiffDelete);
+    CHECK(hl[src.find("+new") + 1] == Style::DiffAdd);
+}
+
+TEST_CASE(PREFIX "Highlights Swift, Rust, TypeScript, JSON, and YAML without errors")
+{
+    struct Sample {
+        const char *grammar;
+        const char *code;
+        const char *token;
+        Style expected;
+    };
+    const Sample samples[] = {
+        {.grammar = "swift",
+         .code = "func greet(name: String) -> Int { return 42 }\n",
+         .token = "func",
+         .expected = Style::Keyword},
+        {.grammar = "rust", .code = "fn main() { let x: u32 = 10; }\n", .token = "main", .expected = Style::Function},
+        {.grammar = "typescript",
+         .code = "interface User { id: number; }\n",
+         .token = "interface",
+         .expected = Style::Keyword},
+        {.grammar = "json", .code = "{\"key\": true, \"num\": 123}\n", .token = "true", .expected = Style::Constant},
+        {.grammar = "yaml", .code = "name: Build # comment\n", .token = "# comment", .expected = Style::Comment},
+    };
+    for( const auto &s : samples ) {
+        LexerSettings set;
+        set.name = s.grammar;
+        const Highlighter highlighter(set);
+        const std::string code{s.code};
+        const auto hl = highlighter.Highlight(code);
+        REQUIRE(hl.size() == code.size());
+        const size_t pos = code.find(s.token);
+        REQUIRE(pos != std::string::npos);
+        CHECK(hl[pos] == s.expected);
     }
 }
 
-TEST_CASE(PREFIX "Regular use with YAML lexer")
+TEST_CASE(PREFIX "Overlong single-line circuit breaker (>16 KiB) skips minified line while highlighting normal lines")
 {
     LexerSettings set;
-    set.name = "yaml";
-    set.mapping.SetMapping(SCE_YAML_DEFAULT, Style::Default);
-    set.mapping.SetMapping(SCE_YAML_COMMENT, Style::Comment);
-    set.mapping.SetMapping(SCE_YAML_KEYWORD, Style::Keyword);
-    set.mapping.SetMapping(SCE_YAML_NUMBER, Style::Number);
-    set.mapping.SetMapping(SCE_YAML_REFERENCE, Style::Identifier);
-    set.mapping.SetMapping(SCE_YAML_DOCUMENT, Style::Identifier);
-    set.mapping.SetMapping(SCE_YAML_OPERATOR, Style::Operator);
-    set.mapping.SetMapping(SCE_YAML_IDENTIFIER, Style::Identifier);
-    set.mapping.SetMapping(SCE_YAML_TEXT, Style::String);
+    set.name = "javascript";
 
-    const std::string src =
-        R"(name: Build and Test #Hey!
-on:
-  push:
-    paths-ignore:
-      - '.github/ISSUE_TEMPLATE/**')";
-
-    const std::string hl_exp = "IIIIODDDDDDDDDDDDDDDDCCCCCC"
-                               "IIOD"
-                               "IIIIIIOD"
-                               "IIIIIIIIIIIIIIIIOD"
-                               "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
-
-    REQUIRE(src.length() == hl_exp.length());
+    std::string src = "const ok = 1;\n";
+    const size_t long_start = src.size();
+    src.append(20000, 'a');
+    src += "\nreturn ok;\n";
 
     const Highlighter highlighter(set);
-    std::vector<Style> hl = highlighter.Highlight(src);
-    REQUIRE(hl.size() == hl_exp.size());
-
-    for( size_t i = 0; i < hl.size(); ++i ) {
-        CHECK(hl[i] == m.at(hl_exp[i]));
-    }
+    const auto hl = highlighter.Highlight(src);
+    REQUIRE(hl.size() == src.size());
+    CHECK(hl[0] == Style::Keyword);                  // `const` on normal line 1
+    CHECK(hl[long_start + 100] == Style::Default);   // masked overlong line stays Default
+    CHECK(hl[src.find("return")] == Style::Keyword); // normal line after overlong line still highlighted
 }
 
-TEST_CASE(PREFIX "Regular use with Bash lexer")
+TEST_CASE(PREFIX "Rejects unknown grammar names")
 {
     LexerSettings set;
-    set.name = "bash";
-    set.wordlists.emplace_back("set if command then echo exit fi export");
-    set.mapping.SetMapping(SCE_SH_DEFAULT, Style::Default);
-    set.mapping.SetMapping(SCE_SH_ERROR, Style::Default);
-    set.mapping.SetMapping(SCE_SH_COMMENTLINE, Style::Comment);
-    set.mapping.SetMapping(SCE_SH_HERE_DELIM, Style::Comment);
-    set.mapping.SetMapping(SCE_SH_HERE_Q, Style::Comment);
-    set.mapping.SetMapping(SCE_SH_WORD, Style::Keyword);
-    set.mapping.SetMapping(SCE_SH_NUMBER, Style::Number);
-    set.mapping.SetMapping(SCE_SH_SCALAR, Style::Number);
-    set.mapping.SetMapping(SCE_SH_IDENTIFIER, Style::Identifier);
-    set.mapping.SetMapping(SCE_SH_OPERATOR, Style::Operator);
-    set.mapping.SetMapping(SCE_SH_BACKTICKS, Style::Operator);
-    set.mapping.SetMapping(SCE_SH_PARAM, Style::Identifier);
-    set.mapping.SetMapping(SCE_SH_STRING, Style::String);
-    set.mapping.SetMapping(SCE_SH_CHARACTER, Style::String);
-
-    const std::string src =
-        R"Z(#!/bin/sh
-set -e
-set -o pipefail
-if ! [ -x "$(command -v xcpretty)" ] ; then
-    echo 'xcpretty is not found, aborting. (https://github.com/xcpretty/xcpretty)'
-    exit -1
-fi
-
-# https://github.com/xcpretty/xcpretty/issues/48
-export LC_CTYPE=en_US.UTF-8)Z";
-
-    const std::string hl_exp = "CCCCCCCCCD"
-                               "WWWDIID"
-                               "WWWDIIDIIIIIIIID"
-                               "WWDODODWWDSSSSSSSSSSSSSSSSSSSSSSSSDODODWWWWD"
-                               "DDDDWWWWDSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSD"
-                               "DDDDWWWWDOND"
-                               "WWD"
-                               "D"
-                               "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCD"
-                               "WWWWWWDIIIIIIIIOIIIIIIIIIII";
-
-    REQUIRE(src.length() == hl_exp.length());
-
-    const Highlighter highlighter(set);
-    std::vector<Style> hl = highlighter.Highlight(src);
-    REQUIRE(hl.size() == hl_exp.size());
-
-    for( size_t i = 0; i < hl.size(); ++i ) {
-        CHECK(hl[i] == m.at(hl_exp[i]));
-    }
+    set.name = "non_existent_grammar_xyz";
+    CHECK_THROWS_AS(Highlighter(set), std::invalid_argument);
 }
 
 } // namespace HLHighlighterTests

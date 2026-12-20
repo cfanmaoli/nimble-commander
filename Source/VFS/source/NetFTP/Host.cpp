@@ -73,6 +73,7 @@ FTPHost::FTPHost(const std::string &_serv_url,
 {
     if( const std::expected<void, Error> rc = DoInit(); !rc )
         throw ErrorException(rc.error());
+    AddFeatures(HostFeatures::StatsViaParentListing);
 }
 
 FTPHost::FTPHost(const VFSConfiguration &_config)
@@ -81,6 +82,7 @@ FTPHost::FTPHost(const VFSConfiguration &_config)
 {
     if( const std::expected<void, Error> rc = DoInit(); !rc )
         throw ErrorException(rc.error());
+    AddFeatures(HostFeatures::StatsViaParentListing);
 }
 
 const class VFSNetFTPHostConfiguration &FTPHost::Config() const noexcept

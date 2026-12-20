@@ -20,52 +20,52 @@
 
 - (NSFont *)font
 {
-    return nc::CurrentTheme().FilePanelsTabsFont();
+    return nc::CurrentTheme()->FilePanelsTabsFont();
 }
 
 - (NSColor *)textColor
 {
-    return nc::CurrentTheme().FilePanelsTabsTextColor();
+    return nc::CurrentTheme()->FilePanelsTabsTextColor();
 }
 
 - (NSColor *)selectedKeyWndActiveBackgroundColor
 {
-    return nc::CurrentTheme().FilePanelsTabsSelectedKeyWndActiveBackgroundColor();
+    return nc::CurrentTheme()->FilePanelsTabsSelectedKeyWndActiveBackgroundColor();
 }
 
 - (NSColor *)selectedKeyWndInactiveBackgroundColor
 {
-    return nc::CurrentTheme().FilePanelsTabsSelectedKeyWndInactiveBackgroundColor();
+    return nc::CurrentTheme()->FilePanelsTabsSelectedKeyWndInactiveBackgroundColor();
 }
 
 - (NSColor *)selectedNotKeyWndBackgroundColor
 {
-    return nc::CurrentTheme().FilePanelsTabsSelectedNotKeyWndBackgroundColor();
+    return nc::CurrentTheme()->FilePanelsTabsSelectedNotKeyWndBackgroundColor();
 }
 
 - (NSColor *)regularKeyWndBackgroundColor
 {
-    return nc::CurrentTheme().FilePanelsTabsRegularKeyWndRegularBackgroundColor();
+    return nc::CurrentTheme()->FilePanelsTabsRegularKeyWndRegularBackgroundColor();
 }
 
 - (NSColor *)regularKeyWndHoverBackgroundColor
 {
-    return nc::CurrentTheme().FilePanelsTabsRegularKeyWndHoverBackgroundColor();
+    return nc::CurrentTheme()->FilePanelsTabsRegularKeyWndHoverBackgroundColor();
 }
 
 - (NSColor *)regularNotKeyWndBackgroundColor
 {
-    return nc::CurrentTheme().FilePanelsTabsRegularNotKeyWndBackgroundColor();
+    return nc::CurrentTheme()->FilePanelsTabsRegularNotKeyWndBackgroundColor();
 }
 
 - (NSColor *)separatorColor
 {
-    return nc::CurrentTheme().FilePanelsTabsSeparatorColor();
+    return nc::CurrentTheme()->FilePanelsTabsSeparatorColor();
 }
 
 - (NSColor *)pictogramColor
 {
-    return nc::CurrentTheme().FilePanelsTabsPictogramColor();
+    return nc::CurrentTheme()->FilePanelsTabsPictogramColor();
 }
 
 - (void)observeChangesWith:(void (^)())_callback

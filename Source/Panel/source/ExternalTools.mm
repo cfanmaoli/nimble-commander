@@ -3,11 +3,11 @@
 #include "Internal.h"
 #include <Panel/Localizable.h>
 #include <Config/Config.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 #include <Foundation/Foundation.h>
 #include <Utility/StringExtras.h>
 #include <Utility/PathManip.h>
-#include <Term/Task.h>
+#include <Utility/Process.h>
 #include <Base/dispatch_cpp.h>
 #include <Base/UnorderedUtil.h>
 #include <fmt/core.h>
@@ -372,19 +372,15 @@ std::expected<ExternalToolsParameters, std::string> ExternalToolsParametersParse
 
 static nc::config::Value SaveTool(const ExternalTool &_et)
 {
-    using namespace rapidjson;
-    using nc::config::g_CrtAllocator;
     using nc::config::MakeStandaloneString;
-    nc::config::Value v(kObjectType);
+    nc::config::Value v(nc::config::kObjectType);
 
-    v.AddMember(MakeStandaloneString(g_TitleKey), MakeStandaloneString(_et.m_Title), g_CrtAllocator);
-    v.AddMember(MakeStandaloneString(g_PathKey), MakeStandaloneString(_et.m_ExecutablePath), g_CrtAllocator);
-    v.AddMember(MakeStandaloneString(g_ParametersKey), MakeStandaloneString(_et.m_Parameters), g_CrtAllocator);
-    v.AddMember(
-        MakeStandaloneString(g_ShortcutKey), MakeStandaloneString(_et.m_Shorcut.ToPersString()), g_CrtAllocator);
-    v.AddMember(
-        MakeStandaloneString(g_StartupKey), nc::config::Value(static_cast<int>(_et.m_StartupMode)), g_CrtAllocator);
-    v.AddMember(MakeStandaloneString(g_UUIDKey), MakeStandaloneString(_et.m_UUID.ToString()), g_CrtAllocator);
+    v.AddMember(MakeStandaloneString(g_TitleKey), MakeStandaloneString(_et.m_Title));
+    v.AddMember(MakeStandaloneString(g_PathKey), MakeStandaloneString(_et.m_ExecutablePath));
+    v.AddMember(MakeStandaloneString(g_ParametersKey), MakeStandaloneString(_et.m_Parameters));
+    v.AddMember(MakeStandaloneString(g_ShortcutKey), MakeStandaloneString(_et.m_Shorcut.ToPersString()));
+    v.AddMember(MakeStandaloneString(g_StartupKey), nc::config::Value(static_cast<int>(_et.m_StartupMode)));
+    v.AddMember(MakeStandaloneString(g_UUIDKey), MakeStandaloneString(_et.m_UUID.ToString()));
 
     // TODO: save m_GUIArgumentInterpretation
     return v;
@@ -392,7 +388,6 @@ static nc::config::Value SaveTool(const ExternalTool &_et)
 
 static std::optional<ExternalTool> LoadTool(const nc::config::Value &_from)
 {
-    using namespace rapidjson;
     if( !_from.IsObject() )
         return std::nullopt;
 
@@ -511,9 +506,9 @@ void ExternalToolsStorage::WriteToolsToConfig() const
         tools = m_Tools;
     }
 
-    nc::config::Value json_tools{rapidjson::kArrayType};
+    nc::config::Value json_tools{nc::config::kArrayType};
     for( const auto &t : tools )
-        json_tools.PushBack(SaveTool(*t), nc::config::g_CrtAllocator);
+        json_tools.PushBack(SaveTool(*t));
     m_Config.Set(m_ConfigPath, json_tools);
 }
 
@@ -812,7 +807,7 @@ std::expected<pid_t, std::string> ExternalToolExecution::StartDetachedFork() con
 {
     const auto args = BuildArguments();
 
-    const int pid = nc::term::Task::RunDetachedProcess(m_ET.m_ExecutablePath, args);
+    const int pid = nc::utility::RunDetachedProcess(m_ET.m_ExecutablePath, args);
     if( pid < 0 ) {
         return std::unexpected(Error{Error::POSIX, errno}.LocalizedFailureReason());
     }

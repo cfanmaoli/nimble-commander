@@ -1,6 +1,8 @@
 // Copyright (C) 2013-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include <CUI/OverlayScrollView.h>
+
 #include <VFS/VFS.h>
 #include <VFSIcon/IconRepository.h>
 #include "PanelViewTypes.h"
@@ -150,14 +152,6 @@ struct PresentationFactory {
 - (void)addKeystrokeSink:(id<NCPanelViewKeystrokeSink>)_sink;
 - (void)removeKeystrokeSink:(id<NCPanelViewKeystrokeSink>)_sink;
 
-@end
-
-/**
- * An NSScrollView that enforces translucent overlay scrollbars with autohiding,
- * preventing space-consuming legacy scrollbar tracks when an external mouse is
- * attached or system scroller preferences change.
- */
-@interface NCPanelOverlayScrollView : NSScrollView
 @end
 
 /**

@@ -101,6 +101,15 @@ TextModeFrame::~TextModeFrame()
     m_Lines.clear(); // be sure to remove CTLines before removing the reference to the working set
 }
 
+void TextModeFrame::UpdateHighlighting(std::shared_ptr<const TextModeWorkingSetHighlighting> _highlighting)
+{
+    const std::lock_guard lock{m_CacheMutex};
+    m_Highlighting = std::move(_highlighting);
+    m_HasStyles = m_Highlighting && m_Highlighting->Status() == TextModeWorkingSetHighlighting::Status::Done;
+    m_CTLineMap.clear();
+    m_CTLineLRU.clear();
+}
+
 base::CFPtr<CTLineRef> TextModeFrame::BuildCTLineForIndex(int _index) const
 {
     const auto &line = m_Lines.at(_index);

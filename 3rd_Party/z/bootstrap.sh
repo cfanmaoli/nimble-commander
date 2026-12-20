@@ -11,15 +11,17 @@ cd ${TMP_DIR}
 
 VER=1.4
 
-wget https://zlib.net/zlib-${VER}.tar.gz
-gunzip -c zlib-${VER}.tar.gz | tar xopf -
+curl -fsSL -o "zlib-${VER}.tar.gz" "https://zlib.net/zlib-${VER}.tar.gz"
+echo "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584  zlib-${VER}.tar.gz" | shasum -a 256 -c -
+gunzip -c "zlib-${VER}.tar.gz" | tar xopf -
 
-cd zlib-${VER}
+cd "zlib-${VER}"
 mkdir build && cd build
 cmake \
+  -D CMAKE_BUILD_TYPE=Release \
   -D CMAKE_OSX_ARCHITECTURES="arm64" \
-  -D CMAKE_C_FLAGS="-fvisibility=hidden -flto" \
-  -D CMAKE_OSX_DEPLOYMENT_TARGET="12.0" \
+  -D CMAKE_C_FLAGS="-Os -fvisibility=hidden -flto -ffile-prefix-map=${TMP_DIR}=/nc-build" \
+  -D CMAKE_OSX_DEPLOYMENT_TARGET="14.0" \
   ..
 make -j zlibstatic
 

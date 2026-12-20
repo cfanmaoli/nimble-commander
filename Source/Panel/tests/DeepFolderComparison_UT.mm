@@ -3,8 +3,6 @@
 #include <Panel/DeepFolderComparison.h>
 #include <Base/algo.h>
 #include <VFS/VFSListingInput.h>
-#include <VFS/NetFTP.h>
-#include <VFS/NetWebDAV.h>
 #include <algorithm>
 #include <fstream>
 #include <map>
@@ -463,10 +461,10 @@ TEST_CASE(PREFIX "detects a changed selected root and allows an unchanged select
     CHECK_FALSE(CopyDirectoryIsSafe(host, path, selected_link, path, {}));
 }
 
-TEST_CASE(PREFIX "FTP and WebDAV can use a readable root with an inaccessible parent")
+TEST_CASE(PREFIX "Hosts with StatsViaParentListing can use a readable root with an inaccessible parent")
 {
     struct Host final : VFSHost {
-        explicit Host(const char *_tag) : VFSHost("", nullptr, _tag) {}
+        explicit Host(uint64_t _features) : VFSHost("", nullptr, "test_host") { AddFeatures(_features); }
         std::expected<VFSStat, nc::Error>
         Stat(std::string_view /*_path*/, unsigned long /*_flags*/, const VFSCancelChecker & /*_cancel*/) override
         {
@@ -479,13 +477,17 @@ TEST_CASE(PREFIX "FTP and WebDAV can use a readable root with an inaccessible pa
             return NamedListing({"file"});
         }
     };
-    for( const char *tag : {nc::vfs::FTPHost::UniqueTag, nc::vfs::WebDAVHost::UniqueTag} ) {
-        Host host(tag);
-        const std::string root = "/shared/project/";
+    const std::string root = "/shared/project/";
+    {
+        Host host(nc::vfs::HostFeatures::StatsViaParentListing);
         REQUIRE(host.FetchDirectoryListing(root, VFSFlags::F_ForceRefresh, {}));
         const auto identity = IdentifyCopyRoot(host, root, {});
         REQUIRE(identity);
         CHECK(CopyDirectoryIsSafe(host, root, identity, root, {}));
+    }
+    {
+        Host regular_host(0);
+        CHECK_FALSE(IdentifyCopyRoot(regular_host, root, {}).has_value());
     }
 }
 

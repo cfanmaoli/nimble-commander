@@ -2,7 +2,6 @@
 #pragma once
 
 #include <Utility/ActionShortcut.h>
-#include <absl/container/inlined_vector.h>
 #include <vector>
 #include <span>
 #include <string_view>
@@ -24,11 +23,10 @@ public:
     // The relative order of the shortcuts must be preserved as it has semantic meaning for e.g. menus.
     // Empty shortcuts should not be stored in such vectors.
     // An inlined vector is used to avoid memory allocating for such tiny memory blocks.
-    using Shortcuts = absl::InlinedVector<Shortcut, 4>;
+    using Shortcuts = std::vector<Shortcut>;
 
-    // ActionTags represents a list of numberic action tags.
-    // Normally they are tiny, thus an inline vector is used to avoid memory allocation.
-    using ActionTags = absl::InlinedVector<int, 4>;
+    // ActionTags represents a list of numeric action tags.
+    using ActionTags = std::vector<int>;
 
     // Destructor.
     virtual ~ActionsShortcutsManager() = default;

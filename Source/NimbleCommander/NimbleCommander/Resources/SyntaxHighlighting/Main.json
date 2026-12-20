@@ -1,14 +1,9 @@
 {
     "langs": [
         {
-            "name": "Assembler",
-            "settings": "Assembler.json",
-            "filemask": "*.asm, *.s"
-        },
-        {
             "name": "Bash",
             "settings": "Bash.json",
-            "filemask": "*.sh"
+            "filemask": "*.sh, *.bash, *.zsh, .bashrc, .zshrc, .profile"
         },
         {
             "name": "C",
@@ -18,12 +13,7 @@
         {
             "name": "C++",
             "settings": "C++.json",
-            "filemask": "*.cc, *.cpp, *.cxx, *.hpp, *.hxx"
-        },
-        {
-            "name": "C#",
-            "settings": "C#.json",
-            "filemask": "*.cs, *.csx"
+            "filemask": "*.cc, *.cpp, *.cxx, *.hpp, *.hh, *.hxx, *.h"
         },
         {
             "name": "CMake",
@@ -33,17 +23,22 @@
         {
             "name": "CSS",
             "settings": "CSS.json",
-            "filemask": "*.css"
-        },
-        {
-            "name": "Dart",
-            "settings": "Dart.json",
-            "filemask": "*.dart"
+            "filemask": "*.css, *.scss"
         },
         {
             "name": "Diff",
             "settings": "Diff.json",
             "filemask": "*.diff, *.patch"
+        },
+        {
+            "name": "Dockerfile",
+            "settings": "Dockerfile.json",
+            "filemask": "Dockerfile, Dockerfile.*, *.dockerfile"
+        },
+        {
+            "name": "Go",
+            "settings": "Go.json",
+            "filemask": "*.go"
         },
         {
             "name": "HTML",
@@ -53,17 +48,22 @@
         {
             "name": "INI",
             "settings": "INI.json",
-            "filemask": "*.ini"
+            "filemask": "*.ini, *.cfg, *.conf, *.xcconfig"
+        },
+        {
+            "name": "Java",
+            "settings": "Java.json",
+            "filemask": "*.java"
         },
         {
             "name": "JavaScript",
             "settings": "JavaScript.json",
-            "filemask": "*.js, *.cjs, *.mjs"
+            "filemask": "*.js, *.cjs, *.mjs, *.jsx"
         },
         {
             "name": "JSON",
             "settings": "JSON.json",
-            "filemask": "*.json"
+            "filemask": "*.json, *.jsonc, *.xcstrings"
         },
         {
             "name": "Lua",
@@ -73,17 +73,12 @@
         {
             "name": "Makefile",
             "settings": "Makefile.json",
-            "filemask": "makefile, makefile.*"
+            "filemask": "Makefile, GNUmakefile, makefile, makefile.*, *.mk"
         },
         {
             "name": "Markdown",
             "settings": "Markdown.json",
             "filemask": "*.md, *.markdown"
-        },
-        {
-            "name": "Python",
-            "settings": "Python.json",
-            "filemask": "*.py"
         },
         {
             "name": "Objective C",
@@ -93,12 +88,22 @@
         {
             "name": "Objective C++",
             "settings": "Objective C++.json",
-            "filemask": "*.mm, *.h"
+            "filemask": "*.mm"
+        },
+        {
+            "name": "Python",
+            "settings": "Python.json",
+            "filemask": "*.py, *.pyw, *.pyi"
         },
         {
             "name": "Rust",
             "settings": "Rust.json",
-            "filemask": "*.rs, *.rlib"
+            "filemask": "*.rs"
+        },
+        {
+            "name": "Swift",
+            "settings": "Swift.json",
+            "filemask": "*.swift"
         },
         {
             "name": "TOML",
@@ -106,9 +111,19 @@
             "filemask": "*.toml"
         },
         {
+            "name": "TSX",
+            "settings": "TSX.json",
+            "filemask": "*.tsx"
+        },
+        {
+            "name": "TypeScript",
+            "settings": "TypeScript.json",
+            "filemask": "*.ts, *.mts, *.cts"
+        },
+        {
             "name": "XML",
             "settings": "XML.json",
-            "filemask": "*.xml, *.plist"
+            "filemask": "*.xml, *.plist, *.svg"
         },
         {
             "name": "YAML",
@@ -118,7 +133,7 @@
         {
             "name": "Zig",
             "settings": "Zig.json",
-            "filemask": "*.zig, *.zir, *.zigr, *.zon"
+            "filemask": "*.zig, *.zon"
         }
     ]
 }

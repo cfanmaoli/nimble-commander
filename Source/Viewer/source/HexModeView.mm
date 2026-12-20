@@ -2,6 +2,7 @@
 #include "HexModeView.h"
 #include "HexModeFrame.h"
 #include "HexModeLayout.h"
+#include <CUI/OverlayScrollView.h>
 
 #include <Base/algo.h>
 #include <Base/CFRange.h>
@@ -20,7 +21,8 @@ static const double g_HexModeViewTopInset = 1.;
     std::shared_ptr<const nc::viewer::HexModeFrame> m_Frame;
     nc::utility::FontGeometryInfo m_FontInfo;
     std::unique_ptr<nc::viewer::HexModeLayout> m_Layout;
-    NSScroller *m_VerticalScroller;
+    NCFloatingScrollbar *m_VerticalScroller;
+    std::vector<CFRange> m_SearchHighlightRanges;
 }
 
 @synthesize delegate;
@@ -36,7 +38,7 @@ static const double g_HexModeViewTopInset = 1.;
         m_Backend = _backend;
         m_Theme = &_theme;
         m_FontInfo = nc::utility::FontGeometryInfo{(__bridge CTFontRef)m_Theme->Font()};
-        m_WorkingSet = [self makeEmptyTextModeWorkingSet];
+        m_WorkingSet = nc::viewer::MakeEmptyWorkingSet();
         m_Frame = [self buildFrame];
 
         nc::viewer::HexModeLayout::Source layout_source;
@@ -46,11 +48,13 @@ static const double g_HexModeViewTopInset = 1.;
         layout_source.scroll_offset = nc::viewer::HexModeLayout::ScrollOffset{};
         m_Layout = std::make_unique<nc::viewer::HexModeLayout>(layout_source);
 
-        m_VerticalScroller = [[NSScroller alloc] initWithFrame:NSMakeRect(0, 0, 15, 100)];
-        m_VerticalScroller.enabled = true;
-        m_VerticalScroller.target = self;
-        m_VerticalScroller.action = @selector(onVerticalScroll:);
+        m_VerticalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
         m_VerticalScroller.translatesAutoresizingMaskIntoConstraints = false;
+        __weak NCViewerHexModeView *const weak_self = self;
+        m_VerticalScroller.onScrollToFraction = ^(CGFloat _fraction) {
+          if( NCViewerHexModeView *const strong_self = weak_self )
+              [strong_self scrollToVerticalFraction:_fraction];
+        };
         [self addSubview:m_VerticalScroller];
 
         NSDictionary *views = NSDictionaryOfVariableBindings(m_VerticalScroller);
@@ -105,7 +109,7 @@ static const double g_HexModeViewTopInset = 1.;
 
 - (void)rebuildWorkingSetAndFrame
 {
-    m_WorkingSet = [self buildWorkingSetForBackendState:*m_Backend];
+    m_WorkingSet = nc::viewer::BuildWorkingSetForBackendState(*m_Backend);
 
     m_Frame = [self buildFrame];
 
@@ -133,8 +137,8 @@ static const double g_HexModeViewTopInset = 1.;
 - (void)syncVerticalScrollerPosition
 {
     const auto scroll_pos = m_Layout->CalcScrollerPosition();
-    m_VerticalScroller.doubleValue = scroll_pos.position;
-    m_VerticalScroller.knobProportion = scroll_pos.proportion;
+    [m_VerticalScroller updateProportion:scroll_pos.proportion fraction:scroll_pos.position];
+    m_VerticalScroller.hidden = scroll_pos.proportion >= 1.0 - 1e-4;
 }
 
 - (void)moveUp:(id _Nullable) [[maybe_unused]] _sender
@@ -169,25 +173,12 @@ static const double g_HexModeViewTopInset = 1.;
     [self scrollPositionDidChange];
 }
 
-- (void)onVerticalScroll:(id _Nullable)_sender
+- (void)scrollToVerticalFraction:(CGFloat)_fraction
 {
-    switch( m_VerticalScroller.hitPart ) {
-        case NSScrollerIncrementPage:
-            [self pageDown:_sender];
-            break;
-        case NSScrollerDecrementPage:
-            [self pageUp:_sender];
-            break;
-        case NSScrollerKnob: {
-            auto scroller_pos = nc::viewer::HexModeLayout::ScrollerPosition{
-                .position = m_VerticalScroller.doubleValue, .proportion = m_VerticalScroller.knobProportion};
-            const auto offset = m_Layout->CalcGlobalOffsetForScrollerPosition(scroller_pos);
-            [self scrollToGlobalBytesOffset:offset];
-            break;
-        }
-        default:
-            break;
-    }
+    const auto scroller_pos =
+        nc::viewer::HexModeLayout::ScrollerPosition{.position = _fraction, .proportion = m_VerticalScroller.proportion};
+    const auto offset = m_Layout->CalcGlobalOffsetForScrollerPosition(scroller_pos);
+    [self scrollToGlobalBytesOffset:offset];
 }
 
 /**
@@ -233,6 +224,30 @@ static const double g_HexModeViewTopInset = 1.;
     const auto offsets = m_Layout->CalcHorizontalOffsets();
     const auto line_height = m_Frame->FontInfo().LineHeight();
 
+    // Collect secondary search highlights overlapping the current working set
+    std::vector<std::pair<CFRange, CFRange>> local_highlights;
+    if( !m_SearchHighlightRanges.empty() ) {
+        const auto &ws = m_Frame->WorkingSet();
+        const int64_t ws_start = ws.GlobalOffset();
+        const int64_t ws_end = ws_start + static_cast<int64_t>(ws.BytesLength());
+        auto it = std::ranges::lower_bound(
+            m_SearchHighlightRanges, ws_start, {}, [](const CFRange &_r) { return _r.location + _r.length; });
+        while( it != m_SearchHighlightRanges.end() && (it->location + it->length) <= ws_start )
+            ++it;
+        for( ; it != m_SearchHighlightRanges.end() && it->location < ws_end; ++it ) {
+            const CFRange lb = ws.ToLocalBytesRange(*it);
+            if( lb.location < 0 || lb.length <= 0 )
+                continue;
+            const int first_ch = m_WorkingSet->ToLocalCharIndex(static_cast<int>(lb.location));
+            const int last_ch = m_WorkingSet->ToLocalCharIndex(static_cast<int>(lb.location + lb.length));
+            const CFRange lc =
+                (first_ch >= 0 && last_ch > first_ch) ? CFRangeMake(first_ch, last_ch - first_ch) : CFRangeMake(-1, 0);
+            local_highlights.emplace_back(lb, lc);
+        }
+    }
+    const CGColorRef secondary_hl_color =
+        local_highlights.empty() ? nullptr : [NSColor.findHighlightColor colorWithAlphaComponent:0.28].CGColor;
+
     auto line_pos = CGPointMake(origin.x, origin.y + (lines_start * m_FontInfo.LineHeight()));
     for( int row_index = lines_start; row_index < lines_end; ++row_index, line_pos.y += line_height ) {
         if( row_index < 0 || row_index >= m_Frame->NumberOfRows() )
@@ -249,6 +264,20 @@ static const double g_HexModeViewTopInset = 1.;
 
         // columns
         for( int column_index = 0; column_index < row.ColumnsNumber(); ++column_index ) {
+            if( secondary_hl_color != nullptr ) {
+                for( const auto &[hl_bytes, hl_chars] : local_highlights ) {
+                    const auto hl_bg =
+                        m_Layout->CalcColumnSelectionBackground(hl_bytes, row_index, column_index, offsets);
+                    if( hl_bg.first < hl_bg.second ) {
+                        CGContextSaveGState(context);
+                        CGContextSetShouldAntialias(context, false);
+                        CGContextSetFillColorWithColor(context, secondary_hl_color);
+                        CGContextFillRect(context,
+                                          CGRectMake(hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height));
+                        CGContextRestoreGState(context);
+                    }
+                }
+            }
             const auto sel_bg =
                 m_Layout->CalcColumnSelectionBackground(bytes_selection, row_index, column_index, offsets);
             if( sel_bg.first < sel_bg.second )
@@ -262,6 +291,21 @@ static const double g_HexModeViewTopInset = 1.;
         }
 
         // snippet
+        if( secondary_hl_color != nullptr ) {
+            for( const auto &[hl_bytes, hl_chars] : local_highlights ) {
+                if( hl_chars.location < 0 || hl_chars.length <= 0 )
+                    continue;
+                const auto hl_bg = m_Layout->CalcSnippetSelectionBackground(hl_chars, row_index, offsets);
+                if( hl_bg.first < hl_bg.second ) {
+                    CGContextSaveGState(context);
+                    CGContextSetShouldAntialias(context, false);
+                    CGContextSetFillColorWithColor(context, secondary_hl_color);
+                    CGContextFillRect(context,
+                                      CGRectMake(hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height));
+                    CGContextRestoreGState(context);
+                }
+            }
+        }
         const auto sel_bg = m_Layout->CalcSnippetSelectionBackground(chars_selection, row_index, offsets);
         if( sel_bg.first < sel_bg.second )
             [self highlightSelectionWithRect:CGRectMake(
@@ -348,7 +392,7 @@ static const double g_HexModeViewTopInset = 1.;
 
     if( self.delegate ) { // this can be called from the constructor where we don't have a delegate
         const auto bytes_position = m_Layout->CalcGlobalOffset();
-        const auto scroll_position = m_VerticalScroller.doubleValue;
+        const auto scroll_position = m_VerticalScroller.fraction;
         [self.delegate hexModeView:self
             didScrollAtGlobalBytePosition:bytes_position
                      withScrollerPosition:scroll_position];
@@ -660,6 +704,12 @@ static const double g_HexModeViewTopInset = 1.;
     [self setNeedsDisplay:true];
 }
 
+- (void)setSearchHighlightRanges:(const std::vector<CFRange> &)_ranges
+{
+    m_SearchHighlightRanges = _ranges;
+    [self setNeedsDisplay:true];
+}
+
 - (void)themeHasChanged
 {
     m_FontInfo = nc::utility::FontGeometryInfo{(__bridge CTFontRef)m_Theme->Font()};
@@ -672,31 +722,6 @@ static const double g_HexModeViewTopInset = 1.;
     m_Layout->SetOffset({.row = new_offset, .smooth = scroll_offset.smooth});
     [self scrollPositionDidChange];
     [self setNeedsDisplay:true];
-}
-
-- (std::shared_ptr<const nc::viewer::TextModeWorkingSet>)makeEmptyTextModeWorkingSet
-{
-    char16_t chars[1] = {' '};
-    int offsets[1] = {0};
-    nc::viewer::TextModeWorkingSet::Source source;
-    source.unprocessed_characters = chars;
-    source.mapping_to_byte_offsets = offsets;
-    source.characters_number = 0;
-    source.bytes_offset = 0;
-    source.bytes_length = 0;
-    return std::make_shared<nc::viewer::TextModeWorkingSet>(source);
-}
-
-- (std::shared_ptr<const nc::viewer::TextModeWorkingSet>)buildWorkingSetForBackendState:
-    (const nc::viewer::DataBackend &)_backend
-{
-    nc::viewer::TextModeWorkingSet::Source source;
-    source.unprocessed_characters = reinterpret_cast<const char16_t *>(_backend.UniChars());
-    source.mapping_to_byte_offsets = reinterpret_cast<const int *>(_backend.UniCharToByteIndeces());
-    source.characters_number = _backend.UniCharsSize();
-    source.bytes_offset = static_cast<long>(_backend.FilePos());
-    source.bytes_length = static_cast<int>(_backend.RawSize());
-    return std::make_shared<nc::viewer::TextModeWorkingSet>(source);
 }
 
 @end

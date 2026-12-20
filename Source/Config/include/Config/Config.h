@@ -4,7 +4,7 @@
 #include <string_view>
 #include <string>
 #include <functional>
-#include "RapidJSON_fwd.h"
+#include "Json_fwd.h"
 
 namespace nc::config {
 

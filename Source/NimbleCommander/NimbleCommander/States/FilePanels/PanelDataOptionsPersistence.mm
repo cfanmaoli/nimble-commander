@@ -2,7 +2,7 @@
 #include "PanelDataOptionsPersistence.h"
 #include <Panel/PanelData.h>
 #include <Panel/PanelDataSortMode.h>
-#include <Config/RapidJSON.h>
+#include <Config/Json.h>
 
 namespace nc::panel::data {
 
@@ -17,7 +17,6 @@ static const auto g_RestorationCollationNatural = "natural";
 static const auto g_RestorationCollationCaseInsens = "caseinsens";
 static const auto g_RestorationCollationCaseSens = "casesens";
 
-using nc::config::g_CrtAllocator;
 using nc::config::Value;
 
 static std::string to_string(SortMode::Collation _col) noexcept
@@ -49,15 +48,11 @@ OptionsExporter::OptionsExporter(const Model &_data) : m_Data(_data)
 
 Value OptionsExporter::Export() const
 {
-    Value json(rapidjson::kObjectType);
-    const auto add_bool = [&](const char *_name, bool _v) {
-        json.AddMember(Value(_name, g_CrtAllocator), Value(_v), g_CrtAllocator);
-    };
-    const auto add_int = [&](const char *_name, int _v) {
-        json.AddMember(Value(_name, g_CrtAllocator), Value(_v), g_CrtAllocator);
-    };
+    Value json(nc::config::kObjectType);
+    const auto add_bool = [&](const char *_name, bool _v) { json.AddMember(_name, Value(_v)); };
+    const auto add_int = [&](const char *_name, int _v) { json.AddMember(_name, Value(_v)); };
     const auto add_string = [&](const char *_name, const std::string &_v) {
-        json.AddMember(Value(_name, g_CrtAllocator), config::MakeStandaloneString(_v), g_CrtAllocator);
+        json.AddMember(_name, config::MakeStandaloneString(_v));
     };
     const auto sort_mode = m_Data.SortMode();
     add_bool(g_RestorationSepDirsKey, sort_mode.sep_dirs);
@@ -74,7 +69,6 @@ OptionsImporter::OptionsImporter(Model &_data) : m_Data(_data)
 
 void OptionsImporter::Import(const Value &_options)
 {
-    using namespace rapidjson;
     using namespace nc::config;
     if( !_options.IsObject() )
         return;

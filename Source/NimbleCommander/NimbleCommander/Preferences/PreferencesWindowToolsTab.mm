@@ -144,16 +144,11 @@ void ConfigureAccessoryButton(NSButton *_button,
 
 bool AskUserToDeleteTool()
 {
-    NSAlert *const alert = [[NSAlert alloc] init];
-    alert.messageText = NSLocalizedString(@"Are you sure you want to remove this tool?",
-                                          "Asking the user for confirmation on deleting the external tool - message");
-    alert.informativeText =
+    return NCSettingsConfirmDestructive(
+        NSLocalizedString(@"Are you sure you want to remove this tool?",
+                          "Asking the user for confirmation on deleting the external tool - message"),
         NSLocalizedString(@"This operation is not reversible.",
-                          "Asking the user for confirmation on deleting the external tool - message");
-    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
-    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
-    [alert.buttons objectAtIndex:0].keyEquivalent = @"";
-    return [alert runModal] == NSAlertFirstButtonReturn;
+                          "Asking the user for confirmation on deleting the external tool - message"));
 }
 
 NSView *MakeToolFieldRow(NSString *_title, NSView *_field, NSButton *_Nullable _accessory)
@@ -226,6 +221,7 @@ NSTextField *MakeEditableField(NSFont *_font, id _target, SEL _action)
 @property(nonatomic) NSTextField *toolParameters;
 @property(nonatomic) NSPopUpButton *toolStartupMode;
 @property(nonatomic) NSSegmentedControl *toolsAddRemove;
+@property(nonatomic) NSTextField *emptyLabel;
 @property(nonatomic) NSMenu *parametersMenu;
 @property(nonatomic) NSButton *chooseApplicationButton;
 @property(nonatomic) NSButton *addParameterButton;
@@ -247,6 +243,7 @@ NSTextField *MakeEditableField(NSFont *_font, id _target, SEL _action)
 @synthesize toolParameters;
 @synthesize toolStartupMode;
 @synthesize toolsAddRemove;
+@synthesize emptyLabel;
 @synthesize parametersMenu;
 @synthesize chooseApplicationButton;
 @synthesize addParameterButton;
@@ -325,8 +322,10 @@ NSTextField *MakeEditableField(NSFont *_font, id _target, SEL _action)
 
     NCSettingsTableScrollView *const table_scroll = [[NCSettingsTableScrollView alloc] initWithDocumentView:table];
 
-    NSImage *const add_img = [NSImage imageNamed:NSImageNameAddTemplate];
-    NSImage *const remove_img = [NSImage imageNamed:NSImageNameRemoveTemplate];
+    NSImage *const add_img = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"Add"]
+                                 ?: [NSImage imageNamed:NSImageNameAddTemplate];
+    NSImage *const remove_img = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:@"Remove"]
+                                    ?: [NSImage imageNamed:NSImageNameRemoveTemplate];
     NSSegmentedControl *const add_remove =
         [NSSegmentedControl segmentedControlWithImages:@[add_img, remove_img]
                                           trackingMode:NSSegmentSwitchTrackingMomentary
@@ -401,23 +400,49 @@ NSTextField *MakeEditableField(NSFont *_font, id _target, SEL _action)
                                   subtitle:nil
                               trailingView:startup_popup]];
 
-    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 680., 420.)];
+    NCSettingsPageHeaderView *const header = [[NCSettingsPageHeaderView alloc] initWithFrame:NSZeroRect];
+    header.translatesAutoresizingMaskIntoConstraints = false;
+    [header setTitle:NSLocalizedStringFromTable(@"Tools", @"Preferences", "Tools pane header title")
+            subtitle:NSLocalizedStringFromTable(@"Define custom external command-line tools and parameters.",
+                                                @"Preferences",
+                                                "Tools pane header subtitle")];
+
+    NSTextField *const empty_label = [NSTextField
+        labelWithString:NSLocalizedStringFromTable(@"No External Tools", @"Preferences", "Empty state label")];
+    empty_label.translatesAutoresizingMaskIntoConstraints = false;
+    empty_label.font = [NSFont systemFontOfSize:13.];
+    empty_label.textColor = NSColor.secondaryLabelColor;
+    empty_label.alignment = NSTextAlignmentCenter;
+    empty_label.identifier = @"NCSettingsEmptyStateLabel";
+    empty_label.hidden = !m_Tools.empty();
+    self.emptyLabel = empty_label;
+
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0., 0., 680., 460.)];
+    [root addSubview:header];
     [root addSubview:table_scroll];
+    [root addSubview:empty_label];
     [root addSubview:add_remove];
     [root addSubview:detail_card];
 
     [NSLayoutConstraint activateConstraints:@[
+        [header.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [header.topAnchor constraintEqualToAnchor:root.topAnchor],
+
         [table_scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-        [table_scroll.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [table_scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.],
         [table_scroll.widthAnchor constraintEqualToConstant:226.],
         [table_scroll.bottomAnchor constraintEqualToAnchor:add_remove.topAnchor constant:-10.],
+
+        [empty_label.centerXAnchor constraintEqualToAnchor:table_scroll.centerXAnchor],
+        [empty_label.centerYAnchor constraintEqualToAnchor:table_scroll.centerYAnchor],
 
         [add_remove.leadingAnchor constraintEqualToAnchor:table_scroll.leadingAnchor],
         [add_remove.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
 
         [detail_card.leadingAnchor constraintEqualToAnchor:table_scroll.trailingAnchor constant:20.],
         [detail_card.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-        [detail_card.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [detail_card.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.],
         [detail_card.bottomAnchor constraintLessThanOrEqualToAnchor:root.bottomAnchor],
     ]];
 
@@ -499,6 +524,7 @@ NSTextField *MakeEditableField(NSFont *_font, id _target, SEL _action)
 {
     const NSInteger row = self.toolsTable.selectedRow;
     self.anySelected = row >= 0 && row < static_cast<NSInteger>(m_Tools.size());
+    self.emptyLabel.hidden = !m_Tools.empty();
     [self updateControlsEnabled];
     if( self.anySelected )
         [self fillFields];

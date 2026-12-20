@@ -1,9 +1,9 @@
 // Copyright (C) 2013-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Fetching.h"
-#include <sys/attr.h>
+#include <Base/BulkAttrCursor.h>
+#include <Base/DispatchGroup.h>
 #include <sys/errno.h>
 #include <sys/vnode.h>
-#include <Base/DispatchGroup.h>
 #include <Base/algo.h>
 #include <Base/StackAllocator.h>
 #include <RoutedIO/RoutedIO.h>
@@ -424,129 +424,134 @@ int Fetching::ReadDirAttributesBulk(routedio::PosixIOInterface &_io,
         if( !_cb_fetch(retcount) )
             return 0;
 
-        const char *entry_start = attr_buf;
-        for( int index = 0; index < retcount; index++ ) {
+        nc::base::BulkAttrBatch batch{attr_buf, call_buf_size, retcount};
+        nc::base::BulkAttrEntry entry;
+        while( batch.Next(entry) ) {
             if( _max_entries != 0 && processed_entries >= _max_entries )
                 return 0;
-            const char *field = entry_start;
-            const uint32_t length = *reinterpret_cast<const uint32_t *>(field);
-            field += sizeof(uint32_t);
 
-            entry_start += length;
-
-            const attribute_set_t returned = *reinterpret_cast<const attribute_set_t *>(field);
-            field += sizeof(attribute_set_t);
-
-            if( returned.commonattr & ATTR_CMN_ERROR ) {
+            if( entry.ReadError() != 0 )
                 continue;
-            }
 
-            if( returned.commonattr & ATTR_CMN_NAME ) {
-                params.filename = field + reinterpret_cast<const attrreference_t *>(field)->attr_dataoffset;
-                field += sizeof(attrreference_t);
-            }
-            else
+            const char *filename_cstr = nullptr;
+            if( !entry.HasCommon(ATTR_CMN_NAME) || entry.ReadStringRef(&filename_cstr).empty() ||
+                filename_cstr == nullptr )
                 continue; // can't work without filename
+            params.filename = filename_cstr;
 
-            if( returned.commonattr & ATTR_CMN_DEVID ) {
-                params.dev = *reinterpret_cast<const dev_t *>(field);
-                field += sizeof(dev_t);
+            if( entry.HasCommon(ATTR_CMN_DEVID) ) {
+                if( !entry.Read(params.dev) )
+                    continue;
             }
 
             params.mode = 0;
-            if( returned.commonattr & ATTR_CMN_OBJTYPE ) {
-                params.mode = VNodeToUnixMode(*reinterpret_cast<const fsobj_type_t *>(field));
-                field += sizeof(fsobj_type_t);
+            if( entry.HasCommon(ATTR_CMN_OBJTYPE) ) {
+                fsobj_type_t obj_type = VNON;
+                if( !entry.Read(obj_type) )
+                    continue;
+                params.mode = VNodeToUnixMode(obj_type);
             }
 
-            if( returned.commonattr & ATTR_CMN_CRTIME ) {
-                params.crt_time = reinterpret_cast<const struct timespec *>(field)->tv_sec;
-                field += sizeof(timespec);
+            if( entry.HasCommon(ATTR_CMN_CRTIME) ) {
+                timespec ts{};
+                if( !entry.Read(ts) )
+                    continue;
+                params.crt_time = ts.tv_sec;
             }
             else {
                 params.crt_time = 0;
             }
 
-            if( returned.commonattr & ATTR_CMN_MODTIME ) {
-                params.mod_time = reinterpret_cast<const struct timespec *>(field)->tv_sec;
-                field += sizeof(timespec);
+            if( entry.HasCommon(ATTR_CMN_MODTIME) ) {
+                timespec ts{};
+                if( !entry.Read(ts) )
+                    continue;
+                params.mod_time = ts.tv_sec;
             }
             else {
                 params.mod_time = 0;
             }
 
-            if( returned.commonattr & ATTR_CMN_CHGTIME ) {
-                params.chg_time = reinterpret_cast<const struct timespec *>(field)->tv_sec;
-                field += sizeof(timespec);
+            if( entry.HasCommon(ATTR_CMN_CHGTIME) ) {
+                timespec ts{};
+                if( !entry.Read(ts) )
+                    continue;
+                params.chg_time = ts.tv_sec;
             }
             else {
                 params.chg_time = 0;
             }
 
-            if( returned.commonattr & ATTR_CMN_ACCTIME ) {
-                params.acc_time = reinterpret_cast<const struct timespec *>(field)->tv_sec;
-                field += sizeof(timespec);
+            if( entry.HasCommon(ATTR_CMN_ACCTIME) ) {
+                timespec ts{};
+                if( !entry.Read(ts) )
+                    continue;
+                params.acc_time = ts.tv_sec;
             }
             else {
                 params.acc_time = 0;
             }
 
-            if( returned.commonattr & ATTR_CMN_OWNERID ) {
-                params.uid = *reinterpret_cast<const uid_t *>(field);
-                field += sizeof(uid_t);
+            if( entry.HasCommon(ATTR_CMN_OWNERID) ) {
+                if( !entry.Read(params.uid) )
+                    continue;
             }
             else {
                 params.uid = 0;
             }
 
-            if( returned.commonattr & ATTR_CMN_GRPID ) {
-                params.gid = *reinterpret_cast<const gid_t *>(field);
-                field += sizeof(gid_t);
+            if( entry.HasCommon(ATTR_CMN_GRPID) ) {
+                if( !entry.Read(params.gid) )
+                    continue;
             }
             else {
                 params.gid = 0;
             }
 
-            if( returned.commonattr & ATTR_CMN_ACCESSMASK ) {
-                params.mode |= *reinterpret_cast<const u_int32_t *>(field) & (~S_IFMT);
-                field += sizeof(u_int32_t);
+            if( entry.HasCommon(ATTR_CMN_ACCESSMASK) ) {
+                u_int32_t access = 0;
+                if( !entry.Read(access) )
+                    continue;
+                params.mode |= access & (~S_IFMT);
             }
 
-            if( returned.commonattr & ATTR_CMN_FLAGS ) {
-                params.flags = *reinterpret_cast<const u_int32_t *>(field);
-                field += sizeof(u_int32_t);
+            if( entry.HasCommon(ATTR_CMN_FLAGS) ) {
+                if( !entry.Read(params.flags) )
+                    continue;
             }
             else {
                 params.flags = 0;
             }
 
-            if( returned.commonattr & ATTR_CMN_FILEID ) {
-                params.inode = *reinterpret_cast<const u_int64_t *>(field);
-                field += sizeof(uint64_t);
+            if( entry.HasCommon(ATTR_CMN_FILEID) ) {
+                if( !entry.Read(params.inode) )
+                    continue;
             }
             else {
                 params.inode = 0;
             }
 
-            if( returned.commonattr & ATTR_CMN_ADDEDTIME ) {
-                params.add_time = reinterpret_cast<const struct timespec *>(field)->tv_sec;
-                field += sizeof(timespec);
+            if( entry.HasCommon(ATTR_CMN_ADDEDTIME) ) {
+                timespec ts{};
+                if( !entry.Read(ts) )
+                    continue;
+                params.add_time = ts.tv_sec;
             }
             else {
                 params.add_time = -1;
             }
 
-            if( returned.fileattr & ATTR_FILE_DATALENGTH ) {
-                params.size = *reinterpret_cast<const off_t *>(field);
-                field += sizeof(off_t);
+            if( entry.HasFile(ATTR_FILE_DATALENGTH) ) {
+                if( !entry.Read(params.size) )
+                    continue;
             }
             else {
                 params.size = -1;
             }
 
-            if( returned.forkattr & ATTR_CMNEXT_EXT_FLAGS ) {
-                params.ext_flags = *reinterpret_cast<const uint64_t *>(field);
-                field += sizeof(uint64_t);
+            if( entry.HasFork(ATTR_CMNEXT_EXT_FLAGS) ) {
+                if( !entry.Read(params.ext_flags) )
+                    continue;
             }
             else {
                 params.ext_flags = 0;
