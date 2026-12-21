@@ -1,5 +1,16 @@
 # What's New in NC Fork
 
+## Version 2.1.1a (21 Dec 2026)
+
+A follow-up patch release to 2.1.1 with coordinated pasteboard/drop reads, sandboxed external reveal fixes, and a terminal PTY drain race fix.
+
+### Fixes
+- **Coordinated File Reads for Pasted & Dropped Files** (contributed by `@meichengg` in #20, refined in #21): Uses `NSFileCoordinator` during copy preflight so files and folders pasted or dragged from apps that publish empty placeholders (e.g. RDP clients such as Royal TSX / FreeRDP) transfer their real contents instead of 0-byte placeholders, with cancellation support, adaptive batching (up to 256 items), and zero overhead for in-app copy/paste (`NSPasteboardNameGeneral` is tracked separately from macOS Services pasteboards).
+- **External `NSFileViewer` ("Show in Finder") Reveal from Sandboxed Apps** (#21): Declared `public.item` (`Viewer` / `None`) in `Info.plist` so sandboxed apps (e.g. Keka) can reveal files without `-10820` (`kLSAppDoesNotClaimTypeErr`) or polluting Open With. Added `'misc'/'mvis'` Apple Event handling, fixed cold-launch reveal drain ordering, normalized trailing slashes and excluded macOS packages in `ServicesHandler`, deminiaturized and activated windows on external reveal, and re-registered with Launch Services when enabling default file viewer.
+- **Integrated Terminal PTY Exit Drain Race** (#21): Drained remaining buffered PTY master output in `ShellTask::OnShellDied()` before cancelling the read dispatch source so output from fast-exiting shells is never lost.
+
+This build is signed with an Apple Development certificate (team 359W39ZS37) and is not notarised. On the first launch allow it in System Settings → Privacy & Security ("Open Anyway"), or remove the quarantine attribute (`xattr -dr com.apple.quarantine "/Applications/NC Fork.app"`) after verifying the published SHA256. Administrator Mode works: the privileged helper is signed with the same certificate.
+
 ## Version 2.1.1 (21 Dec 2026)
 
 ### Platform Requirement
