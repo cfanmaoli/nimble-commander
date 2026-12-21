@@ -8,13 +8,15 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <optional>
 
 namespace nc::panel {
 
 using namespace std::literals;
 
-static NSString *g_WrittenPasteboardName = nil;
-static NSInteger g_WrittenChangeCount = 0;
+static std::optional<NSInteger> g_WrittenGeneralChangeCount;
+static NSString *g_WrittenOtherPasteboardName = nil;
+static NSInteger g_WrittenOtherChangeCount = 0;
 
 bool PasteboardSupport::WriteURLSPBoard(const std::vector<VFSListingItem> &_items, NSPasteboard *_pasteboard)
 {
@@ -40,15 +42,24 @@ bool PasteboardSupport::WriteURLSPBoard(const std::vector<VFSListingItem> &_item
     if( ![_pasteboard writeObjects:urls] )
         return false;
 
-    g_WrittenPasteboardName = _pasteboard.name;
-    g_WrittenChangeCount = _pasteboard.changeCount;
+    if( [_pasteboard.name isEqualToString:NSPasteboardNameGeneral] ) {
+        g_WrittenGeneralChangeCount = _pasteboard.changeCount;
+    }
+    else {
+        g_WrittenOtherPasteboardName = _pasteboard.name;
+        g_WrittenOtherChangeCount = _pasteboard.changeCount;
+    }
     return true;
 }
 
 bool PasteboardSupport::HoldsWrittenURLs(NSPasteboard *_pasteboard)
 {
-    return g_WrittenPasteboardName != nil && [_pasteboard.name isEqualToString:g_WrittenPasteboardName] &&
-           _pasteboard.changeCount == g_WrittenChangeCount;
+    if( !_pasteboard )
+        return false;
+    if( [_pasteboard.name isEqualToString:NSPasteboardNameGeneral] )
+        return g_WrittenGeneralChangeCount.has_value() && _pasteboard.changeCount == *g_WrittenGeneralChangeCount;
+    return g_WrittenOtherPasteboardName != nil && [_pasteboard.name isEqualToString:g_WrittenOtherPasteboardName] &&
+           _pasteboard.changeCount == g_WrittenOtherChangeCount;
 }
 
 static bool IsCancellation(NSError *_error)
@@ -59,9 +70,14 @@ static bool IsCancellation(NSError *_error)
 // Waits until a coordinated read of the items is granted, i.e. until their presenters have relinquished them.
 static bool WaitForCoordinatedReading(NSArray<NSURL *> *_urls, const VFSCancelChecker &_cancel_checker)
 {
+    if( _cancel_checker != nullptr && _cancel_checker() )
+        return false;
+    if( _urls.count == 0 )
+        return true;
+
     static NSOperationQueue *const queue = [] {
         NSOperationQueue *const q = [[NSOperationQueue alloc] init];
-        q.name = @"com.magnumbytes.nimblecommander.coordinated-reading";
+        q.name = @"io.github.cfanmaoli.NCFork.coordinated-reading";
         return q;
     }();
 
@@ -127,6 +143,8 @@ bool PasteboardSupport::CoordinateReading(NSArray<NSURL *> *_urls, const VFSCanc
     NSMutableArray<NSURL *> *const files = [[NSMutableArray alloc] init];
     NSMutableArray<NSURL *> *const placeholders = [[NSMutableArray alloc] init];
     for( NSURL *const url in _urls ) {
+        if( _cancel_checker != nullptr && _cancel_checker() )
+            return false;
         if( !url.isFileURL )
             continue;
         NSDictionary<NSURLResourceKey, id> *const values = [url resourceValuesForKeys:keys error:nil];
@@ -143,8 +161,13 @@ bool PasteboardSupport::CoordinateReading(NSArray<NSURL *> *_urls, const VFSCanc
         }
     }
 
-    if( files.count != 0 && !WaitForCoordinatedReading(files, _cancel_checker) )
-        return false;
+    constexpr NSUInteger max_batch = 256;
+    for( NSUInteger first = 0; first < files.count; ) {
+        const NSUInteger count = std::min(max_batch, files.count - first);
+        if( !WaitForCoordinatedReading([files subarrayWithRange:NSMakeRange(first, count)], _cancel_checker) )
+            return false;
+        first += count;
+    }
 
     // Start with a single placeholder and take more of them at once while the presenters respond quickly. A slow
     // response means that the contents was actually transferred, e.g. by an RDP client, so go back to one at a time
@@ -156,7 +179,7 @@ bool PasteboardSupport::CoordinateReading(NSArray<NSURL *> *_urls, const VFSCanc
         if( !WaitForCoordinatedReading([placeholders subarrayWithRange:NSMakeRange(first, count)], _cancel_checker) )
             return false;
         first += count;
-        batch = std::chrono::steady_clock::now() - started < 100ms ? std::min<NSUInteger>(batch * 2, 256) : 1;
+        batch = std::chrono::steady_clock::now() - started < 100ms ? std::min<NSUInteger>(batch * 2, max_batch) : 1;
     }
     return true;
 }
