@@ -2,6 +2,7 @@
 #include "Tests.h"
 #include <NimbleCommander/States/FilePanels/Helpers/Pasteboard.h>
 #include <Cocoa/Cocoa.h>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <string>
@@ -18,15 +19,22 @@ using namespace std::literals;
 - (instancetype)initWithURL:(NSURL *)_url contents:(NSData *)_contents;
 @property(nonatomic) dispatch_semaphore_t gate;     // if set, the contents is provided only after it's signalled
 @property(nonatomic) dispatch_semaphore_t provided; // if set, it's signalled once the contents is provided
+@property(nonatomic, readonly) bool entered;        // true once relinquishPresentedItemToReader: has been entered
 @end
 
 @implementation NCPasteboardSupportUTPlaceholder {
     NSURL *m_URL;
     NSData *m_Contents;
     NSOperationQueue *m_Queue;
+    std::atomic<bool> m_Entered;
 }
 @synthesize gate;
 @synthesize provided;
+
+- (bool)entered
+{
+    return m_Entered.load(std::memory_order_acquire);
+}
 
 - (instancetype)initWithURL:(NSURL *)_url contents:(NSData *)_contents
 {
@@ -52,6 +60,7 @@ using namespace std::literals;
 
 - (void)relinquishPresentedItemToReader:(void (^)(void (^_Nullable)()))_reader
 {
+    m_Entered.store(true, std::memory_order_release);
     if( self.gate != nil )
         dispatch_semaphore_wait(self.gate, DISPATCH_TIME_FOREVER);
     [m_Contents writeToURL:m_URL atomically:false];
@@ -131,9 +140,8 @@ TEST_CASE(PREFIX "CoordinateReading stops waiting once cancelled")
     placeholder.provided = dispatch_semaphore_create(0);
 
     const auto started = std::chrono::steady_clock::now();
-    const bool done = PasteboardSupport::CoordinateReading(@[URLFor(dir.directory / "file.txt")], [started] {
-        return std::chrono::steady_clock::now() - started > 200ms;
-    });
+    const bool done = PasteboardSupport::CoordinateReading(@[URLFor(dir.directory / "file.txt")],
+                                                           [placeholder] { return placeholder.entered; });
     const auto elapsed = std::chrono::steady_clock::now() - started;
 
     dispatch_semaphore_signal(placeholder.gate);

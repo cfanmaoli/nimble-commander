@@ -2,6 +2,8 @@
 #include "ServicesHandler.h"
 #include <NimbleCommander/States/FilePanels/PanelController.h>
 #include <Utility/StringExtras.h>
+#include <algorithm>
+#include <filesystem>
 
 namespace nc::core {
 
@@ -46,30 +48,65 @@ void ServicesHandler::GoToFolder(const std::string &_path)
     m_Navigator(ctx);
 }
 
+static std::string NormalizePath(std::string_view _path)
+{
+    while( _path.size() > 1 && _path.back() == '/' )
+        _path.remove_suffix(1);
+    return std::string{_path};
+}
+
+static std::vector<std::string> ExtractPaths(NSArray<NSString *> *_paths)
+{
+    std::vector<std::string> paths;
+    for( NSString *path_string in _paths ) {
+        // WTF Cocoa??
+        if( [path_string isEqualToString:@"YES"] )
+            continue;
+        if( auto fs = path_string.fileSystemRepresentationSafe )
+            paths.emplace_back(fs);
+    }
+    return paths;
+}
+
 static std::pair<std::string, std::vector<std::string>>
 ExtractFirstDirectoryAndFilenamesInside(const std::vector<std::string> &_paths)
 {
     std::string directory;
     std::vector<std::string> filenames;
-    for( auto &i : _paths ) {
+    for( const auto &i : _paths ) {
         if( i.empty() )
             continue;
 
-        const std::filesystem::path p = i;
-        if( directory.empty() ) {
-            directory = p.filename() == "" ? p.parent_path().parent_path() : // .../abra/cadabra/ -> .../abra/cadabra
-                            p.parent_path();                                 // .../abra/cadabra  -> .../abra
-        }
-        if( i.front() == '/' && i.back() != '/' && i != "/" )
-            filenames.emplace_back(std::filesystem::path(i).filename());
+        const std::string normalized = NormalizePath(i);
+        if( normalized.front() != '/' || normalized == "/" )
+            continue;
+
+        const std::filesystem::path p = normalized;
+        const std::string parent = p.parent_path().native();
+        const std::string filename = p.filename().native();
+        if( parent.empty() || filename.empty() )
+            continue;
+
+        if( directory.empty() )
+            directory = parent;
+        if( parent == directory )
+            filenames.emplace_back(filename);
     }
 
     return std::make_pair(std::move(directory), std::move(filenames));
 }
 
-static bool IsASingleDirectoryPath(const std::vector<std::string> &_paths, VFSHost &_native_host)
+static bool IsASingleRegularDirectoryPath(const std::vector<std::string> &_paths, VFSHost &_native_host)
 {
-    return _paths.size() == 1 && _native_host.IsDirectory(_paths[0], 0);
+    if( _paths.size() != 1 )
+        return false;
+    const std::string normalized = NormalizePath(_paths[0]);
+    if( !_native_host.IsDirectory(normalized, 0) )
+        return false;
+    if( normalized == "/" )
+        return true;
+    NSString *const ns_path = [NSString stringWithUTF8String:normalized.c_str()];
+    return ns_path == nil || ![NSWorkspace.sharedWorkspace isFilePackageAtPath:ns_path];
 }
 
 void ServicesHandler::RevealItem(NSPasteboard *_pboard,
@@ -89,33 +126,33 @@ void ServicesHandler::RevealItem(NSPasteboard *_pboard,
 
 void ServicesHandler::OpenFiles(NSArray<NSString *> *_paths)
 {
-    std::vector<std::string> paths;
-    for( NSString *path_string in _paths ) {
-        // WTF Cocoa??
-        if( [path_string isEqualToString:@"YES"] )
-            continue;
-        if( auto fs = path_string.fileSystemRepresentationSafe )
-            paths.emplace_back(fs);
-    }
-
-    if( IsASingleDirectoryPath(paths, *m_NativeHost) )
-        GoToFolder(paths[0]);
+    const auto paths = ExtractPaths(_paths);
+    if( IsASingleRegularDirectoryPath(paths, *m_NativeHost) )
+        GoToFolder(NormalizePath(paths[0]));
     else
         RevealItems(paths);
+}
+
+void ServicesHandler::RevealFiles(NSArray<NSString *> *_paths)
+{
+    RevealItems(ExtractPaths(_paths));
 }
 
 void ServicesHandler::RevealItems(const std::vector<std::string> &_paths)
 {
     auto [directory, filenames] = ExtractFirstDirectoryAndFilenamesInside(_paths);
-    if( directory.empty() || filenames.empty() )
+    if( directory.empty() || filenames.empty() ) {
+        if( std::ranges::any_of(_paths, [](const std::string &_p) { return NormalizePath(_p) == "/"; }) )
+            GoToFolder("/");
         return;
+    }
 
     const auto ctx = std::make_shared<panel::DirectoryChangeRequest>();
-    ctx->RequestedDirectory = directory;
+    ctx->RequestedDirectory = std::move(directory);
     ctx->VFS = m_NativeHost;
     ctx->RequestFocusedEntry = filenames.front();
     if( filenames.size() > 1 )
-        ctx->RequestSelectedEntries = filenames;
+        ctx->RequestSelectedEntries = std::move(filenames);
     ctx->InitiatedByUser = true;
     m_Navigator(ctx);
 }
