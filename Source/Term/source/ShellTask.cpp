@@ -11,6 +11,7 @@
 #include <Utility/PathManip.h>
 #include <Utility/SystemInformation.h>
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -247,6 +248,7 @@ struct ShellTask::Impl {
     void OnCwdSourceData();
     void OnCwdSourceCancellation();
     void OnShellDied();
+    void DrainMasterOutput();
     void ProcessPwdPrompt(const void *_d, int _sz);
     void DoCalloutOnChildOutput(const void *_d, size_t _sz);
     void DoOnPwdPromptCallout(std::string_view _cwd, bool _changed) const;
@@ -920,6 +922,48 @@ void ShellTask::Impl::DoCleanUp()
     SetState(TaskState::Inactive);
 }
 
+void ShellTask::Impl::DrainMasterOutput()
+{
+    dispatch_assert_background_queue();
+    if( master_fd < 0 )
+        return;
+
+    constexpr size_t input_sz = 8192;
+    constexpr size_t max_drain_bytes = 256uz * 1024;
+    std::array<char, input_sz> input{};
+    size_t total_drained = 0;
+
+    while( total_drained < max_drain_bytes ) {
+        ssize_t have_read = 0;
+        int read_errno = 0;
+        {
+            const auto write_lock = std::lock_guard{master_write_lock};
+            const int flags = fcntl(master_fd, F_GETFL);
+            if( flags < 0 )
+                break;
+            if( (flags & O_NONBLOCK) == 0 && fcntl(master_fd, F_SETFL, flags | O_NONBLOCK) != 0 )
+                break;
+            have_read = read(master_fd, input.data(), input.size());
+            if( have_read < 0 )
+                read_errno = errno;
+            if( (flags & O_NONBLOCK) == 0 )
+                fcntl(master_fd, F_SETFL, flags);
+        }
+
+        if( have_read > 0 ) {
+            total_drained += static_cast<size_t>(have_read);
+            Log::Trace("DrainMasterOutput() drained {} bytes", have_read);
+            if( !temporary_suppressed ) {
+                DoCalloutOnChildOutput(input.data(), static_cast<size_t>(have_read));
+            }
+            continue;
+        }
+        if( have_read < 0 && read_errno == EINTR )
+            continue;
+        break;
+    }
+}
+
 void ShellTask::Impl::OnShellDied()
 {
     dispatch_assert_background_queue();
@@ -930,6 +974,9 @@ void ShellTask::Impl::OnShellDied()
         return; // wtf this even is??
     if( state == TaskState::Dead || state == TaskState::Inactive )
         return; // guard against competing calls from two GCD callbacks (master and cwd fds)
+
+    // cwd_source EOF can arrive on io_queue before master_source reads the shell's final buffered PTY output.
+    DrainMasterOutput();
 
     SetState(TaskState::Dead);
 
