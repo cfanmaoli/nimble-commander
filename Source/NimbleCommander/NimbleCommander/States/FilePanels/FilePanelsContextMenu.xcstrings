@@ -1,330 +1,341 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-    "Put Back" : {
-      "comment" : "Menu item title to restore an item from the trash",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Put Back"
+  "sourceLanguage": "en",
+  "strings": {
+    "<None>": {
+      "comment": "Menu item for case when no handlers are available, for English is '<None>'",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "<无>"
+          }
+        }
+      }
+    },
+    "Add to File Collector": {
+      "comment": "Menu item title to add selected items to File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加到文件收集箱"
+          }
+        }
+      }
+    },
+    "Always Open With": {
+      "comment": "Submenu title to choose app to always open with, for English is 'Always Open With'",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "始终以此方式打开"
+          }
+        }
+      }
+    },
+    "App Store...": {
+      "comment": "Menu item to choose an app from MAS",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Store…"
+          }
+        }
+      }
+    },
+    "Compress": {
+      "comment": "Compress some items here",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩"
+          }
+        }
+      }
+    },
+    "Compress %lu Items": {
+      "comment": "Compress some items here",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩 %lu 个项目"
+          }
+        }
+      }
+    },
+    "Compress %lu Items in Opposite Panel": {
+      "comment": "Compress some items",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在对面面板中压缩 %lu 个项目"
+          }
+        }
+      }
+    },
+    "Compress in Opposite Panel": {
+      "comment": "Compress some items",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在对面面板中压缩"
+          }
+        }
+      }
+    },
+    "Compress “%@”": {
+      "comment": "Compress one item here",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩“%@”"
+          }
+        }
+      }
+    },
+    "Compress “%@” in Opposite Panel": {
+      "comment": "Compress one item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在对面面板中压缩“%@”"
+          }
+        }
+      }
+    },
+    "Copy %d Items": {
+      "comment": "Copy many items",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝 %d 个项目"
+          }
+        }
+      }
+    },
+    "Copy %lu Items": {
+      "comment": "Copy many items",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝 %lu 个项目"
+          }
+        }
+      }
+    },
+    "Copy %lu Items as Pathnames": {
+      "comment": "Copy many items as plain-text pathnames",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 %lu 个项目作为路径名拷贝"
+          }
+        }
+      }
+    },
+    "Copy “%@”": {
+      "comment": "Copy one item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝“%@”"
+          }
+        }
+      }
+    },
+    "Copy “%@” as Pathname": {
+      "comment": "Copy one item as a plain-text pathname",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将“%@”作为路径名拷贝"
+          }
+        }
+      }
+    },
+    "Delete Permanently": {
+      "comment": "Menu item title to delete file, for English is 'Delete Permanently'",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "永久删除"
+          }
+        }
+      }
+    },
+    "Duplicate": {
+      "comment": "Duplicate an item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制"
+          }
+        }
+      }
+    },
+    "Execute in Terminal": {
+      "comment": "Menu item title for running an executable script or binary in the built-in terminal",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Execute in Terminal"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "放回原处"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在终端中运行"
           }
         }
       }
     },
-    "<None>" : {
-      "comment" : "Menu item for case when no handlers are available, for English is '<None>'",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "<无>"
+    "Fetching...": {
+      "comment": "Menu item for indicating that fetching process is in progress",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在获取…"
           }
         }
       }
     },
-    "Always Open With" : {
-      "comment" : "Submenu title to choose app to always open with, for English is 'Always Open With'",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "始终以此方式打开"
+    "Move to Trash": {
+      "comment": "Menu item title to move to trash, for English is 'Move to Trash'",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到废纸篓"
           }
         }
       }
     },
-    "App Store..." : {
-      "comment" : "Menu item to choose an app from MAS",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App Store…"
+    "Open": {
+      "comment": "Menu item title for opening a file by default, for English is 'Open'",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开"
           }
         }
       }
     },
-    "Compress" : {
-      "comment" : "Compress some items here",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "压缩"
+    "Open With": {
+      "comment": "Submenu title to choose app to open with, for English is 'Open With'",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开方式"
           }
         }
       }
     },
-    "Compress “%@”" : {
-      "comment" : "Compress one item here",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "压缩“%@”"
+    "Other...": {
+      "comment": "Menu item to choose other app to open with, for English is 'Other...'",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他…"
           }
         }
       }
     },
-    "Compress “%@” in Opposite Panel" : {
-      "comment" : "Compress one item",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在对面面板中压缩“%@”"
-          }
-        }
-      }
-    },
-    "Compress %lu Items" : {
-      "comment" : "Compress some items here",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "压缩 %lu 个项目"
-          }
-        }
-      }
-    },
-    "Compress %lu Items in Opposite Panel" : {
-      "comment" : "Compress some items",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在对面面板中压缩 %lu 个项目"
-          }
-        }
-      }
-    },
-    "Compress in Opposite Panel" : {
-      "comment" : "Compress some items",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在对面面板中压缩"
-          }
-        }
-      }
-    },
-    "Copy “%@”" : {
-      "comment" : "Copy one item",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拷贝“%@”"
-          }
-        }
-      }
-    },
-    "Copy %d Items" : {
-      "comment" : "Copy many items",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拷贝 %d 个项目"
-          }
-        }
-      }
-    },
-    "Copy %lu Items" : {
-      "comment" : "Copy many items",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拷贝 %lu 个项目"
-          }
-        }
-      }
-    },
-    "Copy %lu Items as Pathnames" : {
-      "comment" : "Copy many items as plain-text pathnames",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将 %lu 个项目作为路径名拷贝"
-          }
-        }
-      }
-    },
-    "Copy “%@” as Pathname" : {
-      "comment" : "Copy one item as a plain-text pathname",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将“%@”作为路径名拷贝"
-          }
-        }
-      }
-    },
-    "default" : {
-      "comment" : "Menu item postfix marker for default apps to open with, for English is 'default'",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "默认"
-          }
-        }
-      }
-    },
-    "Delete Permanently" : {
-      "comment" : "Menu item title to delete file, for English is 'Delete Permanently'",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "永久删除"
-          }
-        }
-      }
-    },
-    "Duplicate" : {
-      "comment" : "Duplicate an item",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "复制"
-          }
-        }
-      }
-    },
-    "Fetching..." : {
-      "comment" : "Menu item for indicating that fetching process is in progress",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在获取…"
-          }
-        }
-      }
-    },
-    "Move to Trash" : {
-      "comment" : "Menu item title to move to trash, for English is 'Move to Trash'",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移到废纸篓"
-          }
-        }
-      }
-    },
-    "Open" : {
-      "comment" : "Menu item title for opening a file by default, for English is 'Open'",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开"
-          }
-        }
-      }
-    },
-    "Open With" : {
-      "comment" : "Submenu title to choose app to open with, for English is 'Open With'",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开方式"
-          }
-        }
-      }
-    },
-    "Other..." : {
-      "comment" : "Menu item to choose other app to open with, for English is 'Other...'",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他…"
-          }
-        }
-      }
-    },
-    "Share" : {
-      "comment" : "Share submenu title",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "共享"
-          }
-        }
-      }
-    },
-    "Tags" : {
-      "comment" : "Tags submenu title",
-      "extractionState" : "manual",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "标签"
-          }
-        }
-      }
-    },
-    "Execute in Terminal" : {
-      "comment" : "Menu item title for running an executable script or binary in the built-in terminal",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Execute in Terminal"
+    "Put Back": {
+      "comment": "Menu item title to restore an item from the trash",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put Back"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在终端中运行"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放回原处"
+          }
+        }
+      }
+    },
+    "Share": {
+      "comment": "Share submenu title",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享"
+          }
+        }
+      }
+    },
+    "Tags": {
+      "comment": "Tags submenu title",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标签"
+          }
+        }
+      }
+    },
+    "default": {
+      "comment": "Menu item postfix marker for default apps to open with, for English is 'default'",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认"
           }
         }
       }
     }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

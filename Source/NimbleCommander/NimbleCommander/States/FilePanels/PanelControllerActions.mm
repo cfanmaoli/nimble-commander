@@ -3,6 +3,7 @@
 #include "PanelControllerActionsDispatcher.h"
 #include "Actions/CopyFilePaths.h"
 #include "Actions/AddToFavorites.h"
+#include "Actions/FileCollectorActions.h"
 #include "Actions/GoToFolder.h"
 #include "Actions/EjectVolume.h"
 #include "Actions/ShowVolumeInformation.h"
@@ -66,6 +67,7 @@ PanelActionsMap BuildPanelActionsMap(nc::config::Config &_global_config,
     add(@selector(OnSpotlightSearch:), new SpotlightSearch);
     add(@selector(OnDuplicate:), new Duplicate{_global_config});
     add(@selector(OnAddToFavorites:), new AddToFavorites);
+    add(@selector(OnAddToFileCollector:), new AddToFileCollector);
     add(@selector(OnCalculateSizes:), new CalculateSizes);
     add(@selector(OnCalculateAllSizes:), new CalculateAllSizes);
     add(@selector(OnQuickNewFile:), new MakeNewFile);

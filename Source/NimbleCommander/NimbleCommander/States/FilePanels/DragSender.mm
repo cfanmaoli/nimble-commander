@@ -83,6 +83,23 @@ void DragSender::Start(NSView *_from_view, NSEvent *_via_event, int _dragged_pan
     auto vfs_items = Impl::ComposeItemsForDragging(_dragged_panel_item_sorted_index, m_Panel.data);
     if( vfs_items.empty() )
         return;
+    const auto &lead_item = clicked_item ? clicked_item : vfs_items.front();
+    StartWithItems(
+        _from_view, _via_event, m_Panel, std::move(vfs_items), lead_item, m_IconCallback, m_NativeHost, false, nullptr);
+}
+
+FilesDraggingSource *DragSender::StartWithItems(NSView *_from_view,
+                                                NSEvent *_via_event,
+                                                PanelController *_source_controller,
+                                                std::vector<VFSListingItem> _vfs_items,
+                                                const VFSListingItem &_lead_item,
+                                                const IconCallback &_icon_callback,
+                                                nc::vfs::NativeHost &_native_vfs,
+                                                bool _prefers_copy_by_default,
+                                                std::function<void(std::vector<std::string>)> _on_move_completed)
+{
+    if( _vfs_items.empty() )
+        return nil;
 
     const NSPoint cursor = [_from_view convertPoint:_via_event.locationInWindow fromView:nil];
     const CGFloat origin_x = std::floor(cursor.x + kCursorOffsetRight);
@@ -92,16 +109,18 @@ void DragSender::Start(NSView *_from_view, NSEvent *_via_event, int _dragged_pan
 
     NSAppearance *const appearance = _from_view.effectiveAppearance ?: NSApp.effectiveAppearance;
 
-    const size_t total_count = vfs_items.size();
+    const size_t total_count = _vfs_items.size();
     const bool allow_external = total_count <= Impl::kMaxExternalDragItems;
 
-    const auto dragging_source = [[FilesDraggingSource alloc] initWithSourceController:m_Panel];
-    [dragging_source setItems:std::move(vfs_items) allowExternalDrop:allow_external];
+    const auto dragging_source = [[FilesDraggingSource alloc] initWithSourceController:_source_controller];
+    dragging_source.prefersCopyByDefault = _prefers_copy_by_default;
+    dragging_source.onMoveCompleted = std::move(_on_move_completed);
+    [dragging_source setItems:std::move(_vfs_items) allowExternalDrop:allow_external];
 
     const auto &items = dragging_source.items;
-    const auto &lead_item = clicked_item ? clicked_item : items.front();
-    NSImage *const lead_icon = m_IconCallback(lead_item);
-    NSString *const card_label = lead_item.DisplayNameNS();
+    const auto &effective_lead = _lead_item ? _lead_item : items.front();
+    NSImage *const lead_icon = _icon_callback ? _icon_callback(effective_lead) : nil;
+    NSString *const card_label = effective_lead.DisplayNameNS();
     const size_t badge_count = total_count > 1 ? total_count : 0;
 
     // Always render a single compact floating pill card (O(1) bitmap work and minimal target obstruction).
@@ -118,7 +137,7 @@ void DragSender::Start(NSView *_from_view, NSEvent *_via_event, int _dragged_pan
                     ? static_cast<id<NSPasteboardWriting>>(MakePrivateDragPasteboardItem())
                     : static_cast<id<NSPasteboardWriting>>([[PanelDraggingFilePromiseProvider alloc]
                           initWithItem:item
-                            nativeHost:m_NativeHost.SharedPtr()]);
+                            nativeHost:_native_vfs.SharedPtr()]);
             NSDraggingItem *const drag_item = [[NSDraggingItem alloc] initWithPasteboardWriter:writer];
             drag_item.draggingFrame = drag_frame;
             if( idx == 0 ) {
@@ -151,7 +170,9 @@ void DragSender::Start(NSView *_from_view, NSEvent *_via_event, int _dragged_pan
         if( allow_external )
             [dragging_source writeURLsPBoard:session.draggingPasteboard];
         [NSApp preventWindowOrdering];
+        return dragging_source;
     }
+    return nil;
 }
 
 std::vector<VFSListingItem> DragSender::Impl::ComposeItemsForDragging(int _sorted_pos, const data::Model &_data)

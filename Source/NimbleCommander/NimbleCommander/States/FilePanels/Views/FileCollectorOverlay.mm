@@ -1,0 +1,2745 @@
+// Copyright (C) 2026 NC Fork contributors. Subject to GNU General Public License version 3.
+#include "FileCollectorOverlay.h"
+#include "../DragReceiver.h"
+#include "../DragSender.h"
+#include "../FilesDraggingSource.h"
+#include "../Helpers/FileCollectorStorage.h"
+#include "../Helpers/FileCollectorWatcher.h"
+#include "../Helpers/Pasteboard.h"
+#include "../MainWindowFilePanelState.h"
+#include "../PanelAux.h"
+#include "../PanelController.h"
+#include "../PanelView.h"
+#include <Base/CommonPaths.h>
+#include <Base/dispatch_cpp.h>
+#include <CUI/OverlayScrollView.h>
+#include <NimbleCommander/Core/Theming/Theme.h>
+#include <NimbleCommander/Core/Theming/ThemesManager.h>
+#include <NimbleCommander/States/MainWindowController.h>
+#include <Operations/Copying.h>
+#include <Utility/ByteCountFormatter.h>
+#include <Utility/ObjCpp.h>
+#include <Utility/Pinyin.h>
+#include <Utility/StringExtras.h>
+#include <VFS/Native.h>
+#include <QuartzCore/QuartzCore.h>
+#include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <algorithm>
+#include <cmath>
+#include <unordered_map>
+
+using namespace nc::panel;
+
+namespace {
+
+constexpr CGFloat kTabBarHeight = 32.0;
+constexpr CGFloat kFilterBarHeight = 34.0;
+constexpr CGFloat kFooterBarHeight = 34.0;
+constexpr CGFloat kRowHeight = 40.0;
+constexpr CGFloat kDropCornerRadius = 8.0;
+constexpr CGFloat kDragThresholdPt = 5.0;
+
+NSString *Loc(NSString *_key)
+{
+    return [NSBundle.mainBundle localizedStringForKey:_key value:@"" table:nil];
+}
+
+NSString *AbbreviateHomePath(const std::string &_path)
+{
+    const std::string &home = nc::base::CommonPaths::Home();
+    if( !home.empty() ) {
+        std::string home_no_slash = home;
+        while( home_no_slash.size() > 1 && home_no_slash.back() == '/' )
+            home_no_slash.pop_back();
+        if( _path == home_no_slash || _path == home_no_slash + "/" )
+            return @"~/";
+        if( _path.starts_with(home_no_slash + "/") ) {
+            const std::string shortened = "~" + _path.substr(home_no_slash.size());
+            return [NSString stringWithUTF8StdString:shortened];
+        }
+    }
+    return [NSString stringWithUTF8StdString:_path];
+}
+
+NSString *FormatItemSize(const CollectedItem &_item)
+{
+    if( _item.is_dir )
+        return Loc(@"Folder");
+    return ByteCountFormatter::Instance().ToNSString(_item.size, ByteCountFormatter::Adaptive6);
+}
+
+std::u16string FoldLower(const std::string &_utf8)
+{
+    NSString *const ns = [NSString stringWithUTF8StdString:_utf8];
+    if( ns == nil || ns.length == 0 )
+        return {};
+    NSString *const folded = [ns lowercaseString];
+    std::u16string out;
+    out.resize(folded.length);
+    [folded getCharacters:reinterpret_cast<unichar *>(out.data()) range:NSMakeRange(0, folded.length)];
+    return out;
+}
+
+bool MatchesFilter(const CollectedItem &_item, const std::u16string &_query_folded, bool _try_pinyin)
+{
+    if( _query_folded.empty() )
+        return true;
+
+    const std::u16string name_folded = FoldLower(_item.filename);
+    if( name_folded.contains(_query_folded) )
+        return true;
+
+    const std::u16string dir_folded = FoldLower(_item.directory);
+    if( dir_folded.contains(_query_folded) )
+        return true;
+
+    if( _try_pinyin ) {
+        const std::u16string name_py = nc::utility::PinyinInitialsPreservingNonIdeographs(name_folded);
+        if( name_py.contains(_query_folded) )
+            return true;
+        const std::u16string dir_py = nc::utility::PinyinInitialsPreservingNonIdeographs(dir_folded);
+        if( dir_py.contains(_query_folded) )
+            return true;
+    }
+    return false;
+}
+
+NSImage *
+IconForCollectedItem(const CollectedItem &_item, NSCache<NSString *, NSImage *> *_cache, bool _badge_overlay = true)
+{
+    NSString *const key =
+        [NSString stringWithFormat:@"%d:%s", _item.is_dir ? 1 : 0, _item.is_dir ? "__dir__" : _item.path.c_str()];
+    NSImage *base = [_cache objectForKey:key];
+    if( base == nil ) {
+        NSString *const ns_path = [NSString stringWithUTF8StdString:_item.path];
+        if( _item.status == CollectedItemStatus::Valid && ns_path != nil ) {
+            base = [NSWorkspace.sharedWorkspace iconForFile:ns_path];
+        }
+        else if( _item.is_dir ) {
+            base = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
+        }
+        else {
+            const NSString *ext = ns_path.pathExtension;
+            if( ext.length > 0 ) {
+                if( UTType *const ut = [UTType typeWithFilenameExtension:const_cast<NSString *>(ext)] )
+                    base = [NSWorkspace.sharedWorkspace iconForContentType:ut];
+            }
+            if( base == nil )
+                base = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeItem];
+        }
+        if( base != nil ) {
+            base = [base copy];
+            base.size = NSMakeSize(24, 24);
+            [_cache setObject:base forKey:key];
+        }
+    }
+
+    if( !_badge_overlay || _item.status == CollectedItemStatus::Valid || _item.status == CollectedItemStatus::Unknown ||
+        base == nil )
+        return base;
+
+    const bool is_unmounted = (_item.status == CollectedItemStatus::Unmounted);
+    NSString *const symbol_name = is_unmounted ? @"eject.circle.fill" : @"exclamationmark.circle.fill";
+    NSColor *const badge_color = is_unmounted ? NSColor.systemOrangeColor : NSColor.systemRedColor;
+
+    return [NSImage
+         imageWithSize:NSMakeSize(24, 24)
+               flipped:NO
+        drawingHandler:^BOOL(NSRect _rect) {
+          [base drawInRect:_rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.45];
+          NSImageSymbolConfiguration *const cfg =
+              [NSImageSymbolConfiguration configurationWithPointSize:10.5 weight:NSFontWeightBold];
+          NSImage *const badge = [[NSImage imageWithSystemSymbolName:symbol_name
+                                            accessibilityDescription:nil] imageWithSymbolConfiguration:cfg];
+          if( badge != nil ) {
+              const NSRect dot_bg = NSMakeRect(12.5, 0.5, 11.0, 11.0);
+              [NSColor.whiteColor setFill];
+              [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot_bg, 0.5, 0.5)] fill];
+              NSImage *const tinted =
+                  [badge imageWithSymbolConfiguration:[NSImageSymbolConfiguration
+                                                          configurationWithHierarchicalColor:badge_color]];
+              [tinted drawInRect:dot_bg fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+          }
+          return YES;
+        }];
+}
+
+std::vector<std::string> ExtractNativePathsFromPasteboard(NSPasteboard *_pb, size_t *_non_native_count)
+{
+    std::vector<std::string> paths;
+    if( _pb == nil )
+        return paths;
+    static NSArray *const classes = @[NSURL.class];
+    static NSDictionary *const opts = @{NSPasteboardURLReadingFileURLsOnlyKey: @YES};
+    NSArray<NSURL *> *const urls = [_pb readObjectsForClasses:classes options:opts];
+    for( NSURL *const url in urls ) {
+        if( url.isFileURL && url.path.length > 0 ) {
+            if( const char *fs = url.path.fileSystemRepresentation )
+                paths.emplace_back(fs);
+        }
+        else if( _non_native_count != nullptr ) {
+            ++(*_non_native_count);
+        }
+    }
+    return paths;
+}
+
+std::vector<std::string> ExtractNativePathsFromDraggingInfo(id<NSDraggingInfo> _info, size_t *_non_native_count)
+{
+    if( const auto src = nc::objc_cast<FilesDraggingSource>(_info.draggingSource) ) {
+        std::vector<std::string> paths;
+        paths.reserve(src.items.size());
+        for( const auto &item : src.items ) {
+            if( item.IsDotDot() )
+                continue;
+            if( item.Host()->IsNativeFS() )
+                paths.push_back(item.Path());
+            else if( _non_native_count != nullptr )
+                ++(*_non_native_count);
+        }
+        return paths;
+    }
+    return ExtractNativePathsFromPasteboard(_info.draggingPasteboard, _non_native_count);
+}
+
+NSColor *MissingTintColor(bool _is_dark)
+{
+    return [NSColor.systemRedColor colorWithAlphaComponent:_is_dark ? 0.14 : 0.08];
+}
+
+NSColor *UnmountedTintColor(bool _is_dark)
+{
+    return [NSColor.systemOrangeColor colorWithAlphaComponent:_is_dark ? 0.14 : 0.08];
+}
+
+bool ThemeIsDark(const nc::Theme &_theme)
+{
+    const NSAppearanceName matched =
+        [_theme.Appearance() bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    return [matched isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+NSButton *MakeCompactIconButton(NSString *_symbol, NSString *_tooltip, id _target, SEL _action)
+{
+    NSButton *const btn = [[NSButton alloc] initWithFrame:NSZeroRect];
+    btn.translatesAutoresizingMaskIntoConstraints = false;
+    btn.bezelStyle = NSBezelStyleAccessoryBarAction;
+    btn.bordered = false;
+    btn.imagePosition = NSImageOnly;
+    NSImageSymbolConfiguration *const cfg = [NSImageSymbolConfiguration configurationWithPointSize:12.0
+                                                                                            weight:NSFontWeightMedium];
+    btn.image = [[NSImage imageWithSystemSymbolName:_symbol
+                           accessibilityDescription:_tooltip] imageWithSymbolConfiguration:cfg];
+    btn.toolTip = _tooltip;
+    btn.target = _target;
+    btn.action = _action;
+    btn.focusRingType = NSFocusRingTypeNone;
+    return btn;
+}
+
+NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
+{
+    NSButton *const btn = [NSButton buttonWithTitle:_title target:_target action:_action];
+    btn.translatesAutoresizingMaskIntoConstraints = false;
+    btn.bezelStyle = NSBezelStyleRounded;
+    btn.controlSize = NSControlSizeSmall;
+    btn.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    return btn;
+}
+
+} // namespace
+
+// ============================================================================
+// NCFileCollectorSeparatorLine
+// ============================================================================
+
+@interface NCFileCollectorSeparatorLine : NSView
+@property(nonatomic, strong) NSColor *lineColor;
+@end
+
+@implementation NCFileCollectorSeparatorLine
+@synthesize lineColor = _lineColor;
+
+- (BOOL)wantsUpdateLayer
+{
+    return true;
+}
+
+- (void)updateLayer
+{
+    self.layer.backgroundColor = (self.lineColor ?: NSColor.separatorColor).CGColor;
+}
+
+- (void)setLineColor:(NSColor *)lineColor
+{
+    _lineColor = lineColor;
+    self.needsDisplay = true;
+}
+
+@end
+
+// ============================================================================
+// NCFileCollectorDropBorderView — matches panel 2pt rounded accent drop frame
+// ============================================================================
+
+@interface NCFileCollectorDropBorderView : NSView
+@property(nonatomic) bool active;
+@property(nonatomic, strong) NSColor *borderColor;
+@end
+
+@implementation NCFileCollectorDropBorderView
+@synthesize active = _active;
+@synthesize borderColor = _borderColor;
+
+- (NSView *)hitTest:(NSPoint) [[maybe_unused]] _point
+{
+    return nil;
+}
+
+- (void)setActive:(bool)active
+{
+    if( _active == active )
+        return;
+    _active = active;
+    self.hidden = !active;
+    self.needsDisplay = true;
+}
+
+- (void)drawRect:(NSRect) [[maybe_unused]] _dirty_rect
+{
+    if( !self.active )
+        return;
+    NSColor *const accent = self.borderColor ?: NSColor.controlAccentColor;
+    const NSRect inset = NSInsetRect(self.bounds, 2.0, 2.0);
+    NSBezierPath *const path = [NSBezierPath bezierPathWithRoundedRect:inset
+                                                               xRadius:kDropCornerRadius
+                                                               yRadius:kDropCornerRadius];
+    [[accent colorWithAlphaComponent:0.08] setFill];
+    [path fill];
+    [accent setStroke];
+    path.lineWidth = 2.0;
+    [path stroke];
+}
+
+@end
+
+// ============================================================================
+// NCFileCollectorEmptyView — dashed tray drop-zone overlay
+// ============================================================================
+
+@interface NCFileCollectorEmptyView : NSView
+- (void)configureWithIcon:(NSString *)_symbol title:(NSString *)_title subtitle:(NSString *)_subtitle;
+- (void)applyTheme:(const nc::Theme &)_theme;
+@end
+
+@implementation NCFileCollectorEmptyView {
+    NSView *m_Card;
+    NSImageView *m_IconView;
+    NSTextField *m_TitleField;
+    NSTextField *m_SubtitleField;
+    CAShapeLayer *m_DashLayer;
+    NSString *m_SymbolName;
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        self.translatesAutoresizingMaskIntoConstraints = false;
+
+        m_Card = [[NSView alloc] initWithFrame:NSZeroRect];
+        m_Card.translatesAutoresizingMaskIntoConstraints = false;
+        m_Card.wantsLayer = true;
+        m_Card.layer.cornerRadius = 12.0;
+
+        m_DashLayer = [CAShapeLayer layer];
+        m_DashLayer.fillColor = NSColor.clearColor.CGColor;
+        m_DashLayer.lineWidth = 1.25;
+        m_DashLayer.lineDashPattern = @[@5, @4];
+        [m_Card.layer addSublayer:m_DashLayer];
+
+        m_IconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
+        m_IconView.translatesAutoresizingMaskIntoConstraints = false;
+        m_IconView.imageScaling = NSImageScaleProportionallyDown;
+
+        m_TitleField = [NSTextField labelWithString:@""];
+        m_TitleField.translatesAutoresizingMaskIntoConstraints = false;
+        m_TitleField.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium];
+        m_TitleField.alignment = NSTextAlignmentCenter;
+
+        m_SubtitleField = [NSTextField wrappingLabelWithString:@""];
+        m_SubtitleField.translatesAutoresizingMaskIntoConstraints = false;
+        m_SubtitleField.font = [NSFont systemFontOfSize:11.5];
+        m_SubtitleField.alignment = NSTextAlignmentCenter;
+        m_SubtitleField.maximumNumberOfLines = 0;
+
+        [self addSubview:m_Card];
+        [m_Card addSubview:m_IconView];
+        [m_Card addSubview:m_TitleField];
+        [m_Card addSubview:m_SubtitleField];
+
+        NSLayoutConstraint *const preferred_w = [m_Card.widthAnchor constraintEqualToConstant:288.0];
+        preferred_w.priority = NSLayoutPriorityDefaultHigh;
+
+        [NSLayoutConstraint activateConstraints:@[
+            [m_Card.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+            [m_Card.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [m_Card.widthAnchor constraintLessThanOrEqualToAnchor:self.widthAnchor constant:-32.0],
+            [m_Card.widthAnchor constraintGreaterThanOrEqualToConstant:210.0],
+            preferred_w,
+
+            [m_IconView.topAnchor constraintEqualToAnchor:m_Card.topAnchor constant:24.0],
+            [m_IconView.centerXAnchor constraintEqualToAnchor:m_Card.centerXAnchor],
+            [m_IconView.widthAnchor constraintEqualToConstant:30.0],
+            [m_IconView.heightAnchor constraintEqualToConstant:30.0],
+
+            [m_TitleField.topAnchor constraintEqualToAnchor:m_IconView.bottomAnchor constant:10.0],
+            [m_TitleField.leadingAnchor constraintEqualToAnchor:m_Card.leadingAnchor constant:20.0],
+            [m_TitleField.trailingAnchor constraintEqualToAnchor:m_Card.trailingAnchor constant:-20.0],
+
+            [m_SubtitleField.topAnchor constraintEqualToAnchor:m_TitleField.bottomAnchor constant:6.0],
+            [m_SubtitleField.leadingAnchor constraintEqualToAnchor:m_Card.leadingAnchor constant:20.0],
+            [m_SubtitleField.trailingAnchor constraintEqualToAnchor:m_Card.trailingAnchor constant:-20.0],
+            [m_SubtitleField.bottomAnchor constraintEqualToAnchor:m_Card.bottomAnchor constant:-24.0],
+        ]];
+    }
+    return self;
+}
+
+- (NSView *)hitTest:(NSPoint) [[maybe_unused]] _point
+{
+    return nil;
+}
+
+- (void)layout
+{
+    [super layout];
+    const CGRect b = m_Card.bounds;
+    if( b.size.width > 2 && b.size.height > 2 ) {
+        CGPathRef path = CGPathCreateWithRoundedRect(CGRectInset(b, 0.75, 0.75), 12.0, 12.0, nullptr);
+        m_DashLayer.path = path;
+        CGPathRelease(path);
+    }
+}
+
+- (void)configureWithIcon:(NSString *)_symbol title:(NSString *)_title subtitle:(NSString *)_subtitle
+{
+    m_SymbolName = [_symbol copy];
+    NSImageSymbolConfiguration *const cfg = [NSImageSymbolConfiguration configurationWithPointSize:24.0
+                                                                                            weight:NSFontWeightLight];
+    m_IconView.image = [[NSImage imageWithSystemSymbolName:_symbol
+                                  accessibilityDescription:nil] imageWithSymbolConfiguration:cfg];
+    m_TitleField.stringValue = _title ?: @"";
+    m_SubtitleField.stringValue = _subtitle ?: @"";
+}
+
+- (void)applyTheme:(const nc::Theme &)_theme
+{
+    const bool is_dark = ThemeIsDark(_theme);
+    [_theme.Appearance() performAsCurrentDrawingAppearance:^{
+      m_DashLayer.strokeColor = [NSColor.separatorColor colorWithAlphaComponent:is_dark ? 0.55 : 0.75].CGColor;
+      m_Card.layer.backgroundColor = [NSColor.labelColor colorWithAlphaComponent:is_dark ? 0.03 : 0.025].CGColor;
+      m_TitleField.textColor = NSColor.labelColor;
+      m_SubtitleField.textColor = NSColor.secondaryLabelColor;
+      NSColor *const icon_color = [NSColor.secondaryLabelColor colorWithAlphaComponent:0.85];
+      m_IconView.contentTintColor = icon_color;
+      if( m_SymbolName.length > 0 ) {
+          NSImageSymbolConfiguration *const cfg =
+              [[NSImageSymbolConfiguration configurationWithPointSize:24.0 weight:NSFontWeightLight]
+                  configurationByApplyingConfiguration:[NSImageSymbolConfiguration
+                                                           configurationWithHierarchicalColor:icon_color]];
+          m_IconView.image = [[NSImage imageWithSystemSymbolName:m_SymbolName
+                                        accessibilityDescription:nil] imageWithSymbolConfiguration:cfg];
+      }
+    }];
+    self.needsDisplay = true;
+}
+
+@end
+
+// ============================================================================
+// NCFileCollectorTabPill — rounded project tab with badge, red dot, drop & rename
+// ============================================================================
+
+@interface NCFileCollectorTabPill : NSView <NSTextFieldDelegate>
+@property(nonatomic, copy) NSString *collectionId;
+@property(nonatomic, copy) NSString *title;
+@property(nonatomic) size_t itemCount;
+@property(nonatomic) size_t missingCount;
+@property(nonatomic) bool active;
+@property(nonatomic) bool canClose;
+@property(nonatomic, copy) void (^onSelect)(NSString *collectionId);
+@property(nonatomic, copy) void (^onRename)(NSString *collectionId, NSString *newTitle);
+@property(nonatomic, copy) bool (^shouldAcceptDrop)(id<NSDraggingInfo> info);
+@property(nonatomic, copy) void (^onDropPaths)(NSString *collectionId, id<NSDraggingInfo> info);
+@property(nonatomic, copy) void (^onContextAction)(NSString *collectionId, NSString *action);
+- (void)beginRename;
+- (void)applyTheme:(const nc::Theme &)_theme;
+@end
+
+@implementation NCFileCollectorTabPill {
+    std::shared_ptr<const nc::Theme> m_Theme;
+    NSTextField *m_TitleLabel;
+    NSTextField *m_CountLabel;
+    NSTextField *m_RenameField;
+    NSView *m_MissingDot;
+    NSTrackingArea *m_TrackingArea;
+    bool m_Hovered;
+    bool m_DropHighlighted;
+    NSTimer *m_HoverSwitchTimer;
+    std::vector<NSLayoutConstraint *> m_SizeConstraints;
+}
+
+@synthesize collectionId;
+@synthesize title = _title;
+@synthesize itemCount = _itemCount;
+@synthesize missingCount = _missingCount;
+@synthesize active = _active;
+@synthesize canClose;
+@synthesize onSelect;
+@synthesize onRename;
+@synthesize shouldAcceptDrop;
+@synthesize onDropPaths;
+@synthesize onContextAction;
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        self.translatesAutoresizingMaskIntoConstraints = false;
+        self.wantsLayer = true;
+        self.layer.cornerRadius = 6.0;
+        self.layer.masksToBounds = true;
+
+        m_MissingDot = [[NSView alloc] initWithFrame:NSZeroRect];
+        m_MissingDot.translatesAutoresizingMaskIntoConstraints = false;
+        m_MissingDot.wantsLayer = true;
+        m_MissingDot.layer.cornerRadius = 2.5;
+        m_MissingDot.hidden = true;
+
+        m_TitleLabel = [NSTextField labelWithString:@""];
+        m_TitleLabel.translatesAutoresizingMaskIntoConstraints = false;
+        m_TitleLabel.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+        m_TitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [m_TitleLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                               forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+        m_CountLabel = [NSTextField labelWithString:@"0"];
+        m_CountLabel.translatesAutoresizingMaskIntoConstraints = false;
+        m_CountLabel.font = [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightRegular];
+
+        m_RenameField = [[NSTextField alloc] initWithFrame:NSZeroRect];
+        m_RenameField.translatesAutoresizingMaskIntoConstraints = false;
+        m_RenameField.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+        m_RenameField.bordered = true;
+        m_RenameField.bezeled = true;
+        m_RenameField.bezelStyle = NSTextFieldRoundedBezel;
+        m_RenameField.focusRingType = NSFocusRingTypeNone;
+        m_RenameField.delegate = self;
+        m_RenameField.hidden = true;
+
+        [self addSubview:m_MissingDot];
+        [self addSubview:m_TitleLabel];
+        [self addSubview:m_CountLabel];
+        [self addSubview:m_RenameField];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [self.heightAnchor constraintEqualToConstant:22.0],
+            [self.widthAnchor constraintLessThanOrEqualToConstant:170.0],
+
+            [m_MissingDot.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:7.0],
+            [m_MissingDot.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [m_MissingDot.widthAnchor constraintEqualToConstant:5.0],
+            [m_MissingDot.heightAnchor constraintEqualToConstant:5.0],
+
+            [m_TitleLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [m_CountLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [m_CountLabel.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-7.0],
+            [m_TitleLabel.trailingAnchor constraintEqualToAnchor:m_CountLabel.leadingAnchor constant:-4.0],
+
+            [m_RenameField.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:3.0],
+            [m_RenameField.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-3.0],
+            [m_RenameField.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [m_RenameField.widthAnchor constraintGreaterThanOrEqualToConstant:64.0],
+        ]];
+
+        [self updateDotLayout];
+
+        [self registerForDraggedTypes:@[FilesDraggingSource.privateDragUTI, FilesDraggingSource.fileURLsDragUTI]];
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    [m_HoverSwitchTimer invalidate];
+}
+
+- (void)updateDotLayout
+{
+    for( NSLayoutConstraint *c : m_SizeConstraints )
+        c.active = false;
+    m_SizeConstraints.clear();
+
+    const CGFloat leading = self.missingCount > 0 ? 16.0 : 8.0;
+    NSLayoutConstraint *const c = [m_TitleLabel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor
+                                                                             constant:leading];
+    c.active = true;
+    m_SizeConstraints.push_back(c);
+}
+
+- (void)setTitle:(NSString *)title
+{
+    _title = [title copy];
+    m_TitleLabel.stringValue = title ?: @"";
+    self.toolTip = title;
+}
+
+- (void)setItemCount:(size_t)itemCount
+{
+    _itemCount = itemCount;
+    m_CountLabel.stringValue = [NSString stringWithFormat:@"%zu", itemCount];
+}
+
+- (void)setMissingCount:(size_t)missingCount
+{
+    _missingCount = missingCount;
+    m_MissingDot.hidden = (missingCount == 0);
+    [self updateDotLayout];
+    if( m_Theme )
+        [self applyTheme:*m_Theme];
+}
+
+- (void)setActive:(bool)active
+{
+    _active = active;
+    if( m_Theme )
+        [self applyTheme:*m_Theme];
+}
+
+- (void)setThemeSnapshot:(std::shared_ptr<const nc::Theme>)_theme
+{
+    m_Theme = std::move(_theme);
+    if( m_Theme )
+        [self applyTheme:*m_Theme];
+}
+
+- (void)applyTheme:(const nc::Theme &)_theme
+{
+    const bool is_dark = ThemeIsDark(_theme);
+    [_theme.Appearance() performAsCurrentDrawingAppearance:^{
+      m_MissingDot.layer.backgroundColor = NSColor.systemRedColor.CGColor;
+
+      if( m_DropHighlighted ) {
+          NSColor *const accent = _theme.FilePanelsGeneralDropBorderColor() ?: NSColor.controlAccentColor;
+          self.layer.backgroundColor = [accent colorWithAlphaComponent:0.20].CGColor;
+          self.layer.borderColor = accent.CGColor;
+          self.layer.borderWidth = 1.5;
+          m_TitleLabel.textColor = NSColor.labelColor;
+          m_CountLabel.textColor = NSColor.secondaryLabelColor;
+      }
+      else if( self.active ) {
+          NSColor *const active_bg =
+              is_dark ? [NSColor colorWithWhite:1.0 alpha:0.14] : [NSColor colorWithWhite:0.0 alpha:0.09];
+          self.layer.backgroundColor = active_bg.CGColor;
+          self.layer.borderColor = [NSColor.separatorColor colorWithAlphaComponent:is_dark ? 0.35 : 0.25].CGColor;
+          self.layer.borderWidth = 0.5;
+          m_TitleLabel.textColor = NSColor.labelColor;
+          m_CountLabel.textColor = NSColor.secondaryLabelColor;
+      }
+      else if( m_Hovered ) {
+          NSColor *const hover_bg =
+              is_dark ? [NSColor colorWithWhite:1.0 alpha:0.08] : [NSColor colorWithWhite:0.0 alpha:0.05];
+          self.layer.backgroundColor = hover_bg.CGColor;
+          self.layer.borderWidth = 0.0;
+          m_TitleLabel.textColor = NSColor.labelColor;
+          m_CountLabel.textColor = NSColor.tertiaryLabelColor;
+      }
+      else {
+          self.layer.backgroundColor = NSColor.clearColor.CGColor;
+          self.layer.borderWidth = 0.0;
+          m_TitleLabel.textColor = NSColor.secondaryLabelColor;
+          m_CountLabel.textColor = NSColor.tertiaryLabelColor;
+      }
+    }];
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_TrackingArea != nil )
+        [self removeTrackingArea:m_TrackingArea];
+    m_TrackingArea = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:m_TrackingArea];
+}
+
+- (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
+{
+    m_Hovered = true;
+    if( m_Theme )
+        [self applyTheme:*m_Theme];
+}
+
+- (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
+{
+    m_Hovered = false;
+    if( m_Theme )
+        [self applyTheme:*m_Theme];
+}
+
+- (void)mouseDown:(NSEvent *)_event
+{
+    if( _event.clickCount == 2 ) {
+        [self beginRename];
+        return;
+    }
+    if( self.onSelect )
+        self.onSelect(self.collectionId);
+}
+
+- (void)beginRename
+{
+    m_TitleLabel.hidden = true;
+    m_CountLabel.hidden = true;
+    m_MissingDot.hidden = true;
+    m_RenameField.hidden = false;
+    m_RenameField.stringValue = self.title ?: @"";
+    [self.window makeFirstResponder:m_RenameField];
+    [m_RenameField selectText:nil];
+}
+
+- (void)finishRenameCommit:(bool)_commit
+{
+    if( m_RenameField.hidden )
+        return;
+    NSString *const new_title =
+        [m_RenameField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    m_RenameField.hidden = true;
+    m_TitleLabel.hidden = false;
+    m_CountLabel.hidden = false;
+    m_MissingDot.hidden = (self.missingCount == 0);
+    if( _commit && new_title.length > 0 && ![new_title isEqualToString:self.title] && self.onRename )
+        self.onRename(self.collectionId, new_title);
+}
+
+- (void)controlTextDidEndEditing:(NSNotification *) [[maybe_unused]] _obj
+{
+    [self finishRenameCommit:true];
+}
+
+- (BOOL)control:(NSControl *) [[maybe_unused]] _control
+               textView:(NSTextView *) [[maybe_unused]] _text_view
+    doCommandBySelector:(SEL)_command
+{
+    if( _command == @selector(cancelOperation:) ) {
+        [self finishRenameCommit:false];
+        return true;
+    }
+    if( _command == @selector(insertNewline:) ) {
+        [self finishRenameCommit:true];
+        return true;
+    }
+    return false;
+}
+
+- (NSMenu *)menuForEvent:(NSEvent *) [[maybe_unused]] _event
+{
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+    auto add = [&](NSString *menu_title, NSString *menu_tag, bool menu_enabled = true) {
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:menu_title
+                                                            action:@selector(onMenuItemAction:)
+                                                     keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = menu_tag;
+        item.enabled = menu_enabled;
+        [menu addItem:item];
+    };
+    add(Loc(@"Rename…"), @"rename");
+    add(Loc(@"Copy File Paths"), @"copy_paths", self.itemCount > 0);
+    [menu addItem:NSMenuItem.separatorItem];
+    add(Loc(@"Clean Missing Items"), @"clean_missing", self.missingCount > 0);
+    add(Loc(@"Clear Collection"), @"clear", self.itemCount > 0);
+    [menu addItem:NSMenuItem.separatorItem];
+    add(Loc(@"Close Collection"), @"delete", self.canClose);
+    return menu;
+}
+
+- (void)onMenuItemAction:(NSMenuItem *)_sender
+{
+    NSString *const action = nc::objc_cast<NSString>(_sender.representedObject);
+    if( [action isEqualToString:@"rename"] ) {
+        [self beginRename];
+        return;
+    }
+    if( self.onContextAction && action != nil )
+        self.onContextAction(self.collectionId, action);
+}
+
+// Drag-and-drop directly onto a tab pill (and auto-switch after 400ms hover).
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)_sender
+{
+    if( self.shouldAcceptDrop && !self.shouldAcceptDrop(_sender) )
+        return NSDragOperationNone;
+
+    if( nc::objc_cast<FilesDraggingSource>(_sender.draggingSource) != nil ||
+        [_sender.draggingPasteboard availableTypeFromArray:@[FilesDraggingSource.fileURLsDragUTI]] != nil ) {
+        m_DropHighlighted = true;
+        if( m_Theme )
+            [self applyTheme:*m_Theme];
+        if( !self.active ) {
+            [m_HoverSwitchTimer invalidate];
+            __weak NCFileCollectorTabPill *weak_self = self;
+            m_HoverSwitchTimer = [NSTimer
+                scheduledTimerWithTimeInterval:0.40
+                                       repeats:false
+                                         block:^(NSTimer *) {
+                                           NCFileCollectorTabPill *const me = weak_self;
+                                           if( me != nil && me->m_DropHighlighted && !me.active && me.onSelect )
+                                               me.onSelect(me.collectionId);
+                                         }];
+        }
+        return NSDragOperationCopy;
+    }
+    return NSDragOperationNone;
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>) [[maybe_unused]] _sender
+{
+    [m_HoverSwitchTimer invalidate];
+    m_HoverSwitchTimer = nil;
+    m_DropHighlighted = false;
+    if( m_Theme )
+        [self applyTheme:*m_Theme];
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>) [[maybe_unused]] _sender
+{
+    [m_HoverSwitchTimer invalidate];
+    m_HoverSwitchTimer = nil;
+    m_DropHighlighted = false;
+    if( m_Theme )
+        [self applyTheme:*m_Theme];
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)_sender
+{
+    [m_HoverSwitchTimer invalidate];
+    m_HoverSwitchTimer = nil;
+    m_DropHighlighted = false;
+    if( m_Theme )
+        [self applyTheme:*m_Theme];
+    if( self.onDropPaths ) {
+        self.onDropPaths(self.collectionId, _sender);
+        return true;
+    }
+    return false;
+}
+
+@end
+
+// ============================================================================
+// NCFileCollectorRowCellView — 40pt double-line item row
+// ============================================================================
+
+@interface NCFileCollectorRowCellView : NSTableCellView
+@property(nonatomic, copy) void (^onRemoveClicked)(NSString *path);
+- (void)configureWithItem:(const CollectedItem &)_item icon:(NSImage *)_icon selectedText:(bool)_selected_text;
+- (void)setRowHovered:(bool)_hovered;
+@end
+
+@implementation NCFileCollectorRowCellView {
+    NSImageView *m_IconView;
+    NSTextField *m_NameField;
+    NSTextField *m_DirField;
+    NSTextField *m_SizeField;
+    NSView *m_StatusPill;
+    NSTextField *m_StatusLabel;
+    NSButton *m_RemoveButton;
+    NSLayoutConstraint *m_NameTrailingToSize;
+    NSLayoutConstraint *m_NameTrailingToPill;
+    NSLayoutConstraint *m_NameTrailingToRemove;
+    NSLayoutConstraint *m_DirTrailingToRemove;
+    NSLayoutConstraint *m_DirTrailingToEdge;
+    NSString *m_ItemPath;
+    NSString *m_Filename;
+    CollectedItemStatus m_Status;
+    bool m_EmphasizedSelection;
+    NSTrackingArea *m_TrackingArea;
+    bool m_Hovered;
+}
+
+@synthesize onRemoveClicked;
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        m_IconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
+        m_IconView.translatesAutoresizingMaskIntoConstraints = false;
+        m_IconView.imageScaling = NSImageScaleProportionallyDown;
+
+        m_NameField = [NSTextField labelWithString:@""];
+        m_NameField.translatesAutoresizingMaskIntoConstraints = false;
+        m_NameField.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+        m_NameField.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [m_NameField setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+        m_DirField = [NSTextField labelWithString:@""];
+        m_DirField.translatesAutoresizingMaskIntoConstraints = false;
+        m_DirField.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular];
+        m_DirField.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [m_DirField setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                             forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+        m_SizeField = [NSTextField labelWithString:@""];
+        m_SizeField.translatesAutoresizingMaskIntoConstraints = false;
+        m_SizeField.font = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightRegular];
+        m_SizeField.alignment = NSTextAlignmentRight;
+        [m_SizeField setContentHuggingPriority:NSLayoutPriorityRequired
+                                forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [m_SizeField setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+        m_StatusPill = [[NSView alloc] initWithFrame:NSZeroRect];
+        m_StatusPill.translatesAutoresizingMaskIntoConstraints = false;
+        m_StatusPill.wantsLayer = true;
+        m_StatusPill.layer.cornerRadius = 4.0;
+        m_StatusPill.hidden = true;
+
+        m_StatusLabel = [NSTextField labelWithString:@""];
+        m_StatusLabel.translatesAutoresizingMaskIntoConstraints = false;
+        m_StatusLabel.font = [NSFont systemFontOfSize:10.0 weight:NSFontWeightSemibold];
+        [m_StatusLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                                forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [m_StatusPill addSubview:m_StatusLabel];
+
+        m_RemoveButton =
+            MakeCompactIconButton(@"xmark.circle.fill", Loc(@"Remove from Collector"), self, @selector(onRemove:));
+        m_RemoveButton.hidden = true;
+
+        [self addSubview:m_IconView];
+        [self addSubview:m_NameField];
+        [self addSubview:m_DirField];
+        [self addSubview:m_SizeField];
+        [self addSubview:m_StatusPill];
+        [self addSubview:m_RemoveButton];
+
+        m_NameTrailingToSize = [m_NameField.trailingAnchor constraintLessThanOrEqualToAnchor:m_SizeField.leadingAnchor
+                                                                                    constant:-8.0];
+        m_NameTrailingToPill = [m_NameField.trailingAnchor constraintLessThanOrEqualToAnchor:m_StatusPill.leadingAnchor
+                                                                                    constant:-8.0];
+        m_NameTrailingToRemove =
+            [m_NameField.trailingAnchor constraintLessThanOrEqualToAnchor:m_RemoveButton.leadingAnchor constant:-6.0];
+        m_DirTrailingToRemove = [m_DirField.trailingAnchor constraintEqualToAnchor:m_RemoveButton.leadingAnchor
+                                                                          constant:-6.0];
+        m_DirTrailingToEdge = [m_DirField.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10.0];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [m_IconView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:10.0],
+            [m_IconView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [m_IconView.widthAnchor constraintEqualToConstant:24.0],
+            [m_IconView.heightAnchor constraintEqualToConstant:24.0],
+
+            [m_NameField.leadingAnchor constraintEqualToAnchor:m_IconView.trailingAnchor constant:9.0],
+            [m_NameField.topAnchor constraintEqualToAnchor:self.topAnchor constant:5.0],
+
+            [m_DirField.leadingAnchor constraintEqualToAnchor:m_NameField.leadingAnchor],
+            [m_DirField.topAnchor constraintEqualToAnchor:m_NameField.bottomAnchor constant:1.0],
+
+            [m_SizeField.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10.0],
+            [m_SizeField.centerYAnchor constraintEqualToAnchor:m_NameField.centerYAnchor],
+
+            [m_StatusPill.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10.0],
+            [m_StatusPill.centerYAnchor constraintEqualToAnchor:m_NameField.centerYAnchor],
+            [m_StatusPill.heightAnchor constraintEqualToConstant:16.0],
+
+            [m_StatusLabel.leadingAnchor constraintEqualToAnchor:m_StatusPill.leadingAnchor constant:5.0],
+            [m_StatusLabel.trailingAnchor constraintEqualToAnchor:m_StatusPill.trailingAnchor constant:-5.0],
+            [m_StatusLabel.centerYAnchor constraintEqualToAnchor:m_StatusPill.centerYAnchor],
+
+            [m_RemoveButton.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-8.0],
+            [m_RemoveButton.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [m_RemoveButton.widthAnchor constraintEqualToConstant:20.0],
+            [m_RemoveButton.heightAnchor constraintEqualToConstant:20.0],
+        ]];
+    }
+    return self;
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:m_NameField];
+    m_Hovered = false;
+    m_RemoveButton.hidden = true;
+}
+
+- (void)updateTrailingConstraintsForStatus:(CollectedItemStatus)_status
+{
+    const bool show_pill =
+        (_status == CollectedItemStatus::Missing || _status == CollectedItemStatus::Unmounted) && !m_Hovered;
+    m_SizeField.hidden = show_pill || m_Hovered;
+    m_StatusPill.hidden = !show_pill;
+    m_RemoveButton.hidden = !m_Hovered;
+
+    m_NameTrailingToRemove.active = m_Hovered;
+    m_DirTrailingToRemove.active = m_Hovered;
+    m_DirTrailingToEdge.active = !m_Hovered;
+    m_NameTrailingToPill.active = !m_Hovered && show_pill;
+    m_NameTrailingToSize.active = !m_Hovered && !show_pill;
+}
+
+- (void)setBackgroundStyle:(NSBackgroundStyle)_background_style
+{
+    [super setBackgroundStyle:_background_style];
+    const bool emphasized = (_background_style == NSBackgroundStyleEmphasized);
+    if( m_EmphasizedSelection == emphasized )
+        return;
+    m_EmphasizedSelection = emphasized;
+    [self applyTextColors];
+}
+
+- (void)applyTextColors
+{
+    const bool is_missing = (m_Status == CollectedItemStatus::Missing);
+    const bool is_unmounted = (m_Status == CollectedItemStatus::Unmounted);
+
+    NSFont *const name_font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+    NSColor *name_color = NSColor.labelColor;
+    NSColor *dir_color = NSColor.secondaryLabelColor;
+    NSColor *size_color = NSColor.secondaryLabelColor;
+
+    if( m_EmphasizedSelection ) {
+        name_color = NSColor.alternateSelectedControlTextColor;
+        dir_color = [NSColor.alternateSelectedControlTextColor colorWithAlphaComponent:0.78];
+        size_color = [NSColor.alternateSelectedControlTextColor colorWithAlphaComponent:0.85];
+        m_RemoveButton.contentTintColor = [NSColor.alternateSelectedControlTextColor colorWithAlphaComponent:0.88];
+        if( is_missing ) {
+            m_StatusLabel.textColor = NSColor.whiteColor;
+            m_StatusPill.layer.backgroundColor = [NSColor.systemRedColor colorWithAlphaComponent:0.82].CGColor;
+        }
+        else if( is_unmounted ) {
+            m_StatusLabel.textColor = NSColor.whiteColor;
+            m_StatusPill.layer.backgroundColor = [NSColor.systemOrangeColor colorWithAlphaComponent:0.82].CGColor;
+        }
+    }
+    else {
+        if( is_missing ) {
+            name_color = NSColor.systemRedColor;
+            dir_color = [NSColor.systemRedColor colorWithAlphaComponent:0.75];
+            m_StatusLabel.textColor = NSColor.systemRedColor;
+            m_StatusPill.layer.backgroundColor = [NSColor.systemRedColor colorWithAlphaComponent:0.15].CGColor;
+        }
+        else if( is_unmounted ) {
+            name_color = NSColor.systemOrangeColor;
+            m_StatusLabel.textColor = NSColor.systemOrangeColor;
+            m_StatusPill.layer.backgroundColor = [NSColor.systemOrangeColor colorWithAlphaComponent:0.16].CGColor;
+        }
+        m_RemoveButton.contentTintColor = NSColor.secondaryLabelColor;
+    }
+
+    NSMutableParagraphStyle *const pstyle = [NSMutableParagraphStyle new];
+    pstyle.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    pstyle.allowsDefaultTighteningForTruncation = false;
+    NSMutableDictionary<NSAttributedStringKey, id> *const attrs = [@{
+        NSFontAttributeName: name_font,
+        NSForegroundColorAttributeName: name_color,
+        NSParagraphStyleAttributeName: pstyle,
+    } mutableCopy];
+    if( is_missing )
+        attrs[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+
+    m_NameField.attributedStringValue = [[NSAttributedString alloc] initWithString:m_Filename ?: @"" attributes:attrs];
+    m_DirField.textColor = dir_color;
+    m_SizeField.textColor = size_color;
+}
+
+- (void)configureWithItem:(const CollectedItem &)_item icon:(NSImage *)_icon selectedText:(bool)_selected_text
+{
+    m_ItemPath = [NSString stringWithUTF8StdString:_item.path];
+    m_Filename = [NSString stringWithUTF8StdString:_item.filename];
+    m_Status = _item.status;
+    m_EmphasizedSelection = _selected_text;
+    m_IconView.image = _icon;
+
+    m_DirField.stringValue = AbbreviateHomePath(_item.directory);
+    m_SizeField.stringValue = FormatItemSize(_item);
+
+    if( _item.status == CollectedItemStatus::Missing )
+        m_StatusLabel.stringValue = Loc(@"Missing");
+    else if( _item.status == CollectedItemStatus::Unmounted )
+        m_StatusLabel.stringValue = Loc(@"Unmounted");
+
+    [self applyTextColors];
+    [self updateTrailingConstraintsForStatus:_item.status];
+    self.toolTip = [NSString stringWithUTF8StdString:_item.path];
+}
+
+- (void)setRowHovered:(bool)_hovered
+{
+    if( m_Hovered == _hovered )
+        return;
+    m_Hovered = _hovered;
+    [self updateTrailingConstraintsForStatus:m_Status];
+    if( _hovered && m_Filename.length > 0 ) {
+        const NSSize full_size = [m_Filename sizeWithAttributes:@{NSFontAttributeName: m_NameField.font}];
+        if( full_size.width > m_NameField.bounds.size.width + 1.0 ) {
+            [NCPanelFilenameHoverController.shared scheduleForAnchorView:m_NameField
+                                                                filename:m_Filename
+                                                                    font:m_NameField.font];
+        }
+    }
+    else {
+        [NCPanelFilenameHoverController.shared cancelForAnchorView:m_NameField];
+    }
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_TrackingArea != nil )
+        [self removeTrackingArea:m_TrackingArea];
+    m_TrackingArea = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:m_TrackingArea];
+}
+
+- (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
+{
+    [self setRowHovered:true];
+}
+
+- (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
+{
+    [self setRowHovered:false];
+}
+
+- (void)onRemove:(id) [[maybe_unused]] _sender
+{
+    if( self.onRemoveClicked && m_ItemPath != nil )
+        self.onRemoveClicked(m_ItemPath);
+}
+
+@end
+
+// ============================================================================
+// NCFileCollectorRowView — theme-matched backgrounds + missing/flash tints
+// ============================================================================
+
+@interface NCFileCollectorRowView : NSTableRowView
+@property(nonatomic) CollectedItemStatus itemStatus;
+@property(nonatomic) bool flashHighlighted;
+@property(nonatomic) bool oddRow;
+- (void)setThemeSnapshot:(std::shared_ptr<const nc::Theme>)_theme;
+@end
+
+@implementation NCFileCollectorRowView {
+    std::shared_ptr<const nc::Theme> m_Theme;
+}
+@synthesize itemStatus;
+@synthesize flashHighlighted;
+@synthesize oddRow;
+
+- (void)setThemeSnapshot:(std::shared_ptr<const nc::Theme>)_theme
+{
+    m_Theme = std::move(_theme);
+    self.needsDisplay = true;
+}
+
+- (NSBackgroundStyle)interiorBackgroundStyle
+{
+    return (self.selected && self.emphasized && self.window.isKeyWindow) ? NSBackgroundStyleEmphasized
+                                                                         : NSBackgroundStyleNormal;
+}
+
+- (void)drawBackgroundInRect:(NSRect) [[maybe_unused]] _dirty_rect
+{
+    const auto theme = m_Theme;
+    if( !theme )
+        return;
+    const bool is_dark = ThemeIsDark(*theme);
+    NSColor *bg = self.oddRow ? theme->FilePanelsListRegularOddRowBackgroundColor()
+                              : theme->FilePanelsListRegularEvenRowBackgroundColor();
+    [bg setFill];
+    NSRectFill(self.bounds);
+
+    if( self.itemStatus == CollectedItemStatus::Missing ) {
+        [MissingTintColor(is_dark) setFill];
+        NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+    }
+    else if( self.itemStatus == CollectedItemStatus::Unmounted ) {
+        [UnmountedTintColor(is_dark) setFill];
+        NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+    }
+
+    if( self.flashHighlighted ) {
+        NSColor *const accent = theme->FilePanelsGeneralDropBorderColor() ?: NSColor.controlAccentColor;
+        [[accent colorWithAlphaComponent:0.22] setFill];
+        NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+    }
+}
+
+- (void)drawSelectionInRect:(NSRect) [[maybe_unused]] _dirty_rect
+{
+    if( self.selectionHighlightStyle == NSTableViewSelectionHighlightStyleNone )
+        return;
+    const auto theme = m_Theme;
+    const bool is_key = self.window.isKeyWindow && self.emphasized;
+    NSColor *sel = nil;
+    if( theme ) {
+        sel = is_key ? theme->FilePanelsListFocusedActiveRowBackgroundColor()
+                     : theme->FilePanelsListFocusedInactiveRowBackgroundColor();
+    }
+    if( sel == nil )
+        sel = [NSColor.selectedContentBackgroundColor colorWithAlphaComponent:is_key ? 0.35 : 0.22];
+    [sel setFill];
+    NSRectFill(self.bounds);
+
+    if( self.itemStatus == CollectedItemStatus::Missing ) {
+        [[NSColor.systemRedColor colorWithAlphaComponent:0.16] setFill];
+        NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+    }
+}
+
+@end
+
+// ============================================================================
+// NCFileCollectorTableView — keyboard shortcuts + drag-out hook
+// ============================================================================
+
+@interface NCFileCollectorTableView : NSTableView
+@property(nonatomic, copy) bool (^onKeyEvent)(NSEvent *event);
+@property(nonatomic, copy) void (^onDragRow)(NSInteger row, NSEvent *event);
+@property(nonatomic, copy) void (^onDragExited)();
+@end
+
+@implementation NCFileCollectorTableView
+
+@synthesize onKeyEvent;
+@synthesize onDragRow;
+@synthesize onDragExited;
+
+- (void)keyDown:(NSEvent *)_event
+{
+    if( self.onKeyEvent && self.onKeyEvent(_event) )
+        return;
+    [super keyDown:_event];
+}
+
+- (void)mouseDown:(NSEvent *)_event
+{
+    [self.window makeFirstResponder:self];
+
+    const NSPoint down_pt = [self convertPoint:_event.locationInWindow fromView:nil];
+    const NSInteger row = [self rowAtPoint:down_pt];
+    if( row < 0 || _event.clickCount >= 2 ) {
+        [super mouseDown:_event];
+        return;
+    }
+
+    // Let clicks on interactive subviews (e.g. hover remove button) go straight through.
+    if( NSView *const hit = [self hitTest:[self.superview convertPoint:_event.locationInWindow fromView:nil]] ) {
+        if( [hit isKindOfClass:NSControl.class] && hit != self ) {
+            [super mouseDown:_event];
+            return;
+        }
+    }
+
+    const NSEventModifierFlags mods = _event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    const bool cmd = (mods & NSEventModifierFlagCommand) != 0;
+    const bool shift = (mods & NSEventModifierFlagShift) != 0;
+    const bool was_selected = [self isRowSelected:row];
+    bool defer_deselect = false;
+
+    if( shift && self.selectedRowIndexes.count > 0 ) {
+        const NSUInteger anchor =
+            self.selectedRow >= 0 ? static_cast<NSUInteger>(self.selectedRow) : self.selectedRowIndexes.firstIndex;
+        const NSUInteger lo = std::min(anchor, static_cast<NSUInteger>(row));
+        const NSUInteger hi = std::max(anchor, static_cast<NSUInteger>(row));
+        [self selectRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(lo, hi - lo + 1)]
+            byExtendingSelection:cmd];
+    }
+    else if( cmd ) {
+        NSMutableIndexSet *const next = [self.selectedRowIndexes mutableCopy];
+        if( was_selected )
+            [next removeIndex:static_cast<NSUInteger>(row)];
+        else
+            [next addIndex:static_cast<NSUInteger>(row)];
+        [self selectRowIndexes:next byExtendingSelection:false];
+    }
+    else if( was_selected && self.selectedRowIndexes.count > 1 ) {
+        // Finder-style: keep multi-selection intact in case the user is starting a group drag.
+        defer_deselect = true;
+    }
+    else if( !was_selected ) {
+        [self selectRowIndexes:[NSIndexSet indexSetWithIndex:static_cast<NSUInteger>(row)] byExtendingSelection:false];
+    }
+
+    // Track until mouseUp or drag threshold is crossed.
+    while( true ) {
+        NSEvent *const next = [self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp];
+        if( next == nil || next.type == NSEventTypeLeftMouseUp ) {
+            if( defer_deselect )
+                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:static_cast<NSUInteger>(row)]
+                    byExtendingSelection:false];
+            break;
+        }
+        const NSPoint cur_pt = [self convertPoint:next.locationInWindow fromView:nil];
+        if( std::hypot(cur_pt.x - down_pt.x, cur_pt.y - down_pt.y) >= kDragThresholdPt ) {
+            if( self.onDragRow )
+                self.onDragRow(row, _event);
+            break;
+        }
+    }
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)_sender
+{
+    [super draggingExited:_sender];
+    if( self.onDragExited )
+        self.onDragExited();
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>)_sender
+{
+    [super draggingEnded:_sender];
+    if( self.onDragExited )
+        self.onDragExited();
+}
+
+@end
+
+// ============================================================================
+// FileCollectorOverlay
+// ============================================================================
+
+@interface FileCollectorOverlay () <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate>
+@end
+
+@implementation FileCollectorOverlay {
+    std::shared_ptr<FileCollectorStorage> m_Storage;
+    nc::vfs::NativeHost *m_NativeHost;
+    nc::ThemesManager *m_ThemesManager;
+    std::unique_ptr<FileCollectorWatcher> m_Watcher;
+    __weak PanelController *m_OwnerPanel;
+    NCPanelOverlaySide m_Side;
+
+    // Subscriptions
+    nc::base::ObservableBase::ObservationTicket m_StorageCollectionsTicket;
+    nc::base::ObservableBase::ObservationTicket m_StorageStatusTicket;
+    nc::base::ObservableBase::ObservationTicket m_ThemeTicket;
+
+    // Active drag session state (for internal row reordering vs external drag-out)
+    __weak FilesDraggingSource *m_ActiveDragSource;
+    std::vector<size_t> m_ActiveDragIndices;
+    std::string m_ActiveDragCollectionId;
+
+    // Snapshot cache for fast filtering and rendering
+    std::vector<CollectionTab> m_Collections;
+    std::string m_ActiveId;
+    std::vector<size_t> m_VisibleIndices; // indices into active CollectionTab::items
+    std::u16string m_FilterFolded;
+    bool m_FilterTryPinyin;
+    std::unordered_map<std::string, uint64_t> m_FlashPaths; // path -> generation
+    uint64_t m_FlashGen;
+    NSCache<NSString *, NSImage *> *m_IconCache;
+    NSTimer *m_NoticeTimer;
+    NSTimer *m_FlashTimer;
+
+    // UI elements
+    NSView *m_TabBar;
+    NSScrollView *m_TabScrollView;
+    NSStackView *m_TabStackView;
+    NSButton *m_AddTabButton;
+    NSButton *m_CloseButton;
+    NCFileCollectorSeparatorLine *m_TabSeparator;
+
+    NSView *m_FilterBar;
+    NSSearchField *m_SearchField;
+    NSButton *m_CleanMissingButton;
+    NSLayoutConstraint *m_SearchTrailingToClean;
+    NSLayoutConstraint *m_SearchTrailingToEdge;
+    NCFileCollectorSeparatorLine *m_FilterSeparator;
+
+    NSView *m_NoticeBar;
+    NSTextField *m_NoticeLabel;
+
+    NSView *m_ListContainer;
+    NCOverlayScrollView *m_ScrollView;
+    NCFileCollectorTableView *m_TableView;
+    NCFileCollectorEmptyView *m_EmptyView;
+    NCFileCollectorDropBorderView *m_DropBorderView;
+
+    NCFileCollectorSeparatorLine *m_FooterSeparator;
+    NSView *m_FooterBar;
+    NSTextField *m_StatusSummaryLabel;
+    NSTextField *m_HintLabel;
+    NSButton *m_CopyButton;
+    NSButton *m_MoveButton;
+    NSButton *m_ClearButton;
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+                      storage:(std::shared_ptr<FileCollectorStorage>)_storage
+                   nativeHost:(nc::vfs::NativeHost &)_native_host
+                themesManager:(nc::ThemesManager &)_themes_manager
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        m_Storage = std::move(_storage);
+        m_NativeHost = &_native_host;
+        m_ThemesManager = &_themes_manager;
+        m_Watcher = std::make_unique<FileCollectorWatcher>(*m_Storage);
+        m_Side = NCPanelOverlaySideRight;
+        m_FilterTryPinyin = false;
+        m_FlashGen = 0;
+        m_IconCache = [[NSCache alloc] init];
+        m_IconCache.countLimit = 512;
+
+        self.wantsLayer = true;
+        [self buildUI];
+        [self registerForDraggedTypes:@[FilesDraggingSource.privateDragUTI, FilesDraggingSource.fileURLsDragUTI]];
+
+        __weak FileCollectorOverlay *weak_self = self;
+        m_StorageCollectionsTicket = m_Storage->ObserveChanges(
+            FileCollectorStorage::CollectionsChanged | FileCollectorStorage::ActiveCollectionChanged, [weak_self] {
+                dispatch_to_main_queue([weak_self] {
+                    if( FileCollectorOverlay *const me = weak_self )
+                        [me handleCollectionsChanged];
+                });
+            });
+
+        m_StorageStatusTicket = m_Storage->ObserveChanges(FileCollectorStorage::ItemsStatusChanged, [weak_self] {
+            dispatch_to_main_queue([weak_self] {
+                if( FileCollectorOverlay *const me = weak_self )
+                    [me reloadAll];
+            });
+        });
+
+        m_ThemeTicket = m_ThemesManager->ObserveChanges(nc::ThemesManager::Notifications::FilePanelsList |
+                                                            nc::ThemesManager::Notifications::FilePanelsGeneral |
+                                                            nc::ThemesManager::Notifications::Appearance,
+                                                        [weak_self] {
+                                                            dispatch_to_main_queue([weak_self] {
+                                                                if( FileCollectorOverlay *const me = weak_self )
+                                                                    [me applyTheme];
+                                                            });
+                                                        });
+
+        [self reloadAll];
+        [self applyTheme];
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    [m_NoticeTimer invalidate];
+    [m_FlashTimer invalidate];
+    m_Watcher.reset();
+}
+
+// ============================================================================
+// NCPanelOverlay protocol
+// ============================================================================
+
+- (NSString *)overlayIdentifier
+{
+    return NCPanelOverlayIdentifierFileCollector;
+}
+
+- (NSView *)overlayView
+{
+    return self;
+}
+
+- (bool)overlayAcceptsFocus
+{
+    return true;
+}
+
+- (NCPanelOverlayTabSwitchPolicy)overlayTabSwitchPolicy
+{
+    return NCPanelOverlayTabSwitchFollowOwner;
+}
+
+- (bool)overlayProtectsSlotFromTransientOverlays
+{
+    return false;
+}
+
+- (bool)overlaySuspendsForTransientOverlays
+{
+    return true;
+}
+
+- (NSString *)overlaySplitRatioKey
+{
+    return @"file_collector";
+}
+
+- (double)overlayDefaultWidthFraction
+{
+    return 0.40;
+}
+
+- (void)focusOverlay
+{
+    [self.window makeFirstResponder:m_TableView];
+    if( m_TableView.selectedRowIndexes.count == 0 && !m_VisibleIndices.empty() )
+        [m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+}
+
+- (void)overlayDidAttachToOwner:(PanelController *)_owner onSide:(NCPanelOverlaySide)_side
+{
+    m_OwnerPanel = _owner;
+    m_Side = _side;
+    [self reloadAll];
+    if( !m_ActiveId.empty() )
+        m_Watcher->WatchCollection(m_ActiveId);
+}
+
+- (void)overlayDidChangeOwner:(PanelController *)_new_owner
+{
+    m_OwnerPanel = _new_owner;
+}
+
+- (void)overlayDidDetach
+{
+    [NCPanelFilenameHoverController.shared hideImmediately];
+    m_Watcher->StopWatching();
+    m_DropBorderView.active = false;
+}
+
+- (void)teardownOverlay
+{
+    [m_NoticeTimer invalidate];
+    m_NoticeTimer = nil;
+    [m_FlashTimer invalidate];
+    m_FlashTimer = nil;
+    [NCPanelFilenameHoverController.shared hideImmediately];
+    m_Watcher->StopWatching();
+    m_StorageCollectionsTicket = {};
+    m_StorageStatusTicket = {};
+    m_ThemeTicket = {};
+}
+
+// ============================================================================
+// UI Construction
+// ============================================================================
+
+- (void)buildUI
+{
+    // 1. Multi-tab bar
+    m_TabBar = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_TabBar.translatesAutoresizingMaskIntoConstraints = false;
+    m_TabBar.wantsLayer = true;
+    NSView *const tab_bar = m_TabBar;
+
+    m_TabScrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    m_TabScrollView.translatesAutoresizingMaskIntoConstraints = false;
+    m_TabScrollView.drawsBackground = false;
+    m_TabScrollView.hasHorizontalScroller = false;
+    m_TabScrollView.hasVerticalScroller = false;
+    m_TabScrollView.borderType = NSNoBorder;
+
+    m_TabStackView = [[NSStackView alloc] initWithFrame:NSZeroRect];
+    m_TabStackView.translatesAutoresizingMaskIntoConstraints = false;
+    m_TabStackView.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    m_TabStackView.spacing = 4.0;
+    m_TabStackView.alignment = NSLayoutAttributeCenterY;
+    m_TabStackView.edgeInsets = NSEdgeInsetsMake(0, 8, 0, 4);
+
+    NSView *const tab_doc = [[NSView alloc] initWithFrame:NSZeroRect];
+    tab_doc.translatesAutoresizingMaskIntoConstraints = false;
+    [tab_doc addSubview:m_TabStackView];
+    [NSLayoutConstraint activateConstraints:@[
+        [m_TabStackView.leadingAnchor constraintEqualToAnchor:tab_doc.leadingAnchor],
+        [m_TabStackView.trailingAnchor constraintEqualToAnchor:tab_doc.trailingAnchor],
+        [m_TabStackView.topAnchor constraintEqualToAnchor:tab_doc.topAnchor],
+        [m_TabStackView.bottomAnchor constraintEqualToAnchor:tab_doc.bottomAnchor],
+        [m_TabStackView.heightAnchor constraintEqualToConstant:kTabBarHeight],
+    ]];
+    m_TabScrollView.documentView = tab_doc;
+    [NSLayoutConstraint activateConstraints:@[
+        [tab_doc.leadingAnchor constraintEqualToAnchor:m_TabScrollView.contentView.leadingAnchor],
+        [tab_doc.topAnchor constraintEqualToAnchor:m_TabScrollView.contentView.topAnchor],
+        [tab_doc.bottomAnchor constraintEqualToAnchor:m_TabScrollView.contentView.bottomAnchor],
+        [tab_doc.heightAnchor constraintEqualToConstant:kTabBarHeight],
+    ]];
+
+    m_AddTabButton = MakeCompactIconButton(@"plus", Loc(@"New Collection"), self, @selector(onCreateCollection:));
+    m_CloseButton = MakeCompactIconButton(@"xmark", Loc(@"Hide File Collector"), self, @selector(onCloseOverlay:));
+
+    [tab_bar addSubview:m_TabScrollView];
+    [tab_bar addSubview:m_AddTabButton];
+    [tab_bar addSubview:m_CloseButton];
+
+    m_TabSeparator = [[NCFileCollectorSeparatorLine alloc] initWithFrame:NSZeroRect];
+    m_TabSeparator.translatesAutoresizingMaskIntoConstraints = false;
+
+    // 2. Filter & cleanup bar
+    m_FilterBar = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_FilterBar.translatesAutoresizingMaskIntoConstraints = false;
+    m_FilterBar.wantsLayer = true;
+    NSView *const filter_bar = m_FilterBar;
+
+    m_SearchField = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    m_SearchField.translatesAutoresizingMaskIntoConstraints = false;
+    m_SearchField.controlSize = NSControlSizeSmall;
+    m_SearchField.font = [NSFont systemFontOfSize:11.5];
+    m_SearchField.placeholderString = Loc(@"Filter items…");
+    m_SearchField.focusRingType = NSFocusRingTypeNone;
+    m_SearchField.delegate = self;
+    m_SearchField.sendsSearchStringImmediately = true;
+
+    m_CleanMissingButton = [NSButton buttonWithTitle:@"" target:self action:@selector(onCleanMissing:)];
+    m_CleanMissingButton.translatesAutoresizingMaskIntoConstraints = false;
+    m_CleanMissingButton.bezelStyle = NSBezelStyleRecessed;
+    m_CleanMissingButton.bordered = true;
+    m_CleanMissingButton.controlSize = NSControlSizeSmall;
+    m_CleanMissingButton.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+    m_CleanMissingButton.hidden = true;
+    [m_CleanMissingButton setContentHuggingPriority:NSLayoutPriorityRequired
+                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_CleanMissingButton setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    [filter_bar addSubview:m_SearchField];
+    [filter_bar addSubview:m_CleanMissingButton];
+
+    m_FilterSeparator = [[NCFileCollectorSeparatorLine alloc] initWithFrame:NSZeroRect];
+    m_FilterSeparator.translatesAutoresizingMaskIntoConstraints = false;
+
+    // Transient notice bar (hidden by default)
+    m_NoticeBar = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_NoticeBar.translatesAutoresizingMaskIntoConstraints = false;
+    m_NoticeBar.wantsLayer = true;
+    m_NoticeBar.hidden = true;
+
+    m_NoticeLabel = [NSTextField labelWithString:@""];
+    m_NoticeLabel.translatesAutoresizingMaskIntoConstraints = false;
+    m_NoticeLabel.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+    m_NoticeLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [m_NoticeBar addSubview:m_NoticeLabel];
+
+    // 3. List container
+    m_ListContainer = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_ListContainer.translatesAutoresizingMaskIntoConstraints = false;
+
+    m_ScrollView = [[NCOverlayScrollView alloc] initWithFrame:NSZeroRect];
+    m_ScrollView.translatesAutoresizingMaskIntoConstraints = false;
+    m_ScrollView.drawsBackground = true;
+    m_ScrollView.borderType = NSNoBorder;
+    m_ScrollView.hasVerticalScroller = true;
+    m_ScrollView.hasHorizontalScroller = false;
+    m_ScrollView.autohidesScrollers = true;
+
+    m_TableView = [[NCFileCollectorTableView alloc] initWithFrame:NSZeroRect];
+    m_TableView.headerView = nil;
+    m_TableView.rowHeight = kRowHeight;
+    m_TableView.intercellSpacing = NSMakeSize(0, 0);
+    m_TableView.allowsMultipleSelection = true;
+    m_TableView.allowsEmptySelection = true;
+    m_TableView.focusRingType = NSFocusRingTypeNone;
+    m_TableView.dataSource = self;
+    m_TableView.delegate = self;
+    m_TableView.target = self;
+    m_TableView.doubleAction = @selector(onRowDoubleClick:);
+    m_TableView.draggingDestinationFeedbackStyle = NSTableViewDraggingDestinationFeedbackStyleGap;
+    [m_TableView registerForDraggedTypes:@[FilesDraggingSource.privateDragUTI, FilesDraggingSource.fileURLsDragUTI]];
+
+    NSTableColumn *const col = [[NSTableColumn alloc] initWithIdentifier:@"item"];
+    col.resizingMask = NSTableColumnAutoresizingMask;
+    [m_TableView addTableColumn:col];
+    m_TableView.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
+
+    __weak FileCollectorOverlay *weak_self = self;
+    m_TableView.onKeyEvent = ^bool(NSEvent *_event) {
+      FileCollectorOverlay *const me = weak_self;
+      return me != nil && [me handleTableKeyEvent:_event];
+    };
+    m_TableView.onDragRow = ^(NSInteger _row, NSEvent *_event) {
+      if( FileCollectorOverlay *const me = weak_self )
+          [me beginDragFromRow:_row event:_event];
+    };
+    m_TableView.onDragExited = ^{
+      if( FileCollectorOverlay *const me = weak_self )
+          me->m_DropBorderView.active = false;
+    };
+
+    m_TableView.menu = [self buildTableContextMenu];
+    m_ScrollView.documentView = m_TableView;
+
+    m_EmptyView = [[NCFileCollectorEmptyView alloc] initWithFrame:NSZeroRect];
+    m_DropBorderView = [[NCFileCollectorDropBorderView alloc] initWithFrame:NSZeroRect];
+    m_DropBorderView.translatesAutoresizingMaskIntoConstraints = false;
+    m_DropBorderView.hidden = true;
+
+    [m_ListContainer addSubview:m_ScrollView];
+    [m_ListContainer addSubview:m_EmptyView];
+    [m_ListContainer addSubview:m_NoticeBar];
+    [m_ListContainer addSubview:m_DropBorderView];
+
+    // 4. Footer bar
+    m_FooterSeparator = [[NCFileCollectorSeparatorLine alloc] initWithFrame:NSZeroRect];
+    m_FooterSeparator.translatesAutoresizingMaskIntoConstraints = false;
+
+    m_FooterBar = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_FooterBar.translatesAutoresizingMaskIntoConstraints = false;
+    m_FooterBar.wantsLayer = true;
+    NSView *const footer_bar = m_FooterBar;
+
+    m_StatusSummaryLabel = [NSTextField labelWithString:@""];
+    m_StatusSummaryLabel.translatesAutoresizingMaskIntoConstraints = false;
+    m_StatusSummaryLabel.font = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightRegular];
+    m_StatusSummaryLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [m_StatusSummaryLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    m_HintLabel = [NSTextField labelWithString:Loc(@"Drag: Copy · ⌘ Move")];
+    m_HintLabel.translatesAutoresizingMaskIntoConstraints = false;
+    m_HintLabel.font = [NSFont systemFontOfSize:10.5];
+    m_HintLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [m_HintLabel setContentCompressionResistancePriority:NSLayoutPriorityFittingSizeCompression
+                                          forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    m_CopyButton = MakeFooterButton(Loc(@"Copy →"), self, @selector(onCopyToOpposite:));
+    m_MoveButton = MakeFooterButton(Loc(@"Move →"), self, @selector(onMoveToOpposite:));
+    m_ClearButton = MakeFooterButton(Loc(@"Clear"), self, @selector(onClearCollection:));
+
+    [footer_bar addSubview:m_StatusSummaryLabel];
+    [footer_bar addSubview:m_HintLabel];
+    [footer_bar addSubview:m_CopyButton];
+    [footer_bar addSubview:m_MoveButton];
+    [footer_bar addSubview:m_ClearButton];
+
+    [self addSubview:tab_bar];
+    [self addSubview:m_TabSeparator];
+    [self addSubview:filter_bar];
+    [self addSubview:m_FilterSeparator];
+    [self addSubview:m_ListContainer];
+    [self addSubview:m_FooterSeparator];
+    [self addSubview:footer_bar];
+
+    [NSLayoutConstraint activateConstraints:@[
+        // Tab bar
+        [tab_bar.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [tab_bar.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [tab_bar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [tab_bar.heightAnchor constraintEqualToConstant:kTabBarHeight],
+
+        [m_TabScrollView.leadingAnchor constraintEqualToAnchor:tab_bar.leadingAnchor],
+        [m_TabScrollView.topAnchor constraintEqualToAnchor:tab_bar.topAnchor],
+        [m_TabScrollView.bottomAnchor constraintEqualToAnchor:tab_bar.bottomAnchor],
+        [m_TabScrollView.trailingAnchor constraintEqualToAnchor:m_AddTabButton.leadingAnchor constant:-2.0],
+
+        [m_AddTabButton.centerYAnchor constraintEqualToAnchor:tab_bar.centerYAnchor],
+        [m_AddTabButton.trailingAnchor constraintEqualToAnchor:m_CloseButton.leadingAnchor constant:-4.0],
+        [m_AddTabButton.widthAnchor constraintEqualToConstant:22.0],
+        [m_AddTabButton.heightAnchor constraintEqualToConstant:22.0],
+
+        [m_CloseButton.centerYAnchor constraintEqualToAnchor:tab_bar.centerYAnchor],
+        [m_CloseButton.trailingAnchor constraintEqualToAnchor:tab_bar.trailingAnchor constant:-6.0],
+        [m_CloseButton.widthAnchor constraintEqualToConstant:22.0],
+        [m_CloseButton.heightAnchor constraintEqualToConstant:22.0],
+
+        [m_TabSeparator.topAnchor constraintEqualToAnchor:tab_bar.bottomAnchor],
+        [m_TabSeparator.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_TabSeparator.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [m_TabSeparator.heightAnchor constraintEqualToConstant:1.0],
+
+        // Filter bar
+        [filter_bar.topAnchor constraintEqualToAnchor:m_TabSeparator.bottomAnchor],
+        [filter_bar.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [filter_bar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [filter_bar.heightAnchor constraintEqualToConstant:kFilterBarHeight],
+
+        [m_SearchField.leadingAnchor constraintEqualToAnchor:filter_bar.leadingAnchor constant:8.0],
+        [m_SearchField.centerYAnchor constraintEqualToAnchor:filter_bar.centerYAnchor],
+
+        [m_CleanMissingButton.trailingAnchor constraintEqualToAnchor:filter_bar.trailingAnchor constant:-8.0],
+        [m_CleanMissingButton.centerYAnchor constraintEqualToAnchor:filter_bar.centerYAnchor],
+
+        [m_FilterSeparator.topAnchor constraintEqualToAnchor:filter_bar.bottomAnchor],
+        [m_FilterSeparator.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_FilterSeparator.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [m_FilterSeparator.heightAnchor constraintEqualToConstant:1.0],
+
+        // List container
+        [m_ListContainer.topAnchor constraintEqualToAnchor:m_FilterSeparator.bottomAnchor],
+        [m_ListContainer.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_ListContainer.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [m_ListContainer.bottomAnchor constraintEqualToAnchor:m_FooterSeparator.topAnchor],
+
+        [m_ScrollView.topAnchor constraintEqualToAnchor:m_ListContainer.topAnchor],
+        [m_ScrollView.leadingAnchor constraintEqualToAnchor:m_ListContainer.leadingAnchor],
+        [m_ScrollView.trailingAnchor constraintEqualToAnchor:m_ListContainer.trailingAnchor],
+        [m_ScrollView.bottomAnchor constraintEqualToAnchor:m_ListContainer.bottomAnchor],
+
+        [m_EmptyView.topAnchor constraintEqualToAnchor:m_ListContainer.topAnchor],
+        [m_EmptyView.leadingAnchor constraintEqualToAnchor:m_ListContainer.leadingAnchor],
+        [m_EmptyView.trailingAnchor constraintEqualToAnchor:m_ListContainer.trailingAnchor],
+        [m_EmptyView.bottomAnchor constraintEqualToAnchor:m_ListContainer.bottomAnchor],
+
+        [m_NoticeBar.leadingAnchor constraintEqualToAnchor:m_ListContainer.leadingAnchor constant:10.0],
+        [m_NoticeBar.trailingAnchor constraintLessThanOrEqualToAnchor:m_ListContainer.trailingAnchor constant:-10.0],
+        [m_NoticeBar.bottomAnchor constraintEqualToAnchor:m_ListContainer.bottomAnchor constant:-10.0],
+        [m_NoticeBar.heightAnchor constraintEqualToConstant:26.0],
+
+        [m_NoticeLabel.leadingAnchor constraintEqualToAnchor:m_NoticeBar.leadingAnchor constant:10.0],
+        [m_NoticeLabel.trailingAnchor constraintEqualToAnchor:m_NoticeBar.trailingAnchor constant:-10.0],
+        [m_NoticeLabel.centerYAnchor constraintEqualToAnchor:m_NoticeBar.centerYAnchor],
+
+        [m_DropBorderView.topAnchor constraintEqualToAnchor:m_ListContainer.topAnchor],
+        [m_DropBorderView.leadingAnchor constraintEqualToAnchor:m_ListContainer.leadingAnchor],
+        [m_DropBorderView.trailingAnchor constraintEqualToAnchor:m_ListContainer.trailingAnchor],
+        [m_DropBorderView.bottomAnchor constraintEqualToAnchor:m_ListContainer.bottomAnchor],
+
+        // Footer bar
+        [m_FooterSeparator.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_FooterSeparator.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [m_FooterSeparator.bottomAnchor constraintEqualToAnchor:footer_bar.topAnchor],
+        [m_FooterSeparator.heightAnchor constraintEqualToConstant:1.0],
+
+        [footer_bar.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [footer_bar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [footer_bar.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [footer_bar.heightAnchor constraintEqualToConstant:kFooterBarHeight],
+
+        [m_StatusSummaryLabel.leadingAnchor constraintEqualToAnchor:footer_bar.leadingAnchor constant:10.0],
+        [m_StatusSummaryLabel.centerYAnchor constraintEqualToAnchor:footer_bar.centerYAnchor],
+
+        [m_HintLabel.leadingAnchor constraintEqualToAnchor:m_StatusSummaryLabel.trailingAnchor constant:8.0],
+        [m_HintLabel.centerYAnchor constraintEqualToAnchor:footer_bar.centerYAnchor],
+        [m_HintLabel.trailingAnchor constraintLessThanOrEqualToAnchor:m_CopyButton.leadingAnchor constant:-8.0],
+
+        [m_ClearButton.trailingAnchor constraintEqualToAnchor:footer_bar.trailingAnchor constant:-8.0],
+        [m_ClearButton.centerYAnchor constraintEqualToAnchor:footer_bar.centerYAnchor],
+
+        [m_MoveButton.trailingAnchor constraintEqualToAnchor:m_ClearButton.leadingAnchor constant:-4.0],
+        [m_MoveButton.centerYAnchor constraintEqualToAnchor:footer_bar.centerYAnchor],
+
+        [m_CopyButton.trailingAnchor constraintEqualToAnchor:m_MoveButton.leadingAnchor constant:-4.0],
+        [m_CopyButton.centerYAnchor constraintEqualToAnchor:footer_bar.centerYAnchor],
+    ]];
+
+    m_SearchTrailingToClean = [m_SearchField.trailingAnchor constraintEqualToAnchor:m_CleanMissingButton.leadingAnchor
+                                                                           constant:-6.0];
+    m_SearchTrailingToEdge = [m_SearchField.trailingAnchor constraintEqualToAnchor:filter_bar.trailingAnchor
+                                                                          constant:-8.0];
+    m_SearchTrailingToClean.active = false;
+    m_SearchTrailingToEdge.active = true;
+}
+
+- (NSMenu *)buildTableContextMenu
+{
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+    auto add = [&](NSString *_title, SEL _action) {
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:_title action:_action keyEquivalent:@""];
+        item.target = self;
+        [menu addItem:item];
+    };
+    add(Loc(@"Reveal in Opposite Panel"), @selector(onContextReveal:));
+    add(Loc(@"Open"), @selector(onContextOpen:));
+    [menu addItem:NSMenuItem.separatorItem];
+    add(Loc(@"Copy to Opposite Panel"), @selector(onCopyToOpposite:));
+    add(Loc(@"Move to Opposite Panel"), @selector(onMoveToOpposite:));
+    [menu addItem:NSMenuItem.separatorItem];
+    add(Loc(@"Copy File Paths"), @selector(onContextCopyPaths:));
+    add(Loc(@"Remove from Collector"), @selector(onContextRemove:));
+    return menu;
+}
+
+// ============================================================================
+// State & Theme Sync
+// ============================================================================
+
+- (void)applyTheme
+{
+    const auto theme = m_ThemesManager->SelectedTheme();
+    if( !theme )
+        return;
+    const bool is_dark = ThemeIsDark(*theme);
+    self.appearance = theme->Appearance();
+    [theme->Appearance() performAsCurrentDrawingAppearance:^{
+      self.layer.backgroundColor = theme->FilePanelsGeneralOverlayColor().CGColor;
+      m_TabBar.layer.backgroundColor =
+          (theme->FilePanelsHeaderInactiveBackgroundColor() ?: theme->FilePanelsGeneralOverlayColor()).CGColor;
+      m_FilterBar.layer.backgroundColor = theme->FilePanelsGeneralOverlayColor().CGColor;
+      m_FooterBar.layer.backgroundColor =
+          (theme->FilePanelsFooterInactiveBackgroundColor() ?: theme->FilePanelsGeneralOverlayColor()).CGColor;
+
+      NSColor *const sep = theme->FilePanelsHeaderSeparatorColor() ?: NSColor.separatorColor;
+      m_TabSeparator.lineColor = sep;
+      m_FilterSeparator.lineColor = sep;
+      m_FooterSeparator.lineColor = theme->FilePanelsFooterSeparatorsColor() ?: sep;
+
+      m_ScrollView.backgroundColor = theme->FilePanelsListRegularEvenRowBackgroundColor();
+      m_TableView.backgroundColor = theme->FilePanelsListRegularEvenRowBackgroundColor();
+      m_DropBorderView.borderColor = theme->FilePanelsGeneralDropBorderColor() ?: NSColor.controlAccentColor;
+
+      m_AddTabButton.contentTintColor = NSColor.secondaryLabelColor;
+      m_CloseButton.contentTintColor = NSColor.secondaryLabelColor;
+      m_StatusSummaryLabel.textColor = NSColor.secondaryLabelColor;
+      m_HintLabel.textColor = NSColor.tertiaryLabelColor;
+      m_CleanMissingButton.contentTintColor = NSColor.systemRedColor;
+
+      m_NoticeBar.layer.cornerRadius = 6.0;
+      m_NoticeBar.layer.backgroundColor =
+          (is_dark ? [NSColor colorWithWhite:0.18 alpha:0.95] : [NSColor colorWithWhite:0.12 alpha:0.90]).CGColor;
+      m_NoticeLabel.textColor = NSColor.whiteColor;
+    }];
+
+    for( NSView *v in m_TabStackView.arrangedSubviews ) {
+        if( NCFileCollectorTabPill *const pill = nc::objc_cast<NCFileCollectorTabPill>(v) )
+            [pill setThemeSnapshot:theme];
+    }
+
+    [m_EmptyView applyTheme:*theme];
+    [m_TableView reloadData];
+}
+
+- (const CollectionTab *)currentTab
+{
+    for( const auto &tab : m_Collections )
+        if( tab.id == m_ActiveId )
+            return &tab;
+    return m_Collections.empty() ? nullptr : &m_Collections.front();
+}
+
+- (void)handleCollectionsChanged
+{
+    [self reloadAll];
+    if( self.superview != nil && !m_ActiveId.empty() )
+        m_Watcher->WatchCollection(m_ActiveId);
+}
+
+- (void)reloadAll
+{
+    m_Collections = m_Storage->Collections();
+    m_ActiveId = m_Storage->ActiveCollectionId();
+
+    [self rebuildTabPills];
+    [self rebuildVisibleIndices];
+    [self updateSummaryAndEmptyState];
+    [m_TableView reloadData];
+}
+
+- (void)rebuildTabPills
+{
+    for( NSView *v in [m_TabStackView.arrangedSubviews copy] ) {
+        [m_TabStackView removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+
+    const bool can_close = m_Collections.size() > 1;
+    const auto theme = m_ThemesManager->SelectedTheme();
+    __weak FileCollectorOverlay *weak_self = self;
+    for( const auto &tab : m_Collections ) {
+        NCFileCollectorTabPill *const pill = [[NCFileCollectorTabPill alloc] initWithFrame:NSZeroRect];
+        pill.collectionId = [NSString stringWithUTF8StdString:tab.id];
+        pill.title = [NSString stringWithUTF8StdString:tab.title];
+        pill.itemCount = tab.items.size();
+        pill.missingCount = tab.MissingCount();
+        pill.active = (tab.id == m_ActiveId);
+        pill.canClose = can_close;
+        if( theme )
+            [pill setThemeSnapshot:theme];
+
+        pill.onSelect = ^(NSString *_cid) {
+          if( FileCollectorOverlay *const me = weak_self )
+              me->m_Storage->SetActiveCollection(_cid.UTF8String);
+        };
+        pill.onRename = ^(NSString *_cid, NSString *_new_title) {
+          if( FileCollectorOverlay *const me = weak_self )
+              me->m_Storage->RenameCollection(_cid.UTF8String, _new_title.UTF8String);
+        };
+        const std::string tab_id = tab.id;
+        pill.shouldAcceptDrop = ^bool(id<NSDraggingInfo> _info) {
+          FileCollectorOverlay *const me = weak_self;
+          if( me == nil )
+              return false;
+          if( _info.draggingSource != nil && _info.draggingSource == me->m_ActiveDragSource ) {
+              return me->m_ActiveDragCollectionId != tab_id;
+          }
+          return true;
+        };
+        pill.onDropPaths = ^(NSString *_cid, id<NSDraggingInfo> _info) {
+          if( FileCollectorOverlay *const me = weak_self )
+              [me handleDrop:_info intoCollectionId:_cid.UTF8String];
+        };
+        pill.onContextAction = ^(NSString *_cid, NSString *_action) {
+          if( FileCollectorOverlay *const me = weak_self )
+              [me handleTabAction:_action forCollectionId:_cid.UTF8String];
+        };
+
+        [m_TabStackView addArrangedSubview:pill];
+    }
+}
+
+- (void)rebuildVisibleIndices
+{
+    m_VisibleIndices.clear();
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab )
+        return;
+
+    m_VisibleIndices.reserve(tab->items.size());
+    for( size_t i = 0; i < tab->items.size(); ++i ) {
+        if( MatchesFilter(tab->items[i], m_FilterFolded, m_FilterTryPinyin) )
+            m_VisibleIndices.push_back(i);
+    }
+}
+
+- (void)updateSummaryAndEmptyState
+{
+    const CollectionTab *const tab = [self currentTab];
+    const size_t total = tab ? tab->items.size() : 0;
+    const size_t missing = tab ? tab->MissingCount() : 0;
+    const size_t valid = total - missing;
+
+    if( missing > 0 ) {
+        m_CleanMissingButton.hidden = false;
+        m_CleanMissingButton.title = [NSString stringWithFormat:Loc(@"Clean Missing (%zu)"), missing];
+        m_SearchTrailingToEdge.active = false;
+        m_SearchTrailingToClean.active = true;
+        m_StatusSummaryLabel.stringValue = [NSString stringWithFormat:Loc(@"%zu items (%zu missing)"), total, missing];
+    }
+    else {
+        m_CleanMissingButton.hidden = true;
+        m_SearchTrailingToClean.active = false;
+        m_SearchTrailingToEdge.active = true;
+        m_StatusSummaryLabel.stringValue =
+            total == 1 ? Loc(@"1 item") : [NSString stringWithFormat:Loc(@"%zu items"), total];
+    }
+
+    // Only display the compact drag hint when the footer has comfortable breathing room (no ugly ellipsis).
+    m_HintLabel.hidden = (missing > 0) || (self.bounds.size.width > 0 && self.bounds.size.width < 430.0);
+    m_HintLabel.toolTip = Loc(@"Drag: Copy · ⌘ Move");
+
+    m_CopyButton.enabled = (valid > 0);
+    m_MoveButton.enabled = (valid > 0);
+    m_ClearButton.enabled = (total > 0);
+
+    if( total == 0 ) {
+        [m_EmptyView configureWithIcon:@"tray.and.arrow.down"
+                                 title:Loc(@"Drop files here to collect")
+                              subtitle:Loc(@"Only source paths are bookmarked — no files are copied or deleted until "
+                                           @"you drag them out.")];
+        m_EmptyView.hidden = false;
+    }
+    else if( m_VisibleIndices.empty() ) {
+        [m_EmptyView configureWithIcon:@"magnifyingglass"
+                                 title:Loc(@"No matching items")
+                              subtitle:Loc(@"Try a different name, folder, or Pinyin initials filter.")];
+        m_EmptyView.hidden = false;
+    }
+    else {
+        m_EmptyView.hidden = true;
+    }
+}
+
+- (void)showNotice:(NSString *)_message
+{
+    [m_NoticeTimer invalidate];
+    m_NoticeLabel.stringValue = _message ?: @"";
+    m_NoticeBar.hidden = false;
+    m_NoticeBar.alphaValue = 1.0;
+
+    __weak FileCollectorOverlay *weak_self = self;
+    m_NoticeTimer = [NSTimer scheduledTimerWithTimeInterval:3.2
+                                                    repeats:false
+                                                      block:^(NSTimer *) {
+                                                        FileCollectorOverlay *const me = weak_self;
+                                                        if( me == nil )
+                                                            return;
+                                                        [NSAnimationContext
+                                                            runAnimationGroup:^(NSAnimationContext *ctx) {
+                                                              ctx.duration = 0.25;
+                                                              me->m_NoticeBar.animator.alphaValue = 0.0;
+                                                            }
+                                                            completionHandler:^{
+                                                              if( me->m_NoticeBar.alphaValue < 0.05 )
+                                                                  me->m_NoticeBar.hidden = true;
+                                                            }];
+                                                      }];
+}
+
+- (void)flashPaths:(const std::vector<std::string> &)_paths
+{
+    if( _paths.empty() )
+        return;
+    ++m_FlashGen;
+    const uint64_t gen = m_FlashGen;
+    for( const auto &p : _paths )
+        m_FlashPaths[p] = gen;
+    [m_TableView reloadData];
+
+    [m_FlashTimer invalidate];
+    __weak FileCollectorOverlay *weak_self = self;
+    m_FlashTimer = [NSTimer scheduledTimerWithTimeInterval:0.85
+                                                   repeats:false
+                                                     block:^(NSTimer *) {
+                                                       FileCollectorOverlay *const me = weak_self;
+                                                       if( me == nil || me->m_FlashGen != gen )
+                                                           return;
+                                                       me->m_FlashPaths.clear();
+                                                       [me->m_TableView reloadData];
+                                                     }];
+}
+
+- (void)layout
+{
+    [super layout];
+    const CollectionTab *const tab = [self currentTab];
+    const size_t missing = tab ? tab->MissingCount() : 0;
+    m_HintLabel.hidden = (missing > 0) || (self.bounds.size.width > 0 && self.bounds.size.width < 430.0);
+}
+
+// ============================================================================
+// Item Addition & Target Resolution
+// ============================================================================
+
+- (void)addNativePaths:(const std::vector<std::string> &)_paths
+        nonNativeCount:(size_t)_non_native
+      intoCollectionId:(const std::string &)_collection_id
+{
+    if( !_paths.empty() ) {
+        const auto res = m_Storage->AddPaths(_collection_id, _paths);
+        if( _collection_id == m_ActiveId && !res.duplicate_indices.empty() ) {
+            if( const auto tab = m_Storage->CollectionById(_collection_id) ) {
+                std::vector<std::string> dup_paths;
+                dup_paths.reserve(res.duplicate_indices.size());
+                for( const size_t idx : res.duplicate_indices ) {
+                    if( idx < tab->items.size() )
+                        dup_paths.push_back(tab->items[idx].path);
+                }
+                [self flashPaths:dup_paths];
+            }
+        }
+        if( _non_native > 0 ) {
+            [self showNotice:[NSString stringWithFormat:Loc(@"Added %zu item(s); skipped %zu non-local item(s)."),
+                                                        res.added_count,
+                                                        _non_native]];
+        }
+        else if( res.added_count == 0 && res.duplicate_count > 0 ) {
+            [self showNotice:Loc(@"Already in this collection")];
+        }
+    }
+    else if( _non_native > 0 ) {
+        [self showNotice:Loc(@"Only local or mounted files can be added to the File Collector.")];
+    }
+}
+
+- (void)addListingItems:(const std::vector<VFSListingItem> &)_items
+{
+    std::vector<std::string> native_paths;
+    size_t non_native = 0;
+    for( const auto &item : _items ) {
+        if( item.IsDotDot() )
+            continue;
+        if( item.Host()->IsNativeFS() )
+            native_paths.push_back(item.Path());
+        else
+            ++non_native;
+    }
+    [self addNativePaths:native_paths nonNativeCount:non_native intoCollectionId:m_ActiveId];
+}
+
+- (void)handleDrop:(id<NSDraggingInfo>)_info intoCollectionId:(const std::string &)_collection_id
+{
+    size_t non_native = 0;
+    const auto paths = ExtractNativePathsFromDraggingInfo(_info, &non_native);
+    [self addNativePaths:paths nonNativeCount:non_native intoCollectionId:_collection_id];
+}
+
+- (std::vector<size_t>)selectedOrAllModelIndices:(bool)_fallback_to_all
+{
+    std::vector<size_t> out;
+    NSIndexSet *const sel = m_TableView.selectedRowIndexes;
+    if( sel.count > 0 ) {
+        for( NSUInteger row = sel.firstIndex; row != NSNotFound; row = [sel indexGreaterThanIndex:row] ) {
+            if( row < m_VisibleIndices.size() )
+                out.push_back(m_VisibleIndices[row]);
+        }
+    }
+    else if( _fallback_to_all ) {
+        out = m_VisibleIndices;
+    }
+    return out;
+}
+
+- (std::vector<VFSListingItem>)fetchValidListingItemsForIndices:(const std::vector<size_t> &)_model_indices
+                                                      leadIndex:(std::optional<size_t>)_lead_index
+                                                       leadItem:(VFSListingItem *)_out_lead
+                                                   skippedCount:(size_t *)_out_skipped
+{
+    const CollectionTab *const tab = [self currentTab];
+    std::vector<VFSListingItem> result;
+    if( !tab )
+        return result;
+
+    size_t skipped = 0;
+    for( const size_t idx : _model_indices ) {
+        if( idx >= tab->items.size() )
+            continue;
+        const auto &item = tab->items[idx];
+        if( item.status == CollectedItemStatus::Missing || item.status == CollectedItemStatus::Unmounted ) {
+            ++skipped;
+            continue;
+        }
+        if( const auto listing = m_NativeHost->FetchSingleItemListing(item.path, 0) ) {
+            const auto vfs_item = (*listing)->Item(0);
+            if( _out_lead && _lead_index && *_lead_index == idx )
+                *_out_lead = vfs_item;
+            result.push_back(vfs_item);
+        }
+        else {
+            ++skipped;
+        }
+    }
+    if( _out_skipped )
+        *_out_skipped = skipped;
+    return result;
+}
+
+- (void)performTransferToOppositePanel:(bool)_is_copy
+{
+    PanelController *const target = m_OwnerPanel;
+    if( target == nil || !target.isUniform || !target.vfs->IsWritable() ) {
+        [self showNotice:Loc(@"Opposite panel is not writable.")];
+        return;
+    }
+
+    const auto indices = [self selectedOrAllModelIndices:true];
+    size_t skipped = 0;
+    auto items = [self fetchValidListingItemsForIndices:indices
+                                              leadIndex:std::nullopt
+                                               leadItem:nullptr
+                                           skippedCount:&skipped];
+    if( items.empty() ) {
+        [self showNotice:Loc(@"No valid items to transfer.")];
+        return;
+    }
+
+    const auto opts = _is_copy ? MakeDefaultFileCopyOptions() : MakeDefaultFileMoveOptions();
+    const auto op = std::make_shared<nc::ops::Copying>(items, target.currentDirectoryPath, target.vfs, opts);
+
+    if( !_is_copy ) {
+        const std::string col_id = m_ActiveId;
+        __weak FileCollectorOverlay *weak_self = self;
+        DragReceiver::AttachVerifiedMoveCallback(*op, items, [weak_self, col_id](std::vector<std::string> _moved) {
+            if( FileCollectorOverlay *const me = weak_self ) {
+                const size_t removed = me->m_Storage->RemovePaths(col_id, _moved);
+                if( removed > 0 )
+                    [me showNotice:[NSString
+                                       stringWithFormat:Loc(@"Moved and removed %zu item(s) · ⌘Z to Undo"), removed]];
+            }
+        });
+    }
+
+    __weak PanelController *weak_target = target;
+    op->ObserveUnticketed(nc::ops::Operation::NotifyAboutFinish, [weak_target] {
+        dispatch_to_main_queue([weak_target] {
+            if( PanelController *const pc = weak_target )
+                [pc hintAboutFilesystemChange];
+        });
+    });
+
+    [target.mainWindowController enqueueOperation:op];
+    if( skipped > 0 )
+        [self showNotice:[NSString stringWithFormat:Loc(@"Skipped %zu missing item(s)."), skipped]];
+}
+
+// ============================================================================
+// Drag-Out from Table
+// ============================================================================
+
+- (void)beginDragFromRow:(NSInteger)_row event:(NSEvent *)_event
+{
+    if( _row < 0 || static_cast<size_t>(_row) >= m_VisibleIndices.size() )
+        return;
+
+    const size_t clicked_model_idx = m_VisibleIndices[static_cast<size_t>(_row)];
+    std::vector<size_t> drag_indices;
+    if( [m_TableView isRowSelected:_row] ) {
+        drag_indices = [self selectedOrAllModelIndices:false];
+    }
+    else {
+        [m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:static_cast<NSUInteger>(_row)]
+                 byExtendingSelection:false];
+        drag_indices.push_back(clicked_model_idx);
+    }
+
+    size_t skipped = 0;
+    VFSListingItem lead_item;
+    auto vfs_items = [self fetchValidListingItemsForIndices:drag_indices
+                                                  leadIndex:clicked_model_idx
+                                                   leadItem:&lead_item
+                                               skippedCount:&skipped];
+    if( vfs_items.empty() ) {
+        [self showNotice:Loc(@"Cannot drag missing items.")];
+        return;
+    }
+
+    const std::string col_id = m_ActiveId;
+    __weak FileCollectorOverlay *weak_self = self;
+    NSCache<NSString *, NSImage *> *const cache = m_IconCache;
+    auto icon_cb = [cache](const VFSListingItem &_item) -> NSImage * {
+        CollectedItem dummy;
+        dummy.path = _item.Path();
+        dummy.is_dir = _item.IsDir();
+        dummy.status = CollectedItemStatus::Valid;
+        return IconForCollectedItem(dummy, cache, false);
+    };
+
+    m_ActiveDragIndices = drag_indices;
+    m_ActiveDragCollectionId = col_id;
+    m_ActiveDragSource = DragSender::StartWithItems(
+        m_TableView,
+        _event,
+        nil,
+        std::move(vfs_items),
+        lead_item,
+        icon_cb,
+        *m_NativeHost,
+        true,
+        [weak_self, col_id](std::vector<std::string> _moved) {
+            if( FileCollectorOverlay *const me = weak_self ) {
+                const size_t removed = me->m_Storage->RemovePaths(col_id, _moved);
+                if( removed > 0 ) {
+                    [me showNotice:[NSString
+                                       stringWithFormat:Loc(@"Moved and removed %zu item(s) · ⌘Z to Undo"), removed]];
+                }
+            }
+        });
+    if( skipped > 0 && m_ActiveDragSource != nil )
+        [self showNotice:[NSString stringWithFormat:Loc(@"Skipped %zu missing item(s)."), skipped]];
+}
+
+// ============================================================================
+// Actions
+// ============================================================================
+
+- (void)onCreateCollection:(id) [[maybe_unused]] _sender
+{
+    const size_t next_num = m_Collections.size() + 1;
+    NSString *const title = [NSString stringWithFormat:Loc(@"Collection %zu"), next_num];
+    m_Storage->CreateCollection(title.UTF8String);
+    if( NSView *const last = m_TabStackView.arrangedSubviews.lastObject ) {
+        if( NCFileCollectorTabPill *const pill = nc::objc_cast<NCFileCollectorTabPill>(last) )
+            [pill beginRename];
+    }
+}
+
+- (void)onCloseOverlay:(id) [[maybe_unused]] _sender
+{
+    PanelController *const owner = m_OwnerPanel;
+    if( owner != nil )
+        [owner.state toggleFileCollectorInOppositePanel];
+}
+
+- (void)onCleanMissing:(id) [[maybe_unused]] _sender
+{
+    const size_t removed = m_Storage->RemoveMissingItems(m_ActiveId);
+    if( removed > 0 )
+        [self showNotice:[NSString stringWithFormat:Loc(@"Removed %zu missing item(s) · ⌘Z to Undo"), removed]];
+}
+
+- (void)onCopyToOpposite:(id) [[maybe_unused]] _sender
+{
+    [self performTransferToOppositePanel:true];
+}
+
+- (void)onMoveToOpposite:(id) [[maybe_unused]] _sender
+{
+    [self performTransferToOppositePanel:false];
+}
+
+- (void)onClearCollection:(id) [[maybe_unused]] _sender
+{
+    const size_t removed = m_Storage->ClearCollection(m_ActiveId);
+    if( removed > 0 )
+        [self showNotice:[NSString stringWithFormat:Loc(@"Cleared %zu item(s) · ⌘Z to Undo"), removed]];
+}
+
+- (void)handleTabAction:(NSString *)_action forCollectionId:(const std::string &)_cid
+{
+    if( [_action isEqualToString:@"copy_paths"] ) {
+        if( const auto tab = m_Storage->CollectionById(_cid) ) {
+            NSMutableArray<NSString *> *const lines = [NSMutableArray arrayWithCapacity:tab->items.size()];
+            for( const auto &item : tab->items )
+                [lines addObject:[NSString stringWithUTF8StdString:item.path]];
+            [NSPasteboard.generalPasteboard clearContents];
+            [NSPasteboard.generalPasteboard setString:[lines componentsJoinedByString:@"\n"]
+                                              forType:NSPasteboardTypeString];
+            [self showNotice:Loc(@"Copied file paths")];
+        }
+    }
+    else if( [_action isEqualToString:@"clean_missing"] ) {
+        const size_t removed = m_Storage->RemoveMissingItems(_cid);
+        if( removed > 0 )
+            [self showNotice:[NSString stringWithFormat:Loc(@"Removed %zu missing item(s) · ⌘Z to Undo"), removed]];
+    }
+    else if( [_action isEqualToString:@"clear"] ) {
+        const size_t removed = m_Storage->ClearCollection(_cid);
+        if( removed > 0 )
+            [self showNotice:[NSString stringWithFormat:Loc(@"Cleared %zu item(s) · ⌘Z to Undo"), removed]];
+    }
+    else if( [_action isEqualToString:@"delete"] ) {
+        m_Storage->DeleteCollection(_cid);
+    }
+}
+
+- (void)revealItemInOwnerPanel:(const CollectedItem &)_item
+{
+    PanelController *const owner = m_OwnerPanel;
+    if( owner == nil )
+        return;
+
+    auto request = std::make_shared<DirectoryChangeRequest>();
+    request->VFS = m_NativeHost->SharedPtr();
+    if( _item.status == CollectedItemStatus::Missing ) {
+        request->RequestedDirectory = _item.directory;
+    }
+    else {
+        request->RequestedDirectory = _item.directory;
+        request->RequestFocusedEntry = _item.filename;
+    }
+    request->PerformAsynchronous = true;
+    [owner GoToDirWithContext:request];
+    [owner.state ActivatePanelByController:owner];
+}
+
+- (void)onRowDoubleClick:(id) [[maybe_unused]] _sender
+{
+    const NSInteger row = m_TableView.clickedRow >= 0 ? m_TableView.clickedRow : m_TableView.selectedRow;
+    if( row < 0 || static_cast<size_t>(row) >= m_VisibleIndices.size() )
+        return;
+    if( const CollectionTab *const tab = [self currentTab] ) {
+        const size_t idx = m_VisibleIndices[static_cast<size_t>(row)];
+        if( idx < tab->items.size() )
+            [self revealItemInOwnerPanel:tab->items[idx]];
+    }
+}
+
+- (void)onContextReveal:(id) [[maybe_unused]] _sender
+{
+    [self onRowDoubleClick:nil];
+}
+
+- (void)onContextOpen:(id) [[maybe_unused]] _sender
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab )
+        return;
+    for( const size_t idx : [self selectedOrAllModelIndices:false] ) {
+        if( idx >= tab->items.size() )
+            continue;
+        const auto &item = tab->items[idx];
+        if( item.status == CollectedItemStatus::Missing || item.status == CollectedItemStatus::Unmounted )
+            continue;
+        NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:item.path.c_str()
+                                                          isDirectory:item.is_dir
+                                                        relativeToURL:nil];
+        if( url != nil )
+            [NSWorkspace.sharedWorkspace openURL:url];
+    }
+}
+
+- (void)onContextCopyPaths:(id) [[maybe_unused]] _sender
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab )
+        return;
+    NSMutableArray<NSString *> *const lines = [NSMutableArray array];
+    for( const size_t idx : [self selectedOrAllModelIndices:false] ) {
+        if( idx < tab->items.size() )
+            [lines addObject:[NSString stringWithUTF8StdString:tab->items[idx].path]];
+    }
+    if( lines.count > 0 ) {
+        [NSPasteboard.generalPasteboard clearContents];
+        [NSPasteboard.generalPasteboard setString:[lines componentsJoinedByString:@"\n"]
+                                          forType:NSPasteboardTypeString];
+        [self showNotice:Loc(@"Copied file paths")];
+    }
+}
+
+- (void)onContextRemove:(id) [[maybe_unused]] _sender
+{
+    const auto indices = [self selectedOrAllModelIndices:false];
+    if( indices.empty() )
+        return;
+    const size_t removed = m_Storage->RemoveIndices(m_ActiveId, indices);
+    if( removed > 0 )
+        [self showNotice:[NSString stringWithFormat:Loc(@"Removed %zu item(s) · ⌘Z to Undo"), removed]];
+}
+
+- (void)copySelectedURLsToPasteboard
+{
+    const auto indices = [self selectedOrAllModelIndices:false];
+    if( indices.empty() )
+        return;
+    auto items = [self fetchValidListingItemsForIndices:indices
+                                              leadIndex:std::nullopt
+                                               leadItem:nullptr
+                                           skippedCount:nullptr];
+    if( !items.empty() ) {
+        PasteboardSupport::WriteURLSPBoard(items, NSPasteboard.generalPasteboard);
+        [self showNotice:[NSString stringWithFormat:Loc(@"Copied %zu file(s)"), items.size()]];
+    }
+}
+
+- (bool)handleTableKeyEvent:(NSEvent *)_event
+{
+    const NSEventModifierFlags mods = _event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    const unsigned short key = _event.keyCode;
+
+    // Return / Enter
+    if( key == 36 || key == 76 ) {
+        if( mods & NSEventModifierFlagShift )
+            [self onContextOpen:nil];
+        else
+            [self onRowDoubleClick:nil];
+        return true;
+    }
+    // Delete / Forward Delete — ONLY removes from collector list, never touches disk!
+    if( key == 51 || key == 117 ) {
+        [self onContextRemove:nil];
+        return true;
+    }
+    // F5 (Copy to opposite) / F6 (Move to opposite)
+    if( key == 96 ) {
+        [self performTransferToOppositePanel:true];
+        return true;
+    }
+    if( key == 97 ) {
+        [self performTransferToOppositePanel:false];
+        return true;
+    }
+    // Command shortcuts
+    if( mods & NSEventModifierFlagCommand ) {
+        NSString *const chars = _event.charactersIgnoringModifiers.lowercaseString;
+        if( [chars isEqualToString:@"z"] ) {
+            if( mods & NSEventModifierFlagShift ) {
+                if( m_Storage->Redo() )
+                    [self showNotice:Loc(@"Redone")];
+            }
+            else if( m_Storage->Undo() ) {
+                [self showNotice:Loc(@"Undone")];
+            }
+            return true;
+        }
+        if( [chars isEqualToString:@"c"] ) {
+            [self copySelectedURLsToPasteboard];
+            return true;
+        }
+        if( [chars isEqualToString:@"a"] ) {
+            [m_TableView selectAll:nil];
+            return true;
+        }
+        if( [chars isEqualToString:@"f"] ) {
+            [self.window makeFirstResponder:m_SearchField];
+            return true;
+        }
+    }
+    return false;
+}
+
+// ============================================================================
+// NSSearchFieldDelegate
+// ============================================================================
+
+- (void)controlTextDidChange:(NSNotification *)_obj
+{
+    if( _obj.object != m_SearchField )
+        return;
+    NSString *const raw = m_SearchField.stringValue ?: @"";
+    m_FilterFolded = FoldLower(std::string{raw.UTF8String ?: ""});
+    m_FilterTryPinyin = !m_FilterFolded.empty() && nc::utility::IsPinyinQuery(m_FilterFolded);
+    [self rebuildVisibleIndices];
+    [self updateSummaryAndEmptyState];
+    [m_TableView reloadData];
+}
+
+- (BOOL)control:(NSControl *)_control
+               textView:(NSTextView *) [[maybe_unused]] _text_view
+    doCommandBySelector:(SEL)_command
+{
+    if( _control != m_SearchField )
+        return false;
+    if( _command == @selector(cancelOperation:) && m_SearchField.stringValue.length == 0 ) {
+        [self focusOverlay];
+        return true;
+    }
+    if( _command == @selector(moveDown:) && !m_VisibleIndices.empty() ) {
+        [self focusOverlay];
+        return true;
+    }
+    return false;
+}
+
+// ============================================================================
+// NSTableViewDataSource / NSTableViewDelegate
+// ============================================================================
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _tv
+{
+    return static_cast<NSInteger>(m_VisibleIndices.size());
+}
+
+- (NSTableRowView *)tableView:(NSTableView *) [[maybe_unused]] _tv rowViewForRow:(NSInteger)_row
+{
+    static NSString *const ident = @"NCFileCollectorRowView";
+    NCFileCollectorRowView *rv = [m_TableView makeViewWithIdentifier:ident owner:self];
+    if( rv == nil ) {
+        rv = [[NCFileCollectorRowView alloc] initWithFrame:NSZeroRect];
+        rv.identifier = ident;
+    }
+    [rv setThemeSnapshot:m_ThemesManager->SelectedTheme()];
+    rv.oddRow = (_row % 2) == 1;
+    rv.itemStatus = CollectedItemStatus::Unknown;
+    rv.flashHighlighted = false;
+    if( const CollectionTab *const tab = [self currentTab] ) {
+        if( _row >= 0 && static_cast<size_t>(_row) < m_VisibleIndices.size() ) {
+            const size_t model_idx = m_VisibleIndices[static_cast<size_t>(_row)];
+            if( model_idx < tab->items.size() ) {
+                rv.itemStatus = tab->items[model_idx].status;
+                rv.flashHighlighted = m_FlashPaths.contains(tab->items[model_idx].path);
+            }
+        }
+    }
+    return rv;
+}
+
+- (NSView *)tableView:(NSTableView *) [[maybe_unused]] _tv
+    viewForTableColumn:(NSTableColumn *) [[maybe_unused]] _col
+                   row:(NSInteger)_row
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab || _row < 0 || static_cast<size_t>(_row) >= m_VisibleIndices.size() )
+        return nil;
+
+    const size_t model_idx = m_VisibleIndices[static_cast<size_t>(_row)];
+    if( model_idx >= tab->items.size() )
+        return nil;
+
+    static NSString *const ident = @"NCFileCollectorRowCell";
+    NCFileCollectorRowCellView *cell = [m_TableView makeViewWithIdentifier:ident owner:self];
+    if( cell == nil ) {
+        cell = [[NCFileCollectorRowCellView alloc] initWithFrame:NSZeroRect];
+        cell.identifier = ident;
+    }
+
+    const auto &item = tab->items[model_idx];
+    NSImage *const icon = IconForCollectedItem(item, m_IconCache, true);
+    const bool selected = [m_TableView isRowSelected:_row] && self.window.isKeyWindow;
+    [cell configureWithItem:item icon:icon selectedText:selected];
+
+    __weak FileCollectorOverlay *weak_self = self;
+    cell.onRemoveClicked = ^(NSString *_path) {
+      if( FileCollectorOverlay *const me = weak_self ) {
+          const std::string p{_path.UTF8String};
+          if( me->m_Storage->RemovePaths(me->m_ActiveId, std::span<const std::string>{&p, 1}) > 0 )
+              [me showNotice:Loc(@"Removed 1 item · ⌘Z to Undo")];
+      }
+    };
+    return cell;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] _note
+{
+    // Re-tint selected row text where needed without full rebuild.
+}
+
+- (NSDragOperation)tableView:(NSTableView *)_tv
+                validateDrop:(id<NSDraggingInfo>)_info
+                 proposedRow:(NSInteger)_row
+       proposedDropOperation:(NSTableViewDropOperation)_op
+{
+    if( _info.draggingSource != nil && _info.draggingSource == m_ActiveDragSource ) {
+        m_DropBorderView.active = false;
+        if( m_FilterFolded.empty() && m_ActiveDragCollectionId == m_ActiveId ) {
+            if( _op == NSTableViewDropOn )
+                [_tv setDropRow:_row dropOperation:NSTableViewDropAbove];
+            return NSDragOperationMove;
+        }
+        return NSDragOperationNone;
+    }
+
+    if( nc::objc_cast<FilesDraggingSource>(_info.draggingSource) != nil ||
+        [_info.draggingPasteboard availableTypeFromArray:@[FilesDraggingSource.fileURLsDragUTI]] != nil ) {
+        [_tv setDropRow:-1 dropOperation:NSTableViewDropOn];
+        m_DropBorderView.active = true;
+        return NSDragOperationCopy;
+    }
+    return NSDragOperationNone;
+}
+
+- (BOOL)tableView:(NSTableView *) [[maybe_unused]] _tv
+       acceptDrop:(id<NSDraggingInfo>)_info
+              row:(NSInteger)_row
+    dropOperation:(NSTableViewDropOperation) [[maybe_unused]] _op
+{
+    m_DropBorderView.active = false;
+    if( _info.draggingSource != nil && _info.draggingSource == m_ActiveDragSource ) {
+        if( m_FilterFolded.empty() && m_ActiveDragCollectionId == m_ActiveId ) {
+            m_ActiveDragSource.handledLocally = true;
+            const size_t target = _row >= 0 ? static_cast<size_t>(_row) : m_VisibleIndices.size();
+            return m_Storage->ReorderItems(m_ActiveId, m_ActiveDragIndices, target);
+        }
+        return false;
+    }
+
+    [self handleDrop:_info intoCollectionId:m_ActiveId];
+    return true;
+}
+
+// ============================================================================
+// Container NSDraggingDestination (covers empty state & margins)
+// ============================================================================
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)_sender
+{
+    if( _sender.draggingSource != nil && _sender.draggingSource == m_ActiveDragSource )
+        return NSDragOperationNone;
+    if( nc::objc_cast<FilesDraggingSource>(_sender.draggingSource) != nil ||
+        [_sender.draggingPasteboard availableTypeFromArray:@[FilesDraggingSource.fileURLsDragUTI]] != nil ) {
+        m_DropBorderView.active = true;
+        return NSDragOperationCopy;
+    }
+    return NSDragOperationNone;
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)_sender
+{
+    return [self draggingEntered:_sender];
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>) [[maybe_unused]] _sender
+{
+    m_DropBorderView.active = false;
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>) [[maybe_unused]] _sender
+{
+    m_DropBorderView.active = false;
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)_sender
+{
+    m_DropBorderView.active = false;
+    [self handleDrop:_sender intoCollectionId:m_ActiveId];
+    return true;
+}
+
+@end

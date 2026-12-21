@@ -25,6 +25,8 @@
 #include "PanelOverlay.h"
 #include "Views/BriefSystemOverview.h"
 #include "Views/FilePanelOverlappedTerminal.h"
+#include "Views/FileCollectorOverlay.h"
+#include "Helpers/FileCollectorStorage.h"
 #include <NimbleCommander/States/Terminal/SettingsAdaptor.h>
 #include <Term/Task.h>
 #include <Panel/PanelData.h>
@@ -83,6 +85,7 @@ static NSString *TitleForData(const data::Model *_data);
 @synthesize splitView = m_SplitView;
 @synthesize overlayHost = m_OverlayHost;
 @synthesize closedPanelsHistory = m_ClosedPanelsHistory;
+@synthesize fileCollectorStorage = m_FileCollectorStorage;
 @synthesize favoriteLocationsStorage = m_FavoriteLocationsStorage;
 @synthesize filePanelsToolsbar;
 
@@ -287,7 +290,8 @@ static NSString *TitleForData(const data::Model *_data);
     m_ToolbarDelegate =
         [[MainWindowFilePanelsStateToolbarDelegate alloc] initWithToolsStorage:NCAppDelegate.me.externalTools
                                                        actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager
-                                                             andOperationsPool:self.operationsPool];
+                                                                operationsPool:self.operationsPool
+                                                          fileCollectorStorage:NCAppDelegate.me.fileCollectorStorage];
 
     auto views = NSDictionaryOfVariableBindings(m_SeparatorLine, m_SplitView);
     auto contraints = {@"V:|-(==0@250)-[m_SeparatorLine(==1)]-(==0)-[m_SplitView(>=150@500)]-(==0)-|",
@@ -1007,6 +1011,88 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
                                                                                      newlyLaunched:nullptr];
     if( terminal )
         [terminal focusTerminal];
+}
+
+- (FileCollectorOverlay *)fileCollectorInOppositePanel
+{
+    return nc::objc_cast<FileCollectorOverlay>(
+        [m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierFileCollector]);
+}
+
+- (FileCollectorOverlay *)openOrReuseFileCollectorForPanel:(PanelController *)_panel
+{
+    if( _panel == nil )
+        return nil;
+    const bool is_left = [self isLeftController:_panel];
+    const bool is_right = !is_left && [self isRightController:_panel];
+    if( !is_left && !is_right )
+        return nil;
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+
+    if( !m_FileCollectorStorage )
+        m_FileCollectorStorage = NCAppDelegate.me.fileCollectorStorage;
+
+    FileCollectorOverlay *collector = nc::objc_cast<FileCollectorOverlay>(
+        [m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierFileCollector]);
+    if( collector == nil ) {
+        collector = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
+                                                        storage:m_FileCollectorStorage
+                                                     nativeHost:nc::bootstrap::NativeVFSHostInstance()
+                                                  themesManager:NCAppDelegate.me.themesManager];
+        [m_OverlayHost setCachedOverlay:collector forIdentifier:NCPanelOverlayIdentifierFileCollector];
+    }
+
+    if( ![m_OverlayHost showOverlay:collector onSide:side owner:_panel transient:false] )
+        return nil;
+    return collector;
+}
+
+- (void)toggleFileCollectorInOppositePanel
+{
+    if( self.fileCollectorInOppositePanel != nil ) {
+        PanelController *const owner = m_OverlayHost.ownerPanel;
+        [m_OverlayHost dismissOverlayIfIdentifier:NCPanelOverlayIdentifierFileCollector];
+        [m_ToolbarDelegate updateFileCollectorState];
+        if( owner != nil )
+            [self ActivatePanelByController:owner];
+        return;
+    }
+
+    if( [m_OverlayHost suspendedOverlayWithIdentifier:NCPanelOverlayIdentifierFileCollector] != nil ) {
+        [m_OverlayHost dismissActiveOverlay];
+        [m_ToolbarDelegate updateFileCollectorState];
+        if( FileCollectorOverlay *const restored = self.fileCollectorInOppositePanel )
+            [restored focusOverlay];
+        return;
+    }
+
+    PanelController *const panel = self.targetPanelController;
+    if( panel == nil ) {
+        NSBeep();
+        return;
+    }
+
+    FileCollectorOverlay *const collector = [self openOrReuseFileCollectorForPanel:panel];
+    [m_ToolbarDelegate updateFileCollectorState];
+    if( collector != nil )
+        [collector focusOverlay];
+}
+
+- (void)addItemsToFileCollector:(const std::vector<VFSListingItem> &)_items fromPanel:(PanelController *)_panel
+{
+    if( _items.empty() )
+        return;
+    PanelController *const owner = _panel ?: self.targetPanelController;
+    if( owner == nil )
+        return;
+
+    FileCollectorOverlay *collector = self.fileCollectorInOppositePanel;
+    if( collector == nil )
+        collector = [self openOrReuseFileCollectorForPanel:owner];
+    if( collector != nil ) {
+        [collector addListingItems:_items];
+        [m_ToolbarDelegate updateFileCollectorState];
+    }
 }
 
 // Tells the user how to move between the terminal and the panel, built from the currently assigned shortcuts.

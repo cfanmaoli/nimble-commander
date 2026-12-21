@@ -1,0 +1,573 @@
+// Copyright (C) 2026 NC Fork contributors. Subject to GNU General Public License version 3.
+#include "Tests.h"
+#include <Config/ConfigImpl.h>
+#include <Config/NonPersistentOverwritesStorage.h>
+#include <NimbleCommander/Core/ActionsShortcutsManager.h>
+#include <NimbleCommander/Core/Theming/ThemesManager.h>
+#include <NimbleCommander/States/FilePanels/DragReceiver.h>
+#include <NimbleCommander/States/FilePanels/FilesDraggingSource.h>
+#include <NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.h>
+#include <NimbleCommander/States/FilePanels/PanelOverlay.h>
+#include <NimbleCommander/States/FilePanels/Views/FilePanelMainSplitView.h>
+#include <Utility/FSEventsFileUpdateImpl.h>
+#include <Utility/NativeFSManagerImpl.h>
+#include <Panel/PanelData.h>
+#include <VFS/Native.h>
+#include <VFS/VFSListingInput.h>
+#include <Cocoa/Cocoa.h>
+#include <fstream>
+#include <sys/dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define PREFIX "FileCollector "
+
+using namespace nc::panel;
+
+namespace {
+
+std::filesystem::path TouchFile(const std::filesystem::path &_path, const std::string &_content = "hello")
+{
+    std::filesystem::create_directories(_path.parent_path());
+    std::ofstream ofs(_path, std::ios::binary);
+    ofs << _content;
+    return _path;
+}
+
+constexpr auto g_ConfigJSON = R"({
+    "hotkeyOverrides_v1": {},
+    "current": "test",
+    "themes": {
+        "themes_v1": [
+            {"themeName": "test"}
+        ]
+    }
+})";
+
+struct CollectorSplitViewFixture {
+    nc::config::ConfigImpl config{g_ConfigJSON, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
+    nc::core::ActionsShortcutsManager shortcuts{{}, {}, config};
+    nc::ThemesManager themes{config, "current", "themes"};
+    std::vector<__weak FilePanelMainSplitView *> created;
+
+    ~CollectorSplitViewFixture()
+    {
+        @autoreleasepool {
+            for( const auto &weak_split : created ) {
+                if( FilePanelMainSplitView *const split = weak_split ) {
+                    [NSObject cancelPreviousPerformRequestsWithTarget:split];
+                    for( NSView *const sub in split.subviews )
+                        [NSObject cancelPreviousPerformRequestsWithTarget:sub];
+                }
+            }
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+        }
+        for( const auto &weak_split : created )
+            CHECK(weak_split == nil);
+    }
+
+    FilePanelMainSplitView *Make(NSRect _frame)
+    {
+        FilePanelMainSplitView *const split = [[FilePanelMainSplitView alloc] initWithFrame:_frame
+                                                                    actionsShortcutsManager:shortcuts
+                                                                              themesManager:themes];
+        created.emplace_back(split);
+        return split;
+    }
+};
+
+struct CollectorNativeEnv {
+    std::shared_ptr<nc::utility::FSEventsFileUpdate> fsevents;
+    std::shared_ptr<nc::utility::NativeFSManager> fs_man;
+    std::shared_ptr<nc::vfs::NativeHost> host;
+};
+
+const CollectorNativeEnv &NativeEnv()
+{
+    [[clang::no_destroy]] static const auto env = [] {
+        auto e = std::make_unique<CollectorNativeEnv>();
+        e->fsevents = std::make_shared<nc::utility::FSEventsFileUpdateImpl>();
+        e->fs_man = std::make_shared<nc::utility::NativeFSManagerImpl>();
+        e->host = std::make_shared<nc::vfs::NativeHost>(*e->fs_man, *e->fsevents);
+        return e;
+    }();
+    return *env;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "FileCollectorStorage path normalization and splitting")
+{
+    CHECK(FileCollectorStorage::NormalizePath("").empty());
+    CHECK(FileCollectorStorage::NormalizePath("relative/path").empty());
+    CHECK(FileCollectorStorage::NormalizePath("/") == "/");
+    CHECK(FileCollectorStorage::NormalizePath("///") == "/");
+    CHECK(FileCollectorStorage::NormalizePath("/a//b///c/") == "/a/b/c");
+
+    const auto [d1, f1] = FileCollectorStorage::SplitDirectoryAndFilename("/Users/test/report.pdf");
+    CHECK(d1 == "/Users/test/");
+    CHECK(f1 == "report.pdf");
+
+    const auto [d2, f2] = FileCollectorStorage::SplitDirectoryAndFilename("/top");
+    CHECK(d2 == "/");
+    CHECK(f2 == "top");
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage multi-tab lifecycle, deduplication, and undo/redo")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "alpha.txt", "12345");
+    const auto f2 = TouchFile(tmp.directory / "beta.txt", "12");
+    const auto dir1 = tmp.directory / "sub";
+    std::filesystem::create_directories(dir1);
+
+    FileCollectorStorage storage(tmp.directory / "collector.json", "Default", false);
+    REQUIRE(storage.Collections().size() == 1);
+    const std::string default_id = storage.ActiveCollectionId();
+    CHECK(storage.Collections().front().title == "Default");
+
+    // Add paths with duplicates and invalid entries
+    const std::vector<std::string> batch{f1.string(), f1.string() + "/", dir1.string(), "relative.txt", f2.string()};
+    const auto res = storage.AddPaths(default_id, batch);
+    CHECK(res.added_count == 3);
+    CHECK(res.duplicate_count == 1);
+    CHECK(res.rejected_count == 1);
+    CHECK(storage.TotalItemsCount() == 3);
+
+    // Re-adding existing item reports duplicate index
+    const std::vector<std::string> dup_batch{f2.string()};
+    const auto dup_res = storage.AddPaths(default_id, dup_batch);
+    CHECK(dup_res.added_count == 0);
+    CHECK(dup_res.duplicate_count == 1);
+    REQUIRE(dup_res.duplicate_indices.size() == 1);
+    CHECK(dup_res.duplicate_indices.front() == 2);
+
+    // Reorder item 2 -> index 0
+    const std::vector<size_t> move_src{2};
+    CHECK(storage.ReorderItems(default_id, move_src, 0));
+    auto col = storage.CollectionById(default_id);
+    REQUIRE(col.has_value());
+    CHECK(col->items[0].filename == "beta.txt");
+    CHECK(col->items[1].filename == "alpha.txt");
+
+    // Undo reorder
+    CHECK(storage.CanUndo());
+    CHECK(storage.Undo());
+    col = storage.CollectionById(default_id);
+    CHECK(col->items[0].filename == "alpha.txt");
+    CHECK(storage.CanRedo());
+    CHECK(storage.Redo());
+    col = storage.CollectionById(default_id);
+    CHECK(col->items[0].filename == "beta.txt");
+
+    // Create, rename, and delete collection
+    const std::string proj_id = storage.CreateCollection("Project A");
+    CHECK(storage.ActiveCollectionId() == proj_id);
+    CHECK(storage.Collections().size() == 2);
+    CHECK(storage.RenameCollection(proj_id, "Renamed A"));
+    CHECK(storage.CollectionById(proj_id)->title == "Renamed A");
+    CHECK(storage.DeleteCollection(proj_id));
+    CHECK(storage.Collections().size() == 1);
+    CHECK(storage.ActiveCollectionId() == default_id);
+
+    // Clear + undo restores items
+    CHECK(storage.ClearCollection(default_id) == 3);
+    CHECK(storage.TotalItemsCount() == 0);
+    CHECK(storage.Undo());
+    CHECK(storage.TotalItemsCount() == 3);
+
+    // Deleting the last remaining tab resets to a fresh empty default tab (never 0 tabs)
+    CHECK(storage.DeleteCollection(default_id));
+    CHECK(storage.Collections().size() == 1);
+    CHECK(storage.Collections().front().items.empty());
+    CHECK(storage.Undo());
+    CHECK(storage.TotalItemsCount() == 3);
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage ProbePathStatus handles valid, symlink, missing, and unmounted paths")
+{
+    const TempTestDir tmp;
+    const auto real_file = TouchFile(tmp.directory / "doc.txt", "abcdef");
+    const auto good_link = tmp.directory / "link_ok";
+    const auto broken_link = tmp.directory / "link_broken";
+    std::filesystem::create_symlink(real_file, good_link);
+    std::filesystem::create_symlink(tmp.directory / "nonexistent_target", broken_link);
+
+    const auto p_file = FileCollectorStorage::ProbePathStatus(real_file.string());
+    CHECK(p_file.status == CollectedItemStatus::Valid);
+    CHECK_FALSE(p_file.is_dir);
+    CHECK(p_file.size == 6);
+
+    const auto p_dir = FileCollectorStorage::ProbePathStatus(tmp.directory.string());
+    CHECK(p_dir.status == CollectedItemStatus::Valid);
+    CHECK(p_dir.is_dir);
+
+    // lstat treats symlink itself as valid (never blocks/follows dead target)
+    const auto p_good_link = FileCollectorStorage::ProbePathStatus(good_link.string());
+    CHECK(p_good_link.status == CollectedItemStatus::Valid);
+    const auto p_broken_link = FileCollectorStorage::ProbePathStatus(broken_link.string());
+    CHECK(p_broken_link.status == CollectedItemStatus::Valid);
+
+    const auto p_missing = FileCollectorStorage::ProbePathStatus((tmp.directory / "gone.txt").string());
+    CHECK(p_missing.status == CollectedItemStatus::Missing);
+
+    const auto p_unmounted =
+        FileCollectorStorage::ProbePathStatus("/Volumes/NCForkNonExistentVolume_XYZ987/folder/file.dat");
+    CHECK(p_unmounted.status == CollectedItemStatus::Unmounted);
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage JSON persistence roundtrip and observer invocation outside lock")
+{
+    const TempTestDir tmp;
+    const auto json_path = tmp.directory / "sub" / "file_collector.json";
+    const auto f1 = TouchFile(tmp.directory / "one.txt", "1");
+    const auto f2 = TouchFile(tmp.directory / "two.txt", "22");
+
+    std::string second_id;
+    {
+        FileCollectorStorage s1(json_path, "Default", false);
+        bool observer_reentered = false;
+        const auto ticket = s1.ObserveChanges(FileCollectorStorage::CollectionsChanged, [&] {
+            // Re-entering storage query inside observer proves m_Lock is NOT held during FireObservers.
+            observer_reentered = (s1.TotalItemsCount() >= 1);
+        });
+        const std::vector<std::string> p1{f1.string()};
+        s1.AddPaths(s1.ActiveCollectionId(), p1);
+        CHECK(observer_reentered);
+
+        second_id = s1.CreateCollection("Work");
+        const std::vector<std::string> p2{f2.string()};
+        s1.AddPaths(second_id, p2);
+        s1.FlushPersistence();
+        (void)ticket;
+    }
+
+    // Remove f1 externally and reload from disk
+    std::filesystem::remove(f1);
+    FileCollectorStorage s2(json_path, "Default", false);
+    REQUIRE(s2.Collections().size() == 2);
+    CHECK(s2.ActiveCollectionId() == second_id);
+    CHECK(s2.TotalItemsCount() == 2);
+
+    const auto default_col = s2.Collections().front();
+    const auto probe = FileCollectorStorage::ProbePathStatus(f1.string());
+    CHECK(probe.status == CollectedItemStatus::Missing);
+    const std::vector<PathProbeResult> updates{probe};
+    CHECK(s2.ApplyStatusUpdates(default_col.id, updates));
+    CHECK(s2.TotalMissingCount() == 1);
+    CHECK(s2.RemoveMissingItems(default_col.id) == 1);
+    CHECK(s2.TotalItemsCount() == 1);
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage RemovePaths removes only specified moved items")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "a.txt", "a");
+    const auto f2 = TouchFile(tmp.directory / "b.txt", "b");
+    const auto f3 = TouchFile(tmp.directory / "c.txt", "c");
+
+    FileCollectorStorage storage(tmp.directory / "c.json", "Default", false);
+    const std::string cid = storage.ActiveCollectionId();
+    const std::vector<std::string> all{f1.string(), f2.string(), f3.string()};
+    storage.AddPaths(cid, all);
+
+    // Simulate only f2 actually moved
+    const std::vector<std::string> moved{f2.string()};
+    CHECK(storage.RemovePaths(cid, moved) == 1);
+    const auto col = storage.CollectionById(cid);
+    REQUIRE(col.has_value());
+    REQUIRE(col->items.size() == 2);
+    CHECK(col->items[0].filename == "a.txt");
+    CHECK(col->items[1].filename == "c.txt");
+}
+
+@interface NCTestOverlay : NSView <NCPanelOverlay>
+@property(nonatomic, copy) NSString *ident;
+@property(nonatomic) NCPanelOverlayTabSwitchPolicy tabPolicy;
+@property(nonatomic) bool suspendsForTransient;
+@property(nonatomic) bool protectsFromTransient;
+@property(nonatomic) int attachCount;
+@property(nonatomic) int detachCount;
+@property(nonatomic) int teardownCount;
+@property(nonatomic, weak) PanelController *lastOwner;
+@end
+
+@implementation NCTestOverlay
+@synthesize ident;
+@synthesize tabPolicy;
+@synthesize suspendsForTransient;
+@synthesize protectsFromTransient;
+@synthesize attachCount;
+@synthesize detachCount;
+@synthesize teardownCount;
+@synthesize lastOwner;
+- (NSString *)overlayIdentifier
+{
+    return self.ident;
+}
+- (NSView *)overlayView
+{
+    return self;
+}
+- (bool)overlayAcceptsFocus
+{
+    return true;
+}
+- (NCPanelOverlayTabSwitchPolicy)overlayTabSwitchPolicy
+{
+    return self.tabPolicy;
+}
+- (bool)overlaySuspendsForTransientOverlays
+{
+    return self.suspendsForTransient;
+}
+- (bool)overlayProtectsSlotFromTransientOverlays
+{
+    return self.protectsFromTransient;
+}
+- (void)overlayDidAttachToOwner:(PanelController *)_owner onSide:(NCPanelOverlaySide) [[maybe_unused]] _side
+{
+    ++self.attachCount;
+    self.lastOwner = _owner;
+}
+- (void)overlayDidChangeOwner:(PanelController *)_new_owner
+{
+    self.lastOwner = _new_owner;
+}
+- (void)overlayDidDetach
+{
+    ++self.detachCount;
+}
+- (void)teardownOverlay
+{
+    ++self.teardownCount;
+}
+@end
+
+TEST_CASE(PREFIX "NCPanelOverlayHost suspends collector for transient QuickLook and restores cleanly")
+{
+    CollectorSplitViewFixture fixture;
+    @autoreleasepool {
+        FilePanelMainSplitView *const split = fixture.Make(NSMakeRect(0, 0, 800, 600));
+        NCPanelOverlayHost *const host = [[NCPanelOverlayHost alloc] initWithSplitView:split];
+
+        PanelController *const owner1 = reinterpret_cast<PanelController *>([NSObject new]);
+        PanelController *const owner2 = reinterpret_cast<PanelController *>([NSObject new]);
+
+        NCTestOverlay *const collector = [[NCTestOverlay alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        collector.ident = NCPanelOverlayIdentifierFileCollector;
+        collector.tabPolicy = NCPanelOverlayTabSwitchFollowOwner;
+        collector.suspendsForTransient = true;
+
+        NCTestOverlay *const quicklook = [[NCTestOverlay alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        quicklook.ident = NCPanelOverlayIdentifierQuickLook;
+        quicklook.tabPolicy = NCPanelOverlayTabSwitchDismiss;
+
+        NCTestOverlay *const terminal = [[NCTestOverlay alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        terminal.ident = NCPanelOverlayIdentifierTerminal;
+        terminal.tabPolicy = NCPanelOverlayTabSwitchFollowOwner;
+        terminal.protectsFromTransient = true;
+
+        REQUIRE([host showOverlay:collector onSide:NCPanelOverlaySideRight owner:owner1 transient:false]);
+        CHECK(host.activeOverlay == collector);
+        CHECK(host.allowsTransientOverlay);
+        CHECK(collector.attachCount == 1);
+
+        // dismissTransientOverlayForOwner must leave a persistent Collector open.
+        [host dismissTransientOverlayForOwner:owner1];
+        CHECK(host.activeOverlay == collector);
+
+        // Space QuickLook suspends Collector temporarily
+        REQUIRE([host showOverlay:quicklook onSide:NCPanelOverlaySideRight owner:owner1 transient:true]);
+        CHECK(host.activeOverlay == quicklook);
+        CHECK([host suspendedOverlayWithIdentifier:NCPanelOverlayIdentifierFileCollector] == collector);
+        CHECK([host isOverlayActiveOrSuspendedWithIdentifier:NCPanelOverlayIdentifierFileCollector]);
+        CHECK(collector.detachCount == 1);
+
+        // dismissTransientOverlayForOwner dismisses transient QuickLook and restores Collector.
+        [host dismissTransientOverlayForOwner:owner1];
+        CHECK(host.activeOverlay == collector);
+        CHECK([host suspendedOverlayWithIdentifier:NCPanelOverlayIdentifierFileCollector] == nil);
+        CHECK(collector.attachCount == 2);
+
+        // Dismissing QuickLook via dismissActiveOverlay also restores Collector automatically
+        REQUIRE([host showOverlay:quicklook onSide:NCPanelOverlaySideRight owner:owner1 transient:true]);
+        [host dismissActiveOverlay];
+        CHECK(host.activeOverlay == collector);
+        CHECK([host suspendedOverlayWithIdentifier:NCPanelOverlayIdentifierFileCollector] == nil);
+        CHECK(collector.attachCount == 3);
+
+        // Owner tab switch during QuickLook restores Collector rebound to new owner
+        REQUIRE([host showOverlay:quicklook onSide:NCPanelOverlaySideRight owner:owner1 transient:true]);
+        [host handleTabSwitchToPanel:owner2 onSide:NCPanelOverlaySideLeft];
+        CHECK(host.activeOverlay == collector);
+        CHECK(collector.lastOwner == owner2);
+
+        // Non-transient Terminal supersedes suspended Collector
+        REQUIRE([host showOverlay:quicklook onSide:NCPanelOverlaySideRight owner:owner2 transient:true]);
+        REQUIRE([host showOverlay:terminal onSide:NCPanelOverlaySideRight owner:owner2 transient:false]);
+        CHECK([host suspendedOverlayWithIdentifier:NCPanelOverlayIdentifierFileCollector] == nil);
+
+        // Teardown drains without restoring
+        [host setCachedOverlay:collector forIdentifier:NCPanelOverlayIdentifierFileCollector];
+        [host teardownAllOverlays];
+        CHECK(host.activeOverlay == nil);
+        CHECK(collector.teardownCount == 1);
+        CHECK(terminal.teardownCount == 1);
+    }
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage async persistence flushes safely on destruction")
+{
+    const TempTestDir tmp;
+    const auto json_path = tmp.directory / "async_collector.json";
+    const auto f1 = TouchFile(tmp.directory / "f1.txt", "1");
+    const auto f2 = TouchFile(tmp.directory / "f2.txt", "22");
+    const auto f3 = TouchFile(tmp.directory / "f3.txt", "333");
+
+    std::string work_id;
+    {
+        FileCollectorStorage s(json_path, "Default", true);
+        const std::string def_id = s.ActiveCollectionId();
+        const std::vector<std::string> batch1{f1.string(), f2.string()};
+        s.AddPaths(def_id, batch1);
+        work_id = s.CreateCollection("Work");
+        const std::vector<std::string> batch2{f3.string()};
+        s.AddPaths(work_id, batch2);
+        // Immediate destruction triggers FlushPersistence() via condition_variable (no UAF/sleep).
+    }
+
+    FileCollectorStorage reloaded(json_path, "Default", false);
+    REQUIRE(reloaded.Collections().size() == 2);
+    CHECK(reloaded.ActiveCollectionId() == work_id);
+    CHECK(reloaded.TotalItemsCount() == 3);
+}
+
+@interface CollectorTestPanelStub : NSObject
+- (instancetype)initWithDirectory:(std::string)_dir host:(VFSHostPtr)_host;
+@property(nonatomic, readonly) const nc::panel::data::Model &data;
+@property(nonatomic, readonly) bool isUniform;
+@property(nonatomic, readonly) const VFSHostPtr &vfs;
+@property(nonatomic, readonly) std::string currentDirectoryPath;
+@end
+
+@implementation CollectorTestPanelStub {
+    nc::panel::data::Model m_Data;
+    VFSHostPtr m_Host;
+    std::string m_Directory;
+}
+
+- (instancetype)initWithDirectory:(std::string)_dir host:(VFSHostPtr)_host
+{
+    self = [super init];
+    if( self ) {
+        m_Directory = std::move(_dir);
+        m_Host = std::move(_host);
+    }
+    return self;
+}
+
+- (const nc::panel::data::Model &)data
+{
+    return m_Data;
+}
+
+- (bool)isUniform
+{
+    return true;
+}
+
+- (const VFSHostPtr &)vfs
+{
+    return m_Host;
+}
+
+- (std::string)currentDirectoryPath
+{
+    return m_Directory;
+}
+
+@end
+
+@interface CollectorTestDraggingInfo : NSObject
+@property(nonatomic) NSDragOperation draggingSourceOperationMask;
+@property(nonatomic, strong) id draggingSource;
+@property(nonatomic, strong) NSPasteboard *draggingPasteboard;
+@property(nonatomic) NSInteger numberOfValidItemsForDrop;
+@property(nonatomic) NSDraggingFormation draggingFormation;
+@end
+
+@implementation CollectorTestDraggingInfo
+@synthesize draggingSourceOperationMask;
+@synthesize draggingSource;
+@synthesize draggingPasteboard;
+@synthesize numberOfValidItemsForDrop;
+@synthesize draggingFormation;
+@end
+
+TEST_CASE(PREFIX "FilesDraggingSource prefersCopyByDefault omits external delete and defaults to Copy")
+{
+    const auto &env = NativeEnv();
+    const TempTestDir tmp;
+    const auto src_dir = tmp.directory / "src";
+    const auto dst_dir = tmp.directory / "dst";
+    std::filesystem::create_directories(src_dir);
+    std::filesystem::create_directories(dst_dir);
+    const auto f1 = TouchFile(src_dir / "sample.txt", "data");
+    const auto listing = env.host->FetchSingleItemListing(f1.c_str(), 0);
+    REQUIRE(listing.has_value());
+
+    FilesDraggingSource *const src = [[FilesDraggingSource alloc] initWithSourceController:nil];
+    src.prefersCopyByDefault = true;
+    [src setItems:{(*listing)->Item(0)} allowExternalDrop:true];
+
+    NSDraggingSession *const dummy_session = reinterpret_cast<NSDraggingSession *>([NSObject new]);
+    const NSDragOperation ext_mask = [src draggingSession:dummy_session
+                    sourceOperationMaskForDraggingContext:NSDraggingContextOutsideApplication];
+    CHECK((ext_mask & NSDragOperationCopy) != 0);
+    CHECK((ext_mask & NSDragOperationDelete) == 0);
+    CHECK((ext_mask & NSDragOperationGeneric) == 0);
+
+    auto *const dst_panel = [[CollectorTestPanelStub alloc] initWithDirectory:(dst_dir.string() + "/") host:env.host];
+    auto validate_with = [&](FilesDraggingSource *_source, NSDragOperation _mask) {
+        auto *info = [CollectorTestDraggingInfo new];
+        info.draggingSource = _source;
+        info.draggingSourceOperationMask = _mask;
+        info.draggingPasteboard = nil;
+        return DragReceiver(reinterpret_cast<PanelController *>(dst_panel),
+                            reinterpret_cast<id<NSDraggingInfo>>(info),
+                            -1,
+                            *env.fs_man,
+                            *env.host,
+                            false,
+                            true)
+            .Validate();
+    };
+
+    CHECK(validate_with(src, NSDragOperationEvery) == NSDragOperationCopy);
+    CHECK(validate_with(src, NSDragOperationCopy) == NSDragOperationCopy);
+    CHECK(validate_with(src, NSDragOperationGeneric) == NSDragOperationMove);
+    CHECK(validate_with(src, NSDragOperationMove) == NSDragOperationMove);
+    CHECK(validate_with(src, NSDragOperationLink) == NSDragOperationLink);
+    CHECK(validate_with(src, NSDragOperationCopy | NSDragOperationGeneric) == NSDragOperationLink);
+
+    // Empty source returns None.
+    FilesDraggingSource *const empty_src = [[FilesDraggingSource alloc] initWithSourceController:nil];
+    empty_src.prefersCopyByDefault = true;
+    CHECK(validate_with(empty_src, NSDragOperationMove) == NSDragOperationNone);
+
+    // Read-only source falls back to Copy even when Move is requested.
+    nc::vfs::ListingInput ro_input;
+    ro_input.directories.reset(nc::base::variable_container<>::type::common);
+    ro_input.directories[0] = "/";
+    ro_input.hosts.reset(nc::base::variable_container<>::type::common);
+    ro_input.hosts[0] = VFSHost::DummyHost();
+    ro_input.filenames.emplace_back("readonly.txt");
+    ro_input.unix_modes.emplace_back(S_IFREG | 0444);
+    ro_input.unix_types.emplace_back(DT_REG);
+    const auto ro_listing = VFSListing::Build(std::move(ro_input));
+    FilesDraggingSource *const ro_src = [[FilesDraggingSource alloc] initWithSourceController:nil];
+    ro_src.prefersCopyByDefault = true;
+    [ro_src setItems:{ro_listing->Item(0)} allowExternalDrop:false];
+    CHECK(validate_with(ro_src, NSDragOperationMove) == NSDragOperationCopy);
+}

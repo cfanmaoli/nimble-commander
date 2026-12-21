@@ -7,6 +7,8 @@
 #include <Operations/Operation.h>
 #include <Base/UnorderedUtil.h>
 #include <Base/dispatch_cpp.h>
+#include <cerrno>
+#include <sys/stat.h>
 #include <ankerl/unordered_dense.h>
 #include <algorithm>
 #include <atomic>
@@ -222,6 +224,9 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
     bool m_AreAllHostsWriteable;
     bool m_AreAllHostsNative;
     bool m_AllowExternalDrop;
+    bool m_PrefersCopyByDefault;
+    bool m_HandledLocally;
+    std::function<void(std::vector<std::string>)> m_OnMoveCompleted;
 }
 
 @synthesize areAllHostsWriteable = m_AreAllHostsWriteable;
@@ -232,6 +237,9 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
 @synthesize commonDirectory = m_CommonDirectory;
 @synthesize items = m_Items;
 @synthesize sourceController = m_SourceController;
+@synthesize prefersCopyByDefault = m_PrefersCopyByDefault;
+@synthesize handledLocally = m_HandledLocally;
+@synthesize onMoveCompleted = m_OnMoveCompleted;
 
 + (NSString *)privateDragUTI
 {
@@ -255,6 +263,8 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
         m_AreAllHostsWriteable = false;
         m_AreAllHostsNative = false;
         m_AllowExternalDrop = true;
+        m_PrefersCopyByDefault = false;
+        m_HandledLocally = false;
     }
     return self;
 }
@@ -416,6 +426,10 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
         case NSDraggingContextOutsideApplication:
             if( !m_AllowExternalDrop )
                 return NSDragOperationNone;
+            if( m_PrefersCopyByDefault )
+                return m_AreAllHostsNative && m_AreAllHostsWriteable
+                           ? (NSDragOperationCopy | NSDragOperationLink | NSDragOperationMove)
+                           : NSDragOperationCopy;
             if( m_AreAllHostsNative && m_AreAllHostsWriteable )
                 return NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric | NSDragOperationMove |
                        NSDragOperationDelete;
@@ -464,10 +478,33 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
            endedAtPoint:(NSPoint) [[maybe_unused]] screenPoint
               operation:(NSDragOperation)operation
 {
-    if( operation == NSDragOperationDelete ) {
+    if( operation == NSDragOperationDelete && !m_PrefersCopyByDefault ) {
         [self deleteSoureItems];
     }
+    else if( m_PrefersCopyByDefault && !m_HandledLocally && operation == NSDragOperationMove && m_OnMoveCompleted ) {
+        std::vector<std::string> candidate_paths;
+        candidate_paths.reserve(m_Items.size());
+        for( const auto &item : m_Items ) {
+            if( item.Host()->IsNativeFS() )
+                candidate_paths.push_back(item.Path());
+        }
+        auto callback = std::move(m_OnMoveCompleted);
+        if( !candidate_paths.empty() ) {
+            dispatch_to_background([paths = std::move(candidate_paths), cb = std::move(callback)]() mutable {
+                std::vector<std::string> moved;
+                for( auto &p : paths ) {
+                    struct stat st{};
+                    if( ::lstat(p.c_str(), &st) != 0 && errno == ENOENT )
+                        moved.push_back(std::move(p));
+                }
+                if( !moved.empty() )
+                    dispatch_to_main_queue(
+                        [moved = std::move(moved), cb = std::move(cb)]() mutable { cb(std::move(moved)); });
+            });
+        }
+    }
 
+    m_OnMoveCompleted = nullptr;
     m_Items.clear();
     m_DraggedDirPaths.clear();
     m_CommonHost = nullptr;

@@ -6,6 +6,7 @@
 NSString *const NCPanelOverlayIdentifierQuickLook = @"quicklook";
 NSString *const NCPanelOverlayIdentifierSystemOverview = @"system_overview";
 NSString *const NCPanelOverlayIdentifierTerminal = @"terminal";
+NSString *const NCPanelOverlayIdentifierFileCollector = @"file_collector";
 
 static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
 {
@@ -13,11 +14,21 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
            _overlay.overlayProtectsSlotFromTransientOverlays;
 }
 
+static bool SuspendsForTransient(id<NCPanelOverlay> _overlay)
+{
+    return _overlay != nil && [_overlay respondsToSelector:@selector(overlaySuspendsForTransientOverlays)] &&
+           _overlay.overlaySuspendsForTransientOverlays;
+}
+
 @implementation NCPanelOverlayHost {
     __weak FilePanelMainSplitView *m_SplitView;
     id<NCPanelOverlay> m_ActiveOverlay;
     NCPanelOverlaySide m_OverlaySide;
     __weak PanelController *m_OwnerPanel;
+    bool m_ActiveIsTransient;
+    id<NCPanelOverlay> m_SuspendedOverlay;
+    NCPanelOverlaySide m_SuspendedSide;
+    __weak PanelController *m_SuspendedOwner;
     NSMutableDictionary<NSString *, id<NCPanelOverlay>> *m_CachedOverlays;
 }
 
@@ -27,6 +38,8 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
     if( self ) {
         m_SplitView = _split_view;
         m_OverlaySide = NCPanelOverlaySideRight;
+        m_ActiveIsTransient = false;
+        m_SuspendedSide = NCPanelOverlaySideRight;
         m_CachedOverlays = [NSMutableDictionary dictionary];
     }
     return self;
@@ -64,7 +77,8 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
 
 - (bool)allowsTransientOverlay
 {
-    return m_ActiveOverlay == nil || !ProtectsSlotFromTransient(m_ActiveOverlay);
+    return m_ActiveOverlay == nil || !ProtectsSlotFromTransient(m_ActiveOverlay) ||
+           SuspendsForTransient(m_ActiveOverlay);
 }
 
 - (id<NCPanelOverlay>)overlayWithIdentifier:(NSString *)_identifier
@@ -73,6 +87,19 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
         [m_ActiveOverlay.overlayIdentifier isEqualToString:_identifier] )
         return m_ActiveOverlay;
     return nil;
+}
+
+- (id<NCPanelOverlay>)suspendedOverlayWithIdentifier:(NSString *)_identifier
+{
+    if( m_SuspendedOverlay != nil && _identifier != nil &&
+        [m_SuspendedOverlay.overlayIdentifier isEqualToString:_identifier] )
+        return m_SuspendedOverlay;
+    return nil;
+}
+
+- (bool)isOverlayActiveOrSuspendedWithIdentifier:(NSString *)_identifier
+{
+    return [self overlayWithIdentifier:_identifier] != nil || [self suspendedOverlayWithIdentifier:_identifier] != nil;
 }
 
 - (id<NCPanelOverlay>)cachedOverlayForIdentifier:(NSString *)_identifier
@@ -107,6 +134,11 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
         return false;
 
     if( m_ActiveOverlay == _overlay && m_OverlaySide == _side ) {
+        if( !_transient ) {
+            m_ActiveIsTransient = false;
+            m_SuspendedOverlay = nil;
+            m_SuspendedOwner = nil;
+        }
         if( m_OwnerPanel != _owner ) {
             m_OwnerPanel = _owner;
             if( [_overlay respondsToSelector:@selector(overlayDidChangeOwner:)] )
@@ -116,9 +148,23 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
     }
 
     if( m_ActiveOverlay != nil ) {
-        if( _transient && ProtectsSlotFromTransient(m_ActiveOverlay) )
+        if( _transient && ProtectsSlotFromTransient(m_ActiveOverlay) && !SuspendsForTransient(m_ActiveOverlay) )
             return false;
-        [self dismissActiveOverlay];
+
+        if( _transient && SuspendsForTransient(m_ActiveOverlay) ) {
+            m_SuspendedOverlay = m_ActiveOverlay;
+            m_SuspendedSide = m_OverlaySide;
+            m_SuspendedOwner = m_OwnerPanel;
+        }
+        else if( !_transient ) {
+            m_SuspendedOverlay = nil;
+            m_SuspendedOwner = nil;
+        }
+        [self dismissActiveOverlayWithoutRestore];
+    }
+    else if( !_transient ) {
+        m_SuspendedOverlay = nil;
+        m_SuspendedOwner = nil;
     }
 
     if( _side == NCPanelOverlaySideLeft )
@@ -146,6 +192,7 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
     m_ActiveOverlay = _overlay;
     m_OverlaySide = _side;
     m_OwnerPanel = _owner;
+    m_ActiveIsTransient = _transient;
 
     if( [_overlay respondsToSelector:@selector(overlayDidAttachToOwner:onSide:)] )
         [_overlay overlayDidAttachToOwner:_owner onSide:_side];
@@ -153,7 +200,7 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
     return true;
 }
 
-- (void)dismissActiveOverlay
+- (void)dismissActiveOverlayWithoutRestore
 {
     dispatch_assert_main_queue();
     if( m_ActiveOverlay == nil )
@@ -163,6 +210,7 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
     const NCPanelOverlaySide prev_side = m_OverlaySide;
     m_ActiveOverlay = nil;
     m_OwnerPanel = nil;
+    m_ActiveIsTransient = false;
 
     if( FilePanelMainSplitView *const split_view = m_SplitView ) {
         if( prev_side == NCPanelOverlaySideLeft )
@@ -174,6 +222,27 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
 
     if( [prev respondsToSelector:@selector(overlayDidDetach)] )
         [prev overlayDidDetach];
+}
+
+- (void)dismissActiveOverlay
+{
+    dispatch_assert_main_queue();
+    if( m_ActiveOverlay == nil )
+        return;
+
+    const bool should_restore = m_ActiveIsTransient && m_SuspendedOverlay != nil;
+    id<NCPanelOverlay> restore_overlay = should_restore ? m_SuspendedOverlay : nil;
+    const NCPanelOverlaySide restore_side = m_SuspendedSide;
+    PanelController *const restore_owner = should_restore ? m_SuspendedOwner : nil;
+    if( should_restore ) {
+        m_SuspendedOverlay = nil;
+        m_SuspendedOwner = nil;
+    }
+
+    [self dismissActiveOverlayWithoutRestore];
+
+    if( restore_overlay != nil )
+        [self showOverlay:restore_overlay onSide:restore_side owner:restore_owner transient:false];
 }
 
 - (void)dismissOverlayIfIdentifier:(NSString *)_identifier
@@ -190,7 +259,7 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
 
 - (void)dismissTransientOverlayForOwner:(PanelController *)_owner
 {
-    if( m_ActiveOverlay == nil )
+    if( m_ActiveOverlay == nil || !m_ActiveIsTransient )
         return;
     if( _owner != nil && m_OwnerPanel != nil && m_OwnerPanel != _owner )
         return;
@@ -206,11 +275,17 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
         return;
 
     if( _panel_side == m_OverlaySide ) {
-        [self dismissActiveOverlay];
+        m_SuspendedOverlay = nil;
+        m_SuspendedOwner = nil;
+        [self dismissActiveOverlayWithoutRestore];
         return;
     }
 
     if( m_ActiveOverlay.overlayTabSwitchPolicy == NCPanelOverlayTabSwitchDismiss ) {
+        if( m_ActiveIsTransient && m_SuspendedOverlay != nil &&
+            m_SuspendedOverlay.overlayTabSwitchPolicy == NCPanelOverlayTabSwitchFollowOwner ) {
+            m_SuspendedOwner = _panel;
+        }
         [self dismissActiveOverlay];
         return;
     }
@@ -242,11 +317,15 @@ static bool ProtectsSlotFromTransient(id<NCPanelOverlay> _overlay)
     NSMutableArray<id<NCPanelOverlay>> *const all = [NSMutableArray array];
     if( m_ActiveOverlay != nil )
         [all addObject:m_ActiveOverlay];
+    if( m_SuspendedOverlay != nil && ![all containsObject:m_SuspendedOverlay] )
+        [all addObject:m_SuspendedOverlay];
     for( id<NCPanelOverlay> cached in m_CachedOverlays.allValues )
         if( ![all containsObject:cached] )
             [all addObject:cached];
 
-    [self dismissActiveOverlay];
+    m_SuspendedOverlay = nil;
+    m_SuspendedOwner = nil;
+    [self dismissActiveOverlayWithoutRestore];
     [m_CachedOverlays removeAllObjects];
 
     for( id<NCPanelOverlay> overlay in all )

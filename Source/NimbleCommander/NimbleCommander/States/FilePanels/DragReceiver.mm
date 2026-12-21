@@ -14,6 +14,11 @@
 #include "Helpers/Pasteboard.h"
 #include <Operations/Linkage.h>
 #include <Operations/Copying.h>
+#include <Operations/Operation.h>
+#include <cerrno>
+#include <mutex>
+#include <sys/stat.h>
+#include <unordered_set>
 #include <NimbleCommander/Core/Alert.h>
 #include <Base/dispatch_cpp.h>
 #include "../MainWindowController.h"
@@ -237,41 +242,142 @@ vfs::VFSPath DragReceiver::ComposeDestination() const
     }
 }
 
-NSDragOperation DragReceiver::BuildOperationForLocal(FilesDraggingSource *_source,
-                                                     const vfs::VFSPath &_destination) const
+NSDragOperation DragReceiver::ResolveLocalOperation(FilesDraggingSource *_source,
+                                                    const vfs::VFSPath &_destination,
+                                                    NSDragOperation _mask,
+                                                    nc::utility::NativeFSManager &_native_fs_manager)
 {
-    if( m_DraggingOperationsMask == NSDragOperationCopy )
-        return NSDragOperationCopy;
+    if( _source == nil || _source.items.empty() || !_destination )
+        return NSDragOperationNone;
 
     const auto src_and_dst_native = _destination.Host()->IsNativeFS() && _source.areAllHostsNative;
-    if( src_and_dst_native ) {
-        if( m_DraggingOperationsMask == NSDragOperationLink ||
-            m_DraggingOperationsMask == (NSDragOperationCopy | NSDragOperationGeneric) )
+
+    if( _source.prefersCopyByDefault ) {
+        if( src_and_dst_native &&
+            (_mask == NSDragOperationLink || _mask == (NSDragOperationCopy | NSDragOperationGeneric)) )
             return NSDragOperationLink;
 
-        if( m_DraggingOperationsMask == NSDragOperationGeneric )
+        if( _mask == NSDragOperationMove || _mask == NSDragOperationGeneric )
+            return _source.areAllHostsWriteable ? NSDragOperationMove : NSDragOperationCopy;
+
+        if( _mask & NSDragOperationCopy )
+            return NSDragOperationCopy;
+
+        return NSDragOperationNone;
+    }
+
+    if( _mask == NSDragOperationCopy )
+        return NSDragOperationCopy;
+
+    if( src_and_dst_native ) {
+        if( _mask == NSDragOperationLink || _mask == (NSDragOperationCopy | NSDragOperationGeneric) )
+            return NSDragOperationLink;
+
+        if( _mask == NSDragOperationGeneric )
             return NSDragOperationMove;
 
-        if( m_DraggingOperationsMask & NSDragOperationGeneric ) {
-            const auto v1 = m_NativeFSManager.VolumeFromPath(_destination.Path());
-            const auto v2 = m_NativeFSManager.VolumeFromPath(_source.items.front().Directory());
-            const auto same_native_fs = (v1 != nullptr && v1 == v2);
-            return same_native_fs ? NSDragOperationMove : NSDragOperationCopy;
+        if( _mask & NSDragOperationGeneric ) {
+            const auto dst_vol = _native_fs_manager.VolumeFromPath(_destination.Path());
+            const bool all_same_native_fs = dst_vol != nullptr && [&] {
+                for( const auto &item : _source.items ) {
+                    if( _native_fs_manager.VolumeFromPath(item.Directory()) != dst_vol )
+                        return false;
+                }
+                return true;
+            }();
+            return all_same_native_fs ? NSDragOperationMove : NSDragOperationCopy;
         }
     }
     else {
         if( _source.commonHost == _destination.Host() ) {
-            if( m_DraggingOperationsMask & NSDragOperationGeneric )
+            if( _mask & NSDragOperationGeneric )
                 return _source.areAllHostsWriteable ? NSDragOperationMove : NSDragOperationCopy;
         }
         else {
-            if( m_DraggingOperationsMask == NSDragOperationGeneric )
+            if( _mask == NSDragOperationGeneric )
                 return _source.areAllHostsWriteable ? NSDragOperationMove : NSDragOperationCopy;
-            if( m_DraggingOperationsMask & NSDragOperationGeneric )
+            if( _mask & NSDragOperationGeneric )
                 return NSDragOperationCopy;
         }
     }
     return NSDragOperationNone;
+}
+
+NSDragOperation DragReceiver::BuildOperationForLocal(FilesDraggingSource *_source,
+                                                     const vfs::VFSPath &_destination) const
+{
+    return ResolveLocalOperation(_source, _destination, m_DraggingOperationsMask, m_NativeFSManager);
+}
+
+void DragReceiver::AttachVerifiedMoveCallback(nc::ops::Operation &_operation,
+                                              const std::vector<VFSListingItem> &_source_items,
+                                              std::function<void(std::vector<std::string>)> _callback)
+{
+    if( !_callback )
+        return;
+
+    struct Tracker {
+        std::mutex lock;
+        std::vector<std::string> candidate_paths;
+        std::unordered_set<std::string> candidate_set;
+        std::unordered_set<std::string> processed_paths;
+        std::function<void(std::vector<std::string>)> callback;
+    };
+
+    const auto tracker = std::make_shared<Tracker>();
+    tracker->callback = std::move(_callback);
+    tracker->candidate_paths.reserve(_source_items.size());
+    for( const auto &item : _source_items ) {
+        if( !item.Host()->IsNativeFS() )
+            continue;
+        std::string path = item.Path();
+        while( path.size() > 1 && path.back() == '/' )
+            path.pop_back();
+        if( tracker->candidate_set.insert(path).second )
+            tracker->candidate_paths.push_back(std::move(path));
+    }
+    if( tracker->candidate_paths.empty() )
+        return;
+
+    _operation.SetItemStatusCallback([tracker](const nc::ops::ItemStateReport &_report) {
+        if( _report.status != nc::ops::ItemStatus::Processed || !_report.host.IsNativeFS() )
+            return;
+        std::string path{_report.path};
+        while( path.size() > 1 && path.back() == '/' )
+            path.pop_back();
+        std::lock_guard lock{tracker->lock};
+        if( tracker->candidate_set.contains(path) )
+            tracker->processed_paths.insert(std::move(path));
+    });
+
+    _operation.ObserveUnticketed(nc::ops::Operation::NotifyAboutFinish, [tracker] {
+        std::vector<std::string> to_verify;
+        {
+            std::lock_guard lock{tracker->lock};
+            for( const auto &path : tracker->candidate_paths ) {
+                if( tracker->processed_paths.contains(path) )
+                    to_verify.push_back(path);
+            }
+        }
+        if( to_verify.empty() )
+            return;
+
+        dispatch_to_background([tracker, to_verify = std::move(to_verify)]() mutable {
+            std::vector<std::string> verified_moved;
+            verified_moved.reserve(to_verify.size());
+            for( auto &path : to_verify ) {
+                struct stat st{};
+                if( ::lstat(path.c_str(), &st) != 0 && errno == ENOENT )
+                    verified_moved.push_back(std::move(path));
+            }
+            if( !verified_moved.empty() ) {
+                dispatch_to_main_queue([tracker, moved = std::move(verified_moved)]() mutable {
+                    if( tracker->callback )
+                        tracker->callback(std::move(moved));
+                });
+            }
+        });
+    });
 }
 
 NSDragOperation DragReceiver::BuildOperationForURLs(NSArray<NSURL *> *_source, const vfs::VFSPath &_destination) const
@@ -313,6 +419,7 @@ bool DragReceiver::PerformWithLocalSource(FilesDraggingSource *_source, const vf
 
     const auto operation = BuildOperationForLocal(_source, _destination);
     if( operation == NSDragOperationCopy ) {
+        _source.handledLocally = true;
         const auto opts = MakeDefaultFileCopyOptions();
         const auto op = std::make_shared<ops::Copying>(files, _destination.Path(), _destination.Host(), opts);
         AddPanelRefreshIfNecessary(m_Target, *op);
@@ -320,13 +427,17 @@ bool DragReceiver::PerformWithLocalSource(FilesDraggingSource *_source, const vf
         return true;
     }
     else if( operation == NSDragOperationMove ) {
+        _source.handledLocally = true;
         const auto opts = MakeDefaultFileMoveOptions();
         const auto op = std::make_shared<ops::Copying>(files, _destination.Path(), _destination.Host(), opts);
+        if( _source.onMoveCompleted )
+            AttachVerifiedMoveCallback(*op, files, _source.onMoveCompleted);
         AddPanelRefreshIfNecessary(m_Target, _source.sourceController, *op);
         [m_Target.mainWindowController enqueueOperation:op];
         return true;
     }
     else if( operation == NSDragOperationLink && _source.areAllHostsNative && _destination.Host()->IsNativeFS() ) {
+        _source.handledLocally = true;
         for( const auto &file : files ) {
             const auto source_path = file.Path();
             const auto dest_path = std::filesystem::path(_destination.Path()) / file.Filename();

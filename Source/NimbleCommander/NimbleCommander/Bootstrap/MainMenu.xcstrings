@@ -205,6 +205,17 @@
         }
       }
     },
+    "Add to File Collector": {
+      "comment": "File menu item to add selected items to the File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加到文件收集箱"
+          }
+        }
+      }
+    },
     "Always Open With": {
       "extractionState": "manual",
       "localizations": {
@@ -1170,6 +1181,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "查找下一个"
+          }
+        }
+      }
+    },
+    "Find Previous": {
+      "comment": "File menu Find Previous item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find Previous"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找上一个"
           }
         }
       }
@@ -2262,6 +2291,22 @@
         }
       }
     },
+    "Settings…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置…"
+          }
+        }
+      }
+    },
     "Show All": {
       "extractionState": "manual",
       "localizations": {
@@ -2275,6 +2320,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部显示"
+          }
+        }
+      }
+    },
+    "Show File Collector": {
+      "comment": "View menu item to toggle the File Collector in the opposite panel",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示文件收集箱"
           }
         }
       }
@@ -2819,40 +2875,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "缩放"
-          }
-        }
-      }
-    },
-    "Find Previous": {
-      "comment": "File menu Find Previous item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find Previous"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查找上一个"
-          }
-        }
-      }
-    },
-    "Settings…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Settings…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置…"
           }
         }
       }

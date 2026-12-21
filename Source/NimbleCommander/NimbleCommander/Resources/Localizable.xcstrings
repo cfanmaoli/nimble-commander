@@ -97,7 +97,7 @@
       }
     },
     "%zu items": {
-      "comment": "Drag badge label when dragging many items at once",
+      "comment": "Summary label for item count in File Collector",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
@@ -120,6 +120,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%zu 个项目（%zu 个文件夹，%zu 个文件）"
+          }
+        }
+      }
+    },
+    "%zu items (%zu missing)": {
+      "comment": "Summary label with missing count in File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%zu 项（%zu 失效）"
           }
         }
       }
@@ -209,6 +220,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 处差异"
+          }
+        }
+      }
+    },
+    "1 item": {
+      "comment": "Summary label for 1 item in File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 项"
           }
         }
       }
@@ -348,6 +370,17 @@
         }
       }
     },
+    "Added %zu item(s); skipped %zu non-local item(s).": {
+      "comment": "Notice when adding mixed local and non-local items",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已添加 %zu 项；已跳过 %zu 个非本地条目。"
+          }
+        }
+      }
+    },
     "Added Time ↑": {
       "extractionState": "manual",
       "localizations": {
@@ -440,6 +473,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "允许访问"
+          }
+        }
+      }
+    },
+    "Already in this collection": {
+      "comment": "Notice when dropping duplicate item into File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已存在于当前集合"
           }
         }
       }
@@ -770,6 +814,17 @@
         }
       }
     },
+    "Cannot drag missing items.": {
+      "comment": "Notice when attempting to drag only missing items",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失效条目无法拖出。"
+          }
+        }
+      }
+    },
     "Case Sensitive": {
       "localizations": {
         "zh-Hans": {
@@ -887,12 +942,67 @@
         }
       }
     },
+    "Clean Missing (%zu)": {
+      "comment": "Button to remove missing items from File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理失效 (%zu)"
+          }
+        }
+      }
+    },
+    "Clean Missing Items": {
+      "comment": "Context menu item to remove missing items from File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理失效项"
+          }
+        }
+      }
+    },
+    "Clear": {
+      "comment": "Footer button to clear current File Collector tab",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空"
+          }
+        }
+      }
+    },
+    "Clear Collection": {
+      "comment": "Context menu item to clear a File Collector tab",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空集合"
+          }
+        }
+      }
+    },
     "Clear Recents": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "清除最近记录"
+          }
+        }
+      }
+    },
+    "Cleared %zu item(s) · ⌘Z to Undo": {
+      "comment": "Notice after clearing File Collector tab",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清空 %zu 项 · ⌘Z 可撤销"
           }
         }
       }
@@ -932,6 +1042,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "关闭"
+          }
+        }
+      }
+    },
+    "Close Collection": {
+      "comment": "Context menu item to delete a File Collector tab",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭集合"
           }
         }
       }
@@ -990,6 +1111,23 @@
         }
       }
     },
+    "Cloud-only file (not downloaded locally).": {
+      "comment": "QuickLook status for dataless cloud file",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cloud-only file (not downloaded locally)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅存于云端的文件（尚未下载到本地）。"
+          }
+        }
+      }
+    },
     "Cloud-synced directories (Library/CloudStorage and Library/Mobile Documents) are skipped in the flat view, so their contents are not listed. That can be changed with the filePanel.general.flatViewSkipCloudStorage setting.": {
       "comment": "Body of the alert explaining that the flat view leaves cloud-synced directories out",
       "extractionState": "manual",
@@ -1004,6 +1142,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "平铺视图会跳过云同步目录（Library/CloudStorage 与 Library/Mobile Documents），因此不显示其中的内容。可以在设置项 filePanel.general.flatViewSkipCloudStorage 中修改此行为。"
+          }
+        }
+      }
+    },
+    "Collection %zu": {
+      "comment": "Default title for newly created File Collector tabs",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "集合 %zu"
+          }
+        }
+      }
+    },
+    "Collector": {
+      "comment": "Short toolbar label for File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收集箱"
           }
         }
       }
@@ -1455,6 +1615,28 @@
         }
       }
     },
+    "Copied %zu file(s)": {
+      "comment": "Notice after copying file URLs to pasteboard",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制 %zu 个文件"
+          }
+        }
+      }
+    },
+    "Copied file paths": {
+      "comment": "Notice after copying path strings to pasteboard",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制文件路径"
+          }
+        }
+      }
+    },
     "Copy": {
       "comment": "Deep folder comparison confirm button",
       "localizations": {
@@ -1490,6 +1672,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "要复制 1 个项目吗？"
+          }
+        }
+      }
+    },
+    "Copy File Paths": {
+      "comment": "Context menu item to copy collected file paths",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制文件路径"
           }
         }
       }
@@ -1658,6 +1851,17 @@
         }
       }
     },
+    "Copy to Opposite Panel": {
+      "comment": "Copy collected items to opposite panel",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制到对侧面板"
+          }
+        }
+      }
+    },
     "Copy to Right (→)": {
       "comment": "Synchronize Folders: context menu",
       "localizations": {
@@ -1682,6 +1886,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制到右侧 →"
+          }
+        }
+      }
+    },
+    "Copy →": {
+      "comment": "Footer button to copy collected items to opposite panel",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制 →"
           }
         }
       }
@@ -1721,6 +1936,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法启动 FileMerge"
+          }
+        }
+      }
+    },
+    "Could not open this file.": {
+      "comment": "Opposite-panel viewer open error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Could not open this file."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开此文件。"
           }
         }
       }
@@ -1822,14 +2054,8 @@
       }
     },
     "Default": {
-      "extractionState": "manual",
+      "comment": "Default File Collector tab title",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Default"
-          }
-        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -2170,6 +2396,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "要删除标签“%@”吗？"
+          }
+        }
+      }
+    },
+    "Drag: Copy · ⌘ Move": {
+      "comment": "Footer drag modifier hint in File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖出复制 · ⌘ 移动"
+          }
+        }
+      }
+    },
+    "Drop files here to collect": {
+      "comment": "Empty state title in File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖入文件以暂存"
           }
         }
       }
@@ -2545,6 +2793,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "收藏夹"
+          }
+        }
+      }
+    },
+    "File Collector": {
+      "comment": "Title of the virtual File Collector overlay",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件收集箱"
           }
         }
       }
@@ -2984,6 +3243,17 @@
         }
       }
     },
+    "Filter items…": {
+      "comment": "Placeholder in File Collector filter field",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "过滤列表…"
+          }
+        }
+      }
+    },
     "Find with Spotlight:": {
       "extractionState": "manual",
       "localizations": {
@@ -3013,14 +3283,8 @@
       }
     },
     "Folder": {
-      "comment": "Deep folder comparison label",
+      "comment": "Size column label for directory items in File Collector",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Folder"
-          }
-        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -3292,6 +3556,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐藏命令行"
+          }
+        }
+      }
+    },
+    "Hide File Collector": {
+      "comment": "Menu item title for hiding the file collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏文件收集箱"
           }
         }
       }
@@ -3671,6 +3946,42 @@
         }
       }
     },
+    "Line %llu · %@ match: ": {
+      "comment": "Find files content preview prefix (singular)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Line %llu · %@ match: "
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %llu 行 · 共 %@ 处："
+          }
+        }
+      }
+    },
+    "Line %llu · %@ matches: ": {
+      "comment": "Find files content preview prefix (plural)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Line %llu · %@ matches: "
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %llu 行 · 共 %@ 处："
+          }
+        }
+      }
+    },
     "Load:": {
       "comment": "Brief System Information load label title",
       "localizations": {
@@ -3921,18 +4232,12 @@
       }
     },
     "Missing": {
-      "comment": "Deep folder comparison status",
+      "comment": "Status badge for missing File Collector items",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Missing"
-          }
-        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "缺失"
+            "value": "已移动或删除"
           }
         }
       }
@@ -4052,6 +4357,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除时移到废纸篓（本地文件系统）"
+          }
+        }
+      }
+    },
+    "Move to Opposite Panel": {
+      "comment": "Move collected items to opposite panel",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移动到对侧面板"
+          }
+        }
+      }
+    },
+    "Move →": {
+      "comment": "Footer button to move collected items to opposite panel",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移动 →"
+          }
+        }
+      }
+    },
+    "Moved and removed %zu item(s) · ⌘Z to Undo": {
+      "comment": "Notice after verified move removes entries from File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移动并移除 %zu 项 · ⌘Z 可撤销"
           }
         }
       }
@@ -4267,6 +4605,17 @@
         }
       }
     },
+    "New Collection": {
+      "comment": "Tooltip for new File Collector tab button",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建集合"
+          }
+        }
+      }
+    },
     "New Folder with Items": {
       "comment": "Name for freshly created folder by hotkey with items",
       "localizations": {
@@ -4375,6 +4724,17 @@
         }
       }
     },
+    "No matching items": {
+      "comment": "Filter empty state title in File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无匹配项"
+          }
+        }
+      }
+    },
     "No new tags were found.": {
       "comment": "Information shown when no new tags were found after searching the fs",
       "localizations": {
@@ -4404,6 +4764,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "找不到目录或文件：%@"
+          }
+        }
+      }
+    },
+    "No valid items to transfer.": {
+      "comment": "Notice when all selected items are missing",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可操作的有效条目。"
           }
         }
       }
@@ -4596,6 +4967,17 @@
         }
       }
     },
+    "Only local or mounted files can be added to the File Collector.": {
+      "comment": "Notice when dropping unsupported non-local VFS items",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅支持添加本地或已挂载卷中的文件。"
+          }
+        }
+      }
+    },
     "Only right": {
       "comment": "Deep folder comparison status",
       "localizations": {
@@ -4637,6 +5019,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "仅同步表格中选中的行"
+          }
+        }
+      }
+    },
+    "Only source paths are bookmarked — no files are copied or deleted until you drag them out.": {
+      "comment": "Empty state subtitle in File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅记录源路径不占空间，拖出时才执行文件操作。"
           }
         }
       }
@@ -4754,6 +5147,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "操作"
+          }
+        }
+      }
+    },
+    "Opposite panel is not writable.": {
+      "comment": "Notice when trying to transfer to read-only panel",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对侧面板不可写。"
           }
         }
       }
@@ -5103,6 +5507,17 @@
         }
       }
     },
+    "Redone": {
+      "comment": "Notice after redo in File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已重做"
+          }
+        }
+      }
+    },
     "RegEx “%@”": {
       "comment": "Find file masks history - regex",
       "localizations": {
@@ -5175,6 +5590,61 @@
         }
       }
     },
+    "Remove from Collector": {
+      "comment": "Remove item from File Collector without deleting on disk",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从收集箱移除"
+          }
+        }
+      }
+    },
+    "Removed %zu item(s) · ⌘Z to Undo": {
+      "comment": "Notice after removing selected items from File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移除 %zu 项 · ⌘Z 可撤销"
+          }
+        }
+      }
+    },
+    "Removed %zu missing item(s) · ⌘Z to Undo": {
+      "comment": "Notice after removing missing items",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清理 %zu 个失效项 · ⌘Z 可撤销"
+          }
+        }
+      }
+    },
+    "Removed 1 item · ⌘Z to Undo": {
+      "comment": "Notice after removing a single item from File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移除 1 项 · ⌘Z 可撤销"
+          }
+        }
+      }
+    },
+    "Rename…": {
+      "comment": "Context menu item to rename a File Collector tab",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名…"
+          }
+        }
+      }
+    },
     "Rescan": {
       "comment": "Deep folder comparison button",
       "localizations": {
@@ -5205,6 +5675,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "重置为默认收藏夹"
+          }
+        }
+      }
+    },
+    "Respect .gitignore": {
+      "comment": "Find files respect gitignore checkbox",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Respect .gitignore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "遵循 .gitignore"
           }
         }
       }
@@ -5266,6 +5754,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "在左侧面板中显示"
+          }
+        }
+      }
+    },
+    "Reveal in Opposite Panel": {
+      "comment": "Reveal collected item in opposite panel",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在对侧面板显示"
           }
         }
       }
@@ -5779,6 +6278,17 @@
         }
       }
     },
+    "Show File Collector": {
+      "comment": "Menu item title for showing the file collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示文件收集箱"
+          }
+        }
+      }
+    },
     "Show Panels": {
       "comment": "Menu item for showing panels",
       "localizations": {
@@ -6068,6 +6578,35 @@
           "stringUnit": {
             "state": "translated",
             "value": "大小："
+          }
+        }
+      }
+    },
+    "Skip binary files": {
+      "comment": "Find files skip binary checkbox",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip binary files"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳过二进制文件"
+          }
+        }
+      }
+    },
+    "Skipped %zu missing item(s).": {
+      "comment": "Notice when transfer skips missing entries",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已跳过 %zu 个失效条目。"
           }
         }
       }
@@ -6800,6 +7339,24 @@
         }
       }
     },
+    "The regular expression is invalid": {
+      "comment": "Find files invalid regex tooltip",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The regular expression is invalid"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正则表达式无效"
+          }
+        }
+      }
+    },
     "The remaining copies could not be started": {
       "comment": "Deep folder comparison alert title",
       "localizations": {
@@ -7103,6 +7660,17 @@
         }
       }
     },
+    "Try a different name, folder, or Pinyin initials filter.": {
+      "comment": "Filter empty state subtitle in File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请尝试其他文件名、目录或拼音首字母。"
+          }
+        }
+      }
+    },
     "Try using a name with fewer characters or without punctuation marks.": {
       "comment": "Informative text when user is entering an invalid filename",
       "localizations": {
@@ -7158,6 +7726,17 @@
         }
       }
     },
+    "Undone": {
+      "comment": "Notice after undo in File Collector",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已撤销"
+          }
+        }
+      }
+    },
     "Unexpected exception was caught:": {
       "comment": "Alert message for an unhandled exception",
       "localizations": {
@@ -7188,6 +7767,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "未知异常"
+          }
+        }
+      }
+    },
+    "Unmounted": {
+      "comment": "Status badge for unmounted volume File Collector items",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卷未挂载"
           }
         }
       }
@@ -7424,22 +8014,22 @@
         }
       }
     },
-    "Viewer ▶ Toggle Hex": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查看器 ▶ 切换十六进制"
-          }
-        }
-      }
-    },
     "Viewer ▶ Toggle Archive": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "查看器 ▶ 切换压缩包视图"
+          }
+        }
+      }
+    },
+    "Viewer ▶ Toggle Hex": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看器 ▶ 切换十六进制"
           }
         }
       }
@@ -8281,130 +8871,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "␛"
-          }
-        }
-      }
-    },
-    "Skip binary files": {
-      "comment": "Find files skip binary checkbox",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skip binary files"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跳过二进制文件"
-          }
-        }
-      }
-    },
-    "Respect .gitignore": {
-      "comment": "Find files respect gitignore checkbox",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Respect .gitignore"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "遵循 .gitignore"
-          }
-        }
-      }
-    },
-    "The regular expression is invalid": {
-      "comment": "Find files invalid regex tooltip",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The regular expression is invalid"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正则表达式无效"
-          }
-        }
-      }
-    },
-    "Line %llu · %@ match: ": {
-      "comment": "Find files content preview prefix (singular)",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Line %llu · %@ match: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "第 %llu 行 · 共 %@ 处："
-          }
-        }
-      }
-    },
-    "Line %llu · %@ matches: ": {
-      "comment": "Find files content preview prefix (plural)",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Line %llu · %@ matches: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "第 %llu 行 · 共 %@ 处："
-          }
-        }
-      }
-    },
-    "Could not open this file.": {
-      "comment": "Opposite-panel viewer open error",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Could not open this file."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法打开此文件。"
-          }
-        }
-      }
-    },
-    "Cloud-only file (not downloaded locally).": {
-      "comment": "QuickLook status for dataless cloud file",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Cloud-only file (not downloaded locally)."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅存于云端的文件（尚未下载到本地）。"
           }
         }
       }

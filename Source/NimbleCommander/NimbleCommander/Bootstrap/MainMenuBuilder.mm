@@ -173,6 +173,15 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
         [menu_3 addItem:NSMenuItem.separatorItem];
         AddItem(menu_3, @"Duplicate", @selector(OnDuplicate:), nil, 11150, @"", 0, false, true);
         AddItem(menu_3, @"Add to Favorites", @selector(OnAddToFavorites:), nil, 11140, @"", 0, false, true);
+        AddItem(menu_3,
+                @"Add to File Collector",
+                @selector(OnAddToFileCollector:),
+                nil,
+                11141,
+                @"K",
+                NSEventModifierFlagCommand | NSEventModifierFlagShift,
+                false,
+                true);
         [menu_3 addItem:NSMenuItem.separatorItem];
         AddItem(menu_3,
                 @"Close Window",
@@ -353,6 +362,15 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
                 13196,
                 @"s",
                 NSEventModifierFlagCommand | NSEventModifierFlagOption,
+                false,
+                true);
+        AddItem(menu_5,
+                @"Show File Collector",
+                @selector(OnShowFileCollectorInOppositePanel:),
+                nil,
+                13197,
+                @"B",
+                NSEventModifierFlagCommand | NSEventModifierFlagShift,
                 false,
                 true);
         NSMenuItem *const item = AddItem(main_menu, @"View", nil, nil, 0, @"", 0, false, true);

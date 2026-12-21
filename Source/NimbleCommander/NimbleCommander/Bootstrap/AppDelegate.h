@@ -41,6 +41,7 @@ namespace panel {
 class PanelViewLayoutsStorage;
 class FavoriteLocationsStorage;
 class ClosedPanelsHistory;
+class FileCollectorStorage;
 class ExternalToolsStorage;
 class TagsStorage;
 class NetworkConnectionsManager;
@@ -123,6 +124,8 @@ class NativeHost;
 @property(nonatomic, readonly) nc::ops::AggregateProgressTracker &operationsProgressTracker;
 
 @property(nonatomic, readonly) const std::shared_ptr<nc::panel::ClosedPanelsHistory> &closedPanelsHistory;
+
+@property(nonatomic, readonly) const std::shared_ptr<nc::panel::FileCollectorStorage> &fileCollectorStorage;
 
 @property(nonatomic, readonly) nc::core::VFSInstanceManager &vfsInstanceManager;
 

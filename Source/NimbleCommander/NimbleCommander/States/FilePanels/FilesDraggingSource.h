@@ -4,6 +4,7 @@
 #include <VFS/VFS.h>
 #include <VFS/Native.h>
 #include <Cocoa/Cocoa.h>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,6 +38,9 @@
 @property(nonatomic, readonly) const VFSHostPtr &commonHost;
 @property(nonatomic, readonly) const std::string &commonDirectory;
 @property(nonatomic, readonly) const std::vector<VFSListingItem> &items;
+@property(nonatomic) bool prefersCopyByDefault;
+@property(nonatomic) bool handledLocally;
+@property(nonatomic) std::function<void(std::vector<std::string>)> onMoveCompleted;
 
 - (FilesDraggingSource *)initWithSourceController:(PanelController *)_controller;
 - (void)writeURLsPBoard:(NSPasteboard *)_sender;

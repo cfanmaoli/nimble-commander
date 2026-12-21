@@ -40,6 +40,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.file.calculate_checksum",                    11'080}, // no longer used
     {"menu.file.duplicate",                             11'150},
     {"menu.file.add_to_favorites",                      11'140},
+    {"menu.file.add_to_file_collector",                 11'141},
     {"menu.file.close_window",                          11'041},
     {"menu.file.close",                                 11'040},
     {"menu.file.close_other_tabs",                      11'180},
@@ -91,6 +92,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.view.show_toolbar",                          13'180},
     {"menu.view.show_terminal_in_opposite_panel",       13'195},
     {"menu.view.sync_terminal_with_panel",              13'196},
+    {"menu.view.show_file_collector",                   13'197},
     
     {"menu.go.back",                                    14'000},
     {"menu.go.forward",                                 14'010},
@@ -260,6 +262,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
 //  {"menu.file.calculate_checksum",                        "⇧⌘k"     }, // shift+cmd+k, no longer used
     {"menu.file.duplicate",                                 "⌘d"      }, // cmd+d
     {"menu.file.add_to_favorites",                          "⌘b"      }, // cmd+b
+    {"menu.file.add_to_file_collector",                     "⇧⌘k"     }, // shift+cmd+k
     {"menu.file.close_window",                              "⇧⌘w"     }, // shift+cmd+w
     {"menu.file.close",                                     "⌘w"      }, // cmd+w
     {"menu.file.close_other_tabs",                          "⌥⌘w"     }, // alt+cmd+w
@@ -311,6 +314,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.view.show_toolbar",                              "⌥⌘t"     }, // alt+cmd+t
     {"menu.view.show_terminal_in_opposite_panel",           "⌥⌘o"     }, // alt+cmd+o
     {"menu.view.sync_terminal_with_panel",                  "⌥⌘s"     }, // alt+cmd+s
+    {"menu.view.show_file_collector",                       "⇧⌘b"     }, // shift+cmd+b
     
     {"menu.go.back",                                        "⌘["      }, // cmd+[
     {"menu.go.forward",                                     "⌘]"      }, // cmd+]

@@ -20,6 +20,7 @@ class Pool;
 namespace nc::panel {
 class FavoriteLocationsStorage;
 class ClosedPanelsHistory;
+class FileCollectorStorage;
 class ExternalToolsStorage;
 namespace data {
 class Model;
@@ -34,6 +35,7 @@ class Model;
 @class FilePanelMainSplitView;
 @class NCPanelOverlayHost;
 @class FilePanelOverlappedTerminal;
+@class FileCollectorOverlay;
 @class MainWindowFilePanelsStateToolbarDelegate;
 @class ColoredSeparatorLine;
 @class NCPanelQLPanelAdaptor;
@@ -63,6 +65,7 @@ class Model;
     std::vector<nc::config::Token> m_ConfigTickets;
     std::shared_ptr<nc::ops::Pool> m_OperationsPool;
     std::shared_ptr<nc::panel::ClosedPanelsHistory> m_ClosedPanelsHistory;
+    std::shared_ptr<nc::panel::FileCollectorStorage> m_FileCollectorStorage;
     std::shared_ptr<nc::panel::FavoriteLocationsStorage> m_FavoriteLocationsStorage;
     nc::panel::ControllerStateJSONDecoder *m_ControllerStateJSONDecoder;
     NCPanelQLPanelAdaptor *m_QLPanelAdaptor;
@@ -77,6 +80,7 @@ class Model;
 @property(nonatomic, readonly) bool isPanelActive;
 @property(nonatomic, readonly) bool goToForcesPanelActivation;
 @property(nonatomic, readwrite) std::shared_ptr<nc::panel::ClosedPanelsHistory> closedPanelsHistory;
+@property(nonatomic, readwrite) std::shared_ptr<nc::panel::FileCollectorStorage> fileCollectorStorage;
 @property(nonatomic, readwrite) std::shared_ptr<nc::panel::FavoriteLocationsStorage> favoriteLocationsStorage;
 @property(nonatomic, readwrite) AttachedResponder *attachedResponder;
 
@@ -126,6 +130,22 @@ class Model;
  * or closes it if it's already shown.
  */
 - (void)toggleTerminalInOppositePanel;
+
+/**
+ * Virtual File Collector overlay shown in place of the inactive panel, if currently active.
+ */
+@property(nonatomic, readonly) FileCollectorOverlay *fileCollectorInOppositePanel;
+
+/**
+ * Shows or hides the virtual File Collector in the opposite panel.
+ * If suspended behind a transient QuickLook preview, dismisses the preview to restore the collector.
+ */
+- (void)toggleFileCollectorInOppositePanel;
+
+/**
+ * Adds items from _panel into the active File Collector tab, opening the collector on the opposite side.
+ */
+- (void)addItemsToFileCollector:(const std::vector<VFSListingItem> &)_items fromPanel:(PanelController *)_panel;
 
 /**
  * True when the active opposite-panel overlay accepts keyboard focus (e.g. terminal, collector, tree).

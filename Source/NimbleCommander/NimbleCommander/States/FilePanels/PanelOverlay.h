@@ -10,6 +10,7 @@
 extern NSString *const NCPanelOverlayIdentifierQuickLook;
 extern NSString *const NCPanelOverlayIdentifierSystemOverview;
 extern NSString *const NCPanelOverlayIdentifierTerminal;
+extern NSString *const NCPanelOverlayIdentifierFileCollector;
 
 enum NCPanelOverlaySide : uint8_t {
     NCPanelOverlaySideLeft = 0,
@@ -42,6 +43,10 @@ enum NCPanelOverlayTabSwitchPolicy : uint8_t {
 
 // Whether transient overlays (QuickLook, System Overview) are refused while this overlay occupies the slot.
 @property(nonatomic, readonly) bool overlayProtectsSlotFromTransientOverlays;
+
+// Whether a transient overlay (e.g. QuickLook via Space) temporarily suspends this overlay and
+// restores it automatically once the transient overlay is dismissed.
+@property(nonatomic, readonly) bool overlaySuspendsForTransientOverlays;
 
 // Optional split-ratio profile key (e.g. @"directory_tree"). Return nil to share the standard dual-pane ratio.
 @property(nonatomic, readonly) NSString *overlaySplitRatioKey;
@@ -84,6 +89,8 @@ enum NCPanelOverlayTabSwitchPolicy : uint8_t {
 @property(nonatomic, readonly) bool allowsTransientOverlay;
 
 - (id<NCPanelOverlay>)overlayWithIdentifier:(NSString *)_identifier;
+- (id<NCPanelOverlay>)suspendedOverlayWithIdentifier:(NSString *)_identifier;
+- (bool)isOverlayActiveOrSuspendedWithIdentifier:(NSString *)_identifier;
 
 // Optional window-scoped session cache so hidden overlays (e.g. terminal, file collector, directory tree)
 // preserve their live state across show/hide cycles and are torn down uniformly on window close.

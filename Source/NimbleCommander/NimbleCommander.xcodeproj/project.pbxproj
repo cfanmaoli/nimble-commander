@@ -19,6 +19,11 @@
 		CFA120000000000000000023 /* PanelDataPersistency_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000013 /* PanelDataPersistency_UT.mm */; };
 		CFA120000000000000000024 /* FavoritesImpl_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000014 /* FavoritesImpl_UT.mm */; };
 		C0DE20261221000100000002 /* PasteboardSupport_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261221000100000001 /* PasteboardSupport_UT.mm */; };
+		C0DE20261222000100000002 /* FileCollectorStorage.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261222000100000001 /* FileCollectorStorage.cpp */; };
+		C0DE20261222000100000005 /* FileCollectorWatcher.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261222000100000004 /* FileCollectorWatcher.mm */; };
+		C0DE20261222000100000008 /* FileCollectorOverlay.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261222000100000007 /* FileCollectorOverlay.mm */; };
+		C0DE2026122200010000000B /* FileCollectorActions.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE2026122200010000000A /* FileCollectorActions.mm */; };
+		C0DE2026122200010000000E /* FileCollector_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE2026122200010000000D /* FileCollector_UT.mm */; };
 		C0DE20261117000100000001 /* LanguagePackFormat_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261117000100000002 /* LanguagePackFormat_UT.mm */; };
 		A1B2C3D40000000000000051 /* UtilityResources.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* UtilityResources.bundle */; };
 		A1B2C3D40000000000000052 /* UtilityResources.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* UtilityResources.bundle */; };
@@ -862,6 +867,15 @@
 		CFA120000000000000000013 /* PanelDataPersistency_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelDataPersistency_UT.mm; path = NimbleCommander/Tests/PanelDataPersistency_UT.mm; sourceTree = SOURCE_ROOT; };
 		CFA120000000000000000014 /* FavoritesImpl_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FavoritesImpl_UT.mm; path = NimbleCommander/Tests/FavoritesImpl_UT.mm; sourceTree = SOURCE_ROOT; };
 		C0DE20261221000100000001 /* PasteboardSupport_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PasteboardSupport_UT.mm; path = NimbleCommander/Tests/PasteboardSupport_UT.mm; sourceTree = SOURCE_ROOT; };
+		C0DE20261222000100000000 /* FileCollectorStorage.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FileCollectorStorage.h; path = NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.h; sourceTree = SOURCE_ROOT; };
+		C0DE20261222000100000001 /* FileCollectorStorage.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = FileCollectorStorage.cpp; path = NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.cpp; sourceTree = SOURCE_ROOT; };
+		C0DE20261222000100000003 /* FileCollectorWatcher.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FileCollectorWatcher.h; path = NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.h; sourceTree = SOURCE_ROOT; };
+		C0DE20261222000100000004 /* FileCollectorWatcher.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FileCollectorWatcher.mm; path = NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.mm; sourceTree = SOURCE_ROOT; };
+		C0DE20261222000100000006 /* FileCollectorOverlay.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FileCollectorOverlay.h; path = NimbleCommander/States/FilePanels/Views/FileCollectorOverlay.h; sourceTree = SOURCE_ROOT; };
+		C0DE20261222000100000007 /* FileCollectorOverlay.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FileCollectorOverlay.mm; path = NimbleCommander/States/FilePanels/Views/FileCollectorOverlay.mm; sourceTree = SOURCE_ROOT; };
+		C0DE20261222000100000009 /* FileCollectorActions.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FileCollectorActions.h; path = NimbleCommander/States/FilePanels/Actions/FileCollectorActions.h; sourceTree = SOURCE_ROOT; };
+		C0DE2026122200010000000A /* FileCollectorActions.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FileCollectorActions.mm; path = NimbleCommander/States/FilePanels/Actions/FileCollectorActions.mm; sourceTree = SOURCE_ROOT; };
+		C0DE2026122200010000000D /* FileCollector_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FileCollector_UT.mm; path = NimbleCommander/Tests/FileCollector_UT.mm; sourceTree = SOURCE_ROOT; };
 		C0DE20261117000100000003 /* LanguagePackFormat.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LanguagePackFormat.h; path = NimbleCommander/Core/LanguagePackFormat.h; sourceTree = SOURCE_ROOT; };
 		C0DE20261117000100000002 /* LanguagePackFormat_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = LanguagePackFormat_UT.mm; path = NimbleCommander/Tests/LanguagePackFormat_UT.mm; sourceTree = SOURCE_ROOT; };
 		A1B2C3D40000000000000001 /* LanguagePack.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LanguagePack.h; path = NimbleCommander/Core/LanguagePack.h; sourceTree = SOURCE_ROOT; };
@@ -1639,6 +1653,8 @@
 				CFDAC2E61DFD152C0039A104 /* FilePanelMainSplitView.mm */,
 				CFDAC2E71DFD152C0039A104 /* FilePanelOverlappedTerminal.h */,
 				CFDAC2E81DFD152C0039A104 /* FilePanelOverlappedTerminal.mm */,
+				C0DE20261222000100000006 /* FileCollectorOverlay.h */,
+				C0DE20261222000100000007 /* FileCollectorOverlay.mm */,
 				CFDAC2E91DFD152C0039A104 /* FilePanelsTabbedHolder.h */,
 				CFDAC2EA1DFD152C0039A104 /* FilePanelsTabbedHolder.mm */,
 				CF4E56CF1D506B9200452912 /* FindFilesSheetController.h */,
@@ -1777,6 +1793,7 @@
 				CFA120000000000000000013 /* PanelDataPersistency_UT.mm */,
 				CFA120000000000000000014 /* FavoritesImpl_UT.mm */,
 				C0DE20261221000100000001 /* PasteboardSupport_UT.mm */,
+				C0DE2026122200010000000D /* FileCollector_UT.mm */,
 			);
 			name = Tests;
 			sourceTree = "<group>";
@@ -1860,6 +1877,8 @@
 				CF197C451FB834B7009F6C59 /* ShowTabs.mm */,
 				CF20DF331FC66E5F0074ABB8 /* ShowTerminal.h */,
 				CF20DF341FC66E5F0074ABB8 /* ShowTerminal.mm */,
+				C0DE20261222000100000009 /* FileCollectorActions.h */,
+				C0DE2026122200010000000A /* FileCollectorActions.mm */,
 				CFD8CDBC1E8CD6A700E4DC53 /* ShowVolumeInformation.h */,
 				CFD8CDBD1E8CD6A700E4DC53 /* ShowVolumeInformation.mm */,
 				CFD8CDD41E8DEDB200E4DC53 /* SpotlightSearch.h */,
@@ -2002,6 +2021,10 @@
 				CFB9F107201AEDB800FC65D8 /* ClosedPanelsHistoryImpl.cpp */,
 				C0DE20261203000100000001 /* FolderBriefInfo.h */,
 				C0DE20261203000100000002 /* FolderBriefInfo.cpp */,
+				C0DE20261222000100000000 /* FileCollectorStorage.h */,
+				C0DE20261222000100000001 /* FileCollectorStorage.cpp */,
+				C0DE20261222000100000003 /* FileCollectorWatcher.h */,
+				C0DE20261222000100000004 /* FileCollectorWatcher.mm */,
 				CFB9F108201AEDB800FC65D8 /* ClosedPanelsHistoryImpl.h */,
 				CF2F434F1EAF37E800AA031A /* ConfigBackedNetworkConnectionsManager.h */,
 				CFDAC2AD1DFD096E0039A104 /* ConfigBackedNetworkConnectionsManager.mm */,
@@ -3142,6 +3165,10 @@
 				DA5C0B2E0000000000000003 /* GoToPalette.mm in Sources */,
 				DA5C0B2E0000000000000006 /* ShowGoToPalette.mm in Sources */,
 				C0DE20261205000100000003 /* PanelOverlay.mm in Sources */,
+				C0DE20261222000100000002 /* FileCollectorStorage.cpp in Sources */,
+				C0DE20261222000100000005 /* FileCollectorWatcher.mm in Sources */,
+				C0DE20261222000100000008 /* FileCollectorOverlay.mm in Sources */,
+				C0DE2026122200010000000B /* FileCollectorActions.mm in Sources */,
 				C0DE20261203000100000003 /* FolderBriefInfo.cpp in Sources */,
 				C0DE20261203000100000006 /* FolderBriefInfoView.mm in Sources */,
 				DAC0F04B0000000000000203 /* OpenWithPicker.mm in Sources */,
@@ -3265,6 +3292,7 @@
 				CFA120000000000000000023 /* PanelDataPersistency_UT.mm in Sources */,
 				CFA120000000000000000024 /* FavoritesImpl_UT.mm in Sources */,
 				C0DE20261221000100000002 /* PasteboardSupport_UT.mm in Sources */,
+				C0DE2026122200010000000E /* FileCollector_UT.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

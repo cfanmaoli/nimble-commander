@@ -480,6 +480,10 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
 {
     PERFORM;
 }
+- (IBAction)OnAddToFileCollector:(id)sender
+{
+    PERFORM;
+}
 - (IBAction)OnSpotlightSearch:(id)sender
 {
     PERFORM;
