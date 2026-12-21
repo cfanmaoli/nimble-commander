@@ -1,10 +1,11 @@
-// Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <VFS/Native.h>
 #include <Utility/PathManip.h>
 #include "../PanelController.h"
 #include "../PanelAux.h"
 #include "../MainWindowFilePanelState.h"
 #include "InsertFromPasteboard.h"
+#include "../Helpers/Pasteboard.h"
 #include <Operations/Copying.h>
 #include "../../MainWindowController.h"
 #include <Utility/URLSecurityScopedResourceGuard.h>
@@ -26,6 +27,7 @@ static bool PasteboardHasFileURLs()
 }
 
 struct PasteboardSource {
+    NSArray<NSURL *> *urls = nil;
     std::vector<VFSListingItem> items;
     std::shared_ptr<nc::utility::URLSecurityScopedResourceGuard> guard;
 };
@@ -37,6 +39,7 @@ static PasteboardSource FetchVFSListingsItemsFromPasteboard(vfs::NativeHost &_na
         return {};
 
     PasteboardSource source;
+    source.urls = urls;
     source.guard = std::make_shared<nc::utility::URLSecurityScopedResourceGuard>(urls);
     for( NSURL *const url : urls ) {
         if( !url.isFileURL )
@@ -68,6 +71,10 @@ static void PasteOrMove(PanelController *_target, bool _paste, vfs::NativeHost &
     __weak PanelController *wpc = _target;
     const auto op =
         std::make_shared<nc::ops::Copying>(std::move(source.items), _target.currentDirectoryPath, _target.vfs, opts);
+    if( !PasteboardSupport::HoldsWrittenURLs(NSPasteboard.generalPasteboard) )
+        op->SetPreflight([urls = source.urls](const VFSCancelChecker &_cancel_checker) {
+            return PasteboardSupport::CoordinateReading(urls, _cancel_checker);
+        });
     op->ObserveUnticketed(nc::ops::Operation::NotifyAboutFinish, [=, guard = std::move(source.guard)] {
         dispatch_to_main_queue([=] {
             if( PanelController *const pc = wpc )
