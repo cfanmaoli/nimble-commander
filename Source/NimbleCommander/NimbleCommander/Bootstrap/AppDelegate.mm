@@ -13,6 +13,7 @@
 #include "NativeVFSHostInstance.h"
 #include "Actions.h"
 
+#include <CoreServices/CoreServices.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -194,6 +195,41 @@ static void SetupLogs()
     }
 }
 
+static NSString *ExtractFilePathFromDescriptor(NSAppleEventDescriptor *_desc)
+{
+    if( _desc == nil )
+        return nil;
+    NSAppleEventDescriptor *const furl = [_desc coerceToDescriptorType:typeFileURL];
+    if( furl == nil || furl.data.length == 0 )
+        return nil;
+    NSString *const url_str = [[NSString alloc] initWithData:furl.data encoding:NSUTF8StringEncoding];
+    if( url_str.length == 0 )
+        return nil;
+    NSURL *const url = [NSURL URLWithString:url_str];
+    if( url == nil || !url.isFileURL || url.path.length == 0 )
+        return nil;
+    return url.path;
+}
+
+static NSArray<NSString *> *ExtractFilePathsFromAppleEvent(NSAppleEventDescriptor *_event)
+{
+    NSAppleEventDescriptor *const direct = [_event paramDescriptorForKeyword:keyDirectObject];
+    if( direct == nil )
+        return @[];
+    NSMutableArray<NSString *> *const paths = [NSMutableArray array];
+    if( direct.descriptorType == typeAEList ) {
+        const NSInteger count = direct.numberOfItems;
+        for( NSInteger i = 1; i <= count; ++i ) {
+            if( NSString *const path = ExtractFilePathFromDescriptor([direct descriptorAtIndex:i]) )
+                [paths addObject:path];
+        }
+    }
+    else if( NSString *const path = ExtractFilePathFromDescriptor(direct) ) {
+        [paths addObject:path];
+    }
+    return paths;
+}
+
 static NCAppDelegate *g_Me = nil;
 
 @interface NCAppDelegate ()
@@ -222,7 +258,8 @@ static NCAppDelegate *g_Me = nil;
     std::vector<nc::config::Token> m_ConfigObservationTickets;
     upward_flag m_FinishedLaunching;
     std::shared_ptr<nc::panel::FavoriteLocationsStorageImpl> m_Favorites;
-    NSMutableArray *m_FilesToOpen;
+    NSMutableArray<NSString *> *m_FilesToOpen;
+    NSMutableArray<NSString *> *m_FilesToReveal;
     NCViewerWindowDelegateBridge *m_ViewerWindowDelegateBridge;
     std::unique_ptr<nc::utility::NativeFSManager> m_NativeFSManager;
     std::shared_ptr<nc::vfs::NativeHost> m_NativeHost;
@@ -256,6 +293,7 @@ static NCAppDelegate *g_Me = nil;
         SetupLogs();
         g_Me = self;
         m_FilesToOpen = [[NSMutableArray alloc] init];
+        m_FilesToReveal = [[NSMutableArray alloc] init];
         m_ViewerWindowDelegateBridge = [[NCViewerWindowDelegateBridge alloc] init];
         m_FSEventsFileUpdate = std::make_unique<nc::utility::FSEventsFileUpdateImpl>();
         m_NativeFSManager = std::make_unique<nc::utility::NativeFSManagerImpl>();
@@ -287,6 +325,11 @@ static NCAppDelegate *g_Me = nil;
 
 - (void)applicationWillFinishLaunching:(NSNotification *) [[maybe_unused]] _notification
 {
+    [[NSAppleEventManager sharedAppleEventManager] setEventHandler:self
+                                                       andSelector:@selector(handleRevealAppleEvent:withReplyEvent:)
+                                                     forEventClass:kAEMiscStandards
+                                                        andEventID:kAEMakeObjectsVisible];
+
     RegisterAvailableVFS();
 
     // Init themes manager
@@ -446,6 +489,9 @@ static NCAppDelegate *g_Me = nil;
                                              selector:@selector(windowWillClose:)
                                                  name:NSWindowWillCloseNotification
                                                object:nil];
+
+    if( m_FilesToOpen.count > 0 || m_FilesToReveal.count > 0 )
+        dispatch_to_main_queue_after(50ms, [] { [g_Me drainFilesToOpen]; });
 }
 
 - (void)setupConfigs
@@ -598,23 +644,44 @@ static NCAppDelegate *g_Me = nil;
 
 - (void)drainFilesToOpen
 {
-    if( m_FilesToOpen.count == 0 )
+    if( !m_FinishedLaunching )
         return;
-    self.servicesHandler.OpenFiles(m_FilesToOpen);
-    [m_FilesToOpen removeAllObjects];
+    if( m_FilesToOpen.count > 0 ) {
+        NSArray<NSString *> *const to_open = [m_FilesToOpen copy];
+        [m_FilesToOpen removeAllObjects];
+        self.servicesHandler.OpenFiles(to_open);
+    }
+    if( m_FilesToReveal.count > 0 ) {
+        NSArray<NSString *> *const to_reveal = [m_FilesToReveal copy];
+        [m_FilesToReveal removeAllObjects];
+        self.servicesHandler.RevealFiles(to_reveal);
+    }
+}
+
+- (void)handleRevealAppleEvent:(NSAppleEventDescriptor *)_event
+                withReplyEvent:(NSAppleEventDescriptor *) [[maybe_unused]] _reply
+{
+    NSArray<NSString *> *const paths = ExtractFilePathsFromAppleEvent(_event);
+    if( paths.count == 0 )
+        return;
+    [m_FilesToReveal addObjectsFromArray:paths];
+    if( m_FinishedLaunching )
+        dispatch_to_main_queue_after(50ms, [] { [g_Me drainFilesToOpen]; });
 }
 
 - (BOOL)application:(NSApplication *) [[maybe_unused]] _sender openFile:(NSString *)filename
 {
     [m_FilesToOpen addObjectsFromArray:@[filename]];
-    dispatch_to_main_queue_after(250ms, [] { [g_Me drainFilesToOpen]; });
+    if( m_FinishedLaunching )
+        dispatch_to_main_queue_after(250ms, [] { [g_Me drainFilesToOpen]; });
     return true;
 }
 
 - (void)application:(NSApplication *) [[maybe_unused]] _sender openFiles:(NSArray<NSString *> *)filenames
 {
     [m_FilesToOpen addObjectsFromArray:filenames];
-    dispatch_to_main_queue_after(250ms, [] { [g_Me drainFilesToOpen]; });
+    if( m_FinishedLaunching )
+        dispatch_to_main_queue_after(250ms, [] { [g_Me drainFilesToOpen]; });
     [NSApp replyToOpenOrPrint:NSApplicationDelegateReplySuccess];
 }
 

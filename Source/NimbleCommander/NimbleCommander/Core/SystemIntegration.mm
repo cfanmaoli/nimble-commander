@@ -360,6 +360,8 @@ NSString *SystemIntegration::StoredPreviousFileViewer(NSUserDefaults *_defaults)
 
 bool SystemIntegration::SetDefaultFileViewer(bool _enable)
 {
+    if( _enable )
+        RegisterCurrentBundleWithLaunchServices();
     return SetDefaultFileViewer(
         _enable,
         NSBundle.mainBundle.bundleIdentifier,

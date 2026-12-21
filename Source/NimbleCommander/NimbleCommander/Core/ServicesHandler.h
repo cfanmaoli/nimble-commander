@@ -28,6 +28,9 @@ public:
     // application:openFile: and application:openFiles:
     void OpenFiles(NSArray<NSString *> *_paths);
 
+    // kAEMiscStandards / kAEMakeObjectsVisible ('misc'/'mvis')
+    void RevealFiles(NSArray<NSString *> *_paths);
+
 private:
     void GoToFolder(const std::string &_path);
     void RevealItems(const std::vector<std::string> &_paths);

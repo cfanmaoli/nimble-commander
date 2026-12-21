@@ -1,6 +1,14 @@
 // Copyright (C) 2026 The Das Commander contributors. Subject to GNU General Public License version 3.
 #include "Tests.h"
 #include <NimbleCommander/Core/ExternalReveal.h>
+#include <NimbleCommander/Core/ServicesHandler.h>
+#include <NimbleCommander/States/FilePanels/PanelController.h>
+#include <Utility/FSEventsFileUpdateImpl.h>
+#include <Utility/NativeFSManagerImpl.h>
+#include <VFS/Native.h>
+#include <fstream>
+#include <string>
+#include <vector>
 
 #define PREFIX "nc::core::PlanExternalReveal "
 
@@ -54,4 +62,114 @@ TEST_CASE(PREFIX "uses the window opened at launch instead of opening a second o
           ExternalRevealPlan{.use_frontmost_window = true, .open_new_tab = true});
     CHECK(PlanExternalReveal(ExternalRevealTarget::CurrentTab, ExternalRevealWindow::OpenedAtLaunch) ==
           ExternalRevealPlan{.use_frontmost_window = true, .open_new_tab = false});
+}
+
+namespace {
+
+struct ServicesHandlerTestContext {
+    TempTestDir tmp;
+    nc::utility::FSEventsFileUpdateImpl fsevents;
+    nc::utility::NativeFSManagerImpl fs_man;
+    std::shared_ptr<nc::vfs::NativeHost> host = std::make_shared<nc::vfs::NativeHost>(fs_man, fsevents);
+    std::vector<std::shared_ptr<nc::panel::DirectoryChangeRequest>> requests;
+    nc::core::ServicesHandler handler{[this](const auto &_req) { requests.push_back(_req); }, host};
+};
+
+std::string NormalizeForCheck(std::string _path)
+{
+    while( _path.size() > 1 && _path.back() == '/' )
+        _path.pop_back();
+    return _path;
+}
+
+void TouchFile(const std::filesystem::path &_path)
+{
+    std::ofstream out{_path};
+    out << "test";
+}
+
+} // namespace
+
+TEST_CASE("nc::core::ServicesHandler OpenFiles opens a single regular directory directly")
+{
+    ServicesHandlerTestContext ctx;
+    const auto subdir = ctx.tmp.directory / "subdir";
+    std::filesystem::create_directory(subdir);
+
+    ctx.handler.OpenFiles(@[@(subdir.c_str())]);
+
+    REQUIRE(ctx.requests.size() == 1);
+    CHECK(NormalizeForCheck(ctx.requests[0]->RequestedDirectory) == NormalizeForCheck(subdir.native()));
+    CHECK(ctx.requests[0]->RequestFocusedEntry.empty());
+    CHECK(ctx.requests[0]->RequestSelectedEntries.empty());
+}
+
+TEST_CASE("nc::core::ServicesHandler OpenFiles reveals a single regular file in its parent directory")
+{
+    ServicesHandlerTestContext ctx;
+    const auto file = ctx.tmp.directory / "note.txt";
+    TouchFile(file);
+
+    ctx.handler.OpenFiles(@[@(file.c_str())]);
+
+    REQUIRE(ctx.requests.size() == 1);
+    CHECK(NormalizeForCheck(ctx.requests[0]->RequestedDirectory) == NormalizeForCheck(ctx.tmp.directory.native()));
+    CHECK(ctx.requests[0]->RequestFocusedEntry == "note.txt");
+    CHECK(ctx.requests[0]->RequestSelectedEntries.empty());
+}
+
+TEST_CASE("nc::core::ServicesHandler OpenFiles reveals an app package bundle instead of entering it")
+{
+    ServicesHandlerTestContext ctx;
+    const auto app_bundle = ctx.tmp.directory / "Sample.app";
+    std::filesystem::create_directories(app_bundle / "Contents");
+    TouchFile(app_bundle / "Contents" / "Info.plist");
+
+    ctx.handler.OpenFiles(@[@(app_bundle.c_str())]);
+    ctx.handler.OpenFiles(@[@((app_bundle.native() + "/").c_str())]);
+
+    REQUIRE(ctx.requests.size() == 2);
+    for( const auto &req : ctx.requests ) {
+        CHECK(NormalizeForCheck(req->RequestedDirectory) == NormalizeForCheck(ctx.tmp.directory.native()));
+        CHECK(req->RequestFocusedEntry == "Sample.app");
+        CHECK(req->RequestSelectedEntries.empty());
+    }
+}
+
+TEST_CASE("nc::core::ServicesHandler OpenFiles selects multiple files in the first file's directory")
+{
+    ServicesHandlerTestContext ctx;
+    const auto file_a = ctx.tmp.directory / "a.txt";
+    const auto file_b = ctx.tmp.directory / "b.txt";
+    const auto subdir = ctx.tmp.directory / "sub";
+    const auto file_c = subdir / "c.txt";
+    std::filesystem::create_directory(subdir);
+    TouchFile(file_a);
+    TouchFile(file_b);
+    TouchFile(file_c);
+
+    ctx.handler.OpenFiles(@[@(file_a.c_str()), @(file_b.c_str()), @(file_c.c_str())]);
+
+    REQUIRE(ctx.requests.size() == 1);
+    CHECK(NormalizeForCheck(ctx.requests[0]->RequestedDirectory) == NormalizeForCheck(ctx.tmp.directory.native()));
+    CHECK(ctx.requests[0]->RequestFocusedEntry == "a.txt");
+    CHECK(ctx.requests[0]->RequestSelectedEntries == std::vector<std::string>{"a.txt", "b.txt"});
+}
+
+TEST_CASE("nc::core::ServicesHandler RevealFiles reveals a folder with or without trailing slash and handles root")
+{
+    ServicesHandlerTestContext ctx;
+    const auto subdir = ctx.tmp.directory / "subdir";
+    std::filesystem::create_directory(subdir);
+
+    ctx.handler.RevealFiles(@[@((subdir.native() + "/").c_str())]);
+    REQUIRE(ctx.requests.size() == 1);
+    CHECK(NormalizeForCheck(ctx.requests[0]->RequestedDirectory) == NormalizeForCheck(ctx.tmp.directory.native()));
+    CHECK(ctx.requests[0]->RequestFocusedEntry == "subdir");
+    CHECK(ctx.requests[0]->RequestSelectedEntries.empty());
+
+    ctx.handler.RevealFiles(@[@"/"]);
+    REQUIRE(ctx.requests.size() == 2);
+    CHECK(ctx.requests[1]->RequestedDirectory == "/");
+    CHECK(ctx.requests[1]->RequestFocusedEntry.empty());
 }

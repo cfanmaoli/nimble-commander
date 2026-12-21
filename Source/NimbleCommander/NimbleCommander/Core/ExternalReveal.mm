@@ -131,7 +131,10 @@ void RevealExternally(const std::shared_ptr<panel::DirectoryChangeRequest> &_req
     if( window == nil )
         return;
 
+    if( window.window.isMiniaturized )
+        [window.window deminiaturize:nil];
     [window.window makeKeyAndOrderFront:nil];
+    [NSApp activate];
     [window.filePanelsState showExternalRequest:_request inNewTab:plan.open_new_tab];
 }
 
