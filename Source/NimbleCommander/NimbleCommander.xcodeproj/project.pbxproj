@@ -18,6 +18,7 @@
 		CFA120000000000000000022 /* ConfigBackedNetworkConnectionsManager_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */; };
 		CFA120000000000000000023 /* PanelDataPersistency_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000013 /* PanelDataPersistency_UT.mm */; };
 		CFA120000000000000000024 /* FavoritesImpl_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000014 /* FavoritesImpl_UT.mm */; };
+		C0DE20261221000100000002 /* PasteboardSupport_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261221000100000001 /* PasteboardSupport_UT.mm */; };
 		C0DE20261117000100000001 /* LanguagePackFormat_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261117000100000002 /* LanguagePackFormat_UT.mm */; };
 		A1B2C3D40000000000000051 /* UtilityResources.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* UtilityResources.bundle */; };
 		A1B2C3D40000000000000052 /* UtilityResources.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* UtilityResources.bundle */; };
@@ -860,6 +861,7 @@
 		CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ConfigBackedNetworkConnectionsManager_UT.mm; path = NimbleCommander/Tests/ConfigBackedNetworkConnectionsManager_UT.mm; sourceTree = SOURCE_ROOT; };
 		CFA120000000000000000013 /* PanelDataPersistency_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelDataPersistency_UT.mm; path = NimbleCommander/Tests/PanelDataPersistency_UT.mm; sourceTree = SOURCE_ROOT; };
 		CFA120000000000000000014 /* FavoritesImpl_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FavoritesImpl_UT.mm; path = NimbleCommander/Tests/FavoritesImpl_UT.mm; sourceTree = SOURCE_ROOT; };
+		C0DE20261221000100000001 /* PasteboardSupport_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PasteboardSupport_UT.mm; path = NimbleCommander/Tests/PasteboardSupport_UT.mm; sourceTree = SOURCE_ROOT; };
 		C0DE20261117000100000003 /* LanguagePackFormat.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LanguagePackFormat.h; path = NimbleCommander/Core/LanguagePackFormat.h; sourceTree = SOURCE_ROOT; };
 		C0DE20261117000100000002 /* LanguagePackFormat_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = LanguagePackFormat_UT.mm; path = NimbleCommander/Tests/LanguagePackFormat_UT.mm; sourceTree = SOURCE_ROOT; };
 		A1B2C3D40000000000000001 /* LanguagePack.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LanguagePack.h; path = NimbleCommander/Core/LanguagePack.h; sourceTree = SOURCE_ROOT; };
@@ -1774,6 +1776,7 @@
 				CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */,
 				CFA120000000000000000013 /* PanelDataPersistency_UT.mm */,
 				CFA120000000000000000014 /* FavoritesImpl_UT.mm */,
+				C0DE20261221000100000001 /* PasteboardSupport_UT.mm */,
 			);
 			name = Tests;
 			sourceTree = "<group>";
@@ -3261,6 +3264,7 @@
 				CFA120000000000000000022 /* ConfigBackedNetworkConnectionsManager_UT.mm in Sources */,
 				CFA120000000000000000023 /* PanelDataPersistency_UT.mm in Sources */,
 				CFA120000000000000000024 /* FavoritesImpl_UT.mm in Sources */,
+				C0DE20261221000100000002 /* PasteboardSupport_UT.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
