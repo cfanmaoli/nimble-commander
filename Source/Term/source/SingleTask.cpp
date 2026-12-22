@@ -62,6 +62,19 @@ static const char *ImgNameFromPath(const char *_path)
     return img_name;
 }
 
+static void KillAndReapAsync(int _pid)
+{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), [_pid] {
+        kill(_pid, SIGKILL);
+        int status = 0;
+        for( int attempt = 0; attempt < 200; ++attempt ) {
+            if( waitpid(_pid, &status, WNOHANG) != 0 )
+                return;
+            usleep(5000);
+        }
+    });
+}
+
 SingleTask::SingleTask() = default;
 
 SingleTask::~SingleTask()
@@ -69,18 +82,51 @@ SingleTask::~SingleTask()
     Terminate();
 }
 
+void SingleTask::WakeReader() noexcept
+{
+    if( m_WakeupPipe[1] >= 0 ) {
+        const char byte = 1;
+        [[maybe_unused]] const ssize_t rc = write(m_WakeupPipe[1], &byte, 1);
+    }
+}
+
 void SingleTask::Terminate()
 {
     SetOnChildOutput({});
     SetOnChildDied({});
-    CleanUp();
+    int pid_to_kill = -1;
+    {
+        const std::lock_guard lock{m_MasterLock};
+        m_StopRequested.store(true, std::memory_order_release);
+        if( m_TaskPID > 0 ) {
+            pid_to_kill = m_TaskPID;
+            m_TaskPID = -1;
+        }
+        WakeReader();
+    }
+    if( pid_to_kill > 0 )
+        KillAndReapAsync(pid_to_kill);
+    // Wait for the reader thread to exit before closing m_MasterFD and m_WakeupPipe so it can
+    // never race select()/read() against a closed or reused descriptor.
     m_Reader.Wait();
+    CleanUp();
+    const std::lock_guard lock{m_MasterLock};
+    if( m_WakeupPipe[0] >= 0 ) {
+        close(m_WakeupPipe[0]);
+        m_WakeupPipe[0] = -1;
+    }
+    if( m_WakeupPipe[1] >= 0 ) {
+        close(m_WakeupPipe[1]);
+        m_WakeupPipe[1] = -1;
+    }
+    m_PendingWrite.clear();
 }
 
 void SingleTask::Launch(const char *_full_binary_path, const char *_params, int _sx, int _sy)
 {
     m_TermSX = _sx;
     m_TermSY = _sy;
+    m_StopRequested.store(false, std::memory_order_release);
 
     // user's home dir to set as cwd
     struct passwd const *pw = getpwuid(getuid());
@@ -92,8 +138,19 @@ void SingleTask::Launch(const char *_full_binary_path, const char *_params, int 
     // remember current locale and stuff
     const auto env = BuildEnv();
 
+    if( pipe(m_WakeupPipe) == 0 ) {
+        for( const int pfd : m_WakeupPipe ) {
+            if( const int fl = fcntl(pfd, F_GETFL); fl >= 0 )
+                fcntl(pfd, F_SETFL, fl | O_NONBLOCK);
+            fcntl(pfd, F_SETFD, FD_CLOEXEC);
+        }
+    }
+
     m_MasterFD = posix_openpt(O_RDWR);
     assert(m_MasterFD >= 0);
+    if( const int fl = fcntl(m_MasterFD, F_GETFL); fl >= 0 )
+        fcntl(m_MasterFD, F_SETFL, fl | O_NONBLOCK);
+    fcntl(m_MasterFD, F_SETFD, FD_CLOEXEC);
 
     grantpt(m_MasterFD);
     unlockpt(m_MasterFD);
@@ -143,10 +200,33 @@ void SingleTask::Launch(const char *_full_binary_path, const char *_params, int 
 
 void SingleTask::WriteChildInput(const void *_d, size_t _sz)
 {
-    const std::lock_guard lock(m_MasterLock);
-    if( m_MasterFD < 0 || m_TaskPID < 0 || _sz == 0 )
+    if( _d == nullptr || _sz == 0 )
         return;
-    write(m_MasterFD, _d, _sz);
+    constexpr size_t kMaxPending = 256uz * 1024;
+    const std::lock_guard lock(m_MasterLock);
+    if( m_MasterFD < 0 || m_TaskPID < 0 )
+        return;
+    const char *const data = static_cast<const char *>(_d);
+    size_t written = 0;
+    if( m_PendingWrite.empty() ) {
+        while( written < _sz ) {
+            const ssize_t rc = write(m_MasterFD, data + written, _sz - written);
+            if( rc > 0 )
+                written += static_cast<size_t>(rc);
+            else if( rc < 0 && errno == EINTR )
+                continue;
+            else
+                break;
+        }
+    }
+    if( written < _sz ) {
+        const size_t space = m_PendingWrite.size() < kMaxPending ? (kMaxPending - m_PendingWrite.size()) : 0;
+        const size_t to_queue = std::min(_sz - written, space);
+        if( to_queue > 0 ) {
+            m_PendingWrite.append(data + written, to_queue);
+            WakeReader();
+        }
+    }
 }
 
 void SingleTask::ReadChildOutput()
@@ -154,36 +234,82 @@ void SingleTask::ReadChildOutput()
     constexpr size_t input_sz = 65536;
     const auto input = std::make_unique<char[]>(input_sz);
 
-    while( true ) {
+    while( !m_StopRequested.load(std::memory_order_acquire) ) {
         int fd = -1;
+        int wake_fd = -1;
+        bool has_pending_write = false;
         {
             const std::lock_guard lock(m_MasterLock);
             if( m_MasterFD < 0 || m_TaskPID < 0 )
                 break;
             fd = m_MasterFD;
+            wake_fd = m_WakeupPipe[0];
+            has_pending_write = !m_PendingWrite.empty();
         }
 
         fd_set readable;
         FD_ZERO(&readable);
         FD_SET(fd, &readable);
-        // Closing a descriptor on another thread need not wake select immediately.
-        struct timeval timeout = {.tv_sec = 0, .tv_usec = 250'000};
-        const int ready = select(fd + 1, &readable, nullptr, nullptr, &timeout);
+        int max_fd = fd;
+        if( wake_fd >= 0 ) {
+            FD_SET(wake_fd, &readable);
+            max_fd = std::max(max_fd, wake_fd);
+        }
+
+        fd_set writable;
+        fd_set *writable_ptr = nullptr;
+        if( has_pending_write ) {
+            FD_ZERO(&writable);
+            FD_SET(fd, &writable);
+            writable_ptr = &writable;
+        }
+
+        struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
+        const int ready = select(max_fd + 1, &readable, writable_ptr, nullptr, &timeout);
+        if( m_StopRequested.load(std::memory_order_acquire) )
+            break;
         if( ready == 0 || (ready < 0 && errno == EINTR) )
             continue;
         if( ready < 0 )
             break;
 
-        ssize_t size = 0;
-        {
-            const std::lock_guard lock(m_MasterLock);
-            if( m_MasterFD != fd || m_TaskPID < 0 )
+        if( wake_fd >= 0 && FD_ISSET(wake_fd, &readable) ) {
+            char drain[64];
+            while( read(wake_fd, drain, sizeof(drain)) > 0 ) {
+            }
+            if( m_StopRequested.load(std::memory_order_acquire) )
                 break;
-            size = read(fd, input.get(), input_sz);
         }
-        if( size <= 0 )
-            break;
-        DoCalloutOnChildOutput(input.get(), static_cast<size_t>(size));
+
+        if( writable_ptr != nullptr && FD_ISSET(fd, writable_ptr) ) {
+            const std::lock_guard lock(m_MasterLock);
+            if( m_MasterFD == fd && !m_PendingWrite.empty() ) {
+                size_t written = 0;
+                while( written < m_PendingWrite.size() ) {
+                    const ssize_t rc = write(fd, m_PendingWrite.data() + written, m_PendingWrite.size() - written);
+                    if( rc > 0 )
+                        written += static_cast<size_t>(rc);
+                    else if( rc < 0 && errno == EINTR )
+                        continue;
+                    else
+                        break;
+                }
+                if( written >= m_PendingWrite.size() )
+                    m_PendingWrite.clear();
+                else if( written > 0 )
+                    m_PendingWrite.erase(0, written);
+            }
+        }
+
+        if( FD_ISSET(fd, &readable) ) {
+            const ssize_t size = read(fd, input.get(), input_sz);
+            if( size > 0 ) {
+                DoCalloutOnChildOutput(input.get(), static_cast<size_t>(size));
+            }
+            else if( size == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) ) {
+                break;
+            }
+        }
     }
 
     std::function<void()> on_child_died;
@@ -210,28 +336,25 @@ void SingleTask::ResizeWindow(int _sx, int _sy)
 
 void SingleTask::CleanUp()
 {
-    const std::lock_guard<std::mutex> lock(m_MasterLock);
-
-    if( m_TaskPID > 0 ) {
-        const int pid = m_TaskPID;
-        m_TaskPID = -1;
-        kill(pid, SIGKILL);
-
-        // possible and very bad workaround for sometimes appearing ZOMBIE BASHes
-        struct timespec tm;
-        struct timespec tm2;
-        tm.tv_sec = 0;
-        tm.tv_nsec = 10000000L; // 10 ms
-        nanosleep(&tm, &tm2);
-
-        int status;
-        waitpid(pid, &status, 0);
+    int pid_to_kill = -1;
+    int fd_to_close = -1;
+    {
+        const std::lock_guard<std::mutex> lock(m_MasterLock);
+        if( m_TaskPID > 0 ) {
+            pid_to_kill = m_TaskPID;
+            m_TaskPID = -1;
+        }
+        if( m_MasterFD >= 0 ) {
+            fd_to_close = m_MasterFD;
+            m_MasterFD = -1;
+        }
+        m_PendingWrite.clear();
     }
 
-    if( m_MasterFD >= 0 ) {
-        close(m_MasterFD);
-        m_MasterFD = -1;
-    }
+    if( pid_to_kill > 0 )
+        KillAndReapAsync(pid_to_kill);
+    if( fd_to_close >= 0 )
+        close(fd_to_close);
 }
 
 } // namespace nc::term

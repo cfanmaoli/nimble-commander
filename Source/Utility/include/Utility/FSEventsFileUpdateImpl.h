@@ -3,6 +3,7 @@
 #include "FSEventsFileUpdate.h"
 #include <CoreServices/CoreServices.h>
 #include <ankerl/unordered_dense.h>
+#include <atomic>
 #include <vector>
 #include <optional>
 #include <mutex>
@@ -27,12 +28,16 @@ public:
     using FSEventsFileUpdate::empty_token;
 
 private:
+    struct HandlerEntry {
+        std::shared_ptr<std::atomic_bool> alive;
+        std::function<void()> fn;
+    };
     struct Watch {
-        FSEventStreamRef stream;
+        FSEventStreamRef stream = nullptr;
         std::string canonical_path;
         std::optional<struct stat> stat;
-        std::chrono::nanoseconds snapshot_time;
-        ankerl::unordered_dense::map<uint64_t, std::function<void()>> handlers;
+        std::chrono::nanoseconds snapshot_time{};
+        ankerl::unordered_dense::map<uint64_t, HandlerEntry> handlers;
     };
     struct AsyncContext {
         FSEventsFileUpdateImpl *me = nullptr;
@@ -73,7 +78,8 @@ private:
     ankerl::unordered_dense::map<std::filesystem::path, Watch, PathHash, PathEqual> m_Watches;
     ankerl::unordered_dense::set<uint64_t> m_UnmountedTokens;
     mutable std::mutex m_Lock;
-    dispatch_queue_t m_KickstartQueue;
+    dispatch_queue_t m_EventsQueue = nullptr;
+    dispatch_queue_t m_KickstartQueue = nullptr;
     uint64_t m_NextTicket = 1;
     bool m_KickstartIsOnline = false;
     std::shared_ptr<AsyncContext> m_AsyncContext;             // the only strong ownership

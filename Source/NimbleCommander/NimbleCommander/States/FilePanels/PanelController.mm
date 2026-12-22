@@ -647,7 +647,7 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
 
         // wire up config changing notifications
         auto add_co = [&](const char *_path, SEL _sel) {
-            m_ConfigObservers.emplace_back(GlobalConfig().Observe(_path, objc_callback(self, _sel)));
+            m_ConfigObservers.emplace_back(GlobalConfig().Observe(_path, objc_callback_to_main_queue(self, _sel)));
         };
         add_co(g_ConfigShowDotDotEntry, @selector(configVFSFetchFlagsChanged));
         add_co(g_ConfigShowLocalizedFilenames, @selector(configVFSFetchFlagsChanged));

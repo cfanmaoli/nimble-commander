@@ -14,7 +14,7 @@ namespace nc::config {
 
 using utility::FSEventsDirUpdate;
 static std::optional<std::string> Load(const std::string &_filepath);
-static time_t ModificationTime(const std::string &_filepath);
+static std::pair<time_t, long> ModificationTime(const std::string &_filepath);
 
 FileOverwritesStorage::FileOverwritesStorage(const std::filesystem::path &_file_path) : m_Path(_file_path)
 {
@@ -33,10 +33,12 @@ FileOverwritesStorage::~FileOverwritesStorage()
 
 std::optional<std::string> FileOverwritesStorage::Read() const
 {
+    const std::lock_guard lock{m_WriteMutex};
     auto file_contents = Load(m_Path);
     if( file_contents ) {
         Log::Info("Successfully read overwrites from {}", m_Path);
-        m_OverwritesTime = ModificationTime(m_Path);
+        const auto [sec, nsec] = ModificationTime(m_Path);
+        m_OverwritesTime = {.sec = sec, .nsec = nsec};
     }
     else {
         Log::Info("Failed to read overwrites from {}", m_Path);
@@ -48,9 +50,11 @@ void FileOverwritesStorage::Write(std::string_view _overwrites_json)
 {
     const auto bytes = std::span<const std::byte>(reinterpret_cast<const std::byte *>(_overwrites_json.data()),
                                                   _overwrites_json.length());
+    const std::lock_guard lock{m_WriteMutex};
     if( const auto rc = base::WriteAtomically(m_Path, bytes, true); rc ) {
         Log::Info("Successfully written overwrites to {}", m_Path);
-        m_OverwritesTime = ModificationTime(m_Path);
+        const auto [sec, nsec] = ModificationTime(m_Path);
+        m_OverwritesTime = {.sec = sec, .nsec = nsec};
     }
     else {
         Log::Error("Failed to write overwrites to {}: {}", m_Path, rc.error().LocalizedFailureReason());
@@ -59,18 +63,33 @@ void FileOverwritesStorage::Write(std::string_view _overwrites_json)
 
 void FileOverwritesStorage::SetExternalChangeCallback(std::function<void()> _callback)
 {
+    const std::lock_guard lock{m_CallbackMutex};
     m_OnChange = std::move(_callback);
 }
 
 void FileOverwritesStorage::OverwritesDirChanged()
 {
     Log::Info("Overwrites directory was changed");
-    const auto current_time = ModificationTime(m_Path);
-    if( current_time != m_OverwritesTime ) {
-        m_OverwritesTime = current_time;
-        if( m_OnChange )
-            m_OnChange();
+    bool changed = false;
+    {
+        const std::lock_guard lock{m_WriteMutex};
+        const auto [sec, nsec] = ModificationTime(m_Path);
+        const FileTimestamp current_time{.sec = sec, .nsec = nsec};
+        if( current_time != m_OverwritesTime ) {
+            m_OverwritesTime = current_time;
+            changed = true;
+        }
     }
+    if( !changed )
+        return;
+
+    std::function<void()> callback;
+    {
+        const std::lock_guard lock{m_CallbackMutex};
+        callback = m_OnChange;
+    }
+    if( callback )
+        callback();
 }
 
 static std::optional<std::string> Load(const std::string &_filepath)
@@ -89,12 +108,12 @@ static std::optional<std::string> Load(const std::string &_filepath)
     return contents;
 }
 
-static time_t ModificationTime(const std::string &_filepath)
+static std::pair<time_t, long> ModificationTime(const std::string &_filepath)
 {
-    struct stat st;
+    struct stat st{};
     if( stat(_filepath.c_str(), &st) == 0 )
-        return st.st_mtime;
-    return 0;
+        return {st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec};
+    return {0, 0};
 }
 
 } // namespace nc::config

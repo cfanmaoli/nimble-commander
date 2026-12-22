@@ -1,5 +1,6 @@
 // Copyright (C) 2016-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Json.h"
+#include <ankerl/unordered_dense.h>
 #include <yyjson.h>
 #include <algorithm>
 #include <cmath>
@@ -663,9 +664,21 @@ bool operator==(const Value &_lhs, const Value &_rhs) noexcept
             const auto &b = *std::get<std::unique_ptr<Value::Object>>(_rhs.m_Data);
             if( a.size() != b.size() )
                 return false;
+            if( a.size() <= 16 ) {
+                for( const auto &member : a ) {
+                    const auto it = _rhs.FindMember(member.name.StringView());
+                    if( it == _rhs.MemberEnd() || it->value != member.value )
+                        return false;
+                }
+                return true;
+            }
+            ankerl::unordered_dense::map<std::string_view, const Value *> rhs_index;
+            rhs_index.reserve(b.size());
+            for( const auto &member : b )
+                rhs_index.emplace(member.name.StringView(), &member.value);
             for( const auto &member : a ) {
-                const auto it = _rhs.FindMember(member.name.StringView());
-                if( it == _rhs.MemberEnd() || it->value != member.value )
+                const auto it = rhs_index.find(member.name.StringView());
+                if( it == rhs_index.end() || *it->second != member.value )
                     return false;
             }
             return true;

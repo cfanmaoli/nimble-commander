@@ -3,6 +3,11 @@
 
 #include "ConfigImpl.h"
 #include "NonPersistentOverwritesStorage.h"
+#include <atomic>
+#include <chrono>
+#include <fmt/format.h>
+#include <mutex>
+#include <thread>
 
 using nc::config::ConfigImpl;
 using nc::config::NonPersistentOverwritesStorage;
@@ -447,6 +452,113 @@ TEST_CASE("Config reloads externally changed overwrites")
     storage->ExternalWrite(json3);
     CHECK(num_called == 1);
     CHECK(config.GetInt("abra.cadabra.alakazam") == 55);
+}
+
+TEST_CASE("Config DropToken from another thread does not deadlock and silences callback")
+{
+    auto json = R"({"a": 1, "b": 2})";
+    ConfigImpl config{json, MakeDummyStorage()};
+    std::atomic_bool entered_callback{false};
+    std::atomic_bool allow_exit{false};
+    std::atomic_int calls_after_drop{0};
+    std::atomic_bool dropped{false};
+
+    Token sibling_token = config.Observe("b", [] {});
+    Token target_token = config.Observe("a", [&] {
+        entered_callback.store(true, std::memory_order_release);
+        while( !allow_exit.load(std::memory_order_acquire) )
+            std::this_thread::yield();
+        if( dropped.load(std::memory_order_acquire) )
+            calls_after_drop.fetch_add(1, std::memory_order_relaxed);
+    });
+
+    std::thread setter([&] { config.Set("a", 2); });
+    while( !entered_callback.load(std::memory_order_acquire) )
+        std::this_thread::yield();
+
+    std::thread dropper([&] {
+        target_token = Token{};
+        dropped.store(true, std::memory_order_release);
+    });
+
+    // Dropper should be able to unlink target_token and then wait for callback to finish,
+    // without blocking sibling observer modifications.
+    std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    sibling_token = Token{};
+    allow_exit.store(true, std::memory_order_release);
+
+    dropper.join();
+    setter.join();
+    config.Set("a", 3);
+    CHECK(calls_after_drop.load() == 0);
+}
+
+TEST_CASE("Config Commit after burst writes flushes cleanly without losing updates")
+{
+    struct DelayedExecutor final : nc::config::Executor {
+        std::mutex lock;
+        std::vector<std::function<void()>> pending;
+        void Execute(std::function<void()> _block) override
+        {
+            const std::lock_guard g{lock};
+            pending.push_back(std::move(_block));
+        }
+        void Flush()
+        {
+            std::vector<std::function<void()>> copy;
+            {
+                const std::lock_guard g{lock};
+                copy.swap(pending);
+            }
+            for( auto &fn : copy )
+                fn();
+        }
+    };
+
+    const auto storage = std::make_shared<NonPersistentOverwritesStorage>("");
+    const auto executor = std::make_shared<DelayedExecutor>();
+    ConfigImpl config{R"({"x": 0})", storage, executor};
+
+    // Commit when clean must not poison subsequent MarkDirty()/Commit().
+    config.Commit();
+    config.Set("x", 1);
+    config.Set("x", 2);
+    config.Commit();
+    CHECK(storage->Read().value_or("").find('2') != std::string::npos);
+
+    config.Set("x", 3);
+    config.Commit();
+    CHECK(storage->Read().value_or("").find('3') != std::string::npos);
+
+    // Draining stale queued executor blocks must be a safe no-op.
+    executor->Flush();
+    CHECK(storage->Read().value_or("").find('3') != std::string::npos);
+}
+
+TEST_CASE("Config JSON Value equality handles large objects correctly")
+{
+    std::string json_a = "{";
+    std::string json_b = "{";
+    constexpr int count = 64;
+    for( int i = 0; i < count; ++i ) {
+        if( i > 0 ) {
+            json_a += ',';
+            json_b += ',';
+        }
+        json_a += fmt::format(R"("k{}": {})", i, i);
+        const int j = count - 1 - i;
+        json_b += fmt::format(R"("k{}": {})", j, j);
+    }
+    json_a += '}';
+    json_b += '}';
+    auto a = nc::config::ParseJSON(json_a, false);
+    auto b = nc::config::ParseJSON(json_b, false);
+    REQUIRE(a);
+    REQUIRE(b);
+    CHECK(*a.value == *b.value);
+
+    (*b.value)["k0"] = nc::config::Value{999};
+    CHECK(*a.value != *b.value);
 }
 
 static std::shared_ptr<NonPersistentOverwritesStorage> MakeDummyStorage()

@@ -700,9 +700,11 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 
     m_LastScreenFullHeight = full_lines_height;
     const auto full_lines_height_px = full_lines_height * m_FontCache->Height();
-    m_IntrinsicSize = NSMakeSize(NSViewNoIntrinsicMetric, full_lines_height_px);
-    [self invalidateIntrinsicContentSize];
-    [self.enclosingScrollView.contentView layoutSubtreeIfNeeded];
+    if( _mandatory || std::abs(m_IntrinsicSize.height - full_lines_height_px) > 0.01 ) {
+        m_IntrinsicSize = NSMakeSize(NSViewNoIntrinsicMetric, full_lines_height_px);
+        [self invalidateIntrinsicContentSize];
+        [self.enclosingScrollView.contentView layoutSubtreeIfNeeded];
+    }
     if( was_at_bottom )
         [self scrollToBottom];
 }

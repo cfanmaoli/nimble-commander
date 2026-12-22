@@ -624,6 +624,70 @@ TEST_CASE("GCDLimitedConcurrentQueue EvictOldest drops front stale block and pre
     REQUIRE(executed == std::vector<int>{1, 4, 3});
 }
 
+TEST_CASE("IconRepositoryImpl Unregister wakes waiter and destructor does not block on stalled worker")
+{
+    struct BlockingIconBuilder final : IconBuilder {
+        LookupResult LookupExistingIcon(const VFSListingItem & /*_item*/, int /*_icon_px_size*/) override { return {}; }
+        void BuildRealIconAsync(const VFSListingItem & /*_item*/,
+                                int /*_icon_px_size*/,
+                                BuildCallback _callback,
+                                const CancelChecker & /*_cancel_checker*/) override
+        {
+            const std::lock_guard lock{mu};
+            callbacks.push_back(std::move(_callback));
+            started = true;
+            cv.notify_all();
+        }
+        std::mutex mu;
+        std::condition_variable cv;
+        bool started = false;
+        std::vector<BuildCallback> callbacks;
+    };
+
+    const auto builder = std::make_shared<BlockingIconBuilder>();
+    const auto executor = std::make_shared<FakeExecutor>();
+    auto repo =
+        std::make_unique<IconRepositoryImpl>(builder, std::make_unique<base::GCDLimitedConcurrentQueue>(1), executor);
+
+    const auto item1 = CookListingItem(1, 2, 3);
+    const auto key1 = repo->Register(item1);
+    REQUIRE(key1 != IconRepository::InvalidKey);
+    repo->ScheduleIconProduction(key1, item1);
+    {
+        std::unique_lock lock{builder->mu};
+        REQUIRE(builder->cv.wait_for(lock, std::chrono::seconds{5}, [&] { return builder->started; }));
+    }
+
+    // Unregistering wakes the blocked worker so a subsequent item can start without a 20s stall.
+    repo->Unregister(key1);
+    {
+        std::lock_guard lock{builder->mu};
+        builder->started = false;
+    }
+    const auto item2 = CookListingItem(4, 5, 6);
+    const auto key2 = repo->Register(item2);
+    REQUIRE(key2 != IconRepository::InvalidKey);
+    repo->ScheduleIconProduction(key2, item2);
+    {
+        std::unique_lock lock{builder->mu};
+        REQUIRE(builder->cv.wait_for(lock, std::chrono::seconds{5}, [&] { return builder->started; }));
+    }
+
+    // Destroying IconRepositoryImpl with an active GCDLimitedConcurrentQueue must return immediately.
+    const auto start = std::chrono::steady_clock::now();
+    repo.reset();
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds{2});
+
+    // Completing late callbacks after teardown must remain safe.
+    std::vector<IconBuilder::BuildCallback> late;
+    {
+        std::lock_guard lock{builder->mu};
+        late.swap(builder->callbacks);
+    }
+    for( auto &cb : late )
+        cb(CookSomeBuildResult());
+}
+
 static IconBuilder::BuildResult CookSomeBuildResult()
 {
     IconBuilder::BuildResult br;

@@ -9,6 +9,7 @@
 #include "SettingsAdaptor.h"
 #include <Base/dispatch_cpp.h>
 #include <Utility/StringExtras.h>
+#include <atomic>
 
 using namespace nc;
 using namespace nc::term;
@@ -22,6 +23,7 @@ using namespace nc::term;
     std::string m_FileTitle;
     NSLayoutConstraint *m_TopLayoutConstraint;
     std::string m_Title;
+    std::atomic_bool m_PendingOutputRefresh;
 }
 
 - (id)initWithFrameAndParams:(NSRect)frameRect
@@ -34,6 +36,7 @@ using namespace nc::term;
         m_BinaryPath = _binary_path;
         m_Params = _params;
         m_FileTitle = _file_title;
+        m_PendingOutputRefresh = false;
 
         m_TermScrollView = [[NCTermScrollView alloc] initWithFrame:self.bounds
                                                        attachToTop:true
@@ -76,12 +79,16 @@ using namespace nc::term;
         });
         terminal.SetOnRenderHoldChanged([weak_self](bool _held) {
             if( !_held ) {
-                dispatch_to_main_queue([weak_self] {
-                    if( NCTermExternalEditorState *const me = weak_self ) {
-                        [me->m_TermScrollView.view.fpsDrawer invalidate];
-                        [me->m_TermScrollView.view adjustSizes:false];
-                    }
-                });
+                NCTermExternalEditorState *const target = weak_self;
+                if( target != nil && !target->m_PendingOutputRefresh.exchange(true, std::memory_order_acq_rel) ) {
+                    dispatch_to_main_queue([weak_self] {
+                        if( NCTermExternalEditorState *const me = weak_self ) {
+                            me->m_PendingOutputRefresh.store(false, std::memory_order_release);
+                            [me->m_TermScrollView.view.fpsDrawer invalidate];
+                            [me->m_TermScrollView.view adjustSizes:false];
+                        }
+                    });
+                }
             }
         });
 
@@ -95,9 +102,11 @@ using namespace nc::term;
             if( NCTermExternalEditorState *const strongself = weak_self ) {
                 auto &term = strongself->m_TermScrollView.terminal;
                 term.Feed({static_cast<const std::byte *>(_d), _sz});
-                if( !term.IsRenderHeld() ) {
+                if( !term.IsRenderHeld() &&
+                    !strongself->m_PendingOutputRefresh.exchange(true, std::memory_order_acq_rel) ) {
                     dispatch_to_main_queue([weak_self] {
                         if( NCTermExternalEditorState *const me = weak_self ) {
+                            me->m_PendingOutputRefresh.store(false, std::memory_order_release);
                             [me->m_TermScrollView.view.fpsDrawer invalidate];
                             [me->m_TermScrollView.view adjustSizes:false];
                         }

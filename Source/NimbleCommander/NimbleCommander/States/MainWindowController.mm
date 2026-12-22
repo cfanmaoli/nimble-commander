@@ -80,7 +80,7 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
                                                name:NSWindowDidBecomeKeyNotification
                                              object:self.window];
 
-    auto callback = objc_callback(self, @selector(onConfigShowToolbarChanged));
+    auto callback = objc_callback_to_main_queue(self, @selector(onConfigShowToolbarChanged));
     m_ConfigTickets.emplace_back(GlobalConfig().Observe(g_ConfigShowToolbar, std::move(callback)));
 
     [self invalidateRestorableState];

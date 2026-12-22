@@ -2,13 +2,14 @@
 #pragma once
 
 #include "OverwritesStorage.h"
-#include <string_view>
+#include <atomic>
 #include <filesystem>
+#include <mutex>
+#include <string_view>
 #include <time.h>
 
 namespace nc::config {
 
-// NB! this class is not properly synchronized yet.
 class FileOverwritesStorage : public OverwritesStorage
 {
 public:
@@ -25,9 +26,17 @@ public:
 private:
     void OverwritesDirChanged();
 
+    struct FileTimestamp {
+        time_t sec = 0;
+        long nsec = 0;
+        bool operator==(const FileTimestamp &_other) const noexcept = default;
+    };
+
     std::filesystem::path m_Path;
-    mutable std::atomic<time_t> m_OverwritesTime = {0};
+    mutable std::mutex m_WriteMutex;
+    mutable FileTimestamp m_OverwritesTime;
     uint64_t m_DirObservationTicket = {0};
+    mutable std::mutex m_CallbackMutex;
     std::function<void()> m_OnChange;
 };
 

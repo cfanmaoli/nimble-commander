@@ -61,6 +61,7 @@ class Model;
 
     bool m_ShowTabs;
     bool m_SkipTerminalFolderSync;
+    bool m_ShuttingDownOperations;
 
     std::vector<nc::config::Token> m_ConfigTickets;
     std::shared_ptr<nc::ops::Pool> m_OperationsPool;

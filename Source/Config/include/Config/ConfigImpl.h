@@ -3,9 +3,10 @@
 
 #include "Config.h"
 #include "Json.h"
-#include <Base/spinlock.h>
 #include <Base/intrusive_ptr.h>
 #include <Base/UnorderedUtil.h>
+#include <atomic>
+#include <mutex>
 #include <vector>
 #include <algorithm>
 #include "OverwritesStorage.h"
@@ -97,16 +98,19 @@ private:
     Value m_Defaults;
 
     Value m_Document;
-    mutable spinlock m_DocumentLock;
+    mutable std::mutex m_DocumentLock;
 
     using ObserversStorage =
         ankerl::unordered_dense::map<std::string, ObserversPtr, UnorderedStringHashEqual, UnorderedStringHashEqual>;
     ObserversStorage m_Observers;
-    mutable spinlock m_ObserversLock;
+    mutable std::mutex m_ObserversLock;
 
+    mutable std::mutex m_WriteMutex;
     std::atomic_ullong m_ObservationToken{1};
-    std::atomic_flag m_WriteScheduled{false};
+    std::atomic_bool m_Dirty{false};
+    std::atomic_bool m_WriteScheduled{false};
     std::atomic_flag m_ReadScheduled{false};
+    std::shared_ptr<std::atomic_bool> m_Alive = std::make_shared<std::atomic_bool>(true);
 
     std::shared_ptr<OverwritesStorage> m_OverwritesStorage;
     std::shared_ptr<Executor> m_OverwritesDumpExecutor;

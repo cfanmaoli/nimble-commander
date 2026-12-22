@@ -68,11 +68,12 @@ static bool IsDirPathOnVolume(std::string_view _path, std::string_view _mount) n
 
 FSEventsDirUpdateImpl::~FSEventsDirUpdateImpl()
 {
-    std::vector<FSEventStreamRef> streams;
+    std::vector<std::shared_ptr<WatchData>> watches;
     {
         const auto lock = std::lock_guard{m_Lock};
-        streams.reserve(m_Watches.size());
+        watches.reserve(m_Watches.size());
         for( auto &kv : m_Watches ) {
+            kv.second->cancelled.store(true, std::memory_order_release);
             {
                 const std::lock_guard handlers_lock{kv.second->handlers_mutex};
                 for( auto &h : kv.second->handlers )
@@ -84,17 +85,22 @@ FSEventsDirUpdateImpl::~FSEventsDirUpdateImpl()
                 kv.second->handlers.clear();
                 kv.second->path_handlers.clear();
             }
-            if( kv.second->stream != nullptr ) {
-                streams.push_back(kv.second->stream);
-                kv.second->stream = nullptr;
-            }
+            watches.push_back(std::move(kv.second));
         }
         m_Watches.clear();
+        m_TicketToPath.clear();
     }
     if( m_EventsQueue != nullptr ) {
+        const auto tear_down = [&watches] {
+            for( const auto &watch : watches ) {
+                if( watch->stream != nullptr ) {
+                    StopAndReleaseStreamOnEventsQueue(watch->stream);
+                    watch->stream = nullptr;
+                }
+            }
+        };
         dispatch_sync(m_EventsQueue, ^{
-          for( const FSEventStreamRef s : streams )
-              StopAndReleaseStreamOnEventsQueue(s);
+          tear_down();
         });
 #if !OS_OBJECT_USE_OBJC
         dispatch_release(m_EventsQueue);
@@ -230,7 +236,9 @@ void FSEventsDirUpdateImpl::FSEventsDirUpdateCallback([[maybe_unused]] ConstFSEv
     });
 }
 
-FSEventStreamRef FSEventsDirUpdateImpl::CreateEventStream(const std::string &path, std::shared_ptr<WatchData> watch)
+FSEventStreamRef FSEventsDirUpdateImpl::CreateEventStream(const std::string &path,
+                                                          std::shared_ptr<WatchData> watch,
+                                                          const FSEventStreamEventId _since_when)
 {
     Log::Debug("CreateEventStream called for '{}'", path);
     auto cf_path = base::CFStringCreateWithUTF8StdString(path);
@@ -253,7 +261,7 @@ FSEventStreamRef FSEventsDirUpdateImpl::CreateEventStream(const std::string &pat
                                                   &FSEventsDirUpdateImpl::FSEventsDirUpdateCallback,
                                                   &context,
                                                   pathsToWatch,
-                                                  kFSEventStreamEventIdSinceNow,
+                                                  _since_when,
                                                   g_FSEventsLatency,
                                                   flags);
     if( stream == nullptr ) {
@@ -282,8 +290,7 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
     }
 
     const auto ticket = m_LastTicket++;
-
-    FSEventStreamRef stream_to_start = nullptr;
+    std::shared_ptr<WatchData> new_watch;
     {
         const auto lock = std::lock_guard{m_Lock};
 
@@ -291,39 +298,56 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
             Log::Trace("Using an already existing watcher for '{}'", _path);
             const std::lock_guard handlers_lock{it->second->handlers_mutex};
             _attach(*it->second, ticket);
+            m_TicketToPath.emplace(ticket, dir_path);
             return ticket;
         }
 
         Log::Trace("Creating a new watcher for '{}'", _path);
-        auto watch = std::make_shared<WatchData>();
-        watch->path = dir_path;
-        const auto ep = m_Watches.emplace(dir_path, watch);
-        assert(ep.second == true);
-        WatchData &w = *ep.first->second;
-        w.stream = CreateEventStream(dir_path, watch);
-        if( w.stream == nullptr ) {
-            m_Watches.erase(ep.first);
-            return no_ticket;
-        }
+        new_watch = std::make_shared<WatchData>();
+        new_watch->path = dir_path;
         {
-            const std::lock_guard handlers_lock{w.handlers_mutex};
-            _attach(w, ticket);
+            const std::lock_guard handlers_lock{new_watch->handlers_mutex};
+            _attach(*new_watch, ticket);
         }
-        // Attach the stream to m_EventsQueue and start it synchronously while holding m_Lock so
-        // kFSEventStreamEventIdSinceNow is anchored before AddWatchPath returns (no missed events,
-        // no historical replay) and RemoveWatchPathWithTicket cannot race with startup.
-        // Callbacks and teardown (Stop/Invalidate/Release) still run asynchronously on m_EventsQueue.
-        FSEventStreamSetDispatchQueue(w.stream, m_EventsQueue);
-        if( !FSEventStreamStart(w.stream) ) {
+        m_Watches.emplace(dir_path, new_watch);
+        m_TicketToPath.emplace(ticket, dir_path);
+    }
+
+    // Create, schedule, and start the FSEvents stream on m_EventsQueue OUTSIDE m_Lock so m_Lock
+    // is never held across fseventsd IPC, while kFSEventStreamEventIdSinceNow is anchored before
+    // AddWatchPath() returns (no missed immediate events and no replayed historical events).
+    bool started = false;
+    const auto start_on_events_queue = [&] {
+        if( new_watch->cancelled.load(std::memory_order_acquire) ) {
+            started = true;
+            return;
+        }
+        const FSEventStreamRef stream = CreateEventStream(dir_path, new_watch, kFSEventStreamEventIdSinceNow);
+        if( stream == nullptr )
+            return;
+        FSEventStreamSetDispatchQueue(stream, m_EventsQueue);
+        if( !FSEventStreamStart(stream) ) {
             Log::Error("FSEventStreamStart failed to start");
-            stream_to_start = w.stream;
-            w.stream = nullptr;
-            m_Watches.erase(ep.first);
-            dispatch_async(m_EventsQueue, ^{
-              StopAndReleaseStreamOnEventsQueue(stream_to_start);
-            });
-            return no_ticket;
+            StopAndReleaseStreamOnEventsQueue(stream);
+            return;
         }
+        if( new_watch->cancelled.load(std::memory_order_acquire) ) {
+            StopAndReleaseStreamOnEventsQueue(stream);
+            started = true;
+            return;
+        }
+        new_watch->stream = stream;
+        started = true;
+    };
+    dispatch_sync(m_EventsQueue, ^{
+      start_on_events_queue();
+    });
+    if( !started ) {
+        const auto lock = std::lock_guard{m_Lock};
+        m_TicketToPath.erase(ticket);
+        if( const auto it = m_Watches.find(dir_path); it != m_Watches.end() && it->second == new_watch )
+            m_Watches.erase(it);
+        return no_ticket;
     }
 
     return ticket;
@@ -363,52 +387,60 @@ void FSEventsDirUpdateImpl::RemoveWatchPathWithTicket(uint64_t _ticket)
     if( _ticket == no_ticket )
         return;
 
-    FSEventStreamRef stream_to_stop = nullptr;
+    std::shared_ptr<WatchData> watch_to_stop;
     {
         const auto lock = std::lock_guard{m_Lock};
+        const auto path_it = m_TicketToPath.find(_ticket);
+        if( path_it == m_TicketToPath.end() )
+            return;
+        const auto watch_it = m_Watches.find(path_it->second);
+        m_TicketToPath.erase(path_it);
+        if( watch_it == m_Watches.end() )
+            return;
 
-        for( auto i = m_Watches.begin(), e = m_Watches.end(); i != e; ++i ) {
-            auto &watch = *i->second;
+        auto &watch = *watch_it->second;
+        bool no_handlers_left = false;
+        {
+            const std::lock_guard handlers_lock{watch.handlers_mutex};
             bool removed = false;
-            bool no_handlers_left = false;
-            {
-                const std::lock_guard handlers_lock{watch.handlers_mutex};
-                for( auto h = watch.handlers.begin(), he = watch.handlers.end(); h != he; ++h ) {
+            for( auto h = watch.handlers.begin(), he = watch.handlers.end(); h != he; ++h ) {
+                if( h->ticket == _ticket ) {
+                    if( h->alive )
+                        h->alive->store(false, std::memory_order_release);
+                    unordered_erase(watch.handlers, h);
+                    removed = true;
+                    break;
+                }
+            }
+            if( !removed ) {
+                for( auto h = watch.path_handlers.begin(), he = watch.path_handlers.end(); h != he; ++h ) {
                     if( h->ticket == _ticket ) {
                         if( h->alive )
                             h->alive->store(false, std::memory_order_release);
-                        unordered_erase(watch.handlers, h);
-                        removed = true;
+                        unordered_erase(watch.path_handlers, h);
                         break;
                     }
                 }
-                if( !removed ) {
-                    for( auto h = watch.path_handlers.begin(), he = watch.path_handlers.end(); h != he; ++h ) {
-                        if( h->ticket == _ticket ) {
-                            if( h->alive )
-                                h->alive->store(false, std::memory_order_release);
-                            unordered_erase(watch.path_handlers, h);
-                            removed = true;
-                            break;
-                        }
-                    }
-                }
-                no_handlers_left = watch.handlers.empty() && watch.path_handlers.empty();
             }
-            if( !removed )
-                continue;
-            if( no_handlers_left ) {
-                stream_to_stop = watch.stream;
-                watch.stream = nullptr;
-                m_Watches.erase(i);
-                if( stream_to_stop != nullptr ) {
-                    dispatch_async(m_EventsQueue, ^{
-                      StopAndReleaseStreamOnEventsQueue(stream_to_stop);
-                    });
-                }
-            }
-            break;
+            no_handlers_left = watch.handlers.empty() && watch.path_handlers.empty();
         }
+        if( no_handlers_left ) {
+            watch.cancelled.store(true, std::memory_order_release);
+            watch_to_stop = std::move(watch_it->second);
+            m_Watches.erase(watch_it);
+        }
+    }
+    if( watch_to_stop && m_EventsQueue != nullptr ) {
+        auto *const holder = new std::shared_ptr<WatchData>(std::move(watch_to_stop));
+        dispatch_async_f(
+            m_EventsQueue, holder, +[](void *_raw) {
+                const std::unique_ptr<std::shared_ptr<WatchData>> watch{
+                    static_cast<std::shared_ptr<WatchData> *>(_raw)};
+                if( (*watch)->stream != nullptr ) {
+                    StopAndReleaseStreamOnEventsQueue((*watch)->stream);
+                    (*watch)->stream = nullptr;
+                }
+            });
     }
 }
 

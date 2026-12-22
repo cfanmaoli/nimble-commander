@@ -43,10 +43,9 @@ private:
     struct WatchData {
         std::string path; // canonical fs representation, should include a trailing slash
         FSEventStreamRef stream = nullptr;
-        // Guards the handler lists: the stream callback (main run loop) copies them while other
-        // threads may still be attaching handlers. It is deliberately a separate lock that is
-        // never held across a dispatch - m_Lock is held while CreateEventStream() blocks on the
-        // main queue, and taking m_Lock from the callback there would deadlock.
+        std::atomic_bool cancelled{false};
+        // Guards the handler lists: the stream callback (on m_EventsQueue -> main queue) copies
+        // them while other threads may still be attaching or removing handlers.
         std::mutex handlers_mutex;
         std::vector<HandlerEntry> handlers;
         std::vector<PathHandlerEntry> path_handlers;
@@ -64,14 +63,16 @@ private:
                                           void *_paths,
                                           const FSEventStreamEventFlags _flags[],
                                           const FSEventStreamEventId _ids[]);
-    static FSEventStreamRef CreateEventStream(const std::string &path, std::shared_ptr<WatchData> watch);
+    static FSEventStreamRef
+    CreateEventStream(const std::string &path, std::shared_ptr<WatchData> watch, FSEventStreamEventId _since_when);
 
     // Registers a handler for '_path', creating (or reusing) the underlying event stream.
     uint64_t AddWatchPathImpl(std::string_view _path, const std::function<void(WatchData &, uint64_t)> &_attach);
 
     std::mutex m_Lock;
-    WatchesT m_Watches;                // path -> watch data;
-    std::atomic_ulong m_LastTicket{1}; // no #0 ticket, it's an error code
+    WatchesT m_Watches;                                                 // path -> watch data;
+    ankerl::unordered_dense::map<uint64_t, std::string> m_TicketToPath; // O(1) ticket -> canonical path
+    std::atomic_ulong m_LastTicket{1};                                  // no #0 ticket, it's an error code
     dispatch_queue_t m_EventsQueue = nullptr;
 };
 

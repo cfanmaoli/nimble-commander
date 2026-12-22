@@ -10,6 +10,7 @@
 #include "DiskUtility.h"
 #include "FirmlinksMappingParser.h"
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
 
@@ -64,15 +65,15 @@ private:
     Info VolumeFromBSDName_Unlocked(std::string_view _bsd_name) const noexcept;
     void PerformUnmounting(const Info &_volume);
     static void PerformGenericUnmounting(const Info &_volume);
-    static void PerformAPFSUnmounting(const Info &_volume);
+    void PerformAPFSUnmounting(const Info &_volume);
     void SubscribeToWorkspaceNotifications();
     void UnsubscribeFromWorkspaceNotifications();
-    void InjectRootFirmlinks(const APFSTree &_tree);
+    void InjectRootFirmlinks();
 
+    std::shared_ptr<std::atomic_bool> m_Alive = std::make_shared<std::atomic_bool>(true);
     mutable std::mutex m_Lock;
     std::vector<std::shared_ptr<NativeFileSystemInfo>> m_Volumes;
     NativeFSManagerVolumeLookup m_VolumeLookup;
-    std::optional<APFSTree> m_StartupAPFSTree;
     std::vector<FirmlinksMappingParser::Firmlink> m_RootFirmlinks;
     NCUtilityNativeFSManagerNotificationsReceiver *m_NotificationsReceiver;
     mutable std::mutex m_UnmountObserversLock;

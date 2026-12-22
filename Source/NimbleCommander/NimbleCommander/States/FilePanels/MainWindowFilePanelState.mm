@@ -103,6 +103,7 @@ static NSString *TitleForData(const data::Model *_data);
         m_ClosedPanelsHistory = nullptr;
         m_OperationsPool = _pool.shared_from_this();
         m_ShowTabs = GlobalConfig().GetBool(g_ConfigGeneralShowTabs);
+        m_ShuttingDownOperations = false;
         m_QLPanelAdaptor = _ql_panel_adaptor;
 
         m_LeftPanelControllers.emplace_back(m_PanelFactory());
@@ -254,20 +255,38 @@ static NSString *TitleForData(const data::Model *_data);
     left_panel_desired_paths.emplace_back(nc::base::CommonPaths::StartupCWD());
     right_panel_desired_paths.emplace_back(nc::base::CommonPaths::StartupCWD());
 
-    const auto try_to_load = [&](const std::vector<std::string> &_paths_to_try, PanelController *_panel) {
-        for( auto &p : _paths_to_try ) {
-            const auto request = std::make_shared<DirectoryChangeRequest>();
-            request->RequestedDirectory = p;
-            request->VFS = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
-            request->PerformAsynchronous = false;
-            const std::expected<void, Error> result = [_panel GoToDirWithContext:request];
-            if( result )
-                break;
-        }
+    const auto try_to_load = [](std::shared_ptr<std::vector<std::string>> _paths, PanelController *_panel) {
+        if( !_paths || _paths->empty() || _panel == nil )
+            return;
+        __weak PanelController *const weak_panel = _panel;
+        auto attempt_fn = std::make_shared<std::function<void(size_t)>>();
+        *attempt_fn = [_paths, weak_panel, attempt_fn](size_t _i) {
+            PanelController *const p = weak_panel;
+            if( p == nil || _i >= _paths->size() ) {
+                *attempt_fn = nullptr;
+                return;
+            }
+            auto req = std::make_shared<DirectoryChangeRequest>();
+            req->RequestedDirectory = (*_paths)[_i];
+            req->VFS = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
+            req->PerformAsynchronous = true;
+            req->LoadingResultCallback = [_paths, _i, attempt_fn](const std::expected<void, Error> &_r) {
+                if( _r || _i + 1 >= _paths->size() ) {
+                    *attempt_fn = nullptr;
+                    return;
+                }
+                dispatch_to_main_queue([attempt_fn, _i] {
+                    if( *attempt_fn )
+                        (*attempt_fn)(_i + 1);
+                });
+            };
+            [p GoToDirWithContext:req];
+        };
+        (*attempt_fn)(0);
     };
 
-    try_to_load(left_panel_desired_paths, left_controller);
-    try_to_load(right_panel_desired_paths, right_controller);
+    try_to_load(std::make_shared<std::vector<std::string>>(std::move(left_panel_desired_paths)), left_controller);
+    try_to_load(std::make_shared<std::vector<std::string>>(std::move(right_panel_desired_paths)), right_controller);
 }
 
 - (void)CreateControls
@@ -785,17 +804,33 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (bool)windowStateShouldClose:(NCMainWindowController *) [[maybe_unused]] _sender
 {
+    if( m_ShuttingDownOperations )
+        return false;
+
     const auto ops_pool_nonempty = !self.operationsPool.Empty();
     const auto term_busy = self.isAnythingRunningInTerminal;
     if( ops_pool_nonempty || term_busy ) {
-        auto ops_stop_callback = [=](NSModalResponse result) {
+        __weak MainWindowFilePanelState *const weak_self = self;
+        auto ops_stop_callback = [weak_self](NSModalResponse result) {
             if( result != NSAlertFirstButtonReturn )
                 return;
-            dispatch_to_main_queue([=] {
-                self.operationsPool.StopAndWaitForShutdown();
-                [self terminateTerminal];
-                // reroute request again to trigger consequent checks
-                [self.window performClose:nil];
+            MainWindowFilePanelState *const me = weak_self;
+            if( me == nil || me->m_ShuttingDownOperations )
+                return;
+            me->m_ShuttingDownOperations = true;
+            const auto pool = me->m_OperationsPool;
+            dispatch_to_background([pool, weak_self] {
+                if( pool )
+                    pool->StopAndWaitForShutdown();
+                dispatch_to_main_queue([weak_self] {
+                    MainWindowFilePanelState *const strong_self = weak_self;
+                    if( strong_self == nil )
+                        return;
+                    strong_self->m_ShuttingDownOperations = false;
+                    [strong_self terminateTerminal];
+                    // reroute request again to trigger consequent checks
+                    [strong_self.window performClose:nil];
+                });
             });
         };
         AskAboutStoppingRunningOperations(self.window, ops_stop_callback);

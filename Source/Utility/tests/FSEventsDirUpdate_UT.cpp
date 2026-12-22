@@ -255,6 +255,21 @@ TEST_CASE(PREFIX "Reentrant removal of sibling ticket inside handler prevents in
     CHECK(second_calls == 0);
 }
 
+TEST_CASE(PREFIX "Many watch tickets add and remove cleanly")
+{
+    const TempTestDir tmp_dir;
+    FSEventsDirUpdateImpl impl;
+    std::vector<uint64_t> tickets;
+    tickets.reserve(200);
+    for( int i = 0; i < 200; ++i ) {
+        const auto t = impl.AddWatchPath(tmp_dir.directory.c_str(), [] {});
+        REQUIRE(t != FSEventsDirUpdate::no_ticket);
+        tickets.push_back(t);
+    }
+    for( const auto t : tickets )
+        impl.RemoveWatchPathWithTicket(t);
+}
+
 void touch(const std::string &_path)
 {
     close(open(_path.c_str(), O_CREAT | O_RDWR, S_IRWXU));

@@ -55,17 +55,17 @@ TEST_CASE("nc::utility::FSEventsFileUpdateImpl AddWatchPath off the main queue d
     std::atomic<uint64_t> background_token = FSEventsFileUpdateImpl::empty_token;
     std::thread background([&] {
         entering = true;
-        // A new path: registering it needs the main queue, which isn't serviced until below.
+        // Streams now run on a dedicated background queue, so adding a new path off the main queue
+        // must complete promptly without pumping the main run loop or deadlocking with main-queue calls.
         background_token = file_update.AddWatchPath("/some_nonexistent_file_background!!!.txt", [] {});
         added = true;
     });
     while( !entering )
         std::this_thread::yield();
-    // From here the background thread needs microseconds to start waiting for the main queue; it can't
-    // signal that it's waiting, so allow ample time before taking the lock on the main thread, as
-    // delivering events or scanner results does.
-    std::this_thread::sleep_for(100ms);
-    CHECK(!added);
+    const auto bg_deadline = Clock::now() + 2s;
+    while( !added && Clock::now() < bg_deadline )
+        std::this_thread::sleep_for(1ms);
+    CHECK(added);
     const auto second_main_token = file_update.AddWatchPath(main_path, [] {});
     file_update.RemoveWatchPathWithToken(second_main_token);
     const bool background_done = PumpMainQueueUntil(5s, [&] { return added.load(); });
