@@ -15,12 +15,16 @@
 #include <Operations/Linkage.h>
 #include <Operations/Copying.h>
 #include <Operations/Operation.h>
+#include <Base/UnorderedUtil.h>
+#include <Base/dispatch_cpp.h>
+#include <ankerl/unordered_dense.h>
+#include <atomic>
 #include <cerrno>
 #include <mutex>
+#include <numeric>
+#include <pstld/pstld.h>
 #include <sys/stat.h>
-#include <unordered_set>
 #include <NimbleCommander/Core/Alert.h>
-#include <Base/dispatch_cpp.h>
 #include "../MainWindowController.h"
 #include <VFS/Native.h>
 #include <map>
@@ -28,6 +32,7 @@
 #include <expected>
 #include <iostream>
 #include <algorithm>
+#include <unordered_set>
 
 namespace nc::panel {
 
@@ -38,13 +43,21 @@ static bool DraggingIntoFoldersAllowed() noexcept;
 static void PrintDragOperations(NSDragOperation _op);
 static std::vector<VFSListingItem> ExtractListingItems(FilesDraggingSource *_source);
 static NSArray<NSURL *> *ExtractURLs(NSPasteboard *_source);
+static NSArray<NSURL *> *ExtractURLsCached(id<NSDraggingInfo> _dragging);
 static int CountItemsWithPromiseTypes(id<NSDraggingInfo> _sender);
 static NSString *URLs_Promise_UTI();
 static NSString *URLs_UTI();
 static std::expected<std::vector<VFSListingItem>, Error> FetchListingItems(NSArray<NSURL *> *_input, VFSHost &_host);
+static std::expected<std::vector<VFSListingItem>, Error> FetchListingItems(const std::vector<std::string> &_paths,
+                                                                           VFSHost &_host);
+static std::vector<std::string> ExtractFileSystemPaths(NSArray<NSURL *> *_urls);
 
 static void AddPanelRefreshIfNecessary(PanelController *_target, ops::Operation &_operation);
 static void AddPanelRefreshIfNecessary(PanelController *_target, PanelController *_source, ops::Operation &_operation);
+static void EnqueueSymlinkOperations(PanelController *_target,
+                                     const std::vector<VFSListingItem> &_files,
+                                     const vfs::VFSPath &_destination,
+                                     const std::shared_ptr<utility::URLSecurityScopedResourceGuard> &_guard);
 
 DragReceiver::DragReceiver(PanelController *_target,
                            id<NSDraggingInfo> _dragging,
@@ -101,7 +114,7 @@ std::pair<NSDragOperation, int> DragReceiver::ValidateOperation() const
         if( const auto source = objc_cast<FilesDraggingSource>(m_Dragging.draggingSource) )
             std::tie(operation, valid_items) = ScanLocalSource(source, destination);
         else if( [m_Dragging.draggingPasteboard.types containsObject:URLs_UTI()] )
-            std::tie(operation, valid_items) = ScanURLsSource(ExtractURLs(m_Dragging.draggingPasteboard), destination);
+            std::tie(operation, valid_items) = ScanURLsSource(ExtractURLsCached(m_Dragging), destination);
         else if( [m_Dragging.draggingPasteboard.types containsObject:URLs_Promise_UTI()] )
             std::tie(operation, valid_items) = ScanURLsPromiseSource(destination);
     }
@@ -189,11 +202,17 @@ std::pair<NSDragOperation, int> DragReceiver::ScanURLsSource(NSArray<NSURL *> *_
     NSDragOperation operation = BuildOperationForURLs(_urls, _destination);
 
     if( operation != NSDragOperationNone && _destination.Host()->IsNativeFS() ) {
-        for( NSURL *url in _urls )
-            if( _destination.Path() == url.fileSystemRepresentation + "/"s ) {
+        const auto &dest_path = _destination.Path();
+        for( NSURL *url in _urls ) {
+            const char *const fs_path = url.fileSystemRepresentation;
+            if( fs_path == nullptr )
+                continue;
+            const std::string_view sv{fs_path};
+            if( dest_path.size() == sv.size() + 1 && dest_path.back() == '/' && dest_path.starts_with(sv) ) {
                 operation = NSDragOperationNone;
                 break;
             }
+        }
     }
 
     return {operation, valid_items};
@@ -277,10 +296,25 @@ NSDragOperation DragReceiver::ResolveLocalOperation(FilesDraggingSource *_source
             return NSDragOperationMove;
 
         if( _mask & NSDragOperationGeneric ) {
-            const auto dst_vol = _native_fs_manager.VolumeFromPath(_destination.Path());
+            auto volume_for = [&](const std::string &_dir) {
+                if( auto vol = _native_fs_manager.VolumeFromPathFast(_dir) )
+                    return vol;
+                return _native_fs_manager.VolumeFromPath(_dir);
+            };
+            const auto dst_vol = volume_for(_destination.Path());
             const bool all_same_native_fs = dst_vol != nullptr && [&] {
+                if( _source.hasCommonDirectory )
+                    return volume_for(_source.commonDirectory) == dst_vol;
+                const auto &unique_dirs = _source.uniqueItemDirectories;
+                if( !unique_dirs.empty() ) {
+                    for( const auto &dir : unique_dirs ) {
+                        if( volume_for(dir) != dst_vol )
+                            return false;
+                    }
+                    return true;
+                }
                 for( const auto &item : _source.items ) {
-                    if( _native_fs_manager.VolumeFromPath(item.Directory()) != dst_vol )
+                    if( volume_for(item.Directory()) != dst_vol )
                         return false;
                 }
                 return true;
@@ -438,14 +472,7 @@ bool DragReceiver::PerformWithLocalSource(FilesDraggingSource *_source, const vf
     }
     else if( operation == NSDragOperationLink && _source.areAllHostsNative && _destination.Host()->IsNativeFS() ) {
         _source.handledLocally = true;
-        for( const auto &file : files ) {
-            const auto source_path = file.Path();
-            const auto dest_path = std::filesystem::path(_destination.Path()) / file.Filename();
-            const auto op = std::make_shared<nc::ops::Linkage>(
-                dest_path.native(), source_path, _destination.Host(), nc::ops::LinkageType::CreateSymlink);
-            AddPanelRefreshIfNecessary(m_Target, *op);
-            [m_Target.mainWindowController enqueueOperation:op];
-        }
+        EnqueueSymlinkOperations(m_Target, files, _destination, nullptr);
         return true;
     }
     return false;
@@ -456,67 +483,75 @@ bool DragReceiver::PerformWithURLsSource(NSArray<NSURL *> *_source, const vfs::V
     if( !_source || _source.count == 0 )
         return false;
 
-    // start accessing the security scoped resources identified by the urls if any there are any.
-    // this guard must be kept alive until operations finish, hence it's attached to observers.
+    // Start accessing the security-scoped resources identified by the URLs if there are any.
+    // This guard must be kept alive until background fetching and all enqueued operations finish.
     const auto urls_access_guard = std::make_shared<utility::URLSecurityScopedResourceGuard>(_source);
-
     const auto operation = BuildOperationForURLs(_source, _destination);
-
-    // currently fetching listings synchronously in main thread, which is BAAAD
-    auto source_items = FetchListingItems(_source, m_NativeHost);
-
-    if( !source_items.has_value() ) {
-        // failed to fetch the source items.
-        // refuse the drag and show an error message asynchronously.
-        const Error &error = source_items.error();
-        dispatch_to_main_queue([error] {
-            NCAlert *const alert = [[NCAlert alloc] init];
-            alert.messageText = NSLocalizedString(@"Failed to access the dragged item:",
-                                                  "Showing error when failed to access the dragged items");
-            alert.informativeText = [NSString stringWithUTF8StdString:error.LocalizedFailureReason()];
-            [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
-            [alert runModal];
-        });
+    if( operation != NSDragOperationCopy && operation != NSDragOperationMove && operation != NSDragOperationLink )
         return false;
-    }
 
-    const auto coordinate_reading = [_source](const VFSCancelChecker &_cancel_checker) {
-        return PasteboardSupport::CoordinateReading(_source, _cancel_checker);
-    };
+    auto paths = ExtractFileSystemPaths(_source);
+    if( paths.empty() )
+        return false;
 
-    if( operation == NSDragOperationCopy ) {
-        const auto opts = MakeDefaultFileCopyOptions();
-        const auto op = std::make_shared<nc::ops::Copying>(
-            std::move(*source_items), _destination.Path(), _destination.Host(), opts);
-        op->SetPreflight(coordinate_reading);
-        op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [urls_access_guard] {});
-        AddPanelRefreshIfNecessary(m_Target, *op);
-        [m_Target.mainWindowController enqueueOperation:op];
-        return true;
-    }
-    if( operation == NSDragOperationMove ) {
-        const auto opts = MakeDefaultFileMoveOptions();
-        const auto op = std::make_shared<nc::ops::Copying>(
-            std::move(*source_items), _destination.Path(), _destination.Host(), opts);
-        op->SetPreflight(coordinate_reading);
-        op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [urls_access_guard] {});
-        AddPanelRefreshIfNecessary(m_Target, *op);
-        [m_Target.mainWindowController enqueueOperation:op];
-        return true;
-    }
-    if( operation == NSDragOperationLink ) {
-        for( const auto &file : *source_items ) {
-            const auto source_path = file.Path();
-            const auto dest_path = std::filesystem::path(_destination.Path()) / file.Filename();
-            const auto op = std::make_shared<nc::ops::Linkage>(
-                dest_path.native(), source_path, _destination.Host(), nc::ops::LinkageType::CreateSymlink);
-            op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [urls_access_guard] {});
-            AddPanelRefreshIfNecessary(m_Target, *op);
-            [m_Target.mainWindowController enqueueOperation:op];
-        }
-        return true;
-    }
-    return false;
+    const auto host = m_NativeHost.SharedPtr();
+    __weak PanelController *const weak_target = m_Target;
+    NSArray<NSURL *> *const urls_copy = [_source copy];
+    const auto &destination = _destination;
+
+    dispatch_to_background(
+        [paths = std::move(paths), host, urls_copy, urls_access_guard, operation, destination, weak_target]() mutable {
+            auto source_items = FetchListingItems(paths, *host);
+            if( !source_items.has_value() ) {
+                const Error &error = source_items.error();
+                dispatch_to_main_queue([error] {
+                    NCAlert *const alert = [[NCAlert alloc] init];
+                    alert.messageText = NSLocalizedString(@"Failed to access the dragged item:",
+                                                          "Showing error when failed to access the dragged items");
+                    alert.informativeText = [NSString stringWithUTF8StdString:error.LocalizedFailureReason()];
+                    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
+                    [alert runModal];
+                });
+                return;
+            }
+
+            const auto coordinate_reading = [urls_copy](const VFSCancelChecker &_cancel_checker) {
+                return PasteboardSupport::CoordinateReading(urls_copy, _cancel_checker);
+            };
+
+            dispatch_to_main_queue([source_items = std::move(*source_items),
+                                    urls_access_guard,
+                                    coordinate_reading,
+                                    operation,
+                                    destination,
+                                    weak_target]() mutable {
+                PanelController *const target = weak_target;
+                if( target == nil )
+                    return;
+                if( operation == NSDragOperationCopy ) {
+                    const auto opts = MakeDefaultFileCopyOptions();
+                    const auto op = std::make_shared<nc::ops::Copying>(
+                        std::move(source_items), destination.Path(), destination.Host(), opts);
+                    op->SetPreflight(coordinate_reading);
+                    op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [urls_access_guard] {});
+                    AddPanelRefreshIfNecessary(target, *op);
+                    [target.mainWindowController enqueueOperation:op];
+                }
+                else if( operation == NSDragOperationMove ) {
+                    const auto opts = MakeDefaultFileMoveOptions();
+                    const auto op = std::make_shared<nc::ops::Copying>(
+                        std::move(source_items), destination.Path(), destination.Host(), opts);
+                    op->SetPreflight(coordinate_reading);
+                    op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [urls_access_guard] {});
+                    AddPanelRefreshIfNecessary(target, *op);
+                    [target.mainWindowController enqueueOperation:op];
+                }
+                else if( operation == NSDragOperationLink ) {
+                    EnqueueSymlinkOperations(target, source_items, destination, urls_access_guard);
+                }
+            });
+        });
+    return true;
 }
 
 bool DragReceiver::PerformWithURLsPromiseSource(const vfs::VFSPath &_dest)
@@ -646,6 +681,39 @@ static NSArray<NSURL *> *ExtractURLs(NSPasteboard *_source)
     return [_source readObjectsForClasses:classes options:read_opts];
 }
 
+static NSArray<NSURL *> *ExtractURLsCached(id<NSDraggingInfo> _dragging)
+{
+    static NSInteger cached_seq = -1;
+    static NSInteger cached_change_count = -1;
+    static NSArray<NSURL *> *cached_urls = nil;
+    NSPasteboard *const pb = _dragging.draggingPasteboard;
+    if( pb == nil )
+        return nil;
+    if( ![_dragging respondsToSelector:@selector(draggingSequenceNumber)] ||
+        ![pb respondsToSelector:@selector(changeCount)] ) {
+        return ExtractURLs(pb);
+    }
+    const NSInteger seq = _dragging.draggingSequenceNumber;
+    const NSInteger change_count = pb.changeCount;
+    if( cached_urls != nil && seq == cached_seq && change_count == cached_change_count )
+        return cached_urls;
+    cached_urls = ExtractURLs(pb);
+    cached_seq = seq;
+    cached_change_count = change_count;
+    return cached_urls;
+}
+
+static std::vector<std::string> ExtractFileSystemPaths(NSArray<NSURL *> *_urls)
+{
+    std::vector<std::string> paths;
+    paths.reserve(_urls.count);
+    for( NSURL *url : _urls ) {
+        if( const char *const fs_path = url.fileSystemRepresentation )
+            paths.emplace_back(fs_path);
+    }
+    return paths;
+}
+
 static NSString *URLs_Promise_UTI()
 {
     static const auto uti = FilesDraggingSource.fileURLsPromiseDragUTI;
@@ -658,31 +726,145 @@ static NSString *URLs_UTI()
     return uti;
 }
 
-static std::expected<std::vector<VFSListingItem>, Error> FetchListingItems(NSArray<NSURL *> *_input, VFSHost &_host)
+static std::expected<std::vector<VFSListingItem>, Error> FetchListingItems(const std::vector<std::string> &_paths,
+                                                                           VFSHost &_host)
 {
-    // TODO:
-    // The current implementation uses a rather moronic approach of fetching multiple single-item
-    // listings. That is very inefficient as listings are meant to be bulky by nature.
-    // However the implementation cannot use Host::FetchFlexibleListingItems() on a per-directory
-    // basis as this might break the paranoid security model coming with NSURL. One can end up in a
-    // situation when they can access a file but cannot access a directory where this file is
-    // located. This breaks the mechanics of FetchDirectoryListing(), which
-    // FetchFlexibleListingItems() uses under the hood. Ideally FetchFlexibleListingItems needs to
-    // be made virtual so that implementation like Native can provide more efficient implementations
-    // AND this function need to imply that there might not be any access to the directories and the
-    // implementation must rely only on stat()-level functions.
-    std::vector<VFSListingItem> source_items;
-    for( NSURL *url : _input ) {
-        const std::expected<VFSListingPtr, Error> listing =
-            _host.FetchSingleItemListing(url.fileSystemRepresentation, 0);
-        if( listing ) {
-            assert(*listing && (*listing)->Count() == 1);
-            source_items.emplace_back((*listing)->Item(0));
-        }
-        else
+    const size_t n = _paths.size();
+    if( n == 0 )
+        return std::vector<VFSListingItem>{};
+    if( n == 1 ) {
+        const auto listing = _host.FetchSingleItemListing(_paths.front(), 0);
+        if( !listing )
             return std::unexpected(listing.error());
+        return std::vector<VFSListingItem>{(*listing)->Item(0)};
+    }
+
+    std::vector<std::expected<VFSListingPtr, Error>> fetched(n);
+    std::atomic_bool failed{false};
+    auto worker = [&](size_t _idx) {
+        if( failed.load(std::memory_order_relaxed) )
+            return;
+        auto res = _host.FetchSingleItemListing(_paths[_idx], 0);
+        if( !res )
+            failed.store(true, std::memory_order_relaxed);
+        fetched[_idx] = std::move(res);
+    };
+    if( _host.IsNativeFS() && n >= 16 ) {
+        std::vector<size_t> indices(n);
+        for( size_t i = 0; i < n; ++i )
+            indices[i] = i;
+        pstld::for_each(indices.begin(), indices.end(), worker);
+    }
+    else {
+        for( size_t i = 0; i < n; ++i )
+            worker(i);
+    }
+
+    std::vector<VFSListingItem> source_items;
+    source_items.reserve(n);
+    for( auto &res : fetched ) {
+        if( !res )
+            return std::unexpected(res.error());
+        assert(*res && (*res)->Count() == 1);
+        source_items.emplace_back((*res)->Item(0));
     }
     return source_items;
+}
+
+[[maybe_unused]] static std::expected<std::vector<VFSListingItem>, Error> FetchListingItems(NSArray<NSURL *> *_input,
+                                                                                            VFSHost &_host)
+{
+    return FetchListingItems(ExtractFileSystemPaths(_input), _host);
+}
+
+namespace {
+
+constexpr size_t g_SymlinkSequentialThreshold = 16;
+constexpr size_t g_SymlinkConfirmThreshold = 100;
+
+struct SymlinkSequentialRunner : std::enable_shared_from_this<SymlinkSequentialRunner> {
+    __weak PanelController *panel = nil;
+    std::vector<std::pair<std::string, std::string>> links;
+    VFSHostPtr dest_host;
+    std::shared_ptr<utility::URLSecurityScopedResourceGuard> guard;
+    size_t next_index = 0;
+
+    void StartNext()
+    {
+        dispatch_assert_main_queue();
+        PanelController *const target = panel;
+        if( target == nil || next_index >= links.size() ) {
+            if( target != nil )
+                [target hintAboutFilesystemChange];
+            return;
+        }
+        const auto &[src, dst] = links[next_index++];
+        const auto op = std::make_shared<nc::ops::Linkage>(dst, src, dest_host, nc::ops::LinkageType::CreateSymlink);
+        const auto self_ptr = shared_from_this();
+        const std::weak_ptr<nc::ops::Linkage> weak_op = op;
+        op->ObserveUnticketed(nc::ops::Operation::NotifyAboutFinish, [self_ptr, weak_op] {
+            const auto finished = weak_op.lock();
+            const bool stopped = finished && finished->State() == nc::ops::OperationState::Stopped;
+            dispatch_to_main_queue([self_ptr, stopped] {
+                if( stopped ) {
+                    if( PanelController *const t = self_ptr->panel )
+                        [t hintAboutFilesystemChange];
+                    return;
+                }
+                self_ptr->StartNext();
+            });
+        });
+        [target.mainWindowController enqueueOperation:op];
+    }
+};
+
+} // namespace
+
+static void EnqueueSymlinkOperations(PanelController *_target,
+                                     const std::vector<VFSListingItem> &_files,
+                                     const vfs::VFSPath &_destination,
+                                     const std::shared_ptr<utility::URLSecurityScopedResourceGuard> &_guard)
+{
+    if( _target == nil || _files.empty() )
+        return;
+
+    if( _files.size() > g_SymlinkConfirmThreshold ) {
+        NCAlert *const alert = [[NCAlert alloc] init];
+        alert.messageText = [NSString
+            stringWithFormat:NSLocalizedString(@"Are you sure you want to create %zu symbolic links?",
+                                               "Confirmation dialog title when creating many symlinks via drag"),
+                             _files.size()];
+        [alert addButtonWithTitle:NSLocalizedString(@"Create Links", "Confirm button for creating many symlinks")];
+        [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
+        if( [alert runModal] != NSAlertFirstButtonReturn )
+            return;
+    }
+
+    if( _files.size() > g_SymlinkSequentialThreshold ) {
+        auto runner = std::make_shared<SymlinkSequentialRunner>();
+        runner->panel = _target;
+        runner->dest_host = _destination.Host();
+        runner->guard = _guard;
+        runner->links.reserve(_files.size());
+        for( const auto &file : _files ) {
+            const auto source_path = file.Path();
+            const auto dest_path = std::filesystem::path(_destination.Path()) / file.Filename();
+            runner->links.emplace_back(source_path, dest_path.native());
+        }
+        runner->StartNext();
+        return;
+    }
+
+    for( const auto &file : _files ) {
+        const auto source_path = file.Path();
+        const auto dest_path = std::filesystem::path(_destination.Path()) / file.Filename();
+        const auto op = std::make_shared<nc::ops::Linkage>(
+            dest_path.native(), source_path, _destination.Host(), nc::ops::LinkageType::CreateSymlink);
+        if( _guard )
+            op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [_guard] {});
+        AddPanelRefreshIfNecessary(_target, *op);
+        [_target.mainWindowController enqueueOperation:op];
+    }
 }
 
 static void AddPanelRefreshIfNecessary(PanelController *_target, ops::Operation &_operation)

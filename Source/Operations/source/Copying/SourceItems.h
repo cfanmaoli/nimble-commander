@@ -1,7 +1,9 @@
 // Copyright (C) 2017-2020 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include <Base/UnorderedUtil.h>
 #include <VFS/VFS.h>
+#include <ankerl/unordered_dense.h>
 
 namespace nc::ops::copying {
 
@@ -48,6 +50,8 @@ private:
     std::vector<SourceItem> m_Items;
     std::vector<VFSHostPtr> m_SourceItemsHosts;
     std::vector<std::string> m_SourceItemsBaseDirectories;
+    ankerl::unordered_dense::map<std::string, unsigned, UnorderedStringHashEqual, UnorderedStringHashEqual>
+        m_BaseDirToIndex;
     uint64_t m_TotalRegBytes = 0;
 };
 

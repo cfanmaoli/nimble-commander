@@ -64,4 +64,17 @@ TEST_CASE(PREFIX "structure-preserving initials keep digits, spaces, and separat
     CHECK(PinyinInitialsPreservingNonIdeographs(u"").empty());
 }
 
+TEST_CASE(PREFIX "bounded LRU keeps returned references valid across >10k entries")
+{
+    const PinyinInitials &first_ref = PinyinInitialsWithSources(@"测试文件_0");
+    CHECK(first_ref.text == "cswj");
+    for( int i = 1; i <= 10000; ++i ) {
+        NSString *const name = [NSString stringWithFormat:@"测试文件_%d", i];
+        CHECK(PinyinInitialsForText(name) == "cswj");
+    }
+    CHECK(first_ref.text == "cswj");
+    CHECK(PinyinInitialsForText(@"纯英文文件名_abc") == "cywwjmabc");
+    CHECK(PinyinInitialsForText(@"plain_ascii_only").empty());
+}
+
 #undef PREFIX

@@ -105,7 +105,12 @@ uint16_t SourceItems::InsertOrFindHost(const VFSHostPtr &_host)
 
 unsigned SourceItems::InsertOrFindBaseDir(const std::string &_dir)
 {
-    return static_cast<unsigned>(linear_find_or_insert(m_SourceItemsBaseDirectories, _dir));
+    if( const auto it = m_BaseDirToIndex.find(_dir); it != m_BaseDirToIndex.end() )
+        return it->second;
+    const auto idx = static_cast<unsigned>(m_SourceItemsBaseDirectories.size());
+    m_SourceItemsBaseDirectories.push_back(_dir);
+    m_BaseDirToIndex.emplace(m_SourceItemsBaseDirectories.back(), idx);
+    return idx;
 }
 
 const std::string &SourceItems::BaseDir(unsigned _ind) const

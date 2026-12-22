@@ -689,6 +689,26 @@ TEST_CASE(PREFIX "BatchRenamingJob - shift chains, swap cycles, and exclusive no
     }
 }
 
+TEST_CASE(PREFIX "BatchRenamingScheme precompiled regex search and replace")
+{
+    BatchRenamingScheme::FileInfo fi;
+    fi.filename = @"img_12_34.jpg";
+    fi.name = @"img_12_34";
+    fi.extension = @"jpg";
+
+    BatchRenamingScheme scheme;
+    REQUIRE(scheme.BuildActionsScript(@"[N].[E]"));
+
+    scheme.SetReplacingOptions(@"([0-9]+)", @"[$1]", false, false, false, true);
+    CHECK([scheme.Rename(fi, 0) isEqualToString:@"img_[12]_[34].jpg"]);
+
+    scheme.SetReplacingOptions(@"[0-9]+", @"X", false, true, false, true);
+    CHECK([scheme.Rename(fi, 0) isEqualToString:@"img_X_34.jpg"]);
+
+    scheme.SetReplacingOptions(@"[unclosed", @"X", false, false, false, true);
+    CHECK([scheme.Rename(fi, 0) isEqualToString:@"img_12_34.jpg"]);
+}
+
 } // namespace BatchRenamingTests
 
 #undef PREFIX

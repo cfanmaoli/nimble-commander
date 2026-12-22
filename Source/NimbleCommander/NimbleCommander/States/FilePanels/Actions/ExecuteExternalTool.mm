@@ -10,6 +10,7 @@
 #include "../ExternalToolParameterValueSheetController.h"
 #include <Utility/ObjCpp.h>
 #include <Base/debug.h>
+#include <Base/dispatch_cpp.h>
 
 namespace nc::panel::actions {
 
@@ -98,18 +99,24 @@ void ExecuteExternalTool::RunExtTool(std::shared_ptr<Payload> _payload)
         [_payload->target requestTerminalExecutionWithFullPath:path andArguments:args];
     }
     else if( startup_mode == ExternalTool::StartupMode::RunDeatached ) {
-        const std::expected<pid_t, std::string> result = _payload->exec.StartDetached();
-        if( !result.has_value() ) {
-            NCAlert *const alert = [[NCAlert alloc] init];
-            alert.alertStyle = NSAlertStyleWarning;
-            alert.messageText =
-                [NSString localizedStringWithFormat:NSLocalizedString(
-                                                        @"Unable to run the external tool \"%s\"",
-                                                        "Message text alerting the inability to run an external tool"),
-                                                    _payload->tool.m_Title.c_str()];
-            alert.informativeText = [NSString stringWithUTF8String:result.error().c_str()];
-            [alert runModal];
-        }
+        dispatch_to_background([_payload] {
+            const std::expected<pid_t, std::string> result = _payload->exec.StartDetached();
+            if( !result.has_value() ) {
+                const std::string title = _payload->tool.m_Title;
+                const std::string &err = result.error();
+                dispatch_to_main_queue([title, err] {
+                    NCAlert *const alert = [[NCAlert alloc] init];
+                    alert.alertStyle = NSAlertStyleWarning;
+                    alert.messageText = [NSString
+                        localizedStringWithFormat:NSLocalizedString(
+                                                      @"Unable to run the external tool \"%s\"",
+                                                      "Message text alerting the inability to run an external tool"),
+                                                  title.c_str()];
+                    alert.informativeText = [NSString stringWithUTF8String:err.c_str()];
+                    [alert runModal];
+                });
+            }
+        });
     }
 }
 

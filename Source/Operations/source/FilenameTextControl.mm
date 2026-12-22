@@ -1,16 +1,22 @@
 // Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "FilenameTextControl.h"
+#include "Internal.h"
 #include <AppKit/AppKit.h>
+#include <Base/dispatch_cpp.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/PathManip.h>
 #include <Utility/StringExtras.h>
 #include <algorithm>
 #include <filesystem>
 
+static constexpr size_t g_MaxAutoCompletionMenuItems = 200;
+static constexpr size_t g_MaxAutoCompletionCustomIcons = 16;
+
 @implementation NCFilepathAutoCompletionDelegate {
     NSMenu *m_Menu;
     NSTextView *m_TextView;
     std::shared_ptr<nc::ops::DirectoryPathAutoCompetion> m_Completion;
+    uint64_t m_CompletionGeneration;
 }
 
 @synthesize completion = m_Completion;
@@ -24,25 +30,51 @@
         return false;
     }
 
-    const auto completions = m_Completion->PossibleCompletions(_text_view.string.fileSystemRepresentationSafe);
+    NSString *const original_str = [_text_view.string copy] ?: @"";
+    const std::string current_path = original_str.fileSystemRepresentationSafe;
+    const auto completion = m_Completion;
+    const uint64_t gen = ++m_CompletionGeneration;
+    __weak NCFilepathAutoCompletionDelegate *const weak_self = self;
+    __weak NSControl *const weak_control = _control;
+    __weak NSTextView *const weak_text_view = _text_view;
 
-    if( completions.empty() ) {
-        NSBeep();
-        return true;
-    }
-    if( completions.size() == 1 ) {
-        [self updateTextView:_text_view withAutocompetion:completions.front()];
-        return true;
-    }
-    else {
-        m_TextView = _text_view;
-        m_Menu = [self buildMenuWithSuggestions:completions
-                                 forCurrentPath:_text_view.string.fileSystemRepresentationSafe];
-        [m_Menu popUpMenuPositioningItem:nil
-                              atLocation:NSMakePoint(_control.frame.origin.x, _control.frame.origin.y - 10)
-                                  inView:_control.superview];
-        return true;
-    }
+    dispatch_to_background([weak_self, weak_control, weak_text_view, completion, current_path, original_str, gen] {
+        std::vector<std::string> completions;
+        @autoreleasepool {
+            completions = completion->PossibleCompletions(current_path);
+        }
+        dispatch_to_main_queue([weak_self,
+                                weak_control,
+                                weak_text_view,
+                                completions = std::move(completions),
+                                current_path,
+                                original_str,
+                                gen]() mutable {
+            NCFilepathAutoCompletionDelegate *const me = weak_self;
+            NSControl *const control = weak_control;
+            NSTextView *const text_view = weak_text_view;
+            if( me == nil || control == nil || text_view == nil || me->m_CompletionGeneration != gen ||
+                control.window == nil || control.currentEditor != text_view ||
+                ![text_view.string isEqualToString:original_str] ) {
+                return;
+            }
+            if( completions.empty() ) {
+                NSBeep();
+                return;
+            }
+            if( completions.size() == 1 ) {
+                [me updateTextView:text_view withAutocompetion:completions.front()];
+            }
+            else {
+                me->m_TextView = text_view;
+                me->m_Menu = [me buildMenuWithSuggestions:completions forCurrentPath:current_path];
+                [me->m_Menu popUpMenuPositioningItem:nil
+                                          atLocation:NSMakePoint(control.frame.origin.x, control.frame.origin.y - 10)
+                                              inView:control.superview];
+            }
+        });
+    });
+    return true;
 }
 
 - (NSMenu *)buildMenuWithSuggestions:(const std::vector<std::string> &)_suggestions
@@ -58,10 +90,16 @@
         return [_1st compare:_2nd options:opts] < 0;
     });
 
+    const size_t total = directories.size();
+    const size_t shown = std::min(total, g_MaxAutoCompletionMenuItems);
+    const bool use_custom_icons = self.isNativeVFS && shown <= g_MaxAutoCompletionCustomIcons;
+    NSImage *const generic_folder = [NSImage imageNamed:NSImageNameFolder];
+
     NSMenu *menu = [NSMenu new];
     static const auto icon_size = NSMakeSize(16., 16.);
 
-    for( auto directory : directories ) {
+    for( size_t idx = 0; idx < shown; ++idx ) {
+        NSString *const directory = directories[idx];
         NSMenuItem *it = [NSMenuItem new];
         it.title = directory;
         it.target = self;
@@ -69,16 +107,28 @@
         it.representedObject = directory;
 
         NSImage *image = nil;
-        if( self.isNativeVFS ) {
+        if( use_custom_icons ) {
             const auto path = m_Completion->Complete(_current_path, directory.UTF8String);
             image = [NSWorkspace.sharedWorkspace iconForFile:[NSString stringWithUTF8StdString:path]];
         }
-        else
-            image = [NSImage imageNamed:NSImageNameFolder];
+        else {
+            image = generic_folder;
+        }
         image.size = icon_size;
         it.image = image;
 
         [menu addItem:it];
+    }
+
+    if( total > shown ) {
+        NSMenuItem *const more = [[NSMenuItem alloc]
+            initWithTitle:[NSString stringWithFormat:nc::ops::NSLocalizedString(@"… (%zu more)",
+                                                                                "Autocomplete overflow indicator"),
+                                                     total - shown]
+                   action:nil
+            keyEquivalent:@""];
+        more.enabled = false;
+        [menu addItem:more];
     }
 
     return menu;
@@ -197,11 +247,15 @@ VFSListingPtr DirectoryPathAutoCompletionImpl::ListingForDir(const std::string &
 
     const auto path = EnsureTrailingSlash(_path);
 
-    if( m_LastListing && m_LastListing->Directory() == path )
-        return m_LastListing;
+    {
+        const std::lock_guard lock{m_ListingLock};
+        if( m_LastListing && m_LastListing->Directory() == path )
+            return m_LastListing;
+    }
 
     const std::expected<VFSListingPtr, Error> listing = m_VFS->FetchDirectoryListing(path, VFSFlags::F_NoDotDot);
     if( listing ) {
+        const std::lock_guard lock{m_ListingLock};
         m_LastListing = *listing;
         return m_LastListing;
     }

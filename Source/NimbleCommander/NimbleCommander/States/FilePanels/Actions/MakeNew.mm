@@ -11,6 +11,7 @@
 #include <Operations/DirectoryCreationDialog.h>
 #include <Operations/Copying.h>
 #include <Utility/StringExtras.h>
+#include <ankerl/unordered_dense.h>
 #include <Base/dispatch_cpp.h>
 
 namespace nc::panel::actions {
@@ -54,40 +55,77 @@ static std::string NextName(const std::string &_initial, int _index)
         return p.native() + " " + std::to_string(_index);
 }
 
-static bool HasEntry(const std::string &_name, const VFSListing &_listing, bool _case_sensitive)
+static std::string AsciiLowerIfAscii(std::string_view _sv, bool &_out_is_ascii)
 {
-    // naive O(n) implementation, may cause troubles on huge listings
-    const unsigned size = _listing.Count();
-    if( _case_sensitive ) {
-        for( unsigned i = 0; i != size; ++i ) {
-            if( _listing.Filename(i) == _name )
-                return true;
+    _out_is_ascii = true;
+    std::string out(_sv);
+    for( char &ch : out ) {
+        if( static_cast<unsigned char>(ch) >= 0x80 ) {
+            _out_is_ascii = false;
+            return out;
         }
+        if( ch >= 'A' && ch <= 'Z' )
+            ch = static_cast<char>(ch + ('a' - 'A'));
     }
-    else {
-        const auto name = [NSString stringWithUTF8StdString:_name];
-        for( unsigned i = 0; i != size; ++i ) {
-            if( [name compare:_listing.FilenameNS(i) options:NSCaseInsensitiveSearch] == NSOrderedSame )
-                return true;
-        }
-    }
-    return false;
+    return out;
 }
 
 static std::string FindSuitableName(const std::string &_initial, const VFSListing &_listing, bool _case_sensitive)
 {
-    auto name = _initial;
-    if( !HasEntry(name, _listing, _case_sensitive) )
-        return name;
-
-    for( int i = 2;; ++i ) {
-        name = NextName(_initial, i);
-        if( !HasEntry(name, _listing, _case_sensitive) )
-            break;
-        if( i >= 100 )
-            return ""; // we're full of such filenames, no reason to go on
+    // Single O(N) pass collecting existing names into a hash set instead of up to 100*N scans.
+    const unsigned size = _listing.Count();
+    if( _case_sensitive ) {
+        ankerl::unordered_dense::set<std::string_view> existing;
+        existing.reserve(size);
+        for( unsigned i = 0; i != size; ++i )
+            existing.emplace(_listing.Filename(i));
+        auto name = _initial;
+        if( !existing.contains(name) )
+            return name;
+        for( int i = 2; i < 100; ++i ) {
+            name = NextName(_initial, i);
+            if( !existing.contains(name) )
+                return name;
+        }
+        return "";
     }
-    return name;
+
+    ankerl::unordered_dense::set<std::string> existing_folded;
+    existing_folded.reserve(size);
+    bool init_ascii = false;
+    const std::string init_folded = AsciiLowerIfAscii(_initial, init_ascii);
+    for( unsigned i = 0; i != size; ++i ) {
+        const std::string_view fn = _listing.Filename(i);
+        bool entry_ascii = false;
+        std::string folded = AsciiLowerIfAscii(fn, entry_ascii);
+        if( entry_ascii ) {
+            existing_folded.emplace(std::move(folded));
+        }
+        else if( NSString *const ns = _listing.FilenameNS(i) ) {
+            if( const char *const utf8 = ns.lowercaseString.UTF8String )
+                existing_folded.emplace(utf8);
+        }
+    }
+
+    auto fold_candidate = [](const std::string &_candidate) -> std::string {
+        bool is_ascii = false;
+        std::string folded = AsciiLowerIfAscii(_candidate, is_ascii);
+        if( is_ascii )
+            return folded;
+        NSString *const ns = [NSString stringWithUTF8StdString:_candidate];
+        if( const char *const utf8 = ns.lowercaseString.UTF8String )
+            return utf8;
+        return _candidate;
+    };
+
+    if( !existing_folded.contains(init_ascii ? init_folded : fold_candidate(_initial)) )
+        return _initial;
+    for( int i = 2; i < 100; ++i ) {
+        auto candidate = NextName(_initial, i);
+        if( !existing_folded.contains(fold_candidate(candidate)) )
+            return candidate;
+    }
+    return "";
 }
 
 static void ScheduleRenaming(const std::string &_filename, PanelController *_panel)
@@ -161,24 +199,30 @@ void MakeNewFolder::Perform(PanelController *_target, id /*_sender*/) const
     const std::filesystem::path dir = _target.currentDirectoryPath;
     const VFSHostPtr vfs = _target.vfs;
     const VFSListingPtr listing = _target.data.ListingPtr();
-    const bool case_sensitive = vfs->IsCaseSensitiveAtPath(dir.c_str());
     __weak PanelController *weak_panel = _target;
 
-    const auto name = FindSuitableName(g_InitialFolderName, *listing, case_sensitive);
-    if( name.empty() )
-        return;
+    dispatch_to_background([dir, vfs, listing, weak_panel] {
+        const bool case_sensitive = vfs->IsCaseSensitiveAtPath(dir.c_str());
+        const auto name = FindSuitableName(g_InitialFolderName, *listing, case_sensitive);
+        if( name.empty() )
+            return;
 
-    const auto op = std::make_shared<nc::ops::DirectoryCreation>(name, dir.native(), *vfs);
-    op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [=] {
-        dispatch_to_main_queue([=] {
-            if( PanelController *const panel = weak_panel ) {
-                [panel hintAboutFilesystemChange];
-                ScheduleRenaming(name, panel);
-            }
+        dispatch_to_main_queue([dir, vfs, name, weak_panel] {
+            PanelController *const target = weak_panel;
+            if( target == nil )
+                return;
+            const auto op = std::make_shared<nc::ops::DirectoryCreation>(name, dir.native(), *vfs);
+            op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [weak_panel, name] {
+                dispatch_to_main_queue([weak_panel, name] {
+                    if( PanelController *const panel = weak_panel ) {
+                        [panel hintAboutFilesystemChange];
+                        ScheduleRenaming(name, panel);
+                    }
+                });
+            });
+            [target.mainWindowController enqueueOperation:op];
         });
     });
-
-    [_target.mainWindowController enqueueOperation:op];
 }
 
 bool MakeNewFolderWithSelection::Predicate(PanelController *_target) const
@@ -193,31 +237,36 @@ void MakeNewFolderWithSelection::Perform(PanelController *_target, id /*_sender*
     const std::filesystem::path dir = _target.currentDirectoryPath;
     const VFSHostPtr vfs = _target.vfs;
     const VFSListingPtr listing = _target.data.ListingPtr();
-    const bool case_sensitive = vfs->IsCaseSensitiveAtPath(dir.c_str());
     __weak PanelController *weak_panel = _target;
     const auto files = _target.selectedEntriesOrFocusedEntry;
 
     if( files.empty() )
         return;
 
-    const auto name = FindSuitableName(g_InitialFolderWithItemsName, *listing, case_sensitive);
-    if( name.empty() )
-        return;
+    dispatch_to_background([dir, vfs, listing, weak_panel, files] {
+        const bool case_sensitive = vfs->IsCaseSensitiveAtPath(dir.c_str());
+        const auto name = FindSuitableName(g_InitialFolderWithItemsName, *listing, case_sensitive);
+        if( name.empty() )
+            return;
 
-    const std::filesystem::path destination = (dir / name).concat("/");
-
-    const auto options = MakeDefaultFileMoveOptions();
-    const auto op = std::make_shared<nc::ops::Copying>(files, destination.native(), vfs, options);
-    op->ObserveUnticketed(nc::ops::Operation::NotifyAboutFinish, [=] {
-        dispatch_to_main_queue([=] {
-            if( PanelController *const panel = weak_panel ) {
-                [panel hintAboutFilesystemChange];
-                ScheduleRenaming(name, panel);
-            }
+        dispatch_to_main_queue([dir, vfs, name, files, weak_panel] {
+            PanelController *const target = weak_panel;
+            if( target == nil )
+                return;
+            const std::filesystem::path destination = (dir / name).concat("/");
+            const auto options = MakeDefaultFileMoveOptions();
+            const auto op = std::make_shared<nc::ops::Copying>(files, destination.native(), vfs, options);
+            op->ObserveUnticketed(nc::ops::Operation::NotifyAboutFinish, [weak_panel, name] {
+                dispatch_to_main_queue([weak_panel, name] {
+                    if( PanelController *const panel = weak_panel ) {
+                        [panel hintAboutFilesystemChange];
+                        ScheduleRenaming(name, panel);
+                    }
+                });
+            });
+            [target.mainWindowController enqueueOperation:op];
         });
     });
-
-    [_target.mainWindowController enqueueOperation:op];
 }
 
 bool MakeNewNamedFolder::Predicate(PanelController *_target) const

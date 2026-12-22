@@ -4,6 +4,7 @@
 #include <Cocoa/Cocoa.h>
 #include <Utility/FilenameTextStorage.h>
 #include <VFS/VFS.h>
+#include <mutex>
 
 namespace nc::ops {
 
@@ -29,6 +30,7 @@ private:
     static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, const std::string &_prefix);
 
     VFSHostPtr m_VFS;
+    std::mutex m_ListingLock;
     VFSListingPtr m_LastListing;
 };
 

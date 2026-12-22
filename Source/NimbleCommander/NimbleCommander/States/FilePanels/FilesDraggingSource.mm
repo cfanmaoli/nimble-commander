@@ -220,6 +220,11 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
     // Keyed by dragged directory full path with trailing '/' when all items share m_CommonHost.
     ankerl::unordered_dense::set<std::string, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
         m_DraggedDirPaths;
+    // Keyed by parent directory path when all items share m_CommonHost (for O(1) containsItemInDirectory:).
+    ankerl::unordered_dense::set<std::string, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
+        m_ItemDirectoriesSet;
+    // Deduplicated list of native parent directories across dragged items.
+    std::vector<std::string> m_UniqueItemDirectories;
     bool m_HasCommonDirectory;
     bool m_AreAllHostsWriteable;
     bool m_AreAllHostsNative;
@@ -236,6 +241,7 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
 @synthesize commonHost = m_CommonHost;
 @synthesize commonDirectory = m_CommonDirectory;
 @synthesize items = m_Items;
+@synthesize uniqueItemDirectories = m_UniqueItemDirectories;
 @synthesize sourceController = m_SourceController;
 @synthesize prefersCopyByDefault = m_PrefersCopyByDefault;
 @synthesize handledLocally = m_HandledLocally;
@@ -295,6 +301,15 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
             m_AreAllHostsWriteable = false;
     }
 
+    if( m_CommonHost ) {
+        if( m_ItemDirectoriesSet.emplace(_item.Directory()).second )
+            m_UniqueItemDirectories.emplace_back(_item.Directory());
+    }
+    else {
+        m_ItemDirectoriesSet.clear();
+        m_UniqueItemDirectories.clear();
+    }
+
     if( _item.IsDir() ) {
         if( m_CommonHost ) {
             std::string dir_path = _item.Path();
@@ -322,6 +337,8 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
     m_CommonHost = nullptr;
     m_CommonDirectory.clear();
     m_DraggedDirPaths.clear();
+    m_ItemDirectoriesSet.clear();
+    m_UniqueItemDirectories.clear();
     m_HasCommonDirectory = false;
     m_AreAllHostsWriteable = false;
     m_AreAllHostsNative = false;
@@ -349,6 +366,8 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
                 m_CommonDirectory.clear();
         }
         for( const auto &item : m_Items ) {
+            if( m_ItemDirectoriesSet.emplace(item.Directory()).second )
+                m_UniqueItemDirectories.emplace_back(item.Directory());
             if( item.IsDir() ) {
                 std::string dir_path = item.Path();
                 dir_path.push_back('/');
@@ -370,6 +389,8 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
                 m_HasCommonDirectory = false;
                 m_CommonDirectory.clear();
                 m_DraggedDirPaths.clear();
+                m_ItemDirectoriesSet.clear();
+                m_UniqueItemDirectories.clear();
             }
             if( m_HasCommonDirectory && item.Directory() != m_CommonDirectory ) {
                 m_HasCommonDirectory = false;
@@ -379,10 +400,14 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
                 m_AreAllHostsNative = false;
             if( m_AreAllHostsWriteable && !host->IsWritable() )
                 m_AreAllHostsWriteable = false;
-            if( m_CommonHost && item.IsDir() ) {
-                std::string dir_path = item.Path();
-                dir_path.push_back('/');
-                m_DraggedDirPaths.emplace(std::move(dir_path));
+            if( m_CommonHost ) {
+                if( m_ItemDirectoriesSet.emplace(item.Directory()).second )
+                    m_UniqueItemDirectories.emplace_back(item.Directory());
+                if( item.IsDir() ) {
+                    std::string dir_path = item.Path();
+                    dir_path.push_back('/');
+                    m_DraggedDirPaths.emplace(std::move(dir_path));
+                }
             }
         }
     }
@@ -394,6 +419,8 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
         return false;
     if( m_HasCommonDirectory )
         return m_CommonHost == _host && m_CommonDirectory == _dir_path;
+    if( m_CommonHost )
+        return m_CommonHost == _host && m_ItemDirectoriesSet.contains(_dir_path);
     return std::ranges::any_of(
         m_Items, [&](const VFSListingItem &_i) { return _i.Directory() == _dir_path && _i.Host() == _host; });
 }
@@ -507,6 +534,8 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
     m_OnMoveCompleted = nullptr;
     m_Items.clear();
     m_DraggedDirPaths.clear();
+    m_ItemDirectoriesSet.clear();
+    m_UniqueItemDirectories.clear();
     m_CommonHost = nullptr;
     m_CommonDirectory.clear();
     m_HasCommonDirectory = false;

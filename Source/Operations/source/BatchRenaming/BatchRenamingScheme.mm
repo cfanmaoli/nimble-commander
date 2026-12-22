@@ -630,6 +630,13 @@ void BatchRenamingScheme::SetReplacingOptions(NSString *_search_for,
     m_SearchReplace.only_first = _only_first;
     m_SearchReplace.search_in_ext = _search_in_ext;
     m_SearchReplace.use_regexp = _use_regexp;
+    m_SearchReplace.compiled_regex = nil;
+    if( _use_regexp && _search_for != nil && _search_for.length > 0 ) {
+        const NSRegularExpressionOptions rx_opts = _case_sensitive ? 0 : NSRegularExpressionCaseInsensitive;
+        m_SearchReplace.compiled_regex = [NSRegularExpression regularExpressionWithPattern:_search_for
+                                                                                   options:rx_opts
+                                                                                     error:nil];
+    }
 }
 
 void BatchRenamingScheme::SetDefaultCounter(long _start, long _step, unsigned _stripe, unsigned _width)
@@ -735,12 +742,15 @@ NSString *BatchRenamingScheme::FormatTimeYear4(const struct tm &_t)
 
 NSString *BatchRenamingScheme::FormatDate(time_t _t)
 {
-    static const auto formatter = []() {
-        NSDateFormatter *const fmt = [NSDateFormatter new];
-        fmt.dateStyle = NSDateFormatterShortStyle;
-        fmt.timeStyle = NSDateFormatterNoStyle;
-        return fmt;
-    }();
+    NSMutableDictionary *const thread_dict = NSThread.currentThread.threadDictionary;
+    static NSString *const key = @"nc.ops.BatchRenaming.DateFormatter";
+    NSDateFormatter *formatter = thread_dict[key];
+    if( formatter == nil ) {
+        formatter = [NSDateFormatter new];
+        formatter.dateStyle = NSDateFormatterShortStyle;
+        formatter.timeStyle = NSDateFormatterNoStyle;
+        thread_dict[key] = formatter;
+    }
 
     NSMutableString *const str =
         [formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:static_cast<double>(_t)]].mutableCopy;
@@ -752,12 +762,15 @@ NSString *BatchRenamingScheme::FormatDate(time_t _t)
 
 NSString *BatchRenamingScheme::FormatTime(time_t _t)
 {
-    static const auto formatter = []() {
-        NSDateFormatter *const fmt = [NSDateFormatter new];
-        fmt.dateStyle = NSDateFormatterNoStyle;
-        fmt.timeStyle = NSDateFormatterShortStyle;
-        return fmt;
-    }();
+    NSMutableDictionary *const thread_dict = NSThread.currentThread.threadDictionary;
+    static NSString *const key = @"nc.ops.BatchRenaming.TimeFormatter";
+    NSDateFormatter *formatter = thread_dict[key];
+    if( formatter == nil ) {
+        formatter = [NSDateFormatter new];
+        formatter.dateStyle = NSDateFormatterNoStyle;
+        formatter.timeStyle = NSDateFormatterShortStyle;
+        thread_dict[key] = formatter;
+    }
 
     NSMutableString *const str =
         [formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:static_cast<double>(_t)]].mutableCopy;
@@ -772,13 +785,6 @@ NSString *BatchRenamingScheme::DoSearchReplace(const ReplaceOptions &_opts, NSSt
     if( _opts.search_for == nil || _opts.search_for.length == 0 || _opts.replace_with == nil )
         return _source;
 
-    NSStringCompareOptions opts = 0;
-
-    if( !_opts.case_sensitive )
-        opts |= NSCaseInsensitiveSearch;
-    if( _opts.use_regexp )
-        opts |= NSRegularExpressionSearch;
-
     NSRange range = NSMakeRange(0, _source.length);
     if( !_opts.search_in_ext ) {
         static const auto cs = [NSCharacterSet characterSetWithCharactersInString:@"."];
@@ -787,6 +793,26 @@ NSString *BatchRenamingScheme::DoSearchReplace(const ReplaceOptions &_opts, NSSt
         if( has_ext )
             range = NSMakeRange(0, r.location);
     }
+
+    if( _opts.use_regexp ) {
+        NSRegularExpression *const regex = _opts.compiled_regex;
+        if( regex == nil )
+            return _source;
+        if( !_opts.only_first ) {
+            return [regex stringByReplacingMatchesInString:_source
+                                                   options:0
+                                                     range:range
+                                              withTemplate:_opts.replace_with];
+        }
+        const NSRange match = [regex rangeOfFirstMatchInString:_source options:0 range:range];
+        if( match.location != NSNotFound )
+            return [_source stringByReplacingCharactersInRange:match withString:_opts.replace_with];
+        return _source;
+    }
+
+    NSStringCompareOptions opts = 0;
+    if( !_opts.case_sensitive )
+        opts |= NSCaseInsensitiveSearch;
 
     NSString *result = _source;
     if( !_opts.only_first ) {

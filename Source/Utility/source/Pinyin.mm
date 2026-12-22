@@ -1,17 +1,136 @@
 // Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include <Utility/Pinyin.h>
+#include <Base/UnorderedUtil.h>
+#include <ankerl/unordered_dense.h>
 #include <algorithm>
 #include <cctype>
+#include <list>
 #include <ranges>
-#include <unordered_map>
+#include <string_view>
 
 namespace nc::utility {
 
 namespace {
 
-constexpr size_t g_MaxCompactCacheEntries = 8192;
-constexpr size_t g_MaxPreservingCacheEntries = 4096;
+constexpr size_t g_MaxCompactCacheEntries = 32768;
+constexpr size_t g_MaxPreservingCacheEntries = 8192;
+constexpr size_t g_MaxRunCacheEntries = 65536;
+
+// Bounded LRU cache whose stored values live inside std::list nodes, so references returned
+// to callers (e.g. PinyinInitialsWithSources) remain stable across subsequent insertions/evictions.
+template <typename Key, typename Value, typename Hash = std::hash<Key>, typename Equal = std::equal_to<Key>>
+class ThreadLocalLRU
+{
+public:
+    explicit ThreadLocalLRU(size_t _cap) : m_Cap(_cap) {}
+
+    template <typename LookupKey>
+    const Value *Find(const LookupKey &_key) noexcept
+    {
+        const auto it = m_Index.find(_key);
+        if( it == m_Index.end() )
+            return nullptr;
+        m_Entries.splice(m_Entries.begin(), m_Entries, it->second);
+        return &it->second->second;
+    }
+
+    const Value &Put(Key _key, Value _value) noexcept
+    {
+        if( const auto it = m_Index.find(_key); it != m_Index.end() ) {
+            it->second->second = std::move(_value);
+            m_Entries.splice(m_Entries.begin(), m_Entries, it->second);
+            return it->second->second;
+        }
+        if( m_Entries.size() >= m_Cap ) {
+            auto last = std::prev(m_Entries.end());
+            m_Index.erase(last->first);
+            m_Entries.erase(last);
+        }
+        m_Entries.emplace_front(std::move(_key), std::move(_value));
+        m_Index.emplace(m_Entries.front().first, m_Entries.begin());
+        return m_Entries.front().second;
+    }
+
+private:
+    using ListT = std::list<std::pair<Key, Value>>;
+    using IterT = typename ListT::iterator;
+    size_t m_Cap;
+    ListT m_Entries;
+    ankerl::unordered_dense::map<Key, IterT, Hash, Equal> m_Index;
+};
+
+struct U16StringHashEqual {
+    using is_transparent = void;
+    size_t operator()(std::u16string_view _sv) const noexcept { return std::hash<std::u16string_view>{}(_sv); }
+    size_t operator()(const std::u16string &_s) const noexcept { return std::hash<std::u16string_view>{}(_s); }
+    bool operator()(std::u16string_view _a, std::u16string_view _b) const noexcept { return _a == _b; }
+};
+
+bool HasIdeograph(NSString *_text) noexcept
+{
+    if( _text == nil )
+        return false;
+    const NSUInteger len = _text.length;
+    if( len == 0 )
+        return false;
+    const CFStringRef cf = (__bridge CFStringRef)_text;
+    if( const UniChar *const ptr = CFStringGetCharactersPtr(cf) ) {
+        for( NSUInteger i = 0; i < len; ++i ) {
+            if( IsIdeograph(static_cast<char16_t>(ptr[i])) )
+                return true;
+        }
+        return false;
+    }
+    UniChar buf[128];
+    for( NSUInteger pos = 0; pos < len; pos += 128 ) {
+        const NSUInteger chunk = std::min<NSUInteger>(128, len - pos);
+        CFStringGetCharacters(cf, CFRangeMake(static_cast<CFIndex>(pos), static_cast<CFIndex>(chunk)), buf);
+        for( NSUInteger i = 0; i < chunk; ++i ) {
+            if( IsIdeograph(static_cast<char16_t>(buf[i])) )
+                return true;
+        }
+    }
+    return false;
+}
+
+const std::string &TransliterateIdeographRunInitials(const char16_t *_data, size_t _len) noexcept
+{
+    [[clang::no_destroy]] static thread_local ThreadLocalLRU<std::u16string,
+                                                             std::string,
+                                                             U16StringHashEqual,
+                                                             U16StringHashEqual> run_cache{g_MaxRunCacheEntries};
+    const std::u16string_view run_sv{_data, _len};
+    if( const std::string *const hit = run_cache.Find(run_sv) )
+        return *hit;
+
+    std::string initials;
+    NSString *const run = [NSString stringWithCharacters:reinterpret_cast<const unichar *>(_data) length:_len];
+    NSMutableString *const latin = [run mutableCopy];
+    const bool ok =
+        CFStringTransform((__bridge CFMutableStringRef)latin, nullptr, kCFStringTransformToLatin, false) &&
+        CFStringTransform((__bridge CFMutableStringRef)latin, nullptr, kCFStringTransformStripCombiningMarks, false);
+    if( ok ) {
+        const NSUInteger latin_len = latin.length;
+        initials.reserve(std::min<size_t>(_len, latin_len));
+        bool at_word_start = true;
+        for( NSUInteger i = 0; i < latin_len; ++i ) {
+            unichar ch = [latin characterAtIndex:i];
+            if( ch == ' ' ) {
+                at_word_start = true;
+                continue;
+            }
+            if( at_word_start ) {
+                if( ch >= 'A' && ch <= 'Z' )
+                    ch = static_cast<unichar>(ch + ('a' - 'A'));
+                if( ch >= 'a' && ch <= 'z' )
+                    initials.push_back(static_cast<char>(ch));
+                at_word_start = false;
+            }
+        }
+    }
+    return run_cache.Put(std::u16string{run_sv}, std::move(initials));
+}
 
 bool BuildCompactInitials(NSString *_text, PinyinInitials &_out) noexcept
 {
@@ -20,13 +139,28 @@ bool BuildCompactInitials(NSString *_text, PinyinInitials &_out) noexcept
     if( _text == nil )
         return false;
 
-    bool any_ideograph = false;
     const NSUInteger len = _text.length;
-    NSUInteger idx = 0;
+    if( len == 0 )
+        return false;
+
+    std::u16string buf;
+    const char16_t *chars = nullptr;
+    const CFStringRef cf = (__bridge CFStringRef)_text;
+    if( const UniChar *const ptr = CFStringGetCharactersPtr(cf) ) {
+        chars = reinterpret_cast<const char16_t *>(ptr);
+    }
+    else {
+        buf.resize(len);
+        CFStringGetCharacters(cf, CFRangeMake(0, static_cast<CFIndex>(len)), reinterpret_cast<UniChar *>(buf.data()));
+        chars = buf.data();
+    }
+
+    bool any_ideograph = false;
+    size_t idx = 0;
     while( idx < len ) {
-        const unichar c = [_text characterAtIndex:idx];
-        if( !IsIdeograph(static_cast<char16_t>(c)) ) {
-            if( (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ) {
+        const char16_t c = chars[idx];
+        if( !IsIdeograph(c) ) {
+            if( (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z') ) {
                 _out.text += static_cast<char>(std::tolower(static_cast<int>(c)));
                 _out.sources.push_back(static_cast<unsigned>(idx));
             }
@@ -34,29 +168,16 @@ bool BuildCompactInitials(NSString *_text, PinyinInitials &_out) noexcept
             continue;
         }
 
-        NSUInteger end = idx;
-        while( end < len && IsIdeograph(static_cast<char16_t>([_text characterAtIndex:end])) )
+        size_t end = idx;
+        while( end < len && IsIdeograph(chars[end]) )
             ++end;
-        const NSUInteger run_len = end - idx;
-
-        NSString *const run = [_text substringWithRange:NSMakeRange(idx, run_len)];
-        NSMutableString *const latin = [run mutableCopy];
-        const bool transliterated =
-            CFStringTransform((__bridge CFMutableStringRef)latin, nullptr, kCFStringTransformToLatin, false) &&
-            CFStringTransform(
-                (__bridge CFMutableStringRef)latin, nullptr, kCFStringTransformStripCombiningMarks, false);
-        if( transliterated ) {
+        const size_t run_len = end - idx;
+        const std::string &run_initials = TransliterateIdeographRunInitials(chars + idx, run_len);
+        if( !run_initials.empty() ) {
             any_ideograph = true;
-            NSArray<NSString *> *const syllables = [[latin lowercaseString] componentsSeparatedByString:@" "];
-            for( NSUInteger i = 0; i < syllables.count; ++i ) {
-                NSString *const syllable = syllables[i];
-                if( syllable.length == 0 )
-                    continue;
-                const unichar first = [syllable characterAtIndex:0];
-                if( first >= 'a' && first <= 'z' ) {
-                    _out.text += static_cast<char>(first);
-                    _out.sources.push_back(static_cast<unsigned>(idx + std::min(i, run_len - 1)));
-                }
+            for( size_t i = 0; i < run_initials.size(); ++i ) {
+                _out.text += run_initials[i];
+                _out.sources.push_back(static_cast<unsigned>(idx + std::min(i, run_len - 1)));
             }
         }
         idx = end;
@@ -105,12 +226,12 @@ std::u16string PinyinInitialsPreservingNonIdeographs(std::u16string_view _folded
     if( !std::ranges::any_of(_folded, IsIdeograph) )
         return {};
 
-    [[clang::no_destroy]] static thread_local std::unordered_map<std::u16string, std::u16string> cache;
-    std::u16string key{_folded};
-    if( const auto it = cache.find(key); it != cache.end() )
-        return it->second;
-    if( cache.size() >= g_MaxPreservingCacheEntries )
-        cache.clear();
+    [[clang::no_destroy]] static thread_local ThreadLocalLRU<std::u16string,
+                                                             std::u16string,
+                                                             U16StringHashEqual,
+                                                             U16StringHashEqual> cache{g_MaxPreservingCacheEntries};
+    if( const std::u16string *const hit = cache.Find(_folded) )
+        return *hit;
 
     std::u16string out;
     out.reserve(_folded.size());
@@ -129,47 +250,40 @@ std::u16string PinyinInitialsPreservingNonIdeographs(std::u16string_view _folded
         while( end < len && IsIdeograph(_folded[end]) )
             ++end;
 
-        NSString *const run = [NSString stringWithCharacters:reinterpret_cast<const unichar *>(_folded.data() + idx)
-                                                      length:end - idx];
-        NSMutableString *const latin = [run mutableCopy];
-        const bool ok =
-            CFStringTransform((__bridge CFMutableStringRef)latin, nullptr, kCFStringTransformToLatin, false) &&
-            CFStringTransform(
-                (__bridge CFMutableStringRef)latin, nullptr, kCFStringTransformStripCombiningMarks, false);
-        if( ok ) {
-            NSArray<NSString *> *const syllables = [[latin lowercaseString] componentsSeparatedByString:@" "];
-            for( NSString *syllable in syllables ) {
-                if( syllable.length == 0 )
-                    continue;
-                const unichar first = [syllable characterAtIndex:0];
-                if( first >= 'a' && first <= 'z' ) {
-                    out.push_back(static_cast<char16_t>(first));
-                    any_transliterated = true;
-                }
-            }
+        const std::string &run_initials = TransliterateIdeographRunInitials(_folded.data() + idx, end - idx);
+        for( const char ch : run_initials ) {
+            out.push_back(static_cast<char16_t>(ch));
+            any_transliterated = true;
         }
         idx = end;
     }
 
     if( !any_transliterated )
         out.clear();
-    cache.emplace(std::move(key), out);
-    return out;
+    return cache.Put(std::u16string{_folded}, std::move(out));
 }
 
 const PinyinInitials &PinyinInitialsWithSources(NSString *_text) noexcept
 {
-    [[clang::no_destroy]] static thread_local std::unordered_map<std::string, PinyinInitials> cache;
-    const char *const utf8 = _text != nil ? _text.UTF8String : nullptr;
-    std::string key = utf8 != nullptr ? utf8 : "";
-    if( const auto it = cache.find(key); it != cache.end() )
-        return it->second;
-    if( cache.size() >= g_MaxCompactCacheEntries )
-        cache.clear();
+    [[clang::no_destroy]] static const PinyinInitials empty{};
+    if( _text == nil || _text.length == 0 || !HasIdeograph(_text) )
+        return empty;
+
+    [[clang::no_destroy]] static thread_local ThreadLocalLRU<std::string,
+                                                             PinyinInitials,
+                                                             UnorderedStringHashEqual,
+                                                             UnorderedStringHashEqual> cache{g_MaxCompactCacheEntries};
+    const char *const utf8 = _text.UTF8String;
+    if( utf8 == nullptr )
+        return empty;
+    const std::string_view key_sv{utf8};
+    if( const PinyinInitials *const hit = cache.Find(key_sv) )
+        return *hit;
+
     PinyinInitials value;
     if( !BuildCompactInitials(_text, value) )
-        value = PinyinInitials{};
-    return cache.emplace(std::move(key), std::move(value)).first->second;
+        return empty;
+    return cache.Put(std::string{key_sv}, std::move(value));
 }
 
 std::string PinyinInitialsForText(NSString *_text) noexcept

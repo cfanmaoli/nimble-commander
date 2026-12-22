@@ -5,9 +5,14 @@
 #include <NimbleCommander/States/FilePanels/PanelController.h>
 #include <Utility/StringExtras.h>
 #include <Utility/ObjCpp.h>
+#include <Base/dispatch_cpp.h>
 #include <algorithm>
+#include <atomic>
+#include <memory>
 
 static const auto g_StateGoToKey = "filePanel.goToSheetLastPath";
+static constexpr size_t g_MaxCompletionMenuItems = 200;
+static constexpr size_t g_MaxCustomFolderIconItems = 16;
 
 static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, const std::string &_prefix)
 {
@@ -50,6 +55,8 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
     std::function<void()> m_Handler; // return VFS error code
     VFSListingPtr m_LastListing;
     std::string m_RequestedPath;
+    uint64_t m_CompletionGeneration;
+    std::shared_ptr<std::atomic_bool> m_CompletionCancel;
 }
 @synthesize requestedPath = m_RequestedPath;
 @synthesize panel;
@@ -167,8 +174,23 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
         }];
 }
 
+- (void)cancelPendingCompletion
+{
+    ++m_CompletionGeneration;
+    if( m_CompletionCancel ) {
+        m_CompletionCancel->store(true, std::memory_order_release);
+        m_CompletionCancel.reset();
+    }
+}
+
+- (void)dealloc
+{
+    [self cancelPendingCompletion];
+}
+
 - (IBAction)OnGo:(id) [[maybe_unused]] sender
 {
+    [self cancelPendingCompletion];
     m_RequestedPath = self.Text.stringValue.fileSystemRepresentationSafe;
     m_Handler();
 }
@@ -186,12 +208,33 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
 
 - (IBAction)OnCancel:(id) [[maybe_unused]] sender
 {
+    [self cancelPendingCompletion];
     [self.window.sheetParent endSheet:self.window returnCode:NSModalResponseStop];
 }
 
 - (void)controlTextDidChange:(NSNotification *) [[maybe_unused]] notification
 {
+    [self cancelPendingCompletion];
     self.GoButton.enabled = self.Text.stringValue.length > 0;
+}
+
+- (void)presentCompletionsForListing:(const VFSListingPtr &)_listing prefix:(const std::string &)_prefix
+{
+    auto inds = ListDirsWithPrefix(*_listing, _prefix);
+    if( inds.empty() ) {
+        NSBeep();
+        return;
+    }
+
+    if( inds.size() == 1 ) {
+        [self updateUserInputWithAutocompetion:_listing->Filename(inds.front())];
+    }
+    else {
+        auto menu = [self buildMenuWithElements:inds ofListing:*_listing];
+        [menu popUpMenuPositioningItem:nil
+                            atLocation:NSMakePoint(self.Text.frame.origin.x, self.Text.frame.origin.y - 10)
+                                inView:self.window.contentView];
+    }
 }
 
 - (BOOL)control:(NSControl *) [[maybe_unused]] control
@@ -204,29 +247,50 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
             return true;
         }
 
-        auto p = self.currentDirectory;
-        auto f = self.currentFilename;
-        auto l = [self listingFromDir:p];
-        if( !l ) {
+        const std::string p = self.currentDirectory;
+        const std::string f = self.currentFilename;
+        if( p.empty() ) {
             NSBeep();
             return true;
         }
-
-        auto inds = ListDirsWithPrefix(*l, f);
-        if( inds.empty() ) {
-            NSBeep();
+        const std::string dir_with_slash = p.back() == '/' ? p : p + '/';
+        if( m_LastListing && m_LastListing->Directory() == dir_with_slash ) {
+            [self presentCompletionsForListing:m_LastListing prefix:f];
             return true;
         }
 
-        if( inds.size() == 1 ) {
-            [self updateUserInputWithAutocompetion:l->Filename(inds.front())];
-        }
-        else {
-            auto menu = [self buildMenuWithElements:inds ofListing:*l];
-            [menu popUpMenuPositioningItem:nil
-                                atLocation:NSMakePoint(self.Text.frame.origin.x, self.Text.frame.origin.y - 10)
-                                    inView:self.window.contentView];
-        }
+        [self cancelPendingCompletion];
+        const uint64_t gen = m_CompletionGeneration;
+        auto cancel_flag = std::make_shared<std::atomic_bool>(false);
+        m_CompletionCancel = cancel_flag;
+        const VFSHostPtr vfs = self.panel.vfs;
+        NSString *const original_text = [self.Text.stringValue copy];
+        __weak GoToFolderSheetController *const weak_self = self;
+
+        dispatch_to_background([weak_self, vfs, dir_with_slash, f, gen, cancel_flag, original_text] {
+            if( cancel_flag->load(std::memory_order_acquire) )
+                return;
+            const auto listing = vfs->FetchDirectoryListing(dir_with_slash, VFSFlags::F_NoDotDot, [cancel_flag] {
+                return cancel_flag->load(std::memory_order_acquire);
+            });
+            if( cancel_flag->load(std::memory_order_acquire) )
+                return;
+            dispatch_to_main_queue([weak_self, listing, f, gen, cancel_flag, original_text] {
+                GoToFolderSheetController *const me = weak_self;
+                if( me == nil || me->m_CompletionGeneration != gen || cancel_flag->load(std::memory_order_acquire) ||
+                    !me.window.visible || ![me.Text.stringValue isEqualToString:original_text] ) {
+                    return;
+                }
+                me->m_CompletionCancel.reset();
+                if( listing && *listing ) {
+                    me->m_LastListing = *listing;
+                    [me presentCompletionsForListing:*listing prefix:f];
+                }
+                else {
+                    NSBeep();
+                }
+            });
+        });
 
         return true;
     }
@@ -246,10 +310,16 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
         return [_1st compare:_2nd options:opts] < 0;
     });
 
+    const size_t total = filenames.size();
+    const size_t shown = std::min(total, g_MaxCompletionMenuItems);
+    const bool use_custom_icons = _listing.Host()->IsNativeFS() && shown <= g_MaxCustomFolderIconItems;
+    NSImage *const generic_folder = [NSImage imageNamed:NSImageNameFolder];
+
     NSMenu *menu = [NSMenu new];
     static const auto icon_size = NSMakeSize(NSFont.systemFontSize, NSFont.systemFontSize);
 
-    for( auto i : filenames ) {
+    for( size_t idx = 0; idx < shown; ++idx ) {
+        NSString *const i = filenames[idx];
         NSMenuItem *it = [NSMenuItem new];
         it.title = i;
         it.target = self;
@@ -257,15 +327,26 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
         it.representedObject = i;
 
         NSImage *image = nil;
-        if( _listing.Host()->IsNativeFS() )
+        if( use_custom_icons )
             image = [NSWorkspace.sharedWorkspace
                 iconForFile:[[NSString stringWithUTF8StdString:_listing.Directory()] stringByAppendingString:i]];
         else
-            image = [NSImage imageNamed:NSImageNameFolder];
+            image = generic_folder;
         image.size = icon_size;
         it.image = image;
 
         [menu addItem:it];
+    }
+
+    if( total > shown ) {
+        NSMenuItem *const more = [[NSMenuItem alloc]
+            initWithTitle:[NSString
+                              stringWithFormat:NSLocalizedString(@"… (%zu more)", "Autocomplete overflow indicator"),
+                                               total - shown]
+                   action:nil
+            keyEquivalent:@""];
+        more.enabled = false;
+        [menu addItem:more];
     }
 
     return menu;
@@ -312,32 +393,6 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
         if( path.native().back() != '/' )
             return path.filename().native();
     return "";
-}
-
-// sync operation with simple caching
-- (VFSListingPtr)listingFromDir:(const std::string &)_path
-{
-    if( _path.empty() )
-        return nullptr;
-
-    auto path = _path;
-    if( path.back() != '/' )
-        path += '/';
-
-    if( m_LastListing && m_LastListing->Directory() == path )
-        return m_LastListing;
-
-    if( !self.panel.isUniform )
-        return nullptr;
-    auto vfs = self.panel.vfs;
-
-    const std::expected<VFSListingPtr, nc::Error> listing = vfs->FetchDirectoryListing(path, VFSFlags::F_NoDotDot);
-    if( listing ) {
-        m_LastListing = *listing;
-        return m_LastListing;
-    }
-    else
-        return nullptr;
 }
 
 @end

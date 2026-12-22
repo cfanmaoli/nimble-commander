@@ -42,43 +42,29 @@ static inline SortMode DefaultSortMode()
     return mode;
 }
 
-// returned string IS NOT NULL TERMINATED and MAY CONTAIN ZEROES INSIDE
-// a bit overkill, need to consider some simplier kind of keys
-static std::string LongEntryKey(const VFSListing &_l, unsigned _i)
+static int CompareLongEntries(const VFSListing &_a, unsigned _ai, const VFSListing &_b, unsigned _bi) noexcept
 {
-    // host + dir + filename
-    union {
-        void *v;
-        char b[sizeof(void *)];
-    } host_addr;
-    host_addr.v = _l.Host(_i).get();
-
-    const auto &directory = _l.Directory(_i);
-    const std::string_view filename = _l.Filename(_i);
-
-    std::string key;
-    key.reserve(sizeof(host_addr) + directory.size() + filename.size() + 1);
-    key.append(std::begin(host_addr.b), std::end(host_addr.b));
-    key.append(directory);
-    key.append(filename);
-    return key;
+    const void *const ha = _a.Host(_ai).get();
+    const void *const hb = _b.Host(_bi).get();
+    if( ha != hb )
+        return ha < hb ? -1 : 1;
+    const int dc = _a.Directory(_ai).compare(_b.Directory(_bi));
+    if( dc != 0 )
+        return dc;
+    return _a.Filename(_ai).compare(_b.Filename(_bi));
 }
 
-static std::vector<std::string> ProduceLongKeysForListing(const VFSListing &_l)
+static std::vector<unsigned> ProduceSortedIndirectIndicesForListing(const VFSListing &_l)
 {
-    std::vector<std::string> keys;
-    keys.reserve(_l.Count());
-    for( unsigned i = 0, e = _l.Count(); i != e; ++i )
-        keys.emplace_back(LongEntryKey(_l, i));
-    return keys;
-}
-
-static std::vector<unsigned> ProduceSortedIndirectIndecesForLongKeys(const std::vector<std::string> &_keys)
-{
-    std::vector<unsigned> src_keys_ind(_keys.size());
-    std::ranges::iota(src_keys_ind, 0);
-    std::ranges::sort(src_keys_ind, [&_keys](auto _1, auto _2) { return _keys[_1] < _keys[_2]; });
-    return src_keys_ind;
+    const unsigned count = _l.Count();
+    std::vector<unsigned> indices(count);
+    std::ranges::iota(indices, 0);
+    auto cmp = [&_l](unsigned _1, unsigned _2) { return CompareLongEntries(_l, _1, _l, _2) < 0; };
+    if( count >= 10'000 )
+        pstld::sort(indices.begin(), indices.end(), cmp);
+    else
+        std::ranges::sort(indices, cmp);
+    return indices;
 }
 
 Model::Model() : m_Listing(VFSListing::EmptyListing()), m_CustomSortMode(DefaultSortMode())
@@ -636,31 +622,30 @@ Model::PreparedLoad Model::PrepareReload(const VFSListingPtr &_listing, ReloadSn
         }
     }
     else if( !_listing->IsUniform() && !scratch.m_Listing->IsUniform() ) {
-        auto src_keys = ProduceLongKeysForListing(*scratch.m_Listing);
-        auto src_keys_ind = ProduceSortedIndirectIndecesForLongKeys(src_keys);
-        auto dst_keys = ProduceLongKeysForListing(*_listing);
-        auto dst_keys_ind = ProduceSortedIndirectIndecesForLongKeys(dst_keys);
+        const auto &src_listing = *scratch.m_Listing;
+        const auto &dst_listing = *_listing;
+        auto src_ind = ProduceSortedIndirectIndicesForListing(src_listing);
+        auto dst_ind = ProduceSortedIndirectIndicesForListing(dst_listing);
 
-        // TODO: consider moving into separate algorithm
         unsigned dst_i = 0;
-        const unsigned dst_e = static_cast<unsigned>(dst_keys.size());
+        const unsigned dst_e = static_cast<unsigned>(dst_ind.size());
         unsigned src_i = 0;
-        const unsigned src_e = static_cast<unsigned>(src_keys.size());
+        const unsigned src_e = static_cast<unsigned>(src_ind.size());
         for( ; src_i != src_e && dst_i != dst_e; ++src_i ) {
-            const int src = src_keys_ind[src_i];
-        check2:
-            const int dst = dst_keys_ind[dst_i];
-            const int cmp = src_keys[src].compare(dst_keys[dst]);
-            if( cmp == 0 ) {
-                //                new_vd[ dst ] = m_VolatileData[ src ];
-                UpdateWithExisingVD(new_vd[dst], scratch.m_VolatileData[src]);
-                ++dst_i;
-            }
-            else if( cmp > 0 ) {
-                dst_i++;
-                if( dst_i == dst_e )
+            const unsigned src = src_ind[src_i];
+            while( dst_i != dst_e ) {
+                const unsigned dst = dst_ind[dst_i];
+                const int cmp = CompareLongEntries(src_listing, src, dst_listing, dst);
+                if( cmp == 0 ) {
+                    UpdateWithExisingVD(new_vd[dst], scratch.m_VolatileData[src]);
+                    ++dst_i;
                     break;
-                goto check2;
+                }
+                if( cmp > 0 ) {
+                    ++dst_i;
+                    continue;
+                }
+                break;
             }
         }
     }

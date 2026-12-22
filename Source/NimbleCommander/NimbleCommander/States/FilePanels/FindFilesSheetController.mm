@@ -24,6 +24,9 @@
 #include <cstdio>
 #include <fmt/format.h>
 #include <iostream>
+#include <numeric>
+#include <optional>
+#include <pstld/pstld.h>
 
 static const auto g_StateMaskHistory = "filePanel.findFilesSheet.maskHistory";
 static const auto g_StateTextHistory = "filePanel.findFilesSheet.textHistory";
@@ -130,60 +133,6 @@ private:
     const char *m_Path;
 };
 
-@interface FindFilesSheetFoundItem : NSObject
-@property(nonatomic, readonly) const FindFilesSheetControllerFoundItem &data;
-@property(nonatomic, readonly) NSString *location;
-@property(nonatomic, readonly) NSString *filename;
-@property(nonatomic, readonly) uint64_t size;
-@property(nonatomic, readonly) uint64_t mdate;
-@end
-
-@implementation FindFilesSheetFoundItem {
-    FindFilesSheetControllerFoundItem m_Data;
-    NSString *m_Location;
-    NSString *m_Filename;
-}
-
-- (id)initWithFoundItem:(FindFilesSheetControllerFoundItem &&)_item
-{
-    self = [super init];
-    if( self ) {
-        m_Data = std::move(_item);
-    }
-    return self;
-}
-
-- (NSString *)location
-{
-    if( m_Location == nil )
-        m_Location = [NSString stringWithUTF8StdString:m_Data.rel_path];
-    return m_Location;
-}
-
-- (NSString *)filename
-{
-    if( m_Filename == nil )
-        m_Filename = [NSString stringWithUTF8StdString:m_Data.filename];
-    return m_Filename;
-}
-
-- (uint64_t)size
-{
-    return m_Data.st.mode_bits.dir ? std::numeric_limits<uint64_t>::max() : m_Data.st.size;
-}
-
-- (uint64_t)mdate
-{
-    return m_Data.st.mtime.tv_sec;
-}
-
-- (const FindFilesSheetControllerFoundItem &)data
-{
-    return m_Data;
-}
-
-@end
-
 @interface FindFilesSheetSizeToStringTransformer : NSValueTransformer
 @end
 @implementation FindFilesSheetSizeToStringTransformer
@@ -246,7 +195,6 @@ private:
 @property(nonatomic) NSSearchField *textSearchField;
 @property(nonatomic) NSTextField *LookingIn;
 @property(nonatomic) NSTableView *TableView;
-@property(nonatomic) NSArrayController *ArrayController;
 @property(nonatomic) NSPopUpButton *SizeRelationPopUp;
 @property(nonatomic) NSTextField *SizeTextField;
 @property(nonatomic) NSString *SizeTextFieldValue;
@@ -264,8 +212,6 @@ private:
 @property(nonatomic) NSTextField *invalidTextRegexWarningLabel;
 @property(nonatomic) NSBox *matchPreviewBox;
 @property(nonatomic) NSTextField *matchPreviewField;
-@property(nonatomic) NSMutableArray *FoundItems;
-@property(nonatomic) FindFilesSheetFoundItem *focusedItem; // may be nullptr
 @property(nonatomic) bool focusedItemIsReg;
 @property(nonatomic) bool filenameMaskIsOk;
 @property(nonatomic) bool textRegexIsOk;
@@ -282,6 +228,7 @@ private:
     std::unique_ptr<nc::core::ParallelContentSearch> m_ParallelContentSearch;
     std::mutex m_EngineMutex;
     std::atomic_uint64_t m_SearchGeneration;
+    std::atomic_uint64_t m_SortGeneration;
     NSDateFormatter *m_DateFormatter;
 
     bool m_UIChanged;
@@ -294,8 +241,10 @@ private:
     NSString *m_TextRegexError;
     NSLayoutConstraint *m_MatchPreviewHeightConstraint;
     NSLayoutConstraint *m_MatchPreviewTopConstraint;
-    FindFilesSheetFoundItem *m_FocusedItem;
-    NSMutableArray *m_FoundItems; // is controlled by ArrayController
+    std::optional<FindFilesSheetControllerFoundItem> m_FocusedItem;
+    std::vector<FindFilesSheetControllerFoundItem> m_FoundItems;
+    std::vector<size_t> m_SortedIndices;
+    std::vector<std::pair<std::string, bool>> m_SortSpec;
     FindFilesSheetSizeToStringTransformer *m_SizeTransformer;
     FindFilesSheetTimeToStringTransformer *m_TimeTransformer;
 
@@ -311,10 +260,11 @@ private:
     std::vector<nc::panel::FindFilesMask> m_MaskHistory;
     std::unique_ptr<FindFilesSheetComboHistory> m_TextHistory;
 
-    NSMutableArray *m_FoundItemsBatch;
+    std::mutex m_BatchMutex;
+    std::vector<FindFilesSheetControllerFoundItem> m_PendingBatch;
+    uint64_t m_PendingBatchGeneration;
     std::atomic<size_t> m_QueuedResultsCount;
     NSTimer *m_BatchDrainTimer;
-    nc::base::SerialQueue m_BatchQueue;
     nc::base::DispatchGroup m_StatGroup; // for native VFS
     nc::base::SerialQueue m_StatQueue;   // for custom VFS
 
@@ -322,12 +272,11 @@ private:
     std::mutex m_LookingInPathGuard;
     NSTimer *m_LookingInPathUpdateTimer;
 
-    FindFilesSheetFoundItem *m_DoubleClickedItem;
+    std::optional<FindFilesSheetControllerFoundItem> m_DoubleClickedItem;
     std::function<void(const std::vector<nc::vfs::VFSPath> &_filepaths)> m_OnPanelize;
     std::function<void(const nc::panel::FindFilesSheetViewRequest &)> m_OnView;
 }
 
-@synthesize FoundItems = m_FoundItems;
 @synthesize host = m_Host;
 @synthesize path = m_Path;
 @synthesize onPanelize = m_OnPanelize;
@@ -344,7 +293,6 @@ private:
 @synthesize textSearchField;
 @synthesize LookingIn;
 @synthesize TableView;
-@synthesize ArrayController;
 @synthesize SizeRelationPopUp;
 @synthesize SizeTextField;
 @synthesize SizeTextFieldValue;
@@ -362,7 +310,6 @@ private:
 @synthesize invalidTextRegexWarningLabel;
 @synthesize matchPreviewBox;
 @synthesize matchPreviewField;
-@synthesize focusedItem = m_FocusedItem;
 @synthesize focusedItemIsReg = m_FocusedItemIsReg;
 @synthesize filenameMaskIsOk = m_FilenameMaskIsOk;
 @synthesize textRegexIsOk = m_TextRegexIsOk;
@@ -372,8 +319,10 @@ private:
     self = [super init];
     if( self ) {
         m_FileSearch = std::make_unique<SearchForFiles>();
-        m_FoundItems = [[NSMutableArray alloc] initWithCapacity:4096];
-        m_FoundItemsBatch = [[NSMutableArray alloc] initWithCapacity:4096];
+        m_PendingBatchGeneration = 0;
+        m_SearchGeneration.store(0, std::memory_order_relaxed);
+        m_SortGeneration.store(0, std::memory_order_relaxed);
+        m_SortSpec = {{"location", true}, {"filename", true}, {"size", true}, {"mdate", true}};
         m_SizeTransformer = [[FindFilesSheetSizeToStringTransformer alloc] init];
         m_TimeTransformer = [[FindFilesSheetTimeToStringTransformer alloc] init];
         m_QueuedResultsCount.store(0, std::memory_order_relaxed);
@@ -390,7 +339,7 @@ private:
         m_MaskHistory = nc::panel::LoadFindFilesMasks(StateConfig(), g_StateMaskHistory);
         m_TextHistory = std::make_unique<FindFilesSheetComboHistory>(16, g_StateTextHistory);
         m_UIChanged = true;
-        m_FocusedItem = nil;
+        m_FocusedItem.reset();
         m_FocusedItemIsReg = false;
         m_DidAnySearchStarted = false;
         m_SearchingNow = false;
@@ -412,13 +361,6 @@ private:
 - (void)setSearchingNow:(bool)_searching
 {
     m_SearchingNow = _searching;
-    if( self.isWindowLoaded )
-        [self syncUIState];
-}
-
-- (void)setFocusedItem:(FindFilesSheetFoundItem *)_item
-{
-    m_FocusedItem = _item;
     if( self.isWindowLoaded )
         [self syncUIState];
 }
@@ -449,7 +391,7 @@ private:
     if( !self.isWindowLoaded || self.matchPreviewBox == nil )
         return;
 
-    const bool show = m_LastSearchHadContent && m_FocusedItem != nil && !m_FocusedItem.data.match_snippet.empty();
+    const bool show = m_LastSearchHadContent && m_FocusedItem.has_value() && !m_FocusedItem->match_snippet.empty();
     self.matchPreviewBox.hidden = !show;
     m_MatchPreviewHeightConstraint.constant = show ? 26. : 0.;
     m_MatchPreviewTopConstraint.constant = show ? 6. : 0.;
@@ -460,7 +402,7 @@ private:
         return;
     }
 
-    const auto &data = m_FocusedItem.data;
+    const auto &data = *m_FocusedItem;
     NSString *const count_str =
         data.match_count_capped
             ? [NSString stringWithFormat:@"%llu+", static_cast<unsigned long long>(data.match_count)]
@@ -513,7 +455,7 @@ private:
 - (void)syncUIState
 {
     const bool searching = m_SearchingNow;
-    const NSUInteger count = [self.ArrayController.arrangedObjects count];
+    const size_t count = m_SortedIndices.size();
 
     self.SearchButton.title = searching ? NSLocalizedString(@"Stop", "Find files stop button title")
                                         : NSLocalizedString(@"Search", "Find files search button title");
@@ -525,10 +467,10 @@ private:
 
     self.itemsFoundLabel.hidden = !m_DidAnySearchStarted;
     self.itemsFoundCountLabel.hidden = !m_DidAnySearchStarted;
-    self.itemsFoundCountLabel.stringValue = [NSString stringWithFormat:@"%lu", static_cast<unsigned long>(count)];
+    self.itemsFoundCountLabel.stringValue = [NSString stringWithFormat:@"%zu", count];
 
-    self.ViewButton.enabled = (m_FocusedItem != nil) && m_FocusedItemIsReg;
-    self.GoToButton.enabled = (m_FocusedItem != nil);
+    self.ViewButton.enabled = m_FocusedItem.has_value() && m_FocusedItemIsReg;
+    self.GoToButton.enabled = m_FocusedItem.has_value();
     self.PanelButton.enabled = (count > 0) && !searching;
     self.invalidMaskWarningLabel.hidden = m_FilenameMaskIsOk;
     self.invalidTextRegexWarningLabel.hidden = m_TextRegexIsOk;
@@ -565,15 +507,6 @@ private:
     win.frameAutosaveName = @"FindFilesSheet";
 
     NSView *const content = win.contentView;
-
-    NSArrayController *const ac = [[NSArrayController alloc] init];
-    ac.objectClass = FindFilesSheetFoundItem.class;
-    ac.editable = false;
-    ac.selectsInsertedObjects = false;
-    ac.avoidsEmptySelection = false;
-    ac.automaticallyRearrangesObjects = true;
-    ac.content = m_FoundItems;
-    self.ArrayController = ac;
 
     auto make_right_label = ^(NSString *title) {
       NSTextField *const tf = [NSTextField labelWithString:title];
@@ -1041,13 +974,12 @@ private:
     self.TableView.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
     [self.TableView sizeToFit];
 
-    self.ArrayController.sortDescriptors = @[
+    self.TableView.sortDescriptors = @[
         [NSSortDescriptor sortDescriptorWithKey:@"location" ascending:YES],
         [NSSortDescriptor sortDescriptorWithKey:@"filename" ascending:YES],
         [NSSortDescriptor sortDescriptorWithKey:@"size" ascending:YES],
         [NSSortDescriptor sortDescriptorWithKey:@"mdate" ascending:YES]
     ];
-    self.TableView.sortDescriptors = self.ArrayController.sortDescriptors;
 
     [self updateMasksMenu];
     [self updateMaskSearchFieldPrompt];
@@ -1070,38 +1002,125 @@ private:
     [self syncUIState];
 }
 
+static uint64_t FoundItemSortSize(const FindFilesSheetControllerFoundItem &_item) noexcept
+{
+    return _item.st.mode_bits.dir ? std::numeric_limits<uint64_t>::max() : _item.st.size;
+}
+
+static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
+                             const FindFilesSheetControllerFoundItem &_b,
+                             const std::vector<std::pair<std::string, bool>> &_sort_spec) noexcept
+{
+    for( const auto &[key, ascending] : _sort_spec ) {
+        int c = 0;
+        if( key == "location" )
+            c = _a.rel_path.compare(_b.rel_path);
+        else if( key == "filename" )
+            c = _a.filename.compare(_b.filename);
+        else if( key == "size" ) {
+            const uint64_t sa = FoundItemSortSize(_a);
+            const uint64_t sb = FoundItemSortSize(_b);
+            if( sa < sb )
+                c = -1;
+            else if( sa > sb )
+                c = 1;
+        }
+        else if( key == "mdate" ) {
+            const auto ta = _a.st.mtime.tv_sec;
+            const auto tb = _b.st.mtime.tv_sec;
+            if( ta < tb )
+                c = -1;
+            else if( ta > tb )
+                c = 1;
+        }
+        if( c != 0 )
+            return ascending ? c : -c;
+    }
+    return 0;
+}
+
+- (void)sortResultsWithCompletion:(void (^)())_completion
+{
+    const size_t n = m_FoundItems.size();
+    m_SortedIndices.resize(n);
+    for( size_t i = 0; i < n; ++i )
+        m_SortedIndices[i] = i;
+
+    const uint64_t sort_gen = m_SortGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
+    const auto spec = m_SortSpec;
+    if( n <= 2000 ) {
+        std::ranges::sort(m_SortedIndices, [&](size_t _ai, size_t _bi) {
+            return CompareFoundItems(m_FoundItems[_ai], m_FoundItems[_bi], spec) < 0;
+        });
+        [self.TableView reloadData];
+        [self refreshFocusedItemFromSelection];
+        if( _completion != nil )
+            _completion();
+        return;
+    }
+
+    // Snapshot immutable reference pointers by copying the lightweight sorted metadata vector.
+    auto items_ptr = std::make_shared<std::vector<FindFilesSheetControllerFoundItem>>(m_FoundItems);
+    auto indices = std::move(m_SortedIndices);
+    __weak FindFilesSheetController *const weak_self = self;
+    dispatch_to_background([weak_self,
+                            sort_gen,
+                            spec,
+                            items_ptr = std::move(items_ptr),
+                            indices = std::move(indices),
+                            completion = _completion]() mutable {
+        pstld::sort(indices.begin(), indices.end(), [&](size_t _ai, size_t _bi) {
+            return CompareFoundItems((*items_ptr)[_ai], (*items_ptr)[_bi], spec) < 0;
+        });
+        dispatch_to_main_queue([weak_self, sort_gen, indices = std::move(indices), completion]() mutable {
+            FindFilesSheetController *const me = weak_self;
+            if( me == nil || me->m_SortGeneration.load(std::memory_order_acquire) != sort_gen )
+                return;
+            me->m_SortedIndices = std::move(indices);
+            [me.TableView reloadData];
+            [me refreshFocusedItemFromSelection];
+            if( completion != nil )
+                completion();
+        });
+    });
+}
+
 - (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _table_view
 {
-    return static_cast<NSInteger>([self.ArrayController.arrangedObjects count]);
+    return static_cast<NSInteger>(m_SortedIndices.size());
 }
 
 - (id)tableView:(NSTableView *) [[maybe_unused]] _table_view
     objectValueForTableColumn:(NSTableColumn *)_table_column
                           row:(NSInteger)_row
 {
-    NSArray *const arranged = self.ArrayController.arrangedObjects;
-    if( _row < 0 || static_cast<NSUInteger>(_row) >= arranged.count )
+    if( _row < 0 || static_cast<size_t>(_row) >= m_SortedIndices.size() )
         return nil;
-    FindFilesSheetFoundItem *const item = arranged[_row];
+    const size_t idx = m_SortedIndices[static_cast<size_t>(_row)];
+    if( idx >= m_FoundItems.size() )
+        return nil;
+    const auto &item = m_FoundItems[idx];
     NSString *const ident = _table_column.identifier;
     if( [ident isEqualToString:@"location"] )
-        return item.location;
+        return [NSString stringWithUTF8StdString:item.rel_path];
     if( [ident isEqualToString:@"filename"] )
-        return item.filename;
+        return [NSString stringWithUTF8StdString:item.filename];
     if( [ident isEqualToString:@"size"] )
-        return [m_SizeTransformer transformedValue:@(item.size)];
+        return [m_SizeTransformer transformedValue:@(FoundItemSortSize(item))];
     if( [ident isEqualToString:@"mdate"] )
-        return [m_TimeTransformer transformedValue:@(item.mdate)];
+        return [m_TimeTransformer transformedValue:@(static_cast<uint64_t>(item.st.mtime.tv_sec))];
     return nil;
 }
 
 - (void)tableView:(NSTableView *)_table_view
     sortDescriptorsDidChange:(NSArray<NSSortDescriptor *> *) [[maybe_unused]] _old_descriptors
 {
-    self.ArrayController.sortDescriptors = _table_view.sortDescriptors;
-    [self.ArrayController rearrangeObjects];
-    [_table_view reloadData];
-    [self refreshFocusedItemFromSelection];
+    m_SortSpec.clear();
+    for( NSSortDescriptor *sd in _table_view.sortDescriptors ) {
+        if( sd.key != nil )
+            m_SortSpec.emplace_back(sd.key.UTF8String, sd.ascending);
+    }
+    [self sortResultsWithCompletion:nil];
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item
@@ -1128,12 +1147,12 @@ private:
         }
 
     m_SearchGeneration.fetch_add(1, std::memory_order_acq_rel);
+    m_SortGeneration.fetch_add(1, std::memory_order_acq_rel);
     [m_BatchDrainTimer invalidate];
     m_BatchDrainTimer = nil;
     [m_LookingInPathUpdateTimer invalidate];
     m_LookingInPathUpdateTimer = nil;
-    [self stopSearch];
-    [self waitForSearch];
+    [self detachAndStopSearchEnginesReplaceFileSearch:false];
     self.searchingNow = false;
     m_OnPanelize = nullptr;
     [self endSheet:NSModalResponseOK];
@@ -1146,7 +1165,7 @@ private:
         return true;
     if( m_ParallelContentSearch && m_ParallelContentSearch->IsRunning() )
         return true;
-    return m_FileSearch->IsRunning();
+    return m_FileSearch && m_FileSearch->IsRunning();
 }
 
 - (void)stopSearch
@@ -1156,23 +1175,47 @@ private:
         m_ParallelFileSearch->Stop();
     if( m_ParallelContentSearch )
         m_ParallelContentSearch->Stop();
-    m_FileSearch->Stop();
+    if( m_FileSearch )
+        m_FileSearch->Stop();
 }
 
-- (void)waitForSearch
+- (void)detachAndStopSearchEnginesReplaceFileSearch:(bool)_replace_file_search
 {
     std::unique_ptr<nc::core::ParallelFileSearch> pf;
     std::unique_ptr<nc::core::ParallelContentSearch> pc;
+    std::unique_ptr<SearchForFiles> fs;
     {
         const std::lock_guard lock{m_EngineMutex};
         pf = std::move(m_ParallelFileSearch);
         pc = std::move(m_ParallelContentSearch);
+        if( _replace_file_search ) {
+            fs = std::move(m_FileSearch);
+            m_FileSearch = std::make_unique<SearchForFiles>();
+        }
+        else if( m_FileSearch ) {
+            m_FileSearch->Stop();
+            fs = std::move(m_FileSearch);
+        }
     }
     if( pf )
-        pf->Wait();
+        pf->Stop();
     if( pc )
-        pc->Wait();
-    m_FileSearch->Wait();
+        pc->Stop();
+    if( fs )
+        fs->Stop();
+    if( pf || pc || fs ) {
+        auto pf_sh = std::shared_ptr<nc::core::ParallelFileSearch>(std::move(pf));
+        auto pc_sh = std::shared_ptr<nc::core::ParallelContentSearch>(std::move(pc));
+        auto fs_sh = std::shared_ptr<SearchForFiles>(std::move(fs));
+        dispatch_to_background([pf_sh, pc_sh, fs_sh] {
+            if( pf_sh )
+                pf_sh->Wait();
+            if( pc_sh )
+                pc_sh->Wait();
+            if( fs_sh )
+                fs_sh->Wait();
+        });
+    }
 }
 
 - (void)onSearchFinishedForGeneration:(uint64_t)_generation
@@ -1181,32 +1224,28 @@ private:
     m_StatGroup.Wait();
     m_StatQueue.Wait();
 
-    [self drainBatchForGeneration:_generation];
-    m_BatchQueue.Wait();
-    m_StatQueue.Wait();
-
     dispatch_to_main_queue([=] {
         if( m_SearchGeneration.load(std::memory_order_acquire) != _generation )
             return;
         [m_BatchDrainTimer invalidate];
         m_BatchDrainTimer = nil;
-        self.searchingNow = false;
-        self.ArrayController.automaticallyRearrangesObjects = YES;
-        [self.ArrayController rearrangeObjects];
-        [self.TableView reloadData];
-        [self syncUIState];
-
         [m_LookingInPathUpdateTimer invalidate];
         m_LookingInPathUpdateTimer = nil;
         self.LookingIn.stringValue = @"";
 
-        if( m_FoundItems.count > 0 ) {
-            [self.window makeFirstResponder:self.TableView];
-            [self.TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
-        }
-        [self refreshFocusedItemFromSelection];
-
-        [self setupReturnKey];
+        [self drainBatchForGeneration:_generation reload:false];
+        self.searchingNow = false;
+        [self sortResultsWithCompletion:^{
+          if( self->m_SearchGeneration.load(std::memory_order_acquire) != _generation )
+              return;
+          [self syncUIState];
+          if( !self->m_SortedIndices.empty() ) {
+              [self.window makeFirstResponder:self.TableView];
+              [self.TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+          }
+          [self refreshFocusedItemFromSelection];
+          [self setupReturnKey];
+        }];
     });
 }
 
@@ -1393,18 +1432,22 @@ private:
     m_BatchDrainTimer = nil;
     [m_LookingInPathUpdateTimer invalidate];
     m_LookingInPathUpdateTimer = nil;
-    [self waitForSearch];
     const uint64_t search_gen = m_SearchGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
+    m_SortGeneration.fetch_add(1, std::memory_order_acq_rel);
+    [self detachAndStopSearchEnginesReplaceFileSearch:true];
 
-    NSRange range_all = NSMakeRange(0, [self.ArrayController.arrangedObjects count]);
-    [self.ArrayController removeObjectsAtArrangedObjectIndexes:[NSIndexSet indexSetWithIndexesInRange:range_all]];
+    m_FoundItems.clear();
+    m_SortedIndices.clear();
     [self.TableView reloadData];
-    self.focusedItem = nil;
-    self.focusedItemIsReg = false;
+    m_FocusedItem.reset();
+    m_FocusedItemIsReg = false;
     [self syncUIState];
     m_QueuedResultsCount.store(0, std::memory_order_relaxed);
-    m_BatchQueue.Run([self] { [m_FoundItemsBatch removeAllObjects]; });
-    m_BatchQueue.Wait();
+    {
+        const std::lock_guard lock{m_BatchMutex};
+        m_PendingBatch.clear();
+        m_PendingBatchGeneration = search_gen;
+    }
 
     // by default - clear any all filter
     m_FileSearch->ClearFilters();
@@ -1442,6 +1485,7 @@ private:
 
     m_FileSearch->SetFilterSize(self.searchFilterSizeFromUI);
 
+    SearchForFiles *const current_file_search = m_FileSearch.get();
     const std::string base_rel_prefix = fmt::format("{}{}", m_Host->JunctionPath(), m_Path);
     auto found_with_stat_callback = [=](std::string_view _filename,
                                         const char *_in_path,
@@ -1449,6 +1493,8 @@ private:
                                         CFRange _cont_pos,
                                         const VFSStat *_known_stat,
                                         const ContentMatchMeta *_match_meta) {
+        if( m_SearchGeneration.load(std::memory_order_acquire) != search_gen )
+            return;
         const size_t total_queued = m_QueuedResultsCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if( total_queued > static_cast<size_t>(g_MaximumSearchResults) ) {
             [self stopSearch];
@@ -1473,14 +1519,18 @@ private:
 
         if( _known_stat != nullptr ) {
             it.st = *_known_stat;
-            FindFilesSheetFoundItem *const item = [[FindFilesSheetFoundItem alloc] initWithFoundItem:std::move(it)];
-            m_BatchQueue.Run([self, item] { [m_FoundItemsBatch addObject:item]; });
+            const std::lock_guard lock{m_BatchMutex};
+            if( m_PendingBatchGeneration == search_gen )
+                m_PendingBatch.push_back(std::move(it));
         }
         else {
-            auto stat_block = [self, it = std::move(it)]() mutable {
+            auto stat_block = [self, search_gen, it = std::move(it)]() mutable {
+                if( m_SearchGeneration.load(std::memory_order_acquire) != search_gen )
+                    return;
                 it.st = it.host->Stat(it.full_filename, 0).value_or(VFSStat{});
-                FindFilesSheetFoundItem *const item = [[FindFilesSheetFoundItem alloc] initWithFoundItem:std::move(it)];
-                m_BatchQueue.Run([self, item] { [m_FoundItemsBatch addObject:item]; });
+                const std::lock_guard lock{m_BatchMutex};
+                if( m_PendingBatchGeneration == search_gen )
+                    m_PendingBatch.push_back(std::move(it));
             };
 
             if( _in_host.IsNativeFS() )
@@ -1497,12 +1547,17 @@ private:
     };
     auto finish_callback = [self, search_gen] { [self onSearchFinishedForGeneration:search_gen]; };
     auto lookin_in_callback = [=](const char *_path, VFSHost &_in_host) {
+        if( m_SearchGeneration.load(std::memory_order_acquire) != search_gen )
+            return;
         auto verbose_path = _in_host.MakePathVerbose(_path);
         const auto lock = std::lock_guard{m_LookingInPathGuard};
         m_LookingInPath = std::move(verbose_path);
     };
     auto spawn_archive_callback = [=](const char *_for_path, VFSHost &_in_host) -> VFSHostPtr {
-        return [self spawnArchiveFromPath:_for_path inVFS:_in_host.SharedPtr()];
+        return [self spawnArchiveFromPath:_for_path
+                                    inVFS:_in_host.SharedPtr()
+                                searchGen:search_gen
+                                   search:current_file_search];
     };
     // The options, the filters and the host decide which implementation runs. Both feed the same
     // found/finish/looking-in callbacks, so the rest of the dialog doesn't care.
@@ -1542,7 +1597,6 @@ private:
     if( started ) {
         self.didAnySearchStarted = true;
         m_UIChanged = false;
-        self.ArrayController.automaticallyRearrangesObjects = NO;
         m_BatchDrainTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 // 0.5 sec update
                                                              target:self
                                                            selector:@selector(UpdateByTimer:)
@@ -1559,7 +1613,10 @@ private:
     }
 }
 
-- (VFSHostPtr)spawnArchiveFromPath:(const char *)_path inVFS:(const VFSHostPtr &)_host
+- (VFSHostPtr)spawnArchiveFromPath:(const char *)_path
+                             inVFS:(const VFSHostPtr &)_host
+                         searchGen:(uint64_t)_search_gen
+                            search:(SearchForFiles *)_search
 {
     const std::string_view extension = nc::utility::PathManip::Extension(_path);
     if( extension.empty() )
@@ -1568,8 +1625,12 @@ private:
     if( !nc::panel::IsExtensionInArchivesWhitelist(extension) )
         return nullptr;
 
-    auto host =
-        nc::vfs::VFSArchiveProxy::OpenFileAsArchive(_path, _host, nullptr, [&] { return m_FileSearch->IsStopped(); });
+    __weak FindFilesSheetController *const weak_self = self;
+    auto host = nc::vfs::VFSArchiveProxy::OpenFileAsArchive(_path, _host, nullptr, [weak_self, _search_gen, _search] {
+        FindFilesSheetController *const strong_self = weak_self;
+        return strong_self == nil || strong_self->m_SearchGeneration.load(std::memory_order_acquire) != _search_gen ||
+               _search == nullptr || _search->IsStopped();
+    });
     if( host )
         if( self.vfsInstanceManager )
             self.vfsInstanceManager->TameVFS(host);
@@ -1587,64 +1648,78 @@ private:
     self.LookingIn.stringValue = new_title;
 }
 
-- (void)drainBatchForGeneration:(uint64_t)_generation
+- (void)drainBatchForGeneration:(uint64_t)_generation reload:(bool)_reload
 {
-    m_BatchQueue.Run([=] {
-        if( m_FoundItemsBatch.count == 0 )
-            return; // nothing to add
+    dispatch_assert_main_queue();
+    if( m_SearchGeneration.load(std::memory_order_acquire) != _generation )
+        return;
 
-        NSArray *const temp = m_FoundItemsBatch;
-        m_FoundItemsBatch = [[NSMutableArray alloc] initWithCapacity:4096];
+    std::vector<FindFilesSheetControllerFoundItem> batch;
+    {
+        const std::lock_guard lock{m_BatchMutex};
+        if( m_PendingBatchGeneration != _generation || m_PendingBatch.empty() )
+            return;
+        batch.swap(m_PendingBatch);
+    }
 
-        dispatch_to_main_queue([=] {
-            if( m_SearchGeneration.load(std::memory_order_acquire) != _generation )
-                return;
-            [self.ArrayController addObjects:temp];
-            [self.TableView reloadData];
-            [self syncUIState];
-        });
-    });
+    const size_t base = m_FoundItems.size();
+    m_FoundItems.reserve(base + batch.size());
+    m_SortedIndices.reserve(m_SortedIndices.size() + batch.size());
+    for( size_t i = 0; i < batch.size(); ++i ) {
+        m_FoundItems.push_back(std::move(batch[i]));
+        m_SortedIndices.push_back(base + i);
+    }
+
+    if( _reload ) {
+        [self.TableView reloadData];
+        [self syncUIState];
+    }
 }
 
 - (void)UpdateByTimer:(NSTimer *) [[maybe_unused]] theTimer
 {
-    [self drainBatchForGeneration:m_SearchGeneration.load(std::memory_order_acquire)];
+    [self drainBatchForGeneration:m_SearchGeneration.load(std::memory_order_acquire) reload:true];
 }
 
 - (const FindFilesSheetControllerFoundItem *)selectedItem
 {
-    if( m_DoubleClickedItem == nil )
+    if( !m_DoubleClickedItem.has_value() )
         return nullptr;
-    return &m_DoubleClickedItem.data;
+    return &(*m_DoubleClickedItem);
 }
 
 - (IBAction)doubleClick:(id) [[maybe_unused]] table
 {
     NSInteger row = [self.TableView clickedRow];
-    if( row < 0 || row >= self.TableView.numberOfRows )
+    if( row < 0 || static_cast<size_t>(row) >= m_SortedIndices.size() )
         return;
-    FindFilesSheetFoundItem *item = [self.ArrayController.arrangedObjects objectAtIndex:row];
-    m_DoubleClickedItem = item;
+    const size_t idx = m_SortedIndices[static_cast<size_t>(row)];
+    if( idx >= m_FoundItems.size() )
+        return;
+    m_DoubleClickedItem = m_FoundItems[idx];
     [self OnClose:self];
 }
 
 - (void)refreshFocusedItemFromSelection
 {
-    NSInteger row = [self.TableView selectedRow];
-    if( row >= 0 && static_cast<NSUInteger>(row) < [self.ArrayController.arrangedObjects count] ) {
-        id selected_object = [self.ArrayController.arrangedObjects objectAtIndex:row];
-        self.focusedItem = nc::objc_cast<FindFilesSheetFoundItem>(selected_object);
+    const NSInteger row = [self.TableView selectedRow];
+    if( row >= 0 && static_cast<size_t>(row) < m_SortedIndices.size() ) {
+        const size_t idx = m_SortedIndices[static_cast<size_t>(row)];
+        if( idx < m_FoundItems.size() ) {
+            m_FocusedItem = m_FoundItems[idx];
+            m_FocusedItemIsReg = (m_FocusedItem->st.mode & S_IFMT) == S_IFREG;
+        }
+        else {
+            m_FocusedItem.reset();
+            m_FocusedItemIsReg = false;
+        }
     }
     else {
-        self.focusedItem = nil;
+        m_FocusedItem.reset();
+        m_FocusedItemIsReg = false;
     }
-
-    if( self.focusedItem ) {
-        self.focusedItemIsReg = (self.focusedItem.data.st.mode & S_IFMT) == S_IFREG;
-    }
-    else {
-        self.focusedItemIsReg = false;
-    }
+    if( self.isWindowLoaded )
+        [self syncUIState];
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] aNotification
@@ -1654,8 +1729,8 @@ private:
 
 - (IBAction)OnGoToFile:(id) [[maybe_unused]] sender
 {
-    if( self.focusedItem ) {
-        m_DoubleClickedItem = self.focusedItem;
+    if( m_FocusedItem.has_value() ) {
+        m_DoubleClickedItem = m_FocusedItem;
         [self OnClose:self];
     }
 }
@@ -1677,13 +1752,13 @@ private:
         return;
 
     const auto row_index = self.TableView.selectedRow;
-    if( row_index < 0 )
+    if( row_index < 0 || static_cast<size_t>(row_index) >= m_SortedIndices.size() )
+        return;
+    const size_t idx = m_SortedIndices[static_cast<size_t>(row_index)];
+    if( idx >= m_FoundItems.size() )
         return;
 
-    const auto found_item =
-        nc::objc_cast<FindFilesSheetFoundItem>([self.ArrayController.arrangedObjects objectAtIndex:row_index]);
-
-    const FindFilesSheetControllerFoundItem &data = found_item.data;
+    const FindFilesSheetControllerFoundItem &data = m_FoundItems[idx];
 
     auto request = FindFilesSheetViewRequest{};
     request.vfs = data.host;
@@ -1776,8 +1851,11 @@ private:
 {
     if( m_OnPanelize ) {
         std::vector<nc::vfs::VFSPath> results;
-        for( FindFilesSheetFoundItem *item in self.ArrayController.arrangedObjects ) {
-            auto &data = item.data;
+        results.reserve(m_SortedIndices.size());
+        for( const size_t idx : m_SortedIndices ) {
+            if( idx >= m_FoundItems.size() )
+                continue;
+            const auto &data = m_FoundItems[idx];
             results.emplace_back(data.host, data.full_filename);
         }
 
@@ -1794,7 +1872,7 @@ private:
 
     [self clearReturnKey];
 
-    if( m_FoundItems.count > 0 && !m_UIChanged ) {
+    if( !m_FoundItems.empty() && !m_UIChanged ) {
         self.GoToButton.keyEquivalent = @"\r";
     }
     else {

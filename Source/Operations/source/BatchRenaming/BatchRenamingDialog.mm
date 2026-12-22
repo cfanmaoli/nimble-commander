@@ -15,6 +15,8 @@ using namespace nc::base::keycodes;
 #include <Base/UnorderedUtil.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 
 static NSString *_Nonnull const g_BatchRenamingDialogTableViewDataType =
     @"com.magnumbytes.nc.ops.BatchRenameSheetControllerPrivateTableViewDataType";
@@ -151,8 +153,11 @@ using SourceReverseMappingStorage =
     std::vector<nc::ops::BatchRenamingScheme::FileInfo> m_FileInfos;
     SourceReverseMappingStorage m_SourceReverseMapping;
 
-    std::vector<NSTextField *> m_LabelsBefore;
-    std::vector<NSTextField *> m_LabelsAfter;
+    std::vector<NSString *> m_RenamedNames;
+    std::vector<bool> m_RowValid;
+    bool m_HasSyntaxError;
+    uint64_t m_PreviewGeneration;
+    std::shared_ptr<std::atomic<uint64_t>> m_LatestGeneration;
 
     NSPopover *m_Popover;
     int m_CounterStartsAt;
@@ -202,36 +207,23 @@ using SourceReverseMappingStorage =
         if( _items.empty() )
             throw std::logic_error("empty files list");
 
+        m_FileInfos.reserve(_items.size());
+        m_ResultSource.reserve(_items.size());
+        m_RenamedNames.reserve(_items.size());
+        m_RowValid.assign(_items.size(), true);
+        m_HasSyntaxError = false;
+        m_PreviewGeneration = 0;
+        m_LatestGeneration = std::make_shared<std::atomic<uint64_t>>(0);
+
         for( auto &entry : _items ) {
             m_FileInfos.emplace_back(entry);
             m_ResultSource.emplace_back(entry.Directory() + std::string{entry.Filename()});
+            m_RenamedNames.emplace_back(entry.FilenameNS());
         }
 
+        m_SourceReverseMapping.reserve(m_FileInfos.size());
         for( size_t i = 0; i != m_FileInfos.size(); ++i )
             m_SourceReverseMapping.emplace(m_FileInfos[i].filename.UTF8String, i);
-
-        for( auto &e : _items ) {
-
-            {
-                NSTextField *tf = [[NSTextField alloc] initWithFrame:NSRect()];
-                tf.stringValue = e.FilenameNS();
-                tf.bordered = false;
-                tf.editable = false;
-                tf.drawsBackground = false;
-                static_cast<NSTextFieldCell *>(tf.cell).lineBreakMode = NSLineBreakByTruncatingTail;
-                m_LabelsBefore.emplace_back(tf);
-            }
-
-            {
-                NSTextField *tf = [[NSTextField alloc] initWithFrame:NSRect()];
-                tf.stringValue = e.FilenameNS();
-                tf.bordered = false;
-                tf.editable = false;
-                tf.drawsBackground = false;
-                static_cast<NSTextFieldCell *>(tf.cell).lineBreakMode = NSLineBreakByTruncatingTail;
-                m_LabelsAfter.emplace_back(tf);
-            }
-        }
 
         m_CounterStartsAt = 1;
         m_CounterStepsBy = 1;
@@ -924,10 +916,18 @@ using SourceReverseMappingStorage =
     [self.window.sheetParent endSheet:self.window returnCode:NSModalResponseStop];
 }
 
+- (void)rebuildSourceReverseMapping
+{
+    m_SourceReverseMapping.clear();
+    m_SourceReverseMapping.reserve(m_FileInfos.size());
+    for( size_t i = 0, e = m_FileInfos.size(); i != e; ++i )
+        m_SourceReverseMapping.emplace(m_FileInfos[i].filename.UTF8String, i);
+}
+
 - (NSInteger)numberOfRowsInTableView:(NSTableView *_Nonnull)tableView
 {
     if( tableView == self.FilenamesTable )
-        return m_LabelsBefore.size();
+        return static_cast<NSInteger>(m_FileInfos.size());
     return 0;
 }
 
@@ -935,15 +935,37 @@ using SourceReverseMappingStorage =
             viewForTableColumn:(NSTableColumn *_Nullable)tableColumn
                            row:(NSInteger)row
 {
-    if( tableView == self.FilenamesTable ) {
-        if( [tableColumn.identifier isEqualToString:@"original"] ) {
-            assert(row >= 0 && row < static_cast<int>(m_LabelsBefore.size()));
-            return m_LabelsBefore[row];
+    if( tableView != self.FilenamesTable || row < 0 || static_cast<size_t>(row) >= m_FileInfos.size() )
+        return nil;
+
+    NSString *const ident = tableColumn.identifier;
+    NSTextField *tf = nc::objc_cast<NSTextField>([tableView makeViewWithIdentifier:ident owner:self]);
+    if( tf == nil ) {
+        tf = [[NSTextField alloc] initWithFrame:NSZeroRect];
+        tf.identifier = ident;
+        tf.bordered = false;
+        tf.editable = false;
+        tf.drawsBackground = false;
+        static_cast<NSTextFieldCell *>(tf.cell).lineBreakMode = NSLineBreakByTruncatingTail;
+    }
+
+    const size_t idx = static_cast<size_t>(row);
+    if( [ident isEqualToString:@"original"] ) {
+        tf.stringValue = m_FileInfos[idx].filename ?: @"";
+        tf.textColor = NSColor.labelColor;
+        return tf;
+    }
+    if( [ident isEqualToString:@"renamed"] ) {
+        if( m_HasSyntaxError ) {
+            tf.stringValue = @"<Error!>";
+            tf.textColor = NSColor.systemRedColor;
         }
-        if( [tableColumn.identifier isEqualToString:@"renamed"] ) {
-            assert(row >= 0 && row < static_cast<int>(m_LabelsAfter.size()));
-            return m_LabelsAfter[row];
+        else {
+            tf.stringValue = idx < m_RenamedNames.size() && m_RenamedNames[idx] != nil ? m_RenamedNames[idx] : @"";
+            const bool valid = idx < m_RowValid.size() ? m_RowValid[idx] : true;
+            tf.textColor = valid ? NSColor.labelColor : NSColor.systemRedColor;
         }
+        return tf;
     }
 
     return nil;
@@ -954,86 +976,174 @@ using SourceReverseMappingStorage =
     [self updateRenamedFilenames];
 }
 
-- (void)updateRenamedFilenames
+- (void)computeRenamedFilenamesForScheme:(const nc::ops::BatchRenamingScheme &)_scheme
+                               fileInfos:(const std::vector<nc::ops::BatchRenamingScheme::FileInfo> &)_infos
+                    sourceReverseMapping:(const SourceReverseMappingStorage &)_source_map
+                                outNames:(std::vector<NSString *> &)_out_names
+                                outValid:(std::vector<bool> &)_out_valid
+                             outAllValid:(bool &)_out_all_valid
+{
+    const size_t n = _infos.size();
+    _out_names.clear();
+    _out_names.reserve(n);
+    std::vector<std::string> utf8_names;
+    utf8_names.reserve(n);
+
+    SourceReverseMappingStorage dest_reverse_mapping;
+    dest_reverse_mapping.reserve(n);
+
+    @autoreleasepool {
+        for( size_t index = 0; index != n; ++index ) {
+            NSString *const renamed_name = _scheme.Rename(_infos[index], static_cast<int>(index)) ?: @"";
+            _out_names.emplace_back(renamed_name);
+            const char *const utf8 = renamed_name.UTF8String;
+            utf8_names.emplace_back(utf8 != nullptr ? utf8 : "");
+            dest_reverse_mapping.emplace(utf8_names.back(), index);
+        }
+    }
+
+    _out_valid.assign(n, true);
+    bool all_valid = true;
+    for( size_t index = 0; index != n; ++index ) {
+        bool is_valid = true;
+        if( utf8_names[index].empty() ) {
+            is_valid = false;
+        }
+        else {
+            const auto source_reverse_it = _source_map.find(utf8_names[index]);
+            if( source_reverse_it != _source_map.end() && source_reverse_it->second != index )
+                is_valid = false;
+
+            const auto dest_reverse_it = dest_reverse_mapping.find(utf8_names[index]);
+            if( dest_reverse_it != dest_reverse_mapping.end() && dest_reverse_it->second != index )
+                is_valid = false;
+        }
+        if( !is_valid ) {
+            _out_valid[index] = false;
+            all_valid = false;
+        }
+    }
+    _out_all_valid = all_valid;
+}
+
+- (nc::ops::BatchRenamingScheme)buildCurrentSchemeWithError:(bool *_Nullable)_out_error
 {
     using namespace nc::ops;
-    NSString *filename_mask = self.FilenameMask.stringValue ? self.FilenameMask.stringValue : @"";
-
-    NSString *search_for = self.SearchForComboBox.stringValue ? self.SearchForComboBox.stringValue : @"";
-    NSString *replace_with = self.ReplaceWithComboBox.stringValue ? self.ReplaceWithComboBox.stringValue : @"";
-    bool search_case_sens = self.SearchCaseSensitive.state == NSControlStateValueOn;
-    bool search_once = self.SearchOnlyOnce.state == NSControlStateValueOn;
-    bool search_in_ext = self.SearchInExtension.state == NSControlStateValueOn;
-    bool search_regexp = self.SearchWithRegExp.state == NSControlStateValueOn;
-    BatchRenamingScheme::CaseTransform ct =
-        static_cast<BatchRenamingScheme::CaseTransform>(self.CaseProcessing.selectedTag);
-    bool ct_with_ext = self.CaseProcessingWithExtension.state == NSControlStateValueOn;
+    NSString *const filename_mask = self.FilenameMask.stringValue ? self.FilenameMask.stringValue : @"";
+    NSString *const search_for = self.SearchForComboBox.stringValue ? self.SearchForComboBox.stringValue : @"";
+    NSString *const replace_with = self.ReplaceWithComboBox.stringValue ? self.ReplaceWithComboBox.stringValue : @"";
+    const bool search_case_sens = self.SearchCaseSensitive.state == NSControlStateValueOn;
+    const bool search_once = self.SearchOnlyOnce.state == NSControlStateValueOn;
+    const bool search_in_ext = self.SearchInExtension.state == NSControlStateValueOn;
+    const bool search_regexp = self.SearchWithRegExp.state == NSControlStateValueOn;
+    const auto ct = static_cast<BatchRenamingScheme::CaseTransform>(self.CaseProcessing.selectedTag);
+    const bool ct_with_ext = self.CaseProcessingWithExtension.state == NSControlStateValueOn;
 
     BatchRenamingScheme br;
     br.SetReplacingOptions(search_for, replace_with, search_case_sens, search_once, search_in_ext, search_regexp);
     br.SetCaseTransform(ct, ct_with_ext);
     br.SetDefaultCounter(m_CounterStartsAt, m_CounterStepsBy, 1, static_cast<unsigned>(self.CounterDigits.selectedTag));
+    const bool ok = br.BuildActionsScript(filename_mask);
+    if( _out_error != nullptr )
+        *_out_error = !ok;
+    return br;
+}
 
-    if( !br.BuildActionsScript(filename_mask) ) {
-        for( auto &l : m_LabelsAfter )
-            l.stringValue = @"<Error!>";
+- (void)updateRenamedFilenamesSync
+{
+    bool syntax_error = false;
+    const auto br = [self buildCurrentSchemeWithError:&syntax_error];
+    const uint64_t gen = ++m_PreviewGeneration;
+    m_LatestGeneration->store(gen, std::memory_order_release);
+
+    if( syntax_error ) {
+        m_HasSyntaxError = true;
         self.isValidRenaming = false;
+        [self.FilenamesTable reloadData];
         return;
     }
 
-    // apply the renaming scheme to the source filenames
     std::vector<NSString *> renamed_names;
-    renamed_names.reserve(m_FileInfos.size());
-    for( size_t index = 0, e = m_FileInfos.size(); index != e; ++index ) {
-        NSString *renamed_name = br.Rename(m_FileInfos[index], static_cast<int>(index));
-        renamed_names.emplace_back(renamed_name);
+    std::vector<bool> row_valid;
+    bool all_valid = true;
+    [self computeRenamedFilenamesForScheme:br
+                                 fileInfos:m_FileInfos
+                      sourceReverseMapping:m_SourceReverseMapping
+                                  outNames:renamed_names
+                                  outValid:row_valid
+                               outAllValid:all_valid];
+
+    m_HasSyntaxError = false;
+    m_RenamedNames = std::move(renamed_names);
+    m_RowValid = std::move(row_valid);
+    self.isValidRenaming = all_valid;
+    [self.FilenamesTable reloadData];
+}
+
+- (void)updateRenamedFilenames
+{
+    constexpr size_t g_AsyncPreviewThreshold = 500;
+    if( m_FileInfos.size() <= g_AsyncPreviewThreshold ) {
+        [self updateRenamedFilenamesSync];
+        return;
     }
 
-    // build the reverse mapping to check for duplicates later
-    SourceReverseMappingStorage dest_reverse_mapping;
-    dest_reverse_mapping.reserve(m_FileInfos.size());
-    for( size_t index = 0, e = renamed_names.size(); index != e; ++index )
-        dest_reverse_mapping.emplace(renamed_names[index].UTF8String, index);
+    bool syntax_error = false;
+    const auto br = [self buildCurrentSchemeWithError:&syntax_error];
+    const uint64_t gen = ++m_PreviewGeneration;
+    m_LatestGeneration->store(gen, std::memory_order_release);
 
-    // transfer the results to the labels
-    for( size_t index = 0, e = renamed_names.size(); index != e; ++index )
-        m_LabelsAfter[index].stringValue = renamed_names[index];
-
-    self.isValidRenaming = true;
-
-    // validate the resulting filenames
-    for( size_t index = 0, e = m_FileInfos.size(); index != e; ++index ) {
-        bool is_valid = true;
-        NSString *renamed_into = renamed_names[index];
-        if( renamed_into.length == 0 ) {
-            // don't allow empty filenames
-            is_valid = false;
-        }
-        else {
-            // now check for duplicates
-            const char *utf8 = renamed_into.UTF8String;
-            const auto source_reverse_it = m_SourceReverseMapping.find(utf8);
-            if( source_reverse_it != m_SourceReverseMapping.end() && source_reverse_it->second != index ) {
-                // prohibit renaming into filenames which might already exist initially.
-                is_valid = false;
-            }
-
-            const auto dest_reverse_it = dest_reverse_mapping.find(utf8);
-            assert(dest_reverse_it != dest_reverse_mapping.end());
-            if( dest_reverse_it->second != index ) {
-                // prohibit the renamed set from having duplicates
-                is_valid = false;
-            }
-        }
-
-        if( !is_valid ) {
-            m_LabelsAfter[index].textColor = NSColor.systemRedColor;
-            self.isValidRenaming = false;
-        }
-        else {
-            m_LabelsAfter[index].textColor = NSColor.labelColor;
-        }
+    if( syntax_error ) {
+        m_HasSyntaxError = true;
+        self.isValidRenaming = false;
+        [self.FilenamesTable reloadData];
+        return;
     }
+
+    __weak NCOpsBatchRenamingDialog *const weak_self = self;
+    const auto latest_gen = m_LatestGeneration;
+    const auto infos_copy = m_FileInfos;
+    const auto source_map_copy = m_SourceReverseMapping;
+
+    dispatch_to_main_queue_after(std::chrono::milliseconds{60}, [=] {
+        if( latest_gen->load(std::memory_order_acquire) != gen )
+            return;
+        dispatch_to_background([=] {
+            if( latest_gen->load(std::memory_order_acquire) != gen )
+                return;
+            std::vector<NSString *> renamed_names;
+            std::vector<bool> row_valid;
+            bool all_valid = true;
+            NCOpsBatchRenamingDialog *const me_bg = weak_self;
+            if( me_bg == nil )
+                return;
+            [me_bg computeRenamedFilenamesForScheme:br
+                                          fileInfos:infos_copy
+                               sourceReverseMapping:source_map_copy
+                                           outNames:renamed_names
+                                           outValid:row_valid
+                                        outAllValid:all_valid];
+            if( latest_gen->load(std::memory_order_acquire) != gen )
+                return;
+            dispatch_to_main_queue([weak_self,
+                                    latest_gen,
+                                    gen,
+                                    renamed_names = std::move(renamed_names),
+                                    row_valid = std::move(row_valid),
+                                    all_valid]() mutable {
+                if( latest_gen->load(std::memory_order_acquire) != gen )
+                    return;
+                NCOpsBatchRenamingDialog *const me = weak_self;
+                if( me == nil )
+                    return;
+                me->m_HasSyntaxError = false;
+                me->m_RenamedNames = std::move(renamed_names);
+                me->m_RowValid = std::move(row_valid);
+                me.isValidRenaming = all_valid;
+                [me.FilenamesTable reloadData];
+            });
+        });
+    });
 }
 
 - (IBAction)OnInsertNamePlaceholder:(id _Nullable) [[maybe_unused]] _sender
@@ -1228,14 +1338,15 @@ using SourceReverseMappingStorage =
 
     if( drag_from < drag_to )
         drag_to--;
-    if( drag_to >= static_cast<int>(m_LabelsBefore.size()) || drag_from >= static_cast<int>(m_LabelsBefore.size()) )
+    if( drag_to >= static_cast<int>(m_FileInfos.size()) || drag_from >= static_cast<int>(m_FileInfos.size()) )
         return false;
 
     // don't forget to swap items in ALL containers!
     std::swap(m_FileInfos[drag_to], m_FileInfos[drag_from]);
-    std::swap(m_LabelsBefore[drag_to], m_LabelsBefore[drag_from]);
-    std::swap(m_LabelsAfter[drag_to], m_LabelsAfter[drag_from]);
+    std::swap(m_RenamedNames[drag_to], m_RenamedNames[drag_from]);
+    std::swap(m_RowValid[drag_to], m_RowValid[drag_from]);
     std::swap(m_ResultSource[drag_to], m_ResultSource[drag_from]);
+    [self rebuildSourceReverseMapping];
 
     [self.FilenamesTable reloadData];
 
@@ -1247,14 +1358,19 @@ using SourceReverseMappingStorage =
 - (void)buildResultDestinations
 {
     m_ResultDestination.clear();
+    m_ResultDestination.reserve(m_FileInfos.size());
     for( size_t i = 0, e = m_FileInfos.size(); i != e; ++i )
         m_ResultDestination.emplace_back(m_FileInfos[i].item.Directory() +
-                                         m_LabelsAfter[i].stringValue.fileSystemRepresentationSafe);
+                                         (i < m_RenamedNames.size() && m_RenamedNames[i] != nil
+                                              ? m_RenamedNames[i].fileSystemRepresentationSafe
+                                              : std::string{}));
 }
 
 - (IBAction)OnOK:(id _Nullable) [[maybe_unused]] _sender
 {
-    [self updateRenamedFilenames];
+    [self updateRenamedFilenamesSync];
+    if( !m_IsValidRenaming )
+        return;
     [self buildResultDestinations];
 
     [m_RenamePatternDataSource reportEnteredItem:self.FilenameMask.stringValue];
@@ -1299,9 +1415,10 @@ using SourceReverseMappingStorage =
 
     // don't forget to erase items in ALL containers!
     m_FileInfos.erase(std::next(m_FileInfos.begin(), _index));
-    m_LabelsBefore.erase(std::next(m_LabelsBefore.begin(), _index));
-    m_LabelsAfter.erase(std::next(m_LabelsAfter.begin(), _index));
+    m_RenamedNames.erase(std::next(m_RenamedNames.begin(), _index));
+    m_RowValid.erase(std::next(m_RowValid.begin(), _index));
     m_ResultSource.erase(std::next(m_ResultSource.begin(), _index));
+    [self rebuildSourceReverseMapping];
 
     [self.FilenamesTable reloadData];
 

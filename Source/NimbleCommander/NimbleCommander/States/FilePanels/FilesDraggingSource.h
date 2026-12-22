@@ -38,6 +38,7 @@
 @property(nonatomic, readonly) const VFSHostPtr &commonHost;
 @property(nonatomic, readonly) const std::string &commonDirectory;
 @property(nonatomic, readonly) const std::vector<VFSListingItem> &items;
+@property(nonatomic, readonly) const std::vector<std::string> &uniqueItemDirectories;
 @property(nonatomic) bool prefersCopyByDefault;
 @property(nonatomic) bool handledLocally;
 @property(nonatomic) std::function<void(std::vector<std::string>)> onMoveCompleted;
@@ -47,7 +48,7 @@
 - (void)addItem:(PanelDraggingItem *)_item;
 - (void)setItems:(std::vector<VFSListingItem>)_items allowExternalDrop:(bool)_allow_external;
 
-// O(1) lookup for uniform directory drags; falls back to scanning only for multi-directory drags.
+// O(1) hash lookup against directories containing dragged items.
 - (bool)containsItemInDirectory:(std::string_view)_dir_path host:(const VFSHostPtr &)_host;
 // O(1) hash lookup against directories included in the drag (paths with trailing '/').
 - (bool)containsDraggedDirectoryWithTrailingSlash:(std::string_view)_dir_path_with_slash host:(const VFSHostPtr &)_host;

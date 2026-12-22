@@ -16,7 +16,7 @@ namespace nc::panel::QuickSearch {
 
 static const std::chrono::nanoseconds g_SoftFilteringTimeout = std::chrono::seconds{4};
 static const std::chrono::nanoseconds g_BackspaceAfterDiscardGuard = std::chrono::milliseconds{250};
-static constexpr int g_LargeListingDebounceThreshold = 20'000;
+static constexpr int g_LargeListingDebounceThreshold = 2'000;
 static constexpr std::chrono::milliseconds g_LargeListingDebounceDelay{30};
 
 static KeyModif KeyModifFromInt(int _k);

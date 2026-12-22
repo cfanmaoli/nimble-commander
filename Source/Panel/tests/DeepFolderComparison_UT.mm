@@ -733,4 +733,31 @@ TEST_CASE(PREFIX "StillAsComparedForDelete and TargetPathIsSafeForCreation guard
     CHECK_FALSE(TargetPathIsSafeForCreation(host, root_str, identity, root_str + "file.txt/new/", {}));
 }
 
+TEST_CASE(PREFIX "MatchingKey ASCII fast path and BuildDisplayRows sorting parity")
+{
+    CHECK(MatchingKey("AbC_123.TXT", true) == "abc_123.txt");
+    CHECK(MatchingKey("AbC_123.TXT", false) == "AbC_123.TXT");
+
+    std::vector<Entry> entries;
+    std::vector<SyncAction> actions;
+    for( const std::string name : {"sub/Zebra.txt", "sub/alpha.txt", "sub/Beta.txt", "Root.txt"} ) {
+        Entry e;
+        e.path = name;
+        e.difference = Difference::LeftOnly;
+        e.left = Side{.path = name, .kind = Kind::RegularFile, .size = 10, .mtime = t0};
+        entries.push_back(std::move(e));
+        actions.push_back(SyncAction::CopyToRight);
+    }
+    const DisplayFilter all_on;
+    const auto rows = BuildDisplayRows(entries, actions, all_on, DisplaySortColumn::LeftName, true);
+    REQUIRE(rows.size() == 5);
+    CHECK_FALSE(rows[0].is_group_header);
+    CHECK(entries[rows[0].entry_index].path == "Root.txt");
+    CHECK(rows[1].is_group_header);
+    CHECK(rows[1].group_dir == "sub");
+    CHECK(entries[rows[2].entry_index].path == "sub/alpha.txt");
+    CHECK(entries[rows[3].entry_index].path == "sub/Beta.txt");
+    CHECK(entries[rows[4].entry_index].path == "sub/Zebra.txt");
+}
+
 #undef PREFIX

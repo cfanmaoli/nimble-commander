@@ -36,6 +36,7 @@ static bool IsDark(NSColor *_color);
     data::SortMode m_SortMode;
     std::function<void(data::SortMode)> m_SortModeChangeCallback;
     std::function<void(NSString *_Nullable)> m_SearchRequestChangeCallback;
+    uint64_t m_SearchDebounceGen;
     std::unique_ptr<nc::panel::HeaderTheme> m_Theme;
     bool m_Active;
 }
@@ -411,6 +412,7 @@ static bool IsDark(NSColor *_color);
 
 - (void)onSearchFieldDiscardButton:(id) [[maybe_unused]] _sender
 {
+    ++m_SearchDebounceGen;
     self.searchPrompt = nil;
     [self.window makeFirstResponder:self.defaultResponder];
     if( m_SearchRequestChangeCallback )
@@ -420,13 +422,23 @@ static bool IsDark(NSColor *_color);
 - (void)controlTextDidChange:(NSNotification *)obj
 {
     if( obj.object == m_SearchTextField ) {
-        NSString *v = m_SearchTextField.stringValue;
+        NSString *const v = m_SearchTextField.stringValue;
+        const uint64_t gen = ++m_SearchDebounceGen;
         if( v.length > 0 ) {
-            if( m_SearchRequestChangeCallback )
-                m_SearchRequestChangeCallback(v);
+            if( m_SearchRequestChangeCallback ) {
+                __weak NCPanelViewHeader *const weak_self = self;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                  NCPanelViewHeader *const me = weak_self;
+                  if( me == nil || me->m_SearchDebounceGen != gen )
+                      return;
+                  if( me->m_SearchRequestChangeCallback )
+                      me->m_SearchRequestChangeCallback(v);
+                });
+            }
         }
-        else
+        else {
             [self onSearchFieldDiscardButton:m_SearchTextField];
+        }
     }
 }
 

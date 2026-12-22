@@ -1,10 +1,12 @@
 // Copyright (C) 2014-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include <Utility/Process.h>
-#include <Base/CloseFrom.h>
-#include <cstdlib>
 #include <cstring>
+#include <spawn.h>
 #include <unistd.h>
+#include <vector>
+
+extern char **environ;
 
 namespace nc::utility {
 
@@ -23,22 +25,36 @@ int RunDetachedProcess(const std::string &_process_path, const std::vector<std::
     if( access(_process_path.c_str(), F_OK | X_OK) < 0 )
         return -1;
 
-    const int rc = fork();
-    if( rc == 0 ) {
-        char **argvs = static_cast<char **>(std::malloc(sizeof(char *) * (_args.size() + 2)));
-        argvs[0] = strdup(GetImgNameFromPath(_process_path.c_str()));
-        for( size_t i = 0; i < _args.size(); ++i )
-            argvs[i + 1] = strdup(_args[i].c_str());
-        argvs[_args.size() + 1] = nullptr;
+    // Use posix_spawn with POSIX_SPAWN_CLOEXEC_DEFAULT instead of fork()+malloc()+CloseFrom()+execvp()
+    // so launching from a multithreaded Cocoa process never deadlocks on libmalloc locks post-fork.
+    std::vector<char *> argv;
+    argv.reserve(_args.size() + 2);
+    argv.push_back(const_cast<char *>(GetImgNameFromPath(_process_path.c_str())));
+    for( const auto &arg : _args )
+        argv.push_back(const_cast<char *>(arg.c_str()));
+    argv.push_back(nullptr);
 
-        nc::base::CloseFrom(3);
-
-        execvp(_process_path.c_str(), argvs);
-
-        _exit(1); // never reached on successful execvp
+    posix_spawnattr_t attr;
+    if( posix_spawnattr_init(&attr) != 0 )
+        return -1;
+    const int flags_rc = posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    posix_spawn_file_actions_t file_actions;
+    const bool have_fa = (posix_spawn_file_actions_init(&file_actions) == 0);
+    if( have_fa ) {
+        // Explicitly inherit stdin/stdout/stderr so POSIX_SPAWN_CLOEXEC_DEFAULT only closes higher FDs.
+        posix_spawn_file_actions_addinherit_np(&file_actions, STDIN_FILENO);
+        posix_spawn_file_actions_addinherit_np(&file_actions, STDOUT_FILENO);
+        posix_spawn_file_actions_addinherit_np(&file_actions, STDERR_FILENO);
     }
 
-    return rc;
+    pid_t pid = -1;
+    const int spawn_rc = (flags_rc == 0 && have_fa)
+                             ? posix_spawn(&pid, _process_path.c_str(), &file_actions, &attr, argv.data(), environ)
+                             : -1;
+    if( have_fa )
+        posix_spawn_file_actions_destroy(&file_actions);
+    posix_spawnattr_destroy(&attr);
+    return spawn_rc == 0 ? static_cast<int>(pid) : -1;
 }
 
 } // namespace nc::utility

@@ -65,6 +65,8 @@ struct PreparedTextualFilter {
     char lower_needle[256] = {};
     size_t needle_len = 0;
     bool has_ascii_needle = false;
+    bool query_is_ascii_letters = false;
+    NSRegularExpression *compiled_regex = nil;
 };
 
 std::optional<QuickSearchHighlight> FuzzySearch(NSString *_filename, NSString *_text) noexcept;

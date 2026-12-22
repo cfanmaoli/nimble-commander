@@ -13,6 +13,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <filesystem>
+#include <mutex>
 #include <string_view>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -741,10 +742,33 @@ std::vector<std::string> ListTrashDirectory(const std::string &_directory, int &
 
 std::optional<std::string> OriginalLocationFromDsStore(const std::string &_ds_store_path, const std::string &_filename)
 {
-    DsStoreParser parser(_ds_store_path);
-    const auto locations = parser.PutBackLocations();
-    const auto it = locations.find(_filename);
-    if( it == locations.end() || it->second.parent.empty() || it->second.name.empty() )
+    struct DsStoreCacheEntry {
+        std::string path;
+        off_t size = 0;
+        time_t mtime_sec = 0;
+        long mtime_nsec = 0;
+        std::unordered_map<std::string, PutBackLocation> locations;
+    };
+    [[clang::no_destroy]] static std::mutex cache_mutex;
+    [[clang::no_destroy]] static DsStoreCacheEntry cache;
+
+    struct stat st{};
+    if( ::stat(_ds_store_path.c_str(), &st) != 0 )
+        return std::nullopt;
+
+    std::lock_guard lock{cache_mutex};
+    if( cache.path != _ds_store_path || cache.size != st.st_size || cache.mtime_sec != st.st_mtimespec.tv_sec ||
+        cache.mtime_nsec != st.st_mtimespec.tv_nsec ) {
+        DsStoreParser parser(_ds_store_path);
+        cache.path = _ds_store_path;
+        cache.size = st.st_size;
+        cache.mtime_sec = st.st_mtimespec.tv_sec;
+        cache.mtime_nsec = st.st_mtimespec.tv_nsec;
+        cache.locations = parser.PutBackLocations();
+    }
+
+    const auto it = cache.locations.find(_filename);
+    if( it == cache.locations.end() || it->second.parent.empty() || it->second.name.empty() )
         return std::nullopt;
     return JoinPath(it->second.parent, it->second.name);
 }
@@ -891,22 +915,24 @@ int TrashItemAtPath(const char *_path) noexcept
         return -1;
     }
 
-    NSError *error;
-    const auto result = [NSFileManager.defaultManager trashItemAtURL:(__bridge NSURL *)url.get()
-                                                    resultingItemURL:nil
-                                                               error:&error];
+    @autoreleasepool {
+        NSError *error = nil;
+        const auto result = [NSFileManager.defaultManager trashItemAtURL:(__bridge NSURL *)url.get()
+                                                        resultingItemURL:nil
+                                                                   error:&error];
 
-    if( result ) {
-        return 0;
-    }
-    else {
-        if( error != nil && [error.domain isEqualToString:NSPOSIXErrorDomain] ) {
-            errno = static_cast<int>(error.code);
+        if( result ) {
+            return 0;
         }
         else {
-            errno = EPERM;
+            if( error != nil && [error.domain isEqualToString:NSPOSIXErrorDomain] ) {
+                errno = static_cast<int>(error.code);
+            }
+            else {
+                errno = EPERM;
+            }
+            return -1;
         }
-        return -1;
     }
 }
 

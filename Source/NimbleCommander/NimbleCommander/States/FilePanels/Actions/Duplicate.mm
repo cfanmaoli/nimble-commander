@@ -128,7 +128,7 @@ static void CommonPerform(PanelController *_target, const std::vector<VFSListing
     if( !ConfirmDuplicatingManyItems(_items.size()) )
         return;
 
-    if( _items.size() > g_DuplicateSequentialThreshold ) {
+    if( _items.size() > g_DuplicateSequentialThreshold || _target.data.Listing().Count() > 5000 ) {
         // Compute target duplicate names off the main thread and chain Copying operations one at
         // a time so OperationPool is never flooded with tens of thousands of simultaneous ops.
         const auto listing = _target.data.ListingPtr();
@@ -266,6 +266,7 @@ static std::string FindFreeFilenameToDuplicateIn(const VFSListingItem &_item,
 static ankerl::unordered_dense::set<std::string> ExtractFilenames(const VFSListing &_listing)
 {
     ankerl::unordered_dense::set<std::string> filenames;
+    filenames.reserve(_listing.Count());
     for( int i = 0, e = _listing.Count(); i != e; ++i )
         filenames.emplace(ProduceFormCLowercase(_listing.Filename(i)));
     return filenames;
@@ -273,6 +274,22 @@ static ankerl::unordered_dense::set<std::string> ExtractFilenames(const VFSListi
 
 static std::string ProduceFormCLowercase(std::string_view _string)
 {
+    bool is_ascii = true;
+    for( const unsigned char ch : _string ) {
+        if( ch >= 0x80 ) {
+            is_ascii = false;
+            break;
+        }
+    }
+    if( is_ascii ) {
+        std::string out(_string);
+        for( char &ch : out ) {
+            if( ch >= 'A' && ch <= 'Z' )
+                ch = static_cast<char>(ch + ('a' - 'A'));
+        }
+        return out;
+    }
+
     const base::CFStackAllocator allocator;
 
     CFStringRef original = CFStringCreateWithBytesNoCopy(allocator,

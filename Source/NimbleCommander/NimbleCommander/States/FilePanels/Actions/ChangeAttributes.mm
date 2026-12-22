@@ -63,30 +63,62 @@ void ChangeAttributes::Perform(PanelController *_target, [[maybe_unused]] id _se
     if( ![NCOpsAttrsChangingDialog canEditAnythingInItems:items] )
         return;
 
-    const auto sheet = [[NCOpsAttrsChangingDialog alloc] initWithItems:std::move(items)];
+    const auto host = items.front().Host();
+    const bool deselect = m_Config.GetBool(g_DeselectConfigFlag);
+    __weak PanelController *weak_panel = _target;
 
-    const auto handler = ^(NSModalResponse returnCode) {
-      if( returnCode != NSModalResponseOK )
-          return;
+    auto present = [weak_panel, deselect](
+                       std::vector<VFSListingItem> _items, std::vector<VFSUser> _users, std::vector<VFSGroup> _groups) {
+        PanelController *const target = weak_panel;
+        if( target == nil )
+            return;
+        const auto sheet = [[NCOpsAttrsChangingDialog alloc] initWithItems:std::move(_items)
+                                                                     users:std::move(_users)
+                                                                    groups:std::move(_groups)];
+        const auto handler = ^(NSModalResponse returnCode) {
+          if( returnCode != NSModalResponseOK )
+              return;
+          PanelController *const cur = weak_panel;
+          if( cur == nil )
+              return;
 
-      const auto op = std::make_shared<nc::ops::AttrsChanging>(sheet.command);
-      __weak PanelController *weak_panel = _target;
-      op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [=] {
-          dispatch_to_main_queue([=] {
-              if( PanelController *const pc = weak_panel )
-                  [pc refreshPanel];
+          const auto op = std::make_shared<nc::ops::AttrsChanging>(sheet.command);
+          op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [weak_panel] {
+              dispatch_to_main_queue([weak_panel] {
+                  if( PanelController *const pc = weak_panel )
+                      [pc refreshPanel];
+              });
           });
-      });
 
-      if( m_Config.GetBool(g_DeselectConfigFlag) ) {
-          const auto deselector = std::make_shared<const DeselectorViaOpNotification>(_target);
-          op->SetItemStatusCallback([deselector](nc::ops::ItemStateReport _report) { deselector->Handle(_report); });
-      }
+          if( deselect ) {
+              const auto deselector = std::make_shared<const DeselectorViaOpNotification>(cur);
+              op->SetItemStatusCallback(
+                  [deselector](nc::ops::ItemStateReport _report) { deselector->Handle(_report); });
+          }
 
-      [_target.mainWindowController enqueueOperation:op];
+          [cur.mainWindowController enqueueOperation:op];
+        };
+
+        [target.mainWindowController beginSheet:sheet.window completionHandler:handler];
     };
 
-    [_target.mainWindowController beginSheet:sheet.window completionHandler:handler];
+    if( host->IsNativeFS() ) {
+        auto users = host->FetchUsers().value_or(std::vector<VFSUser>{});
+        auto groups = host->FetchGroups().value_or(std::vector<VFSGroup>{});
+        present(std::move(items), std::move(users), std::move(groups));
+        return;
+    }
+
+    dispatch_to_background([items = std::move(items), host, present = std::move(present)]() mutable {
+        auto users = host->FetchUsers().value_or(std::vector<VFSUser>{});
+        auto groups = host->FetchGroups().value_or(std::vector<VFSGroup>{});
+        dispatch_to_main_queue([items = std::move(items),
+                                users = std::move(users),
+                                groups = std::move(groups),
+                                present = std::move(present)]() mutable {
+            present(std::move(items), std::move(users), std::move(groups));
+        });
+    });
 }
 
 } // namespace nc::panel::actions

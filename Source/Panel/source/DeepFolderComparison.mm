@@ -63,12 +63,6 @@ std::string_view LeafName(std::string_view _path) noexcept
     return slash == std::string_view::npos ? _path : _path.substr(slash + 1);
 }
 
-std::string ParentDir(std::string_view _path)
-{
-    const auto slash = _path.rfind('/');
-    return slash == std::string_view::npos ? std::string{} : std::string(_path.substr(0, slash));
-}
-
 bool SameLeafSpelling(const Entry &_entry) noexcept
 {
     if( !_entry.left || !_entry.right )
@@ -141,6 +135,24 @@ bool FilterSpec::IsUnrestricted() const noexcept
 
 std::string MatchingKey(std::string_view _name, bool _fold_case)
 {
+    bool is_ascii = true;
+    for( const unsigned char ch : _name ) {
+        if( ch >= 0x80 ) {
+            is_ascii = false;
+            break;
+        }
+    }
+    if( is_ascii ) {
+        std::string result(_name);
+        if( _fold_case ) {
+            for( char &ch : result ) {
+                if( ch >= 'A' && ch <= 'Z' )
+                    ch = static_cast<char>(ch + ('a' - 'A'));
+            }
+        }
+        return result;
+    }
+
     const CFStringRef source = CFStringCreateWithBytes(nullptr,
                                                        reinterpret_cast<const UInt8 *>(_name.data()),
                                                        static_cast<CFIndex>(_name.size()),
@@ -445,11 +457,20 @@ struct Walker {
             return {};
         }
 
-        std::ranges::sort(*items, [this](const Item &_a, const Item &_b) {
-            const std::string ka = MatchingKey(_a.name, options.case_insensitive);
-            const std::string kb = MatchingKey(_b.name, options.case_insensitive);
-            return std::tie(ka, _a.name) < std::tie(kb, _b.name);
+        std::vector<std::pair<std::string, size_t>> keyed;
+        keyed.reserve(items->size());
+        for( size_t i = 0; i < items->size(); ++i )
+            keyed.emplace_back(MatchingKey((*items)[i].name, options.case_insensitive), i);
+        std::ranges::sort(keyed, [&](const auto &_a, const auto &_b) {
+            if( _a.first != _b.first )
+                return _a.first < _b.first;
+            return (*items)[_a.second].name < (*items)[_b.second].name;
         });
+        std::vector<Item> sorted;
+        sorted.reserve(items->size());
+        for( const auto &[key, idx] : keyed )
+            sorted.emplace_back(std::move((*items)[idx]));
+        *items = std::move(sorted);
 
         bool has_any_non_excluded_child = false;
         for( const Item &child : *items ) {
@@ -1095,16 +1116,33 @@ std::vector<DisplayRow> BuildDisplayRows(std::span<const Entry> _entries,
     };
     std::unordered_map<std::string, size_t> group_by_key;
     std::vector<Group> groups;
+    std::string last_raw_dir;
+    size_t last_group_idx = std::string::npos;
+    bool has_last_dir = false;
 
     for( size_t i = 0; i < _entries.size(); ++i ) {
         if( !MatchesDisplayFilter(_entries[i], _actions[i], _filter) )
             continue;
-        std::string dir = ParentDir(_entries[i].path);
-        std::string key = dir.empty() ? std::string{} : MatchingKey(dir, true);
-        const auto [it, inserted] = group_by_key.try_emplace(key, groups.size());
-        if( inserted )
-            groups.push_back(Group{.display_dir = std::move(dir), .sort_key = std::move(key), .indices = {}});
-        groups[it->second].indices.push_back(i);
+        const std::string_view dir_sv = [&]() -> std::string_view {
+            const auto pos = _entries[i].path.rfind('/');
+            return pos == std::string::npos ? std::string_view{} : std::string_view{_entries[i].path}.substr(0, pos);
+        }();
+        size_t group_idx = 0;
+        if( has_last_dir && dir_sv == last_raw_dir ) {
+            group_idx = last_group_idx;
+        }
+        else {
+            std::string dir{dir_sv};
+            std::string key = dir.empty() ? std::string{} : MatchingKey(dir, true);
+            const auto [it, inserted] = group_by_key.try_emplace(key, groups.size());
+            if( inserted )
+                groups.push_back(Group{.display_dir = std::move(dir), .sort_key = std::move(key), .indices = {}});
+            group_idx = it->second;
+            last_raw_dir = dir_sv;
+            last_group_idx = group_idx;
+            has_last_dir = true;
+        }
+        groups[group_idx].indices.push_back(i);
     }
 
     std::ranges::sort(groups, [](const Group &_a, const Group &_b) {
@@ -1113,92 +1151,119 @@ std::vector<DisplayRow> BuildDisplayRows(std::span<const Entry> _entries,
         return std::tie(_a.sort_key, _a.display_dir) < std::tie(_b.sort_key, _b.display_dir);
     });
 
-    const auto compare_entries = [&](size_t _ai, size_t _bi) {
-        const Entry &a = _entries[_ai];
-        const Entry &b = _entries[_bi];
-        const auto cmp_three_way = [](const auto &_x, const auto &_y) -> int {
-            if( _x < _y )
-                return -1;
-            if( _x > _y )
-                return 1;
-            return 0;
-        };
-        const auto cmp_opt_str = [&](const std::optional<Side> &_sa, const std::optional<Side> &_sb) -> int {
-            if( _sa.has_value() != _sb.has_value() )
-                return _sa.has_value() ? -1 : 1;
-            if( !_sa )
-                return 0;
-            const std::string ka = MatchingKey(LeafName(_sa->path), true);
-            const std::string kb = MatchingKey(LeafName(_sb->path), true);
-            if( ka != kb )
-                return cmp_three_way(ka, kb);
-            return cmp_three_way(LeafName(_sa->path), LeafName(_sb->path));
-        };
-        const auto cmp_opt_u64 = [&](const std::optional<Side> &_sa, const std::optional<Side> &_sb) -> int {
-            const bool ha = _sa && _sa->size.has_value();
-            const bool hb = _sb && _sb->size.has_value();
-            if( ha != hb )
-                return ha ? -1 : 1;
-            if( !ha )
-                return 0;
-            return cmp_three_way(*_sa->size, *_sb->size);
-        };
-        const auto cmp_opt_time = [&](const std::optional<Side> &_sa, const std::optional<Side> &_sb) -> int {
-            const bool ha = _sa && _sa->mtime.has_value();
-            const bool hb = _sb && _sb->mtime.has_value();
-            if( ha != hb )
-                return ha ? -1 : 1;
-            if( !ha )
-                return 0;
-            return cmp_three_way(*_sa->mtime, *_sb->mtime);
-        };
-
-        int c = 0;
-        switch( _sort_column ) {
-            case DisplaySortColumn::LeftName:
-                c = cmp_opt_str(a.left, b.left);
-                break;
-            case DisplaySortColumn::LeftSize:
-                c = cmp_opt_u64(a.left, b.left);
-                break;
-            case DisplaySortColumn::LeftDate:
-                c = cmp_opt_time(a.left, b.left);
-                break;
-            case DisplaySortColumn::Action: {
-                const int ra = ActionSortRank(a, _actions[_ai]);
-                const int rb = ActionSortRank(b, _actions[_bi]);
-                c = cmp_three_way(ra, rb);
-                break;
-            }
-            case DisplaySortColumn::RightDate:
-                c = cmp_opt_time(a.right, b.right);
-                break;
-            case DisplaySortColumn::RightSize:
-                c = cmp_opt_u64(a.right, b.right);
-                break;
-            case DisplaySortColumn::RightName:
-                c = cmp_opt_str(a.right, b.right);
-                break;
-        }
-        if( c != 0 )
-            return _ascending ? (c < 0) : (c > 0);
-
-        const std::string ka = MatchingKey(LeafName(a.path), true);
-        const std::string kb = MatchingKey(LeafName(b.path), true);
-        if( ka != kb )
-            return ka < kb;
-        return a.path < b.path;
+    struct KeyedRow {
+        size_t entry_index = 0;
+        std::string tie_key;
+        std::string col_key;
     };
+
+    const bool need_left_key = (_sort_column == DisplaySortColumn::LeftName);
+    const bool need_right_key = (_sort_column == DisplaySortColumn::RightName);
 
     std::vector<DisplayRow> rows;
     rows.reserve(_entries.size() + groups.size());
+    std::vector<KeyedRow> keyed;
     for( Group &g : groups ) {
-        std::ranges::sort(g.indices, compare_entries);
+        keyed.clear();
+        keyed.reserve(g.indices.size());
+        for( const size_t idx : g.indices ) {
+            const Entry &e = _entries[idx];
+            KeyedRow kr;
+            kr.entry_index = idx;
+            const std::string_view tie_leaf = LeafName(e.path);
+            kr.tie_key = MatchingKey(tie_leaf, true);
+            if( need_left_key && e.left ) {
+                const std::string_view leaf = LeafName(e.left->path);
+                kr.col_key = (leaf == tie_leaf) ? kr.tie_key : MatchingKey(leaf, true);
+            }
+            else if( need_right_key && e.right ) {
+                const std::string_view leaf = LeafName(e.right->path);
+                kr.col_key = (leaf == tie_leaf) ? kr.tie_key : MatchingKey(leaf, true);
+            }
+            keyed.push_back(std::move(kr));
+        }
+
+        std::ranges::sort(keyed, [&](const KeyedRow &_ka, const KeyedRow &_kb) {
+            const Entry &a = _entries[_ka.entry_index];
+            const Entry &b = _entries[_kb.entry_index];
+            const auto cmp_three_way = [](const auto &_x, const auto &_y) -> int {
+                if( _x < _y )
+                    return -1;
+                if( _x > _y )
+                    return 1;
+                return 0;
+            };
+            const auto cmp_opt_str = [&](const std::optional<Side> &_sa,
+                                         const std::optional<Side> &_sb,
+                                         const std::string &_key_a,
+                                         const std::string &_key_b) -> int {
+                if( _sa.has_value() != _sb.has_value() )
+                    return _sa.has_value() ? -1 : 1;
+                if( !_sa )
+                    return 0;
+                if( _key_a != _key_b )
+                    return cmp_three_way(_key_a, _key_b);
+                return cmp_three_way(LeafName(_sa->path), LeafName(_sb->path));
+            };
+            const auto cmp_opt_u64 = [&](const std::optional<Side> &_sa, const std::optional<Side> &_sb) -> int {
+                const bool ha = _sa && _sa->size.has_value();
+                const bool hb = _sb && _sb->size.has_value();
+                if( ha != hb )
+                    return ha ? -1 : 1;
+                if( !ha )
+                    return 0;
+                return cmp_three_way(*_sa->size, *_sb->size);
+            };
+            const auto cmp_opt_time = [&](const std::optional<Side> &_sa, const std::optional<Side> &_sb) -> int {
+                const bool ha = _sa && _sa->mtime.has_value();
+                const bool hb = _sb && _sb->mtime.has_value();
+                if( ha != hb )
+                    return ha ? -1 : 1;
+                if( !ha )
+                    return 0;
+                return cmp_three_way(*_sa->mtime, *_sb->mtime);
+            };
+
+            int c = 0;
+            switch( _sort_column ) {
+                case DisplaySortColumn::LeftName:
+                    c = cmp_opt_str(a.left, b.left, _ka.col_key, _kb.col_key);
+                    break;
+                case DisplaySortColumn::LeftSize:
+                    c = cmp_opt_u64(a.left, b.left);
+                    break;
+                case DisplaySortColumn::LeftDate:
+                    c = cmp_opt_time(a.left, b.left);
+                    break;
+                case DisplaySortColumn::Action: {
+                    const int ra = ActionSortRank(a, _actions[_ka.entry_index]);
+                    const int rb = ActionSortRank(b, _actions[_kb.entry_index]);
+                    c = cmp_three_way(ra, rb);
+                    break;
+                }
+                case DisplaySortColumn::RightDate:
+                    c = cmp_opt_time(a.right, b.right);
+                    break;
+                case DisplaySortColumn::RightSize:
+                    c = cmp_opt_u64(a.right, b.right);
+                    break;
+                case DisplaySortColumn::RightName:
+                    c = cmp_opt_str(a.right, b.right, _ka.col_key, _kb.col_key);
+                    break;
+            }
+            if( c != 0 )
+                return _ascending ? (c < 0) : (c > 0);
+
+            if( _ka.tie_key != _kb.tie_key )
+                return _ka.tie_key < _kb.tie_key;
+            return a.path < b.path;
+        });
+
         if( !g.display_dir.empty() )
             rows.push_back(
                 DisplayRow{.is_group_header = true, .group_dir = std::move(g.display_dir), .entry_index = 0});
-        for( const size_t idx : g.indices )
-            rows.push_back(DisplayRow{.is_group_header = false, .group_dir = {}, .entry_index = idx});
+        for( const KeyedRow &kr : keyed )
+            rows.push_back(DisplayRow{.is_group_header = false, .group_dir = {}, .entry_index = kr.entry_index});
     }
     return rows;
 }
