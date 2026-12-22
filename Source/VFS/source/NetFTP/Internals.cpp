@@ -12,13 +12,11 @@ namespace nc::vfs::ftp {
 size_t CURLWriteDataIntoString(void *buffer, size_t size, size_t nmemb, void *userp)
 {
     Log::Trace("CURLWriteDataIntoString({}, {}, {}, {}) called", buffer, size, nmemb, userp);
-    const auto sz = size * nmemb;
-    char *tmp = static_cast<char *>(alloca(sz + 1));
-    memcpy(tmp, buffer, sz);
-    tmp[sz] = 0;
-    std::string *str = static_cast<std::string *>(userp);
-    (*str) += tmp;
-
+    const size_t sz = size * nmemb;
+    if( sz > 0 ) {
+        auto *str = static_cast<std::string *>(userp);
+        str->append(static_cast<const char *>(buffer), sz);
+    }
     return sz;
 }
 

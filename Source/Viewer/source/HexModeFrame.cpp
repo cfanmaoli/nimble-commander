@@ -110,21 +110,36 @@ HexModeFrame::HexModeFrame(const Source &_source)
     m_WorkingSet = _source.working_set;
     m_FontInfo = _source.font_info;
     m_DigitsInAddress = _source.digits_in_address;
+    m_Palette = std::make_shared<RowPalette>(_source);
+
+    auto raw_bytes = std::make_shared<std::vector<std::byte>>();
+    if( _source.raw_bytes_begin != nullptr && _source.raw_bytes_end != nullptr &&
+        _source.raw_bytes_end > _source.raw_bytes_begin ) {
+        raw_bytes->assign(_source.raw_bytes_begin, _source.raw_bytes_end);
+    }
+    m_RawBytes = raw_bytes;
 
     HexModeSplitter::Source splitter_source;
     splitter_source.working_set = _source.working_set.get();
     splitter_source.bytes_per_row = m_BytesPerColumn * m_NumberOfColumns;
     const auto rows = HexModeSplitter::Split(splitter_source);
 
-    m_Rows.resize(rows.size());
-    RowsBuilder rows_builder(_source);
-    const auto block = [this, &rows, &rows_builder](size_t _index) {
-        const auto &split = rows[_index];
-        m_Rows[_index] = rows_builder.Build(std::make_pair(split.chars_start, split.chars_num),
-                                            std::make_pair(split.string_bytes_start, split.string_bytes_num),
-                                            std::make_pair(split.row_bytes_start, split.row_bytes_num));
-    };
-    dispatch_apply(rows.size(), dispatch_get_global_queue(0, 0), block);
+    auto lazy_source = std::make_shared<Row::LazySource>();
+    lazy_source->working_set = m_WorkingSet;
+    lazy_source->raw_bytes = raw_bytes;
+    lazy_source->palette = m_Palette;
+    lazy_source->bytes_per_column = m_BytesPerColumn;
+    lazy_source->number_of_columns = m_NumberOfColumns;
+    lazy_source->digits_in_address = m_DigitsInAddress;
+    lazy_source->replace_non_printable_in_snippet = _source.replace_non_printable_in_snippet;
+
+    m_Rows.reserve(rows.size());
+    for( const auto &split : rows ) {
+        m_Rows.emplace_back(std::make_pair(split.chars_start, split.chars_num),
+                            std::make_pair(split.string_bytes_start, split.string_bytes_num),
+                            std::make_pair(split.row_bytes_start, split.row_bytes_num),
+                            lazy_source);
+    }
 }
 
 HexModeFrame::~HexModeFrame() = default;
@@ -214,9 +229,95 @@ HexModeFrame::Row::Row(std::pair<int, int> _chars_indices, // start index, numbe
     m_StringBytesNum = _string_bytes.second;
     m_RowBytesStart = _row_bytes.first;
     m_RowBytesNum = _row_bytes.second;
+    m_ColumnsCount = static_cast<int>(_strings.size()) - ColumnsBaseIndex;
     m_Strings = std::move(_strings);
     m_Lines = std::move(_lines);
     m_Attributes = std::move(_attributes);
+}
+
+HexModeFrame::Row::Row(std::pair<int, int> _chars_indices,
+                       std::pair<int, int> _string_bytes,
+                       std::pair<int, int> _row_bytes,
+                       std::shared_ptr<const LazySource> _lazy_source)
+    : m_CharsStart(_chars_indices.first), m_CharsNum(_chars_indices.second), m_StringBytesStart(_string_bytes.first),
+      m_StringBytesNum(_string_bytes.second), m_RowBytesStart(_row_bytes.first), m_RowBytesNum(_row_bytes.second),
+      m_LazySource(std::move(_lazy_source))
+{
+    if( m_LazySource && m_LazySource->bytes_per_column > 0 && m_RowBytesNum > 0 ) {
+        const int needed = (m_RowBytesNum + m_LazySource->bytes_per_column - 1) / m_LazySource->bytes_per_column;
+        m_ColumnsCount = std::min(m_LazySource->number_of_columns, needed);
+    }
+}
+
+void HexModeFrame::Row::EnsureStrings() const
+{
+    if( !m_Strings.empty() || !m_LazySource )
+        return;
+
+    const LazySource &src = *m_LazySource;
+    const auto &ws = *src.working_set;
+    const std::byte *const raw_begin = src.raw_bytes ? src.raw_bytes->data() : nullptr;
+    const int raw_bytes_num = src.raw_bytes ? static_cast<int>(src.raw_bytes->size()) : 0;
+
+    std::vector<base::CFPtr<CFStringRef>> strings;
+    strings.reserve(2 + static_cast<size_t>(src.number_of_columns));
+
+    auto address_str = HexModeSplitter::MakeAddressString(
+        m_RowBytesStart, ws.GlobalOffset(), src.bytes_per_column * src.number_of_columns, src.digits_in_address);
+    strings.emplace_back(std::move(address_str));
+
+    assert(m_CharsStart >= 0 && m_CharsNum >= 0 && m_CharsStart + m_CharsNum <= ws.Length());
+    std::vector<uint8_t> snippet_dim_flags(static_cast<size_t>(m_CharsNum), 0);
+    std::vector<UniChar> snippet_buf(static_cast<size_t>(m_CharsNum));
+    const char16_t *const ws_chars = ws.Characters();
+    for( int i = 0; i < m_CharsNum; ++i ) {
+        const int ws_idx = m_CharsStart + i;
+        const char16_t ch = ws_chars[ws_idx];
+        const int b_start = ws.ToLocalByteOffset(ws_idx);
+        const int b_end = ws.ToLocalByteOffset(ws_idx + 1);
+        bool non_printable = false;
+        if( b_end - b_start == 1 && b_start >= 0 && b_start < raw_bytes_num && raw_begin != nullptr ) {
+            const auto raw_b = std::to_integer<uint8_t>(raw_begin[b_start]);
+            if( raw_b < 0x20 || raw_b == 0x7F )
+                non_printable = true;
+        }
+        if( ch < 0x0020 || ch == 0x007F || (ch >= 0x0080 && ch <= 0x009F) || ch == 0xFFFD )
+            non_printable = true;
+
+        if( non_printable && src.replace_non_printable_in_snippet ) {
+            snippet_buf[i] = static_cast<UniChar>(0x00B7);
+            snippet_dim_flags[i] = 1;
+        }
+        else {
+            snippet_buf[i] = static_cast<UniChar>(ch);
+        }
+    }
+    strings.emplace_back(base::CFPtr<CFStringRef>::adopt(
+        CFStringCreateWithCharacters(nullptr, snippet_buf.data(), static_cast<CFIndex>(snippet_buf.size()))));
+
+    std::vector<uint8_t> byte_categories;
+    if( raw_begin != nullptr && m_RowBytesStart >= 0 && m_RowBytesNum > 0 &&
+        m_RowBytesStart + m_RowBytesNum <= raw_bytes_num ) {
+        byte_categories.reserve(static_cast<size_t>(m_RowBytesNum));
+        for( int i = 0; i < m_RowBytesNum; ++i ) {
+            byte_categories.emplace_back(static_cast<uint8_t>(ClassifyHexByte(raw_begin[m_RowBytesStart + i])));
+        }
+        auto bytes_ptr = raw_begin + m_RowBytesStart;
+        const auto bytes_end = bytes_ptr + m_RowBytesNum;
+        for( int column = 0; column < src.number_of_columns && bytes_ptr < bytes_end; ++column ) {
+            const auto to_consume = std::min(src.bytes_per_column, int(bytes_end - bytes_ptr));
+            strings.emplace_back(HexModeSplitter::MakeBytesHexString(bytes_ptr, bytes_ptr + to_consume));
+            bytes_ptr += to_consume;
+        }
+    }
+
+    m_Lines.resize(strings.size());
+    m_Strings = std::move(strings);
+    m_Palette = src.palette;
+    m_ByteCategories = std::move(byte_categories);
+    m_SnippetDimFlags = std::move(snippet_dim_flags);
+    m_BytesPerColumn = src.bytes_per_column;
+    m_LazySource.reset();
 }
 
 HexModeFrame::Row::Row(std::pair<int, int> _chars_indices, // start index, number of characters
@@ -263,6 +364,7 @@ base::CFPtr<CTLineRef> HexModeFrame::ToCTLine(CFStringRef _string, CFDictionaryR
 
 CTLineRef HexModeFrame::Row::AddressLine() const noexcept
 {
+    EnsureStrings();
     auto &line = m_Lines[AddressIndex];
     if( !line ) {
         CFDictionaryRef attrs = m_Palette ? m_Palette->address_attrs.get() : m_Attributes.get();
@@ -273,6 +375,7 @@ CTLineRef HexModeFrame::Row::AddressLine() const noexcept
 
 CTLineRef HexModeFrame::Row::SnippetLine() const noexcept
 {
+    EnsureStrings();
     auto &line = m_Lines[SnippetIndex];
     if( !line ) {
         CFStringRef str = m_Strings[SnippetIndex].get();
@@ -322,6 +425,7 @@ CTLineRef HexModeFrame::Row::SnippetLine() const noexcept
 
 CTLineRef HexModeFrame::Row::ColumnLine(int _column) const
 {
+    EnsureStrings();
     auto &line = m_Lines.at(ColumnsBaseIndex + _column);
     if( !line ) {
         CFStringRef str = m_Strings[ColumnsBaseIndex + _column].get();

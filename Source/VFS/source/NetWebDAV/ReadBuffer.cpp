@@ -15,72 +15,96 @@ ReadBuffer::~ReadBuffer()
 
 bool ReadBuffer::Empty() const noexcept
 {
-    return m_Size == 0;
+    return m_Head == m_Size;
 }
 
 size_t ReadBuffer::Size() const noexcept
 {
-    return m_Size;
+    return m_Size - m_Head;
 }
 
-void ReadBuffer::Grow(int _new_size) noexcept
+void ReadBuffer::Grow(size_t _min_capacity) noexcept
 {
-    _new_size = std::max(_new_size, m_DefaultCapacity);
-    assert(m_Size < _new_size);
-    m_Capacity = _new_size;
-    m_Bytes = static_cast<uint8_t *>(realloc(m_Bytes, m_Capacity));
+    size_t new_capacity = std::max(m_Capacity, m_DefaultCapacity);
+    while( new_capacity < _min_capacity )
+        new_capacity *= 2;
+    assert(_min_capacity <= new_capacity);
+    m_Capacity = new_capacity;
+    m_Bytes = static_cast<uint8_t *>(std::realloc(m_Bytes, m_Capacity));
 }
 
-void ReadBuffer::PushBack(const void *_data, int _size) noexcept
+void ReadBuffer::PushBack(const void *_data, size_t _size) noexcept
 {
-    if( m_Capacity < m_Size + _size )
-        Grow(m_Size + _size);
+    if( _size == 0 )
+        return;
+    if( m_Size + _size > m_Capacity ) {
+        if( m_Head > 0 ) {
+            const size_t active = m_Size - m_Head;
+            std::memmove(m_Bytes, m_Bytes + m_Head, active);
+            m_Head = 0;
+            m_Size = active;
+        }
+        if( m_Size + _size > m_Capacity )
+            Grow(m_Size + _size);
+    }
 
-    memcpy(m_Bytes + m_Size, _data, _size);
+    std::memcpy(m_Bytes + m_Size, _data, _size);
     m_Size += _size;
 }
 
 size_t ReadBuffer::Write(void *_buffer, size_t _size, size_t _nmemb, void *_userp)
 {
     ReadBuffer &buffer = *static_cast<ReadBuffer *>(_userp);
-    const auto total_bytes = _size * _nmemb;
-    buffer.PushBack(_buffer, static_cast<int>(total_bytes));
+    const size_t total_bytes = _size * _nmemb;
+    buffer.PushBack(_buffer, total_bytes);
     return total_bytes;
 }
 
 size_t ReadBuffer::Read(void *_buffer, size_t _bytes) noexcept
 {
-    const auto to_read = std::min(size_t(m_Size), _bytes);
+    const size_t to_read = std::min(Size(), _bytes);
     if( to_read == 0 )
         return 0;
-    memcpy(_buffer, m_Bytes, to_read);
-    PopFront(static_cast<int>(to_read));
+    std::memcpy(_buffer, m_Bytes + m_Head, to_read);
+    PopFront(to_read);
     return to_read;
 }
 
 std::string ReadBuffer::ReadAllAsString()
 {
-    std::string output(reinterpret_cast<const char *>(m_Bytes), m_Size);
+    if( Empty() )
+        return {};
+    std::string output(reinterpret_cast<const char *>(m_Bytes + m_Head), Size());
     Clear();
     return output;
 }
 
-void ReadBuffer::PopFront(int _size) noexcept
+void ReadBuffer::PopFront(size_t _size) noexcept
 {
-    assert(_size <= m_Size);
-    std::memmove(m_Bytes, m_Bytes + _size, m_Size - _size);
-    m_Size = m_Size - _size;
+    assert(_size <= Size());
+    m_Head += _size;
+    if( m_Head == m_Size ) {
+        m_Head = 0;
+        m_Size = 0;
+    }
+    else if( m_Head >= m_Capacity / 2 && m_Head >= (m_Size - m_Head) ) {
+        const size_t active = m_Size - m_Head;
+        std::memmove(m_Bytes, m_Bytes + m_Head, active);
+        m_Head = 0;
+        m_Size = active;
+    }
 }
 
 size_t ReadBuffer::Discard(size_t _bytes) noexcept
 {
-    const auto to_discard = std::min(size_t(m_Size), _bytes);
-    PopFront(static_cast<int>(to_discard));
+    const size_t to_discard = std::min(Size(), _bytes);
+    PopFront(to_discard);
     return to_discard;
 }
 
 void ReadBuffer::Clear()
 {
+    m_Head = 0;
     m_Size = 0;
 }
 } // namespace nc::vfs::webdav

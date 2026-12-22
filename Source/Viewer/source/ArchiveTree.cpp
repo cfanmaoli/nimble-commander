@@ -1,10 +1,34 @@
 // Copyright (C) 2026 Nimble Commander-Fork contributors. Subject to GNU General Public License version 3.
 #include <Viewer/ArchiveTree.h>
+#include <Base/UnorderedUtil.h>
+#include <ankerl/unordered_dense.h>
 #include <algorithm>
 #include <cmath>
-#include <unordered_map>
 
 namespace nc::viewer {
+
+ArchiveTreeNode::~ArchiveTreeNode()
+{
+    if( children.empty() )
+        return;
+    std::vector<std::unique_ptr<ArchiveTreeNode>> stack;
+    stack.reserve(children.size());
+    for( auto &child : children ) {
+        if( child )
+            stack.push_back(std::move(child));
+    }
+    children.clear();
+    while( !stack.empty() ) {
+        std::unique_ptr<ArchiveTreeNode> node = std::move(stack.back());
+        stack.pop_back();
+        for( auto &child : node->children ) {
+            if( child )
+                stack.push_back(std::move(child));
+        }
+        node->children.clear();
+    }
+}
+
 namespace {
 namespace archive_tree_detail {
 
@@ -46,40 +70,64 @@ int CompareNamesCI(std::string_view _a, std::string_view _b) noexcept
     return _a.compare(_b);
 }
 
-void FinalizeNode(ArchiveTreeNode &_node)
+void FinalizeTree(ArchiveTreeNode &_root, const bool _sort_children)
 {
-    if( !_node.is_dir )
-        return;
+    struct Frame {
+        ArchiveTreeNode *node;
+        bool expanded;
+    };
+    std::vector<Frame> stack;
+    stack.push_back({.node = &_root, .expanded = false});
 
-    std::ranges::sort(_node.children,
-                      [](const std::unique_ptr<ArchiveTreeNode> &_lhs, const std::unique_ptr<ArchiveTreeNode> &_rhs) {
-                          if( _lhs->is_dir != _rhs->is_dir )
-                              return _lhs->is_dir;
-                          return CompareNamesCI(_lhs->name, _rhs->name) < 0;
-                      });
+    while( !stack.empty() ) {
+        Frame frame = stack.back();
+        stack.pop_back();
+        ArchiveTreeNode *const node = frame.node;
+        if( !node->is_dir )
+            continue;
 
-    uint64_t total_size = 0;
-    size_t files = 0;
-    size_t dirs = 0;
-    for( auto &child : _node.children ) {
-        FinalizeNode(*child);
-        if( child->is_dir ) {
-            ++dirs;
-            dirs += child->descendant_dirs;
-            files += child->descendant_files;
-            total_size += child->size;
+        if( !frame.expanded ) {
+            if( _sort_children ) {
+                std::ranges::sort(
+                    node->children,
+                    [](const std::unique_ptr<ArchiveTreeNode> &_lhs, const std::unique_ptr<ArchiveTreeNode> &_rhs) {
+                        if( _lhs->is_dir != _rhs->is_dir )
+                            return _lhs->is_dir;
+                        return CompareNamesCI(_lhs->name, _rhs->name) < 0;
+                    });
+            }
+            stack.push_back({.node = node, .expanded = true});
+            for( auto &child : node->children ) {
+                if( child && child->is_dir )
+                    stack.push_back({.node = child.get(), .expanded = false});
+            }
+            continue;
         }
-        else {
-            ++files;
-            total_size += child->size;
+
+        uint64_t total_size = 0;
+        size_t files = 0;
+        size_t dirs = 0;
+        for( const auto &child : node->children ) {
+            if( !child )
+                continue;
+            if( child->is_dir ) {
+                ++dirs;
+                dirs += child->descendant_dirs;
+                files += child->descendant_files;
+                total_size += child->size;
+            }
+            else {
+                ++files;
+                total_size += child->size;
+            }
         }
+        node->size = total_size;
+        node->descendant_files = files;
+        node->descendant_dirs = dirs;
     }
-    _node.size = total_size;
-    _node.descendant_files = files;
-    _node.descendant_dirs = dirs;
 }
 
-std::unique_ptr<ArchiveTreeNode> CloneNodeSubtree(const ArchiveTreeNode &_src)
+std::unique_ptr<ArchiveTreeNode> MakeNodeCopyMeta(const ArchiveTreeNode &_src)
 {
     auto copy = std::make_unique<ArchiveTreeNode>();
     copy->name = _src.name;
@@ -92,56 +140,101 @@ std::unique_ptr<ArchiveTreeNode> CloneNodeSubtree(const ArchiveTreeNode &_src)
     copy->symlink_target = _src.symlink_target;
     copy->descendant_files = _src.descendant_files;
     copy->descendant_dirs = _src.descendant_dirs;
-    copy->children.reserve(_src.children.size());
-    for( const auto &child : _src.children )
-        copy->children.push_back(CloneNodeSubtree(*child));
     return copy;
 }
 
-std::unique_ptr<ArchiveTreeNode>
-FilterNodeSubtree(const ArchiveTreeNode &_src, std::string_view _query_lower, bool &_has_encrypted_out)
+std::unique_ptr<ArchiveTreeNode> CloneNodeSubtree(const ArchiveTreeNode &_src, bool *_has_encrypted_out = nullptr)
 {
-    const bool self_matches = !_src.full_path.empty() && (ContainsSubstringCI(_src.name, _query_lower) ||
-                                                          ContainsSubstringCI(_src.full_path, _query_lower));
+    auto root_copy = MakeNodeCopyMeta(_src);
+    if( _has_encrypted_out && root_copy->is_encrypted )
+        *_has_encrypted_out = true;
 
-    std::vector<std::unique_ptr<ArchiveTreeNode>> matched_children;
-    if( _src.is_dir ) {
-        for( const auto &child : _src.children ) {
-            if( auto kept = FilterNodeSubtree(*child, _query_lower, _has_encrypted_out) )
-                matched_children.push_back(std::move(kept));
+    struct Frame {
+        const ArchiveTreeNode *src;
+        ArchiveTreeNode *dst;
+    };
+    std::vector<Frame> stack;
+    stack.push_back({.src = &_src, .dst = root_copy.get()});
+    while( !stack.empty() ) {
+        const Frame frame = stack.back();
+        stack.pop_back();
+        frame.dst->children.reserve(frame.src->children.size());
+        for( const auto &child : frame.src->children ) {
+            if( !child )
+                continue;
+            auto child_copy = MakeNodeCopyMeta(*child);
+            if( _has_encrypted_out && child_copy->is_encrypted )
+                *_has_encrypted_out = true;
+            ArchiveTreeNode *const raw = child_copy.get();
+            frame.dst->children.push_back(std::move(child_copy));
+            if( !child->children.empty() )
+                stack.push_back({.src = child.get(), .dst = raw});
         }
     }
+    return root_copy;
+}
 
-    if( !self_matches && matched_children.empty() && !_src.full_path.empty() )
-        return nullptr;
+std::unique_ptr<ArchiveTreeNode>
+FilterNodeSubtree(const ArchiveTreeNode &_root, std::string_view _query_lower, bool &_has_encrypted_out)
+{
+    struct Frame {
+        const ArchiveTreeNode *src;
+        size_t next_child;
+        bool self_matches;
+        std::vector<std::unique_ptr<ArchiveTreeNode>> matched_children;
+    };
 
-    auto copy = std::make_unique<ArchiveTreeNode>();
-    copy->name = _src.name;
-    copy->full_path = _src.full_path;
-    copy->size = _src.size;
-    copy->mtime = _src.mtime;
-    copy->is_dir = _src.is_dir;
-    copy->is_symlink = _src.is_symlink;
-    copy->is_encrypted = _src.is_encrypted;
-    copy->symlink_target = _src.symlink_target;
-    if( copy->is_encrypted )
-        _has_encrypted_out = true;
+    const auto self_matches = [&](const ArchiveTreeNode &_node) noexcept {
+        return !_node.full_path.empty() &&
+               (ContainsSubstringCI(_node.name, _query_lower) || ContainsSubstringCI(_node.full_path, _query_lower));
+    };
 
-    if( self_matches && _src.is_dir && matched_children.empty() ) {
-        // Keep a matching directory along with its descendants so users can inspect what matched.
-        copy->children.reserve(_src.children.size());
-        for( const auto &child : _src.children ) {
-            auto cloned = CloneNodeSubtree(*child);
-            if( cloned->is_encrypted )
+    std::vector<Frame> stack;
+    stack.push_back({.src = &_root, .next_child = 0, .self_matches = self_matches(_root), .matched_children = {}});
+
+    std::unique_ptr<ArchiveTreeNode> last_result;
+    while( !stack.empty() ) {
+        Frame &cur = stack.back();
+        if( cur.src->is_dir && cur.next_child < cur.src->children.size() ) {
+            const ArchiveTreeNode *const child = cur.src->children[cur.next_child++].get();
+            if( child )
+                stack.push_back(
+                    {.src = child, .next_child = 0, .self_matches = self_matches(*child), .matched_children = {}});
+            continue;
+        }
+
+        const ArchiveTreeNode *const src = cur.src;
+        const bool matched = cur.self_matches;
+        std::vector<std::unique_ptr<ArchiveTreeNode>> matched_children = std::move(cur.matched_children);
+        stack.pop_back();
+
+        std::unique_ptr<ArchiveTreeNode> result;
+        if( matched || !matched_children.empty() || src->full_path.empty() ) {
+            result = MakeNodeCopyMeta(*src);
+            if( result->is_encrypted )
                 _has_encrypted_out = true;
-            copy->children.push_back(std::move(cloned));
+
+            if( matched && src->is_dir && matched_children.empty() ) {
+                // Keep a matching directory along with its descendants so users can inspect what matched.
+                result->children.reserve(src->children.size());
+                for( const auto &child : src->children ) {
+                    if( child )
+                        result->children.push_back(CloneNodeSubtree(*child, &_has_encrypted_out));
+                }
+            }
+            else {
+                result->children = std::move(matched_children);
+            }
+        }
+
+        if( stack.empty() ) {
+            last_result = std::move(result);
+        }
+        else if( result ) {
+            stack.back().matched_children.push_back(std::move(result));
         }
     }
-    else {
-        copy->children = std::move(matched_children);
-    }
-
-    return copy;
+    return last_result;
 }
 
 } // namespace archive_tree_detail
@@ -154,7 +247,8 @@ ArchiveTree BuildArchiveTree(const std::span<const nc::vfs::ArchiveInspectionEnt
     tree.root->is_dir = true;
 
     // Map full directory path -> pointer to its node (valid because nodes are heap-allocated via unique_ptr).
-    std::unordered_map<std::string, ArchiveTreeNode *> dir_map;
+    ankerl::unordered_dense::map<std::string, ArchiveTreeNode *, UnorderedStringHashEqual, UnorderedStringHashEqual>
+        dir_map;
     dir_map.reserve((_entries.size() / 4) + 4);
     dir_map.emplace(std::string{}, tree.root.get());
 
@@ -162,7 +256,7 @@ ArchiveTree BuildArchiveTree(const std::span<const nc::vfs::ArchiveInspectionEnt
     auto ensure_dir = [&](std::string_view _dir_path) -> ArchiveTreeNode * {
         if( _dir_path.empty() )
             return tree.root.get();
-        if( const auto it = dir_map.find(std::string{_dir_path}); it != dir_map.end() )
+        if( const auto it = dir_map.find(_dir_path); it != dir_map.end() )
             return it->second;
 
         ArchiveTreeNode *parent = tree.root.get();
@@ -237,7 +331,7 @@ ArchiveTree BuildArchiveTree(const std::span<const nc::vfs::ArchiveInspectionEnt
         parent->children.push_back(std::move(node));
     }
 
-    archive_tree_detail::FinalizeNode(*tree.root);
+    archive_tree_detail::FinalizeTree(*tree.root, /*_sort_children=*/true);
     tree.total_files = tree.root->descendant_files;
     tree.total_dirs = tree.root->descendant_dirs;
     tree.total_uncompressed_size = tree.root->size;
@@ -293,7 +387,8 @@ ArchiveTree FilterArchiveTree(const ArchiveTree &_source, const std::string_view
         filtered.root = std::make_unique<ArchiveTreeNode>();
         filtered.root->is_dir = true;
     }
-    archive_tree_detail::FinalizeNode(*filtered.root);
+    // Source is already sorted and filtering/cloning preserves child order.
+    archive_tree_detail::FinalizeTree(*filtered.root, /*_sort_children=*/false);
     filtered.total_files = filtered.root->descendant_files;
     filtered.total_dirs = filtered.root->descendant_dirs;
     filtered.total_uncompressed_size = filtered.root->size;

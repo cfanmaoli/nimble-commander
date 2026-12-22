@@ -291,6 +291,64 @@ TEST_CASE(PREFIX "Case-sensitive UTF-8 fast path matches CJK and emoji across wi
     CHECK(search.Search().response == SearchInFile::Response::NotFound);
 }
 
+TEST_CASE(PREFIX "Whole-phrase search handles overlapping rejections and window reuse boundaries")
+{
+    SECTION("Overlapping hellohello followed by standalone hello")
+    {
+        auto fw = MakeFileWindow("hellohello hello");
+        SearchInFile search{fw};
+        search.SetSearchOptions(SearchInFile::Options::FindWholePhrase);
+        search.ToggleTextSearch(CFSTR("hello"), Encoding::ENCODING_UTF8);
+
+        const auto res1 = search.Search();
+        REQUIRE(res1.response == SearchInFile::Response::Found);
+        CHECK(res1.location->offset == 11);
+        CHECK(res1.location->bytes_len == 5);
+
+        const auto res2 = search.Search();
+        CHECK(res2.response != SearchInFile::Response::Found);
+    }
+
+    SECTION("Previous match does not hide left word boundary on window reuse")
+    {
+        auto fw = MakeFileWindow("foo barfoo bar");
+        SearchInFile search{fw};
+        search.SetSearchOptions(SearchInFile::Options::FindWholePhrase);
+        search.ToggleTextSearch(CFSTR("foo"), Encoding::ENCODING_UTF8);
+
+        const auto res1 = search.Search();
+        REQUIRE(res1.response == SearchInFile::Response::Found);
+        CHECK(res1.location->offset == 0);
+        CHECK(res1.location->bytes_len == 3);
+
+        const auto res2 = search.Search();
+        CHECK(res2.response != SearchInFile::Response::Found);
+    }
+
+    SECTION("Repeated hits across a 64 KiB buffer are all found at exact offsets")
+    {
+        constexpr size_t kTotalSize = size_t{64} * size_t{1024};
+        constexpr size_t kCount = 50;
+        constexpr size_t kStride = 1024;
+        std::string buf(kTotalSize, ' ');
+        for( size_t i = 0; i < kCount; ++i )
+            buf.replace(i * kStride, 6, "needle");
+
+        auto fw = MakeFileWindow(buf);
+        SearchInFile search{fw};
+        search.SetSearchOptions(SearchInFile::Options::FindWholePhrase);
+        search.ToggleTextSearch(CFSTR("needle"), Encoding::ENCODING_UTF8);
+
+        for( size_t i = 0; i < kCount; ++i ) {
+            const auto res = search.Search();
+            REQUIRE(res.response == SearchInFile::Response::Found);
+            CHECK(res.location->offset == i * kStride);
+            CHECK(res.location->bytes_len == 6);
+        }
+        CHECK(search.Search().response != SearchInFile::Response::Found);
+    }
+}
+
 static FileWindow MakeFileWindow(std::string_view _data)
 {
     assert(_data.data() != nullptr);

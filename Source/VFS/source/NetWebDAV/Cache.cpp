@@ -198,8 +198,9 @@ void Cache::CommitMove(std::string_view _old_path, std::string_view _new_path)
 
         const auto dir_it = m_Dirs.find(EnsureTrailingSlash(std::string(_old_path)));
         if( dir_it != end(m_Dirs) ) {
-            m_Dirs[EnsureTrailingSlash(std::string(_new_path))] = std::move(dir_it->second);
+            Directory moved = std::move(dir_it->second);
             m_Dirs.erase(dir_it);
+            m_Dirs.insert_or_assign(EnsureTrailingSlash(std::string(_new_path)), std::move(moved));
         }
     }
 
@@ -259,11 +260,17 @@ void Cache::CommitMove(std::string_view _old_path, std::string_view _new_path)
 
 void Cache::Notify(const std::string &_changed_dir_path)
 {
-    const auto lock = std::lock_guard{m_ObserversLock};
-
-    auto [first, last] = m_Observers.equal_range(_changed_dir_path);
-    for( ; first != last; ++first )
-        first->second.callback();
+    std::vector<std::function<void()>> callbacks;
+    {
+        const auto lock = std::lock_guard{m_ObserversLock};
+        auto [first, last] = m_Observers.equal_range(_changed_dir_path);
+        for( ; first != last; ++first ) {
+            if( first->second.callback )
+                callbacks.push_back(first->second.callback);
+        }
+    }
+    for( const auto &cb : callbacks )
+        cb();
 }
 
 unsigned long Cache::Observe(const std::string &_path, std::function<void()> _handler)

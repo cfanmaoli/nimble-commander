@@ -239,16 +239,30 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
         if( _checker && _checker() )
             return Response::Canceled;
 
-        // move our load window inside a file using the consistent per-iteration file_size snapshot
-        size_t window_pos = m_Position;
+        // Reuse the already-loaded window when m_Position lies inside it (and either covers the tail
+        // or still has enough runway beyond m_Position) to avoid redundant memmove/re-reads.
+        const size_t effective_overlap =
+            m_SearchOptionsBits.find_whole_phrase ? (raw_tail_overlap + max_bytes_per_unichar) : raw_tail_overlap;
+        const size_t cur_win_pos = m_File.WindowPos();
+        const bool can_reuse_window =
+            m_File.Window() != nullptr && m_Position >= cur_win_pos && m_Position < cur_win_pos + window_size &&
+            (cur_win_pos + window_size >= file_size || (cur_win_pos + window_size - m_Position) > effective_overlap);
+
         size_t left_window_gap = 0;
-        if( window_pos > file_size - window_size ) {
-            window_pos = file_size - window_size;
-            left_window_gap = m_Position - window_pos;
+        if( can_reuse_window ) {
+            left_window_gap = m_Position - cur_win_pos;
         }
-        if( !m_File.MoveWindow(window_pos) )
-            return Response::IOErr;
-        if( m_Position < m_File.WindowPos() || m_Position >= m_File.WindowPos() + window_size )
+        else {
+            size_t window_pos = m_Position;
+            if( window_pos > file_size - window_size ) {
+                window_pos = file_size - window_size;
+                left_window_gap = m_Position - window_pos;
+            }
+            if( !m_File.MoveWindow(window_pos) )
+                return Response::IOErr;
+        }
+        const size_t active_win_pos = m_File.WindowPos();
+        if( m_Position < active_win_pos || m_Position >= active_win_pos + window_size )
             return Response::IOErr;
 
         if( raw_needle && raw_needle->size() <= window_size ) {
@@ -265,10 +279,11 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
                 return Response::Found;
             }
 
-            if( m_File.WindowPos() + window_size < file_size ) {
+            if( active_win_pos + window_size < file_size ) {
                 const size_t raw_overlap = !raw_needle->empty() ? raw_needle->size() - 1 : 0;
                 const size_t step = (raw_overlap < window_size) ? (window_size - raw_overlap) : size_t{1};
-                m_Position += step;
+                const size_t next_pos = active_win_pos + step;
+                m_Position = next_pos > m_Position ? next_pos : (m_Position + 1);
             }
             else {
                 m_Position = file_size;
@@ -282,17 +297,18 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
             m_DecodedBufferIndx = std::make_unique<uint32_t[]>(window_size);
         }
 
-        // get UniChars from this window using given encoding
+        // get UniChars from this full window so whole-phrase left/right boundary checks see context
         assert(utility::BytesForCodeUnit(m_TextSearchEncoding) <= 2); // TODO: support for UTF-32 in the future
-        const bool isodd = (utility::BytesForCodeUnit(m_TextSearchEncoding) == 2) && ((m_Position & 1) == 1);
-        const size_t byte_skip = left_window_gap + (isodd ? 1 : 0);
-        if( byte_skip >= window_size ) {
+        const bool is_utf16 = utility::BytesForCodeUnit(m_TextSearchEncoding) == 2;
+        const bool win_odd = is_utf16 && ((active_win_pos & 1) == 1);
+        const size_t decode_start = win_odd ? size_t{1} : size_t{0};
+        if( decode_start >= window_size ) {
             m_Position = file_size;
             break;
         }
         utility::InterpretAsUnichar(m_TextSearchEncoding,
-                                    static_cast<const unsigned char *>(m_File.Window()) + byte_skip,
-                                    window_size - byte_skip,
+                                    static_cast<const unsigned char *>(m_File.Window()) + decode_start,
+                                    window_size - decode_start,
                                     m_DecodedBuffer.get(),
                                     m_DecodedBufferIndx.get(),
                                     &m_DecodedBufferSize);
@@ -308,45 +324,64 @@ SearchInFile::Response SearchInFile::SearchText(uint64_t *_offset, uint64_t *_by
         m_DecodedBufferString =
             CFStringCreateWithCharactersNoCopy(nullptr, m_DecodedBuffer.get(), m_DecodedBufferSize, kCFAllocatorNull);
 
-        const auto find_flags = m_SearchOptionsBits.case_sensitive ? 0 : kCFCompareCaseInsensitive;
-        const CFRange result = CFStringFind(m_DecodedBufferString, m_RequestedTextSearch, find_flags);
+        const size_t desired_gap = left_window_gap + ((is_utf16 && ((m_Position & 1) == 1)) ? size_t{1} : size_t{0});
+        const size_t min_rel_byte = desired_gap > decode_start ? (desired_gap - decode_start) : size_t{0};
+        const uint32_t *const idx_begin = m_DecodedBufferIndx.get();
+        const uint32_t *const idx_end = idx_begin + m_DecodedBufferSize;
+        const auto start_it = std::lower_bound(idx_begin, idx_end, static_cast<uint32_t>(min_rel_byte));
 
-        if( result.location == kCFNotFound ) {
-            // lets proceed further
-            if( m_File.WindowPos() + window_size < file_size ) { // can move on
-                // Leave enough tail bytes so a match straddling two windows is never cut in half,
-                // while guarding against size_t underflow if the search string is >= WindowSize.
-                assert(left_window_gap == 0);
-                const size_t capped_overlap = std::min(raw_tail_overlap, window_size / 2);
-                const size_t step = (capped_overlap < window_size) ? (window_size - capped_overlap) : size_t{1};
-                m_Position += step;
+        const auto find_flags = m_SearchOptionsBits.case_sensitive ? 0 : kCFCompareCaseInsensitive;
+        const CFIndex decoded_len = static_cast<CFIndex>(m_DecodedBufferSize);
+        CFIndex search_loc = static_cast<CFIndex>(start_it - idx_begin);
+        while( search_loc < decoded_len ) {
+            CFRange result{};
+            if( !CFStringFindWithOptions(m_DecodedBufferString,
+                                         m_RequestedTextSearch,
+                                         CFRangeMake(search_loc, decoded_len - search_loc),
+                                         find_flags,
+                                         &result) ) {
+                break;
             }
-            else { // this is the end (c)
-                m_Position = file_size;
-            }
-        }
-        else {
             assert(size_t(result.location + result.length) <= m_DecodedBufferSize); // sanity check
             // The match may end exactly at the end of the decoded window, in which case the index
             // array has no entry for its end - the byte length of the window tail has to be used
             // instead. Reading the entry unconditionally overran the buffer by one element.
             const size_t match_end = static_cast<size_t>(result.location + result.length);
+            if( m_SearchOptionsBits.find_whole_phrase && match_end == m_DecodedBufferSize &&
+                active_win_pos + window_size < file_size ) {
+                // Defer to the next overlapping window so the trailing boundary character is visible.
+                break;
+            }
             const size_t match_end_byte =
-                match_end < m_DecodedBufferSize ? m_DecodedBufferIndx[match_end] : (window_size - byte_skip);
-            // check for whole phrase is this option is set
+                match_end < m_DecodedBufferSize ? m_DecodedBufferIndx[match_end] : (window_size - decode_start);
+            // check for whole phrase if this option is set
             if( m_SearchOptionsBits.find_whole_phrase && !IsWholePhrase(m_DecodedBufferString, result) ) {
-                // false alarm - just move position beyond found part ang go on
-                m_Position = m_Position + (isodd ? 1 : 0) + match_end_byte;
+                // Advance within the already-decoded buffer by 1 code unit so overlapping matches
+                // (e.g. "hellohello") are never skipped and we never re-decode the whole window.
+                search_loc = result.location + 1;
                 continue;
             }
 
             if( _offset != nullptr )
-                *_offset = m_Position + (isodd ? 1 : 0) + m_DecodedBufferIndx[result.location];
+                *_offset = active_win_pos + decode_start + m_DecodedBufferIndx[result.location];
 
             if( _bytes_len != nullptr )
                 *_bytes_len = match_end_byte - m_DecodedBufferIndx[result.location];
-            m_Position = m_Position + (isodd ? 1 : 0) + match_end_byte;
+            m_Position = active_win_pos + decode_start + match_end_byte;
             return Response::Found;
+        }
+
+        // No match in the remaining decoded slice - advance to the next overlapping window.
+        if( active_win_pos + window_size < file_size ) {
+            // Leave enough tail bytes so a match straddling two windows is never cut in half,
+            // while guarding against size_t underflow if the search string is >= WindowSize.
+            const size_t capped_overlap = std::min(effective_overlap, window_size / 2);
+            const size_t step = (capped_overlap < window_size) ? (window_size - capped_overlap) : size_t{1};
+            const size_t next_pos = active_win_pos + step;
+            m_Position = next_pos > m_Position ? next_pos : (m_Position + 1);
+        }
+        else { // this is the end (c)
+            m_Position = file_size;
         }
     }
 

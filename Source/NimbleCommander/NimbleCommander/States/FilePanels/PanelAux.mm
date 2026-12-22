@@ -157,8 +157,12 @@ void FileOpener::Open(std::string_view _file_at_path,
                                   }];
         }
         else {
-            if( ![[NSWorkspace sharedWorkspace] openURL:file_url] )
-                NSBeep();
+            [[NSWorkspace sharedWorkspace] openURL:file_url
+                                     configuration:[NSWorkspaceOpenConfiguration configuration]
+                                 completionHandler:^(NSRunningApplication *_app, NSError *) {
+                                   if( !_app )
+                                       dispatch_to_main_queue([] { NSBeep(); });
+                                 }];
         }
     }
     else {
@@ -203,12 +207,16 @@ void FileOpener::Open(std::string_view _file_at_path,
                                                   configuration:[NSWorkspaceOpenConfiguration configuration]
                                               completionHandler:^(NSRunningApplication *_app, NSError *) {
                                                 if( !_app )
-                                                    NSBeep();
+                                                    dispatch_to_main_queue([] { NSBeep(); });
                                               }];
                     }
                     else {
-                        if( ![[NSWorkspace sharedWorkspace] openURL:file_url] )
-                            NSBeep();
+                        [[NSWorkspace sharedWorkspace] openURL:file_url
+                                                 configuration:[NSWorkspaceOpenConfiguration configuration]
+                                             completionHandler:^(NSRunningApplication *_app, NSError *) {
+                                               if( !_app )
+                                                   dispatch_to_main_queue([] { NSBeep(); });
+                                             }];
                     }
                 });
             }
@@ -225,55 +233,79 @@ void FileOpener::Open(std::span<std::string> _filepaths,
                       PanelController *_panel,
                       std::string_view _with_app_at_path)
 {
-    // If there's no explicit app bundle - try to deduce default one from the input
-    std::string effective_handler_app_path{_with_app_at_path};
-    if( effective_handler_app_path.empty() ) {
-        effective_handler_app_path = DeduceDefaultAppBundleForOpeningFiles(_filepaths, _host);
-    }
+    auto filepaths_copy = std::vector<std::string>{_filepaths.begin(), _filepaths.end()};
+    std::string explicit_app_path{_with_app_at_path};
 
-    // If we have app bundle identifier - try to get app url for it
-    NSURL *handler_app_url = nil;
-    if( !effective_handler_app_path.empty() ) {
-        handler_app_url = [NSURL fileURLWithPath:[NSString stringWithUTF8StdString:effective_handler_app_path]];
-        if( !handler_app_url ) {
-            NSBeep();
+    const auto open_urls_on_main = [](NSArray<NSURL *> *_arr, NSURL *_handler_app_url) {
+        if( _arr.count == 0 )
             return;
-        }
-    }
-
-    if( _host->IsNativeFS() ) {
-        NSMutableArray *const arr = [NSMutableArray arrayWithCapacity:_filepaths.size()];
-        for( const std::string &path : _filepaths )
-            if( NSString *const s = [NSString stringWithUTF8String:path.c_str()] )
-                [arr addObject:[[NSURL alloc] initFileURLWithPath:s]];
-
-        if( handler_app_url ) {
-            // In case we managed to get an app url - use it and open all items at once
-            [[NSWorkspace sharedWorkspace] openURLs:arr
-                               withApplicationAtURL:handler_app_url
+        if( _handler_app_url != nil ) {
+            [[NSWorkspace sharedWorkspace] openURLs:_arr
+                               withApplicationAtURL:_handler_app_url
                                       configuration:[NSWorkspaceOpenConfiguration configuration]
                                   completionHandler:^(NSRunningApplication *_app, NSError *) {
                                     if( !_app )
-                                        NSBeep();
+                                        dispatch_to_main_queue([] { NSBeep(); });
                                   }];
         }
         else {
-            // Otherwise, as a fallback, open items one by one with default app - leave it to the system
-            for( NSURL *const url in arr ) {
-                if( ![[NSWorkspace sharedWorkspace] openURL:url] )
-                    NSBeep();
+            for( NSURL *const url in _arr ) {
+                [[NSWorkspace sharedWorkspace] openURL:url
+                                         configuration:[NSWorkspaceOpenConfiguration configuration]
+                                     completionHandler:^(NSRunningApplication *_app, NSError *) {
+                                       if( !_app )
+                                           dispatch_to_main_queue([] { NSBeep(); });
+                                     }];
             }
         }
+    };
+
+    if( _host->IsNativeFS() ) {
+        if( !explicit_app_path.empty() ) {
+            NSURL *const handler_app_url = [NSURL fileURLWithPath:[NSString stringWithUTF8StdString:explicit_app_path]];
+            if( !handler_app_url ) {
+                NSBeep();
+                return;
+            }
+            NSMutableArray<NSURL *> *const arr = [NSMutableArray arrayWithCapacity:filepaths_copy.size()];
+            for( const std::string &path : filepaths_copy ) {
+                if( NSString *const s = [NSString stringWithUTF8String:path.c_str()] )
+                    [arr addObject:[[NSURL alloc] initFileURLWithPath:s]];
+            }
+            open_urls_on_main(arr, handler_app_url);
+            return;
+        }
+
+        dispatch_to_default([filepaths = std::move(filepaths_copy), _host, open_urls_on_main, this]() mutable {
+            const std::string deduced_app_path = DeduceDefaultAppBundleForOpeningFiles(filepaths, _host);
+            dispatch_to_main_queue([filepaths = std::move(filepaths), deduced_app_path, open_urls_on_main] {
+                NSURL *handler_app_url = nil;
+                if( !deduced_app_path.empty() ) {
+                    handler_app_url = [NSURL fileURLWithPath:[NSString stringWithUTF8StdString:deduced_app_path]];
+                    if( !handler_app_url ) {
+                        NSBeep();
+                        return;
+                    }
+                }
+                NSMutableArray<NSURL *> *const arr = [NSMutableArray arrayWithCapacity:filepaths.size()];
+                for( const std::string &path : filepaths ) {
+                    if( NSString *const s = [NSString stringWithUTF8String:path.c_str()] )
+                        [arr addObject:[[NSURL alloc] initFileURLWithPath:s]];
+                }
+                open_urls_on_main(arr, handler_app_url);
+            });
+        });
         return;
     }
 
-    dispatch_to_default([filepaths = std::vector<std::string>{_filepaths.begin(), _filepaths.end()},
+    dispatch_to_default([filepaths = std::move(filepaths_copy),
                          _panel,
                          _host,
-                         handler_app_url,
+                         explicit_app_path = std::move(explicit_app_path),
+                         open_urls_on_main,
                          this] mutable {
         const auto activity_ticket = [_panel registerExtActivity];
-        NSMutableArray *const arr = [NSMutableArray arrayWithCapacity:filepaths.size()];
+        NSMutableArray<NSURL *> *const arr = [NSMutableArray arrayWithCapacity:filepaths.size()];
 
         // Remove any directories and any items that failed to stat from the list of files to be opened.
         uint64_t total_size = 0;
@@ -287,12 +319,17 @@ void FileOpener::Open(std::span<std::string> _filepaths,
             return false;
         });
 
+        if( filepaths.empty() )
+            return;
+
         if( total_size > m_VFSThresholdForImplicitOpening ) {
             const bool allow = AskUserForPermissionToOpenLargeVFSFiles(total_size, _panel);
-            if( !allow ) {
+            if( !allow )
                 return;
-            }
         }
+
+        const std::string effective_handler_app_path =
+            explicit_app_path.empty() ? DeduceDefaultAppBundleForOpeningFiles(filepaths, _host) : explicit_app_path;
 
         for( const auto &i : filepaths ) {
             if( auto tmp_path = CopyFileToTempStorage(i, *_host, m_TemporaryFileStorage) ) {
@@ -302,27 +339,20 @@ void FileOpener::Open(std::span<std::string> _filepaths,
             }
         }
 
-        if( arr.count == 0 ) {
+        if( arr.count == 0 )
             return;
-        }
 
-        if( handler_app_url ) {
-            // In case we managed to get an app url - use it and open all items at once
-            [[NSWorkspace sharedWorkspace] openURLs:arr
-                               withApplicationAtURL:handler_app_url
-                                      configuration:[NSWorkspaceOpenConfiguration configuration]
-                                  completionHandler:^(NSRunningApplication *_app, NSError *) {
-                                    if( !_app )
-                                        NSBeep();
-                                  }];
-        }
-        else {
-            // Otherwise, as a fallback, open items one by one with default app - leave it to the system
-            for( NSURL *const url in arr ) {
-                if( ![[NSWorkspace sharedWorkspace] openURL:url] )
+        dispatch_to_main_queue([arr, effective_handler_app_path, open_urls_on_main] {
+            NSURL *handler_app_url = nil;
+            if( !effective_handler_app_path.empty() ) {
+                handler_app_url = [NSURL fileURLWithPath:[NSString stringWithUTF8StdString:effective_handler_app_path]];
+                if( !handler_app_url ) {
                     NSBeep();
+                    return;
+                }
             }
-        }
+            open_urls_on_main(arr, handler_app_url);
+        });
     });
 }
 
@@ -378,21 +408,23 @@ void FileOpener::OpenInExternalEditorTerminal(std::string _filepath,
 std::string FileOpener::DeduceDefaultAppBundleForOpeningFiles(std::span<std::string> _filepaths, VFSHostPtr _host) const
 {
     const auto rep_indices = core::LauchServicesHandlers::SelectRepresentativePathIndices(_filepaths);
-    std::vector<core::LauchServicesHandlers> per_item_handlers;
-    per_item_handlers.reserve(rep_indices.size());
-    for( const size_t idx : rep_indices )
-        per_item_handlers.emplace_back(_filepaths[idx], *_host, m_UTIDB);
-
-    const core::LauchServicesHandlers items_handlers{per_item_handlers};
-
-    if( items_handlers.DefaultHandlerPath().empty() ) {
-        // give up - there's no common default handler, the content is heterogeneous
-        // maybe it's a bit better to "cluster" the files by their default handlers, but that's rather complex.
+    if( rep_indices.empty() )
         return {};
+
+    std::string common_default;
+    for( size_t i = 0; i < rep_indices.size(); ++i ) {
+        const std::string handler_path =
+            core::LauchServicesHandlers::DefaultHandlerPathForItem(_filepaths[rep_indices[i]], *_host, m_UTIDB);
+        if( handler_path.empty() )
+            return {};
+        if( i == 0 )
+            common_default = handler_path;
+        else if( handler_path != common_default )
+            return {};
     }
 
     try {
-        const core::LaunchServiceHandler handler{items_handlers.DefaultHandlerPath()};
+        const core::LaunchServiceHandler handler{common_default};
         return handler.Path();
     } catch( ... ) {
         return {};

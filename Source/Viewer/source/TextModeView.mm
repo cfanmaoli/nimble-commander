@@ -69,6 +69,8 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     int m_VerticalLineOffset;    // offset in lines number within existing text lines in Frame
     int m_HorizontalCharsOffset; // horizontal offset/scroll in monowidth chars
     CGPoint m_PxOffset;          // smooth offset in pixels
+    uint64_t m_AsyncWindowMoveGen;
+    bool m_AsyncWindowMoveInFlight;
 
     NCFloatingScrollbar *m_VerticalScroller;
     NCFloatingScrollbar *m_HorizontalScroller;
@@ -95,6 +97,8 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         m_VerticalLineOffset = 0;
         m_HorizontalCharsOffset = 0;
         m_PxOffset = CGPointMake(0., 0.);
+        m_AsyncWindowMoveGen = 0;
+        m_AsyncWindowMoveInFlight = false;
         m_EnableSyntaxHighlighting = _highlighting_enabled;
 
         m_VerticalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
@@ -145,6 +149,16 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     return self;
 }
 
+- (void)dealloc
+{
+    ++m_AsyncWindowMoveGen;
+    if( m_WorkingSetHighlighting ) {
+        m_WorkingSetHighlighting->Cancel();
+        m_WorkingSetHighlighting.reset();
+    }
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
 - (BOOL)isFlipped
 {
     return true;
@@ -174,6 +188,8 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 
 - (void)attachToNewBackend:(std::shared_ptr<const nc::viewer::DataBackend>)_backend
 {
+    ++m_AsyncWindowMoveGen;
+    m_AsyncWindowMoveInFlight = false;
     m_Backend = _backend;
     [self rebuildWorkingSetAndHighlightingAndFrame];
 }
@@ -187,7 +203,10 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 - (void)rebuildHighlightingAndFrame
 {
     using namespace nc::viewer;
-    m_WorkingSetHighlighting.reset();
+    if( m_WorkingSetHighlighting ) {
+        m_WorkingSetHighlighting->Cancel();
+        m_WorkingSetHighlighting.reset();
+    }
     if( m_EnableSyntaxHighlighting && !m_Language.empty() ) {
         if( const std::shared_ptr<const std::string> settings = m_HighlightingSettings->Settings(m_Language) ) {
             m_WorkingSetHighlighting =
@@ -457,6 +476,33 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
                        static_cast<int64_t>(0),
                        max_wnd_pos);
 
+        if( [self.delegate
+                respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+            if( m_AsyncWindowMoveInFlight )
+                return false;
+            const uint64_t move_gen = ++m_AsyncWindowMoveGen;
+            m_AsyncWindowMoveInFlight = true;
+            __weak NCViewerTextModeView *const weak_self = self;
+            [self.delegate textModeView:self
+                requestsAsyncBackendWindowMovementAt:desired_window_offset
+                                          completion:^(std::expected<void, nc::Error> _rc) {
+                                            NCViewerTextModeView *const me = weak_self;
+                                            if( me == nil )
+                                                return;
+                                            me->m_AsyncWindowMoveInFlight = false;
+                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                                return;
+                                            [me rebuildWorkingSetAndHighlightingAndFrame];
+                                            me->m_VerticalLineOffset = FindEqualVerticalOffsetForRebuiltFrame(
+                                                *old_frame, me->m_VerticalLineOffset, *me->m_Frame);
+                                            if( me->m_VerticalLineOffset > 0 )
+                                                me->m_VerticalLineOffset--;
+                                            [me setNeedsDisplay:true];
+                                            [me scrollPositionDidChange];
+                                          }];
+            return false;
+        }
+
         const auto rc = [self.delegate textModeView:self requestsSyncBackendWindowMovementAt:desired_window_offset];
         if( !rc )
             return false;
@@ -507,6 +553,34 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         if( desired_window_offset <= static_cast<int64_t>(m_Backend->FilePos()) )
             return false; // singular situation. don't handle for now.
 
+        if( [self.delegate
+                respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+            if( m_AsyncWindowMoveInFlight )
+                return false;
+            const uint64_t move_gen = ++m_AsyncWindowMoveGen;
+            m_AsyncWindowMoveInFlight = true;
+            __weak NCViewerTextModeView *const weak_self = self;
+            [self.delegate textModeView:self
+                requestsAsyncBackendWindowMovementAt:desired_window_offset
+                                          completion:^(std::expected<void, nc::Error> _rc) {
+                                            NCViewerTextModeView *const me = weak_self;
+                                            if( me == nil )
+                                                return;
+                                            me->m_AsyncWindowMoveInFlight = false;
+                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                                return;
+                                            [me rebuildWorkingSetAndHighlightingAndFrame];
+                                            me->m_VerticalLineOffset = FindEqualVerticalOffsetForRebuiltFrame(
+                                                *old_frame, me->m_VerticalLineOffset, *me->m_Frame);
+                                            if( me->m_VerticalLineOffset + me.numberOfLinesFittingInView <
+                                                me->m_Frame->LinesNumber() )
+                                                me->m_VerticalLineOffset++;
+                                            [me setNeedsDisplay:true];
+                                            [me scrollPositionDidChange];
+                                          }];
+            return false;
+        }
+
         const auto rc = [self.delegate textModeView:self requestsSyncBackendWindowMovementAt:desired_window_offset];
         if( !rc )
             return false;
@@ -550,16 +624,20 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 - (void)pageDown:(nullable id) [[maybe_unused]] _sender
 {
     int lines_to_scroll = [self numberOfLinesFittingInView];
-    while( lines_to_scroll-- > 0 )
-        [self doMoveDownByOneLine];
+    while( lines_to_scroll-- > 0 ) {
+        if( ![self doMoveDownByOneLine] )
+            break;
+    }
     [self scrollPositionDidChange];
 }
 
 - (void)pageUp:(nullable id) [[maybe_unused]] _sender
 {
     int lines_to_scroll = [self numberOfLinesFittingInView];
-    while( lines_to_scroll-- > 0 )
-        [self doMoveUpByOneLine];
+    while( lines_to_scroll-- > 0 ) {
+        if( ![self doMoveUpByOneLine] )
+            break;
+    }
     [self scrollPositionDidChange];
 }
 
@@ -815,6 +893,33 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
                                         : int64_t{0};
         const auto desired_wnd_pos = std::clamp(
             _offset - (static_cast<int64_t>(m_Backend->RawSize()) / 2), static_cast<int64_t>(0), max_wnd_pos);
+
+        if( [self.delegate
+                respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+            const uint64_t move_gen = ++m_AsyncWindowMoveGen;
+            m_AsyncWindowMoveInFlight = true;
+            __weak NCViewerTextModeView *const weak_self = self;
+            [self.delegate textModeView:self
+                requestsAsyncBackendWindowMovementAt:desired_wnd_pos
+                                          completion:^(std::expected<void, nc::Error> _rc) {
+                                            NCViewerTextModeView *const me = weak_self;
+                                            if( me == nil )
+                                                return;
+                                            me->m_AsyncWindowMoveInFlight = false;
+                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                                return;
+                                            [me rebuildWorkingSetAndHighlightingAndFrame];
+                                            auto second_probe = FindVerticalLineToScrollToBytesOffsetWithFrame(
+                                                *me->m_Frame, *me->m_Backend, me.contentsSize, _offset);
+                                            if( second_probe != std::nullopt ) {
+                                                me->m_VerticalLineOffset = *second_probe;
+                                                me->m_PxOffset.y = 0.;
+                                                [me setNeedsDisplay:true];
+                                                [me scrollPositionDidChange];
+                                            }
+                                          }];
+            return true;
+        }
 
         const auto rc = [self.delegate textModeView:self requestsSyncBackendWindowMovementAt:desired_wnd_pos];
         if( !rc )

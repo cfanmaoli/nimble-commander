@@ -3,6 +3,7 @@
 #include "Internal.h"
 #include <Base/StackAllocator.h>
 #include <cassert>
+#include <chrono>
 
 // CURL is full of macros with C-style casts
 #pragma clang diagnostic push
@@ -60,6 +61,10 @@ CURLConnection::CURLConnection(const HostConfiguration &_config)
     const auto auth_methods = CURLAUTH_BASIC | CURLAUTH_DIGEST;
     const auto ua = "NC Fork";
     const auto curl = m_EasyHandle;
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+    curl_easy_setopt(curl, CURLOPT_TCP_KEEPIDLE, 15L);
+    curl_easy_setopt(curl, CURLOPT_TCP_KEEPINTVL, 5L);
     curl_easy_setopt(curl, CURLOPT_HTTPAUTH, auth_methods);
     curl_easy_setopt(curl, CURLOPT_USERNAME, _config.user.c_str());
     curl_easy_setopt(curl, CURLOPT_PASSWORD, _config.passwd.c_str());
@@ -80,6 +85,7 @@ CURLConnection::CURLConnection(const HostConfiguration &_config)
 
 CURLConnection::~CURLConnection()
 {
+    DetachMultiHandle();
     curl_easy_cleanup(m_EasyHandle);
 
     if( m_MultiHandle )
@@ -243,10 +249,15 @@ std::expected<void, Error> CURLConnection::ReadBodyUpToSize(size_t _target)
     if( _target == AbortBodyRead ) {
         SetProgreessCallback([](long, long, long, long) { return false; });
         int running_handles = 0;
-        do {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while( CURLM_CALL_MULTI_PERFORM == curl_multi_perform(multi, &running_handles) )
+            ;
+        while( running_handles != 0 && std::chrono::steady_clock::now() < deadline ) {
+            if( CURLM_OK != curl_multi_poll(multi, nullptr, 0, 100, nullptr) )
+                break;
             while( CURLM_CALL_MULTI_PERFORM == curl_multi_perform(multi, &running_handles) )
                 ;
-        } while( running_handles );
+        }
         return {};
     }
 
@@ -305,16 +316,7 @@ std::expected<void, Error> CURLConnection::WriteBodyUpToSize(size_t _target)
         while( CURLM_CALL_MULTI_PERFORM == curl_multi_perform(multi, &running_handles) )
             ;
 
-        if( running_handles == 0 ) {
-            if( auto err = ErrorIfAny(multi) )
-                return std::unexpected(*err);
-            return {};
-        }
-
-        while( CURLM_CALL_MULTI_PERFORM == curl_multi_perform(multi, &running_handles) )
-            ;
-
-        while( running_handles ) {
+        while( running_handles != 0 ) {
             if( CURLM_OK != curl_multi_poll(multi, nullptr, 0, g_CurlTimeoutMs, nullptr) )
                 break;
             while( CURLM_CALL_MULTI_PERFORM == curl_multi_perform(multi, &running_handles) )
@@ -339,12 +341,12 @@ std::expected<void, Error> CURLConnection::WriteBodyUpToSize(size_t _target)
     while( CURLM_CALL_MULTI_PERFORM == curl_multi_perform(multi, &running_handles) )
         ;
 
-    do {
+    while( m_RequestBody.Size() > target_buffer_size && running_handles != 0 ) {
         if( CURLM_OK != curl_multi_poll(multi, nullptr, 0, g_CurlTimeoutMs, nullptr) )
             break;
         while( CURLM_CALL_MULTI_PERFORM == curl_multi_perform(multi, &running_handles) )
             ;
-    } while( m_RequestBody.Size() > target_buffer_size && running_handles != 0 );
+    }
 
     if( running_handles == 0 )
         if( auto err = ErrorIfAny(multi) )

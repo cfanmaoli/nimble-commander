@@ -15,26 +15,38 @@ WriteBuffer::~WriteBuffer()
 
 bool WriteBuffer::Empty() const noexcept
 {
-    return m_Size == 0;
+    return m_Head == m_Size;
 }
 
 size_t WriteBuffer::Size() const noexcept
 {
-    return m_Size;
+    return m_Size - m_Head;
 }
 
-void WriteBuffer::Grow(size_t _new_size) noexcept
+void WriteBuffer::Grow(size_t _min_capacity) noexcept
 {
-    _new_size = std::max(_new_size, m_DefaultCapacity);
-    assert(m_Size < _new_size);
-    m_Capacity = _new_size;
+    size_t new_capacity = std::max(m_Capacity, m_DefaultCapacity);
+    while( new_capacity < _min_capacity )
+        new_capacity *= 2;
+    assert(_min_capacity <= new_capacity);
+    m_Capacity = new_capacity;
     m_Bytes = static_cast<uint8_t *>(std::realloc(m_Bytes, m_Capacity));
 }
 
 void WriteBuffer::PushBack(const void *_data, size_t _size) noexcept
 {
-    if( m_Capacity < m_Size + _size )
-        Grow(m_Size + _size);
+    if( _size == 0 )
+        return;
+    if( m_Size + _size > m_Capacity ) {
+        if( m_Head > 0 ) {
+            const size_t active = m_Size - m_Head;
+            std::memmove(m_Bytes, m_Bytes + m_Head, active);
+            m_Head = 0;
+            m_Size = active;
+        }
+        if( m_Size + _size > m_Capacity )
+            Grow(m_Size + _size);
+    }
 
     std::memcpy(m_Bytes + m_Size, _data, _size);
     m_Size += _size;
@@ -44,46 +56,54 @@ void WriteBuffer::PopFront(size_t _size) noexcept
 {
     if( _size == 0 )
         return;
-    assert(_size <= m_Size);
-    std::memmove(m_Bytes, m_Bytes + _size, m_Size - _size);
-    m_Size = m_Size - _size;
+    assert(_size <= Size());
+    m_Head += _size;
+    if( m_Head == m_Size ) {
+        m_Head = 0;
+        m_Size = 0;
+    }
+    else if( m_Head >= m_Capacity / 2 && m_Head >= (m_Size - m_Head) ) {
+        const size_t active = m_Size - m_Head;
+        std::memmove(m_Bytes, m_Bytes + m_Head, active);
+        m_Head = 0;
+        m_Size = active;
+    }
 }
 
 void WriteBuffer::Clear() noexcept
 {
+    m_Head = 0;
     m_Size = 0;
 }
 
 void WriteBuffer::Write(const void *_buffer, size_t _bytes) noexcept
 {
     assert(_buffer != nullptr);
-    PushBack(_buffer, static_cast<int>(_bytes));
+    PushBack(_buffer, _bytes);
 }
 
 size_t WriteBuffer::Discard(size_t _bytes) noexcept
 {
-    const size_t to_discard = std::min(m_Size, _bytes);
-    PopFront(static_cast<int>(to_discard));
+    const size_t to_discard = std::min(Size(), _bytes);
+    PopFront(to_discard);
     return to_discard;
 }
 
 size_t WriteBuffer::ReadCURL(void *_ptr, size_t _elements, size_t _nmemb, void *_data) noexcept
 {
     WriteBuffer &buffer = *static_cast<WriteBuffer *>(_data);
-
-    const auto total_bytes = _elements * _nmemb;
-
+    const size_t total_bytes = _elements * _nmemb;
     return buffer.Read(_ptr, total_bytes);
 }
 
 size_t WriteBuffer::Read(void *_ptr, size_t _size_bytes) noexcept
 {
-    const auto to_read = std::min(m_Size, _size_bytes);
+    const size_t to_read = std::min(Size(), _size_bytes);
     if( to_read == 0 )
         return 0;
 
-    std::memcpy(_ptr, m_Bytes, to_read);
-    PopFront(static_cast<int>(to_read));
+    std::memcpy(_ptr, m_Bytes + m_Head, to_read);
+    PopFront(to_read);
 
     return to_read;
 }

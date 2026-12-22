@@ -23,9 +23,19 @@ public:
     [[nodiscard]] utility::Encoding Encoding() const;
     void SetEncoding(utility::Encoding _encoding);
 
+    struct PreparedWindow {
+        nc::vfs::FileWindow::PreparedWindow raw;
+        std::unique_ptr<UniChar[]> decode_buffer;
+        std::unique_ptr<uint32_t[]> decode_index;
+        size_t decode_size = 0;
+        utility::Encoding encoding = utility::Encoding::ENCODING_INVALID;
+    };
+
     ////////////////////////////////////////////////////////////////////////////////////////////
     // operations
     std::expected<void, Error> MoveWindowSync(uint64_t _pos);
+    [[nodiscard]] std::expected<PreparedWindow, Error> PrepareWindow(uint64_t _pos, utility::Encoding _encoding) const;
+    bool CommitPreparedWindow(PreparedWindow &&_prepared) noexcept;
 
     ////////////////////////////////////////////////////////////////////////////////////////////
     // data access

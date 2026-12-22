@@ -449,6 +449,8 @@ enum class HexSelectionOrigin : uint8_t {
     bool m_InspectorVisible;
     bool m_InspectorBigEndian;
     int m_NumColumns;
+    uint64_t m_AsyncWindowMoveGen;
+    bool m_AsyncWindowMoveInFlight;
 }
 
 @synthesize delegate;
@@ -469,6 +471,8 @@ enum class HexSelectionOrigin : uint8_t {
         m_SelectionOrigin = nc::viewer::HexSelectionOrigin::Hex;
         m_InspectorVisible = true;
         m_InspectorBigEndian = false;
+        m_AsyncWindowMoveGen = 0;
+        m_AsyncWindowMoveInFlight = false;
         m_WorkingSet = nc::viewer::MakeEmptyWorkingSet();
         m_NumColumns = [self desiredColumnCountForWidth:_frame.size.width];
         m_Frame = [self buildFrame];
@@ -493,6 +497,12 @@ enum class HexSelectionOrigin : uint8_t {
         [self backendContentHasChanged];
     }
     return self;
+}
+
+- (void)dealloc
+{
+    ++m_AsyncWindowMoveGen;
+    [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
 - (void)setupSubviews
@@ -712,6 +722,8 @@ enum class HexSelectionOrigin : uint8_t {
 
 - (void)attachToNewBackend:(std::shared_ptr<const nc::viewer::DataBackend>)_backend
 {
+    ++m_AsyncWindowMoveGen;
+    m_AsyncWindowMoveInFlight = false;
     m_Backend = _backend;
     [self rebuildWorkingSetAndFrame];
 }
@@ -818,8 +830,10 @@ enum class HexSelectionOrigin : uint8_t {
 {
     m_Layout->SetOffset(m_Layout->GetOffset().WithoutSmoothOffset());
     int lines_to_scroll = std::max(1, m_Layout->RowsInView());
-    while( lines_to_scroll-- > 0 )
-        [self doMoveDownByOneLine];
+    while( lines_to_scroll-- > 0 ) {
+        if( ![self doMoveDownByOneLine] )
+            break;
+    }
     [self scrollPositionDidChange];
 }
 
@@ -827,8 +841,10 @@ enum class HexSelectionOrigin : uint8_t {
 {
     m_Layout->SetOffset(m_Layout->GetOffset().WithoutSmoothOffset());
     int lines_to_scroll = std::max(1, m_Layout->RowsInView());
-    while( lines_to_scroll-- > 0 )
-        [self doMoveUpByOneLine];
+    while( lines_to_scroll-- > 0 ) {
+        if( ![self doMoveUpByOneLine] )
+            break;
+    }
     [self scrollPositionDidChange];
 }
 
@@ -1028,9 +1044,17 @@ enum class HexSelectionOrigin : uint8_t {
         // hex columns
         for( int column_index = 0; column_index < row.ColumnsNumber(); ++column_index ) {
             if( secondary_hl_color != nullptr ) {
-                for( const auto &[hl_bytes, hl_chars] : local_highlights ) {
+                const int row_b_start = row.BytesStart();
+                const int row_b_end = row.BytesEnd();
+                auto hl_it = std::ranges::lower_bound(
+                    local_highlights, row_b_start, {}, [](const std::pair<CFRange, CFRange> &_p) {
+                        return _p.first.location + _p.first.length;
+                    });
+                while( hl_it != local_highlights.end() && (hl_it->first.location + hl_it->first.length) <= row_b_start )
+                    ++hl_it;
+                for( ; hl_it != local_highlights.end() && hl_it->first.location < row_b_end; ++hl_it ) {
                     const auto hl_bg =
-                        m_Layout->CalcColumnSelectionBackground(hl_bytes, row_index, column_index, offsets);
+                        m_Layout->CalcColumnSelectionBackground(hl_it->first, row_index, column_index, offsets);
                     if( hl_bg.first < hl_bg.second ) {
                         [self fillHighlightRect:CGRectMake(
                                                     hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height)
@@ -1062,7 +1086,16 @@ enum class HexSelectionOrigin : uint8_t {
 
         // decoded snippet column
         if( secondary_hl_color != nullptr ) {
-            for( const auto &[hl_bytes, hl_chars] : local_highlights ) {
+            const int row_b_start = row.BytesStart();
+            const int row_b_end = row.BytesEnd();
+            auto hl_it =
+                std::ranges::lower_bound(local_highlights, row_b_start, {}, [](const std::pair<CFRange, CFRange> &_p) {
+                    return _p.first.location + _p.first.length;
+                });
+            while( hl_it != local_highlights.end() && (hl_it->first.location + hl_it->first.length) <= row_b_start )
+                ++hl_it;
+            for( ; hl_it != local_highlights.end() && hl_it->first.location < row_b_end; ++hl_it ) {
+                const auto &hl_chars = hl_it->second;
                 if( hl_chars.location < 0 || hl_chars.length <= 0 )
                     continue;
                 const auto hl_bg = m_Layout->CalcSnippetSelectionBackground(hl_chars, row_index, offsets);
@@ -1142,6 +1175,31 @@ enum class HexSelectionOrigin : uint8_t {
                                         : int64_t{0};
         const auto desired_wnd_pos = std::clamp(
             _offset - (static_cast<int64_t>(m_Backend->RawSize()) / 2), static_cast<int64_t>(0), max_wnd_pos);
+
+        if( [self.delegate
+                respondsToSelector:@selector(hexModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+            const uint64_t move_gen = ++m_AsyncWindowMoveGen;
+            m_AsyncWindowMoveInFlight = true;
+            __weak NCViewerHexModeView *const weak_self = self;
+            [self.delegate hexModeView:self
+                requestsAsyncBackendWindowMovementAt:desired_wnd_pos
+                                          completion:^(std::expected<void, nc::Error> _rc) {
+                                            NCViewerHexModeView *const me = weak_self;
+                                            if( me == nil )
+                                                return;
+                                            me->m_AsyncWindowMoveInFlight = false;
+                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                                return;
+                                            [me rebuildWorkingSetAndFrame];
+                                            auto second_probe = me->m_Layout->FindRowToScrollWithGlobalOffset(_offset);
+                                            if( second_probe != std::nullopt ) {
+                                                me->m_Layout->SetOffset({.row = *second_probe, .smooth = 0.});
+                                                [me setNeedsDisplay:true];
+                                                [me scrollPositionDidChange];
+                                            }
+                                          }];
+            return true;
+        }
 
         const auto rc = [self.delegate hexModeView:self requestsSyncBackendWindowMovementAt:desired_wnd_pos];
         if( !rc )
@@ -1229,6 +1287,36 @@ enum class HexSelectionOrigin : uint8_t {
                        static_cast<int64_t>(0),
                        max_wnd_pos);
 
+        if( [self.delegate
+                respondsToSelector:@selector(hexModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+            if( m_AsyncWindowMoveInFlight )
+                return false;
+            const uint64_t move_gen = ++m_AsyncWindowMoveGen;
+            m_AsyncWindowMoveInFlight = true;
+            __weak NCViewerHexModeView *const weak_self = self;
+            [self.delegate hexModeView:self
+                requestsAsyncBackendWindowMovementAt:desired_window_offset
+                                          completion:^(std::expected<void, nc::Error> _rc) {
+                                            NCViewerHexModeView *const me = weak_self;
+                                            if( me == nil )
+                                                return;
+                                            me->m_AsyncWindowMoveInFlight = false;
+                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                                return;
+                                            [me rebuildWorkingSetAndFrame];
+                                            auto new_offset =
+                                                nc::viewer::HexModeLayout::FindEqualVerticalOffsetForRebuiltFrame(
+                                                    *old_frame, scroll_offset.row, *me->m_Frame);
+                                            if( new_offset > 0 )
+                                                new_offset--;
+                                            me->m_Layout->SetOffset(
+                                                {.row = new_offset, .smooth = scroll_offset.smooth});
+                                            [me setNeedsDisplay:true];
+                                            [me scrollPositionDidChange];
+                                          }];
+            return false;
+        }
+
         const auto rc = [self.delegate hexModeView:self requestsSyncBackendWindowMovementAt:desired_window_offset];
         if( !rc )
             return false;
@@ -1272,6 +1360,36 @@ enum class HexSelectionOrigin : uint8_t {
 
         if( desired_window_offset <= static_cast<int64_t>(m_Backend->FilePos()) )
             return false;
+
+        if( [self.delegate
+                respondsToSelector:@selector(hexModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+            if( m_AsyncWindowMoveInFlight )
+                return false;
+            const uint64_t move_gen = ++m_AsyncWindowMoveGen;
+            m_AsyncWindowMoveInFlight = true;
+            __weak NCViewerHexModeView *const weak_self = self;
+            [self.delegate hexModeView:self
+                requestsAsyncBackendWindowMovementAt:desired_window_offset
+                                          completion:^(std::expected<void, nc::Error> _rc) {
+                                            NCViewerHexModeView *const me = weak_self;
+                                            if( me == nil )
+                                                return;
+                                            me->m_AsyncWindowMoveInFlight = false;
+                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                                return;
+                                            [me rebuildWorkingSetAndFrame];
+                                            auto new_offset =
+                                                nc::viewer::HexModeLayout::FindEqualVerticalOffsetForRebuiltFrame(
+                                                    *old_frame, scroll_offset.row, *me->m_Frame);
+                                            if( new_offset + me->m_Layout->RowsInView() < me->m_Frame->NumberOfRows() )
+                                                new_offset++;
+                                            me->m_Layout->SetOffset(
+                                                {.row = new_offset, .smooth = scroll_offset.smooth});
+                                            [me setNeedsDisplay:true];
+                                            [me scrollPositionDidChange];
+                                          }];
+            return false;
+        }
 
         const auto rc = [self.delegate hexModeView:self requestsSyncBackendWindowMovementAt:desired_window_offset];
         if( !rc )

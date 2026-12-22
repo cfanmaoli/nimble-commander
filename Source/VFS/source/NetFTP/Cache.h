@@ -29,6 +29,7 @@ struct Entry {
 
 struct Directory {
     std::deque<Entry> entries;
+    ankerl::unordered_dense::map<std::string, size_t, UnorderedStringHashEqual, UnorderedStringHashEqual> name_to_index;
     std::string path; // with trailing slash
 
     bool dirty_structure = false; // true when there're mismatching between this cache and ftp server
@@ -39,6 +40,7 @@ struct Directory {
         return dirty_structure; // || (GetTimeInNanoseconds() > snapshot_time + g_ListingOutdateLimit);
     }
 
+    void RebuildNameIndex();
     [[nodiscard]] const Entry *EntryByName(const std::string &_name) const;
 };
 

@@ -25,14 +25,15 @@ public:
     static size_t Write(void *_buffer, size_t _size, size_t _nmemb, void *_userp);
 
 private:
-    void Grow(int _new_size) noexcept;
-    void PushBack(const void *_data, int _size) noexcept;
-    void PopFront(int _size) noexcept;
+    void Grow(size_t _min_capacity) noexcept;
+    void PushBack(const void *_data, size_t _size) noexcept;
+    void PopFront(size_t _size) noexcept;
 
-    static constexpr auto m_DefaultCapacity = 32768;
+    static constexpr size_t m_DefaultCapacity = 32768;
     uint8_t *m_Bytes = nullptr;
-    int m_Size = 0;
-    int m_Capacity = 0;
+    size_t m_Head = 0;
+    size_t m_Size = 0;
+    size_t m_Capacity = 0;
 };
 
 } // namespace nc::vfs::webdav

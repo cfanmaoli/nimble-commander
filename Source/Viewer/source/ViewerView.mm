@@ -60,6 +60,13 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     std::optional<std::filesystem::path> m_NativeStoredFile;
     std::shared_ptr<std::atomic_ullong> m_PreviewExtractTicket;
 
+    dispatch_queue_t m_WindowMoveQueue;
+    uint64_t m_WindowMoveGeneration;
+    bool m_WindowMoveInFlight;
+    bool m_HasPendingWindowMove;
+    int64_t m_PendingWindowMovePos;
+    void (^m_PendingWindowMoveCompletion)(std::expected<void, nc::Error>);
+
     // layout
     bool m_WrapWords;
     nc::viewer::HexBytesPerRowMode m_HexBytesPerRowMode;
@@ -126,6 +133,13 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     m_SelectionInWindow = CFRangeMake(-1, 0);
     m_SelectionInWindowUnichars = CFRangeMake(-1, 0);
     m_PreviewExtractTicket = std::make_shared<std::atomic_ullong>(0);
+    m_WindowMoveQueue =
+        dispatch_queue_create("com.magnumbytes.NimbleCommander.ViewerWindowMove", DISPATCH_QUEUE_SERIAL);
+    m_WindowMoveGeneration = 0;
+    m_WindowMoveInFlight = false;
+    m_HasPendingWindowMove = false;
+    m_PendingWindowMovePos = 0;
+    m_PendingWindowMoveCompletion = nil;
 
     [self reloadAppearance];
 
@@ -206,6 +220,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
 - (void)dealloc
 {
+    [self cancelPendingWindowMoves];
     if( m_PreviewExtractTicket )
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
@@ -262,6 +277,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     using namespace nc::viewer;
     assert(_encoding != nc::utility::Encoding::ENCODING_INVALID);
 
+    [self cancelPendingWindowMoves];
     if( m_PreviewExtractTicket )
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     if( m_View ) {
@@ -296,6 +312,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 {
     dispatch_assert_main_queue();
 
+    [self cancelPendingWindowMoves];
     if( m_PreviewExtractTicket )
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
@@ -336,6 +353,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     const bool attach_to_bottom = m_Config->GetBool(g_ConfigStickToBottomOnRefresh) &&
                                   [m_View respondsToSelector:@selector(isAtTheEnd)] && [m_View isAtTheEnd];
 
+    [self cancelPendingWindowMoves];
     if( m_PreviewExtractTicket )
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
@@ -374,6 +392,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     if( !m_Data || m_Data->Encoding() == _encoding )
         return; // nothing to do
 
+    [self cancelPendingWindowMoves];
     [self willChangeValueForKey:@"encoding"];
     m_Data->SetEncoding(_encoding);
     [self didChangeValueForKey:@"encoding"];
@@ -651,6 +670,13 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     return 0;
 }
 
+- (size_t)archiveEntryCount
+{
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+        return archive_view.entryCount;
+    return 0;
+}
+
 - (uint64_t)verticalPositionInBytes
 {
     // should always be = uint64_t(m_ViewImpl->GetOffsetWithinWindow()) + m_File->WindowPos()
@@ -829,6 +855,111 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     }
 }
 
+- (void)cancelPendingWindowMoves
+{
+    ++m_WindowMoveGeneration;
+    m_HasPendingWindowMove = false;
+    void (^dropped)(std::expected<void, nc::Error>) = m_PendingWindowMoveCompletion;
+    m_PendingWindowMoveCompletion = nil;
+    if( dropped )
+        dropped(std::unexpected(nc::Error{nc::Error::POSIX, ECANCELED}));
+}
+
+- (void)dispatchAsyncBackendWindowMovementAt:(int64_t)_position
+                                  completion:(void (^)(std::expected<void, nc::Error>))_completion
+{
+    dispatch_assert_main_queue();
+    if( !m_Data || !m_File ) {
+        if( _completion )
+            _completion(std::unexpected(nc::Error{nc::Error::POSIX, EINVAL}));
+        return;
+    }
+    if( m_File->WindowPos() == static_cast<size_t>(_position) ) {
+        if( _completion )
+            _completion({});
+        return;
+    }
+    if( !m_File->File() || m_File->File()->GetReadParadigm() != VFSFile::ReadParadigm::Random ) {
+        const auto rc = [self moveBackendWindowSyncAt:_position notifyView:false];
+        if( _completion )
+            _completion(rc);
+        return;
+    }
+    if( m_WindowMoveInFlight ) {
+        void (^superseded)(std::expected<void, nc::Error>) = m_PendingWindowMoveCompletion;
+        m_HasPendingWindowMove = true;
+        m_PendingWindowMovePos = _position;
+        m_PendingWindowMoveCompletion = [_completion copy];
+        if( superseded )
+            superseded(std::unexpected(nc::Error{nc::Error::POSIX, ECANCELED}));
+        return;
+    }
+
+    m_WindowMoveInFlight = true;
+    const uint64_t gen = m_WindowMoveGeneration;
+    const auto backend = m_Data;
+    const auto encoding = m_Data->Encoding();
+    void (^completion_copy)(std::expected<void, nc::Error>) = [_completion copy];
+    __weak NCViewerView *const weak_self = self;
+
+    dispatch_async(m_WindowMoveQueue, [weak_self, backend, encoding, gen, _position, completion_copy] {
+        auto prepared = backend->PrepareWindow(static_cast<uint64_t>(_position), encoding);
+        dispatch_to_main_queue([weak_self, backend, gen, completion_copy, prepared = std::move(prepared)]() mutable {
+            NCViewerView *const me = weak_self;
+            if( me == nil ) {
+                if( completion_copy )
+                    completion_copy(std::unexpected(nc::Error{nc::Error::POSIX, ECANCELED}));
+                return;
+            }
+            me->m_WindowMoveInFlight = false;
+
+            std::expected<void, nc::Error> result = std::unexpected(nc::Error{nc::Error::POSIX, ECANCELED});
+            if( gen == me->m_WindowMoveGeneration && backend == me->m_Data ) {
+                if( prepared ) {
+                    if( me->m_Data->CommitPreparedWindow(std::move(*prepared)) ) {
+                        [me UpdateSelectionRange];
+                        // Notify observers (search highlight refresh) even when percentage is numerically unchanged.
+                        [me willChangeValueForKey:@"verticalPositionPercentage"];
+                        [me didChangeValueForKey:@"verticalPositionPercentage"];
+                        result = {};
+                    }
+                    else {
+                        result = std::unexpected(nc::Error{nc::Error::POSIX, ECANCELED});
+                    }
+                }
+                else {
+                    result = std::unexpected(prepared.error());
+                }
+            }
+
+            if( completion_copy )
+                completion_copy(result);
+
+            if( me->m_HasPendingWindowMove ) {
+                const int64_t next_pos = me->m_PendingWindowMovePos;
+                void (^next_completion)(std::expected<void, nc::Error>) = me->m_PendingWindowMoveCompletion;
+                me->m_HasPendingWindowMove = false;
+                me->m_PendingWindowMoveCompletion = nil;
+                [me dispatchAsyncBackendWindowMovementAt:next_pos completion:next_completion];
+            }
+        });
+    });
+}
+
+- (void)textModeView:(NCViewerTextModeView *) [[maybe_unused]] _view
+    requestsAsyncBackendWindowMovementAt:(int64_t)_position
+                              completion:(void (^)(std::expected<void, nc::Error>))_completion
+{
+    [self dispatchAsyncBackendWindowMovementAt:_position completion:_completion];
+}
+
+- (void)hexModeView:(NCViewerHexModeView *) [[maybe_unused]] _view
+    requestsAsyncBackendWindowMovementAt:(int64_t)_position
+                              completion:(void (^)(std::expected<void, nc::Error>))_completion
+{
+    [self dispatchAsyncBackendWindowMovementAt:_position completion:_completion];
+}
+
 - (std::expected<void, nc::Error>)textModeView:(NCViewerTextModeView *) [[maybe_unused]] _view
            requestsSyncBackendWindowMovementAt:(int64_t)_position
 {
@@ -843,9 +974,10 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
 - (std::expected<void, nc::Error>)moveBackendWindowSyncAt:(int64_t)_position notifyView:(bool)_notify_view
 {
+    [self cancelPendingWindowMoves];
     const auto rc = m_Data->MoveWindowSync(_position);
     if( rc ) {
-        // ... callout
+        [self UpdateSelectionRange];
         if( _notify_view ) {
             if( [m_View respondsToSelector:@selector(backendContentHasChanged)] )
                 [m_View backendContentHasChanged];

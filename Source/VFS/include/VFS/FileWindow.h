@@ -15,6 +15,12 @@ class FileWindow
 public:
     static constexpr size_t DefaultWindowSize = 32768;
 
+    struct PreparedWindow {
+        std::unique_ptr<uint8_t[]> data;
+        size_t size = 0;
+        size_t pos = 0;
+    };
+
     // Default constructor, creates an inactive file window.
     FileWindow() = default;
 
@@ -52,6 +58,13 @@ public:
     // For Sequential paradigm it will read until meets the requested position.
     // In the Sequential case any calls to move _offset lower than the current position fill fail with EINVAL.
     std::expected<void, Error> MoveWindow(size_t _offset);
+
+    // Prepares a new window buffer at _offset without mutating this FileWindow.
+    // Supported only for ReadParadigm::Random; returns EOPNOTSUPP for Seek/Sequential paradigms.
+    [[nodiscard]] std::expected<PreparedWindow, Error> PrepareWindowBuffer(size_t _offset) const;
+
+    // Commits a buffer previously returned by PrepareWindowBuffer() onto this FileWindow.
+    void CommitPreparedWindow(PreparedWindow &&_prepared) noexcept;
 
     // Returns the underlying VFS file.
     [[nodiscard]] const VFSFilePtr &File() const;

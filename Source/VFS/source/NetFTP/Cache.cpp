@@ -3,6 +3,7 @@
 #include <VFS/Log.h>
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 
 namespace nc::vfs::ftp {
 
@@ -25,8 +26,22 @@ void Entry::ToStat(VFSStat &_stat) const
     _stat.meaning.mtime = _stat.meaning.ctime = _stat.meaning.btime = _stat.meaning.atime = 1;
 }
 
+void Directory::RebuildNameIndex()
+{
+    name_to_index.clear();
+    name_to_index.reserve(entries.size());
+    for( size_t i = 0; i < entries.size(); ++i )
+        name_to_index.emplace(entries[i].name, i);
+}
+
 const Entry *Directory::EntryByName(const std::string &_name) const
 {
+    if( name_to_index.size() == entries.size() ) {
+        const auto it = name_to_index.find(_name);
+        if( it != name_to_index.end() && it->second < entries.size() && entries[it->second].name == _name )
+            return &entries[it->second];
+        return nullptr;
+    }
     const auto i = std::ranges::find_if(entries, [&](auto &_e) { return _e.name == _name; });
     return i != end(entries) ? &(*i) : nullptr;
 }
@@ -40,10 +55,15 @@ std::shared_ptr<Directory> Cache::FindDirectory(std::string_view _path) const no
 
 void Cache::MarkDirectoryDirty(std::string_view _path)
 {
-    assert(!_path.empty() && _path.back() == '/');
+    if( _path.empty() || _path.front() != '/' )
+        return;
+
+    std::string normalized{_path};
+    if( normalized.back() != '/' )
+        normalized.push_back('/');
 
     const std::lock_guard<std::mutex> lock(m_CacheLock);
-    if( const auto d = FindDirectoryInt(_path) )
+    if( const auto d = FindDirectoryInt(normalized) )
         d->dirty_structure = true;
 }
 
@@ -52,9 +72,15 @@ std::shared_ptr<Directory> Cache::FindDirectoryInt(std::string_view _path) const
     if( _path.empty() || _path.front() != '/' )
         return nullptr;
 
-    assert(_path.back() == '/');
+    std::string normalized;
+    std::string_view lookup = _path;
+    if( _path.back() != '/' ) {
+        normalized.assign(_path);
+        normalized.push_back('/');
+        lookup = normalized;
+    }
 
-    const auto i = m_Directories.find(_path);
+    const auto i = m_Directories.find(lookup);
     if( i != m_Directories.end() )
         return i->second;
 
@@ -75,6 +101,7 @@ void Cache::InsertLISTDirectory(const char *_path, std::shared_ptr<Directory> _d
         dir.push_back('/');
 
     _directory->path = dir;
+    _directory->RebuildNameIndex();
 
     const std::lock_guard<std::mutex> lock(m_CacheLock);
 
@@ -96,9 +123,13 @@ void Cache::CommitNewFile(const std::string &_path)
     if( dir_path != "/" )
         dir_path += "/";
 
-    const std::lock_guard<std::mutex> lock(m_CacheLock);
-    const auto dir = FindDirectoryInt(dir_path.native());
-    if( dir != nullptr ) {
+    std::function<void(const std::string &)> cb;
+    {
+        const std::lock_guard<std::mutex> lock(m_CacheLock);
+        const auto dir = FindDirectoryInt(dir_path.native());
+        if( dir == nullptr )
+            return;
+
         if( auto entry = dir->EntryByName(p.filename().native()) ) {
             entry->dirty = true;
             dir->has_dirty_items = true;
@@ -110,10 +141,13 @@ void Cache::CommitNewFile(const std::string &_path)
         copy->entries.back().mode = S_IFREG;
         copy->entries.back().dirty = true;
         copy->has_dirty_items = true;
+        copy->name_to_index.emplace(copy->entries.back().name, copy->entries.size() - 1);
 
         m_Directories.find(dir_path.native())->second = copy;
-        m_Callback(dir_path.native());
+        cb = m_Callback;
     }
+    if( cb )
+        cb(dir_path.native());
 }
 
 void Cache::MakeEntryDirty(const std::string &_path)
@@ -140,23 +174,48 @@ void Cache::MakeEntryDirty(const std::string &_path)
 void Cache::CommitRMD(const std::string &_path)
 {
     Log::Trace("Cache::CommitRMD({}) called", _path);
-    const std::lock_guard<std::mutex> lock(m_CacheLock);
+    std::function<void(const std::string &)> cb;
+    std::string notify_dir;
+    {
+        const std::lock_guard<std::mutex> lock(m_CacheLock);
+        const std::filesystem::path p_orig = _path;
+        std::filesystem::path dir_path = p_orig.parent_path();
+        if( dir_path != "/" )
+            dir_path += "/";
+        notify_dir = dir_path.native();
 
-    EraseEntryInt(_path);
+        EraseEntryInt(_path);
 
-    std::filesystem::path p = _path;
-    p += "/";
+        std::filesystem::path p = _path;
+        if( p != "/" )
+            p += "/";
 
-    const auto i = m_Directories.find(p.native());
-    if( i != m_Directories.end() )
-        m_Directories.erase(i);
+        const auto i = m_Directories.find(p.native());
+        if( i != m_Directories.end() )
+            m_Directories.erase(i);
+        cb = m_Callback;
+    }
+    if( cb && !notify_dir.empty() )
+        cb(notify_dir);
 }
 
 void Cache::CommitUnlink(std::string_view _path)
 {
     Log::Trace("Cache::CommitUnlink({}) called", _path);
-    const std::lock_guard<std::mutex> lock(m_CacheLock);
-    EraseEntryInt(_path);
+    std::function<void(const std::string &)> cb;
+    std::string notify_dir;
+    {
+        const std::lock_guard<std::mutex> lock(m_CacheLock);
+        const std::filesystem::path p_orig = _path;
+        std::filesystem::path dir_path = p_orig.parent_path();
+        if( dir_path != "/" )
+            dir_path += "/";
+        notify_dir = dir_path.native();
+        EraseEntryInt(_path);
+        cb = m_Callback;
+    }
+    if( cb && !notify_dir.empty() )
+        cb(notify_dir);
 }
 
 void Cache::CommitMKD(const std::string &_path)
@@ -169,18 +228,24 @@ void Cache::CommitMKD(const std::string &_path)
     if( dir_path != "/" )
         dir_path += "/";
 
-    const std::lock_guard<std::mutex> lock(m_CacheLock);
-    const auto dir = FindDirectoryInt(dir_path.native());
-    if( dir != nullptr ) {
-        const auto copy = std::make_shared<Directory>(*dir);
-        copy->entries.emplace_back(p.filename().native());
-        copy->entries.back().mode = S_IFDIR;
-        copy->entries.back().dirty = true;
-        copy->has_dirty_items = true;
+    std::function<void(const std::string &)> cb;
+    {
+        const std::lock_guard<std::mutex> lock(m_CacheLock);
+        const auto dir = FindDirectoryInt(dir_path.native());
+        if( dir != nullptr ) {
+            const auto copy = std::make_shared<Directory>(*dir);
+            copy->entries.emplace_back(p.filename().native());
+            copy->entries.back().mode = S_IFDIR;
+            copy->entries.back().dirty = true;
+            copy->has_dirty_items = true;
+            copy->name_to_index.emplace(copy->entries.back().name, copy->entries.size() - 1);
 
-        m_Directories.find(dir_path.native())->second = copy;
+            m_Directories.find(dir_path.native())->second = copy;
+        }
+        cb = m_Callback;
     }
-    m_Callback(dir_path.native());
+    if( cb )
+        cb(dir_path.native());
 }
 
 void Cache::CommitRename(const std::string &_old_path, const std::string &_new_path)
@@ -201,7 +266,7 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
 
     const bool same_dir = old_path.parent_path() == new_path.parent_path();
 
-    const Entry *old_entry = nullptr;
+    std::optional<Entry> old_entry;
     auto dir = FindDirectoryInt(old_par_path.native());
     if( dir ) {
         const auto copy = std::make_shared<Directory>();
@@ -219,11 +284,13 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
                 e.time = i.time;
                 e.mode = i.mode;
                 e.dirty = i.dirty;
-                copy->entries.push_back(e);
+                copy->entries.push_back(std::move(e));
             }
-            else
-                old_entry = &i;
+            else {
+                old_entry = i;
+            }
 
+        copy->RebuildNameIndex();
         m_Directories.find(old_par_path.native())->second = copy;
     }
 
@@ -237,7 +304,8 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
             e.time = old_entry->time;
             e.mode = old_entry->mode;
             e.dirty = old_entry->dirty;
-            copy->entries.push_back(e);
+            copy->entries.push_back(std::move(e));
+            copy->RebuildNameIndex();
 
             m_Directories.find(new_par_path.native())->second = copy;
         }
@@ -245,13 +313,15 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
 
     // if _old_path was a dir and we have it in cache - need to rename it too
     if( old_path != "/" )
-        old_path /= "/";
+        old_path += "/";
     if( new_path != "/" )
-        new_path /= "/";
+        new_path += "/";
     const auto self_dir = m_Directories.find(old_path.c_str());
     if( self_dir != m_Directories.end() ) {
         const auto data = self_dir->second;
         m_Directories.erase(self_dir);
+        if( data )
+            data->path = new_path.native();
         m_Directories.emplace(new_path.native(), data);
     }
 }
@@ -278,13 +348,14 @@ void Cache::EraseEntryInt(std::string_view _path)
         for( const auto &i : dir->entries )
             if( i.name != p.filename() )
                 copy->entries.emplace_back(i);
+        copy->RebuildNameIndex();
         m_Directories.find(dir_path.native())->second = copy;
     }
-    m_Callback(dir_path.native());
 }
 
 void Cache::SetChangesCallback(std::function<void(const std::string &_at_dir)> _handler)
 {
+    const std::lock_guard<std::mutex> lock(m_CacheLock);
     m_Callback = std::move(_handler);
 }
 

@@ -230,14 +230,18 @@ WebDAVHost::Stat(std::string_view _path, [[maybe_unused]] unsigned long _flags, 
 }
 
 std::expected<void, Error> WebDAVHost::RefreshListingAtPath(const std::string &_path,
-                                                            [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+                                                            const VFSCancelChecker &_cancel_checker)
 {
     using namespace webdav;
     if( _path.back() != '/' )
         throw std::invalid_argument("RefreshListingAtPath requires a path with a trailing slash");
+    if( _cancel_checker && _cancel_checker() )
+        return std::unexpected(Error{Error::POSIX, ECANCELED});
 
     auto ar = I->m_Pool.Get();
     std::expected<std::vector<PropFindResponse>, Error> items = RequestDAVListing(Config(), *ar.connection, _path);
+    if( _cancel_checker && _cancel_checker() )
+        return std::unexpected(Error{Error::POSIX, ECANCELED});
     if( !items )
         return std::unexpected(items.error());
 
@@ -247,9 +251,11 @@ std::expected<void, Error> WebDAVHost::RefreshListingAtPath(const std::string &_
 }
 
 std::expected<VFSStatFS, Error> WebDAVHost::StatFS([[maybe_unused]] std::string_view _path,
-                                                   [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+                                                   const VFSCancelChecker &_cancel_checker)
 {
     using namespace webdav;
+    if( _cancel_checker && _cancel_checker() )
+        return std::unexpected(Error{Error::POSIX, ECANCELED});
     const auto ar = I->m_Pool.Get();
     const std::expected<SpaceQuota, Error> quota = RequestSpaceQuota(Config(), *ar.connection);
     if( !quota )
@@ -270,12 +276,13 @@ std::expected<VFSStatFS, Error> WebDAVHost::StatFS([[maybe_unused]] std::string_
     return stat;
 }
 
-std::expected<void, Error> WebDAVHost::CreateDirectory(std::string_view _path,
-                                                       [[maybe_unused]] int _mode,
-                                                       [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+std::expected<void, Error>
+WebDAVHost::CreateDirectory(std::string_view _path, [[maybe_unused]] int _mode, const VFSCancelChecker &_cancel_checker)
 {
     if( !IsValidInputPath(_path) )
         return std::unexpected(nc::Error{nc::Error::POSIX, EINVAL});
+    if( _cancel_checker && _cancel_checker() )
+        return std::unexpected(Error{Error::POSIX, ECANCELED});
 
     const auto path = EnsureTrailingSlash(std::string(_path));
     const auto ar = I->m_Pool.Get();
@@ -288,11 +295,12 @@ std::expected<void, Error> WebDAVHost::CreateDirectory(std::string_view _path,
     return {};
 }
 
-std::expected<void, Error> WebDAVHost::RemoveDirectory(std::string_view _path,
-                                                       [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+std::expected<void, Error> WebDAVHost::RemoveDirectory(std::string_view _path, const VFSCancelChecker &_cancel_checker)
 {
     if( !IsValidInputPath(_path) )
         return std::unexpected(nc::Error{nc::Error::POSIX, EINVAL});
+    if( _cancel_checker && _cancel_checker() )
+        return std::unexpected(Error{Error::POSIX, ECANCELED});
 
     const auto path = EnsureTrailingSlash(std::string(_path));
     const auto ar = I->m_Pool.Get();
@@ -305,11 +313,12 @@ std::expected<void, Error> WebDAVHost::RemoveDirectory(std::string_view _path,
     return {};
 }
 
-std::expected<void, Error> WebDAVHost::Unlink(std::string_view _path,
-                                              [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+std::expected<void, Error> WebDAVHost::Unlink(std::string_view _path, const VFSCancelChecker &_cancel_checker)
 {
     if( !IsValidInputPath(_path) )
         return std::unexpected(nc::Error{nc::Error::POSIX, EINVAL});
+    if( _cancel_checker && _cancel_checker() )
+        return std::unexpected(Error{Error::POSIX, ECANCELED});
 
     const auto ar = I->m_Pool.Get();
     const std::expected<void, Error> rc = RequestDelete(Config(), *ar.connection, _path);
@@ -341,12 +350,13 @@ webdav::Cache &WebDAVHost::Cache()
     return I->m_Cache;
 }
 
-std::expected<void, Error> WebDAVHost::Rename(std::string_view _old_path,
-                                              std::string_view _new_path,
-                                              [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
+std::expected<void, Error>
+WebDAVHost::Rename(std::string_view _old_path, std::string_view _new_path, const VFSCancelChecker &_cancel_checker)
 {
     if( !IsValidInputPath(_old_path) || !IsValidInputPath(_new_path) )
         return std::unexpected(nc::Error{nc::Error::POSIX, EINVAL});
+    if( _cancel_checker && _cancel_checker() )
+        return std::unexpected(Error{Error::POSIX, ECANCELED});
 
     const std::expected<VFSStat, Error> st = Stat(_old_path, 0, _cancel_checker);
     if( !st )

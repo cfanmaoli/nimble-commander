@@ -13,14 +13,17 @@ ConnectionsPool::~ConnectionsPool() = default;
 
 ConnectionsPool::AR ConnectionsPool::Get()
 {
-    if( m_Connections.empty() ) {
-        return AR{std::make_unique<CURLConnection>(m_Config), *this};
+    std::unique_ptr<Connection> c;
+    {
+        const std::lock_guard lock{m_Mutex};
+        if( !m_Connections.empty() ) {
+            c = std::move(m_Connections.back());
+            m_Connections.pop_back();
+        }
     }
-    else {
-        std::unique_ptr<Connection> c = std::move(m_Connections.back());
-        m_Connections.pop_back();
-        return AR{std::move(c), *this};
-    }
+    if( !c )
+        c = std::make_unique<CURLConnection>(m_Config);
+    return AR{std::move(c), *this};
 }
 
 std::unique_ptr<Connection> ConnectionsPool::GetRaw()
@@ -36,7 +39,9 @@ void ConnectionsPool::Return(std::unique_ptr<Connection> _connection)
         throw std::invalid_argument("ConnectionsPool::Return accepts only valid connections");
 
     _connection->Clear();
-    m_Connections.emplace_back(std::move(_connection));
+    const std::lock_guard lock{m_Mutex};
+    if( m_Connections.size() < kMaxPooledConnections )
+        m_Connections.emplace_back(std::move(_connection));
 }
 
 ConnectionsPool::AR::AR(std::unique_ptr<Connection> _c, ConnectionsPool &_p) : connection(std::move(_c)), pool(_p)

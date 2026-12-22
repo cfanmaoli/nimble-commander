@@ -594,10 +594,16 @@ void FTPHost::StopDirChangeObserving(unsigned long _ticket)
 void FTPHost::InformDirectoryChanged(const std::string &_dir_wth_sl)
 {
     assert(_dir_wth_sl.back() == '/');
-    const std::lock_guard<std::mutex> lock(m_UpdateHandlersLock);
-    for( const auto &i : m_UpdateHandlers )
-        if( i.path == _dir_wth_sl )
-            i.handler();
+    std::vector<std::function<void()>> handlers;
+    {
+        const std::lock_guard<std::mutex> lock(m_UpdateHandlersLock);
+        for( const auto &i : m_UpdateHandlers ) {
+            if( i.path == _dir_wth_sl && i.handler )
+                handlers.push_back(i.handler);
+        }
+    }
+    for( const auto &handler : handlers )
+        handler();
 }
 
 bool FTPHost::IsWritable() const

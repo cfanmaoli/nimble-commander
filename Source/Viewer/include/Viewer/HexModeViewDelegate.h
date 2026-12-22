@@ -31,5 +31,8 @@
 @optional
 - (void)hexModeView:(NCViewerHexModeView *)_view didChangeBytesPerRowMode:(nc::viewer::HexBytesPerRowMode)_mode;
 - (void)hexModeView:(NCViewerHexModeView *)_view didChangeInspectorVisible:(bool)_visible;
+- (void)hexModeView:(NCViewerHexModeView *)_view
+    requestsAsyncBackendWindowMovementAt:(int64_t)_position
+                              completion:(void (^)(std::expected<void, nc::Error>))_completion;
 
 @end

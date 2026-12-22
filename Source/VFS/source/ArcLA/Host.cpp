@@ -176,7 +176,7 @@ struct ArchiveHost::Impl {
     uint32_t m_TotalFiles = 0;
     uint32_t m_TotalDirs = 0;
     uint32_t m_TotalRegs = 0;
-    uint32_t m_LastItemUID = 0;
+    std::atomic<uint32_t> m_LastItemUID{0};
     uint32_t m_TotalArchiveHeaders = 0;
     uint64_t m_ArchivedFilesTotalSize = 0;
 
@@ -192,6 +192,7 @@ struct ArchiveHost::Impl {
 
     struct stat m_SrcFileStat{};
     arc::ArchiveFormatInfo m_FormatInfo;
+    std::atomic_bool m_Editable{false};
 
     std::unique_ptr<arc::ArchiveOverlay> m_Overlay;
     size_t m_BatchDepth = 0;
@@ -301,8 +302,7 @@ bool ArchiveHost::IsWritable() const
 {
     if( !IsEditingEnabled() )
         return false;
-    const std::shared_lock lock(I->m_IndexLock);
-    return I->m_FormatInfo.editable;
+    return I->m_Editable.load(std::memory_order_acquire);
 }
 
 bool ArchiveHost::IsImmutableFS() const noexcept
@@ -399,7 +399,7 @@ std::expected<void, Error> ArchiveHost::DoInit(const VFSCancelChecker &_cancel_c
     if( archive_read_has_encrypted_entries(I->m_Arc) > 0 && !Config().password )
         return std::unexpected(Error{Error::POSIX, ENEEDAUTH});
 
-    const std::expected<void, Error> list_rc = ReadArchiveListing();
+    const std::expected<void, Error> list_rc = ReadArchiveListing(_cancel_checker);
     const bool has_encrypted = archive_read_has_encrypted_entries(I->m_Arc) > 0;
     if( has_encrypted && !Config().password )
         return std::unexpected(Error{Error::POSIX, ENEEDAUTH});
@@ -420,52 +420,12 @@ std::expected<void, Error> ArchiveHost::DoInit(const VFSCancelChecker &_cancel_c
     I->m_FormatInfo.editable =
         parent_writable && ArchiveFormatInfo::IsEditableFormat(
                                fmt_code, flt_code, flt_count, has_encrypted, Config().password.has_value());
+    I->m_Editable.store(I->m_FormatInfo.editable, std::memory_order_release);
 
     return {};
 }
 
-std::expected<void, Error> ArchiveHost::ReloadUnlocked(const VFSCancelChecker &_cancel_checker)
-{
-    const arc::ArchiveFormatInfo prev_format = I->m_FormatInfo;
-
-    {
-        const std::lock_guard<std::mutex> states_lock(I->m_StatesLock);
-        I->m_States.clear();
-    }
-
-    if( I->m_Arc != nullptr ) {
-        archive_read_free(I->m_Arc);
-        I->m_Arc = nullptr;
-    }
-    I->m_Mediator.reset();
-    I->m_ArFile.reset();
-    I->m_PathToDir.clear();
-    I->m_Symlinks.clear();
-    I->m_EntryByUID.clear();
-    I->m_TotalFiles = 0;
-    I->m_TotalDirs = 0;
-    I->m_TotalRegs = 0;
-    I->m_LastItemUID = 0;
-    I->m_TotalArchiveHeaders = 0;
-    I->m_ArchivedFilesTotalSize = 0;
-    I->m_NeedsPathResolving = false;
-
-    const auto rc = DoInit(_cancel_checker);
-    if( !rc )
-        return rc;
-
-    // An emptied archive (e.g. empty TAR) may report ARCHIVE_FORMAT_EMPTY on re-open; retain its
-    // original container format so the user can add entries back into it.
-    if( I->m_FormatInfo.format_code == 0 || I->m_FormatInfo.format_code == ARCHIVE_FORMAT_EMPTY ) {
-        I->m_FormatInfo = prev_format;
-    }
-    else if( prev_format.has_encrypted && I->m_FormatInfo.format_code == prev_format.format_code ) {
-        I->m_FormatInfo.has_encrypted = true;
-    }
-    return {};
-}
-
-std::expected<void, Error> ArchiveHost::ReadArchiveListing()
+std::expected<void, Error> ArchiveHost::ReadArchiveListing(const VFSCancelChecker &_cancel_checker)
 {
     using namespace arc;
     assert(I->m_Arc != nullptr);
@@ -491,6 +451,8 @@ std::expected<void, Error> ArchiveHost::ReadArchiveListing()
     struct archive_entry *aentry;
     int ret = 0;
     while( (ret = archive_read_next_header(I->m_Arc, &aentry)) == ARCHIVE_OK ) {
+        if( (aruid & 63u) == 0 && _cancel_checker && _cancel_checker() )
+            return std::unexpected(Error{Error::POSIX, ECANCELED});
         aruid++;
         const struct stat *stat = archive_entry_stat(aentry);
         if( stat == nullptr )
@@ -559,22 +521,24 @@ std::expected<void, Error> ArchiveHost::ReadArchiveListing()
 
         DirEntry *entry = nullptr;
         unsigned entry_index_in_dir = 0;
-        if( isdir ) // check if it wasn't added before via FindOrBuildDir
-            for( size_t i = 0, e = parent_dir->entries.size(); i < e; ++i ) {
-                auto &it = parent_dir->entries[i];
-                if( (it.st.st_mode & S_IFMT) == S_IFDIR && it.name == filename ) {
+        if( isdir ) { // check if it wasn't added before via FindOrBuildDir
+            if( const auto name_it = parent_dir->name_to_index.find(filename);
+                name_it != parent_dir->name_to_index.end() ) {
+                auto &it = parent_dir->entries[name_it->second];
+                if( (it.st.st_mode & S_IFMT) == S_IFDIR ) {
                     assert(it.aruid == SyntheticArUID);
                     entry = &it;
-                    entry_index_in_dir = static_cast<unsigned>(i);
-                    break;
+                    entry_index_in_dir = name_it->second;
                 }
             }
+        }
 
         if( entry == nullptr ) {
             parent_dir->entries.emplace_back();
             entry_index_in_dir = static_cast<unsigned>(parent_dir->entries.size() - 1);
             entry = &parent_dir->entries.back();
             entry->name = filename;
+            parent_dir->name_to_index.emplace(entry->name, entry_index_in_dir);
         }
 
         entry->aruid = aruid;
@@ -643,7 +607,7 @@ std::expected<void, Error> ArchiveHost::ReadArchiveListing()
     }
 
     I->m_TotalArchiveHeaders = aruid;
-    I->m_LastItemUID = aruid > 0 ? aruid - 1 : 0;
+    I->m_LastItemUID.store(aruid > 0 ? aruid - 1 : 0, std::memory_order_release);
 
     UpdateDirectorySize(I->m_PathToDir["/"], "/");
 
@@ -720,8 +684,10 @@ void ArchiveHost::InsertDummyDirInto(arc::Dir *_parent, const std::string_view _
                                       S_IROTH | S_IXOTH;
 
     _parent->entries.emplace_back();
+    const auto idx = static_cast<uint32_t>(_parent->entries.size() - 1);
     auto &entry = _parent->entries.back();
     entry.name = _dir_name;
+    _parent->name_to_index.emplace(entry.name, idx);
     memset(&entry.st, 0, sizeof(entry.st));
     entry.st.st_mode = synthetic_mode;
     entry.st.st_atimespec = I->m_SrcFileStat.st_atimespec;
@@ -787,11 +753,19 @@ std::expected<VFSListingPtr, Error> ArchiveHost::FetchDirectoryListing(std::stri
 
         const std::string prefix = *resolved == "/" ? "/" : *resolved + "/";
         for( auto it = I->m_Overlay->entries.lower_bound(prefix);
-             it != I->m_Overlay->entries.end() && it->first.starts_with(prefix);
-             ++it ) {
+             it != I->m_Overlay->entries.end() && it->first.starts_with(prefix); ) {
             const std::string_view rest = std::string_view(it->first).substr(prefix.size());
-            if( rest.empty() || rest.contains('/') )
+            if( rest.empty() ) {
+                ++it;
                 continue;
+            }
+            if( const size_t slash = rest.find('/'); slash != std::string_view::npos ) {
+                std::string next_key = prefix;
+                next_key.append(rest.substr(0, slash));
+                next_key.push_back('0'); // '/' + 1 == '0' skips the whole subtree in O(log N)
+                it = I->m_Overlay->entries.lower_bound(next_key);
+                continue;
+            }
 
             const auto &staged = it->second;
             listing_source.filenames.emplace_back(rest);
@@ -814,6 +788,7 @@ std::expected<VFSListingPtr, Error> ArchiveHost::FetchDirectoryListing(std::stri
             listing_source.uids.insert(index, st.st_uid);
             listing_source.gids.insert(index, st.st_gid);
             listing_source.unix_flags.insert(index, st.st_flags);
+            ++it;
         }
         return VFSListing::Build(std::move(listing_source));
     }
@@ -993,11 +968,19 @@ ArchiveHost::IterateDirectoryListing(std::string_view _path,
 
         const std::string prefix = *resolved == "/" ? "/" : *resolved + "/";
         for( auto it = I->m_Overlay->entries.lower_bound(prefix);
-             it != I->m_Overlay->entries.end() && it->first.starts_with(prefix);
-             ++it ) {
+             it != I->m_Overlay->entries.end() && it->first.starts_with(prefix); ) {
             const std::string_view rest = std::string_view(it->first).substr(prefix.size());
-            if( rest.empty() || rest.contains('/') )
+            if( rest.empty() ) {
+                ++it;
                 continue;
+            }
+            if( const size_t slash = rest.find('/'); slash != std::string_view::npos ) {
+                std::string next_key = prefix;
+                next_key.append(rest.substr(0, slash));
+                next_key.push_back('0'); // '/' + 1 == '0' skips the whole subtree in O(log N)
+                it = I->m_Overlay->entries.lower_bound(next_key);
+                continue;
+            }
 
             VFSDirEnt dir;
             dir.name = rest;
@@ -1013,6 +996,7 @@ ArchiveHost::IterateDirectoryListing(std::string_view _path,
 
             if( !_handler(dir) )
                 break;
+            ++it;
         }
         return {};
     }
@@ -1092,10 +1076,8 @@ const arc::DirEntry *ArchiveHost::FindEntryUnlocked(std::string_view _path) noex
         return nullptr;
 
     // ok, found dir, now let's find item
-    const auto found_entry_it =
-        std::ranges::find_if(i->second.entries, [&](const arc::DirEntry &entry) { return entry.name == filename; });
-    if( found_entry_it != i->second.entries.end() )
-        return &(*found_entry_it);
+    if( const auto name_it = i->second.name_to_index.find(filename); name_it != i->second.name_to_index.end() )
+        return &i->second.entries[name_it->second];
 
     return nullptr;
 }
@@ -1220,17 +1202,13 @@ void ArchiveHost::CommitState(std::unique_ptr<arc::State> _state)
         return;
 
     // will throw away archives positioned at last item - they are useless
-    if( _state->UID() < I->m_LastItemUID ) {
+    if( _state->UID() < I->m_LastItemUID.load(std::memory_order_acquire) ) {
         const std::lock_guard<std::mutex> lock(I->m_StatesLock);
         I->m_States.emplace_back(std::move(_state));
 
-        if( I->m_States.size() > 32 ) { // purge the latest one
-            auto last = std::begin(I->m_States);
-            for( auto i = std::begin(I->m_States), e = std::end(I->m_States); i != e; ++i )
-                if( (*i)->UID() > (*last)->UID() )
-                    last = i;
-            I->m_States.erase(last);
-        }
+        constexpr size_t kMaxCachedStates = 8;
+        if( I->m_States.size() > kMaxCachedStates )
+            I->m_States.erase(I->m_States.begin()); // evict oldest cached state
     }
 }
 
@@ -1298,16 +1276,18 @@ private:
 
 } // namespace
 
-std::expected<std::unique_ptr<arc::State>, Error> ArchiveHost::ArchiveStateForItem(const char *_filename)
+std::expected<std::unique_ptr<arc::State>, Error>
+ArchiveHost::ArchiveStateForItem(const char *_filename, const VFSCancelChecker &_cancel_checker)
 {
     const uint32_t requested_item = ItemUID(_filename);
     if( requested_item == 0 )
         return std::unexpected(Error{Error::POSIX, ENOENT});
 
-    return ArchiveStateForUID(requested_item);
+    return ArchiveStateForUID(requested_item, _cancel_checker);
 }
 
-std::expected<std::unique_ptr<arc::State>, Error> ArchiveHost::ArchiveStateForUID(const uint32_t _requested_item)
+std::expected<std::unique_ptr<arc::State>, Error>
+ArchiveHost::ArchiveStateForUID(const uint32_t _requested_item, const VFSCancelChecker &_cancel_checker)
 {
     if( _requested_item == 0 )
         return std::unexpected(Error{Error::POSIX, ENOENT});
@@ -1365,6 +1345,8 @@ std::expected<std::unique_ptr<arc::State>, Error> ArchiveHost::ArchiveStateForUI
     struct archive_entry *entry;
     uint32_t entry_uid = state->UID();
     while( archive_read_next_header(state->Archive(), &entry) == ARCHIVE_OK ) {
+        if( (entry_uid & 63u) == 0 && _cancel_checker && _cancel_checker() )
+            return std::unexpected(Error{Error::POSIX, ECANCELED});
         entry_uid++;
         if( entry_uid == _requested_item ) {
             found = true;
@@ -2335,12 +2317,47 @@ std::expected<void, Error> ArchiveHost::CommitOverlayLocked(const VFSCancelCheck
     if( const auto commit_parent_rc = parent_batch.Commit(_cancel_checker); !commit_parent_rc )
         return commit_parent_rc;
 
-    // Atomically reload the in-memory index from the newly committed archive.
-    {
+    // Stage the reloaded index completely outside m_IndexLock, then swap under a brief unique_lock.
+    std::unique_ptr<ArchiveHost> staged_host;
+    try {
+        staged_host = std::make_unique<ArchiveHost>(Parent(), m_Configuration, _cancel_checker);
+    } catch( const ErrorException &ex ) {
         const std::unique_lock index_lock(I->m_IndexLock);
         I->m_Overlay.reset();
-        if( const auto rc = ReloadUnlocked(_cancel_checker); !rc )
-            return rc;
+        return std::unexpected(ex.error());
+    }
+
+    {
+        const std::unique_lock index_lock(I->m_IndexLock);
+        const arc::ArchiveFormatInfo prev_format = I->m_FormatInfo;
+        {
+            const std::lock_guard<std::mutex> states_lock(I->m_StatesLock);
+            I->m_States.clear();
+        }
+        I->m_Overlay.reset();
+        std::swap(I->m_Arc, staged_host->I->m_Arc);
+        std::swap(I->m_Mediator, staged_host->I->m_Mediator);
+        std::swap(I->m_ArFile, staged_host->I->m_ArFile);
+        std::swap(I->m_PathToDir, staged_host->I->m_PathToDir);
+        std::swap(I->m_Symlinks, staged_host->I->m_Symlinks);
+        std::swap(I->m_EntryByUID, staged_host->I->m_EntryByUID);
+        I->m_TotalFiles = staged_host->I->m_TotalFiles;
+        I->m_TotalDirs = staged_host->I->m_TotalDirs;
+        I->m_TotalRegs = staged_host->I->m_TotalRegs;
+        I->m_LastItemUID.store(staged_host->I->m_LastItemUID.load(std::memory_order_acquire),
+                               std::memory_order_release);
+        I->m_TotalArchiveHeaders = staged_host->I->m_TotalArchiveHeaders;
+        I->m_ArchivedFilesTotalSize = staged_host->I->m_ArchivedFilesTotalSize;
+        I->m_NeedsPathResolving = staged_host->I->m_NeedsPathResolving;
+        I->m_SrcFileStat = staged_host->I->m_SrcFileStat;
+        I->m_FormatInfo = staged_host->I->m_FormatInfo;
+        if( I->m_FormatInfo.format_code == 0 || I->m_FormatInfo.format_code == ARCHIVE_FORMAT_EMPTY ) {
+            I->m_FormatInfo = prev_format;
+        }
+        else if( prev_format.has_encrypted && I->m_FormatInfo.format_code == prev_format.format_code ) {
+            I->m_FormatInfo.has_encrypted = true;
+        }
+        I->m_Editable.store(I->m_FormatInfo.editable, std::memory_order_release);
     }
 
     NotifyAllDirectoryObservers();

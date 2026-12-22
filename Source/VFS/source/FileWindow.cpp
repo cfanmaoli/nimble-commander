@@ -146,6 +146,47 @@ std::expected<void, Error> FileWindow::MoveWindow(size_t _offset)
     return std::unexpected(Error{Error::POSIX, EINVAL});
 }
 
+std::expected<FileWindow::PreparedWindow, Error> FileWindow::PrepareWindowBuffer(size_t _offset) const
+{
+    if( !FileOpened() )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+    if( m_File->GetReadParadigm() != VFSFile::ReadParadigm::Random )
+        return std::unexpected(Error{Error::POSIX, EOPNOTSUPP});
+
+    const std::expected<uint64_t, Error> file_size = m_File->Size();
+    if( !file_size )
+        return std::unexpected(file_size.error());
+
+    if( _offset > *file_size || m_WindowSize > *file_size - _offset )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    PreparedWindow prepared;
+    prepared.size = m_WindowSize;
+    prepared.pos = _offset;
+    prepared.data = std::make_unique<uint8_t[]>(m_WindowSize);
+
+    size_t done = 0;
+    while( done < m_WindowSize ) {
+        const std::expected<size_t, Error> readret = m_File->ReadAt(
+            static_cast<off_t>(_offset) + static_cast<off_t>(done), prepared.data.get() + done, m_WindowSize - done);
+        if( !readret )
+            return std::unexpected(readret.error());
+        if( *readret == 0 )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        done += *readret;
+    }
+    return prepared;
+}
+
+void FileWindow::CommitPreparedWindow(PreparedWindow &&_prepared) noexcept
+{
+    if( _prepared.data == nullptr )
+        return;
+    m_Window = std::move(_prepared.data);
+    m_WindowSize = _prepared.size;
+    m_WindowPos = _prepared.pos;
+}
+
 std::expected<void, Error> FileWindow::DoMoveWindowRandom(size_t _offset)
 {
     // Validate the incoming disk read into temporary storage BEFORE mutating m_Window or m_WindowPos,

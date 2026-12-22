@@ -1,10 +1,12 @@
 // Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include <Base/UnorderedUtil.h>
+#include <VFS/VFSFile.h>
+#include <ankerl/unordered_dense.h>
+#include <deque>
 #include <libarchive/archive.h>
 #include <libarchive/archive_entry.h>
-#include <VFS/VFSFile.h>
-#include <deque>
 
 namespace nc::vfs::arc {
 
@@ -70,6 +72,8 @@ struct Dir {
     std::string name_in_parent; // can be "" only for root directory, full_path will be "/"
     uint64_t content_size = 0;
     std::vector<DirEntry> entries;
+    ankerl::unordered_dense::map<std::string, uint32_t, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
+        name_to_index;
 };
 
 } // namespace nc::vfs::arc

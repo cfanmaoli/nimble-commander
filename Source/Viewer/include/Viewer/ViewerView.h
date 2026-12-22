@@ -117,6 +117,9 @@ class SettingsStorage;
 // Applies a live substring filter when in Archive mode and returns the number of matching items.
 - (size_t)setArchiveFilterQuery:(NSString *)_query;
 
+// Returns the entry count when in Archive mode, or 0 otherwise.
+- (size_t)archiveEntryCount;
+
 - (void)scrollToVerticalPosition:(double)_p; // [0..1]
 - (void)scrollToSelection;
 - (CFRange)SelectionWithinWindow;         // bytes within a decoded window

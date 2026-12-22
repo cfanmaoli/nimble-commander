@@ -28,8 +28,31 @@ std::pair<int, int> TextModeFrame::WordRangeForPosition(CGPoint _position) const
         };
 
     const auto string = (__bridge NSString *)m_WorkingSet->String();
+    const int length = m_WorkingSet->Length();
+    constexpr int kMaxWordScanRadius = 1024;
+    int scan_start = std::max(0, base_index - kMaxWordScanRadius);
+    int scan_end = std::min(length, base_index + kMaxWordScanRadius);
+    const char16_t *const chars = m_WorkingSet->Characters();
+    for( int i = base_index; i > scan_start; --i ) {
+        const char16_t ch = chars[i - 1];
+        if( ch == u'\n' || ch == u'\r' ) {
+            scan_start = i;
+            break;
+        }
+    }
+    for( int i = base_index; i < scan_end; ++i ) {
+        const char16_t ch = chars[i];
+        if( ch == u'\n' || ch == u'\r' ) {
+            scan_end = i;
+            break;
+        }
+    }
+
     const auto options = NSStringEnumerationByWords | NSStringEnumerationSubstringNotRequired;
-    [string enumerateSubstringsInRange:NSMakeRange(0, m_WorkingSet->Length()) options:options usingBlock:block];
+    [string enumerateSubstringsInRange:NSMakeRange(static_cast<NSUInteger>(scan_start),
+                                                   static_cast<NSUInteger>(std::max(0, scan_end - scan_start)))
+                               options:options
+                            usingBlock:block];
 
     if( sel_start == sel_end ) { // selects a single character
         sel_start = base_index;

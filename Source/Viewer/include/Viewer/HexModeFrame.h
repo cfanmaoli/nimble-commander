@@ -72,6 +72,8 @@ private:
     static base::CFPtr<CTLineRef> ToCTLine(CFStringRef _string, CFDictionaryRef _attributes);
 
     std::shared_ptr<const TextModeWorkingSet> m_WorkingSet;
+    std::shared_ptr<const std::vector<std::byte>> m_RawBytes;
+    std::shared_ptr<const RowPalette> m_Palette;
     std::vector<Row> m_Rows;
     nc::utility::FontGeometryInfo m_FontInfo;
     int m_BytesPerColumn;
@@ -82,6 +84,16 @@ private:
 class HexModeFrame::Row
 {
 public:
+    struct LazySource {
+        std::shared_ptr<const TextModeWorkingSet> working_set;
+        std::shared_ptr<const std::vector<std::byte>> raw_bytes;
+        std::shared_ptr<const RowPalette> palette;
+        int bytes_per_column = 0;
+        int number_of_columns = 0;
+        int digits_in_address = 0;
+        bool replace_non_printable_in_snippet = true;
+    };
+
     Row() noexcept = default;               // not to be used outside HexModeFrame
     Row(std::pair<int, int> _chars_indices, // start index, number of characters
         std::pair<int, int> _string_bytes,  // start index, number of bytes
@@ -98,6 +110,10 @@ public:
         std::vector<uint8_t> &&_byte_categories,
         std::vector<uint8_t> &&_snippet_dim_flags,
         int _bytes_per_column);
+    Row(std::pair<int, int> _chars_indices,
+        std::pair<int, int> _string_bytes,
+        std::pair<int, int> _row_bytes,
+        std::shared_ptr<const LazySource> _lazy_source);
     Row(const Row &) = delete;
     Row(Row &&) noexcept;
     ~Row();
@@ -135,24 +151,28 @@ public:
     static constexpr size_t ColumnsBaseIndex = 2;
 
 private:
+    void EnsureStrings() const;
+
     /**
      * [0] is a row address
      * [1] is a string representation of this row (snippet)
      * [2...] are hexadecimal columns
      */
-    std::vector<base::CFPtr<CFStringRef>> m_Strings;
+    mutable std::vector<base::CFPtr<CFStringRef>> m_Strings;
     mutable std::vector<base::CFPtr<CTLineRef>> m_Lines;
-    int m_CharsStart;       // unicode character index of the string start in the working set
-    int m_CharsNum;         // amount of unicode characters in the line
-    int m_StringBytesStart; // byte index of the string start in the working set
-    int m_StringBytesNum;   // amount of bytes occupied by the string
-    int m_RowBytesStart;    // byte index of the row start in the working set
-    int m_RowBytesNum;      // amount of bytes occupied by the row
+    int m_CharsStart = 0;       // unicode character index of the string start in the working set
+    int m_CharsNum = 0;         // amount of unicode characters in the line
+    int m_StringBytesStart = 0; // byte index of the string start in the working set
+    int m_StringBytesNum = 0;   // amount of bytes occupied by the string
+    int m_RowBytesStart = 0;    // byte index of the row start in the working set
+    int m_RowBytesNum = 0;      // amount of bytes occupied by the row
+    int m_ColumnsCount = 0;
     base::CFPtr<CFDictionaryRef> m_Attributes;
-    std::shared_ptr<const RowPalette> m_Palette;
-    std::vector<uint8_t> m_ByteCategories;
-    std::vector<uint8_t> m_SnippetDimFlags;
-    int m_BytesPerColumn = 0;
+    mutable std::shared_ptr<const RowPalette> m_Palette;
+    mutable std::vector<uint8_t> m_ByteCategories;
+    mutable std::vector<uint8_t> m_SnippetDimFlags;
+    mutable int m_BytesPerColumn = 0;
+    mutable std::shared_ptr<const LazySource> m_LazySource;
 };
 
 class HexModeFrame::RowsBuilder
@@ -222,22 +242,25 @@ inline const nc::utility::FontGeometryInfo &HexModeFrame::FontInfo() const noexc
 
 inline CFStringRef HexModeFrame::Row::AddressString() const noexcept
 {
+    EnsureStrings();
     return m_Strings[AddressIndex].get();
 }
 
 inline CFStringRef HexModeFrame::Row::SnippetString() const noexcept
 {
+    EnsureStrings();
     return m_Strings[SnippetIndex].get();
 }
 
 inline CFStringRef HexModeFrame::Row::ColumnString(int _column) const
 {
+    EnsureStrings();
     return m_Strings.at(ColumnsBaseIndex + _column).get();
 }
 
 inline int HexModeFrame::Row::ColumnsNumber() const noexcept
 {
-    return static_cast<int>(m_Strings.size()) - ColumnsBaseIndex;
+    return m_ColumnsCount;
 }
 
 inline int HexModeFrame::Row::BytesStart() const noexcept

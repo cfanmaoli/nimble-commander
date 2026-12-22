@@ -15,6 +15,13 @@
 namespace nc::viewer {
 
 struct ArchiveTreeNode {
+    ArchiveTreeNode() = default;
+    ArchiveTreeNode(const ArchiveTreeNode &) = delete;
+    ArchiveTreeNode &operator=(const ArchiveTreeNode &) = delete;
+    ArchiveTreeNode(ArchiveTreeNode &&) noexcept = default;
+    ArchiveTreeNode &operator=(ArchiveTreeNode &&) noexcept = default;
+    ~ArchiveTreeNode();
+
     std::string name;      // single path component
     std::string full_path; // normalized path within archive, e.g. "src/main.cpp"
     uint64_t size = 0;     // file uncompressed size, or aggregated subtree size for directories

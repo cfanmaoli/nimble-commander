@@ -10,22 +10,44 @@
 
 namespace nc::viewer {
 
+namespace {
+
+dispatch_queue_t SharedAsyncQueue() noexcept
+{
+    static dispatch_queue_t queue = nullptr;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      queue = dispatch_queue_create("com.magnumbytes.NimbleCommander.TextModeWorkingSetHighlighting",
+                                    DISPATCH_QUEUE_CONCURRENT);
+    });
+    return queue;
+}
+
+} // namespace
+
 // TODO: cover it with unit tests somehow
 
 TextModeWorkingSetHighlighting::TextModeWorkingSetHighlighting(std::shared_ptr<const TextModeWorkingSet> _working_set,
                                                                std::shared_ptr<const std::string> _highlighting_options)
-    : m_WorkingSet(std::move(_working_set)), m_HighlightingOptions(std::move(_highlighting_options)),
-      m_AsyncQueue(dispatch_queue_create("com.magnumbytes.NimbleCommander.TextModeWorkingSetHighlighting",
-                                         DISPATCH_QUEUE_CONCURRENT))
+    : m_WorkingSet(std::move(_working_set)), m_HighlightingOptions(std::move(_highlighting_options))
 {
     assert(m_WorkingSet);
     assert(m_HighlightingOptions);
     m_Styles.resize(m_WorkingSet->Length(), hl::Style::Default);
 }
 
-TextModeWorkingSetHighlighting::~TextModeWorkingSetHighlighting()
+TextModeWorkingSetHighlighting::~TextModeWorkingSetHighlighting() = default;
+
+void TextModeWorkingSetHighlighting::Cancel() noexcept
 {
-    dispatch_release(m_AsyncQueue);
+    m_Cancelled.store(true, std::memory_order_release);
+    std::function<void(std::shared_ptr<const TextModeWorkingSetHighlighting>)> dropped_cb;
+    {
+        const std::lock_guard lock{m_StatusMut};
+        dropped_cb = std::move(m_Callback);
+        m_Callback = nullptr;
+    }
+    m_StatusCV.notify_all();
 }
 
 std::span<const hl::Style> TextModeWorkingSetHighlighting::Styles() const noexcept
@@ -130,8 +152,13 @@ void TextModeWorkingSetHighlighting::Highlight(
     Log::Trace("TextModeWorkingSetHighlighting: sending async highlighting request");
     const auto timepoint_start = std::chrono::steady_clock::now();
 
-    // Perform UTF-16 -> UTF-8 encoding off the main thread on m_AsyncQueue before sending the XPC request.
-    dispatch_async(m_AsyncQueue, [me] {
+    // Perform UTF-16 -> UTF-8 encoding off the main thread on the shared concurrent queue before sending the XPC
+    // request.
+    const dispatch_queue_t queue = SharedAsyncQueue();
+    dispatch_async(queue, [me, queue] {
+        if( me->m_Cancelled.load(std::memory_order_acquire) )
+            return;
+
         const size_t utf16_length = me->m_WorkingSet->Length();
         const char16_t *const utf16_chars = me->m_WorkingSet->Characters();
 
@@ -146,19 +173,23 @@ void TextModeWorkingSetHighlighting::Highlight(
                                          nullptr);
         utf8.resize(utf8_len);
 
+        if( me->m_Cancelled.load(std::memory_order_acquire) )
+            return;
+
         nc::viewer::hl::Client::HighlightAsync(
             {utf8.data(), utf8.size()},
             *me->m_HighlightingOptions,
             [me](std::expected<std::vector<hl::Style>, std::string> _result) { me->Commit(std::move(_result)); },
-            me->m_AsyncQueue);
+            queue);
     });
 
     if( _sync_timeout > std::chrono::milliseconds{0} ) {
         Log::Trace("TextModeWorkingSetHighlighting: waiting synchronously for a response");
 
         std::unique_lock lock{m_StatusMut};
-        m_StatusCV.wait_for(lock, _sync_timeout, [&] { return m_Completed; });
-        const bool completed = m_Completed;
+        m_StatusCV.wait_for(
+            lock, _sync_timeout, [&] { return m_Completed || m_Cancelled.load(std::memory_order_acquire); });
+        const bool completed = m_Completed && !m_Cancelled.load(std::memory_order_acquire);
         lock.unlock();
 
         const auto timepoint_end = std::chrono::steady_clock::now();
@@ -169,6 +200,7 @@ void TextModeWorkingSetHighlighting::Highlight(
             Log::Info(
                 "TextModeWorkingSetHighlighting: got asynchronous response in {}, providing highlighting immediately",
                 time_spent);
+            const std::lock_guard cb_lock{m_StatusMut};
             m_Callback = nullptr;
         }
         else {
@@ -182,6 +214,11 @@ void TextModeWorkingSetHighlighting::Highlight(
 void TextModeWorkingSetHighlighting::Commit(std::expected<std::vector<hl::Style>, std::string> _result)
 {
     dispatch_assert_background_queue();
+    if( m_Cancelled.load(std::memory_order_acquire) ) {
+        m_StatusCV.notify_all();
+        return;
+    }
+
     std::vector<hl::Style> computed_styles;
     if( _result ) {
         const std::vector<hl::Style> &styles_utf8 = _result.value();
@@ -189,6 +226,11 @@ void TextModeWorkingSetHighlighting::Commit(std::expected<std::vector<hl::Style>
         const char16_t *const utf16_chars = m_WorkingSet->Characters();
         computed_styles.assign(utf16_length, hl::Style::Default);
         MapUTF8ToUTF16(styles_utf8, {utf16_chars, utf16_length}, computed_styles);
+    }
+
+    if( m_Cancelled.load(std::memory_order_acquire) ) {
+        m_StatusCV.notify_all();
+        return;
     }
 
     {
@@ -204,6 +246,8 @@ void TextModeWorkingSetHighlighting::Commit(std::expected<std::vector<hl::Style>
 void TextModeWorkingSetHighlighting::ApplyPendingStylesOnMainThread() noexcept
 {
     dispatch_assert_main_queue();
+    if( m_Cancelled.load(std::memory_order_acquire) )
+        return;
     std::vector<hl::Style> ready;
     {
         const std::lock_guard lock{m_StatusMut};
@@ -219,11 +263,17 @@ void TextModeWorkingSetHighlighting::ApplyPendingStylesOnMainThread() noexcept
 void TextModeWorkingSetHighlighting::Notify()
 {
     dispatch_assert_main_queue();
+    if( m_Cancelled.load(std::memory_order_acquire) )
+        return;
     ApplyPendingStylesOnMainThread();
-    if( m_Callback ) {
-        m_Callback(shared_from_this());
+    std::function<void(std::shared_ptr<const TextModeWorkingSetHighlighting>)> cb;
+    {
+        const std::lock_guard lock{m_StatusMut};
+        cb = std::move(m_Callback);
         m_Callback = nullptr;
     }
+    if( cb )
+        cb(shared_from_this());
 }
 
 std::shared_ptr<const TextModeWorkingSet> TextModeWorkingSetHighlighting::WorkingSet() const noexcept
