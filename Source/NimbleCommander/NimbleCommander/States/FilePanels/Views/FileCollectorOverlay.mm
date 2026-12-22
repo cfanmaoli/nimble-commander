@@ -22,10 +22,16 @@
 #include <Utility/Pinyin.h>
 #include <Utility/StringExtras.h>
 #include <VFS/Native.h>
+#include <VFS/VFSListingInput.h>
 #include <QuartzCore/QuartzCore.h>
 #include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
+#include <numeric>
+#include <sys/dirent.h>
+#include <sys/stat.h>
 #include <unordered_map>
 
 using namespace nc::panel;
@@ -38,6 +44,9 @@ constexpr CGFloat kFooterBarHeight = 34.0;
 constexpr CGFloat kRowHeight = 40.0;
 constexpr CGFloat kDropCornerRadius = 8.0;
 constexpr CGFloat kDragThresholdPt = 5.0;
+constexpr size_t kLargeCollectionThreshold = 2000;
+constexpr size_t kFastListingBatchThreshold = 256;
+constexpr NSTimeInterval kFilterDebounceSeconds = 0.08;
 
 NSString *Loc(NSString *_key)
 {
@@ -80,10 +89,40 @@ std::u16string FoldLower(const std::string &_utf8)
     return out;
 }
 
-bool MatchesFilter(const CollectedItem &_item, const std::u16string &_query_folded, bool _try_pinyin)
+bool ContainsNonAscii(std::string_view _utf8) noexcept
+{
+    return std::ranges::any_of(_utf8, [](char _c) { return static_cast<unsigned char>(_c) >= 0x80; });
+}
+
+bool ContainsAsciiCaseInsensitive(std::string_view _haystack, std::string_view _needle_lower) noexcept
+{
+    if( _needle_lower.empty() )
+        return true;
+    if( _needle_lower.size() > _haystack.size() )
+        return false;
+    return !std::ranges::search(_haystack, _needle_lower, [](char _h, char _n) {
+                return static_cast<char>(std::tolower(static_cast<unsigned char>(_h))) == _n;
+            }).empty();
+}
+
+bool MatchesFilter(const CollectedItem &_item,
+                   std::string_view _query_ascii_lower,
+                   bool _query_is_ascii,
+                   const std::u16string &_query_folded,
+                   bool _try_pinyin)
 {
     if( _query_folded.empty() )
         return true;
+
+    // Fast path: zero-allocation ASCII case-insensitive substring check.
+    if( _query_is_ascii ) {
+        if( ContainsAsciiCaseInsensitive(_item.filename, _query_ascii_lower) ||
+            ContainsAsciiCaseInsensitive(_item.directory, _query_ascii_lower) ) {
+            return true;
+        }
+        if( !_try_pinyin || (!ContainsNonAscii(_item.filename) && !ContainsNonAscii(_item.directory)) )
+            return false;
+    }
 
     const std::u16string name_folded = FoldLower(_item.filename);
     if( name_folded.contains(_query_folded) )
@@ -104,24 +143,65 @@ bool MatchesFilter(const CollectedItem &_item, const std::u16string &_query_fold
     return false;
 }
 
+std::string LowercaseExtension(std::string_view _filename)
+{
+    const size_t dot = _filename.rfind('.');
+    if( dot == std::string_view::npos || dot == 0 || dot + 1 >= _filename.size() )
+        return {};
+    std::string ext{_filename.substr(dot + 1)};
+    for( char &c : ext )
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext;
+}
+
+bool IsPackageExtension(std::string_view _ext_lower) noexcept
+{
+    static constexpr std::array<std::string_view, 14> kPackageExts = {"app",
+                                                                      "bundle",
+                                                                      "framework",
+                                                                      "pkg",
+                                                                      "prefpane",
+                                                                      "appex",
+                                                                      "plugin",
+                                                                      "qlgenerator",
+                                                                      "xcodeproj",
+                                                                      "xcworkspace",
+                                                                      "rtfd",
+                                                                      "pages",
+                                                                      "numbers",
+                                                                      "key"};
+    return std::ranges::find(kPackageExts, _ext_lower) != kPackageExts.end();
+}
+
 NSImage *
 IconForCollectedItem(const CollectedItem &_item, NSCache<NSString *, NSImage *> *_cache, bool _badge_overlay = true)
 {
-    NSString *const key =
-        [NSString stringWithFormat:@"%d:%s", _item.is_dir ? 1 : 0, _item.is_dir ? "__dir__" : _item.path.c_str()];
+    const std::string ext_lower = LowercaseExtension(_item.filename);
+    const bool is_package = IsPackageExtension(ext_lower);
+    NSString *key = nil;
+    if( _item.is_dir && !is_package )
+        key = @"dir:__folder__";
+    else if( is_package )
+        key = [NSString stringWithFormat:@"pkg:%s", _item.path.c_str()];
+    else if( !ext_lower.empty() )
+        key = [NSString stringWithFormat:@"ext:%s", ext_lower.c_str()];
+    else
+        key = @"ext:__none__";
+
     NSImage *base = [_cache objectForKey:key];
     if( base == nil ) {
-        NSString *const ns_path = [NSString stringWithUTF8StdString:_item.path];
-        if( _item.status == CollectedItemStatus::Valid && ns_path != nil ) {
-            base = [NSWorkspace.sharedWorkspace iconForFile:ns_path];
+        if( is_package && _item.status == CollectedItemStatus::Valid ) {
+            NSString *const ns_path = [NSString stringWithUTF8StdString:_item.path];
+            if( ns_path != nil )
+                base = [NSWorkspace.sharedWorkspace iconForFile:ns_path];
         }
         else if( _item.is_dir ) {
             base = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
         }
         else {
-            const NSString *ext = ns_path.pathExtension;
-            if( ext.length > 0 ) {
-                if( UTType *const ut = [UTType typeWithFilenameExtension:const_cast<NSString *>(ext)] )
+            if( !ext_lower.empty() ) {
+                NSString *const ns_ext = [NSString stringWithUTF8StdString:ext_lower];
+                if( UTType *const ut = [UTType typeWithFilenameExtension:ns_ext] )
                     base = [NSWorkspace.sharedWorkspace iconForContentType:ut];
             }
             if( base == nil )
@@ -164,42 +244,107 @@ IconForCollectedItem(const CollectedItem &_item, NSCache<NSString *, NSImage *> 
         }];
 }
 
-std::vector<std::string> ExtractNativePathsFromPasteboard(NSPasteboard *_pb, size_t *_non_native_count)
+std::vector<CollectedItemInput> ExtractNativeItemsFromPasteboard(NSPasteboard *_pb, size_t *_non_native_count)
 {
-    std::vector<std::string> paths;
+    std::vector<CollectedItemInput> items;
     if( _pb == nil )
-        return paths;
+        return items;
     static NSArray *const classes = @[NSURL.class];
     static NSDictionary *const opts = @{NSPasteboardURLReadingFileURLsOnlyKey: @YES};
     NSArray<NSURL *> *const urls = [_pb readObjectsForClasses:classes options:opts];
+    items.reserve(urls.count);
     for( NSURL *const url in urls ) {
         if( url.isFileURL && url.path.length > 0 ) {
-            if( const char *fs = url.path.fileSystemRepresentation )
-                paths.emplace_back(fs);
+            if( const char *fs = url.path.fileSystemRepresentation ) {
+                items.push_back(CollectedItemInput{
+                    .path = std::string{fs},
+                    .is_dir = false,
+                    .size = 0,
+                    .status = CollectedItemStatus::Unknown,
+                });
+            }
         }
         else if( _non_native_count != nullptr ) {
             ++(*_non_native_count);
         }
     }
-    return paths;
+    return items;
 }
 
-std::vector<std::string> ExtractNativePathsFromDraggingInfo(id<NSDraggingInfo> _info, size_t *_non_native_count)
+std::vector<CollectedItemInput> ExtractNativeItemsFromDraggingInfo(id<NSDraggingInfo> _info, size_t *_non_native_count)
 {
     if( const auto src = nc::objc_cast<FilesDraggingSource>(_info.draggingSource) ) {
-        std::vector<std::string> paths;
-        paths.reserve(src.items.size());
+        std::vector<CollectedItemInput> items;
+        items.reserve(src.items.size());
         for( const auto &item : src.items ) {
             if( item.IsDotDot() )
                 continue;
-            if( item.Host()->IsNativeFS() )
-                paths.push_back(item.Path());
-            else if( _non_native_count != nullptr )
+            if( item.Host()->IsNativeFS() ) {
+                items.push_back(CollectedItemInput{
+                    .path = item.Path(),
+                    .is_dir = item.IsDir(),
+                    .size = (!item.IsDir() && item.HasSize()) ? item.Size() : 0,
+                    .status = CollectedItemStatus::Valid,
+                });
+            }
+            else if( _non_native_count != nullptr ) {
                 ++(*_non_native_count);
+            }
         }
-        return paths;
+        return items;
     }
-    return ExtractNativePathsFromPasteboard(_info.draggingPasteboard, _non_native_count);
+    return ExtractNativeItemsFromPasteboard(_info.draggingPasteboard, _non_native_count);
+}
+
+std::vector<VFSListingItem> BuildUnifiedListingItemsFromTab(const CollectionTab &_tab,
+                                                            const std::vector<size_t> &_model_indices,
+                                                            nc::vfs::NativeHost &_native_host,
+                                                            std::optional<size_t> _lead_index,
+                                                            VFSListingItem *_out_lead,
+                                                            size_t *_out_skipped)
+{
+    nc::vfs::ListingInput input;
+    input.hosts.reset(nc::base::variable_container<>::type::common);
+    input.hosts[0] = _native_host.SharedPtr();
+
+    size_t skipped = 0;
+    std::optional<size_t> lead_pos;
+    input.filenames.reserve(_model_indices.size());
+    input.unix_modes.reserve(_model_indices.size());
+    input.unix_types.reserve(_model_indices.size());
+
+    for( const size_t idx : _model_indices ) {
+        if( idx >= _tab.items.size() )
+            continue;
+        const auto &item = _tab.items[idx];
+        if( item.status == CollectedItemStatus::Missing || item.status == CollectedItemStatus::Unmounted ) {
+            ++skipped;
+            continue;
+        }
+        const size_t pos = input.filenames.size();
+        input.directories.insert(pos, item.directory);
+        input.filenames.emplace_back(item.filename);
+        input.unix_modes.emplace_back(item.is_dir ? (S_IFDIR | 0755) : (S_IFREG | 0644));
+        input.unix_types.emplace_back(item.is_dir ? DT_DIR : DT_REG);
+        input.sizes.insert(pos, item.is_dir ? 0 : item.size);
+        if( _lead_index && *_lead_index == idx )
+            lead_pos = pos;
+    }
+
+    if( _out_skipped )
+        *_out_skipped = skipped;
+
+    if( input.filenames.empty() )
+        return {};
+
+    const auto listing = VFSListing::Build(std::move(input));
+    std::vector<VFSListingItem> result;
+    result.reserve(listing->Count());
+    for( unsigned i = 0; i < listing->Count(); ++i )
+        result.push_back(listing->Item(i));
+    if( _out_lead && lead_pos && *lead_pos < result.size() )
+        *_out_lead = result[*lead_pos];
+    return result;
 }
 
 NSColor *MissingTintColor(bool _is_dark)
@@ -1342,12 +1487,18 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     std::vector<size_t> m_ActiveDragIndices;
     std::string m_ActiveDragCollectionId;
 
-    // Snapshot cache for fast filtering and rendering
-    std::vector<CollectionTab> m_Collections;
+    // Snapshot cache for fast filtering and rendering (zero-copy tab snapshot)
+    std::vector<CollectionTabSummary> m_TabSummaries;
+    std::vector<CollectionTabSummary> m_RenderedTabSummaries;
+    std::string m_RenderedActiveId;
+    std::shared_ptr<const CollectionTab> m_ActiveTab;
     std::string m_ActiveId;
     std::vector<size_t> m_VisibleIndices; // indices into active CollectionTab::items
+    std::string m_FilterAsciiLower;
+    bool m_FilterIsAscii;
     std::u16string m_FilterFolded;
     bool m_FilterTryPinyin;
+    NSTimer *m_FilterTimer;
     std::unordered_map<std::string, uint64_t> m_FlashPaths; // path -> generation
     uint64_t m_FlashGen;
     NSCache<NSString *, NSImage *> *m_IconCache;
@@ -1399,6 +1550,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         m_ThemesManager = &_themes_manager;
         m_Watcher = std::make_unique<FileCollectorWatcher>(*m_Storage);
         m_Side = NCPanelOverlaySideRight;
+        m_FilterIsAscii = true;
         m_FilterTryPinyin = false;
         m_FlashGen = 0;
         m_IconCache = [[NSCache alloc] init];
@@ -1434,8 +1586,8 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
                                                             });
                                                         });
 
-        [self reloadAll];
         [self applyTheme];
+        [self reloadAll];
     }
     return self;
 }
@@ -1444,6 +1596,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 {
     [m_NoticeTimer invalidate];
     [m_FlashTimer invalidate];
+    [m_FilterTimer invalidate];
     m_Watcher.reset();
 }
 
@@ -1525,6 +1678,8 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     m_NoticeTimer = nil;
     [m_FlashTimer invalidate];
     m_FlashTimer = nil;
+    [m_FilterTimer invalidate];
+    m_FilterTimer = nil;
     [NCPanelFilenameHoverController.shared hideImmediately];
     m_Watcher->StopWatching();
     m_StorageCollectionsTicket = {};
@@ -1644,6 +1799,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     m_ScrollView.autohidesScrollers = true;
 
     m_TableView = [[NCFileCollectorTableView alloc] initWithFrame:NSZeroRect];
+    m_TableView.style = NSTableViewStylePlain;
     m_TableView.headerView = nil;
     m_TableView.rowHeight = kRowHeight;
     m_TableView.intercellSpacing = NSMakeSize(0, 0);
@@ -1905,15 +2061,13 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     }
 
     [m_EmptyView applyTheme:*theme];
-    [m_TableView reloadData];
+    if( !m_VisibleIndices.empty() )
+        [m_TableView reloadData];
 }
 
 - (const CollectionTab *)currentTab
 {
-    for( const auto &tab : m_Collections )
-        if( tab.id == m_ActiveId )
-            return &tab;
-    return m_Collections.empty() ? nullptr : &m_Collections.front();
+    return m_ActiveTab.get();
 }
 
 - (void)handleCollectionsChanged
@@ -1925,8 +2079,9 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)reloadAll
 {
-    m_Collections = m_Storage->Collections();
+    m_TabSummaries = m_Storage->CollectionSummaries();
     m_ActiveId = m_Storage->ActiveCollectionId();
+    m_ActiveTab = m_Storage->ActiveCollectionSnapshot();
 
     [self rebuildTabPills];
     [self rebuildVisibleIndices];
@@ -1936,21 +2091,28 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)rebuildTabPills
 {
+    if( m_TabSummaries == m_RenderedTabSummaries && m_ActiveId == m_RenderedActiveId &&
+        m_TabStackView.arrangedSubviews.count == m_TabSummaries.size() ) {
+        return;
+    }
+    m_RenderedTabSummaries = m_TabSummaries;
+    m_RenderedActiveId = m_ActiveId;
+
     for( NSView *v in [m_TabStackView.arrangedSubviews copy] ) {
         [m_TabStackView removeArrangedSubview:v];
         [v removeFromSuperview];
     }
 
-    const bool can_close = m_Collections.size() > 1;
+    const bool can_close = m_TabSummaries.size() > 1;
     const auto theme = m_ThemesManager->SelectedTheme();
     __weak FileCollectorOverlay *weak_self = self;
-    for( const auto &tab : m_Collections ) {
+    for( const auto &summary : m_TabSummaries ) {
         NCFileCollectorTabPill *const pill = [[NCFileCollectorTabPill alloc] initWithFrame:NSZeroRect];
-        pill.collectionId = [NSString stringWithUTF8StdString:tab.id];
-        pill.title = [NSString stringWithUTF8StdString:tab.title];
-        pill.itemCount = tab.items.size();
-        pill.missingCount = tab.MissingCount();
-        pill.active = (tab.id == m_ActiveId);
+        pill.collectionId = [NSString stringWithUTF8StdString:summary.id];
+        pill.title = [NSString stringWithUTF8StdString:summary.title];
+        pill.itemCount = summary.item_count;
+        pill.missingCount = summary.missing_count;
+        pill.active = (summary.id == m_ActiveId);
         pill.canClose = can_close;
         if( theme )
             [pill setThemeSnapshot:theme];
@@ -1963,7 +2125,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
           if( FileCollectorOverlay *const me = weak_self )
               me->m_Storage->RenameCollection(_cid.UTF8String, _new_title.UTF8String);
         };
-        const std::string tab_id = tab.id;
+        const std::string tab_id = summary.id;
         pill.shouldAcceptDrop = ^bool(id<NSDraggingInfo> _info) {
           FileCollectorOverlay *const me = weak_self;
           if( me == nil )
@@ -1993,9 +2155,15 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     if( !tab )
         return;
 
+    if( m_FilterFolded.empty() ) {
+        m_VisibleIndices.resize(tab->items.size());
+        std::ranges::iota(m_VisibleIndices, size_t{0});
+        return;
+    }
+
     m_VisibleIndices.reserve(tab->items.size());
     for( size_t i = 0; i < tab->items.size(); ++i ) {
-        if( MatchesFilter(tab->items[i], m_FilterFolded, m_FilterTryPinyin) )
+        if( MatchesFilter(tab->items[i], m_FilterAsciiLower, m_FilterIsAscii, m_FilterFolded, m_FilterTryPinyin) )
             m_VisibleIndices.push_back(i);
     }
 }
@@ -2102,21 +2270,24 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     [super layout];
     const CollectionTab *const tab = [self currentTab];
     const size_t missing = tab ? tab->MissingCount() : 0;
-    m_HintLabel.hidden = (missing > 0) || (self.bounds.size.width > 0 && self.bounds.size.width < 430.0);
+    const bool should_hide = (missing > 0) || (self.bounds.size.width > 0 && self.bounds.size.width < 430.0);
+    if( m_HintLabel.hidden != should_hide )
+        m_HintLabel.hidden = should_hide;
 }
 
 // ============================================================================
 // Item Addition & Target Resolution
 // ============================================================================
 
-- (void)addNativePaths:(const std::vector<std::string> &)_paths
+- (void)addNativeItems:(const std::vector<CollectedItemInput> &)_items
         nonNativeCount:(size_t)_non_native
       intoCollectionId:(const std::string &)_collection_id
 {
-    if( !_paths.empty() ) {
-        const auto res = m_Storage->AddPaths(_collection_id, _paths);
-        if( _collection_id == m_ActiveId && !res.duplicate_indices.empty() ) {
-            if( const auto tab = m_Storage->CollectionById(_collection_id) ) {
+    if( !_items.empty() ) {
+        const auto res = m_Storage->AddItems(_collection_id, _items);
+        if( _collection_id == m_ActiveId && !res.duplicate_indices.empty() && res.added_count == 0 &&
+            res.duplicate_indices.size() <= 32 ) {
+            if( const auto tab = m_Storage->CollectionSnapshotById(_collection_id) ) {
                 std::vector<std::string> dup_paths;
                 dup_paths.reserve(res.duplicate_indices.size());
                 for( const size_t idx : res.duplicate_indices ) {
@@ -2142,24 +2313,32 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)addListingItems:(const std::vector<VFSListingItem> &)_items
 {
-    std::vector<std::string> native_paths;
+    std::vector<CollectedItemInput> native_items;
+    native_items.reserve(_items.size());
     size_t non_native = 0;
     for( const auto &item : _items ) {
         if( item.IsDotDot() )
             continue;
-        if( item.Host()->IsNativeFS() )
-            native_paths.push_back(item.Path());
-        else
+        if( item.Host()->IsNativeFS() ) {
+            native_items.push_back(CollectedItemInput{
+                .path = item.Path(),
+                .is_dir = item.IsDir(),
+                .size = (!item.IsDir() && item.HasSize()) ? item.Size() : 0,
+                .status = CollectedItemStatus::Valid,
+            });
+        }
+        else {
             ++non_native;
+        }
     }
-    [self addNativePaths:native_paths nonNativeCount:non_native intoCollectionId:m_ActiveId];
+    [self addNativeItems:native_items nonNativeCount:non_native intoCollectionId:m_ActiveId];
 }
 
 - (void)handleDrop:(id<NSDraggingInfo>)_info intoCollectionId:(const std::string &)_collection_id
 {
     size_t non_native = 0;
-    const auto paths = ExtractNativePathsFromDraggingInfo(_info, &non_native);
-    [self addNativePaths:paths nonNativeCount:non_native intoCollectionId:_collection_id];
+    const auto items = ExtractNativeItemsFromDraggingInfo(_info, &non_native);
+    [self addNativeItems:items nonNativeCount:non_native intoCollectionId:_collection_id];
 }
 
 - (std::vector<size_t>)selectedOrAllModelIndices:(bool)_fallback_to_all
@@ -2188,7 +2367,13 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     if( !tab )
         return result;
 
+    if( _model_indices.size() > kFastListingBatchThreshold ) {
+        return BuildUnifiedListingItemsFromTab(
+            *tab, _model_indices, *m_NativeHost, _lead_index, _out_lead, _out_skipped);
+    }
+
     size_t skipped = 0;
+    result.reserve(_model_indices.size());
     for( const size_t idx : _model_indices ) {
         if( idx >= tab->items.size() )
             continue;
@@ -2332,7 +2517,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)onCreateCollection:(id) [[maybe_unused]] _sender
 {
-    const size_t next_num = m_Collections.size() + 1;
+    const size_t next_num = m_TabSummaries.size() + 1;
     NSString *const title = [NSString stringWithFormat:Loc(@"Collection %zu"), next_num];
     m_Storage->CreateCollection(title.UTF8String);
     if( NSView *const last = m_TabStackView.arrangedSubviews.lastObject ) {
@@ -2375,12 +2560,19 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 - (void)handleTabAction:(NSString *)_action forCollectionId:(const std::string &)_cid
 {
     if( [_action isEqualToString:@"copy_paths"] ) {
-        if( const auto tab = m_Storage->CollectionById(_cid) ) {
-            NSMutableArray<NSString *> *const lines = [NSMutableArray arrayWithCapacity:tab->items.size()];
+        if( const auto tab = m_Storage->CollectionSnapshotById(_cid) ) {
+            std::string joined;
+            size_t total_len = 0;
             for( const auto &item : tab->items )
-                [lines addObject:[NSString stringWithUTF8StdString:item.path]];
+                total_len += item.path.size() + 1;
+            joined.reserve(total_len);
+            for( size_t i = 0; i < tab->items.size(); ++i ) {
+                if( i > 0 )
+                    joined.push_back('\n');
+                joined.append(tab->items[i].path);
+            }
             [NSPasteboard.generalPasteboard clearContents];
-            [NSPasteboard.generalPasteboard setString:[lines componentsJoinedByString:@"\n"]
+            [NSPasteboard.generalPasteboard setString:[NSString stringWithUTF8StdString:joined]
                                               forType:NSPasteboardTypeString];
             [self showNotice:Loc(@"Copied file paths")];
         }
@@ -2461,17 +2653,30 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     const CollectionTab *const tab = [self currentTab];
     if( !tab )
         return;
-    NSMutableArray<NSString *> *const lines = [NSMutableArray array];
-    for( const size_t idx : [self selectedOrAllModelIndices:false] ) {
+    const auto indices = [self selectedOrAllModelIndices:false];
+    if( indices.empty() )
+        return;
+    std::string joined;
+    size_t total_len = 0;
+    for( const size_t idx : indices ) {
         if( idx < tab->items.size() )
-            [lines addObject:[NSString stringWithUTF8StdString:tab->items[idx].path]];
+            total_len += tab->items[idx].path.size() + 1;
     }
-    if( lines.count > 0 ) {
-        [NSPasteboard.generalPasteboard clearContents];
-        [NSPasteboard.generalPasteboard setString:[lines componentsJoinedByString:@"\n"]
-                                          forType:NSPasteboardTypeString];
-        [self showNotice:Loc(@"Copied file paths")];
+    if( total_len == 0 )
+        return;
+    joined.reserve(total_len);
+    bool first = true;
+    for( const size_t idx : indices ) {
+        if( idx >= tab->items.size() )
+            continue;
+        if( !first )
+            joined.push_back('\n');
+        first = false;
+        joined.append(tab->items[idx].path);
     }
+    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard setString:[NSString stringWithUTF8StdString:joined] forType:NSPasteboardTypeString];
+    [self showNotice:Loc(@"Copied file paths")];
 }
 
 - (void)onContextRemove:(id) [[maybe_unused]] _sender
@@ -2559,16 +2764,46 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 // NSSearchFieldDelegate
 // ============================================================================
 
-- (void)controlTextDidChange:(NSNotification *)_obj
+- (void)applySearchFilterNow
 {
-    if( _obj.object != m_SearchField )
-        return;
     NSString *const raw = m_SearchField.stringValue ?: @"";
-    m_FilterFolded = FoldLower(std::string{raw.UTF8String ?: ""});
+    std::string utf8{raw.UTF8String ?: ""};
+    m_FilterIsAscii = !ContainsNonAscii(utf8);
+    if( m_FilterIsAscii ) {
+        m_FilterAsciiLower = utf8;
+        for( char &c : m_FilterAsciiLower )
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    else {
+        m_FilterAsciiLower.clear();
+    }
+    m_FilterFolded = FoldLower(utf8);
     m_FilterTryPinyin = !m_FilterFolded.empty() && nc::utility::IsPinyinQuery(m_FilterFolded);
     [self rebuildVisibleIndices];
     [self updateSummaryAndEmptyState];
     [m_TableView reloadData];
+}
+
+- (void)controlTextDidChange:(NSNotification *)_obj
+{
+    if( _obj.object != m_SearchField )
+        return;
+    [m_FilterTimer invalidate];
+    m_FilterTimer = nil;
+
+    if( m_ActiveTab && m_ActiveTab->items.size() > kLargeCollectionThreshold ) {
+        __weak FileCollectorOverlay *weak_self = self;
+        m_FilterTimer = [NSTimer scheduledTimerWithTimeInterval:kFilterDebounceSeconds
+                                                        repeats:false
+                                                          block:^(NSTimer *) {
+                                                            if( FileCollectorOverlay *const me = weak_self ) {
+                                                                me->m_FilterTimer = nil;
+                                                                [me applySearchFilterNow];
+                                                            }
+                                                          }];
+        return;
+    }
+    [self applySearchFilterNow];
 }
 
 - (BOOL)control:(NSControl *)_control

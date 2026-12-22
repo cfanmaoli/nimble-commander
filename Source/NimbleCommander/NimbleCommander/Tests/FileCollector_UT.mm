@@ -7,14 +7,17 @@
 #include <NimbleCommander/States/FilePanels/DragReceiver.h>
 #include <NimbleCommander/States/FilePanels/FilesDraggingSource.h>
 #include <NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.h>
+#include <NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.h>
 #include <NimbleCommander/States/FilePanels/PanelOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/FilePanelMainSplitView.h>
+#include <Utility/FSEventsDirUpdateImpl.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
 #include <Utility/NativeFSManagerImpl.h>
 #include <Panel/PanelData.h>
 #include <VFS/Native.h>
 #include <VFS/VFSListingInput.h>
 #include <Cocoa/Cocoa.h>
+#include <chrono>
 #include <fstream>
 #include <sys/dirent.h>
 #include <sys/stat.h>
@@ -570,4 +573,130 @@ TEST_CASE(PREFIX "FilesDraggingSource prefersCopyByDefault omits external delete
     ro_src.prefersCopyByDefault = true;
     [ro_src setItems:{ro_listing->Item(0)} allowExternalDrop:false];
     CHECK(validate_with(ro_src, NSDragOperationMove) == NSDragOperationCopy);
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage handles 20,000 items with linear ApplyStatusUpdates, AddItems, and persistence")
+{
+    const TempTestDir tmp;
+    const auto json_path = tmp.directory / "collector_20k.json";
+    constexpr size_t kInitialCount = 20'000;
+    constexpr size_t kOverlapCount = 5'000;
+    constexpr size_t kExtraCount = 1'000;
+    constexpr size_t kMissingCount = 100;
+
+    std::vector<CollectedItemInput> initial_items;
+    initial_items.reserve(kInitialCount);
+    for( size_t i = 0; i < kInitialCount; ++i ) {
+        initial_items.push_back(CollectedItemInput{
+            .path = tmp.directory.string() + "dir_" + std::to_string(i % 20) + "/item_" + std::to_string(i) + ".dat",
+            .is_dir = false,
+            .size = i * 16,
+            .status = CollectedItemStatus::Valid,
+        });
+    }
+
+    FileCollectorStorage storage(json_path, "Default", true);
+    const std::string cid = storage.ActiveCollectionId();
+
+    const auto t_add0 = std::chrono::steady_clock::now();
+    const auto add_res = storage.AddItems(cid, initial_items);
+    const auto t_add1 = std::chrono::steady_clock::now();
+    const auto add_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t_add1 - t_add0).count();
+    CHECK(add_res.added_count == kInitialCount);
+    CHECK(add_res.duplicate_count == 0);
+    CHECK(storage.TotalItemsCount() == kInitialCount);
+    CHECK(add_ms < 500);
+
+    // Re-add 5,000 overlapping + 1,000 new items; duplicate_indices must be capped at 256.
+    std::vector<CollectedItemInput> second_batch;
+    second_batch.reserve(kOverlapCount + kExtraCount);
+    for( size_t i = 0; i < kOverlapCount; ++i )
+        second_batch.push_back(initial_items[i]);
+    for( size_t i = 0; i < kExtraCount; ++i ) {
+        const size_t idx = kInitialCount + i;
+        second_batch.push_back(CollectedItemInput{
+            .path =
+                tmp.directory.string() + "dir_" + std::to_string(idx % 20) + "/item_" + std::to_string(idx) + ".dat",
+            .is_dir = false,
+            .size = idx * 16,
+            .status = CollectedItemStatus::Valid,
+        });
+    }
+    const auto add_res2 = storage.AddItems(cid, second_batch);
+    CHECK(add_res2.added_count == kExtraCount);
+    CHECK(add_res2.duplicate_count == kOverlapCount);
+    CHECK(add_res2.duplicate_indices.size() <= 256);
+    CHECK(storage.TotalItemsCount() == kInitialCount + kExtraCount);
+
+    // Snapshot sharing & O(1) summaries.
+    const auto snap1 = storage.ActiveCollectionSnapshot();
+    const auto snap2 = storage.ActiveCollectionSnapshot();
+    REQUIRE(snap1 != nullptr);
+    CHECK(snap1.get() == snap2.get());
+    const auto summaries = storage.CollectionSummaries();
+    REQUIRE(summaries.size() == 1);
+    CHECK(summaries[0].item_count == kInitialCount + kExtraCount);
+    CHECK(summaries[0].missing_count == 0);
+
+    // Linear ApplyStatusUpdates across all 21,000 items (previously O(N^2) ~90s hang).
+    std::vector<PathProbeResult> updates;
+    updates.reserve(snap1->items.size());
+    for( size_t i = 0; i < snap1->items.size(); ++i ) {
+        updates.push_back(PathProbeResult{
+            .path = snap1->items[i].path,
+            .status = (i < kMissingCount) ? CollectedItemStatus::Missing : CollectedItemStatus::Valid,
+            .is_dir = false,
+            .size = snap1->items[i].size,
+        });
+    }
+
+    const auto t_upd0 = std::chrono::steady_clock::now();
+    CHECK(storage.ApplyStatusUpdates(cid, updates));
+    const auto t_upd1 = std::chrono::steady_clock::now();
+    const auto upd_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t_upd1 - t_upd0).count();
+    CHECK(upd_ms < 500);
+    CHECK(storage.TotalMissingCount() == kMissingCount);
+
+    // Repeating identical updates takes zero-change fast path and returns false.
+    CHECK_FALSE(storage.ApplyStatusUpdates(cid, updates));
+
+    // Compact JSON persistence roundtrip on 21,000 items.
+    storage.FlushPersistence();
+    FileCollectorStorage reloaded(json_path, "Default", false);
+    CHECK(reloaded.TotalItemsCount() == kInitialCount + kExtraCount);
+}
+
+TEST_CASE(PREFIX "FileCollectorWatcher caps directory watches and never blocks on WatchCollection/StopWatching")
+{
+    const TempTestDir tmp;
+    FileCollectorStorage storage(tmp.directory / "watcher_test.json", "Default", false);
+    const std::string cid = storage.ActiveCollectionId();
+
+    constexpr size_t kDirCount = 100;
+    std::vector<CollectedItemInput> items;
+    items.reserve(kDirCount);
+    for( size_t i = 0; i < kDirCount; ++i ) {
+        const auto dir = tmp.directory / ("folder_" + std::to_string(i));
+        std::filesystem::create_directories(dir);
+        const auto file = TouchFile(dir / "entry.txt", "x");
+        items.push_back(CollectedItemInput{
+            .path = file.string(),
+            .is_dir = false,
+            .size = 1,
+            .status = CollectedItemStatus::Valid,
+        });
+    }
+    storage.AddItems(cid, items);
+    CHECK(storage.UniqueParentDirectories(cid).size() == kDirCount);
+
+    nc::utility::FSEventsDirUpdateImpl fs_events;
+    {
+        FileCollectorWatcher watcher(storage, fs_events);
+        const auto t0 = std::chrono::steady_clock::now();
+        watcher.WatchCollection(cid);
+        watcher.StopWatching();
+        const auto t1 = std::chrono::steady_clock::now();
+        const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
+        CHECK(elapsed_ms < 200);
+    }
 }

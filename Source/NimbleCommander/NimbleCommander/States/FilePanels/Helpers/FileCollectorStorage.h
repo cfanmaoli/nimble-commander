@@ -39,9 +39,26 @@ struct CollectionTab {
     std::string id;
     std::string title;
     std::vector<CollectedItem> items;
+    size_t missing_count = 0;
 
-    [[nodiscard]] size_t MissingCount() const noexcept;
-    [[nodiscard]] size_t ValidCount() const noexcept;
+    [[nodiscard]] size_t MissingCount() const noexcept { return missing_count; }
+    [[nodiscard]] size_t ValidCount() const noexcept { return items.size() - missing_count; }
+};
+
+struct CollectionTabSummary {
+    std::string id;
+    std::string title;
+    size_t item_count = 0;
+    size_t missing_count = 0;
+
+    bool operator==(const CollectionTabSummary &) const noexcept = default;
+};
+
+struct CollectedItemInput {
+    std::string path;
+    bool is_dir = false;
+    uint64_t size = 0;
+    CollectedItemStatus status = CollectedItemStatus::Unknown;
 };
 
 struct AddItemsResult {
@@ -87,11 +104,14 @@ public:
     [[nodiscard]] static std::pair<std::string, std::string> SplitDirectoryAndFilename(std::string_view _normalized);
     [[nodiscard]] static PathProbeResult ProbePathStatus(std::string_view _path);
 
-    // Queries returning value snapshots.
+    // Queries returning value or O(1) copy-on-write snapshots.
     [[nodiscard]] std::vector<CollectionTab> Collections() const;
+    [[nodiscard]] std::vector<CollectionTabSummary> CollectionSummaries() const;
     [[nodiscard]] std::string ActiveCollectionId() const;
     [[nodiscard]] std::optional<CollectionTab> ActiveCollection() const;
     [[nodiscard]] std::optional<CollectionTab> CollectionById(std::string_view _id) const;
+    [[nodiscard]] std::shared_ptr<const CollectionTab> ActiveCollectionSnapshot() const;
+    [[nodiscard]] std::shared_ptr<const CollectionTab> CollectionSnapshotById(std::string_view _id) const;
     [[nodiscard]] size_t TotalItemsCount() const;
     [[nodiscard]] size_t TotalMissingCount() const;
     [[nodiscard]] std::vector<std::string> UniqueParentDirectories(std::string_view _collection_id) const;
@@ -103,6 +123,7 @@ public:
     bool SetActiveCollection(std::string_view _id);
 
     AddItemsResult AddPaths(std::string_view _collection_id, std::span<const std::string> _paths);
+    AddItemsResult AddItems(std::string_view _collection_id, std::span<const CollectedItemInput> _items);
     size_t RemoveIndices(std::string_view _collection_id, std::span<const size_t> _indices);
     size_t RemovePaths(std::string_view _collection_id, std::span<const std::string> _paths);
     size_t RemoveMissingItems(std::string_view _collection_id);
@@ -125,18 +146,23 @@ public:
     ObservationTicket ObserveChanges(uint64_t _mask, std::function<void()> _callback);
 
 private:
+    using TabSnapshot = std::shared_ptr<const CollectionTab>;
+    using CollectionsVec = std::vector<TabSnapshot>;
+
     struct Snapshot {
-        std::vector<CollectionTab> collections;
+        CollectionsVec collections;
         std::string active_id;
     };
 
     static constexpr size_t kMaxUndoDepth = 32;
+    static constexpr size_t kMaxRetainedUndoItems = 200'000;
+    static constexpr size_t kMaxDuplicateIndices = 256;
+    static constexpr size_t kMaxSyncProbePaths = 256;
 
     void EnsureValidStateLocked();
-    CollectionTab *FindCollectionLocked(std::string_view _id);
-    const CollectionTab *FindCollectionLocked(std::string_view _id) const;
+    [[nodiscard]] size_t FindCollectionIndexLocked(std::string_view _id) const noexcept;
     void PushUndoLocked();
-    [[nodiscard]] std::string SerializeLocked() const;
+    void TrimUndoLocked();
     void SchedulePersistLocked();
     void LoadFromDisk();
 
@@ -146,7 +172,8 @@ private:
         std::condition_variable cv;
         bool dirty = false;
         bool in_flight = false;
-        std::string pending_json;
+        CollectionsVec pending_collections;
+        std::string pending_active_id;
     };
 
     const std::filesystem::path m_StoragePath;
@@ -154,7 +181,7 @@ private:
     const bool m_AsyncPersistence;
 
     mutable std::mutex m_Lock;
-    std::vector<CollectionTab> m_Collections;
+    CollectionsVec m_Collections;
     std::string m_ActiveId;
     std::vector<Snapshot> m_UndoStack;
     std::vector<Snapshot> m_RedoStack;
