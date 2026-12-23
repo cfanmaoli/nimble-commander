@@ -388,6 +388,7 @@ static bool IsDark(NSColor *_color);
 
 - (void)setSearchPrompt:(NSString *)searchPrompt
 {
+    ++m_SearchDebounceGen;
     if( (m_SearchPrompt == searchPrompt) || (!m_SearchPrompt && !searchPrompt.length) )
         return;
 

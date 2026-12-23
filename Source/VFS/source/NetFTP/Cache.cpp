@@ -297,9 +297,17 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
     if( !same_dir && old_entry ) {
         dir = FindDirectoryInt(new_par_path.native());
         if( dir ) {
-            const auto copy = std::make_shared<Directory>(*dir);
+            const auto copy = std::make_shared<Directory>();
+            copy->path = dir->path;
+            copy->dirty_structure = dir->dirty_structure;
+            copy->has_dirty_items = dir->has_dirty_items;
+            const std::string target_name = new_path.filename().native();
+            for( const auto &i : dir->entries ) {
+                if( i.name != target_name )
+                    copy->entries.emplace_back(i);
+            }
 
-            Entry e(new_path.filename().native());
+            Entry e(target_name);
             e.size = old_entry->size;
             e.time = old_entry->time;
             e.mode = old_entry->mode;
@@ -320,9 +328,14 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
     if( self_dir != m_Directories.end() ) {
         const auto data = self_dir->second;
         m_Directories.erase(self_dir);
-        if( data )
-            data->path = new_path.native();
-        m_Directories.emplace(new_path.native(), data);
+        if( data ) {
+            auto moved = std::make_shared<Directory>(*data);
+            moved->path = new_path.native();
+            m_Directories.insert_or_assign(new_path.native(), std::move(moved));
+        }
+        else {
+            m_Directories.insert_or_assign(new_path.native(), nullptr);
+        }
     }
 }
 

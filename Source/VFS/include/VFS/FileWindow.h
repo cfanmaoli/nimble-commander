@@ -59,6 +59,11 @@ public:
     // In the Sequential case any calls to move _offset lower than the current position fill fail with EINVAL.
     std::expected<void, Error> MoveWindow(size_t _offset);
 
+    // Prepares a new window buffer at _offset using snapshotted _file/_window_size without touching
+    // any mutable FileWindow instance state. Supported only for ReadParadigm::Random.
+    [[nodiscard]] static std::expected<PreparedWindow, Error>
+    PrepareWindowBuffer(const VFSFilePtr &_file, size_t _window_size, size_t _offset);
+
     // Prepares a new window buffer at _offset without mutating this FileWindow.
     // Supported only for ReadParadigm::Random; returns EOPNOTSUPP for Seek/Sequential paradigms.
     [[nodiscard]] std::expected<PreparedWindow, Error> PrepareWindowBuffer(size_t _offset) const;

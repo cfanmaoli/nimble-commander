@@ -189,6 +189,7 @@ struct ArchiveHost::Impl {
 
     std::vector<std::unique_ptr<arc::State>> m_States;
     std::mutex m_StatesLock;
+    std::atomic<uint64_t> m_ArchiveGeneration{1};
 
     struct stat m_SrcFileStat{};
     arc::ArchiveFormatInfo m_FormatInfo;
@@ -529,6 +530,19 @@ std::expected<void, Error> ArchiveHost::ReadArchiveListing(const VFSCancelChecke
                     assert(it.aruid == SyntheticArUID);
                     entry = &it;
                     entry_index_in_dir = name_it->second;
+                }
+                else {
+                    // A non-dir entry with the same name appeared earlier; still locate any synthetic
+                    // dummy directory inserted by InsertDummyDirInto() so it is upgraded in place.
+                    for( unsigned idx = 0; idx < parent_dir->entries.size(); ++idx ) {
+                        auto &candidate = parent_dir->entries[idx];
+                        if( candidate.name == filename && (candidate.st.st_mode & S_IFMT) == S_IFDIR &&
+                            candidate.aruid == SyntheticArUID ) {
+                            entry = &candidate;
+                            entry_index_in_dir = idx;
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -1201,9 +1215,15 @@ void ArchiveHost::CommitState(std::unique_ptr<arc::State> _state)
     if( !_state )
         return;
 
+    const uint64_t current_gen = I->m_ArchiveGeneration.load(std::memory_order_acquire);
+    if( _state->Generation() != current_gen )
+        return;
+
     // will throw away archives positioned at last item - they are useless
     if( _state->UID() < I->m_LastItemUID.load(std::memory_order_acquire) ) {
         const std::lock_guard<std::mutex> lock(I->m_StatesLock);
+        if( _state->Generation() != I->m_ArchiveGeneration.load(std::memory_order_acquire) )
+            return;
         I->m_States.emplace_back(std::move(_state));
 
         constexpr size_t kMaxCachedStates = 8;
@@ -1296,9 +1316,11 @@ ArchiveHost::ArchiveStateForUID(const uint32_t _requested_item, const VFSCancelC
 
     if( !state ) {
         VFSFilePtr ar_file;
+        uint64_t archive_gen = 0;
         {
             const std::shared_lock lock(I->m_IndexLock);
             ar_file = I->m_ArFile;
+            archive_gen = I->m_ArchiveGeneration.load(std::memory_order_acquire);
         }
         if( !ar_file )
             return std::unexpected(Error{Error::POSIX, EIO});
@@ -1326,6 +1348,7 @@ ArchiveHost::ArchiveStateForUID(const uint32_t _requested_item, const VFSCancelC
         }
 
         auto new_state = std::make_unique<arc::State>(file, SpawnLibarchive());
+        new_state->SetGeneration(archive_gen);
 
         const int res = new_state->Open();
         if( res < 0 ) {
@@ -2317,13 +2340,21 @@ std::expected<void, Error> ArchiveHost::CommitOverlayLocked(const VFSCancelCheck
     if( const auto commit_parent_rc = parent_batch.Commit(_cancel_checker); !commit_parent_rc )
         return commit_parent_rc;
 
-    // Stage the reloaded index completely outside m_IndexLock, then swap under a brief unique_lock.
+    // Disk rename has already committed the new archive; reload without cancellation so a late
+    // cancel cannot leave the in-memory index pointing at the pre-commit archive.
     std::unique_ptr<ArchiveHost> staged_host;
     try {
-        staged_host = std::make_unique<ArchiveHost>(Parent(), m_Configuration, _cancel_checker);
+        staged_host = std::make_unique<ArchiveHost>(Parent(), m_Configuration, VFSCancelChecker{});
     } catch( const ErrorException &ex ) {
         const std::unique_lock index_lock(I->m_IndexLock);
+        {
+            const std::lock_guard<std::mutex> states_lock(I->m_StatesLock);
+            I->m_ArchiveGeneration.fetch_add(1, std::memory_order_acq_rel);
+            I->m_States.clear();
+        }
         I->m_Overlay.reset();
+        I->m_SrcFileStat = {};
+        I->m_Editable.store(false, std::memory_order_release);
         return std::unexpected(ex.error());
     }
 
@@ -2332,6 +2363,7 @@ std::expected<void, Error> ArchiveHost::CommitOverlayLocked(const VFSCancelCheck
         const arc::ArchiveFormatInfo prev_format = I->m_FormatInfo;
         {
             const std::lock_guard<std::mutex> states_lock(I->m_StatesLock);
+            I->m_ArchiveGeneration.fetch_add(1, std::memory_order_acq_rel);
             I->m_States.clear();
         }
         I->m_Overlay.reset();

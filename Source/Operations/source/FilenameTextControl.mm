@@ -93,10 +93,11 @@ static constexpr size_t g_MaxAutoCompletionCustomIcons = 16;
     const size_t total = directories.size();
     const size_t shown = std::min(total, g_MaxAutoCompletionMenuItems);
     const bool use_custom_icons = self.isNativeVFS && shown <= g_MaxAutoCompletionCustomIcons;
-    NSImage *const generic_folder = [NSImage imageNamed:NSImageNameFolder];
+    static const auto icon_size = NSMakeSize(16., 16.);
+    NSImage *const generic_folder = [[NSImage imageNamed:NSImageNameFolder] copy];
+    generic_folder.size = icon_size;
 
     NSMenu *menu = [NSMenu new];
-    static const auto icon_size = NSMakeSize(16., 16.);
 
     for( size_t idx = 0; idx < shown; ++idx ) {
         NSString *const directory = directories[idx];
@@ -110,11 +111,11 @@ static constexpr size_t g_MaxAutoCompletionCustomIcons = 16;
         if( use_custom_icons ) {
             const auto path = m_Completion->Complete(_current_path, directory.UTF8String);
             image = [NSWorkspace.sharedWorkspace iconForFile:[NSString stringWithUTF8StdString:path]];
+            image.size = icon_size;
         }
         else {
             image = generic_folder;
         }
-        image.size = icon_size;
         it.image = image;
 
         [menu addItem:it];

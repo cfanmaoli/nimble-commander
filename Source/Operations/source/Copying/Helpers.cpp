@@ -47,9 +47,19 @@ FindNonExistingItemPath(const std::string &_orig_existing_path, VFSHost &_host, 
 
     if( rc ) {
         for( int check_index = kFastProbeLimit + 1; check_index <= kMaxCandidateIndex; ++check_index ) {
+            if( _cancel_checker && _cancel_checker() )
+                return "";
             const auto candidate_name = fmt::format("{}{}{}", stem_prefix, check_index, ext);
-            if( !existing.contains(candidate_name) )
-                return fmt::format("{}{}{}", full_prefix, check_index, ext);
+            if( existing.contains(candidate_name) )
+                continue;
+            // Re-verify with Exists() so case-insensitive / Unicode-normalized collisions (e.g.
+            // APFS "FOO 9.TXT" vs "foo 9.txt" or NFD vs NFC) can never overwrite an existing file.
+            auto path = fmt::format("{}{}{}", full_prefix, check_index, ext);
+            if( !_host.Exists(path, _cancel_checker) ) {
+                if( _cancel_checker && _cancel_checker() )
+                    return "";
+                return path;
+            }
         }
         return "";
     }

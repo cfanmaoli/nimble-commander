@@ -190,18 +190,18 @@ static const std::chrono::nanoseconds g_ShowDelay = std::chrono::milliseconds{15
 
 - (void)setProgress:(double)progress
 {
-    const double prev = m_Progress.exchange(progress, std::memory_order_acq_rel);
+    const double prev = m_Progress.exchange(progress, std::memory_order_seq_cst);
     if( prev == progress )
         return;
     if( nc::dispatch_is_main_queue() ) {
         self.progressIndicator.doubleValue = progress;
     }
-    else if( !m_ProgressDispatchPending.exchange(true, std::memory_order_acq_rel) ) {
+    else if( !m_ProgressDispatchPending.exchange(true, std::memory_order_seq_cst) ) {
         __weak ProcessSheetController *const weak_self = self;
         dispatch_to_main_queue([weak_self] {
             if( ProcessSheetController *const me = weak_self ) {
-                me->m_ProgressDispatchPending.store(false, std::memory_order_release);
-                me.progressIndicator.doubleValue = me->m_Progress.load(std::memory_order_acquire);
+                me->m_ProgressDispatchPending.store(false, std::memory_order_seq_cst);
+                me.progressIndicator.doubleValue = me->m_Progress.load(std::memory_order_seq_cst);
             }
         });
     }

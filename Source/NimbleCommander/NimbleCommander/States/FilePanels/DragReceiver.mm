@@ -22,6 +22,7 @@
 #include <cerrno>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <pstld/pstld.h>
 #include <sys/stat.h>
 #include <NimbleCommander/Core/Alert.h>
@@ -685,6 +686,7 @@ static NSArray<NSURL *> *ExtractURLsCached(id<NSDraggingInfo> _dragging)
 {
     static NSInteger cached_seq = -1;
     static NSInteger cached_change_count = -1;
+    static NSString *cached_pb_name = nil;
     static NSArray<NSURL *> *cached_urls = nil;
     NSPasteboard *const pb = _dragging.draggingPasteboard;
     if( pb == nil )
@@ -695,11 +697,16 @@ static NSArray<NSURL *> *ExtractURLsCached(id<NSDraggingInfo> _dragging)
     }
     const NSInteger seq = _dragging.draggingSequenceNumber;
     const NSInteger change_count = pb.changeCount;
-    if( cached_urls != nil && seq == cached_seq && change_count == cached_change_count )
+    NSString *const pb_name = pb.name;
+    if( seq == 0 || pb_name == nil )
+        return ExtractURLs(pb);
+    if( cached_urls != nil && seq == cached_seq && change_count == cached_change_count && cached_pb_name != nil &&
+        [pb_name isEqualToString:cached_pb_name] )
         return cached_urls;
     cached_urls = ExtractURLs(pb);
     cached_seq = seq;
     cached_change_count = change_count;
+    cached_pb_name = [pb_name copy];
     return cached_urls;
 }
 
@@ -739,14 +746,22 @@ static std::expected<std::vector<VFSListingItem>, Error> FetchListingItems(const
         return std::vector<VFSListingItem>{(*listing)->Item(0)};
     }
 
-    std::vector<std::expected<VFSListingPtr, Error>> fetched(n);
+    std::vector<std::expected<VFSListingPtr, Error>> fetched(n, std::unexpected(Error{Error::POSIX, ECANCELED}));
     std::atomic_bool failed{false};
+    std::mutex err_mutex;
+    std::optional<Error> first_error;
     auto worker = [&](size_t _idx) {
-        if( failed.load(std::memory_order_relaxed) )
+        if( failed.load(std::memory_order_acquire) )
             return;
         auto res = _host.FetchSingleItemListing(_paths[_idx], 0);
-        if( !res )
-            failed.store(true, std::memory_order_relaxed);
+        if( !res ) {
+            {
+                const std::lock_guard lock{err_mutex};
+                if( !first_error )
+                    first_error = res.error();
+            }
+            failed.store(true, std::memory_order_release);
+        }
         fetched[_idx] = std::move(res);
     };
     if( _host.IsNativeFS() && n >= 16 ) {
@@ -760,12 +775,16 @@ static std::expected<std::vector<VFSListingItem>, Error> FetchListingItems(const
             worker(i);
     }
 
+    if( first_error )
+        return std::unexpected(*first_error);
+
     std::vector<VFSListingItem> source_items;
     source_items.reserve(n);
     for( auto &res : fetched ) {
         if( !res )
             return std::unexpected(res.error());
-        assert(*res && (*res)->Count() == 1);
+        if( !*res || (*res)->Count() != 1 )
+            return std::unexpected(Error{Error::POSIX, EIO});
         source_items.emplace_back((*res)->Item(0));
     }
     return source_items;

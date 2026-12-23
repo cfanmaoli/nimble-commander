@@ -15,6 +15,8 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <iostream>
+#include <poll.h>
+#include <sys/wait.h>
 #include <syslog.h>
 #include <termios.h>
 #include <unistd.h>
@@ -62,16 +64,42 @@ static const char *ImgNameFromPath(const char *_path)
     return img_name;
 }
 
+static bool TryReap(int _pid) noexcept
+{
+    int status = 0;
+    while( true ) {
+        const pid_t rc = waitpid(_pid, &status, WNOHANG);
+        if( rc < 0 && errno == EINTR )
+            continue;
+        return rc != 0;
+    }
+}
+
 static void KillAndReapAsync(int _pid)
 {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), [_pid] {
         kill(_pid, SIGKILL);
-        int status = 0;
-        for( int attempt = 0; attempt < 200; ++attempt ) {
-            if( waitpid(_pid, &status, WNOHANG) != 0 )
-                return;
-            usleep(5000);
-        }
+        if( TryReap(_pid) )
+            return;
+
+        // Reap asynchronously via kqueue PROC_EXIT so slow-exiting children never leak zombies.
+        const dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+        const dispatch_source_t src =
+            dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, static_cast<uintptr_t>(_pid), DISPATCH_PROC_EXIT, q);
+        if( src == nullptr )
+            return;
+        dispatch_source_set_event_handler(src, ^{
+          std::ignore = TryReap(_pid);
+          dispatch_source_cancel(src);
+        });
+        dispatch_source_set_cancel_handler(src, ^{
+          dispatch_release(src);
+        });
+        dispatch_retain(src);
+        dispatch_activate(src);
+        if( TryReap(_pid) )
+            dispatch_source_cancel(src);
+        dispatch_release(src);
     });
 }
 
@@ -208,18 +236,24 @@ void SingleTask::WriteChildInput(const void *_d, size_t _sz)
         return;
     const char *const data = static_cast<const char *>(_d);
     size_t written = 0;
+    bool hard_error = false;
     if( m_PendingWrite.empty() ) {
         while( written < _sz ) {
             const ssize_t rc = write(m_MasterFD, data + written, _sz - written);
-            if( rc > 0 )
+            if( rc > 0 ) {
                 written += static_cast<size_t>(rc);
-            else if( rc < 0 && errno == EINTR )
+            }
+            else if( rc < 0 && errno == EINTR ) {
                 continue;
-            else
+            }
+            else {
+                if( rc < 0 && errno != EAGAIN && errno != EWOULDBLOCK )
+                    hard_error = true;
                 break;
+            }
         }
     }
-    if( written < _sz ) {
+    if( !hard_error && written < _sz ) {
         const size_t space = m_PendingWrite.size() < kMaxPending ? (kMaxPending - m_PendingWrite.size()) : 0;
         const size_t to_queue = std::min(_sz - written, space);
         if( to_queue > 0 ) {
@@ -247,25 +281,18 @@ void SingleTask::ReadChildOutput()
             has_pending_write = !m_PendingWrite.empty();
         }
 
-        fd_set readable;
-        FD_ZERO(&readable);
-        FD_SET(fd, &readable);
-        int max_fd = fd;
+        // Use poll() instead of select()/FD_SET to avoid stack overflow when fd >= FD_SETSIZE (1024).
+        struct pollfd fds[2]{};
+        fds[0].fd = fd;
+        fds[0].events = static_cast<short>(POLLIN | (has_pending_write ? POLLOUT : 0));
+        nfds_t nfds = 1;
         if( wake_fd >= 0 ) {
-            FD_SET(wake_fd, &readable);
-            max_fd = std::max(max_fd, wake_fd);
+            fds[1].fd = wake_fd;
+            fds[1].events = POLLIN;
+            nfds = 2;
         }
 
-        fd_set writable;
-        fd_set *writable_ptr = nullptr;
-        if( has_pending_write ) {
-            FD_ZERO(&writable);
-            FD_SET(fd, &writable);
-            writable_ptr = &writable;
-        }
-
-        struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
-        const int ready = select(max_fd + 1, &readable, writable_ptr, nullptr, &timeout);
+        const int ready = poll(fds, nfds, 1000);
         if( m_StopRequested.load(std::memory_order_acquire) )
             break;
         if( ready == 0 || (ready < 0 && errno == EINTR) )
@@ -273,7 +300,7 @@ void SingleTask::ReadChildOutput()
         if( ready < 0 )
             break;
 
-        if( wake_fd >= 0 && FD_ISSET(wake_fd, &readable) ) {
+        if( nfds == 2 && (fds[1].revents & POLLIN) != 0 ) {
             char drain[64];
             while( read(wake_fd, drain, sizeof(drain)) > 0 ) {
             }
@@ -281,27 +308,36 @@ void SingleTask::ReadChildOutput()
                 break;
         }
 
-        if( writable_ptr != nullptr && FD_ISSET(fd, writable_ptr) ) {
+        if( (fds[0].revents & POLLNVAL) != 0 )
+            break;
+
+        if( has_pending_write && (fds[0].revents & (POLLOUT | POLLERR | POLLHUP)) != 0 ) {
             const std::lock_guard lock(m_MasterLock);
             if( m_MasterFD == fd && !m_PendingWrite.empty() ) {
                 size_t written = 0;
+                bool hard_error = false;
                 while( written < m_PendingWrite.size() ) {
                     const ssize_t rc = write(fd, m_PendingWrite.data() + written, m_PendingWrite.size() - written);
-                    if( rc > 0 )
+                    if( rc > 0 ) {
                         written += static_cast<size_t>(rc);
-                    else if( rc < 0 && errno == EINTR )
+                    }
+                    else if( rc < 0 && errno == EINTR ) {
                         continue;
-                    else
+                    }
+                    else {
+                        if( rc < 0 && errno != EAGAIN && errno != EWOULDBLOCK )
+                            hard_error = true;
                         break;
+                    }
                 }
-                if( written >= m_PendingWrite.size() )
+                if( hard_error || written >= m_PendingWrite.size() )
                     m_PendingWrite.clear();
                 else if( written > 0 )
                     m_PendingWrite.erase(0, written);
             }
         }
 
-        if( FD_ISSET(fd, &readable) ) {
+        if( (fds[0].revents & POLLIN) != 0 ) {
             const ssize_t size = read(fd, input.get(), input_sz);
             if( size > 0 ) {
                 DoCalloutOnChildOutput(input.get(), static_cast<size_t>(size));
@@ -309,6 +345,9 @@ void SingleTask::ReadChildOutput()
             else if( size == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) ) {
                 break;
             }
+        }
+        else if( (fds[0].revents & (POLLERR | POLLHUP)) != 0 ) {
+            break;
         }
     }
 

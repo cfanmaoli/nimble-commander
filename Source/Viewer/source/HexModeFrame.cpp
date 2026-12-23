@@ -243,7 +243,9 @@ HexModeFrame::Row::Row(std::pair<int, int> _chars_indices,
       m_StringBytesNum(_string_bytes.second), m_RowBytesStart(_row_bytes.first), m_RowBytesNum(_row_bytes.second),
       m_LazySource(std::move(_lazy_source))
 {
-    if( m_LazySource && m_LazySource->bytes_per_column > 0 && m_RowBytesNum > 0 ) {
+    if( m_LazySource && m_LazySource->raw_bytes && m_LazySource->bytes_per_column > 0 && m_RowBytesStart >= 0 &&
+        m_RowBytesNum > 0 && static_cast<size_t>(m_RowBytesStart) <= m_LazySource->raw_bytes->size() &&
+        static_cast<size_t>(m_RowBytesNum) <= m_LazySource->raw_bytes->size() - static_cast<size_t>(m_RowBytesStart) ) {
         const int needed = (m_RowBytesNum + m_LazySource->bytes_per_column - 1) / m_LazySource->bytes_per_column;
         m_ColumnsCount = std::min(m_LazySource->number_of_columns, needed);
     }

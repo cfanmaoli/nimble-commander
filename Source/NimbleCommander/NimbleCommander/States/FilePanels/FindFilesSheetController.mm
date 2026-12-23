@@ -133,6 +133,85 @@ private:
     const char *m_Path;
 };
 
+struct FindFilesSearchState {
+    std::atomic_uint64_t search_generation{0};
+    std::atomic<size_t> queued_results_count{0};
+
+    std::mutex engine_mutex;
+    std::shared_ptr<SearchForFiles> file_search;
+    std::shared_ptr<nc::core::ParallelFileSearch> parallel_file_search;
+    std::shared_ptr<nc::core::ParallelContentSearch> parallel_content_search;
+
+    std::mutex batch_mutex;
+    std::vector<FindFilesSheetControllerFoundItem> pending_batch;
+    uint64_t pending_batch_generation = 0;
+
+    std::mutex looking_in_mutex;
+    std::string looking_in_path;
+
+    std::mutex vfs_mgr_mutex;
+    nc::core::VFSInstanceManager *vfs_instance_manager = nullptr;
+
+    nc::base::DispatchGroup stat_group; // for native VFS
+    nc::base::SerialQueue stat_queue;   // for custom VFS
+
+    bool IsRunning()
+    {
+        const std::lock_guard lock{engine_mutex};
+        if( parallel_file_search && parallel_file_search->IsRunning() )
+            return true;
+        if( parallel_content_search && parallel_content_search->IsRunning() )
+            return true;
+        return file_search && file_search->IsRunning();
+    }
+
+    void StopEngines()
+    {
+        const std::lock_guard lock{engine_mutex};
+        if( parallel_file_search )
+            parallel_file_search->Stop();
+        if( parallel_content_search )
+            parallel_content_search->Stop();
+        if( file_search )
+            file_search->Stop();
+    }
+
+    void DetachAndStopEngines(bool _replace_file_search)
+    {
+        std::shared_ptr<nc::core::ParallelFileSearch> pf;
+        std::shared_ptr<nc::core::ParallelContentSearch> pc;
+        std::shared_ptr<SearchForFiles> fs;
+        {
+            const std::lock_guard lock{engine_mutex};
+            pf = std::move(parallel_file_search);
+            pc = std::move(parallel_content_search);
+            if( _replace_file_search ) {
+                fs = std::move(file_search);
+                file_search = std::make_shared<SearchForFiles>();
+            }
+            else if( file_search ) {
+                fs = std::move(file_search);
+            }
+        }
+        if( pf )
+            pf->Stop();
+        if( pc )
+            pc->Stop();
+        if( fs )
+            fs->Stop();
+        if( pf || pc || fs ) {
+            dispatch_to_background([pf, pc, fs] {
+                if( pf )
+                    pf->Wait();
+                if( pc )
+                    pc->Wait();
+                if( fs )
+                    fs->Wait();
+            });
+        }
+    }
+};
+
 @interface FindFilesSheetSizeToStringTransformer : NSValueTransformer
 @end
 @implementation FindFilesSheetSizeToStringTransformer
@@ -221,14 +300,10 @@ private:
 @implementation FindFilesSheetController {
     std::shared_ptr<VFSHost> m_Host;
     std::string m_Path;
-    std::unique_ptr<SearchForFiles> m_FileSearch;
-    // The native fast path: a parallel walk that bypasses the VFS abstraction. Only used when the
-    // host, the filters and the search options allow it - otherwise m_FileSearch does the work.
-    std::unique_ptr<nc::core::ParallelFileSearch> m_ParallelFileSearch;
-    std::unique_ptr<nc::core::ParallelContentSearch> m_ParallelContentSearch;
-    std::mutex m_EngineMutex;
-    std::atomic_uint64_t m_SearchGeneration;
+    std::shared_ptr<FindFilesSearchState> m_SearchState;
     std::atomic_uint64_t m_SortGeneration;
+    void (^m_PendingSortCompletion)();
+    uint64_t m_PendingSortCompletionGen;
     NSDateFormatter *m_DateFormatter;
 
     bool m_UIChanged;
@@ -260,16 +335,7 @@ private:
     std::vector<nc::panel::FindFilesMask> m_MaskHistory;
     std::unique_ptr<FindFilesSheetComboHistory> m_TextHistory;
 
-    std::mutex m_BatchMutex;
-    std::vector<FindFilesSheetControllerFoundItem> m_PendingBatch;
-    uint64_t m_PendingBatchGeneration;
-    std::atomic<size_t> m_QueuedResultsCount;
     NSTimer *m_BatchDrainTimer;
-    nc::base::DispatchGroup m_StatGroup; // for native VFS
-    nc::base::SerialQueue m_StatQueue;   // for custom VFS
-
-    std::string m_LookingInPath;
-    std::mutex m_LookingInPathGuard;
     NSTimer *m_LookingInPathUpdateTimer;
 
     std::optional<FindFilesSheetControllerFoundItem> m_DoubleClickedItem;
@@ -318,14 +384,14 @@ private:
 {
     self = [super init];
     if( self ) {
-        m_FileSearch = std::make_unique<SearchForFiles>();
-        m_PendingBatchGeneration = 0;
-        m_SearchGeneration.store(0, std::memory_order_relaxed);
+        m_SearchState = std::make_shared<FindFilesSearchState>();
+        m_SearchState->file_search = std::make_shared<SearchForFiles>();
         m_SortGeneration.store(0, std::memory_order_relaxed);
+        m_PendingSortCompletion = nil;
+        m_PendingSortCompletionGen = 0;
         m_SortSpec = {{"location", true}, {"filename", true}, {"size", true}, {"mdate", true}};
         m_SizeTransformer = [[FindFilesSheetSizeToStringTransformer alloc] init];
         m_TimeTransformer = [[FindFilesSheetTimeToStringTransformer alloc] init];
-        m_QueuedResultsCount.store(0, std::memory_order_relaxed);
         m_RegexSearch = false;
         m_RegexTextSearch = StateConfig().Has(g_StateTextRegex) ? StateConfig().GetBool(g_StateTextRegex) : false;
         m_SkipBinaryContentSearch =
@@ -963,6 +1029,12 @@ private:
 
 - (void)dealloc
 {
+    m_SearchState->search_generation.fetch_add(1, std::memory_order_acq_rel);
+    {
+        const std::lock_guard lock{m_SearchState->vfs_mgr_mutex};
+        m_SearchState->vfs_instance_manager = nullptr;
+    }
+    m_SearchState->DetachAndStopEngines(false);
     nc::panel::StoreFindFilesMasks(StateConfig(), g_StateMaskHistory, m_MaskHistory);
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
@@ -1042,16 +1114,17 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
 - (void)sortResultsWithCompletion:(void (^)())_completion
 {
     const size_t n = m_FoundItems.size();
-    m_SortedIndices.resize(n);
-    for( size_t i = 0; i < n; ++i )
-        m_SortedIndices[i] = i;
-
     const uint64_t sort_gen = m_SortGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
     const auto spec = m_SortSpec;
     if( n <= 2000 ) {
-        std::ranges::sort(m_SortedIndices, [&](size_t _ai, size_t _bi) {
+        m_PendingSortCompletion = nil;
+        m_PendingSortCompletionGen = 0;
+        std::vector<size_t> indices(n);
+        std::ranges::iota(indices, size_t{0});
+        std::ranges::sort(indices, [&](size_t _ai, size_t _bi) {
             return CompareFoundItems(m_FoundItems[_ai], m_FoundItems[_bi], spec) < 0;
         });
+        m_SortedIndices = std::move(indices);
         [self.TableView reloadData];
         [self refreshFocusedItemFromSelection];
         if( _completion != nil )
@@ -1059,30 +1132,45 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
         return;
     }
 
-    // Snapshot immutable reference pointers by copying the lightweight sorted metadata vector.
+    // Keep existing m_SortedIndices intact while sorting in the background so the table stays
+    // populated and Panelize/GoTo/View remain valid; store completion on main thread so the
+    // background block never retains self.
+    m_PendingSortCompletion = [_completion copy];
+    m_PendingSortCompletionGen = sort_gen;
     auto items_ptr = std::make_shared<std::vector<FindFilesSheetControllerFoundItem>>(m_FoundItems);
-    auto indices = std::move(m_SortedIndices);
+    auto indices = std::vector<size_t>(n);
+    std::ranges::iota(indices, size_t{0});
     __weak FindFilesSheetController *const weak_self = self;
-    dispatch_to_background([weak_self,
-                            sort_gen,
-                            spec,
-                            items_ptr = std::move(items_ptr),
-                            indices = std::move(indices),
-                            completion = _completion]() mutable {
-        pstld::sort(indices.begin(), indices.end(), [&](size_t _ai, size_t _bi) {
-            return CompareFoundItems((*items_ptr)[_ai], (*items_ptr)[_bi], spec) < 0;
+    dispatch_to_background(
+        [weak_self, sort_gen, spec, items_ptr = std::move(items_ptr), indices = std::move(indices)]() mutable {
+            pstld::sort(indices.begin(), indices.end(), [&](size_t _ai, size_t _bi) {
+                return CompareFoundItems((*items_ptr)[_ai], (*items_ptr)[_bi], spec) < 0;
+            });
+            dispatch_to_main_queue([weak_self, sort_gen, indices = std::move(indices)]() mutable {
+                FindFilesSheetController *const me = weak_self;
+                if( me == nil || me->m_SortGeneration.load(std::memory_order_acquire) != sort_gen )
+                    return;
+                // Preserve any live results drained while the background sort was executing.
+                const size_t current_count = me->m_FoundItems.size();
+                const size_t sorted_count = indices.size();
+                if( current_count > sorted_count ) {
+                    indices.reserve(current_count);
+                    for( size_t i = sorted_count; i < current_count; ++i )
+                        indices.push_back(i);
+                }
+                me->m_SortedIndices = std::move(indices);
+                void (^completion)() = nil;
+                if( me->m_PendingSortCompletionGen == sort_gen ) {
+                    completion = me->m_PendingSortCompletion;
+                    me->m_PendingSortCompletion = nil;
+                    me->m_PendingSortCompletionGen = 0;
+                }
+                [me.TableView reloadData];
+                [me refreshFocusedItemFromSelection];
+                if( completion != nil )
+                    completion();
+            });
         });
-        dispatch_to_main_queue([weak_self, sort_gen, indices = std::move(indices), completion]() mutable {
-            FindFilesSheetController *const me = weak_self;
-            if( me == nil || me->m_SortGeneration.load(std::memory_order_acquire) != sort_gen )
-                return;
-            me->m_SortedIndices = std::move(indices);
-            [me.TableView reloadData];
-            [me refreshFocusedItemFromSelection];
-            if( completion != nil )
-                completion();
-        });
-    });
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _table_view
@@ -1146,8 +1234,14 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
             return;
         }
 
-    m_SearchGeneration.fetch_add(1, std::memory_order_acq_rel);
+    m_SearchState->search_generation.fetch_add(1, std::memory_order_acq_rel);
     m_SortGeneration.fetch_add(1, std::memory_order_acq_rel);
+    m_PendingSortCompletion = nil;
+    m_PendingSortCompletionGen = 0;
+    {
+        const std::lock_guard lock{m_SearchState->vfs_mgr_mutex};
+        m_SearchState->vfs_instance_manager = nullptr;
+    }
     [m_BatchDrainTimer invalidate];
     m_BatchDrainTimer = nil;
     [m_LookingInPathUpdateTimer invalidate];
@@ -1160,91 +1254,51 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
 
 - (bool)searchIsRunning
 {
-    const std::lock_guard lock{m_EngineMutex};
-    if( m_ParallelFileSearch && m_ParallelFileSearch->IsRunning() )
-        return true;
-    if( m_ParallelContentSearch && m_ParallelContentSearch->IsRunning() )
-        return true;
-    return m_FileSearch && m_FileSearch->IsRunning();
+    return m_SearchState->IsRunning();
 }
 
 - (void)stopSearch
 {
-    const std::lock_guard lock{m_EngineMutex};
-    if( m_ParallelFileSearch )
-        m_ParallelFileSearch->Stop();
-    if( m_ParallelContentSearch )
-        m_ParallelContentSearch->Stop();
-    if( m_FileSearch )
-        m_FileSearch->Stop();
+    m_SearchState->StopEngines();
 }
 
 - (void)detachAndStopSearchEnginesReplaceFileSearch:(bool)_replace_file_search
 {
-    std::unique_ptr<nc::core::ParallelFileSearch> pf;
-    std::unique_ptr<nc::core::ParallelContentSearch> pc;
-    std::unique_ptr<SearchForFiles> fs;
-    {
-        const std::lock_guard lock{m_EngineMutex};
-        pf = std::move(m_ParallelFileSearch);
-        pc = std::move(m_ParallelContentSearch);
-        if( _replace_file_search ) {
-            fs = std::move(m_FileSearch);
-            m_FileSearch = std::make_unique<SearchForFiles>();
-        }
-        else if( m_FileSearch ) {
-            m_FileSearch->Stop();
-            fs = std::move(m_FileSearch);
-        }
-    }
-    if( pf )
-        pf->Stop();
-    if( pc )
-        pc->Stop();
-    if( fs )
-        fs->Stop();
-    if( pf || pc || fs ) {
-        auto pf_sh = std::shared_ptr<nc::core::ParallelFileSearch>(std::move(pf));
-        auto pc_sh = std::shared_ptr<nc::core::ParallelContentSearch>(std::move(pc));
-        auto fs_sh = std::shared_ptr<SearchForFiles>(std::move(fs));
-        dispatch_to_background([pf_sh, pc_sh, fs_sh] {
-            if( pf_sh )
-                pf_sh->Wait();
-            if( pc_sh )
-                pc_sh->Wait();
-            if( fs_sh )
-                fs_sh->Wait();
-        });
-    }
+    m_SearchState->DetachAndStopEngines(_replace_file_search);
 }
 
-- (void)onSearchFinishedForGeneration:(uint64_t)_generation
++ (void)finishSearchState:(const std::shared_ptr<FindFilesSearchState> &)_state
+               generation:(uint64_t)_generation
+               controller:(__weak FindFilesSheetController *)_weak_self
 {
     dispatch_assert_background_queue();
-    m_StatGroup.Wait();
-    m_StatQueue.Wait();
+    _state->stat_group.Wait();
+    _state->stat_queue.Wait();
 
-    dispatch_to_main_queue([=] {
-        if( m_SearchGeneration.load(std::memory_order_acquire) != _generation )
+    dispatch_to_main_queue([_state, _weak_self, _generation] {
+        FindFilesSheetController *const me = _weak_self;
+        if( me == nil || _state->search_generation.load(std::memory_order_acquire) != _generation )
             return;
-        [m_BatchDrainTimer invalidate];
-        m_BatchDrainTimer = nil;
-        [m_LookingInPathUpdateTimer invalidate];
-        m_LookingInPathUpdateTimer = nil;
-        self.LookingIn.stringValue = @"";
+        [me->m_BatchDrainTimer invalidate];
+        me->m_BatchDrainTimer = nil;
+        [me->m_LookingInPathUpdateTimer invalidate];
+        me->m_LookingInPathUpdateTimer = nil;
+        me.LookingIn.stringValue = @"";
 
-        [self drainBatchForGeneration:_generation reload:false];
-        self.searchingNow = false;
-        [self sortResultsWithCompletion:^{
-          if( self->m_SearchGeneration.load(std::memory_order_acquire) != _generation )
+        [me drainBatchForGeneration:_generation reload:false];
+        // Keep searchingNow true until sorting completes so Panelize/GoTo/View see final order.
+        [me sortResultsWithCompletion:^{
+          FindFilesSheetController *const strong_me = _weak_self;
+          if( strong_me == nil || _state->search_generation.load(std::memory_order_acquire) != _generation )
               return;
-          [self syncUIState];
-          if( !self->m_SortedIndices.empty() ) {
-              [self.window makeFirstResponder:self.TableView];
-              [self.TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+          strong_me.searchingNow = false;
+          [strong_me syncUIState];
+          if( !strong_me->m_SortedIndices.empty() ) {
+              [strong_me.window makeFirstResponder:strong_me.TableView];
+              [strong_me.TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
           }
-          [self refreshFocusedItemFromSelection];
-          [self setupReturnKey];
+          [strong_me refreshFocusedItemFromSelection];
+          [strong_me setupReturnKey];
         }];
     });
 }
@@ -1361,11 +1415,10 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
             filter.max_file_size = size.max;
         }
 
-        auto engine = std::make_unique<nc::core::ParallelContentSearch>();
-        auto *const engine_ptr = engine.get();
+        auto engine = std::make_shared<nc::core::ParallelContentSearch>();
         {
-            const std::lock_guard lock{m_EngineMutex};
-            m_ParallelContentSearch = std::move(engine);
+            const std::lock_guard lock{m_SearchState->engine_mutex};
+            m_SearchState->parallel_content_search = engine;
         }
         const auto found = [host, _found](const nc::core::ParallelContentSearch::Hit &_hit) {
             const CFRange content_pos = (_hit.match_count > 0) ? CFRangeMake(static_cast<CFIndex>(_hit.offset),
@@ -1381,10 +1434,10 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
             };
             _found(_hit.name, _hit.dir_path.c_str(), *host, content_pos, _hit.has_stat ? &_hit.st : nullptr, &meta);
         };
-        const bool ok = engine_ptr->Go(m_Path, filter, found, _finish, look_in);
+        const bool ok = engine->Go(m_Path, filter, found, _finish, look_in);
         if( !ok ) {
-            const std::lock_guard lock{m_EngineMutex};
-            m_ParallelContentSearch.reset();
+            const std::lock_guard lock{m_SearchState->engine_mutex};
+            m_SearchState->parallel_content_search.reset();
         }
         return ok;
     }
@@ -1401,20 +1454,19 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
     if( size.max != std::numeric_limits<uint64_t>::max() )
         filter.max_size = size.max;
 
-    auto engine = std::make_unique<nc::core::ParallelFileSearch>();
-    auto *const engine_ptr = engine.get();
+    auto engine = std::make_shared<nc::core::ParallelFileSearch>();
     {
-        const std::lock_guard lock{m_EngineMutex};
-        m_ParallelFileSearch = std::move(engine);
+        const std::lock_guard lock{m_SearchState->engine_mutex};
+        m_SearchState->parallel_file_search = engine;
     }
     const auto found = [host, _found](const nc::core::ParallelFileSearch::Hit &_hit) {
         _found(
             _hit.name, _hit.dir_path.c_str(), *host, CFRangeMake(-1, 0), _hit.has_stat ? &_hit.st : nullptr, nullptr);
     };
-    const bool ok = engine_ptr->Go(m_Path, filter, found, _finish, look_in);
+    const bool ok = engine->Go(m_Path, filter, found, _finish, look_in);
     if( !ok ) {
-        const std::lock_guard lock{m_EngineMutex};
-        m_ParallelFileSearch.reset();
+        const std::lock_guard lock{m_SearchState->engine_mutex};
+        m_SearchState->parallel_file_search.reset();
     }
     return ok;
 }
@@ -1432,8 +1484,15 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
     m_BatchDrainTimer = nil;
     [m_LookingInPathUpdateTimer invalidate];
     m_LookingInPathUpdateTimer = nil;
-    const uint64_t search_gen = m_SearchGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
+    const auto state = m_SearchState;
+    {
+        const std::lock_guard lock{state->vfs_mgr_mutex};
+        state->vfs_instance_manager = self.vfsInstanceManager;
+    }
+    const uint64_t search_gen = state->search_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
     m_SortGeneration.fetch_add(1, std::memory_order_acq_rel);
+    m_PendingSortCompletion = nil;
+    m_PendingSortCompletionGen = 0;
     [self detachAndStopSearchEnginesReplaceFileSearch:true];
 
     m_FoundItems.clear();
@@ -1442,21 +1501,27 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
     m_FocusedItem.reset();
     m_FocusedItemIsReg = false;
     [self syncUIState];
-    m_QueuedResultsCount.store(0, std::memory_order_relaxed);
+    state->queued_results_count.store(0, std::memory_order_relaxed);
     {
-        const std::lock_guard lock{m_BatchMutex};
-        m_PendingBatch.clear();
-        m_PendingBatchGeneration = search_gen;
+        const std::lock_guard lock{state->batch_mutex};
+        state->pending_batch.clear();
+        state->pending_batch_generation = search_gen;
+    }
+
+    std::shared_ptr<SearchForFiles> current_file_search;
+    {
+        const std::lock_guard lock{state->engine_mutex};
+        current_file_search = state->file_search;
     }
 
     // by default - clear any all filter
-    m_FileSearch->ClearFilters();
+    current_file_search->ClearFilters();
 
     // set the filename filter if any is specified
     const auto filename_mask = [self filenameEffectiveMask];
     const auto filename_mask_type = [self filenameMaskType];
     if( !filename_mask.empty() ) {
-        m_FileSearch->SetFilterName(FileMask{filename_mask, filename_mask_type});
+        current_file_search->SetFilterName(FileMask{filename_mask, filename_mask_type});
 
         // memorize the query
         FindFilesMask history_entry;
@@ -1477,27 +1542,27 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
         filter_content.case_sensitive = m_CaseSensitiveTextSearch;
         filter_content.whole_phrase = m_WholePhraseTextSearch;
         filter_content.not_containing = m_NotContainingTextSearch;
-        m_FileSearch->SetFilterContent(filter_content);
+        current_file_search->SetFilterContent(filter_content);
 
         // memorize the query
         m_TextHistory->insert_unique(filter_content.text);
     }
 
-    m_FileSearch->SetFilterSize(self.searchFilterSizeFromUI);
+    current_file_search->SetFilterSize(self.searchFilterSizeFromUI);
 
-    SearchForFiles *const current_file_search = m_FileSearch.get();
     const std::string base_rel_prefix = fmt::format("{}{}", m_Host->JunctionPath(), m_Path);
-    auto found_with_stat_callback = [=](std::string_view _filename,
-                                        const char *_in_path,
-                                        VFSHost &_in_host,
-                                        CFRange _cont_pos,
-                                        const VFSStat *_known_stat,
-                                        const ContentMatchMeta *_match_meta) {
-        if( m_SearchGeneration.load(std::memory_order_acquire) != search_gen )
+    __weak FindFilesSheetController *const weak_self = self;
+    auto found_with_stat_callback = [state, search_gen, base_rel_prefix](std::string_view _filename,
+                                                                         const char *_in_path,
+                                                                         VFSHost &_in_host,
+                                                                         CFRange _cont_pos,
+                                                                         const VFSStat *_known_stat,
+                                                                         const ContentMatchMeta *_match_meta) {
+        if( state->search_generation.load(std::memory_order_acquire) != search_gen )
             return;
-        const size_t total_queued = m_QueuedResultsCount.fetch_add(1, std::memory_order_relaxed) + 1;
+        const size_t total_queued = state->queued_results_count.fetch_add(1, std::memory_order_relaxed) + 1;
         if( total_queued > static_cast<size_t>(g_MaximumSearchResults) ) {
-            [self stopSearch];
+            state->StopEngines();
             return;
         }
 
@@ -1519,45 +1584,60 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
 
         if( _known_stat != nullptr ) {
             it.st = *_known_stat;
-            const std::lock_guard lock{m_BatchMutex};
-            if( m_PendingBatchGeneration == search_gen )
-                m_PendingBatch.push_back(std::move(it));
+            const std::lock_guard lock{state->batch_mutex};
+            if( state->pending_batch_generation == search_gen )
+                state->pending_batch.push_back(std::move(it));
         }
         else {
-            auto stat_block = [self, search_gen, it = std::move(it)]() mutable {
-                if( m_SearchGeneration.load(std::memory_order_acquire) != search_gen )
+            auto stat_block = [state, search_gen, it = std::move(it)]() mutable {
+                if( state->search_generation.load(std::memory_order_acquire) != search_gen )
                     return;
                 it.st = it.host->Stat(it.full_filename, 0).value_or(VFSStat{});
-                const std::lock_guard lock{m_BatchMutex};
-                if( m_PendingBatchGeneration == search_gen )
-                    m_PendingBatch.push_back(std::move(it));
+                const std::lock_guard lock{state->batch_mutex};
+                if( state->pending_batch_generation == search_gen )
+                    state->pending_batch.push_back(std::move(it));
             };
 
             if( _in_host.IsNativeFS() )
-                m_StatGroup.Run(std::move(stat_block));
+                state->stat_group.Run(std::move(stat_block));
             else
-                m_StatQueue.Run(std::move(stat_block));
+                state->stat_queue.Run(std::move(stat_block));
         }
 
         if( total_queued >= static_cast<size_t>(g_MaximumSearchResults) )
-            [self stopSearch];
+            state->StopEngines();
     };
-    auto found_callback = [=](std::string_view _filename, const char *_in_path, VFSHost &_in_host, CFRange _cont_pos) {
+    auto found_callback = [found_with_stat_callback](
+                              std::string_view _filename, const char *_in_path, VFSHost &_in_host, CFRange _cont_pos) {
         found_with_stat_callback(_filename, _in_path, _in_host, _cont_pos, nullptr, nullptr);
     };
-    auto finish_callback = [self, search_gen] { [self onSearchFinishedForGeneration:search_gen]; };
-    auto lookin_in_callback = [=](const char *_path, VFSHost &_in_host) {
-        if( m_SearchGeneration.load(std::memory_order_acquire) != search_gen )
+    auto finish_callback = [state, search_gen, weak_self] {
+        [FindFilesSheetController finishSearchState:state generation:search_gen controller:weak_self];
+    };
+    auto lookin_in_callback = [state, search_gen](const char *_path, VFSHost &_in_host) {
+        if( state->search_generation.load(std::memory_order_acquire) != search_gen )
             return;
         auto verbose_path = _in_host.MakePathVerbose(_path);
-        const auto lock = std::lock_guard{m_LookingInPathGuard};
-        m_LookingInPath = std::move(verbose_path);
+        const auto lock = std::lock_guard{state->looking_in_mutex};
+        state->looking_in_path = std::move(verbose_path);
     };
-    auto spawn_archive_callback = [=](const char *_for_path, VFSHost &_in_host) -> VFSHostPtr {
-        return [self spawnArchiveFromPath:_for_path
-                                    inVFS:_in_host.SharedPtr()
-                                searchGen:search_gen
-                                   search:current_file_search];
+    const std::weak_ptr<SearchForFiles> weak_file_search = current_file_search;
+    auto spawn_archive_callback = [state, search_gen, weak_file_search](const char *_for_path,
+                                                                        VFSHost &_in_host) -> VFSHostPtr {
+        const std::string_view extension = nc::utility::PathManip::Extension(_for_path);
+        if( extension.empty() || !nc::panel::IsExtensionInArchivesWhitelist(extension) )
+            return nullptr;
+        auto host = nc::vfs::VFSArchiveProxy::OpenFileAsArchive(
+            _for_path, _in_host.SharedPtr(), nullptr, [state, search_gen, weak_file_search] {
+                const auto fs = weak_file_search.lock();
+                return state->search_generation.load(std::memory_order_acquire) != search_gen || !fs || fs->IsStopped();
+            });
+        if( host ) {
+            const std::lock_guard lock{state->vfs_mgr_mutex};
+            if( state->vfs_instance_manager != nullptr )
+                state->vfs_instance_manager->TameVFS(host);
+        }
+        return host;
     };
     // The options, the filters and the host decide which implementation runs. Both feed the same
     // found/finish/looking-in callbacks, so the rest of the dialog doesn't care.
@@ -1585,13 +1665,13 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
                                      lookingInBlock:lookin_in_callback];
     }
     else {
-        started = m_FileSearch->Go(m_Path,
-                                   m_Host,
-                                   self.searchOptionsFromUI,
-                                   std::move(found_callback),
-                                   std::move(finish_callback),
-                                   std::move(lookin_in_callback),
-                                   std::move(spawn_archive_callback));
+        started = current_file_search->Go(m_Path,
+                                          m_Host,
+                                          self.searchOptionsFromUI,
+                                          std::move(found_callback),
+                                          std::move(finish_callback),
+                                          std::move(lookin_in_callback),
+                                          std::move(spawn_archive_callback));
     }
     self.searchingNow = started;
     if( started ) {
@@ -1613,37 +1693,12 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
     }
 }
 
-- (VFSHostPtr)spawnArchiveFromPath:(const char *)_path
-                             inVFS:(const VFSHostPtr &)_host
-                         searchGen:(uint64_t)_search_gen
-                            search:(SearchForFiles *)_search
-{
-    const std::string_view extension = nc::utility::PathManip::Extension(_path);
-    if( extension.empty() )
-        return nullptr;
-
-    if( !nc::panel::IsExtensionInArchivesWhitelist(extension) )
-        return nullptr;
-
-    __weak FindFilesSheetController *const weak_self = self;
-    auto host = nc::vfs::VFSArchiveProxy::OpenFileAsArchive(_path, _host, nullptr, [weak_self, _search_gen, _search] {
-        FindFilesSheetController *const strong_self = weak_self;
-        return strong_self == nil || strong_self->m_SearchGeneration.load(std::memory_order_acquire) != _search_gen ||
-               _search == nullptr || _search->IsStopped();
-    });
-    if( host )
-        if( self.vfsInstanceManager )
-            self.vfsInstanceManager->TameVFS(host);
-
-    return host;
-}
-
 - (void)updateLookingInByTimer:(NSTimer *) [[maybe_unused]] theTimer
 {
     NSString *new_title;
     {
-        auto lock = std::lock_guard{m_LookingInPathGuard};
-        new_title = [NSString stringWithUTF8StdString:m_LookingInPath];
+        auto lock = std::lock_guard{m_SearchState->looking_in_mutex};
+        new_title = [NSString stringWithUTF8StdString:m_SearchState->looking_in_path];
     }
     self.LookingIn.stringValue = new_title;
 }
@@ -1651,15 +1706,15 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
 - (void)drainBatchForGeneration:(uint64_t)_generation reload:(bool)_reload
 {
     dispatch_assert_main_queue();
-    if( m_SearchGeneration.load(std::memory_order_acquire) != _generation )
+    if( m_SearchState->search_generation.load(std::memory_order_acquire) != _generation )
         return;
 
     std::vector<FindFilesSheetControllerFoundItem> batch;
     {
-        const std::lock_guard lock{m_BatchMutex};
-        if( m_PendingBatchGeneration != _generation || m_PendingBatch.empty() )
+        const std::lock_guard lock{m_SearchState->batch_mutex};
+        if( m_SearchState->pending_batch_generation != _generation || m_SearchState->pending_batch.empty() )
             return;
-        batch.swap(m_PendingBatch);
+        batch.swap(m_SearchState->pending_batch);
     }
 
     const size_t base = m_FoundItems.size();
@@ -1678,7 +1733,7 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
 
 - (void)UpdateByTimer:(NSTimer *) [[maybe_unused]] theTimer
 {
-    [self drainBatchForGeneration:m_SearchGeneration.load(std::memory_order_acquire) reload:true];
+    [self drainBatchForGeneration:m_SearchState->search_generation.load(std::memory_order_acquire) reload:true];
 }
 
 - (const FindFilesSheetControllerFoundItem *)selectedItem

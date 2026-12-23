@@ -290,10 +290,8 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
     }
 
     const auto ticket = m_LastTicket++;
-    std::shared_ptr<WatchData> new_watch;
     {
         const auto lock = std::lock_guard{m_Lock};
-
         if( const auto it = m_Watches.find(dir_path); it != m_Watches.end() ) {
             Log::Trace("Using an already existing watcher for '{}'", _path);
             const std::lock_guard handlers_lock{it->second->handlers_mutex};
@@ -301,27 +299,33 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
             m_TicketToPath.emplace(ticket, dir_path);
             return ticket;
         }
+    }
+
+    // Create, schedule, and start the FSEvents stream on m_EventsQueue before publishing WatchData
+    // into m_Watches so concurrent AddWatchPath() callers never return before kFSEventStreamEventIdSinceNow
+    // is anchored, and failed stream starts never leave orphaned tickets.
+    bool started = false;
+    const auto start_on_events_queue = [&] {
+        {
+            const auto lock = std::lock_guard{m_Lock};
+            if( const auto it = m_Watches.find(dir_path); it != m_Watches.end() ) {
+                Log::Trace("Using an already existing watcher for '{}'", _path);
+                const std::lock_guard handlers_lock{it->second->handlers_mutex};
+                _attach(*it->second, ticket);
+                m_TicketToPath.emplace(ticket, dir_path);
+                started = true;
+                return;
+            }
+        }
 
         Log::Trace("Creating a new watcher for '{}'", _path);
-        new_watch = std::make_shared<WatchData>();
+        auto new_watch = std::make_shared<WatchData>();
         new_watch->path = dir_path;
         {
             const std::lock_guard handlers_lock{new_watch->handlers_mutex};
             _attach(*new_watch, ticket);
         }
-        m_Watches.emplace(dir_path, new_watch);
-        m_TicketToPath.emplace(ticket, dir_path);
-    }
 
-    // Create, schedule, and start the FSEvents stream on m_EventsQueue OUTSIDE m_Lock so m_Lock
-    // is never held across fseventsd IPC, while kFSEventStreamEventIdSinceNow is anchored before
-    // AddWatchPath() returns (no missed immediate events and no replayed historical events).
-    bool started = false;
-    const auto start_on_events_queue = [&] {
-        if( new_watch->cancelled.load(std::memory_order_acquire) ) {
-            started = true;
-            return;
-        }
         const FSEventStreamRef stream = CreateEventStream(dir_path, new_watch, kFSEventStreamEventIdSinceNow);
         if( stream == nullptr )
             return;
@@ -331,26 +335,30 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
             StopAndReleaseStreamOnEventsQueue(stream);
             return;
         }
-        if( new_watch->cancelled.load(std::memory_order_acquire) ) {
-            StopAndReleaseStreamOnEventsQueue(stream);
-            started = true;
-            return;
-        }
         new_watch->stream = stream;
+
+        bool duplicate = false;
+        {
+            const auto lock = std::lock_guard{m_Lock};
+            if( const auto it = m_Watches.find(dir_path); it != m_Watches.end() ) {
+                duplicate = true;
+                const std::lock_guard handlers_lock{it->second->handlers_mutex};
+                _attach(*it->second, ticket);
+                m_TicketToPath.emplace(ticket, dir_path);
+            }
+            else {
+                m_Watches.emplace(dir_path, std::move(new_watch));
+                m_TicketToPath.emplace(ticket, dir_path);
+            }
+        }
+        if( duplicate )
+            StopAndReleaseStreamOnEventsQueue(stream);
         started = true;
     };
     dispatch_sync(m_EventsQueue, ^{
       start_on_events_queue();
     });
-    if( !started ) {
-        const auto lock = std::lock_guard{m_Lock};
-        m_TicketToPath.erase(ticket);
-        if( const auto it = m_Watches.find(dir_path); it != m_Watches.end() && it->second == new_watch )
-            m_Watches.erase(it);
-        return no_ticket;
-    }
-
-    return ticket;
+    return started ? ticket : no_ticket;
 }
 
 uint64_t FSEventsDirUpdateImpl::AddWatchPath(std::string_view _path, std::function<void()> _handler)

@@ -96,10 +96,10 @@ static const auto g_HintBarHeight = 20.;
         terminal.SetOnRenderHoldChanged([weak_self](bool _held) {
             if( !_held ) {
                 FilePanelOverlappedTerminal *const target = weak_self;
-                if( target != nil && !target->m_PendingOutputRefresh.exchange(true, std::memory_order_acq_rel) ) {
+                if( target != nil && !target->m_PendingOutputRefresh.exchange(true, std::memory_order_seq_cst) ) {
                     dispatch_to_main_queue([weak_self] {
                         if( FilePanelOverlappedTerminal *const me = weak_self ) {
-                            me->m_PendingOutputRefresh.store(false, std::memory_order_release);
+                            me->m_PendingOutputRefresh.store(false, std::memory_order_seq_cst);
                             [me->m_TermScrollView.view.fpsDrawer invalidate];
                             [me->m_TermScrollView.view adjustSizes:false];
                         }
@@ -220,11 +220,11 @@ static const auto g_HintBarHeight = 20.;
         m_PromptSnapshot = std::move(snap);
     }
 
-    if( !term.IsRenderHeld() && !m_PendingOutputRefresh.exchange(true, std::memory_order_acq_rel) ) {
+    if( !term.IsRenderHeld() && !m_PendingOutputRefresh.exchange(true, std::memory_order_seq_cst) ) {
         __weak FilePanelOverlappedTerminal *weak_self = self;
         dispatch_to_main_queue([weak_self] {
             if( FilePanelOverlappedTerminal *const me = weak_self ) {
-                me->m_PendingOutputRefresh.store(false, std::memory_order_release);
+                me->m_PendingOutputRefresh.store(false, std::memory_order_seq_cst);
                 [me->m_TermScrollView.view.fpsDrawer invalidate];
                 [me->m_TermScrollView.view adjustSizes:false];
             }

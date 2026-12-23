@@ -34,6 +34,8 @@ public:
     ////////////////////////////////////////////////////////////////////////////////////////////
     // operations
     std::expected<void, Error> MoveWindowSync(uint64_t _pos);
+    [[nodiscard]] static std::expected<PreparedWindow, Error>
+    PrepareWindow(const VFSFilePtr &_file, size_t _window_size, uint64_t _pos, utility::Encoding _encoding);
     [[nodiscard]] std::expected<PreparedWindow, Error> PrepareWindow(uint64_t _pos, utility::Encoding _encoding) const;
     bool CommitPreparedWindow(PreparedWindow &&_prepared) noexcept;
 

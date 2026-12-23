@@ -326,6 +326,7 @@ struct BackgroundFileOpener {
     bool m_LastSearchWholePhrase;
     std::optional<uint64_t> m_PendingSearchStartOffset;
     std::optional<size_t> m_LastHighlightedWindowPos;
+    bool m_PendingHighlightWrapped;
     std::shared_ptr<nc::base::SerialQueue> m_SearchInFileQueue;
     nc::viewer::History *m_History;
     nc::config::Config *m_Config;
@@ -364,6 +365,7 @@ struct BackgroundFileOpener {
         m_RefreshGeneration = 0;
         m_SearchGeneration = 0;
         m_HighlightGeneration = 0;
+        m_PendingHighlightWrapped = false;
         m_LastSearchQuery = nil;
         m_LastSearchEncoding = nc::utility::Encoding::ENCODING_INVALID;
         m_SearchWorkerState = std::make_shared<SearchWorkerState>();
@@ -561,6 +563,7 @@ struct BackgroundFileOpener {
     m_LastSearchEncoding = nc::utility::Encoding::ENCODING_INVALID;
     m_PendingSearchStartOffset.reset();
     m_LastHighlightedWindowPos.reset();
+    m_PendingHighlightWrapped = false;
     m_WorkFile.reset();
     m_SeqWrapper.reset();
     m_OriginalFile.reset();
@@ -793,6 +796,7 @@ struct BackgroundFileOpener {
     ++m_IncrementalDebounceGen;
     [self cancelActiveSearchAndRetireQueue:false];
     m_LastHighlightedWindowPos.reset();
+    m_PendingHighlightWrapped = false;
     [m_View setSearchHighlightRanges:{}];
     [m_View setArchiveFilterQuery:@""];
     m_View.searchView.statusLabel.stringValue = @"";
@@ -1360,8 +1364,22 @@ struct BackgroundFileOpener {
                     }
                     else if( found ) {
                         main_self->m_View.selectionInFile = range;
-                        [main_self->m_View scrollToSelection];
-                        [main_self refreshWindowSearchHighlightsForActiveSelection:range wrapped:wrapped];
+                        const bool in_current_window =
+                            main_self->m_ViewerFileWindow && main_self->m_ViewerFileWindow->FileOpened() &&
+                            range.location >= static_cast<CFIndex>(main_self->m_ViewerFileWindow->WindowPos()) &&
+                            range.location < static_cast<CFIndex>(main_self->m_ViewerFileWindow->WindowPos() +
+                                                                  main_self->m_ViewerFileWindow->WindowSize());
+                        if( in_current_window ) {
+                            main_self->m_PendingHighlightWrapped = false;
+                            [main_self->m_View scrollToSelection];
+                            [main_self refreshWindowSearchHighlightsForActiveSelection:range wrapped:wrapped];
+                        }
+                        else {
+                            // Wait for the async window move to commit so highlights scan the new window
+                            // and preserve the wrap indicator.
+                            main_self->m_PendingHighlightWrapped = wrapped;
+                            [main_self->m_View scrollToSelection];
+                        }
                     }
                     else {
                         main_self->m_View.selectionInFile = CFRangeMake(-1, 0);
@@ -1534,6 +1552,7 @@ struct BackgroundFileOpener {
     m_LastSearchEncoding = nc::utility::Encoding::ENCODING_INVALID;
     m_PendingSearchStartOffset.reset();
     m_LastHighlightedWindowPos.reset();
+    m_PendingHighlightWrapped = false;
     [m_View setSearchHighlightRanges:{}];
 
     [m_View replaceFile:_opener.viewer_file_window];
@@ -1745,7 +1764,8 @@ struct BackgroundFileOpener {
                 [NSString stringWithFormat:@"%2.0f%%", 100.0 * m_View.verticalPositionPercentage];
             if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 && m_ViewerFileWindow &&
                 m_ViewerFileWindow->FileOpened() && m_LastHighlightedWindowPos != m_ViewerFileWindow->WindowPos() ) {
-                [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
+                const bool wrapped = std::exchange(m_PendingHighlightWrapped, false);
+                [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:wrapped];
             }
         }
     }

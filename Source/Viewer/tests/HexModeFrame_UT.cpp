@@ -151,6 +151,24 @@ TEST_CASE(PREFIX "Preserves valid UTF-8 text in snippet")
     CHECK(Equal(frame.RowAtIndex(0).SnippetString(), CFSTR("Привет")));
 }
 
+TEST_CASE(PREFIX "Lazy Row reports zero columns when raw_bytes is shorter than row_bytes")
+{
+    const std::string data = "abcd";
+    const auto ws = ProduceWorkingSet(data.data(), static_cast<int>(data.size()));
+    auto lazy = std::make_shared<HexModeFrame::Row::LazySource>();
+    lazy->working_set = ws;
+    lazy->raw_bytes = std::make_shared<std::vector<std::byte>>(reinterpret_cast<const std::byte *>(data.data()),
+                                                               reinterpret_cast<const std::byte *>(data.data()) + 4);
+    lazy->bytes_per_column = 8;
+    lazy->number_of_columns = 2;
+    lazy->digits_in_address = 6;
+
+    const HexModeFrame::Row row(std::make_pair(0, 4), std::make_pair(0, 4), std::make_pair(0, 8), lazy);
+    CHECK(row.ColumnsNumber() == 0);
+    CHECK(row.AddressString() != nullptr);
+    CHECK(row.SnippetString() != nullptr);
+}
+
 [[maybe_unused]] static std::shared_ptr<const TextModeWorkingSet>
 ProduceWorkingSet(const char16_t *_chars, const int _chars_number, long _ws_offset)
 {

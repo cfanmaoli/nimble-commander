@@ -58,6 +58,12 @@ private:
     syncBackendWindowMovement;
 @end
 
+@interface NCViewerTextModeViewAsyncMockDelegate : NCViewerTextModeViewMockDelegate
+@property(nonatomic, readwrite)
+    std::function<void(NCViewerTextModeView *, int64_t _position, void (^)(std::expected<void, nc::Error>))>
+        asyncBackendWindowMovement;
+@end
+
 static const auto g_MenloRegular13 = [NSFont fontWithName:@"Menlo-Regular" size:13.];
 static const auto g_500x100 = NSMakeRect(0., 0., 500., 100.);
 [[clang::no_destroy]] static DummyTheme g_DummyTheme;
@@ -317,3 +323,62 @@ void Context::Reload(std::string_view _new_string)
 }
 
 @end
+
+@implementation NCViewerTextModeViewAsyncMockDelegate
+
+@synthesize asyncBackendWindowMovement;
+
+- (void)textModeView:(NCViewerTextModeView *)_view
+    requestsAsyncBackendWindowMovementAt:(int64_t)_position
+                              completion:(void (^)(std::expected<void, nc::Error>))_completion
+{
+    if( self.asyncBackendWindowMovement )
+        self.asyncBackendWindowMovement(_view, _position, _completion);
+}
+
+@end
+
+TEST_CASE(PREFIX "Instant scroll cancels in-flight async window move and ignores stale completion")
+{
+    std::string lorem; // 64 * 2048 = 131072 bytes
+    for( size_t i = 0; i != 2048; ++i )
+        lorem += "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do\n";
+    Context ctx{lorem};
+    REQUIRE(ctx.window->WindowSize() == 32768);
+
+    std::vector<int64_t> requested_positions;
+    std::vector<void (^)(std::expected<void, nc::Error>)> completions;
+    const auto delegate = [[NCViewerTextModeViewAsyncMockDelegate alloc] init];
+    delegate.syncBackendWindowMovement = [&](NCViewerTextModeView *, int64_t _position) {
+        return ctx.backend->MoveWindowSync(_position);
+    };
+    delegate.asyncBackendWindowMovement =
+        [&](NCViewerTextModeView *, int64_t _position, void (^_completion)(std::expected<void, nc::Error>)) {
+            requested_positions.push_back(_position);
+            completions.push_back([_completion copy]);
+        };
+
+    const auto view = [[NCViewerTextModeView alloc] initWithFrame:g_500x100
+                                                          backend:ctx.backend
+                                                            theme:g_DummyTheme
+                                             highlightingSettings:ctx.hl_settings
+                                               enableHighlighting:false];
+    view.delegate = delegate;
+
+    // Trigger async window move into middle of file without completing it.
+    [view scrollToGlobalBytesOffset:lorem.size() / 2];
+    REQUIRE(requested_positions.size() == 1);
+    REQUIRE(completions.size() == 1);
+    CHECK(requested_positions[0] > 0);
+
+    // Instant scroll back to offset 0 must cancel the in-flight async request at FilePos() (0).
+    [view scrollToGlobalBytesOffset:0];
+    REQUIRE(requested_positions.size() == 2);
+    CHECK(requested_positions[1] == 0);
+    CHECK(completions[1] == nil);
+
+    // Firing the stale first completion (even if backend moved) must be ignored.
+    completions[0]({});
+    CHECK(view.isAtTheBeginning == true);
+    CHECK(ctx.backend->FilePos() == 0);
+}

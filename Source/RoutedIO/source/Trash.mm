@@ -744,6 +744,8 @@ std::optional<std::string> OriginalLocationFromDsStore(const std::string &_ds_st
 {
     struct DsStoreCacheEntry {
         std::string path;
+        dev_t dev = 0;
+        ino_t inode = 0;
         off_t size = 0;
         time_t mtime_sec = 0;
         long mtime_nsec = 0;
@@ -757,10 +759,13 @@ std::optional<std::string> OriginalLocationFromDsStore(const std::string &_ds_st
         return std::nullopt;
 
     std::lock_guard lock{cache_mutex};
-    if( cache.path != _ds_store_path || cache.size != st.st_size || cache.mtime_sec != st.st_mtimespec.tv_sec ||
+    if( cache.path != _ds_store_path || cache.dev != st.st_dev || cache.inode != st.st_ino ||
+        cache.size != st.st_size || cache.mtime_sec != st.st_mtimespec.tv_sec ||
         cache.mtime_nsec != st.st_mtimespec.tv_nsec ) {
         DsStoreParser parser(_ds_store_path);
         cache.path = _ds_store_path;
+        cache.dev = st.st_dev;
+        cache.inode = st.st_ino;
         cache.size = st.st_size;
         cache.mtime_sec = st.st_mtimespec.tv_sec;
         cache.mtime_nsec = st.st_mtimespec.tv_nsec;

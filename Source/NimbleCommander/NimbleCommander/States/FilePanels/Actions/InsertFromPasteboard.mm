@@ -29,20 +29,21 @@ static bool PasteboardHasFileURLs()
 }
 
 static void EnqueuePasteOrMove(PanelController *_target,
+                               const std::string &_dest_dir,
+                               const VFSHostPtr &_dest_vfs,
                                bool _paste,
                                std::vector<VFSListingItem> _items,
                                NSArray<NSURL *> *_urls,
                                bool _holds_written_urls,
                                std::shared_ptr<nc::utility::URLSecurityScopedResourceGuard> _guard)
 {
-    if( _items.empty() || _target == nil || !_target.isUniform || !_target.vfs->IsWritable() )
+    if( _items.empty() || _target == nil || !_dest_vfs || !_dest_vfs->IsWritable() )
         return;
 
     auto opts = MakeDefaultFileCopyOptions();
     opts.docopy = _paste;
     __weak PanelController *wpc = _target;
-    const auto op =
-        std::make_shared<nc::ops::Copying>(std::move(_items), _target.currentDirectoryPath, _target.vfs, opts);
+    const auto op = std::make_shared<nc::ops::Copying>(std::move(_items), _dest_dir, _dest_vfs, opts);
     if( !_holds_written_urls && _urls != nil )
         op->SetPreflight([urls = _urls](const VFSCancelChecker &_cancel_checker) {
             return PasteboardSupport::CoordinateReading(urls, _cancel_checker);
@@ -62,16 +63,15 @@ static void PasteOrMove(PanelController *_target, bool _paste, vfs::NativeHost &
     if( !_target.isUniform || !_target.vfs->IsWritable() )
         return;
 
+    // Snapshot destination directory and host before any async work so user navigation cannot drift it.
+    const std::string dest_dir = _target.currentDirectoryPath;
+    const VFSHostPtr dest_vfs = _target.vfs;
     NSPasteboard *const pb = NSPasteboard.generalPasteboard;
-    const bool holds_written = PasteboardSupport::HoldsWrittenURLs(pb);
 
-    // Fast path: reuse in-process snapshot for NC-to-NC copy/paste without re-stat'ing every item.
-    if( holds_written ) {
-        auto snapshot = PasteboardSupport::TakeWrittenItemsSnapshot(pb);
-        if( !snapshot.empty() ) {
-            EnqueuePasteOrMove(_target, _paste, std::move(snapshot), nil, true, nullptr);
-            return;
-        }
+    // Single locked snapshot check avoids TOCTOU between HoldsWrittenURLs and TakeWrittenItemsSnapshot.
+    if( auto snapshot = PasteboardSupport::TakeWrittenItemsSnapshot(pb); !snapshot.empty() ) {
+        EnqueuePasteOrMove(_target, dest_dir, dest_vfs, _paste, std::move(snapshot), nil, true, nullptr);
+        return;
     }
 
     NSArray<NSURL *> *const urls = FetchFileURLsFromPasteboard(pb);
@@ -95,39 +95,46 @@ static void PasteOrMove(PanelController *_target, bool _paste, vfs::NativeHost &
     __weak PanelController *wpc = _target;
     NSArray<NSURL *> *const urls_copy = [urls copy];
 
-    dispatch_to_background(
-        [paths = std::move(paths), host, wpc, _paste, urls_copy, holds_written, guard = std::move(guard)]() mutable {
-            const size_t n = paths.size();
-            std::vector<VFSListingPtr> listings(n);
-            auto fetch_one = [&](size_t _idx) {
-                if( const auto listing = host->FetchSingleItemListing(paths[_idx], 0) )
-                    listings[_idx] = *listing;
-            };
-            if( n >= 16 ) {
-                std::vector<size_t> indices(n);
-                for( size_t i = 0; i < n; ++i )
-                    indices[i] = i;
-                pstld::for_each(indices.begin(), indices.end(), fetch_one);
-            }
-            else {
-                for( size_t i = 0; i < n; ++i )
-                    fetch_one(i);
-            }
+    dispatch_to_background([paths = std::move(paths),
+                            host,
+                            wpc,
+                            dest_dir,
+                            dest_vfs,
+                            _paste,
+                            urls_copy,
+                            guard = std::move(guard)]() mutable {
+        const size_t n = paths.size();
+        std::vector<VFSListingPtr> listings(n);
+        auto fetch_one = [&](size_t _idx) {
+            if( const auto listing = host->FetchSingleItemListing(paths[_idx], 0) )
+                listings[_idx] = *listing;
+        };
+        if( n >= 16 ) {
+            std::vector<size_t> indices(n);
+            for( size_t i = 0; i < n; ++i )
+                indices[i] = i;
+            pstld::for_each(indices.begin(), indices.end(), fetch_one);
+        }
+        else {
+            for( size_t i = 0; i < n; ++i )
+                fetch_one(i);
+        }
 
-            std::vector<VFSListingItem> items;
-            items.reserve(n);
-            for( const auto &listing : listings ) {
-                if( listing && listing->Count() == 1 )
-                    items.emplace_back(listing->Item(0));
-            }
-            if( items.empty() )
-                return;
+        std::vector<VFSListingItem> items;
+        items.reserve(n);
+        for( const auto &listing : listings ) {
+            if( listing && listing->Count() == 1 )
+                items.emplace_back(listing->Item(0));
+        }
+        if( items.empty() )
+            return;
 
-            dispatch_to_main_queue([wpc, _paste, items = std::move(items), urls_copy, holds_written, guard]() mutable {
-                if( PanelController *const pc = wpc )
-                    EnqueuePasteOrMove(pc, _paste, std::move(items), urls_copy, holds_written, std::move(guard));
-            });
+        dispatch_to_main_queue([wpc, dest_dir, dest_vfs, _paste, items = std::move(items), urls_copy, guard]() mutable {
+            if( PanelController *const pc = wpc )
+                EnqueuePasteOrMove(
+                    pc, dest_dir, dest_vfs, _paste, std::move(items), urls_copy, false, std::move(guard));
         });
+    });
 }
 
 PasteFromPasteboard::PasteFromPasteboard(nc::vfs::NativeHost &_native_host) : m_NativeHost(_native_host)

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <list>
+#include <mutex>
 #include <ranges>
 #include <string_view>
 
@@ -14,16 +15,16 @@ namespace nc::utility {
 namespace {
 
 constexpr size_t g_MaxCompactCacheEntries = 32768;
-constexpr size_t g_MaxPreservingCacheEntries = 8192;
+constexpr size_t g_MaxPreservingCacheEntries = 32768;
 constexpr size_t g_MaxRunCacheEntries = 65536;
 
-// Bounded LRU cache whose stored values live inside std::list nodes, so references returned
-// to callers (e.g. PinyinInitialsWithSources) remain stable across subsequent insertions/evictions.
+// Bounded LRU cache whose stored values live inside std::list nodes. Returned pointers/references
+// remain valid only until the next mutating call that modifies or evicts that entry.
 template <typename Key, typename Value, typename Hash = std::hash<Key>, typename Equal = std::equal_to<Key>>
-class ThreadLocalLRU
+class BoundedLRU
 {
 public:
-    explicit ThreadLocalLRU(size_t _cap) : m_Cap(_cap) {}
+    explicit BoundedLRU(size_t _cap) : m_Cap(_cap) {}
 
     template <typename LookupKey>
     const Value *Find(const LookupKey &_key) noexcept
@@ -94,15 +95,17 @@ bool HasIdeograph(NSString *_text) noexcept
     return false;
 }
 
-const std::string &TransliterateIdeographRunInitials(const char16_t *_data, size_t _len) noexcept
+std::string TransliterateIdeographRunInitials(const char16_t *_data, size_t _len) noexcept
 {
-    [[clang::no_destroy]] static thread_local ThreadLocalLRU<std::u16string,
-                                                             std::string,
-                                                             U16StringHashEqual,
-                                                             U16StringHashEqual> run_cache{g_MaxRunCacheEntries};
+    [[clang::no_destroy]] static std::mutex cache_mutex;
+    [[clang::no_destroy]] static BoundedLRU<std::u16string, std::string, U16StringHashEqual, U16StringHashEqual>
+        run_cache{g_MaxRunCacheEntries};
     const std::u16string_view run_sv{_data, _len};
-    if( const std::string *const hit = run_cache.Find(run_sv) )
-        return *hit;
+    {
+        const std::lock_guard lock{cache_mutex};
+        if( const std::string *const hit = run_cache.Find(run_sv) )
+            return *hit;
+    }
 
     std::string initials;
     NSString *const run = [NSString stringWithCharacters:reinterpret_cast<const unichar *>(_data) length:_len];
@@ -129,6 +132,7 @@ const std::string &TransliterateIdeographRunInitials(const char16_t *_data, size
             }
         }
     }
+    const std::lock_guard lock{cache_mutex};
     return run_cache.Put(std::u16string{run_sv}, std::move(initials));
 }
 
@@ -172,7 +176,7 @@ bool BuildCompactInitials(NSString *_text, PinyinInitials &_out) noexcept
         while( end < len && IsIdeograph(chars[end]) )
             ++end;
         const size_t run_len = end - idx;
-        const std::string &run_initials = TransliterateIdeographRunInitials(chars + idx, run_len);
+        const std::string run_initials = TransliterateIdeographRunInitials(chars + idx, run_len);
         if( !run_initials.empty() ) {
             any_ideograph = true;
             for( size_t i = 0; i < run_initials.size(); ++i ) {
@@ -226,12 +230,14 @@ std::u16string PinyinInitialsPreservingNonIdeographs(std::u16string_view _folded
     if( !std::ranges::any_of(_folded, IsIdeograph) )
         return {};
 
-    [[clang::no_destroy]] static thread_local ThreadLocalLRU<std::u16string,
-                                                             std::u16string,
-                                                             U16StringHashEqual,
-                                                             U16StringHashEqual> cache{g_MaxPreservingCacheEntries};
-    if( const std::u16string *const hit = cache.Find(_folded) )
-        return *hit;
+    [[clang::no_destroy]] static std::mutex cache_mutex;
+    [[clang::no_destroy]] static BoundedLRU<std::u16string, std::u16string, U16StringHashEqual, U16StringHashEqual>
+        cache{g_MaxPreservingCacheEntries};
+    {
+        const std::lock_guard lock{cache_mutex};
+        if( const std::u16string *const hit = cache.Find(_folded) )
+            return *hit;
+    }
 
     std::u16string out;
     out.reserve(_folded.size());
@@ -250,7 +256,7 @@ std::u16string PinyinInitialsPreservingNonIdeographs(std::u16string_view _folded
         while( end < len && IsIdeograph(_folded[end]) )
             ++end;
 
-        const std::string &run_initials = TransliterateIdeographRunInitials(_folded.data() + idx, end - idx);
+        const std::string run_initials = TransliterateIdeographRunInitials(_folded.data() + idx, end - idx);
         for( const char ch : run_initials ) {
             out.push_back(static_cast<char16_t>(ch));
             any_transliterated = true;
@@ -260,6 +266,7 @@ std::u16string PinyinInitialsPreservingNonIdeographs(std::u16string_view _folded
 
     if( !any_transliterated )
         out.clear();
+    const std::lock_guard lock{cache_mutex};
     return cache.Put(std::u16string{_folded}, std::move(out));
 }
 
@@ -269,10 +276,10 @@ const PinyinInitials &PinyinInitialsWithSources(NSString *_text) noexcept
     if( _text == nil || _text.length == 0 || !HasIdeograph(_text) )
         return empty;
 
-    [[clang::no_destroy]] static thread_local ThreadLocalLRU<std::string,
-                                                             PinyinInitials,
-                                                             UnorderedStringHashEqual,
-                                                             UnorderedStringHashEqual> cache{g_MaxCompactCacheEntries};
+    [[clang::no_destroy]] static thread_local BoundedLRU<std::string,
+                                                         PinyinInitials,
+                                                         UnorderedStringHashEqual,
+                                                         UnorderedStringHashEqual> cache{g_MaxCompactCacheEntries};
     const char *const utf8 = _text.UTF8String;
     if( utf8 == nullptr )
         return empty;

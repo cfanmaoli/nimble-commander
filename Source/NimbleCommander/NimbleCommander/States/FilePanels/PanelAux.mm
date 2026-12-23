@@ -413,9 +413,11 @@ std::string FileOpener::DeduceDefaultAppBundleForOpeningFiles(std::span<std::str
 
     std::string common_default;
     for( size_t i = 0; i < rep_indices.size(); ++i ) {
+        const std::string &item_path = _filepaths[rep_indices[i]];
         const std::string handler_path =
-            core::LauchServicesHandlers::DefaultHandlerPathForItem(_filepaths[rep_indices[i]], *_host, m_UTIDB);
-        if( handler_path.empty() )
+            core::LauchServicesHandlers::DefaultHandlerPathForItem(item_path, *_host, m_UTIDB);
+        // Never treat an application bundle as the shared opener for other bundles/items.
+        if( handler_path.empty() || handler_path == item_path )
             return {};
         if( i == 0 )
             common_default = handler_path;
@@ -423,12 +425,10 @@ std::string FileOpener::DeduceDefaultAppBundleForOpeningFiles(std::span<std::str
             return {};
     }
 
-    try {
-        const core::LaunchServiceHandler handler{common_default};
-        return handler.Path();
-    } catch( ... ) {
-        return {};
-    }
+    // Validate existence without constructing LaunchServiceHandler off the main thread
+    // (which fetches and mutates AppKit NSImage representations via NSWorkspace).
+    struct stat st{};
+    return ::stat(common_default.c_str(), &st) == 0 ? common_default : std::string{};
 }
 
 bool FileOpener::AskUserForPermissionToOpenLargeVFSFile(std::string_view _file_at_path,

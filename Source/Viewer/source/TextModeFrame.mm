@@ -47,6 +47,15 @@ std::pair<int, int> TextModeFrame::WordRangeForPosition(CGPoint _position) const
             break;
         }
     }
+    // Keep UTF-16 surrogate pairs intact at the clamped scan window edges.
+    if( scan_start > 0 && chars[scan_start] >= 0xDC00 && chars[scan_start] <= 0xDFFF &&
+        chars[scan_start - 1] >= 0xD800 && chars[scan_start - 1] <= 0xDBFF ) {
+        --scan_start;
+    }
+    if( scan_end > scan_start && scan_end < length && chars[scan_end - 1] >= 0xD800 && chars[scan_end - 1] <= 0xDBFF &&
+        chars[scan_end] >= 0xDC00 && chars[scan_end] <= 0xDFFF ) {
+        ++scan_end;
+    }
 
     const auto options = NSStringEnumerationByWords | NSStringEnumerationSubstringNotRequired;
     [string enumerateSubstringsInRange:NSMakeRange(static_cast<NSUInteger>(scan_start),

@@ -1022,21 +1022,41 @@ void FileCollectorStorage::FlushPersistence()
 
     CollectionsVec cols;
     std::string active_id;
-    {
+    while( true ) {
+        {
+            std::unique_lock persist_lock{m_PersistState->lock};
+            m_PersistState->cv.wait(persist_lock, [&] { return !m_PersistState->in_flight; });
+        }
+        // Respect lock order m_Lock -> m_PersistState->lock so concurrent mutations never race
+        // between snapshotting and claiming the flush writer slot.
         std::lock_guard lock{m_Lock};
+        std::lock_guard persist_lock{m_PersistState->lock};
+        if( m_PersistState->in_flight )
+            continue;
         cols = m_Collections;
         active_id = m_ActiveId;
-    }
-
-    {
-        std::unique_lock persist_lock{m_PersistState->lock};
-        m_PersistState->cv.wait(persist_lock, [&] { return !m_PersistState->in_flight; });
+        m_PersistState->in_flight = true;
         m_PersistState->dirty = false;
         m_PersistState->pending_collections.clear();
         m_PersistState->pending_active_id.clear();
+        break;
     }
-    const std::string json = SerializeSnapshot(cols, active_id);
-    WriteAtomicallyToPath(m_PersistState->storage_path, json);
+
+    while( true ) {
+        const std::string json = SerializeSnapshot(cols, active_id);
+        WriteAtomicallyToPath(m_PersistState->storage_path, json);
+        std::lock_guard persist_lock{m_PersistState->lock};
+        if( !m_PersistState->dirty ) {
+            m_PersistState->in_flight = false;
+            m_PersistState->cv.notify_all();
+            return;
+        }
+        cols = std::move(m_PersistState->pending_collections);
+        active_id = std::move(m_PersistState->pending_active_id);
+        m_PersistState->pending_collections.clear();
+        m_PersistState->pending_active_id.clear();
+        m_PersistState->dirty = false;
+    }
 }
 
 void FileCollectorStorage::LoadFromDisk()
@@ -1075,9 +1095,11 @@ void FileCollectorStorage::LoadFromDisk()
             if( tab->title.empty() )
                 tab->title = m_DefaultTitle;
 
-            StringViewSet seen;
+            StringSet seen;
             if( const auto items_it = col_val.FindMember(kKeyItems);
                 items_it != col_val.MemberEnd() && items_it->value.IsArray() ) {
+                tab->items.reserve(items_it->value.Size());
+                seen.reserve(items_it->value.Size());
                 for( const auto &item_val : items_it->value ) {
                     if( !item_val.IsObject() )
                         continue;
@@ -1103,8 +1125,8 @@ void FileCollectorStorage::LoadFromDisk()
                         it != item_val.MemberEnd() && it->value.IsNumber() )
                         item.added_at = it->value.GetInt64();
                     item.status = CollectedItemStatus::Unknown;
+                    seen.insert(item.path);
                     tab->items.push_back(std::move(item));
-                    seen.insert(tab->items.back().path);
                 }
             }
             RecomputeMissingCount(*tab);

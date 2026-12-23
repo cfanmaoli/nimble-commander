@@ -246,6 +246,10 @@ std::vector<size_t> LauchServicesHandlers::SelectRepresentativePathIndices(std::
     ankerl::unordered_dense::set<std::string, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual> seen;
     for( size_t i = 0; i < _paths.size(); ++i ) {
         std::string key = AsciiLowercase(nc::utility::PathManip::Extension(_paths[i]));
+        if( key == "app" ) {
+            indices.push_back(i);
+            continue;
+        }
         if( seen.emplace(std::move(key)).second )
             indices.push_back(i);
     }
@@ -291,9 +295,9 @@ struct CachedLaunchServiceHandler {
         if( cached && !IsOutdated(cached->path, cached->mtime) ) {
             const auto checked_at = std::chrono::steady_clock::now();
             const std::lock_guard<std::mutex> lock{g_HandlersByPathLock};
-            if( const auto i = g_HandlersByPath.find(_handler_path);
-                i != end(g_HandlersByPath) && i->second.mtime == cached->mtime ) {
-                i->second.last_stat_check = checked_at;
+            if( const auto i = g_HandlersByPath.find(_handler_path); i != end(g_HandlersByPath) ) {
+                if( i->second.mtime == cached->mtime )
+                    i->second.last_stat_check = checked_at;
                 return i->second;
             }
             return *cached;

@@ -203,7 +203,10 @@ TEST_CASE(PREFIX "Cache handles indexed lookup, directory rename, dirty normaliz
     CHECK(found_a->EntryByName("moved.txt")->size == 123);
 
     // Directory rename must re-key "/dirA/" -> "/dirB/" instead of clobbering "/"
+    const auto orig_dir_a = cache.FindDirectory("/dirA/");
+    REQUIRE(orig_dir_a != nullptr);
     cache.CommitRename("/dirA", "/dirB");
+    CHECK(orig_dir_a->path == "/dirA/");
     CHECK(cache.FindDirectory("/dirA/") == nullptr);
     auto found_b = cache.FindDirectory("/dirB/");
     REQUIRE(found_b != nullptr);
@@ -211,9 +214,42 @@ TEST_CASE(PREFIX "Cache handles indexed lookup, directory rename, dirty normaliz
     CHECK(found_b->EntryByName("inner.txt") != nullptr);
     CHECK(cache.FindDirectory("/") != nullptr);
 
+    // Cross-dir file move overwriting an existing destination entry must not leave duplicates.
+    auto dir_c = std::make_shared<Directory>();
+    dir_c->entries.emplace_back("dup.txt");
+    dir_c->entries.back().size = 1;
+    dir_c->entries.back().mode = S_IFREG | 0644;
+    cache.InsertLISTDirectory("/dirC", dir_c);
+    auto dir_d = std::make_shared<Directory>();
+    dir_d->entries.emplace_back("dup.txt");
+    dir_d->entries.back().size = 99;
+    dir_d->entries.back().mode = S_IFREG | 0644;
+    cache.InsertLISTDirectory("/dirD", dir_d);
+    cache.CommitRename("/dirD/dup.txt", "/dirC/dup.txt");
+    const auto found_c = cache.FindDirectory("/dirC/");
+    REQUIRE(found_c != nullptr);
+    int dup_count = 0;
+    uint64_t dup_size = 0;
+    for( const auto &e : found_c->entries ) {
+        if( e.name == "dup.txt" ) {
+            ++dup_count;
+            dup_size = e.size;
+        }
+    }
+    CHECK(dup_count == 1);
+    CHECK(dup_size == 99);
+
+    // Directory rename over an existing cached destination directory replaces it cleanly.
+    cache.CommitRename("/dirB", "/dirC");
+    CHECK(cache.FindDirectory("/dirB/") == nullptr);
+    const auto replaced_c = cache.FindDirectory("/dirC/");
+    REQUIRE(replaced_c != nullptr);
+    CHECK(replaced_c->path == "/dirC/");
+    CHECK(replaced_c->EntryByName("inner.txt") != nullptr);
+
     // MarkDirectoryDirty normalizes missing trailing slash
-    cache.MarkDirectoryDirty("/dirB");
-    CHECK(cache.FindDirectory("/dirB/")->IsOutdated());
+    cache.MarkDirectoryDirty("/dirC");
+    CHECK(cache.FindDirectory("/dirC/")->IsOutdated());
 
     // Re-entrant callback check
     cache.CommitNewFile("/newfile.txt");

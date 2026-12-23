@@ -5,6 +5,7 @@
 #include "NonPersistentOverwritesStorage.h"
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <fmt/format.h>
 #include <mutex>
 #include <thread>
@@ -559,6 +560,124 @@ TEST_CASE("Config JSON Value equality handles large objects correctly")
 
     (*b.value)["k0"] = nc::config::Value{999};
     CHECK(*a.value != *b.value);
+}
+
+TEST_CASE("Config Commit waits for in-flight Write and destructor drains active callbacks")
+{
+    struct BlockingStorage final : nc::config::OverwritesStorage {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool block_first_write = true;
+        bool first_write_entered = false;
+        bool allow_first_write = false;
+        int write_calls = 0;
+        std::string last_written;
+        std::function<void()> on_external_change;
+
+        [[nodiscard]] std::optional<std::string> Read() const override { return std::nullopt; }
+        void Write(std::string_view _overwrites_json) override
+        {
+            std::unique_lock lock{mutex};
+            ++write_calls;
+            if( block_first_write && write_calls == 1 ) {
+                first_write_entered = true;
+                cv.notify_all();
+                cv.wait(lock, [&] { return allow_first_write; });
+            }
+            last_written.assign(_overwrites_json);
+        }
+        void SetExternalChangeCallback(std::function<void()> _callback) override
+        {
+            const std::lock_guard lock{mutex};
+            on_external_change = std::move(_callback);
+        }
+        void WaitForFirstWrite()
+        {
+            std::unique_lock lock{mutex};
+            cv.wait(lock, [&] { return first_write_entered; });
+        }
+        void ReleaseFirstWrite()
+        {
+            const std::lock_guard lock{mutex};
+            allow_first_write = true;
+            cv.notify_all();
+        }
+    };
+
+    struct ThreadExecutor final : nc::config::Executor {
+        std::mutex mutex;
+        std::vector<std::thread> threads;
+        ~ThreadExecutor() override
+        {
+            for( auto &t : threads )
+                if( t.joinable() )
+                    t.join();
+        }
+        void Execute(std::function<void()> _block) override
+        {
+            const std::lock_guard lock{mutex};
+            threads.emplace_back(std::move(_block));
+        }
+    };
+
+    SECTION("Commit blocks until in-flight Write completes and persists subsequent mutation")
+    {
+        const auto storage = std::make_shared<BlockingStorage>();
+        const auto executor = std::make_shared<ThreadExecutor>();
+        ConfigImpl config{R"({"x": 0})", storage, executor};
+
+        config.Set("x", 1);
+        storage->WaitForFirstWrite();
+
+        config.Set("x", 2);
+        std::atomic_bool commit_done{false};
+        std::thread committer([&] {
+            config.Commit();
+            commit_done.store(true, std::memory_order_release);
+        });
+
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+        CHECK_FALSE(commit_done.load(std::memory_order_acquire));
+
+        storage->ReleaseFirstWrite();
+        committer.join();
+        CHECK(commit_done.load(std::memory_order_acquire));
+        std::lock_guard lock{storage->mutex};
+        CHECK(storage->last_written.find('2') != std::string::npos);
+    }
+
+    SECTION("Destructor waits for in-flight background Write and external change callback")
+    {
+        const auto storage = std::make_shared<BlockingStorage>();
+        const auto write_exec = std::make_shared<ThreadExecutor>();
+        const auto reload_exec = std::make_shared<ThreadExecutor>();
+        auto config = std::make_unique<ConfigImpl>(R"({"x": 0})", storage, write_exec, reload_exec);
+
+        std::function<void()> ext_cb;
+        {
+            const std::lock_guard lock{storage->mutex};
+            ext_cb = storage->on_external_change;
+        }
+        REQUIRE(static_cast<bool>(ext_cb));
+
+        config->Set("x", 1);
+        storage->WaitForFirstWrite();
+        std::thread ext_thread([ext_cb] { ext_cb(); });
+
+        std::atomic_bool destroyed{false};
+        std::thread destroyer([&] {
+            config.reset();
+            destroyed.store(true, std::memory_order_release);
+        });
+
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+        CHECK_FALSE(destroyed.load(std::memory_order_acquire));
+
+        storage->ReleaseFirstWrite();
+        destroyer.join();
+        ext_thread.join();
+        CHECK(destroyed.load(std::memory_order_acquire));
+    }
 }
 
 static std::shared_ptr<NonPersistentOverwritesStorage> MakeDummyStorage()

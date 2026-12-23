@@ -702,6 +702,9 @@ TEST_CASE(PREFIX "BatchRenamingScheme precompiled regex search and replace")
     scheme.SetReplacingOptions(@"([0-9]+)", @"[$1]", false, false, false, true);
     CHECK([scheme.Rename(fi, 0) isEqualToString:@"img_[12]_[34].jpg"]);
 
+    scheme.SetReplacingOptions(@"([0-9]+)", @"[$1]", false, true, false, true);
+    CHECK([scheme.Rename(fi, 0) isEqualToString:@"img_[12]_34.jpg"]);
+
     scheme.SetReplacingOptions(@"[0-9]+", @"X", false, true, false, true);
     CHECK([scheme.Rename(fi, 0) isEqualToString:@"img_X_34.jpg"]);
 

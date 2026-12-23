@@ -198,6 +198,7 @@ struct ShellTask::Impl {
     // destructor does.
     dispatch_queue_t io_queue = nullptr;
     dispatch_group_t io_group = nullptr;
+    dispatch_group_t sources_cancel_group = nullptr;
 
     // accessible from any thread:
     std::mutex lock;
@@ -239,11 +240,13 @@ struct ShellTask::Impl {
     std::shared_ptr<OnChildOutput> on_child_output;
 
     void OnMasterSourceData();
-    void OnMasterSourceCancellation() const;
+    void OnMasterSourceCancellation();
     void OnMasterWriteSourceReady();
+    void OnMasterWriteSourceCancellation();
     void OnCwdSourceData();
     void OnCwdSourceCancellation();
     void OnShellDied();
+    bool WriteOrQueueStartupBytes(std::string_view _data);
     void DrainMasterOutput();
     void ProcessPwdPrompt(const void *_d, int _sz);
     void DoCalloutOnChildOutput(const void *_d, size_t _sz);
@@ -281,10 +284,12 @@ ShellTask::Impl::Impl()
     // The I/O queue has to be serial
     io_queue = dispatch_queue_create("nc::term::ShellTask I/O", DISPATCH_QUEUE_SERIAL);
     io_group = dispatch_group_create();
+    sources_cancel_group = dispatch_group_create();
 }
 
 ShellTask::Impl::~Impl()
 {
+    dispatch_release(sources_cancel_group);
     dispatch_release(io_group);
     dispatch_release(io_queue);
 }
@@ -448,8 +453,10 @@ bool ShellTask::Launch(const std::filesystem::path &_work_dir)
             return false;
         }
 
-        // set up libdispatch sources here
+        // set up libdispatch sources here; track cancel handlers so FDs are never closed before
+        // GCD finishes deregistering kqueue filters.
         I->master_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, I->master_fd, 0, I->io_queue);
+        dispatch_group_enter(I->sources_cancel_group);
         dispatch_source_set_event_handler_f(
             I->master_source, +[](void *_ctx) { static_cast<Impl *>(_ctx)->OnMasterSourceData(); });
         dispatch_source_set_cancel_handler_f(
@@ -458,12 +465,16 @@ bool ShellTask::Launch(const std::filesystem::path &_work_dir)
         dispatch_activate(I->master_source);
 
         I->master_write_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_WRITE, I->master_fd, 0, I->io_queue);
+        dispatch_group_enter(I->sources_cancel_group);
         dispatch_source_set_event_handler_f(
             I->master_write_source, +[](void *_ctx) { static_cast<Impl *>(_ctx)->OnMasterWriteSourceReady(); });
+        dispatch_source_set_cancel_handler_f(
+            I->master_write_source, +[](void *_ctx) { static_cast<Impl *>(_ctx)->OnMasterWriteSourceCancellation(); });
         dispatch_set_context(I->master_write_source, I.get());
         I->master_write_source_resumed = false; // starts suspended until pending_write_buf is non-empty
 
         I->cwd_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, I->cwd_pipe[0], 0, I->io_queue);
+        dispatch_group_enter(I->sources_cancel_group);
         dispatch_source_set_event_handler_f(
             I->cwd_source, +[](void *_ctx) { static_cast<Impl *>(_ctx)->OnCwdSourceData(); });
         dispatch_source_set_cancel_handler_f(
@@ -473,11 +484,7 @@ bool ShellTask::Launch(const std::filesystem::path &_work_dir)
 
         if( I->shell_type == ShellType::ZSH ) {
             // say ZSH to not put into history any commands starting with space character
-            const auto cmd = std::string_view(g_ZSHHistControlCmd);
-            I->master_write_lock.lock();
-            const ssize_t write_res = write(I->master_fd, cmd.data(), cmd.length());
-            I->master_write_lock.unlock();
-            if( write_res != static_cast<ssize_t>(cmd.length()) ) {
+            if( !I->WriteOrQueueStartupBytes(g_ZSHHistControlCmd) ) {
                 Log::Warn("failed to write histctrl cmd, errno: {} ({})", errno, strerror(errno));
                 I->CleanUp(); // Well, RIP
                 return false;
@@ -487,10 +494,7 @@ bool ShellTask::Launch(const std::filesystem::path &_work_dir)
         // write prompt setup to the shell
         const std::string prompt_setup = ComposePromptCommand();
         Log::Debug("prompt_setup: {}", prompt_setup);
-        I->master_write_lock.lock();
-        const ssize_t write_res = write(I->master_fd, prompt_setup.data(), prompt_setup.size());
-        I->master_write_lock.unlock();
-        if( write_res != static_cast<ssize_t>(prompt_setup.size()) ) {
+        if( !I->WriteOrQueueStartupBytes(prompt_setup) ) {
             Log::Warn("failed to write command prompt, errno: {} ({})", errno, strerror(errno));
             I->CleanUp(); // Well, RIP
             return false;
@@ -670,11 +674,20 @@ void ShellTask::Impl::OnCwdSourceData()
     }
 }
 
-void ShellTask::Impl::OnMasterSourceCancellation() const
+void ShellTask::Impl::OnMasterSourceCancellation()
 {
     dispatch_assert_background_queue(); // must be called on io_queue
     Log::Trace("ShellTask::Impl::OnMasterSourceCancellation() called");
     assert(master_fd >= 0); // shall be closed later in DoCleanUp() but must be alive by now
+    dispatch_group_leave(sources_cancel_group);
+}
+
+void ShellTask::Impl::OnMasterWriteSourceCancellation()
+{
+    dispatch_assert_background_queue(); // must be called on io_queue
+    Log::Trace("ShellTask::Impl::OnMasterWriteSourceCancellation() called");
+    assert(master_fd >= 0); // shall be closed later in DoCleanUp() but must be alive by now
+    dispatch_group_leave(sources_cancel_group);
 }
 
 void ShellTask::Impl::OnCwdSourceCancellation()
@@ -682,6 +695,43 @@ void ShellTask::Impl::OnCwdSourceCancellation()
     dispatch_assert_background_queue(); // must be called on io_queue
     Log::Trace("ShellTask::Impl::OnCwdSourceCancellation() called");
     assert(cwd_pipe[0] >= 0); // shall be closed later in DoCleanUp() but must be alive by now
+    dispatch_group_leave(sources_cancel_group);
+}
+
+bool ShellTask::Impl::WriteOrQueueStartupBytes(std::string_view _data)
+{
+    const auto write_lock = std::lock_guard{master_write_lock};
+    if( master_fd < 0 )
+        return false;
+    size_t written = 0;
+    if( pending_write_buf.empty() ) {
+        while( written < _data.size() ) {
+            const ssize_t rc = write(master_fd, _data.data() + written, _data.size() - written);
+            if( rc > 0 ) {
+                written += static_cast<size_t>(rc);
+            }
+            else if( rc < 0 && errno == EINTR ) {
+                continue;
+            }
+            else if( rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ) {
+                break;
+            }
+            else {
+                return false;
+            }
+        }
+    }
+    if( written < _data.size() ) {
+        const size_t remaining = _data.size() - written;
+        if( remaining > kMaxPendingWriteBytes - std::min(pending_write_buf.size(), kMaxPendingWriteBytes) )
+            return false;
+        pending_write_buf.append(_data.data() + written, remaining);
+        if( master_write_source != nullptr && !master_write_source_resumed ) {
+            dispatch_resume(master_write_source);
+            master_write_source_resumed = true;
+        }
+    }
+    return true;
 }
 
 void ShellTask::Impl::DoCalloutOnChildOutput(const void *_d, size_t _sz)
@@ -696,7 +746,7 @@ void ShellTask::Impl::DoCalloutOnChildOutput(const void *_d, size_t _sz)
     }
 }
 
-static bool PathsEquivalent(std::string_view _a, std::string_view _b) noexcept
+static bool PathsEquivalent(std::string_view _a, std::string_view _b)
 {
     const auto strip_trailing = [](std::string_view p) {
         while( p.size() > 1 && p.back() == '/' )
@@ -856,6 +906,7 @@ void ShellTask::WriteChildInput(std::string_view _data)
             return;
 
         size_t written = 0;
+        bool hard_error = false;
         if( I->pending_write_buf.empty() ) {
             while( written < _data.size() ) {
                 const ssize_t rc = write(I->master_fd, _data.data() + written, _data.size() - written);
@@ -866,13 +917,15 @@ void ShellTask::WriteChildInput(std::string_view _data)
                     continue;
                 }
                 else {
-                    if( rc < 0 && errno != EAGAIN && errno != EWOULDBLOCK )
+                    if( rc < 0 && errno != EAGAIN && errno != EWOULDBLOCK ) {
+                        hard_error = true;
                         std::cerr << "write( m_MasterFD, _data.data(), _data.size() ) returned " << rc << '\n';
+                    }
                     break;
                 }
             }
         }
-        if( written < _data.size() ) {
+        if( !hard_error && written < _data.size() ) {
             const size_t remaining = _data.size() - written;
             const size_t space = I->pending_write_buf.size() < Impl::kMaxPendingWriteBytes
                                      ? (Impl::kMaxPendingWriteBytes - I->pending_write_buf.size())
@@ -888,9 +941,10 @@ void ShellTask::WriteChildInput(std::string_view _data)
         }
     }
 
-    if( (_data.back() == '\n' || _data.back() == '\r') && I->state == TaskState::Shell ) {
+    if( _data.back() == '\n' || _data.back() == '\r' ) {
         const auto lock = std::lock_guard{I->lock};
-        I->SetState(TaskState::ProgramInternal);
+        if( I->state == TaskState::Shell )
+            I->SetState(TaskState::ProgramInternal);
     }
 }
 
@@ -954,8 +1008,10 @@ void ShellTask::Impl::CleanUp()
             if( me->cwd_source != nullptr )
                 dispatch_source_cancel(me->cwd_source);
         });
-    // wait until it completes and possibly GCD submits cancellation blocks
+    // wait until cancellation request completes, then wait for all source cancel handlers before
+    // closing FDs so kqueue deregistration never races FD reuse.
     dispatch_group_wait(io_group, DISPATCH_TIME_FOREVER);
+    dispatch_group_wait(sources_cancel_group, DISPATCH_TIME_FOREVER);
 
     // next dispatch a request for the cleanup and wait until it completes
     dispatch_group_async_f(io_group, io_queue, this, +[](void *_ctx) { static_cast<Impl *>(_ctx)->DoCleanUp(); });
@@ -1097,7 +1153,13 @@ void ShellTask::Impl::OnShellDied()
         }
     }
     dispatch_source_cancel(cwd_source);
-    dispatch_group_async_f(io_group, io_queue, this, +[](void *_ctx) { static_cast<Impl *>(_ctx)->DoCleanUp(); });
+    dispatch_group_enter(io_group);
+    dispatch_group_notify_f(
+        sources_cancel_group, io_queue, this, +[](void *_ctx) {
+            auto *const me = static_cast<Impl *>(_ctx);
+            me->DoCleanUp();
+            dispatch_group_leave(me->io_group);
+        });
 }
 
 void ShellTask::Impl::SetState(TaskState _new_state)

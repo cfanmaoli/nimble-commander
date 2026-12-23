@@ -39,19 +39,8 @@ public:
     void RefreshNow();
 
 private:
-    void ClearTickets();
-    void RunProbe(std::string _collection_id, uint64_t _generation);
-
-    FileCollectorStorage &m_Storage;
-    nc::utility::FSEventsDirUpdate &m_FSEvents;
-
-    std::shared_ptr<std::atomic<bool>> m_Alive;
-    std::shared_ptr<std::atomic<uint64_t>> m_Generation;
-    std::mutex m_Lock;
-    std::string m_CollectionId;
-    std::vector<uint64_t> m_Tickets;
-    bool m_RefreshScheduled = false;
-    void *m_Queue = nullptr; // dispatch_queue_t (bridged safely in .mm)
+    struct State;
+    std::shared_ptr<State> m_State;
 };
 
 } // namespace nc::panel

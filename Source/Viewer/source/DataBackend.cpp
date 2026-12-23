@@ -51,11 +51,11 @@ std::expected<void, Error> DataBackend::MoveWindowSync(uint64_t _pos)
     return {};
 }
 
-std::expected<DataBackend::PreparedWindow, Error> DataBackend::PrepareWindow(uint64_t _pos,
-                                                                             utility::Encoding _encoding) const
+std::expected<DataBackend::PreparedWindow, Error>
+DataBackend::PrepareWindow(const VFSFilePtr &_file, size_t _window_size, uint64_t _pos, utility::Encoding _encoding)
 {
     assert(utility::IsValidEncoding(_encoding));
-    auto raw = m_FileWindow->PrepareWindowBuffer(static_cast<size_t>(_pos));
+    auto raw = nc::vfs::FileWindow::PrepareWindowBuffer(_file, _window_size, static_cast<size_t>(_pos));
     if( !raw )
         return std::unexpected(raw.error());
 
@@ -76,9 +76,16 @@ std::expected<DataBackend::PreparedWindow, Error> DataBackend::PrepareWindow(uin
     return prepared;
 }
 
+std::expected<DataBackend::PreparedWindow, Error> DataBackend::PrepareWindow(uint64_t _pos,
+                                                                             utility::Encoding _encoding) const
+{
+    return PrepareWindow(m_FileWindow->File(), m_FileWindow->WindowSize(), _pos, _encoding);
+}
+
 bool DataBackend::CommitPreparedWindow(PreparedWindow &&_prepared) noexcept
 {
-    if( _prepared.encoding != m_Encoding || _prepared.raw.data == nullptr )
+    if( _prepared.encoding != m_Encoding || _prepared.raw.data == nullptr ||
+        _prepared.raw.size != m_FileWindow->WindowSize() )
         return false;
     m_FileWindow->CommitPreparedWindow(std::move(_prepared.raw));
     m_DecodeBuffer = std::move(_prepared.decode_buffer);

@@ -76,16 +76,22 @@ NSImage *WorkspaceExtensionIconsCacheImpl::IconForExtension(const std::string &_
 
     const auto uti = m_UTIDB.UTIForExtension(key);
     Log::Info("IconForExtension() uti for '{}' is '{}'", key, uti);
-    if( not m_UTIDB.IsDynamicUTI(uti) ) {
+    if( !uti.empty() && !m_UTIDB.IsDynamicUTI(uti) ) {
         Log::Info("IconForExtension() getting an icon for filetype: '{}'", key);
         Log::Debug("IconForExtension() polling [NSWorkspace iconForContentType:'{}']", uti);
-        UTType *const uttype = [UTType typeWithIdentifier:[NSString stringWithUTF8StdString:uti]];
-        NSImage *const image = [NSWorkspace.sharedWorkspace iconForContentType:uttype];
-        Commit_Locked(key, image);
-        return image;
+        NSString *const uti_ns = [NSString stringWithUTF8StdString:uti];
+        UTType *const uttype = uti_ns != nil ? [UTType typeWithIdentifier:uti_ns] : nil;
+        if( uttype != nil ) {
+            NSImage *const image = [NSWorkspace.sharedWorkspace iconForContentType:uttype];
+            Commit_Locked(key, image);
+            return image;
+        }
+        Log::Info("IconForExtension() '{}' resolved to nil UTType, placing nil", key);
+        Commit_Locked(key, nil);
+        return nil;
     }
     else {
-        Log::Info("IconForExtension() '{}' has dynamic uti, placing nil", key);
+        Log::Info("IconForExtension() '{}' has empty or dynamic uti, placing nil", key);
         Commit_Locked(key, nil);
         return nil;
     }

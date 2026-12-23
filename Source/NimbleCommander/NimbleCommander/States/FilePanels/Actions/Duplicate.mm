@@ -72,12 +72,30 @@ struct DuplicateSequentialRunner : std::enable_shared_from_this<DuplicateSequent
             return;
         }
 
+        const bool is_first = (next_index == 0);
         const auto entry = entries[next_index++];
         const auto options = MakeDefaultFileCopyOptions();
         const auto op = std::make_shared<ops::Copying>(std::vector<VFSListingItem>{entry.item},
                                                        entry.item.Directory() + entry.target_name,
                                                        entry.item.Host(),
                                                        options);
+
+        if( is_first ) {
+            __weak PanelController *weak_panel = target;
+            std::string first_name = entry.target_name;
+            op->ObserveUnticketed(ops::Operation::NotifyAboutCompletion,
+                                  [weak_panel, first_name = std::move(first_name)] {
+                                      dispatch_to_main_queue([weak_panel, first_name] {
+                                          if( PanelController *const p = weak_panel ) {
+                                              [p hintAboutFilesystemChange];
+                                              DelayedFocusing req;
+                                              req.filename = first_name;
+                                              req.timeout = std::chrono::seconds{1};
+                                              [p scheduleDelayedFocusing:req];
+                                          }
+                                      });
+                                  });
+        }
 
         if( add_deselector ) {
             const auto deselector = std::make_shared<const DeselectorViaOpNotification>(target);

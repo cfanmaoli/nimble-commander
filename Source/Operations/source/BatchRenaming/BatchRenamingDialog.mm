@@ -17,6 +17,7 @@ using namespace nc::base::keycodes;
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <memory>
 
 static NSString *_Nonnull const g_BatchRenamingDialogTableViewDataType =
     @"com.magnumbytes.nc.ops.BatchRenameSheetControllerPrivateTableViewDataType";
@@ -149,9 +150,79 @@ static NSString *_Nonnull const g_BatchRenamingDialogTableViewDataType =
 using SourceReverseMappingStorage =
     ankerl::unordered_dense::map<std::string, size_t, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>;
 
+namespace {
+
+void ComputeRenamedFilenames(const nc::ops::BatchRenamingScheme &_scheme,
+                             const std::vector<nc::ops::BatchRenamingScheme::FileInfo> &_infos,
+                             const SourceReverseMappingStorage &_source_map,
+                             const std::atomic<uint64_t> *_Nullable _latest_gen,
+                             uint64_t _expected_gen,
+                             std::vector<NSString *> &_out_names,
+                             std::vector<bool> &_out_valid,
+                             bool &_out_all_valid,
+                             bool &_out_cancelled)
+{
+    const size_t n = _infos.size();
+    _out_cancelled = false;
+    _out_names.clear();
+    _out_names.reserve(n);
+    std::vector<std::string> utf8_names;
+    utf8_names.reserve(n);
+
+    SourceReverseMappingStorage dest_reverse_mapping;
+    dest_reverse_mapping.reserve(n);
+
+    @autoreleasepool {
+        for( size_t index = 0; index != n; ++index ) {
+            if( _latest_gen != nullptr && (index & 255u) == 0 &&
+                _latest_gen->load(std::memory_order_acquire) != _expected_gen ) {
+                _out_cancelled = true;
+                return;
+            }
+            NSString *const renamed_name = _scheme.Rename(_infos[index], static_cast<int>(index)) ?: @"";
+            _out_names.emplace_back(renamed_name);
+            const char *const utf8 = renamed_name.UTF8String;
+            utf8_names.emplace_back(utf8 != nullptr ? utf8 : "");
+            dest_reverse_mapping.emplace(utf8_names.back(), index);
+        }
+    }
+
+    _out_valid.assign(n, true);
+    bool all_valid = true;
+    for( size_t index = 0; index != n; ++index ) {
+        if( _latest_gen != nullptr && (index & 255u) == 0 &&
+            _latest_gen->load(std::memory_order_acquire) != _expected_gen ) {
+            _out_cancelled = true;
+            return;
+        }
+        bool is_valid = true;
+        if( utf8_names[index].empty() ) {
+            is_valid = false;
+        }
+        else {
+            const auto source_reverse_it = _source_map.find(utf8_names[index]);
+            if( source_reverse_it != _source_map.end() && source_reverse_it->second != index )
+                is_valid = false;
+
+            const auto dest_reverse_it = dest_reverse_mapping.find(utf8_names[index]);
+            if( dest_reverse_it != dest_reverse_mapping.end() && dest_reverse_it->second != index )
+                is_valid = false;
+        }
+        if( !is_valid ) {
+            _out_valid[index] = false;
+            all_valid = false;
+        }
+    }
+    _out_all_valid = all_valid;
+}
+
+} // namespace
+
 @implementation NCOpsBatchRenamingDialog {
     std::vector<nc::ops::BatchRenamingScheme::FileInfo> m_FileInfos;
     SourceReverseMappingStorage m_SourceReverseMapping;
+    std::shared_ptr<const std::vector<nc::ops::BatchRenamingScheme::FileInfo>> m_FileInfosSnapshot;
+    std::shared_ptr<const SourceReverseMappingStorage> m_SourceReverseMappingSnapshot;
 
     std::vector<NSString *> m_RenamedNames;
     std::vector<bool> m_RowValid;
@@ -913,6 +984,8 @@ using SourceReverseMappingStorage =
 
 - (IBAction)OnCancel:(id _Nullable) [[maybe_unused]] _sender
 {
+    ++m_PreviewGeneration;
+    m_LatestGeneration->store(m_PreviewGeneration, std::memory_order_release);
     [self.window.sheetParent endSheet:self.window returnCode:NSModalResponseStop];
 }
 
@@ -922,6 +995,8 @@ using SourceReverseMappingStorage =
     m_SourceReverseMapping.reserve(m_FileInfos.size());
     for( size_t i = 0, e = m_FileInfos.size(); i != e; ++i )
         m_SourceReverseMapping.emplace(m_FileInfos[i].filename.UTF8String, i);
+    m_FileInfosSnapshot.reset();
+    m_SourceReverseMappingSnapshot.reset();
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *_Nonnull)tableView
@@ -976,56 +1051,6 @@ using SourceReverseMappingStorage =
     [self updateRenamedFilenames];
 }
 
-- (void)computeRenamedFilenamesForScheme:(const nc::ops::BatchRenamingScheme &)_scheme
-                               fileInfos:(const std::vector<nc::ops::BatchRenamingScheme::FileInfo> &)_infos
-                    sourceReverseMapping:(const SourceReverseMappingStorage &)_source_map
-                                outNames:(std::vector<NSString *> &)_out_names
-                                outValid:(std::vector<bool> &)_out_valid
-                             outAllValid:(bool &)_out_all_valid
-{
-    const size_t n = _infos.size();
-    _out_names.clear();
-    _out_names.reserve(n);
-    std::vector<std::string> utf8_names;
-    utf8_names.reserve(n);
-
-    SourceReverseMappingStorage dest_reverse_mapping;
-    dest_reverse_mapping.reserve(n);
-
-    @autoreleasepool {
-        for( size_t index = 0; index != n; ++index ) {
-            NSString *const renamed_name = _scheme.Rename(_infos[index], static_cast<int>(index)) ?: @"";
-            _out_names.emplace_back(renamed_name);
-            const char *const utf8 = renamed_name.UTF8String;
-            utf8_names.emplace_back(utf8 != nullptr ? utf8 : "");
-            dest_reverse_mapping.emplace(utf8_names.back(), index);
-        }
-    }
-
-    _out_valid.assign(n, true);
-    bool all_valid = true;
-    for( size_t index = 0; index != n; ++index ) {
-        bool is_valid = true;
-        if( utf8_names[index].empty() ) {
-            is_valid = false;
-        }
-        else {
-            const auto source_reverse_it = _source_map.find(utf8_names[index]);
-            if( source_reverse_it != _source_map.end() && source_reverse_it->second != index )
-                is_valid = false;
-
-            const auto dest_reverse_it = dest_reverse_mapping.find(utf8_names[index]);
-            if( dest_reverse_it != dest_reverse_mapping.end() && dest_reverse_it->second != index )
-                is_valid = false;
-        }
-        if( !is_valid ) {
-            _out_valid[index] = false;
-            all_valid = false;
-        }
-    }
-    _out_all_valid = all_valid;
-}
-
 - (nc::ops::BatchRenamingScheme)buildCurrentSchemeWithError:(bool *_Nullable)_out_error
 {
     using namespace nc::ops;
@@ -1066,12 +1091,9 @@ using SourceReverseMappingStorage =
     std::vector<NSString *> renamed_names;
     std::vector<bool> row_valid;
     bool all_valid = true;
-    [self computeRenamedFilenamesForScheme:br
-                                 fileInfos:m_FileInfos
-                      sourceReverseMapping:m_SourceReverseMapping
-                                  outNames:renamed_names
-                                  outValid:row_valid
-                               outAllValid:all_valid];
+    bool cancelled = false;
+    ComputeRenamedFilenames(
+        br, m_FileInfos, m_SourceReverseMapping, nullptr, gen, renamed_names, row_valid, all_valid, cancelled);
 
     m_HasSyntaxError = false;
     m_RenamedNames = std::move(renamed_names);
@@ -1102,28 +1124,41 @@ using SourceReverseMappingStorage =
 
     __weak NCOpsBatchRenamingDialog *const weak_self = self;
     const auto latest_gen = m_LatestGeneration;
-    const auto infos_copy = m_FileInfos;
-    const auto source_map_copy = m_SourceReverseMapping;
 
-    dispatch_to_main_queue_after(std::chrono::milliseconds{60}, [=] {
+    // Defer snapshotting until after the 60ms debounce so rapid typing performs zero deep copies
+    // on the main thread, and reuse immutable snapshots across unchanged file lists.
+    dispatch_to_main_queue_after(std::chrono::milliseconds{60}, [weak_self, latest_gen, gen, br] {
         if( latest_gen->load(std::memory_order_acquire) != gen )
             return;
-        dispatch_to_background([=] {
+        NCOpsBatchRenamingDialog *const me_main = weak_self;
+        if( me_main == nil )
+            return;
+        if( !me_main->m_FileInfosSnapshot )
+            me_main->m_FileInfosSnapshot =
+                std::make_shared<const std::vector<nc::ops::BatchRenamingScheme::FileInfo>>(me_main->m_FileInfos);
+        if( !me_main->m_SourceReverseMappingSnapshot )
+            me_main->m_SourceReverseMappingSnapshot =
+                std::make_shared<const SourceReverseMappingStorage>(me_main->m_SourceReverseMapping);
+        const auto infos_snap = me_main->m_FileInfosSnapshot;
+        const auto source_map_snap = me_main->m_SourceReverseMappingSnapshot;
+
+        dispatch_to_background([weak_self, latest_gen, gen, br, infos_snap, source_map_snap] {
             if( latest_gen->load(std::memory_order_acquire) != gen )
                 return;
             std::vector<NSString *> renamed_names;
             std::vector<bool> row_valid;
             bool all_valid = true;
-            NCOpsBatchRenamingDialog *const me_bg = weak_self;
-            if( me_bg == nil )
-                return;
-            [me_bg computeRenamedFilenamesForScheme:br
-                                          fileInfos:infos_copy
-                               sourceReverseMapping:source_map_copy
-                                           outNames:renamed_names
-                                           outValid:row_valid
-                                        outAllValid:all_valid];
-            if( latest_gen->load(std::memory_order_acquire) != gen )
+            bool cancelled = false;
+            ComputeRenamedFilenames(br,
+                                    *infos_snap,
+                                    *source_map_snap,
+                                    latest_gen.get(),
+                                    gen,
+                                    renamed_names,
+                                    row_valid,
+                                    all_valid,
+                                    cancelled);
+            if( cancelled || latest_gen->load(std::memory_order_acquire) != gen )
                 return;
             dispatch_to_main_queue([weak_self,
                                     latest_gen,
@@ -1342,6 +1377,8 @@ using SourceReverseMappingStorage =
         return false;
 
     // don't forget to swap items in ALL containers!
+    ++m_PreviewGeneration;
+    m_LatestGeneration->store(m_PreviewGeneration, std::memory_order_release);
     std::swap(m_FileInfos[drag_to], m_FileInfos[drag_from]);
     std::swap(m_RenamedNames[drag_to], m_RenamedNames[drag_from]);
     std::swap(m_RowValid[drag_to], m_RowValid[drag_from]);
@@ -1414,6 +1451,8 @@ using SourceReverseMappingStorage =
     }
 
     // don't forget to erase items in ALL containers!
+    ++m_PreviewGeneration;
+    m_LatestGeneration->store(m_PreviewGeneration, std::memory_order_release);
     m_FileInfos.erase(std::next(m_FileInfos.begin(), _index));
     m_RenamedNames.erase(std::next(m_RenamedNames.begin(), _index));
     m_RowValid.erase(std::next(m_RowValid.begin(), _index));

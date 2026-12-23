@@ -9,6 +9,7 @@
 #include <NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.h>
 #include <NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.h>
 #include <NimbleCommander/States/FilePanels/PanelOverlay.h>
+#include <NimbleCommander/States/FilePanels/Views/FileCollectorOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/FilePanelMainSplitView.h>
 #include <Utility/FSEventsDirUpdateImpl.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
@@ -19,6 +20,7 @@
 #include <Cocoa/Cocoa.h>
 #include <chrono>
 #include <fstream>
+#include <numeric>
 #include <sys/dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -699,4 +701,100 @@ TEST_CASE(PREFIX "FileCollectorWatcher caps directory watches and never blocks o
         const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
         CHECK(elapsed_ms < 200);
     }
+}
+
+@interface FileCollectorOverlay (Wave4TestAccess)
+- (std::vector<VFSListingItem>)fetchValidListingItemsForIndices:(const std::vector<size_t> &)_model_indices
+                                                      leadIndex:(std::optional<size_t>)_lead_index
+                                                       leadItem:(VFSListingItem *)_out_lead
+                                                   skippedCount:(size_t *)_out_skipped;
+- (void)teardownOverlay;
+@end
+
+TEST_CASE(PREFIX "FileCollectorStorage LoadFromDisk deduplicates short SSO paths safely")
+{
+    const TempTestDir tmp;
+    const auto json_path = tmp.directory / "sso_paths.json";
+    std::string items_json;
+    for( int pass = 0; pass < 2; ++pass ) {
+        for( int i = 0; i < 50; ++i ) {
+            if( !items_json.empty() )
+                items_json += ',';
+            items_json += R"({"path":"/a/)" + std::to_string(i) + R"(","is_dir":false,"size":)" + std::to_string(i) +
+                          R"(,"added_at":1})";
+        }
+    }
+    const std::string doc = R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[)" +
+                            items_json + R"(]}]})";
+    {
+        std::ofstream ofs(json_path, std::ios::binary | std::ios::trunc);
+        REQUIRE(ofs.is_open());
+        ofs << doc;
+    }
+
+    FileCollectorStorage reloaded(json_path, "Default", false);
+    const auto snap = reloaded.ActiveCollectionSnapshot();
+    REQUIRE(snap != nullptr);
+    REQUIRE(snap->items.size() == 50);
+    for( size_t i = 0; i < 50; ++i ) {
+        CHECK(snap->items[i].path == "/a/" + std::to_string(i));
+        CHECK(snap->items[i].directory == "/a/");
+        CHECK(snap->items[i].filename == std::to_string(i));
+    }
+}
+
+TEST_CASE(PREFIX "FileCollectorOverlay preserves per-item directories above 256 items")
+{
+    const TempTestDir tmp;
+    constexpr size_t kItemCount = 300;
+    constexpr size_t kDirCount = 3;
+    std::vector<CollectedItemInput> inputs;
+    inputs.reserve(kItemCount);
+    for( size_t i = 0; i < kItemCount; ++i ) {
+        const auto dir = tmp.directory / ("d" + std::to_string(i % kDirCount));
+        const auto file = TouchFile(dir / ("file_" + std::to_string(i) + ".txt"), "data");
+        inputs.push_back(CollectedItemInput{
+            .path = file.string(),
+            .is_dir = false,
+            .size = 4,
+            .status = CollectedItemStatus::Valid,
+        });
+    }
+
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "multi_dir.json", "Default", false);
+    storage->AddItems(storage->ActiveCollectionId(), inputs);
+
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 480, 320)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes];
+        weak_overlay = overlay;
+        [overlay reloadAll];
+
+        std::vector<size_t> indices(kItemCount);
+        std::ranges::iota(indices, size_t{0});
+        constexpr size_t kLeadIdx = 179;
+        VFSListingItem lead;
+        size_t skipped = 999;
+        const auto listing_items = [overlay fetchValidListingItemsForIndices:indices
+                                                                   leadIndex:kLeadIdx
+                                                                    leadItem:&lead
+                                                                skippedCount:&skipped];
+        CHECK(skipped == 0);
+        REQUIRE(listing_items.size() == kItemCount);
+        for( size_t i = 0; i < kItemCount; ++i ) {
+            const std::string expected_dir = (tmp.directory / ("d" + std::to_string(i % kDirCount))).string() + "/";
+            const std::string expected_path = expected_dir + "file_" + std::to_string(i) + ".txt";
+            CHECK(listing_items[i].Directory() == expected_dir);
+            CHECK(listing_items[i].Path() == expected_path);
+        }
+        REQUIRE(static_cast<bool>(lead));
+        CHECK(lead.Path() == inputs[kLeadIdx].path);
+        [overlay teardownOverlay];
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
 }

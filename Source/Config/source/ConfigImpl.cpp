@@ -40,13 +40,20 @@ ConfigImpl::ConfigImpl(std::string_view _default_document,
         }
     }
 
-    m_OverwritesStorage->SetExternalChangeCallback([this] { OverwritesDidChange(); });
+    m_OverwritesStorage->SetExternalChangeCallback([this, gate = m_LifetimeGate] {
+        if( !gate->TryEnter() )
+            return;
+        const auto leave = at_scope_end([gate] { gate->Leave(); });
+        OverwritesDidChange();
+    });
 }
 
 ConfigImpl::~ConfigImpl()
 {
-    m_Alive->store(false, std::memory_order_release);
     m_OverwritesStorage->SetExternalChangeCallback(nullptr);
+    std::unique_lock lock{m_LifetimeGate->mutex};
+    m_LifetimeGate->alive = false;
+    m_LifetimeGate->cv.wait(lock, [&] { return m_LifetimeGate->active == 0; });
 }
 
 bool ConfigImpl::Has(std::string_view _path) const
@@ -405,9 +412,11 @@ void ConfigImpl::MarkDirty()
     m_Dirty.store(true, std::memory_order_seq_cst);
     bool expected = false;
     if( m_WriteScheduled.compare_exchange_strong(expected, true, std::memory_order_seq_cst) ) {
-        m_OverwritesDumpExecutor->Execute([this, alive = m_Alive] {
-            if( alive->load(std::memory_order_acquire) )
-                WriteOverwrites();
+        m_OverwritesDumpExecutor->Execute([this, gate = m_LifetimeGate] {
+            if( !gate->TryEnter() )
+                return;
+            const auto leave = at_scope_end([gate] { gate->Leave(); });
+            WriteOverwrites();
         });
     }
 }
@@ -454,17 +463,19 @@ void ConfigImpl::ResetToDefaults()
 
 void ConfigImpl::Commit()
 {
-    if( m_Dirty.load(std::memory_order_seq_cst) || m_WriteScheduled.load(std::memory_order_seq_cst) ) {
-        WriteOverwrites();
-    }
+    // Always acquire m_WriteMutex inside WriteOverwrites() so Commit() never returns early while
+    // another thread is mid-write with both m_Dirty and m_WriteScheduled temporarily false.
+    WriteOverwrites();
 }
 
 void ConfigImpl::OverwritesDidChange()
 {
     if( !m_ReadScheduled.test_and_set() ) {
-        m_OverwritesReloadExecutor->Execute([this, alive = m_Alive] {
-            if( alive->load(std::memory_order_acquire) )
-                ReloadOverwrites();
+        m_OverwritesReloadExecutor->Execute([this, gate = m_LifetimeGate] {
+            if( !gate->TryEnter() )
+                return;
+            const auto leave = at_scope_end([gate] { gate->Leave(); });
+            ReloadOverwrites();
         });
     }
 }

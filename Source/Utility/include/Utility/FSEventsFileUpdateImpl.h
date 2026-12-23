@@ -4,6 +4,7 @@
 #include <CoreServices/CoreServices.h>
 #include <ankerl/unordered_dense.h>
 #include <atomic>
+#include <condition_variable>
 #include <vector>
 #include <optional>
 #include <mutex>
@@ -41,6 +42,40 @@ private:
     };
     struct AsyncContext {
         FSEventsFileUpdateImpl *me = nullptr;
+        std::mutex gate_mutex;
+        std::condition_variable gate_cv;
+        bool alive = true;
+        size_t active_bg = 0;
+        size_t active_main = 0;
+
+        bool TryEnterBg() noexcept
+        {
+            const std::lock_guard lock{gate_mutex};
+            if( !alive )
+                return false;
+            ++active_bg;
+            return true;
+        }
+        void LeaveBg() noexcept
+        {
+            const std::lock_guard lock{gate_mutex};
+            if( --active_bg == 0 && !alive )
+                gate_cv.notify_all();
+        }
+        bool TryEnterMain() noexcept
+        {
+            const std::lock_guard lock{gate_mutex};
+            if( !alive )
+                return false;
+            ++active_main;
+            return true;
+        }
+        void LeaveMain() noexcept
+        {
+            const std::lock_guard lock{gate_mutex};
+            if( --active_main == 0 && !alive )
+                gate_cv.notify_all();
+        }
     };
     struct PathHash {
         using is_transparent = void;

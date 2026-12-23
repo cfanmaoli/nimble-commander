@@ -99,10 +99,15 @@ void ExecuteExternalTool::RunExtTool(std::shared_ptr<Payload> _payload)
         [_payload->target requestTerminalExecutionWithFullPath:path andArguments:args];
     }
     else if( startup_mode == ExternalTool::StartupMode::RunDeatached ) {
-        dispatch_to_background([_payload] {
-            const std::expected<pid_t, std::string> result = _payload->exec.StartDetached();
+        // Build arguments synchronously on the main thread while panel models are valid, and pass
+        // only value-copied data to the background queue (never data::Model* or NSView*).
+        ExternalTool tool = _payload->tool;
+        std::vector<std::string> args = _payload->exec.BuildArguments();
+        dispatch_to_background([tool = std::move(tool), args = std::move(args)]() mutable {
+            const std::expected<pid_t, std::string> result =
+                ExternalToolExecution::StartDetached(tool, std::move(args));
             if( !result.has_value() ) {
-                const std::string title = _payload->tool.m_Title;
+                const std::string title = tool.m_Title;
                 const std::string &err = result.error();
                 dispatch_to_main_queue([title, err] {
                     NCAlert *const alert = [[NCAlert alloc] init];

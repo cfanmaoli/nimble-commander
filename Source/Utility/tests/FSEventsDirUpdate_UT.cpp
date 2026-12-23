@@ -5,7 +5,11 @@
 #include <Base/algo.h>
 #include <Base/dispatch_cpp.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <atomic>
+#include <condition_variable>
 #include <fcntl.h>
+#include <mutex>
+#include <thread>
 
 namespace {
 
@@ -268,6 +272,60 @@ TEST_CASE(PREFIX "Many watch tickets add and remove cleanly")
     }
     for( const auto t : tickets )
         impl.RemoveWatchPathWithTicket(t);
+}
+
+TEST_CASE(PREFIX "Concurrent AddWatchPath on same new directory both observe immediate creation")
+{
+    const TempTestDir tmp_dir;
+    FSEventsDirUpdateImpl impl;
+    std::atomic<int> ready{0};
+    std::mutex start_mutex;
+    std::condition_variable start_cv;
+    bool go = false;
+    std::atomic<int> fired_a{0};
+    std::atomic<int> fired_b{0};
+    uint64_t ticket_a = FSEventsDirUpdate::no_ticket;
+    uint64_t ticket_b = FSEventsDirUpdate::no_ticket;
+
+    auto wait_start = [&] {
+        ready.fetch_add(1, std::memory_order_acq_rel);
+        std::unique_lock lock{start_mutex};
+        start_cv.wait(lock, [&] { return go; });
+    };
+
+    std::thread t1([&] {
+        wait_start();
+        ticket_a =
+            impl.AddWatchPath(tmp_dir.directory.c_str(), [&] { fired_a.fetch_add(1, std::memory_order_relaxed); });
+    });
+    std::thread t2([&] {
+        wait_start();
+        ticket_b =
+            impl.AddWatchPath(tmp_dir.directory.c_str(), [&] { fired_b.fetch_add(1, std::memory_order_relaxed); });
+    });
+    while( ready.load(std::memory_order_acquire) < 2 )
+        std::this_thread::yield();
+    {
+        const std::lock_guard lock{start_mutex};
+        go = true;
+    }
+    start_cv.notify_all();
+    t1.join();
+    t2.join();
+
+    const auto cleanup = at_scope_end([&] {
+        if( ticket_a != FSEventsDirUpdate::no_ticket )
+            impl.RemoveWatchPathWithTicket(ticket_a);
+        if( ticket_b != FSEventsDirUpdate::no_ticket )
+            impl.RemoveWatchPathWithTicket(ticket_b);
+    });
+    REQUIRE(ticket_a != FSEventsDirUpdate::no_ticket);
+    REQUIRE(ticket_b != FSEventsDirUpdate::no_ticket);
+
+    touch(tmp_dir.directory / "concurrent_create.txt");
+    REQUIRE(runMainLoopUntilExpectationOrTimeout(5s, [&] {
+        return fired_a.load(std::memory_order_relaxed) >= 1 && fired_b.load(std::memory_order_relaxed) >= 1;
+    }));
 }
 
 void touch(const std::string &_path)

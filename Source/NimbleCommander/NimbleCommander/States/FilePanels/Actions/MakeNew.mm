@@ -102,7 +102,7 @@ static std::string FindSuitableName(const std::string &_initial, const VFSListin
             existing_folded.emplace(std::move(folded));
         }
         else if( NSString *const ns = _listing.FilenameNS(i) ) {
-            if( const char *const utf8 = ns.lowercaseString.UTF8String )
+            if( const char *const utf8 = ns.precomposedStringWithCanonicalMapping.lowercaseString.UTF8String )
                 existing_folded.emplace(utf8);
         }
     }
@@ -113,7 +113,7 @@ static std::string FindSuitableName(const std::string &_initial, const VFSListin
         if( is_ascii )
             return folded;
         NSString *const ns = [NSString stringWithUTF8StdString:_candidate];
-        if( const char *const utf8 = ns.lowercaseString.UTF8String )
+        if( const char *const utf8 = ns.precomposedStringWithCanonicalMapping.lowercaseString.UTF8String )
             return utf8;
         return _candidate;
     };

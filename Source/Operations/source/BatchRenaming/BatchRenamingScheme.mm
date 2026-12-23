@@ -804,9 +804,14 @@ NSString *BatchRenamingScheme::DoSearchReplace(const ReplaceOptions &_opts, NSSt
                                                      range:range
                                               withTemplate:_opts.replace_with];
         }
-        const NSRange match = [regex rangeOfFirstMatchInString:_source options:0 range:range];
-        if( match.location != NSNotFound )
-            return [_source stringByReplacingCharactersInRange:match withString:_opts.replace_with];
+        NSTextCheckingResult *const match = [regex firstMatchInString:_source options:0 range:range];
+        if( match != nil ) {
+            NSString *const replacement = [regex replacementStringForResult:match
+                                                                   inString:_source
+                                                                     offset:0
+                                                                   template:_opts.replace_with];
+            return [_source stringByReplacingCharactersInRange:match.range withString:replacement];
+        }
         return _source;
     }
 

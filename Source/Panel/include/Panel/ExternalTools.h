@@ -189,6 +189,9 @@ public:
     // (StartDetachedFork)
     std::expected<pid_t, std::string> StartDetached();
 
+    [[nodiscard]] static std::expected<pid_t, std::string> StartDetached(const ExternalTool &_et,
+                                                                         std::vector<std::string> _args);
+
     [[nodiscard]] std::expected<pid_t, std::string> StartDetachedFork() const;
 
     std::expected<pid_t, std::string> StartDetachedUI();

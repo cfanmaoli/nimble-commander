@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
+#include <limits>
 
 namespace nc::vfs::webdav {
 
@@ -26,25 +27,35 @@ size_t ReadBuffer::Size() const noexcept
 void ReadBuffer::Grow(size_t _min_capacity) noexcept
 {
     size_t new_capacity = std::max(m_Capacity, m_DefaultCapacity);
-    while( new_capacity < _min_capacity )
+    while( new_capacity < _min_capacity ) {
+        if( new_capacity > std::numeric_limits<size_t>::max() / 2 ) {
+            new_capacity = _min_capacity;
+            break;
+        }
         new_capacity *= 2;
+    }
     assert(_min_capacity <= new_capacity);
+    auto *const new_bytes = static_cast<uint8_t *>(std::realloc(m_Bytes, new_capacity));
+    if( new_bytes == nullptr )
+        std::abort();
+    m_Bytes = new_bytes;
     m_Capacity = new_capacity;
-    m_Bytes = static_cast<uint8_t *>(std::realloc(m_Bytes, m_Capacity));
 }
 
 void ReadBuffer::PushBack(const void *_data, size_t _size) noexcept
 {
     if( _size == 0 )
         return;
-    if( m_Size + _size > m_Capacity ) {
+    if( _size > std::numeric_limits<size_t>::max() - m_Size )
+        std::abort();
+    if( _size > m_Capacity - m_Size ) {
         if( m_Head > 0 ) {
             const size_t active = m_Size - m_Head;
             std::memmove(m_Bytes, m_Bytes + m_Head, active);
             m_Head = 0;
             m_Size = active;
         }
-        if( m_Size + _size > m_Capacity )
+        if( _size > m_Capacity - m_Size )
             Grow(m_Size + _size);
     }
 

@@ -746,10 +746,19 @@ std::vector<std::string> ExternalToolExecution::BuildArguments() const
     return result;
 }
 
+namespace {
+
+bool IsBundlePath(const std::string &_path)
+{
+    NSBundle *const b = [NSBundle bundleWithPath:[NSString stringWithUTF8StdString:_path]];
+    return b != nil;
+}
+
+} // namespace
+
 bool ExternalToolExecution::IsBundle() const
 {
-    NSBundle *const b = [NSBundle bundleWithPath:[NSString stringWithUTF8StdString:m_ET.m_ExecutablePath]];
-    return b != nil;
+    return IsBundlePath(m_ET.m_ExecutablePath);
 }
 
 ExternalTool::StartupMode ExternalToolExecution::DeduceStartupMode() const
@@ -794,20 +803,11 @@ std::filesystem::path ExternalToolExecution::ExecutablePath() const
     return m_ET.m_ExecutablePath; // TODO: whereis?
 }
 
-std::expected<pid_t, std::string> ExternalToolExecution::StartDetached()
-{
-    // TODO: relative path from env?
-    if( IsBundle() )
-        return StartDetachedUI();
-    else
-        return StartDetachedFork();
-}
+namespace {
 
-std::expected<pid_t, std::string> ExternalToolExecution::StartDetachedFork() const
+std::expected<pid_t, std::string> StartDetachedForkImpl(const ExternalTool &_et, const std::vector<std::string> &_args)
 {
-    const auto args = BuildArguments();
-
-    const int pid = nc::utility::RunDetachedProcess(m_ET.m_ExecutablePath, args);
+    const int pid = nc::utility::RunDetachedProcess(_et.m_ExecutablePath, _args);
     if( pid < 0 ) {
         return std::unexpected(Error{Error::POSIX, errno}.LocalizedFailureReason());
     }
@@ -815,17 +815,15 @@ std::expected<pid_t, std::string> ExternalToolExecution::StartDetachedFork() con
     return pid;
 }
 
-std::expected<pid_t, std::string> ExternalToolExecution::StartDetachedUI()
+std::expected<pid_t, std::string> StartDetachedUIImpl(const ExternalTool &_et, const std::vector<std::string> &_args)
 {
-    NSURL *const app_url = [NSURL fileURLWithPath:[NSString stringWithUTF8StdString:m_ET.m_ExecutablePath]];
-
-    const auto args = BuildArguments();
+    NSURL *const app_url = [NSURL fileURLWithPath:[NSString stringWithUTF8StdString:_et.m_ExecutablePath]];
 
     NSMutableArray *const params_urls = [NSMutableArray new];
     NSMutableArray *const params_args = [NSMutableArray new];
     const bool allow_urls =
-        m_ET.m_GUIArgumentInterpretation == ExternalTool::GUIArgumentInterpretation::PassExistingPathsAsURLs;
-    for( auto &s : args ) {
+        _et.m_GUIArgumentInterpretation == ExternalTool::GUIArgumentInterpretation::PassExistingPathsAsURLs;
+    for( const auto &s : _args ) {
         if( allow_urls && !s.empty() && s.front() == '/' && std::filesystem::exists(s) ) {
             // Add as a URL/document
             [params_urls addObject:[NSURL fileURLWithPath:[NSString stringWithUTF8StdString:s]]];
@@ -872,8 +870,7 @@ std::expected<pid_t, std::string> ExternalToolExecution::StartDetachedUI()
     const bool done = ctx->cv.wait_for(lk, std::chrono::seconds{10}, [&] { return ctx->done; });
 
     if( !done ) {
-        return std::unexpected<std::string>(
-            fmt::format("Failed to start '{}' due to a timeout", m_ET.m_ExecutablePath));
+        return std::unexpected<std::string>(fmt::format("Failed to start '{}' due to a timeout", _et.m_ExecutablePath));
     }
 
     if( ctx->app ) {
@@ -885,6 +882,31 @@ std::expected<pid_t, std::string> ExternalToolExecution::StartDetachedUI()
     }
 
     abort(); // internal logic error
+}
+
+} // namespace
+
+std::expected<pid_t, std::string> ExternalToolExecution::StartDetached(const ExternalTool &_et,
+                                                                       std::vector<std::string> _args)
+{
+    if( IsBundlePath(_et.m_ExecutablePath) )
+        return StartDetachedUIImpl(_et, _args);
+    return StartDetachedForkImpl(_et, _args);
+}
+
+std::expected<pid_t, std::string> ExternalToolExecution::StartDetached()
+{
+    return StartDetached(m_ET, BuildArguments());
+}
+
+std::expected<pid_t, std::string> ExternalToolExecution::StartDetachedFork() const
+{
+    return StartDetachedForkImpl(m_ET, BuildArguments());
+}
+
+std::expected<pid_t, std::string> ExternalToolExecution::StartDetachedUI()
+{
+    return StartDetachedUIImpl(m_ET, BuildArguments());
 }
 
 } // namespace nc::panel

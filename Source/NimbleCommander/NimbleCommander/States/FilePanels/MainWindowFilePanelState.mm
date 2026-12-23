@@ -255,38 +255,32 @@ static NSString *TitleForData(const data::Model *_data);
     left_panel_desired_paths.emplace_back(nc::base::CommonPaths::StartupCWD());
     right_panel_desired_paths.emplace_back(nc::base::CommonPaths::StartupCWD());
 
-    const auto try_to_load = [](std::shared_ptr<std::vector<std::string>> _paths, PanelController *_panel) {
-        if( !_paths || _paths->empty() || _panel == nil )
-            return;
-        __weak PanelController *const weak_panel = _panel;
-        auto attempt_fn = std::make_shared<std::function<void(size_t)>>();
-        *attempt_fn = [_paths, weak_panel, attempt_fn](size_t _i) {
-            PanelController *const p = weak_panel;
-            if( p == nil || _i >= _paths->size() ) {
-                *attempt_fn = nullptr;
+    static void (*const try_to_load)(std::shared_ptr<std::vector<std::string>>, __weak PanelController *, size_t) =
+        [](std::shared_ptr<std::vector<std::string>> _paths, __weak PanelController *_weak_panel, size_t _index) {
+            PanelController *const p = _weak_panel;
+            if( p == nil || !_paths || _index >= _paths->size() )
                 return;
-            }
             auto req = std::make_shared<DirectoryChangeRequest>();
-            req->RequestedDirectory = (*_paths)[_i];
+            req->RequestedDirectory = (*_paths)[_index];
             req->VFS = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
             req->PerformAsynchronous = true;
-            req->LoadingResultCallback = [_paths, _i, attempt_fn](const std::expected<void, Error> &_r) {
-                if( _r || _i + 1 >= _paths->size() ) {
-                    *attempt_fn = nullptr;
+            auto expected_epoch = std::make_shared<uint64_t>(0);
+            req->LoadingResultEpoch = expected_epoch;
+            req->LoadingResultCallback = [_paths, _weak_panel, _index, expected_epoch](
+                                             const std::expected<void, Error> &_r) {
+                if( _r || _r.error() == Error{Error::POSIX, ECANCELED} || _index + 1 >= _paths->size() )
                     return;
-                }
-                dispatch_to_main_queue([attempt_fn, _i] {
-                    if( *attempt_fn )
-                        (*attempt_fn)(_i + 1);
+                dispatch_to_main_queue([_paths, _weak_panel, _index, expected_epoch] {
+                    if( PanelController *const p2 = _weak_panel; p2 != nil && p2.navigationEpoch == *expected_epoch )
+                        try_to_load(_paths, _weak_panel, _index + 1);
                 });
             };
-            [p GoToDirWithContext:req];
+            if( const auto sync_rc = [p GoToDirWithContext:req]; !sync_rc )
+                try_to_load(_paths, _weak_panel, _index + 1);
         };
-        (*attempt_fn)(0);
-    };
 
-    try_to_load(std::make_shared<std::vector<std::string>>(std::move(left_panel_desired_paths)), left_controller);
-    try_to_load(std::make_shared<std::vector<std::string>>(std::move(right_panel_desired_paths)), right_controller);
+    try_to_load(std::make_shared<std::vector<std::string>>(std::move(left_panel_desired_paths)), left_controller, 0);
+    try_to_load(std::make_shared<std::vector<std::string>>(std::move(right_panel_desired_paths)), right_controller, 0);
 }
 
 - (void)CreateControls

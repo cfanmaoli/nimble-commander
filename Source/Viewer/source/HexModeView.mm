@@ -1164,6 +1164,16 @@ enum class HexSelectionOrigin : uint8_t {
     auto probe_instant = m_Layout->FindRowToScrollWithGlobalOffset(_offset);
 
     if( probe_instant != std::nullopt ) {
+        if( m_AsyncWindowMoveInFlight ) {
+            ++m_AsyncWindowMoveGen;
+            m_AsyncWindowMoveInFlight = false;
+            if( [self.delegate
+                    respondsToSelector:@selector(hexModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+                [self.delegate hexModeView:self
+                    requestsAsyncBackendWindowMovementAt:static_cast<int64_t>(m_Backend->FilePos())
+                                              completion:nil];
+            }
+        }
         m_Layout->SetOffset({.row = *probe_instant, .smooth = 0.});
         [self setNeedsDisplay:true];
         [self scrollPositionDidChange];
@@ -1185,10 +1195,10 @@ enum class HexSelectionOrigin : uint8_t {
                 requestsAsyncBackendWindowMovementAt:desired_wnd_pos
                                           completion:^(std::expected<void, nc::Error> _rc) {
                                             NCViewerHexModeView *const me = weak_self;
-                                            if( me == nil )
+                                            if( me == nil || move_gen != me->m_AsyncWindowMoveGen )
                                                 return;
                                             me->m_AsyncWindowMoveInFlight = false;
-                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                            if( !_rc )
                                                 return;
                                             [me rebuildWorkingSetAndFrame];
                                             auto second_probe = me->m_Layout->FindRowToScrollWithGlobalOffset(_offset);
@@ -1298,10 +1308,10 @@ enum class HexSelectionOrigin : uint8_t {
                 requestsAsyncBackendWindowMovementAt:desired_window_offset
                                           completion:^(std::expected<void, nc::Error> _rc) {
                                             NCViewerHexModeView *const me = weak_self;
-                                            if( me == nil )
+                                            if( me == nil || move_gen != me->m_AsyncWindowMoveGen )
                                                 return;
                                             me->m_AsyncWindowMoveInFlight = false;
-                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                            if( !_rc )
                                                 return;
                                             [me rebuildWorkingSetAndFrame];
                                             auto new_offset =
@@ -1372,10 +1382,10 @@ enum class HexSelectionOrigin : uint8_t {
                 requestsAsyncBackendWindowMovementAt:desired_window_offset
                                           completion:^(std::expected<void, nc::Error> _rc) {
                                             NCViewerHexModeView *const me = weak_self;
-                                            if( me == nil )
+                                            if( me == nil || move_gen != me->m_AsyncWindowMoveGen )
                                                 return;
                                             me->m_AsyncWindowMoveInFlight = false;
-                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                            if( !_rc )
                                                 return;
                                             [me rebuildWorkingSetAndFrame];
                                             auto new_offset =

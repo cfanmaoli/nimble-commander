@@ -64,15 +64,27 @@ TEST_CASE(PREFIX "structure-preserving initials keep digits, spaces, and separat
     CHECK(PinyinInitialsPreservingNonIdeographs(u"").empty());
 }
 
-TEST_CASE(PREFIX "bounded LRU keeps returned references valid across >10k entries")
+TEST_CASE(PREFIX "bounded LRU handles eviction past capacity and small-batch stability")
 {
     const PinyinInitials &first_ref = PinyinInitialsWithSources(@"测试文件_0");
     CHECK(first_ref.text == "cswj");
-    for( int i = 1; i <= 10000; ++i ) {
+    for( int i = 1; i <= 1000; ++i ) {
         NSString *const name = [NSString stringWithFormat:@"测试文件_%d", i];
         CHECK(PinyinInitialsForText(name) == "cswj");
     }
     CHECK(first_ref.text == "cswj");
+
+    // Push past the 32768-entry cap for both compact and preserving caches without retaining evicted refs.
+    for( int i = 0; i < 33000; ++i ) {
+        NSString *const name = [NSString stringWithFormat:@"测%d", i];
+        CHECK(PinyinInitialsForText(name) == "c");
+        const std::u16string folded = u"测" + std::u16string{static_cast<char16_t>('0' + (i % 10))};
+        if( i < 512 )
+            CHECK(PinyinInitialsPreservingNonIdeographs(folded) ==
+                  std::u16string{u'c', static_cast<char16_t>('0' + (i % 10))});
+    }
+    CHECK(PinyinInitialsForText(@"测试文件_0") == "cswj");
+    CHECK(PinyinInitialsPreservingNonIdeographs(u"文件 › 拷贝 2026") == u"wj › kb 2026");
     CHECK(PinyinInitialsForText(@"纯英文文件名_abc") == "cywwjmabc");
     CHECK(PinyinInitialsForText(@"plain_ascii_only").empty());
 }

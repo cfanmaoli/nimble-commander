@@ -763,10 +763,16 @@ NSImage *IconForExtensionCached(const std::string_view _filename, const bool _is
     [self cancelInspection];
 
     m_Result = nc::vfs::ArchiveInspectionResult{};
+    // Keep previous trees alive until after reloadData so cached NCArchiveOutlineNode raw pointers
+    // cannot dangle during AppKit's reload teardown.
+    auto prev_full = std::move(m_FullTree);
+    auto prev_filtered = std::move(m_FilteredTree);
     m_FullTree = ArchiveTree{};
     m_FilteredTree.reset();
     m_RootOutlineNode = nil;
     [m_OutlineView reloadData];
+    prev_filtered.reset();
+    prev_full = ArchiveTree{};
 
     if( !m_File || !m_File->File() ) {
         m_IsLoading = false;
@@ -836,8 +842,10 @@ NSImage *IconForExtensionCached(const std::string_view _filename, const bool _is
                     me->m_IsLoading = false;
                     [me->m_Spinner stopAnimation:nil];
                     me->m_Result = std::move(res);
+                    auto prev_full = std::move(me->m_FullTree);
                     me->m_FullTree = std::move(built_tree);
                     [me applyFilterAndReload];
+                    prev_full = ArchiveTree{};
                     [me updateHeaderForCurrentFile];
                     [me updateUIForResult];
                 });
@@ -874,12 +882,12 @@ NSImage *IconForExtensionCached(const std::string_view _filename, const bool _is
 - (void)applyFilterAndReload
 {
     using namespace nc::viewer;
+    auto prev_filtered = std::move(m_FilteredTree);
+    m_FilteredTree.reset();
     m_RootOutlineNode = nil;
 
     if( m_FullTree.root ) {
-        if( m_FilterQuery.empty() )
-            m_FilteredTree.reset();
-        else
+        if( !m_FilterQuery.empty() )
             m_FilteredTree = FilterArchiveTree(m_FullTree, m_FilterQuery);
 
         const ArchiveTree &active = [self activeTree];
@@ -888,11 +896,9 @@ NSImage *IconForExtensionCached(const std::string_view _filename, const bool _is
             m_RootOutlineNode.node = active.root.get();
         }
     }
-    else {
-        m_FilteredTree.reset();
-    }
 
     [m_OutlineView reloadData];
+    prev_filtered.reset();
     [self reExpandForCurrentState];
 }
 

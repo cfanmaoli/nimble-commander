@@ -308,6 +308,7 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
     else {
         m_ItemDirectoriesSet.clear();
         m_UniqueItemDirectories.clear();
+        m_DraggedDirPaths.clear();
     }
 
     if( _item.IsDir() ) {

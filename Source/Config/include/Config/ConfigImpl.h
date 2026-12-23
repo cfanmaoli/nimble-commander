@@ -5,10 +5,11 @@
 #include "Json.h"
 #include <Base/intrusive_ptr.h>
 #include <Base/UnorderedUtil.h>
+#include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <vector>
-#include <algorithm>
 #include "OverwritesStorage.h"
 #include "Executor.h"
 
@@ -105,12 +106,35 @@ private:
     ObserversStorage m_Observers;
     mutable std::mutex m_ObserversLock;
 
+    struct LifetimeGate {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool alive = true;
+        size_t active = 0;
+
+        bool TryEnter() noexcept
+        {
+            const std::lock_guard lock{mutex};
+            if( !alive )
+                return false;
+            ++active;
+            return true;
+        }
+
+        void Leave() noexcept
+        {
+            const std::lock_guard lock{mutex};
+            if( --active == 0 && !alive )
+                cv.notify_all();
+        }
+    };
+
     mutable std::mutex m_WriteMutex;
     std::atomic_ullong m_ObservationToken{1};
     std::atomic_bool m_Dirty{false};
     std::atomic_bool m_WriteScheduled{false};
     std::atomic_flag m_ReadScheduled{false};
-    std::shared_ptr<std::atomic_bool> m_Alive = std::make_shared<std::atomic_bool>(true);
+    std::shared_ptr<LifetimeGate> m_LifetimeGate = std::make_shared<LifetimeGate>();
 
     std::shared_ptr<OverwritesStorage> m_OverwritesStorage;
     std::shared_ptr<Executor> m_OverwritesDumpExecutor;

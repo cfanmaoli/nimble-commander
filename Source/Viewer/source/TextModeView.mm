@@ -487,10 +487,10 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
                 requestsAsyncBackendWindowMovementAt:desired_window_offset
                                           completion:^(std::expected<void, nc::Error> _rc) {
                                             NCViewerTextModeView *const me = weak_self;
-                                            if( me == nil )
+                                            if( me == nil || move_gen != me->m_AsyncWindowMoveGen )
                                                 return;
                                             me->m_AsyncWindowMoveInFlight = false;
-                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                            if( !_rc )
                                                 return;
                                             [me rebuildWorkingSetAndHighlightingAndFrame];
                                             me->m_VerticalLineOffset = FindEqualVerticalOffsetForRebuiltFrame(
@@ -564,10 +564,10 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
                 requestsAsyncBackendWindowMovementAt:desired_window_offset
                                           completion:^(std::expected<void, nc::Error> _rc) {
                                             NCViewerTextModeView *const me = weak_self;
-                                            if( me == nil )
+                                            if( me == nil || move_gen != me->m_AsyncWindowMoveGen )
                                                 return;
                                             me->m_AsyncWindowMoveInFlight = false;
-                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                            if( !_rc )
                                                 return;
                                             [me rebuildWorkingSetAndHighlightingAndFrame];
                                             me->m_VerticalLineOffset = FindEqualVerticalOffsetForRebuiltFrame(
@@ -876,7 +876,17 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     auto probe_instant =
         FindVerticalLineToScrollToBytesOffsetWithFrame(*m_Frame, *m_Backend, self.contentsSize, _offset);
     if( probe_instant != std::nullopt ) {
-        // great, can satisfy the request instantly
+        // great, can satisfy the request instantly; cancel any in-flight async window move.
+        if( m_AsyncWindowMoveInFlight ) {
+            ++m_AsyncWindowMoveGen;
+            m_AsyncWindowMoveInFlight = false;
+            if( [self.delegate
+                    respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+                [self.delegate textModeView:self
+                    requestsAsyncBackendWindowMovementAt:static_cast<int64_t>(m_Backend->FilePos())
+                                              completion:nil];
+            }
+        }
         m_VerticalLineOffset = *probe_instant;
         m_PxOffset.y = 0.;
         [self setNeedsDisplay:true];
@@ -903,10 +913,10 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
                 requestsAsyncBackendWindowMovementAt:desired_wnd_pos
                                           completion:^(std::expected<void, nc::Error> _rc) {
                                             NCViewerTextModeView *const me = weak_self;
-                                            if( me == nil )
+                                            if( me == nil || move_gen != me->m_AsyncWindowMoveGen )
                                                 return;
                                             me->m_AsyncWindowMoveInFlight = false;
-                                            if( !_rc || move_gen != me->m_AsyncWindowMoveGen )
+                                            if( !_rc )
                                                 return;
                                             [me rebuildWorkingSetAndHighlightingAndFrame];
                                             auto second_probe = FindVerticalLineToScrollToBytesOffsetWithFrame(

@@ -313,10 +313,11 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
     const size_t total = filenames.size();
     const size_t shown = std::min(total, g_MaxCompletionMenuItems);
     const bool use_custom_icons = _listing.Host()->IsNativeFS() && shown <= g_MaxCustomFolderIconItems;
-    NSImage *const generic_folder = [NSImage imageNamed:NSImageNameFolder];
+    static const auto icon_size = NSMakeSize(NSFont.systemFontSize, NSFont.systemFontSize);
+    NSImage *const generic_folder = [[NSImage imageNamed:NSImageNameFolder] copy];
+    generic_folder.size = icon_size;
 
     NSMenu *menu = [NSMenu new];
-    static const auto icon_size = NSMakeSize(NSFont.systemFontSize, NSFont.systemFontSize);
 
     for( size_t idx = 0; idx < shown; ++idx ) {
         NSString *const i = filenames[idx];
@@ -327,12 +328,14 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
         it.representedObject = i;
 
         NSImage *image = nil;
-        if( use_custom_icons )
+        if( use_custom_icons ) {
             image = [NSWorkspace.sharedWorkspace
                 iconForFile:[[NSString stringWithUTF8StdString:_listing.Directory()] stringByAppendingString:i]];
-        else
+            image.size = icon_size;
+        }
+        else {
             image = generic_folder;
-        image.size = icon_size;
+        }
         it.image = image;
 
         [menu addItem:it];

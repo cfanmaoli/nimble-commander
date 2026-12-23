@@ -82,10 +82,21 @@ bool PasteboardSupport::HoldsWrittenURLs(NSPasteboard *_pasteboard)
         return false;
     auto &state = WrittenState();
     const std::lock_guard lock{state.mutex};
-    if( [_pasteboard.name isEqualToString:NSPasteboardNameGeneral] )
-        return state.general_change_count.has_value() && _pasteboard.changeCount == *state.general_change_count;
-    return state.other_name != nil && [_pasteboard.name isEqualToString:state.other_name] &&
-           _pasteboard.changeCount == state.other_change_count;
+    if( [_pasteboard.name isEqualToString:NSPasteboardNameGeneral] ) {
+        if( state.general_change_count.has_value() && _pasteboard.changeCount == *state.general_change_count )
+            return true;
+        state.general_change_count.reset();
+        state.general_items.clear();
+        return false;
+    }
+    if( state.other_name != nil && [_pasteboard.name isEqualToString:state.other_name] &&
+        _pasteboard.changeCount == state.other_change_count ) {
+        return true;
+    }
+    state.other_name = nil;
+    state.other_change_count = 0;
+    state.other_items.clear();
+    return false;
 }
 
 std::vector<VFSListingItem> PasteboardSupport::TakeWrittenItemsSnapshot(NSPasteboard *_pasteboard)
@@ -97,11 +108,17 @@ std::vector<VFSListingItem> PasteboardSupport::TakeWrittenItemsSnapshot(NSPasteb
     if( [_pasteboard.name isEqualToString:NSPasteboardNameGeneral] ) {
         if( state.general_change_count.has_value() && _pasteboard.changeCount == *state.general_change_count )
             return state.general_items;
+        state.general_change_count.reset();
+        state.general_items.clear();
+        return {};
     }
-    else if( state.other_name != nil && [_pasteboard.name isEqualToString:state.other_name] &&
-             _pasteboard.changeCount == state.other_change_count ) {
+    if( state.other_name != nil && [_pasteboard.name isEqualToString:state.other_name] &&
+        _pasteboard.changeCount == state.other_change_count ) {
         return state.other_items;
     }
+    state.other_name = nil;
+    state.other_change_count = 0;
+    state.other_items.clear();
     return {};
 }
 

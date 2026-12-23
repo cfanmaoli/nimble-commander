@@ -11,8 +11,10 @@
 #include "../PanelController.h"
 #include "../PanelView.h"
 #include <Base/CommonPaths.h>
+#include <Base/UnorderedUtil.h>
 #include <Base/dispatch_cpp.h>
 #include <CUI/OverlayScrollView.h>
+#include <NimbleCommander/Core/Alert.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/States/MainWindowController.h>
@@ -26,7 +28,9 @@
 #include <QuartzCore/QuartzCore.h>
 #include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <algorithm>
+#include <ankerl/unordered_dense.h>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <numeric>
@@ -46,6 +50,7 @@ constexpr CGFloat kDropCornerRadius = 8.0;
 constexpr CGFloat kDragThresholdPt = 5.0;
 constexpr size_t kLargeCollectionThreshold = 2000;
 constexpr size_t kFastListingBatchThreshold = 256;
+constexpr size_t kOpenItemsConfirmThreshold = 20;
 constexpr NSTimeInterval kFilterDebounceSeconds = 0.08;
 
 NSString *Loc(NSString *_key)
@@ -105,42 +110,55 @@ bool ContainsAsciiCaseInsensitive(std::string_view _haystack, std::string_view _
             }).empty();
 }
 
-bool MatchesFilter(const CollectedItem &_item,
-                   std::string_view _query_ascii_lower,
-                   bool _query_is_ascii,
-                   const std::u16string &_query_folded,
-                   bool _try_pinyin)
+bool MatchesField(const std::string &_field,
+                  std::string_view _query_ascii_lower,
+                  bool _query_is_ascii,
+                  const std::u16string &_query_folded,
+                  bool _try_pinyin)
+{
+    if( _query_is_ascii ) {
+        if( ContainsAsciiCaseInsensitive(_field, _query_ascii_lower) )
+            return true;
+        if( !_try_pinyin || !ContainsNonAscii(_field) )
+            return false;
+    }
+
+    const std::u16string field_folded = FoldLower(_field);
+    if( field_folded.contains(_query_folded) )
+        return true;
+
+    if( _try_pinyin ) {
+        const std::u16string field_py = nc::utility::PinyinInitialsPreservingNonIdeographs(field_folded);
+        if( field_py.contains(_query_folded) )
+            return true;
+    }
+    return false;
+}
+
+bool MatchesFilter(
+    const CollectedItem &_item,
+    std::string_view _query_ascii_lower,
+    bool _query_is_ascii,
+    const std::u16string &_query_folded,
+    bool _try_pinyin,
+    ankerl::unordered_dense::map<std::string_view, bool, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
+        *_dir_cache = nullptr)
 {
     if( _query_folded.empty() )
         return true;
 
-    // Fast path: zero-allocation ASCII case-insensitive substring check.
-    if( _query_is_ascii ) {
-        if( ContainsAsciiCaseInsensitive(_item.filename, _query_ascii_lower) ||
-            ContainsAsciiCaseInsensitive(_item.directory, _query_ascii_lower) ) {
-            return true;
-        }
-        if( !_try_pinyin || (!ContainsNonAscii(_item.filename) && !ContainsNonAscii(_item.directory)) )
-            return false;
-    }
-
-    const std::u16string name_folded = FoldLower(_item.filename);
-    if( name_folded.contains(_query_folded) )
+    if( MatchesField(_item.filename, _query_ascii_lower, _query_is_ascii, _query_folded, _try_pinyin) )
         return true;
 
-    const std::u16string dir_folded = FoldLower(_item.directory);
-    if( dir_folded.contains(_query_folded) )
-        return true;
-
-    if( _try_pinyin ) {
-        const std::u16string name_py = nc::utility::PinyinInitialsPreservingNonIdeographs(name_folded);
-        if( name_py.contains(_query_folded) )
-            return true;
-        const std::u16string dir_py = nc::utility::PinyinInitialsPreservingNonIdeographs(dir_folded);
-        if( dir_py.contains(_query_folded) )
-            return true;
+    if( _dir_cache != nullptr ) {
+        if( const auto it = _dir_cache->find(_item.directory); it != _dir_cache->end() )
+            return it->second;
     }
-    return false;
+    const bool dir_match =
+        MatchesField(_item.directory, _query_ascii_lower, _query_is_ascii, _query_folded, _try_pinyin);
+    if( _dir_cache != nullptr )
+        _dir_cache->emplace(_item.directory, dir_match);
+    return dir_match;
 }
 
 std::string LowercaseExtension(std::string_view _filename)
@@ -306,6 +324,8 @@ std::vector<VFSListingItem> BuildUnifiedListingItemsFromTab(const CollectionTab 
     nc::vfs::ListingInput input;
     input.hosts.reset(nc::base::variable_container<>::type::common);
     input.hosts[0] = _native_host.SharedPtr();
+    input.directories.reset(nc::base::variable_container<>::type::dense);
+    input.sizes.reset(nc::base::variable_container<>::type::dense);
 
     size_t skipped = 0;
     std::optional<size_t> lead_pos;
@@ -1498,6 +1518,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     bool m_FilterIsAscii;
     std::u16string m_FilterFolded;
     bool m_FilterTryPinyin;
+    std::shared_ptr<std::atomic_uint64_t> m_FilterGen;
     NSTimer *m_FilterTimer;
     std::unordered_map<std::string, uint64_t> m_FlashPaths; // path -> generation
     uint64_t m_FlashGen;
@@ -1552,6 +1573,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         m_Side = NCPanelOverlaySideRight;
         m_FilterIsAscii = true;
         m_FilterTryPinyin = false;
+        m_FilterGen = std::make_shared<std::atomic_uint64_t>(0);
         m_FlashGen = 0;
         m_IconCache = [[NSCache alloc] init];
         m_IconCache.countLimit = 512;
@@ -1594,6 +1616,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)dealloc
 {
+    m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
     [m_NoticeTimer invalidate];
     [m_FlashTimer invalidate];
     [m_FilterTimer invalidate];
@@ -1674,6 +1697,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)teardownOverlay
 {
+    m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
     [m_NoticeTimer invalidate];
     m_NoticeTimer = nil;
     [m_FlashTimer invalidate];
@@ -2150,22 +2174,74 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)rebuildVisibleIndices
 {
-    m_VisibleIndices.clear();
     const CollectionTab *const tab = [self currentTab];
-    if( !tab )
+    if( !tab ) {
+        m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
+        m_VisibleIndices.clear();
         return;
+    }
 
     if( m_FilterFolded.empty() ) {
+        m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
         m_VisibleIndices.resize(tab->items.size());
         std::ranges::iota(m_VisibleIndices, size_t{0});
         return;
     }
 
-    m_VisibleIndices.reserve(tab->items.size());
-    for( size_t i = 0; i < tab->items.size(); ++i ) {
-        if( MatchesFilter(tab->items[i], m_FilterAsciiLower, m_FilterIsAscii, m_FilterFolded, m_FilterTryPinyin) )
-            m_VisibleIndices.push_back(i);
+    if( tab->items.size() <= kLargeCollectionThreshold ) {
+        m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
+        m_VisibleIndices.clear();
+        m_VisibleIndices.reserve(tab->items.size());
+        ankerl::unordered_dense::map<std::string_view, bool, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
+            dir_cache;
+        for( size_t i = 0; i < tab->items.size(); ++i ) {
+            if( MatchesFilter(
+                    tab->items[i], m_FilterAsciiLower, m_FilterIsAscii, m_FilterFolded, m_FilterTryPinyin, &dir_cache) )
+                m_VisibleIndices.push_back(i);
+        }
+        return;
     }
+
+    // Clamp stale indices immediately if the collection shrank, then filter >2k items off main thread.
+    std::erase_if(m_VisibleIndices, [sz = tab->items.size()](size_t _idx) { return _idx >= sz; });
+    const uint64_t gen = m_FilterGen->fetch_add(1, std::memory_order_acq_rel) + 1;
+    const auto tab_snapshot = m_ActiveTab;
+    const auto filter_gen = m_FilterGen;
+    const std::string ascii_lower = m_FilterAsciiLower;
+    const bool is_ascii = m_FilterIsAscii;
+    const std::u16string folded = m_FilterFolded;
+    const bool try_pinyin = m_FilterTryPinyin;
+    __weak FileCollectorOverlay *const weak_self = self;
+
+    dispatch_to_background([weak_self,
+                            filter_gen,
+                            gen,
+                            tab_snapshot,
+                            ascii_lower,
+                            is_ascii,
+                            folded,
+                            try_pinyin]() mutable {
+        std::vector<size_t> matched;
+        matched.reserve(std::min<size_t>(tab_snapshot->items.size(), 1024));
+        ankerl::unordered_dense::map<std::string_view, bool, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
+            dir_cache;
+        for( size_t i = 0; i < tab_snapshot->items.size(); ++i ) {
+            if( (i & 255u) == 0 && filter_gen->load(std::memory_order_acquire) != gen )
+                return;
+            if( MatchesFilter(tab_snapshot->items[i], ascii_lower, is_ascii, folded, try_pinyin, &dir_cache) )
+                matched.push_back(i);
+        }
+        if( filter_gen->load(std::memory_order_acquire) != gen )
+            return;
+        dispatch_to_main_queue([weak_self, filter_gen, gen, matched = std::move(matched)]() mutable {
+            FileCollectorOverlay *const me = weak_self;
+            if( me == nil || filter_gen->load(std::memory_order_acquire) != gen )
+                return;
+            me->m_VisibleIndices = std::move(matched);
+            [me updateSummaryAndEmptyState];
+            [me->m_TableView reloadData];
+        });
+    });
 }
 
 - (void)updateSummaryAndEmptyState
@@ -2482,6 +2558,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     auto icon_cb = [cache](const VFSListingItem &_item) -> NSImage * {
         CollectedItem dummy;
         dummy.path = _item.Path();
+        dummy.filename = std::string{_item.Filename()};
         dummy.is_dir = _item.IsDir();
         dummy.status = CollectedItemStatus::Valid;
         return IconForCollectedItem(dummy, cache, false);
@@ -2634,6 +2711,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     const CollectionTab *const tab = [self currentTab];
     if( !tab )
         return;
+    NSMutableArray<NSURL *> *const urls = [[NSMutableArray alloc] init];
     for( const size_t idx : [self selectedOrAllModelIndices:false] ) {
         if( idx >= tab->items.size() )
             continue;
@@ -2644,8 +2722,23 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
                                                           isDirectory:item.is_dir
                                                         relativeToURL:nil];
         if( url != nil )
-            [NSWorkspace.sharedWorkspace openURL:url];
+            [urls addObject:url];
     }
+    if( urls.count == 0 )
+        return;
+    if( urls.count > kOpenItemsConfirmThreshold ) {
+        NCAlert *const alert = [[NCAlert alloc] init];
+        alert.messageText = [NSString
+            stringWithFormat:Loc(@"Are you sure you want to open %zu items?"), static_cast<size_t>(urls.count)];
+        alert.informativeText = Loc(@"Opening many items at once may slow down your Mac.");
+        [alert addButtonWithTitle:Loc(@"Open")];
+        [alert addButtonWithTitle:Loc(@"Cancel")];
+        if( [alert runModal] != NSAlertFirstButtonReturn )
+            return;
+    }
+    NSWorkspaceOpenConfiguration *const config = [NSWorkspaceOpenConfiguration configuration];
+    for( NSURL *const url in urls )
+        [NSWorkspace.sharedWorkspace openURL:url configuration:config completionHandler:nil];
 }
 
 - (void)onContextCopyPaths:(id) [[maybe_unused]] _sender
