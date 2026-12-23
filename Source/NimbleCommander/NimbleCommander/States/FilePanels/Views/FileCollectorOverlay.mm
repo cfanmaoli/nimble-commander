@@ -13,12 +13,17 @@
 #include <Base/CommonPaths.h>
 #include <Base/UnorderedUtil.h>
 #include <Base/dispatch_cpp.h>
+#include <Base/mach_time.h>
+#include <Config/Config.h>
 #include <CUI/OverlayScrollView.h>
+#include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Core/Alert.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/States/MainWindowController.h>
 #include <Operations/Copying.h>
+#include <Panel/PanelDataFilter.h>
+#include <Panel/QuickSearch.h>
 #include <Utility/ByteCountFormatter.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/Pinyin.h>
@@ -43,7 +48,6 @@ using namespace nc::panel;
 namespace {
 
 constexpr CGFloat kTabBarHeight = 32.0;
-constexpr CGFloat kFilterBarHeight = 34.0;
 constexpr CGFloat kFooterBarHeight = 34.0;
 constexpr CGFloat kRowHeight = 40.0;
 constexpr CGFloat kDropCornerRadius = 8.0;
@@ -51,7 +55,13 @@ constexpr CGFloat kDragThresholdPt = 5.0;
 constexpr size_t kLargeCollectionThreshold = 2000;
 constexpr size_t kFastListingBatchThreshold = 256;
 constexpr size_t kOpenItemsConfirmThreshold = 20;
-constexpr NSTimeInterval kFilterDebounceSeconds = 0.08;
+constexpr NSTimeInterval kFilterDebounceSeconds = 0.03;
+
+bool HasFilenameExtension(std::string_view _filename) noexcept
+{
+    const size_t dot = _filename.rfind('.');
+    return dot != std::string_view::npos && dot > 0 && dot + 1 < _filename.size();
+}
 
 NSString *Loc(NSString *_key)
 {
@@ -99,63 +109,72 @@ bool ContainsNonAscii(std::string_view _utf8) noexcept
     return std::ranges::any_of(_utf8, [](char _c) { return static_cast<unsigned char>(_c) >= 0x80; });
 }
 
-bool ContainsAsciiCaseInsensitive(std::string_view _haystack, std::string_view _needle_lower) noexcept
+struct CompiledCollectorFilter {
+    CompiledCollectorFilter(NSString *_query, nc::panel::data::TextualFilter::Where _where, bool _highlight)
+        : fn_filter(MakeFilter(_query, _where, _highlight)),
+          dir_filter(MakeFilter(_query,
+                                _where == nc::panel::data::TextualFilter::Regex
+                                    ? nc::panel::data::TextualFilter::Regex
+                                    : nc::panel::data::TextualFilter::Anywhere,
+                                false)),
+          fn_prepared(fn_filter), dir_prepared(dir_filter), query_folded(FoldLower(_query.UTF8String ?: "")),
+          try_pinyin(!query_folded.empty() && _where != nc::panel::data::TextualFilter::Regex &&
+                     nc::utility::IsPinyinQuery(query_folded))
+    {
+    }
+    CompiledCollectorFilter(const CompiledCollectorFilter &) = delete;
+    CompiledCollectorFilter &operator=(const CompiledCollectorFilter &) = delete;
+
+    static nc::panel::data::TextualFilter
+    MakeFilter(NSString *_query, nc::panel::data::TextualFilter::Where _where, bool _highlight)
+    {
+        nc::panel::data::TextualFilter f;
+        f.text = [_query copy];
+        f.type = _where;
+        f.ignore_dot_dot = false;
+        f.clear_on_new_listing = false;
+        f.hightlight_results = _highlight;
+        return f;
+    }
+
+    nc::panel::data::TextualFilter fn_filter;
+    nc::panel::data::TextualFilter dir_filter;
+    nc::panel::data::PreparedTextualFilter fn_prepared;
+    nc::panel::data::PreparedTextualFilter dir_prepared;
+    std::u16string query_folded;
+    bool try_pinyin = false;
+};
+
+bool MatchesPreservingPinyin(std::string_view _field, const std::u16string &_query_folded)
 {
-    if( _needle_lower.empty() )
-        return true;
-    if( _needle_lower.size() > _haystack.size() )
+    if( !ContainsNonAscii(_field) )
         return false;
-    return !std::ranges::search(_haystack, _needle_lower, [](char _h, char _n) {
-                return static_cast<char>(std::tolower(static_cast<unsigned char>(_h))) == _n;
-            }).empty();
-}
-
-bool MatchesField(const std::string &_field,
-                  std::string_view _query_ascii_lower,
-                  bool _query_is_ascii,
-                  const std::u16string &_query_folded,
-                  bool _try_pinyin)
-{
-    if( _query_is_ascii ) {
-        if( ContainsAsciiCaseInsensitive(_field, _query_ascii_lower) )
-            return true;
-        if( !_try_pinyin || !ContainsNonAscii(_field) )
-            return false;
-    }
-
-    const std::u16string field_folded = FoldLower(_field);
-    if( field_folded.contains(_query_folded) )
+    const std::u16string folded = FoldLower(std::string{_field});
+    if( folded.contains(_query_folded) )
         return true;
-
-    if( _try_pinyin ) {
-        const std::u16string field_py = nc::utility::PinyinInitialsPreservingNonIdeographs(field_folded);
-        if( field_py.contains(_query_folded) )
-            return true;
-    }
-    return false;
+    const std::u16string py = nc::utility::PinyinInitialsPreservingNonIdeographs(folded);
+    return py.contains(_query_folded);
 }
 
 bool MatchesFilter(
     const CollectedItem &_item,
-    std::string_view _query_ascii_lower,
-    bool _query_is_ascii,
-    const std::u16string &_query_folded,
-    bool _try_pinyin,
+    const CompiledCollectorFilter &_filter,
     ankerl::unordered_dense::map<std::string_view, bool, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
         *_dir_cache = nullptr)
 {
-    if( _query_folded.empty() )
+    nc::panel::data::QuickSearchHighlight hl;
+    if( _filter.fn_prepared.IsValidName(_item.filename, HasFilenameExtension(_item.filename), hl) )
         return true;
-
-    if( MatchesField(_item.filename, _query_ascii_lower, _query_is_ascii, _query_folded, _try_pinyin) )
+    if( _filter.try_pinyin && MatchesPreservingPinyin(_item.filename, _filter.query_folded) )
         return true;
 
     if( _dir_cache != nullptr ) {
         if( const auto it = _dir_cache->find(_item.directory); it != _dir_cache->end() )
             return it->second;
     }
-    const bool dir_match =
-        MatchesField(_item.directory, _query_ascii_lower, _query_is_ascii, _query_folded, _try_pinyin);
+    bool dir_match = _filter.dir_prepared.IsValidName(_item.directory, false, hl);
+    if( !dir_match && _filter.try_pinyin )
+        dir_match = MatchesPreservingPinyin(_item.directory, _filter.query_folded);
     if( _dir_cache != nullptr )
         _dir_cache->emplace(_item.directory, dir_match);
     return dir_match;
@@ -1012,7 +1031,10 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 @interface NCFileCollectorRowCellView : NSTableCellView
 @property(nonatomic, copy) void (^onRemoveClicked)(NSString *path);
-- (void)configureWithItem:(const CollectedItem &)_item icon:(NSImage *)_icon selectedText:(bool)_selected_text;
+- (void)configureWithItem:(const CollectedItem &)_item
+                     icon:(NSImage *)_icon
+             selectedText:(bool)_selected_text
+              qsHighlight:(nc::panel::data::QuickSearchHighlight)_qs_highlight;
 - (void)setRowHovered:(bool)_hovered;
 @end
 
@@ -1031,6 +1053,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     NSLayoutConstraint *m_DirTrailingToEdge;
     NSString *m_ItemPath;
     NSString *m_Filename;
+    nc::panel::data::QuickSearchHighlight m_QsHighlight;
     CollectedItemStatus m_Status;
     bool m_EmphasizedSelection;
     NSTrackingArea *m_TrackingArea;
@@ -1140,6 +1163,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 {
     [super prepareForReuse];
     [NCPanelFilenameHoverController.shared cancelForAnchorView:m_NameField];
+    m_QsHighlight = {};
     m_Hovered = false;
     m_RemoveButton.hidden = true;
 }
@@ -1219,15 +1243,31 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     if( is_missing )
         attrs[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
 
-    m_NameField.attributedStringValue = [[NSAttributedString alloc] initWithString:m_Filename ?: @"" attributes:attrs];
+    NSMutableAttributedString *const attr = [[NSMutableAttributedString alloc] initWithString:m_Filename ?: @""
+                                                                                   attributes:attrs];
+    if( !m_QsHighlight.empty() && m_Filename.length > 0 ) {
+        const size_t fn_len = static_cast<size_t>(m_Filename.length);
+        const auto hl = m_QsHighlight.unpack();
+        for( size_t i = 0; i != hl.count; ++i ) {
+            if( hl.segments[i].offset < fn_len && hl.segments[i].offset + hl.segments[i].length <= fn_len ) {
+                const NSRange range = NSMakeRange(hl.segments[i].offset, hl.segments[i].length);
+                [attr addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:range];
+            }
+        }
+    }
+    m_NameField.attributedStringValue = attr;
     m_DirField.textColor = dir_color;
     m_SizeField.textColor = size_color;
 }
 
-- (void)configureWithItem:(const CollectedItem &)_item icon:(NSImage *)_icon selectedText:(bool)_selected_text
+- (void)configureWithItem:(const CollectedItem &)_item
+                     icon:(NSImage *)_icon
+             selectedText:(bool)_selected_text
+              qsHighlight:(nc::panel::data::QuickSearchHighlight)_qs_highlight
 {
     m_ItemPath = [NSString stringWithUTF8StdString:_item.path];
     m_Filename = [NSString stringWithUTF8StdString:_item.filename];
+    m_QsHighlight = _qs_highlight;
     m_Status = _item.status;
     m_EmphasizedSelection = _selected_text;
     m_IconView.image = _icon;
@@ -1486,13 +1526,14 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 // FileCollectorOverlay
 // ============================================================================
 
-@interface FileCollectorOverlay () <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate>
+@interface FileCollectorOverlay () <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate>
 @end
 
 @implementation FileCollectorOverlay {
     std::shared_ptr<FileCollectorStorage> m_Storage;
     nc::vfs::NativeHost *m_NativeHost;
     nc::ThemesManager *m_ThemesManager;
+    nc::config::Config *m_Config;
     std::unique_ptr<FileCollectorWatcher> m_Watcher;
     __weak PanelController *m_OwnerPanel;
     NCPanelOverlaySide m_Side;
@@ -1501,6 +1542,14 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     nc::base::ObservableBase::ObservationTicket m_StorageCollectionsTicket;
     nc::base::ObservableBase::ObservationTicket m_StorageStatusTicket;
     nc::base::ObservableBase::ObservationTicket m_ThemeTicket;
+    std::array<nc::config::Token, 5> m_QuickSearchConfigTokens;
+
+    // Quick Search config cache (mirrors NCPanelQuickSearch)
+    nc::panel::data::TextualFilter::Where m_QuickSearchWhere;
+    bool m_QuickSearchSoftFiltering;
+    bool m_QuickSearchShowTyping;
+    nc::panel::QuickSearch::KeyModif m_QuickSearchModifier;
+    NSCharacterSet *m_QuickSearchIgnoreChars;
 
     // Active drag session state (for internal row reordering vs external drag-out)
     __weak FilesDraggingSource *m_ActiveDragSource;
@@ -1514,10 +1563,14 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     std::shared_ptr<const CollectionTab> m_ActiveTab;
     std::string m_ActiveId;
     std::vector<size_t> m_VisibleIndices; // indices into active CollectionTab::items
-    std::string m_FilterAsciiLower;
-    bool m_FilterIsAscii;
-    std::u16string m_FilterFolded;
-    bool m_FilterTryPinyin;
+    NSString *m_QuickFilterQuery;
+    bool m_QuickFilterExplicitInput;
+    std::shared_ptr<const CompiledCollectorFilter> m_CompiledFilter;
+    std::vector<size_t> m_SoftMatchIndices;
+    int m_SoftMatchCursor;
+    std::chrono::nanoseconds m_SoftFilterLastAction;
+    uint64_t m_SoftTimeoutGen;
+    std::chrono::nanoseconds m_LastDiscardByBackspace;
     std::shared_ptr<std::atomic_uint64_t> m_FilterGen;
     NSTimer *m_FilterTimer;
     std::unordered_map<std::string, uint64_t> m_FlashPaths; // path -> generation
@@ -1532,14 +1585,12 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     NSStackView *m_TabStackView;
     NSButton *m_AddTabButton;
     NSButton *m_CloseButton;
+    NSView *m_QuickFilterBar;
+    NSButton *m_SearchMagGlassButton;
+    NSTextField *m_QuickFilterField;
+    NSTextField *m_QuickFilterMatchesField;
+    NSButton *m_QuickFilterClearButton;
     NCFileCollectorSeparatorLine *m_TabSeparator;
-
-    NSView *m_FilterBar;
-    NSSearchField *m_SearchField;
-    NSButton *m_CleanMissingButton;
-    NSLayoutConstraint *m_SearchTrailingToClean;
-    NSLayoutConstraint *m_SearchTrailingToEdge;
-    NCFileCollectorSeparatorLine *m_FilterSeparator;
 
     NSView *m_NoticeBar;
     NSTextField *m_NoticeLabel;
@@ -1553,6 +1604,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     NCFileCollectorSeparatorLine *m_FooterSeparator;
     NSView *m_FooterBar;
     NSTextField *m_StatusSummaryLabel;
+    NSButton *m_CleanMissingButton;
     NSTextField *m_HintLabel;
     NSButton *m_CopyButton;
     NSButton *m_MoveButton;
@@ -1564,15 +1616,37 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
                    nativeHost:(nc::vfs::NativeHost &)_native_host
                 themesManager:(nc::ThemesManager &)_themes_manager
 {
+    return [self initWithFrame:_frame
+                       storage:std::move(_storage)
+                    nativeHost:_native_host
+                 themesManager:_themes_manager
+                        config:GlobalConfig()];
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+                      storage:(std::shared_ptr<FileCollectorStorage>)_storage
+                   nativeHost:(nc::vfs::NativeHost &)_native_host
+                themesManager:(nc::ThemesManager &)_themes_manager
+                       config:(nc::config::Config &)_config
+{
     self = [super initWithFrame:_frame];
     if( self ) {
         m_Storage = std::move(_storage);
         m_NativeHost = &_native_host;
         m_ThemesManager = &_themes_manager;
+        m_Config = &_config;
         m_Watcher = std::make_unique<FileCollectorWatcher>(*m_Storage);
         m_Side = NCPanelOverlaySideRight;
-        m_FilterIsAscii = true;
-        m_FilterTryPinyin = false;
+        m_QuickSearchWhere = nc::panel::data::TextualFilter::Anywhere;
+        m_QuickSearchSoftFiltering = false;
+        m_QuickSearchShowTyping = true;
+        m_QuickSearchModifier = nc::panel::QuickSearch::KeyModif::WithoutModif;
+        m_QuickFilterQuery = nil;
+        m_QuickFilterExplicitInput = false;
+        m_SoftMatchCursor = 0;
+        m_SoftFilterLastAction = std::chrono::nanoseconds{0};
+        m_SoftTimeoutGen = 0;
+        m_LastDiscardByBackspace = std::chrono::nanoseconds{0};
         m_FilterGen = std::make_shared<std::atomic_uint64_t>(0);
         m_FlashGen = 0;
         m_IconCache = [[NSCache alloc] init];
@@ -1607,6 +1681,21 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
                                                                     [me applyTheme];
                                                             });
                                                         });
+
+        auto observe_qs = [&](std::string_view _path) {
+            return m_Config->Observe(_path, [weak_self] {
+                dispatch_to_main_queue([weak_self] {
+                    if( FileCollectorOverlay *const me = weak_self )
+                        [me handleQuickSearchConfigChanged];
+                });
+            });
+        };
+        m_QuickSearchConfigTokens[0] = observe_qs(nc::panel::QuickSearch::g_ConfigWhereToFind);
+        m_QuickSearchConfigTokens[1] = observe_qs(nc::panel::QuickSearch::g_ConfigIsSoftFiltering);
+        m_QuickSearchConfigTokens[2] = observe_qs(nc::panel::QuickSearch::g_ConfigTypingView);
+        m_QuickSearchConfigTokens[3] = observe_qs(nc::panel::QuickSearch::g_ConfigKeyOption);
+        m_QuickSearchConfigTokens[4] = observe_qs(nc::panel::QuickSearch::g_ConfigIgnoreCharacters);
+        [self loadQuickSearchConfig];
 
         [self applyTheme];
         [self reloadAll];
@@ -1657,16 +1746,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     return true;
 }
 
-- (NSString *)overlaySplitRatioKey
-{
-    return @"file_collector";
-}
-
-- (double)overlayDefaultWidthFraction
-{
-    return 0.40;
-}
-
 - (void)focusOverlay
 {
     [self.window makeFirstResponder:m_TableView];
@@ -1691,12 +1770,17 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 - (void)overlayDidDetach
 {
     [NCPanelFilenameHoverController.shared hideImmediately];
+    ++m_SoftTimeoutGen;
+    [m_FilterTimer invalidate];
+    m_FilterTimer = nil;
+    m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
     m_Watcher->StopWatching();
     m_DropBorderView.active = false;
 }
 
 - (void)teardownOverlay
 {
+    ++m_SoftTimeoutGen;
     m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
     [m_NoticeTimer invalidate];
     m_NoticeTimer = nil;
@@ -1709,6 +1793,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     m_StorageCollectionsTicket = {};
     m_StorageStatusTicket = {};
     m_ThemeTicket = {};
+    m_QuickSearchConfigTokens = {};
 }
 
 // ============================================================================
@@ -1758,45 +1843,72 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     m_AddTabButton = MakeCompactIconButton(@"plus", Loc(@"New Collection"), self, @selector(onCreateCollection:));
     m_CloseButton = MakeCompactIconButton(@"xmark", Loc(@"Hide File Collector"), self, @selector(onCloseOverlay:));
 
+    // Inline quick-filter bar overlaying the tab bar when filtering (mirrors NCPanelViewHeader)
+    m_QuickFilterBar = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_QuickFilterBar.translatesAutoresizingMaskIntoConstraints = false;
+    m_QuickFilterBar.hidden = true;
+    NSView *const qf_bar = m_QuickFilterBar;
+
+    m_SearchMagGlassButton = [[NSButton alloc] initWithFrame:NSZeroRect];
+    m_SearchMagGlassButton.translatesAutoresizingMaskIntoConstraints = false;
+    m_SearchMagGlassButton.image = [NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:nil];
+    m_SearchMagGlassButton.imageScaling = NSImageScaleProportionallyDown;
+    m_SearchMagGlassButton.refusesFirstResponder = true;
+    m_SearchMagGlassButton.bordered = false;
+    m_SearchMagGlassButton.enabled = false;
+
+    m_QuickFilterField = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    m_QuickFilterField.translatesAutoresizingMaskIntoConstraints = false;
+    m_QuickFilterField.stringValue = @"";
+    m_QuickFilterField.placeholderString = Loc(@"Filter items…");
+    m_QuickFilterField.bordered = false;
+    m_QuickFilterField.bezeled = false;
+    m_QuickFilterField.editable = true;
+    m_QuickFilterField.drawsBackground = false;
+    m_QuickFilterField.lineBreakMode = NSLineBreakByTruncatingHead;
+    m_QuickFilterField.maximumNumberOfLines = 1;
+    m_QuickFilterField.alignment = NSTextAlignmentCenter;
+    m_QuickFilterField.focusRingType = NSFocusRingTypeNone;
+    m_QuickFilterField.delegate = self;
+    [m_QuickFilterField setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    m_QuickFilterMatchesField = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    m_QuickFilterMatchesField.translatesAutoresizingMaskIntoConstraints = false;
+    m_QuickFilterMatchesField.stringValue = @"";
+    m_QuickFilterMatchesField.bordered = false;
+    m_QuickFilterMatchesField.editable = false;
+    m_QuickFilterMatchesField.drawsBackground = false;
+    m_QuickFilterMatchesField.lineBreakMode = NSLineBreakByTruncatingHead;
+    m_QuickFilterMatchesField.maximumNumberOfLines = 1;
+    m_QuickFilterMatchesField.alignment = NSTextAlignmentRight;
+    [m_QuickFilterMatchesField setContentHuggingPriority:NSLayoutPriorityRequired
+                                          forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_QuickFilterMatchesField setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                                        forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    m_QuickFilterClearButton = [[NSButton alloc] initWithFrame:NSZeroRect];
+    m_QuickFilterClearButton.translatesAutoresizingMaskIntoConstraints = false;
+    m_QuickFilterClearButton.image = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill"
+                                               accessibilityDescription:nil];
+    m_QuickFilterClearButton.imageScaling = NSImageScaleProportionallyDown;
+    m_QuickFilterClearButton.refusesFirstResponder = true;
+    m_QuickFilterClearButton.bordered = false;
+    m_QuickFilterClearButton.target = self;
+    m_QuickFilterClearButton.action = @selector(onQuickFilterClear:);
+
+    [qf_bar addSubview:m_SearchMagGlassButton];
+    [qf_bar addSubview:m_QuickFilterField];
+    [qf_bar addSubview:m_QuickFilterMatchesField];
+    [qf_bar addSubview:m_QuickFilterClearButton];
+
     [tab_bar addSubview:m_TabScrollView];
     [tab_bar addSubview:m_AddTabButton];
     [tab_bar addSubview:m_CloseButton];
+    [tab_bar addSubview:qf_bar];
 
     m_TabSeparator = [[NCFileCollectorSeparatorLine alloc] initWithFrame:NSZeroRect];
     m_TabSeparator.translatesAutoresizingMaskIntoConstraints = false;
-
-    // 2. Filter & cleanup bar
-    m_FilterBar = [[NSView alloc] initWithFrame:NSZeroRect];
-    m_FilterBar.translatesAutoresizingMaskIntoConstraints = false;
-    m_FilterBar.wantsLayer = true;
-    NSView *const filter_bar = m_FilterBar;
-
-    m_SearchField = [[NSSearchField alloc] initWithFrame:NSZeroRect];
-    m_SearchField.translatesAutoresizingMaskIntoConstraints = false;
-    m_SearchField.controlSize = NSControlSizeSmall;
-    m_SearchField.font = [NSFont systemFontOfSize:11.5];
-    m_SearchField.placeholderString = Loc(@"Filter items…");
-    m_SearchField.focusRingType = NSFocusRingTypeNone;
-    m_SearchField.delegate = self;
-    m_SearchField.sendsSearchStringImmediately = true;
-
-    m_CleanMissingButton = [NSButton buttonWithTitle:@"" target:self action:@selector(onCleanMissing:)];
-    m_CleanMissingButton.translatesAutoresizingMaskIntoConstraints = false;
-    m_CleanMissingButton.bezelStyle = NSBezelStyleRecessed;
-    m_CleanMissingButton.bordered = true;
-    m_CleanMissingButton.controlSize = NSControlSizeSmall;
-    m_CleanMissingButton.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
-    m_CleanMissingButton.hidden = true;
-    [m_CleanMissingButton setContentHuggingPriority:NSLayoutPriorityRequired
-                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
-    [m_CleanMissingButton setContentCompressionResistancePriority:NSLayoutPriorityRequired
-                                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
-
-    [filter_bar addSubview:m_SearchField];
-    [filter_bar addSubview:m_CleanMissingButton];
-
-    m_FilterSeparator = [[NCFileCollectorSeparatorLine alloc] initWithFrame:NSZeroRect];
-    m_FilterSeparator.translatesAutoresizingMaskIntoConstraints = false;
 
     // Transient notice bar (hidden by default)
     m_NoticeBar = [[NSView alloc] initWithFrame:NSZeroRect];
@@ -1885,6 +1997,18 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     [m_StatusSummaryLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
 
+    m_CleanMissingButton = [NSButton buttonWithTitle:@"" target:self action:@selector(onCleanMissing:)];
+    m_CleanMissingButton.translatesAutoresizingMaskIntoConstraints = false;
+    m_CleanMissingButton.bezelStyle = NSBezelStyleRecessed;
+    m_CleanMissingButton.bordered = true;
+    m_CleanMissingButton.controlSize = NSControlSizeSmall;
+    m_CleanMissingButton.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+    m_CleanMissingButton.hidden = true;
+    [m_CleanMissingButton setContentHuggingPriority:NSLayoutPriorityRequired
+                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_CleanMissingButton setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh
+                                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+
     m_HintLabel = [NSTextField labelWithString:Loc(@"Drag: Copy · ⌘ Move")];
     m_HintLabel.translatesAutoresizingMaskIntoConstraints = false;
     m_HintLabel.font = [NSFont systemFontOfSize:10.5];
@@ -1897,6 +2021,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     m_ClearButton = MakeFooterButton(Loc(@"Clear"), self, @selector(onClearCollection:));
 
     [footer_bar addSubview:m_StatusSummaryLabel];
+    [footer_bar addSubview:m_CleanMissingButton];
     [footer_bar addSubview:m_HintLabel];
     [footer_bar addSubview:m_CopyButton];
     [footer_bar addSubview:m_MoveButton];
@@ -1904,8 +2029,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
     [self addSubview:tab_bar];
     [self addSubview:m_TabSeparator];
-    [self addSubview:filter_bar];
-    [self addSubview:m_FilterSeparator];
     [self addSubview:m_ListContainer];
     [self addSubview:m_FooterSeparator];
     [self addSubview:footer_bar];
@@ -1932,30 +2055,38 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         [m_CloseButton.widthAnchor constraintEqualToConstant:22.0],
         [m_CloseButton.heightAnchor constraintEqualToConstant:22.0],
 
+        // Inline quick-filter bar overlaying tab bar
+        [qf_bar.topAnchor constraintEqualToAnchor:tab_bar.topAnchor],
+        [qf_bar.bottomAnchor constraintEqualToAnchor:tab_bar.bottomAnchor],
+        [qf_bar.leadingAnchor constraintEqualToAnchor:tab_bar.leadingAnchor],
+        [qf_bar.trailingAnchor constraintEqualToAnchor:tab_bar.trailingAnchor],
+
+        [m_SearchMagGlassButton.leadingAnchor constraintEqualToAnchor:qf_bar.leadingAnchor constant:6.0],
+        [m_SearchMagGlassButton.centerYAnchor constraintEqualToAnchor:qf_bar.centerYAnchor],
+        [m_SearchMagGlassButton.widthAnchor constraintEqualToConstant:15.0],
+        [m_SearchMagGlassButton.heightAnchor constraintEqualToConstant:15.0],
+
+        [m_QuickFilterField.leadingAnchor constraintEqualToAnchor:m_SearchMagGlassButton.trailingAnchor constant:6.0],
+        [m_QuickFilterField.centerYAnchor constraintEqualToAnchor:qf_bar.centerYAnchor],
+
+        [m_QuickFilterMatchesField.leadingAnchor constraintEqualToAnchor:m_QuickFilterField.trailingAnchor
+                                                                constant:6.0],
+        [m_QuickFilterMatchesField.centerYAnchor constraintEqualToAnchor:qf_bar.centerYAnchor],
+
+        [m_QuickFilterClearButton.leadingAnchor constraintEqualToAnchor:m_QuickFilterMatchesField.trailingAnchor
+                                                               constant:6.0],
+        [m_QuickFilterClearButton.trailingAnchor constraintEqualToAnchor:qf_bar.trailingAnchor constant:-8.0],
+        [m_QuickFilterClearButton.centerYAnchor constraintEqualToAnchor:qf_bar.centerYAnchor],
+        [m_QuickFilterClearButton.widthAnchor constraintEqualToConstant:15.0],
+        [m_QuickFilterClearButton.heightAnchor constraintEqualToConstant:15.0],
+
         [m_TabSeparator.topAnchor constraintEqualToAnchor:tab_bar.bottomAnchor],
         [m_TabSeparator.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
         [m_TabSeparator.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [m_TabSeparator.heightAnchor constraintEqualToConstant:1.0],
 
-        // Filter bar
-        [filter_bar.topAnchor constraintEqualToAnchor:m_TabSeparator.bottomAnchor],
-        [filter_bar.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-        [filter_bar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-        [filter_bar.heightAnchor constraintEqualToConstant:kFilterBarHeight],
-
-        [m_SearchField.leadingAnchor constraintEqualToAnchor:filter_bar.leadingAnchor constant:8.0],
-        [m_SearchField.centerYAnchor constraintEqualToAnchor:filter_bar.centerYAnchor],
-
-        [m_CleanMissingButton.trailingAnchor constraintEqualToAnchor:filter_bar.trailingAnchor constant:-8.0],
-        [m_CleanMissingButton.centerYAnchor constraintEqualToAnchor:filter_bar.centerYAnchor],
-
-        [m_FilterSeparator.topAnchor constraintEqualToAnchor:filter_bar.bottomAnchor],
-        [m_FilterSeparator.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-        [m_FilterSeparator.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-        [m_FilterSeparator.heightAnchor constraintEqualToConstant:1.0],
-
         // List container
-        [m_ListContainer.topAnchor constraintEqualToAnchor:m_FilterSeparator.bottomAnchor],
+        [m_ListContainer.topAnchor constraintEqualToAnchor:m_TabSeparator.bottomAnchor],
         [m_ListContainer.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
         [m_ListContainer.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [m_ListContainer.bottomAnchor constraintEqualToAnchor:m_FooterSeparator.topAnchor],
@@ -1998,6 +2129,11 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         [m_StatusSummaryLabel.leadingAnchor constraintEqualToAnchor:footer_bar.leadingAnchor constant:10.0],
         [m_StatusSummaryLabel.centerYAnchor constraintEqualToAnchor:footer_bar.centerYAnchor],
 
+        [m_CleanMissingButton.leadingAnchor constraintEqualToAnchor:m_StatusSummaryLabel.trailingAnchor constant:8.0],
+        [m_CleanMissingButton.centerYAnchor constraintEqualToAnchor:footer_bar.centerYAnchor],
+        [m_CleanMissingButton.trailingAnchor constraintLessThanOrEqualToAnchor:m_CopyButton.leadingAnchor
+                                                                      constant:-8.0],
+
         [m_HintLabel.leadingAnchor constraintEqualToAnchor:m_StatusSummaryLabel.trailingAnchor constant:8.0],
         [m_HintLabel.centerYAnchor constraintEqualToAnchor:footer_bar.centerYAnchor],
         [m_HintLabel.trailingAnchor constraintLessThanOrEqualToAnchor:m_CopyButton.leadingAnchor constant:-8.0],
@@ -2011,13 +2147,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         [m_CopyButton.trailingAnchor constraintEqualToAnchor:m_MoveButton.leadingAnchor constant:-4.0],
         [m_CopyButton.centerYAnchor constraintEqualToAnchor:footer_bar.centerYAnchor],
     ]];
-
-    m_SearchTrailingToClean = [m_SearchField.trailingAnchor constraintEqualToAnchor:m_CleanMissingButton.leadingAnchor
-                                                                           constant:-6.0];
-    m_SearchTrailingToEdge = [m_SearchField.trailingAnchor constraintEqualToAnchor:filter_bar.trailingAnchor
-                                                                          constant:-8.0];
-    m_SearchTrailingToClean.active = false;
-    m_SearchTrailingToEdge.active = true;
 }
 
 - (NSMenu *)buildTableContextMenu
@@ -2054,14 +2183,21 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
       self.layer.backgroundColor = theme->FilePanelsGeneralOverlayColor().CGColor;
       m_TabBar.layer.backgroundColor =
           (theme->FilePanelsHeaderInactiveBackgroundColor() ?: theme->FilePanelsGeneralOverlayColor()).CGColor;
-      m_FilterBar.layer.backgroundColor = theme->FilePanelsGeneralOverlayColor().CGColor;
       m_FooterBar.layer.backgroundColor =
           (theme->FilePanelsFooterInactiveBackgroundColor() ?: theme->FilePanelsGeneralOverlayColor()).CGColor;
 
       NSColor *const sep = theme->FilePanelsHeaderSeparatorColor() ?: NSColor.separatorColor;
       m_TabSeparator.lineColor = sep;
-      m_FilterSeparator.lineColor = sep;
       m_FooterSeparator.lineColor = theme->FilePanelsFooterSeparatorsColor() ?: sep;
+
+      NSFont *const header_font = theme->FilePanelsHeaderFont() ?: [NSFont systemFontOfSize:12.0];
+      NSColor *const header_text = theme->FilePanelsHeaderTextColor() ?: NSColor.labelColor;
+      m_QuickFilterField.font = header_font;
+      m_QuickFilterField.textColor = header_text;
+      m_QuickFilterMatchesField.font = header_font;
+      m_QuickFilterMatchesField.textColor = header_text;
+      m_SearchMagGlassButton.contentTintColor = header_text;
+      m_QuickFilterClearButton.contentTintColor = header_text;
 
       m_ScrollView.backgroundColor = theme->FilePanelsListRegularEvenRowBackgroundColor();
       m_TableView.backgroundColor = theme->FilePanelsListRegularEvenRowBackgroundColor();
@@ -2101,12 +2237,154 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         m_Watcher->WatchCollection(m_ActiveId);
 }
 
+- (void)loadQuickSearchConfig
+{
+    if( m_Config == nullptr )
+        return;
+    m_QuickSearchWhere =
+        nc::panel::data::TextualFilter::WhereFromInt(m_Config->GetInt(nc::panel::QuickSearch::g_ConfigWhereToFind));
+    m_QuickSearchSoftFiltering = m_Config->GetBool(nc::panel::QuickSearch::g_ConfigIsSoftFiltering);
+    m_QuickSearchShowTyping = m_Config->GetBool(nc::panel::QuickSearch::g_ConfigTypingView);
+    m_QuickSearchModifier =
+        nc::panel::QuickSearch::KeyModifFromInt(m_Config->GetInt(nc::panel::QuickSearch::g_ConfigKeyOption));
+    NSMutableCharacterSet *const set = [NSMutableCharacterSet new];
+    NSString *const chars =
+        [NSString stringWithUTF8StdString:m_Config->GetString(nc::panel::QuickSearch::g_ConfigIgnoreCharacters)];
+    if( chars != nil ) {
+        [set addCharactersInString:[chars lowercaseString]];
+        [set addCharactersInString:[chars uppercaseString]];
+    }
+    m_QuickSearchIgnoreChars = set;
+}
+
+- (void)handleQuickSearchConfigChanged
+{
+    [self loadQuickSearchConfig];
+    [self clearQuickFilterRestoreFocus:false];
+}
+
+- (bool)isIgnoredQuickSearchChar:(NSString *)_character
+{
+    if( _character.length == 0 || m_QuickSearchIgnoreChars == nil )
+        return false;
+    return [m_QuickSearchIgnoreChars characterIsMember:[_character characterAtIndex:0]];
+}
+
+- (void)updateQuickFilterBarVisibility
+{
+    const bool show = m_QuickFilterExplicitInput || (m_QuickSearchShowTyping && m_QuickFilterQuery.length > 0);
+    m_QuickFilterBar.hidden = !show;
+    m_TabScrollView.hidden = show;
+    m_AddTabButton.hidden = show;
+    m_CloseButton.hidden = show;
+}
+
+- (void)activateQuickFilterInput
+{
+    m_QuickFilterExplicitInput = true;
+    m_QuickFilterField.stringValue = m_QuickFilterQuery ?: @"";
+    [self updateQuickFilterBarVisibility];
+    [self.window makeFirstResponder:m_QuickFilterField];
+    if( NSText *const editor = m_QuickFilterField.currentEditor )
+        [editor selectAll:nil];
+}
+
+- (void)onQuickFilterClear:(id) [[maybe_unused]] _sender
+{
+    [self clearQuickFilterRestoreFocus:true];
+}
+
+- (std::string)selectedItemPath
+{
+    const CollectionTab *const tab = [self currentTab];
+    const NSInteger row = m_TableView.selectedRow;
+    if( !tab || row < 0 || static_cast<size_t>(row) >= m_VisibleIndices.size() )
+        return {};
+    const size_t idx = m_VisibleIndices[static_cast<size_t>(row)];
+    return idx < tab->items.size() ? tab->items[idx].path : std::string{};
+}
+
+- (void)selectRowForPath:(const std::string &)_path
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab || _path.empty() )
+        return;
+    for( size_t row = 0; row < m_VisibleIndices.size(); ++row ) {
+        const size_t idx = m_VisibleIndices[row];
+        if( idx < tab->items.size() && tab->items[idx].path == _path ) {
+            [m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:false];
+            [m_TableView scrollRowToVisible:static_cast<NSInteger>(row)];
+            return;
+        }
+    }
+}
+
+- (void)scheduleSoftFilterTimeout
+{
+    const uint64_t gen = ++m_SoftTimeoutGen;
+    __weak FileCollectorOverlay *weak_self = self;
+    dispatch_to_main_queue_after(
+        nc::panel::QuickSearch::g_SoftFilteringTimeout + std::chrono::nanoseconds{1000}, [weak_self, gen] {
+            FileCollectorOverlay *const me = weak_self;
+            if( me == nil || me->m_SoftTimeoutGen != gen || !me->m_QuickSearchSoftFiltering ||
+                me->m_QuickFilterQuery.length == 0 || me->m_QuickFilterExplicitInput )
+                return;
+            if( me->m_SoftFilterLastAction + nc::panel::QuickSearch::g_SoftFilteringTimeout <= nc::base::machtime() )
+                [me clearQuickFilterRestoreFocus:false];
+        });
+}
+
+- (void)clearQuickFilterRestoreFocus:(bool)_restore_focus
+{
+    const bool had_filter =
+        (m_QuickFilterQuery.length > 0 || m_QuickFilterExplicitInput || !m_SoftMatchIndices.empty());
+    const std::string prev_path = [self selectedItemPath];
+    [m_FilterTimer invalidate];
+    m_FilterTimer = nil;
+    ++m_SoftTimeoutGen;
+    m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
+    m_QuickFilterQuery = nil;
+    m_QuickFilterExplicitInput = false;
+    m_CompiledFilter.reset();
+    m_SoftMatchIndices.clear();
+    m_SoftMatchCursor = 0;
+    m_QuickFilterField.stringValue = @"";
+    m_QuickFilterMatchesField.stringValue = @"";
+    [self updateQuickFilterBarVisibility];
+
+    if( had_filter ) {
+        [self rebuildVisibleIndices];
+        [self updateSummaryAndEmptyState];
+        [m_TableView reloadData];
+        [self selectRowForPath:prev_path];
+    }
+
+    if( _restore_focus )
+        [self.window makeFirstResponder:m_TableView];
+}
+
 - (void)reloadAll
 {
+    const std::string prev_active_id = m_ActiveId;
     m_TabSummaries = m_Storage->CollectionSummaries();
     m_ActiveId = m_Storage->ActiveCollectionId();
     m_ActiveTab = m_Storage->ActiveCollectionSnapshot();
 
+    if( !prev_active_id.empty() && prev_active_id != m_ActiveId &&
+        (m_QuickFilterQuery.length > 0 || m_QuickFilterExplicitInput) ) {
+        [m_FilterTimer invalidate];
+        m_FilterTimer = nil;
+        ++m_SoftTimeoutGen;
+        m_QuickFilterQuery = nil;
+        m_QuickFilterExplicitInput = false;
+        m_CompiledFilter.reset();
+        m_SoftMatchIndices.clear();
+        m_SoftMatchCursor = 0;
+        m_QuickFilterField.stringValue = @"";
+        m_QuickFilterMatchesField.stringValue = @"";
+    }
+
+    [self updateQuickFilterBarVisibility];
     [self rebuildTabPills];
     [self rebuildVisibleIndices];
     [self updateSummaryAndEmptyState];
@@ -2172,55 +2450,88 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     }
 }
 
+- (void)updateMatchesDisplay
+{
+    if( m_QuickFilterQuery.length == 0 ) {
+        m_QuickFilterMatchesField.stringValue = @"";
+        return;
+    }
+    const size_t count = m_QuickSearchSoftFiltering ? m_SoftMatchIndices.size() : m_VisibleIndices.size();
+    m_QuickFilterMatchesField.intValue = static_cast<int>(count);
+}
+
+- (void)selectSoftMatchAtCursor
+{
+    if( m_SoftMatchIndices.empty() )
+        return;
+    m_SoftMatchCursor = std::clamp(m_SoftMatchCursor, 0, static_cast<int>(m_SoftMatchIndices.size()) - 1);
+    const size_t row = m_SoftMatchIndices[static_cast<size_t>(m_SoftMatchCursor)];
+    if( row < m_VisibleIndices.size() ) {
+        [m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:false];
+        [m_TableView scrollRowToVisible:static_cast<NSInteger>(row)];
+    }
+}
+
 - (void)rebuildVisibleIndices
 {
     const CollectionTab *const tab = [self currentTab];
     if( !tab ) {
         m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
         m_VisibleIndices.clear();
+        m_SoftMatchIndices.clear();
+        [self updateMatchesDisplay];
         return;
     }
 
-    if( m_FilterFolded.empty() ) {
+    const auto filter = m_CompiledFilter;
+    if( !filter || m_QuickFilterQuery.length == 0 ) {
         m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
+        m_SoftMatchIndices.clear();
         m_VisibleIndices.resize(tab->items.size());
         std::ranges::iota(m_VisibleIndices, size_t{0});
+        [self updateMatchesDisplay];
         return;
+    }
+
+    const bool soft = m_QuickSearchSoftFiltering;
+    if( soft ) {
+        m_VisibleIndices.resize(tab->items.size());
+        std::ranges::iota(m_VisibleIndices, size_t{0});
     }
 
     if( tab->items.size() <= kLargeCollectionThreshold ) {
         m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
-        m_VisibleIndices.clear();
-        m_VisibleIndices.reserve(tab->items.size());
+        std::vector<size_t> matched;
+        matched.reserve(tab->items.size());
         ankerl::unordered_dense::map<std::string_view, bool, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
             dir_cache;
-        for( size_t i = 0; i < tab->items.size(); ++i ) {
-            if( MatchesFilter(
-                    tab->items[i], m_FilterAsciiLower, m_FilterIsAscii, m_FilterFolded, m_FilterTryPinyin, &dir_cache) )
-                m_VisibleIndices.push_back(i);
+        @autoreleasepool {
+            for( size_t i = 0; i < tab->items.size(); ++i ) {
+                if( MatchesFilter(tab->items[i], *filter, &dir_cache) )
+                    matched.push_back(i);
+            }
         }
+        if( soft ) {
+            m_SoftMatchIndices = std::move(matched);
+            [self selectSoftMatchAtCursor];
+        }
+        else {
+            m_SoftMatchIndices.clear();
+            m_VisibleIndices = std::move(matched);
+        }
+        [self updateMatchesDisplay];
         return;
     }
 
     // Clamp stale indices immediately if the collection shrank, then filter >2k items off main thread.
-    std::erase_if(m_VisibleIndices, [sz = tab->items.size()](size_t _idx) { return _idx >= sz; });
+    if( !soft )
+        std::erase_if(m_VisibleIndices, [sz = tab->items.size()](size_t _idx) { return _idx >= sz; });
     const uint64_t gen = m_FilterGen->fetch_add(1, std::memory_order_acq_rel) + 1;
     const auto tab_snapshot = m_ActiveTab;
     const auto filter_gen = m_FilterGen;
-    const std::string ascii_lower = m_FilterAsciiLower;
-    const bool is_ascii = m_FilterIsAscii;
-    const std::u16string folded = m_FilterFolded;
-    const bool try_pinyin = m_FilterTryPinyin;
     __weak FileCollectorOverlay *const weak_self = self;
 
-    dispatch_to_background([weak_self,
-                            filter_gen,
-                            gen,
-                            tab_snapshot,
-                            ascii_lower,
-                            is_ascii,
-                            folded,
-                            try_pinyin]() mutable {
+    dispatch_to_background([weak_self, filter_gen, gen, tab_snapshot, filter, soft]() mutable {
         std::vector<size_t> matched;
         matched.reserve(std::min<size_t>(tab_snapshot->items.size(), 1024));
         ankerl::unordered_dense::map<std::string_view, bool, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
@@ -2228,18 +2539,32 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         for( size_t i = 0; i < tab_snapshot->items.size(); ++i ) {
             if( (i & 255u) == 0 && filter_gen->load(std::memory_order_acquire) != gen )
                 return;
-            if( MatchesFilter(tab_snapshot->items[i], ascii_lower, is_ascii, folded, try_pinyin, &dir_cache) )
-                matched.push_back(i);
+            @autoreleasepool {
+                if( MatchesFilter(tab_snapshot->items[i], *filter, &dir_cache) )
+                    matched.push_back(i);
+            }
         }
         if( filter_gen->load(std::memory_order_acquire) != gen )
             return;
-        dispatch_to_main_queue([weak_self, filter_gen, gen, matched = std::move(matched)]() mutable {
+        dispatch_to_main_queue([weak_self, filter_gen, gen, soft, matched = std::move(matched)]() mutable {
             FileCollectorOverlay *const me = weak_self;
             if( me == nil || filter_gen->load(std::memory_order_acquire) != gen )
                 return;
-            me->m_VisibleIndices = std::move(matched);
+            if( soft ) {
+                me->m_SoftMatchIndices = std::move(matched);
+            }
+            else {
+                me->m_VisibleIndices = std::move(matched);
+            }
+            [me updateMatchesDisplay];
             [me updateSummaryAndEmptyState];
             [me->m_TableView reloadData];
+            if( soft ) {
+                [me selectSoftMatchAtCursor];
+            }
+            else if( !me->m_VisibleIndices.empty() && me->m_TableView.selectedRowIndexes.count == 0 ) {
+                [me->m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+            }
         });
     });
 }
@@ -2254,14 +2579,10 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     if( missing > 0 ) {
         m_CleanMissingButton.hidden = false;
         m_CleanMissingButton.title = [NSString stringWithFormat:Loc(@"Clean Missing (%zu)"), missing];
-        m_SearchTrailingToEdge.active = false;
-        m_SearchTrailingToClean.active = true;
         m_StatusSummaryLabel.stringValue = [NSString stringWithFormat:Loc(@"%zu items (%zu missing)"), total, missing];
     }
     else {
         m_CleanMissingButton.hidden = true;
-        m_SearchTrailingToClean.active = false;
-        m_SearchTrailingToEdge.active = true;
         m_StatusSummaryLabel.stringValue =
             total == 1 ? Loc(@"1 item") : [NSString stringWithFormat:Loc(@"%zu items"), total];
     }
@@ -2281,7 +2602,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
                                            @"you drag them out.")];
         m_EmptyView.hidden = false;
     }
-    else if( m_VisibleIndices.empty() ) {
+    else if( !m_QuickSearchSoftFiltering && m_VisibleIndices.empty() ) {
         [m_EmptyView configureWithIcon:@"magnifyingglass"
                                  title:Loc(@"No matching items")
                               subtitle:Loc(@"Try a different name, folder, or Pinyin initials filter.")];
@@ -2797,36 +3118,31 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     }
 }
 
-- (bool)handleTableKeyEvent:(NSEvent *)_event
+- (BOOL)performKeyEquivalent:(NSEvent *)_event
 {
     const NSEventModifierFlags mods = _event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
-    const unsigned short key = _event.keyCode;
+    if( mods == NSEventModifierFlagCommand &&
+        [_event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"f"] ) {
+        NSResponder *const fr = self.window.firstResponder;
+        if( fr == m_TableView ||
+            (nc::objc_cast<NSView>(fr) != nil && [static_cast<NSView *>(fr) isDescendantOf:self]) ) {
+            [self activateQuickFilterInput];
+            return YES;
+        }
+    }
+    return [super performKeyEquivalent:_event];
+}
 
-    // Return / Enter
-    if( key == 36 || key == 76 ) {
-        if( mods & NSEventModifierFlagShift )
-            [self onContextOpen:nil];
-        else
-            [self onRowDoubleClick:nil];
-        return true;
-    }
-    // Delete / Forward Delete — ONLY removes from collector list, never touches disk!
-    if( key == 51 || key == 117 ) {
-        [self onContextRemove:nil];
-        return true;
-    }
-    // F5 (Copy to opposite) / F6 (Move to opposite)
-    if( key == 96 ) {
-        [self performTransferToOppositePanel:true];
-        return true;
-    }
-    if( key == 97 ) {
-        [self performTransferToOppositePanel:false];
-        return true;
-    }
+- (bool)handleTableKeyEvent:(NSEvent *)_event
+{
+    using namespace nc::panel::QuickSearch;
+    const NSEventModifierFlags mods = _event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    const unsigned short key = _event.keyCode;
+    NSString *const chars_raw = _event.charactersIgnoringModifiers ?: @"";
+
     // Command shortcuts
     if( mods & NSEventModifierFlagCommand ) {
-        NSString *const chars = _event.charactersIgnoringModifiers.lowercaseString;
+        NSString *const chars = chars_raw.lowercaseString;
         if( [chars isEqualToString:@"z"] ) {
             if( mods & NSEventModifierFlagShift ) {
                 if( m_Storage->Redo() )
@@ -2846,70 +3162,219 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
             return true;
         }
         if( [chars isEqualToString:@"f"] ) {
-            [self.window makeFirstResponder:m_SearchField];
+            [self activateQuickFilterInput];
+            return true;
+        }
+        if( key == 51 ) {
+            [self onContextRemove:nil];
             return true;
         }
     }
+
+    // Esc clears active quick filter first
+    if( key == 53 && (m_QuickFilterQuery.length > 0 || m_QuickFilterExplicitInput) ) {
+        [self clearQuickFilterRestoreFocus:true];
+        return true;
+    }
+
+    // Return / Enter
+    if( key == 36 || key == 76 ) {
+        if( mods & NSEventModifierFlagShift )
+            [self onContextOpen:nil];
+        else
+            [self onRowDoubleClick:nil];
+        return true;
+    }
+    // F5 (Copy to opposite) / F6 (Move to opposite)
+    if( key == 96 ) {
+        [self performTransferToOppositePanel:true];
+        return true;
+    }
+    if( key == 97 ) {
+        [self performTransferToOppositePanel:false];
+        return true;
+    }
+    // Forward Delete — ONLY removes from collector list, never touches disk!
+    if( key == 117 ) {
+        [self onContextRemove:nil];
+        return true;
+    }
+
+    // Soft-filter match cycling (matches NCPanelQuickSearch)
+    if( m_QuickSearchSoftFiltering && m_QuickFilterQuery.length > 0 &&
+        IsQuickSearchModifier(_event.modifierFlags, m_QuickSearchModifier) ) {
+        if( IsDown(chars_raw) ) {
+            if( !m_SoftMatchIndices.empty() ) {
+                m_SoftMatchCursor = std::min(m_SoftMatchCursor + 1, static_cast<int>(m_SoftMatchIndices.size()) - 1);
+                [self selectSoftMatchAtCursor];
+            }
+            m_SoftFilterLastAction = nc::base::machtime();
+            [self scheduleSoftFilterTimeout];
+            return true;
+        }
+        if( IsUp(chars_raw) ) {
+            if( !m_SoftMatchIndices.empty() ) {
+                m_SoftMatchCursor = std::max(0, m_SoftMatchCursor - 1);
+                [self selectSoftMatchAtCursor];
+            }
+            m_SoftFilterLastAction = nc::base::machtime();
+            [self scheduleSoftFilterTimeout];
+            return true;
+        }
+        if( IsLeft(chars_raw) ) {
+            if( !m_SoftMatchIndices.empty() ) {
+                m_SoftMatchCursor = 0;
+                [self selectSoftMatchAtCursor];
+            }
+            m_SoftFilterLastAction = nc::base::machtime();
+            [self scheduleSoftFilterTimeout];
+            return true;
+        }
+        if( IsRight(chars_raw) ) {
+            if( !m_SoftMatchIndices.empty() ) {
+                m_SoftMatchCursor = static_cast<int>(m_SoftMatchIndices.size()) - 1;
+                [self selectSoftMatchAtCursor];
+            }
+            m_SoftFilterLastAction = nc::base::machtime();
+            [self scheduleSoftFilterTimeout];
+            return true;
+        }
+    }
+
+    // Backspace: edits active filter query, guards 250ms post-discard, otherwise removes selected items
+    if( key == 51 || IsBackspace(chars_raw) ) {
+        if( m_QuickFilterQuery.length > 0 ) {
+            NSString *const next = ModifyStringByKeyDownString(m_QuickFilterQuery, @"\x7f");
+            if( next == nil || next.length == 0 ) {
+                m_LastDiscardByBackspace = nc::base::machtime();
+                [self clearQuickFilterRestoreFocus:true];
+            }
+            else {
+                [self applyQuickFilterQuery:next allowDebounce:true];
+            }
+            return true;
+        }
+        if( m_LastDiscardByBackspace + g_BackspaceAfterDiscardGuard >= nc::base::machtime() )
+            return true;
+        [self onContextRemove:nil];
+        return true;
+    }
+
+    // Direct quick-search typing (reuses shared Panel QuickSearch rules)
+    if( IsQuickSearchModifier(_event.modifierFlags, m_QuickSearchModifier) && chars_raw.length > 0 &&
+        ![self isIgnoredQuickSearchChar:chars_raw] && IsQuickSearchStringCharacter(chars_raw) ) {
+        NSString *base = m_QuickFilterQuery;
+        if( m_QuickSearchSoftFiltering && m_SoftFilterLastAction + g_SoftFilteringTimeout < nc::base::machtime() ) {
+            base = nil;
+            m_SoftMatchCursor = 0;
+        }
+        NSString *const key_decomposed = chars_raw.decomposedStringWithCanonicalMapping;
+        NSString *const next = ModifyStringByKeyDownString(base, key_decomposed);
+        if( next.length > 0 ) {
+            [self applyQuickFilterQuery:next allowDebounce:true];
+            return true;
+        }
+    }
+
     return false;
 }
 
 // ============================================================================
-// NSSearchFieldDelegate
+// Quick Filter Application & NSTextFieldDelegate
 // ============================================================================
 
-- (void)applySearchFilterNow
+- (void)runCompiledQuickFilterNow
 {
-    NSString *const raw = m_SearchField.stringValue ?: @"";
-    std::string utf8{raw.UTF8String ?: ""};
-    m_FilterIsAscii = !ContainsNonAscii(utf8);
-    if( m_FilterIsAscii ) {
-        m_FilterAsciiLower = utf8;
-        for( char &c : m_FilterAsciiLower )
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if( m_QuickFilterQuery.length == 0 ) {
+        m_CompiledFilter.reset();
     }
     else {
-        m_FilterAsciiLower.clear();
+        m_CompiledFilter =
+            std::make_shared<CompiledCollectorFilter>(m_QuickFilterQuery, m_QuickSearchWhere, m_QuickSearchShowTyping);
     }
-    m_FilterFolded = FoldLower(utf8);
-    m_FilterTryPinyin = !m_FilterFolded.empty() && nc::utility::IsPinyinQuery(m_FilterFolded);
     [self rebuildVisibleIndices];
     [self updateSummaryAndEmptyState];
     [m_TableView reloadData];
+    if( !m_QuickSearchSoftFiltering && m_QuickFilterQuery.length > 0 && !m_VisibleIndices.empty() &&
+        m_TableView.selectedRowIndexes.count == 0 ) {
+        [m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+    }
+    else if( m_QuickSearchSoftFiltering && !m_SoftMatchIndices.empty() ) {
+        [self selectSoftMatchAtCursor];
+    }
 }
 
-- (void)controlTextDidChange:(NSNotification *)_obj
+- (void)applyQuickFilterQuery:(NSString *)_query allowDebounce:(bool)_allow_debounce
 {
-    if( _obj.object != m_SearchField )
-        return;
     [m_FilterTimer invalidate];
     m_FilterTimer = nil;
 
-    if( m_ActiveTab && m_ActiveTab->items.size() > kLargeCollectionThreshold ) {
+    m_QuickFilterQuery = _query.length > 0 ? [_query copy] : nil;
+    if( m_QuickFilterField.stringValue != m_QuickFilterQuery &&
+        ![m_QuickFilterField.stringValue isEqualToString:(m_QuickFilterQuery ?: @"")] ) {
+        m_QuickFilterField.stringValue = m_QuickFilterQuery ?: @"";
+    }
+    [self updateQuickFilterBarVisibility];
+
+    if( m_QuickSearchSoftFiltering && m_QuickFilterQuery.length > 0 ) {
+        m_SoftFilterLastAction = nc::base::machtime();
+        [self scheduleSoftFilterTimeout];
+    }
+
+    if( _allow_debounce && m_ActiveTab && m_ActiveTab->items.size() > kLargeCollectionThreshold ) {
+        [self updateMatchesDisplay];
         __weak FileCollectorOverlay *weak_self = self;
         m_FilterTimer = [NSTimer scheduledTimerWithTimeInterval:kFilterDebounceSeconds
                                                         repeats:false
                                                           block:^(NSTimer *) {
                                                             if( FileCollectorOverlay *const me = weak_self ) {
                                                                 me->m_FilterTimer = nil;
-                                                                [me applySearchFilterNow];
+                                                                [me runCompiledQuickFilterNow];
                                                             }
                                                           }];
         return;
     }
-    [self applySearchFilterNow];
+
+    [self runCompiledQuickFilterNow];
+}
+
+- (void)controlTextDidChange:(NSNotification *)_obj
+{
+    if( _obj.object != m_QuickFilterField )
+        return;
+    NSString *const raw = m_QuickFilterField.stringValue ?: @"";
+    if( raw.length == 0 ) {
+        [self clearQuickFilterRestoreFocus:true];
+        return;
+    }
+    [self applyQuickFilterQuery:raw allowDebounce:true];
+}
+
+- (void)controlTextDidEndEditing:(NSNotification *)_obj
+{
+    if( _obj.object != m_QuickFilterField )
+        return;
+    if( m_QuickFilterQuery.length == 0 && m_QuickFilterExplicitInput ) {
+        m_QuickFilterExplicitInput = false;
+        [self updateQuickFilterBarVisibility];
+    }
 }
 
 - (BOOL)control:(NSControl *)_control
                textView:(NSTextView *) [[maybe_unused]] _text_view
     doCommandBySelector:(SEL)_command
 {
-    if( _control != m_SearchField )
+    if( _control != m_QuickFilterField )
         return false;
-    if( _command == @selector(cancelOperation:) && m_SearchField.stringValue.length == 0 ) {
-        [self focusOverlay];
+    if( _command == @selector(cancelOperation:) ) {
+        [self clearQuickFilterRestoreFocus:true];
         return true;
     }
-    if( _command == @selector(moveDown:) && !m_VisibleIndices.empty() ) {
+    if( _command == @selector(insertNewline:) || _command == @selector(moveDown:) || _command == @selector(moveUp:) ) {
+        if( m_QuickFilterQuery.length == 0 ) {
+            m_QuickFilterExplicitInput = false;
+            [self updateQuickFilterBarVisibility];
+        }
         [self focusOverlay];
         return true;
     }
@@ -2971,7 +3436,12 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     const auto &item = tab->items[model_idx];
     NSImage *const icon = IconForCollectedItem(item, m_IconCache, true);
     const bool selected = [m_TableView isRowSelected:_row] && self.window.isKeyWindow;
-    [cell configureWithItem:item icon:icon selectedText:selected];
+    nc::panel::data::QuickSearchHighlight qs_hl;
+    if( m_QuickSearchShowTyping && m_CompiledFilter && m_QuickFilterQuery.length > 0 ) {
+        std::ignore =
+            m_CompiledFilter->fn_prepared.IsValidName(item.filename, HasFilenameExtension(item.filename), qs_hl);
+    }
+    [cell configureWithItem:item icon:icon selectedText:selected qsHighlight:qs_hl];
 
     __weak FileCollectorOverlay *weak_self = self;
     cell.onRemoveClicked = ^(NSString *_path) {
@@ -2996,7 +3466,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 {
     if( _info.draggingSource != nil && _info.draggingSource == m_ActiveDragSource ) {
         m_DropBorderView.active = false;
-        if( m_FilterFolded.empty() && m_ActiveDragCollectionId == m_ActiveId ) {
+        if( m_QuickFilterQuery.length == 0 && m_ActiveDragCollectionId == m_ActiveId ) {
             if( _op == NSTableViewDropOn )
                 [_tv setDropRow:_row dropOperation:NSTableViewDropAbove];
             return NSDragOperationMove;
@@ -3020,7 +3490,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 {
     m_DropBorderView.active = false;
     if( _info.draggingSource != nil && _info.draggingSource == m_ActiveDragSource ) {
-        if( m_FilterFolded.empty() && m_ActiveDragCollectionId == m_ActiveId ) {
+        if( m_QuickFilterQuery.length == 0 && m_ActiveDragCollectionId == m_ActiveId ) {
             m_ActiveDragSource.handledLocally = true;
             const size_t target = _row >= 0 ? static_cast<size_t>(_row) : m_VisibleIndices.size();
             return m_Storage->ReorderItems(m_ActiveId, m_ActiveDragIndices, target);

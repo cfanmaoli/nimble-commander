@@ -46,6 +46,15 @@ constexpr auto g_ConfigJSON = R"({
         "themes_v1": [
             {"themeName": "test"}
         ]
+    },
+    "filePanel": {
+        "quickSearch": {
+            "typingView": true,
+            "softFiltering": false,
+            "whereToFind": 0,
+            "keyOption": 3,
+            "ignoreCharacters": " "
+        }
     }
 })";
 
@@ -708,6 +717,7 @@ TEST_CASE(PREFIX "FileCollectorWatcher caps directory watches and never blocks o
                                                       leadIndex:(std::optional<size_t>)_lead_index
                                                        leadItem:(VFSListingItem *)_out_lead
                                                    skippedCount:(size_t *)_out_skipped;
+- (bool)handleTableKeyEvent:(NSEvent *)_event;
 - (void)teardownOverlay;
 @end
 
@@ -770,7 +780,8 @@ TEST_CASE(PREFIX "FileCollectorOverlay preserves per-item directories above 256 
         FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 480, 320)
                                                                                   storage:storage
                                                                                nativeHost:*NativeEnv().host
-                                                                            themesManager:fixture.themes];
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
         weak_overlay = overlay;
         [overlay reloadAll];
 
@@ -793,6 +804,189 @@ TEST_CASE(PREFIX "FileCollectorOverlay preserves per-item directories above 256 
         }
         REQUIRE(static_cast<bool>(lead));
         CHECK(lead.Path() == inputs[kLeadIdx].path);
+        [overlay teardownOverlay];
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
+}
+
+namespace {
+
+NSEvent *MakeKeyEvent(NSString *_chars, unsigned short _key_code, NSEventModifierFlags _mods = 0)
+{
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                            location:NSZeroPoint
+                       modifierFlags:_mods
+                           timestamp:0
+                        windowNumber:0
+                             context:nil
+                          characters:_chars
+         charactersIgnoringModifiers:_chars
+                           isARepeat:NO
+                             keyCode:_key_code];
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "FileCollectorOverlay occupies full opposite panel width")
+{
+    const TempTestDir tmp;
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "width.json", "Default", false);
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        FilePanelMainSplitView *const split = fixture.Make(NSMakeRect(0, 0, 1000, 600));
+        [split layoutSubtreeIfNeeded];
+        NCPanelOverlayHost *const host = [[NCPanelOverlayHost alloc] initWithSplitView:split];
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        weak_overlay = overlay;
+
+        REQUIRE([host showOverlay:overlay onSide:NCPanelOverlaySideRight owner:nil transient:false]);
+        [split layoutSubtreeIfNeeded];
+        CHECK(split.splitRatio == Catch::Approx(0.5));
+        CHECK(overlay.frame.size.width == Catch::Approx(split.subviews[1].frame.size.width));
+        CHECK(overlay.frame.size.width == Catch::Approx(499.0).margin(1.0));
+
+        [host dismissActiveOverlay];
+        [split setPosition:620.0 ofDividerAtIndex:0];
+        [split layoutSubtreeIfNeeded];
+        const double saved_ratio = split.splitRatio;
+        const double opposite_width = split.subviews[1].frame.size.width;
+
+        REQUIRE([host showOverlay:overlay onSide:NCPanelOverlaySideRight owner:nil transient:false]);
+        [split layoutSubtreeIfNeeded];
+        CHECK(split.splitRatio == Catch::Approx(saved_ratio));
+        CHECK(overlay.frame.size.width == Catch::Approx(opposite_width));
+
+        [host teardownAllOverlays];
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
+}
+
+TEST_CASE(PREFIX "FileCollectorOverlay quick filter, footer clean missing, backspace guard, and soft mode")
+{
+    const TempTestDir tmp;
+    const auto f_rep = TouchFile(tmp.directory / "report_2026.pdf", "r");
+    const auto f_notes = TouchFile(tmp.directory / "notes.txt", "n");
+    const auto f_cn = TouchFile(tmp.directory / "报告.pdf", "c");
+    const auto f_arch = TouchFile(tmp.directory / "archive" / "data.bin", "a");
+    const auto f_missing = tmp.directory / "gone.txt";
+
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "qf.json", "Default", false);
+    const std::string tab1 = storage->ActiveCollectionId();
+    const std::vector<CollectedItemInput> seed_items = {
+        {.path = f_rep.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+        {.path = f_notes.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+        {.path = f_cn.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+        {.path = f_arch.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+        {.path = f_missing.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Missing},
+    };
+    storage->AddItems(tab1, seed_items);
+
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 520, 360)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        weak_overlay = overlay;
+        [overlay reloadAll];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        NSView *const qf_bar = [overlay valueForKey:@"m_QuickFilterBar"];
+        NSView *const tab_scroll = [overlay valueForKey:@"m_TabScrollView"];
+        NSTextField *const matches_field = [overlay valueForKey:@"m_QuickFilterMatchesField"];
+        NSButton *const clean_btn = [overlay valueForKey:@"m_CleanMissingButton"];
+        NSView *const footer_bar = [overlay valueForKey:@"m_FooterBar"];
+
+        REQUIRE(table != nil);
+        REQUIRE(qf_bar != nil);
+        REQUIRE(tab_scroll != nil);
+        REQUIRE(matches_field != nil);
+        REQUIRE(clean_btn != nil);
+        REQUIRE(footer_bar != nil);
+
+        // Initial state: all 5 rows visible, inline quick-filter bar hidden, tab bar visible, Clean Missing in footer.
+        CHECK(table.numberOfRows == 5);
+        CHECK(qf_bar.hidden == true);
+        CHECK(tab_scroll.hidden == false);
+        CHECK(clean_btn.hidden == false);
+        CHECK(clean_btn.superview == footer_bar);
+
+        // Hard filter typing "rep" -> 1 match, swaps header to inline filter bar.
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"r", 15)]);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"e", 14)]);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"p", 35)]);
+        CHECK(table.numberOfRows == 1);
+        CHECK(qf_bar.hidden == false);
+        CHECK(tab_scroll.hidden == true);
+        CHECK(matches_field.intValue == 1);
+
+        // Backspace edits filter query instead of deleting collected items.
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"\x7f", 51)]);
+        CHECK(table.numberOfRows == 1);
+        CHECK(storage->TotalItemsCount() == 5);
+
+        // Clearing via Backspace restores all items; an immediate extra Backspace is swallowed by the 250ms guard.
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"\x7f", 51)]);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"\x7f", 51)]);
+        CHECK(table.numberOfRows == 5);
+        CHECK(qf_bar.hidden == true);
+        CHECK(tab_scroll.hidden == false);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"\x7f", 51)]);
+        CHECK(storage->TotalItemsCount() == 5);
+
+        // Pinyin initials match "报告.pdf", Esc clears filter.
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"b", 11)]);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"g", 5)]);
+        CHECK(table.numberOfRows == 1);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"\x1b", 53)]);
+        CHECK(table.numberOfRows == 5);
+        CHECK(qf_bar.hidden == true);
+
+        // Directory fallback matches "archive/data.bin".
+        for( NSString *ch in @[@"a", @"r", @"c", @"h", @"i", @"v", @"e"] )
+            CHECK([overlay handleTableKeyEvent:MakeKeyEvent(ch, 0)]);
+        CHECK(table.numberOfRows == 1);
+
+        auto pump_until = [](const std::function<bool()> &_pred) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+            while( !_pred() && std::chrono::steady_clock::now() < deadline )
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+            return _pred();
+        };
+
+        // Switching tabs clears active quick filter (CreateCollection activates the new tab automatically).
+        const std::string tab2 = storage->CreateCollection("Second");
+        CHECK(storage->ActiveCollectionId() == tab2);
+        CHECK(pump_until([&] { return table.numberOfRows == 0; }));
+        CHECK(qf_bar.hidden == true);
+        CHECK(storage->SetActiveCollection(tab1));
+        CHECK(pump_until([&] { return table.numberOfRows == 5; }));
+
+        // Soft filtering keeps all rows visible while jumping selection across matches ("pdf" matches rows 0 and 2).
+        fixture.config.Set("filePanel.quickSearch.softFiltering", true);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"p", 35)]);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"d", 2)]);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"f", 3)]);
+        CHECK(table.numberOfRows == 5);
+        CHECK(matches_field.intValue == 2);
+        CHECK(table.selectedRow == 0);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"\uF701", 125)]); // Down arrow
+        CHECK(table.selectedRow == 2);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"\uF700", 126)]); // Up arrow
+        CHECK(table.selectedRow == 0);
+        CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"\x1b", 53)]);
+        CHECK(qf_bar.hidden == true);
+
         [overlay teardownOverlay];
     }
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);

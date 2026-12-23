@@ -3,6 +3,7 @@
 #include <Base/CFPtr.h>
 #include <Base/CFStackAllocator.h>
 #include <Utility/Pinyin.h>
+#include <Utility/StringExtras.h>
 #include <VFS/VFS.h>
 #include <algorithm>
 #include <cctype>
@@ -445,80 +446,80 @@ PreparedTextualFilter::PreparedTextualFilter(const TextualFilter &_filter) noexc
     }
 }
 
-bool PreparedTextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearchHighlight &_found_range) const
+static bool MatchPreparedTextualFilter(const PreparedTextualFilter &_prepared,
+                                       std::string_view _raw_disp,
+                                       bool _has_extension,
+                                       NSString *_cached_ns_name,
+                                       QuickSearchHighlight &_found_range)
 {
-    _found_range = {};
-
-    if( filter.text == nil )
-        return true; // nothing to filter with - just say yes
-
-    if( filter.ignore_dot_dot && _item.IsDotDot() )
-        return true; // never filter out the Holy Dot-Dot directory!
-
+    const auto &filter = _prepared.filter;
     const auto textlen = filter.text.length;
     if( textlen == 0 )
         return true; // will return true on any item with @"" filter
 
     // Fast path for pure-ASCII filenames & queries (Anywhere / Beginning / Ending / BeginningOrEnding / Fuzzy):
-    // uses the pre-extracted lowercase needle directly on VFSListing's UTF-8 arena string_view.
-    if( has_ascii_needle ) {
-        const std::string_view raw_disp = _item.DisplayName();
-        if( IsPureAscii(raw_disp) ) {
-            if( needle_len > raw_disp.size() )
-                return false;
-            const std::string_view needle_view{lower_needle, needle_len};
-            if( filter.type == TextualFilter::Fuzzy ) {
-                if( auto res = AsciiFuzzySearch(raw_disp, needle_view) ) {
-                    _found_range = *res;
-                    return true;
-                }
-                return false;
-            }
-            if( filter.type == TextualFilter::Anywhere ) {
-                const size_t pos = AsciiFindLowered(raw_disp, needle_view);
-                if( pos == std::string_view::npos )
-                    return false;
-                const QuickSearchHighlight::Range hl{.offset = pos, .length = needle_len};
-                _found_range = QuickSearchHighlight({&hl, 1});
+    // uses the pre-extracted lowercase needle directly on the UTF-8 string_view.
+    if( _prepared.has_ascii_needle && IsPureAscii(_raw_disp) ) {
+        const size_t needle_len = _prepared.needle_len;
+        if( needle_len > _raw_disp.size() )
+            return false;
+        const std::string_view needle_view{_prepared.lower_needle, needle_len};
+        if( filter.type == TextualFilter::Fuzzy ) {
+            if( auto res = AsciiFuzzySearch(_raw_disp, needle_view) ) {
+                _found_range = *res;
                 return true;
             }
-            if( filter.type == TextualFilter::Beginning ) {
-                if( !AsciiEqualsLowered(raw_disp.substr(0, needle_len), needle_view) )
-                    return false;
+            return false;
+        }
+        if( filter.type == TextualFilter::Anywhere ) {
+            const size_t pos = AsciiFindLowered(_raw_disp, needle_view);
+            if( pos == std::string_view::npos )
+                return false;
+            const QuickSearchHighlight::Range hl{.offset = pos, .length = needle_len};
+            _found_range = QuickSearchHighlight({&hl, 1});
+            return true;
+        }
+        if( filter.type == TextualFilter::Beginning ) {
+            if( !AsciiEqualsLowered(_raw_disp.substr(0, needle_len), needle_view) )
+                return false;
+            const QuickSearchHighlight::Range hl{.offset = 0, .length = needle_len};
+            _found_range = QuickSearchHighlight({&hl, 1});
+            return true;
+        }
+        if( filter.type == TextualFilter::Ending || filter.type == TextualFilter::BeginningOrEnding ) {
+            if( filter.type == TextualFilter::BeginningOrEnding &&
+                AsciiEqualsLowered(_raw_disp.substr(0, needle_len), needle_view) ) {
                 const QuickSearchHighlight::Range hl{.offset = 0, .length = needle_len};
                 _found_range = QuickSearchHighlight({&hl, 1});
                 return true;
             }
-            if( filter.type == TextualFilter::Ending || filter.type == TextualFilter::BeginningOrEnding ) {
-                if( filter.type == TextualFilter::BeginningOrEnding &&
-                    AsciiEqualsLowered(raw_disp.substr(0, needle_len), needle_view) ) {
-                    const QuickSearchHighlight::Range hl{.offset = 0, .length = needle_len};
-                    _found_range = QuickSearchHighlight({&hl, 1});
-                    return true;
-                }
-                if( _item.HasExtension() ) {
-                    const size_t dot_pos = raw_disp.rfind('.');
-                    if( dot_pos != std::string_view::npos && dot_pos > needle_len ) {
-                        const size_t cand = dot_pos - needle_len;
-                        if( AsciiEqualsLowered(raw_disp.substr(cand, needle_len), needle_view) ) {
-                            const QuickSearchHighlight::Range hl{.offset = cand, .length = needle_len};
-                            _found_range = QuickSearchHighlight({&hl, 1});
-                            return true;
-                        }
+            if( _has_extension ) {
+                const size_t dot_pos = _raw_disp.rfind('.');
+                if( dot_pos != std::string_view::npos && dot_pos > needle_len ) {
+                    const size_t cand = dot_pos - needle_len;
+                    if( AsciiEqualsLowered(_raw_disp.substr(cand, needle_len), needle_view) ) {
+                        const QuickSearchHighlight::Range hl{.offset = cand, .length = needle_len};
+                        _found_range = QuickSearchHighlight({&hl, 1});
+                        return true;
                     }
                 }
-                const size_t end_cand = raw_disp.size() - needle_len;
-                if( AsciiEqualsLowered(raw_disp.substr(end_cand, needle_len), needle_view) ) {
-                    const QuickSearchHighlight::Range hl{.offset = end_cand, .length = needle_len};
-                    _found_range = QuickSearchHighlight({&hl, 1});
-                    return true;
-                }
-                return false;
             }
+            const size_t end_cand = _raw_disp.size() - needle_len;
+            if( AsciiEqualsLowered(_raw_disp.substr(end_cand, needle_len), needle_view) ) {
+                const QuickSearchHighlight::Range hl{.offset = end_cand, .length = needle_len};
+                _found_range = QuickSearchHighlight({&hl, 1});
+                return true;
+            }
+            return false;
         }
     }
 
-    NSString *const name = _item.DisplayNameNS();
+    NSString *const name = _cached_ns_name != nil ? _cached_ns_name
+                                                  : [[NSString alloc] initWithBytes:_raw_disp.data()
+                                                                             length:_raw_disp.size()
+                                                                           encoding:NSUTF8StringEncoding];
+    if( name == nil )
+        return false;
     NSString *const text = filter.text;
     const auto type = filter.type;
 
@@ -526,7 +527,7 @@ bool PreparedTextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearch
     // pinyin shortcut are both meaningless for it - "a.*b" doesn't have to be shorter than the
     // name it matches, and the name must not be matched through its transliteration instead.
     if( type == TextualFilter::Regex ) {
-        if( auto res = RegexSearchWithCompiled(name, compiled_regex) ) {
+        if( auto res = RegexSearchWithCompiled(name, _prepared.compiled_regex) ) {
             _found_range = *res;
             return true;
         }
@@ -537,9 +538,10 @@ bool PreparedTextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearch
 
     // A name carrying ideographs can also be reached through the initials of its transliteration,
     // so that "下载" answers to "xz" - the literal comparison below knows nothing about that.
-    if( query_is_ascii_letters && MayHaveIdeographs(name) ) {
-        auto pinyin = has_ascii_needle
-                          ? PinyinInitialsSearchWithLowerNeedle(name, std::string_view{lower_needle, needle_len}, type)
+    if( _prepared.query_is_ascii_letters && MayHaveIdeographs(name) ) {
+        auto pinyin = _prepared.has_ascii_needle
+                          ? PinyinInitialsSearchWithLowerNeedle(
+                                name, std::string_view{_prepared.lower_needle, _prepared.needle_len}, type)
                           : PinyinInitialsSearch(name, text, type);
         if( pinyin ) {
             _found_range = *pinyin;
@@ -585,7 +587,7 @@ bool PreparedTextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearch
             }
         }
 
-        if( _item.HasExtension() ) {
+        if( _has_extension ) {
             // slow path here - look before extension
             const NSRange dotrange = [name rangeOfString:@"." options:NSBackwardsSearch];
             if( dotrange.length != 0 && dotrange.location > textlen ) {
@@ -626,6 +628,35 @@ bool PreparedTextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearch
         }
     }
     return false;
+}
+
+bool PreparedTextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearchHighlight &_found_range) const
+{
+    _found_range = {};
+
+    if( filter.text == nil )
+        return true; // nothing to filter with - just say yes
+
+    if( filter.ignore_dot_dot && _item.IsDotDot() )
+        return true; // never filter out the Holy Dot-Dot directory!
+
+    if( filter.text.length == 0 )
+        return true;
+
+    return MatchPreparedTextualFilter(
+        *this, _item.DisplayName(), _item.HasExtension(), _item.DisplayNameNS(), _found_range);
+}
+
+bool PreparedTextualFilter::IsValidName(std::string_view _utf8_name,
+                                        bool _has_extension,
+                                        QuickSearchHighlight &_found_range) const
+{
+    _found_range = {};
+
+    if( filter.text == nil || filter.text.length == 0 )
+        return true;
+
+    return MatchPreparedTextualFilter(*this, _utf8_name, _has_extension, nil, _found_range);
 }
 
 bool TextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearchHighlight &_found_range) const

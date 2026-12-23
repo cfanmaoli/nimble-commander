@@ -9,6 +9,7 @@
 #include <compare>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace nc::panel::data {
 
@@ -60,6 +61,7 @@ struct HardFilter {
 struct PreparedTextualFilter {
     explicit PreparedTextualFilter(const TextualFilter &_filter) noexcept;
     bool IsValidItem(const VFSListingItem &_item, QuickSearchHighlight &_found_range) const;
+    bool IsValidName(std::string_view _utf8_name, bool _has_extension, QuickSearchHighlight &_found_range) const;
 
     const TextualFilter &filter;
     char lower_needle[256] = {};

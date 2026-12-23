@@ -1067,7 +1067,8 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         collector = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
                                                         storage:m_FileCollectorStorage
                                                      nativeHost:nc::bootstrap::NativeVFSHostInstance()
-                                                  themesManager:NCAppDelegate.me.themesManager];
+                                                  themesManager:NCAppDelegate.me.themesManager
+                                                         config:GlobalConfig()];
         [m_OverlayHost setCachedOverlay:collector forIdentifier:NCPanelOverlayIdentifierFileCollector];
     }
 

@@ -14,21 +14,10 @@ using namespace std::literals;
 
 namespace nc::panel::QuickSearch {
 
-static const std::chrono::nanoseconds g_SoftFilteringTimeout = std::chrono::seconds{4};
-static const std::chrono::nanoseconds g_BackspaceAfterDiscardGuard = std::chrono::milliseconds{250};
 static constexpr int g_LargeListingDebounceThreshold = 2'000;
 static constexpr std::chrono::milliseconds g_LargeListingDebounceDelay{30};
 
-static KeyModif KeyModifFromInt(int _k);
-static bool IsQuickSearchModifier(NSUInteger _modif, KeyModif _mode);
-static bool IsQuickSearchStringCharacter(NSString *_s);
-static bool IsLeft(NSString *_s);
-static bool IsRight(NSString *_s);
-static bool IsUp(NSString *_s);
-static bool IsDown(NSString *_s);
-static bool IsBackspace(NSString *_s);
 static NSString *RemoveLastCharacterWithNormalization(NSString *_s);
-static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
 
 } // namespace nc::panel::QuickSearch
 
@@ -472,7 +461,7 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
 
 namespace nc::panel::QuickSearch {
 
-static bool IsQuickSearchModifier(NSUInteger _modif, KeyModif _mode)
+bool IsQuickSearchModifier(NSUInteger _modif, KeyModif _mode) noexcept
 {
     // we don't care about CapsLock, Function or NumPad
     _modif &= ~(NSEventModifierFlagCapsLock | NSEventModifierFlagFunction | NSEventModifierFlagNumericPad) &
@@ -497,7 +486,7 @@ static bool IsQuickSearchModifier(NSUInteger _modif, KeyModif _mode)
     return false;
 }
 
-static bool IsQuickSearchStringCharacter(NSString *_s)
+bool IsQuickSearchStringCharacter(NSString *_s)
 {
     static const auto chars = [] {
         const auto set = [NSMutableCharacterSet new];
@@ -517,27 +506,27 @@ static bool IsQuickSearchStringCharacter(NSString *_s)
     return [chars characterIsMember:u];
 }
 
-static bool IsBackspace(NSString *_s)
+bool IsBackspace(NSString *_s) noexcept
 {
     return _s.length == 1 && [_s characterAtIndex:0] == NSDeleteCharacter;
 }
 
-static bool IsLeft(NSString *_s)
+bool IsLeft(NSString *_s) noexcept
 {
     return _s.length == 1 && [_s characterAtIndex:0] == 0xF702;
 }
 
-static bool IsRight(NSString *_s)
+bool IsRight(NSString *_s) noexcept
 {
     return _s.length == 1 && [_s characterAtIndex:0] == 0xF703;
 }
 
-static bool IsUp(NSString *_s)
+bool IsUp(NSString *_s) noexcept
 {
     return _s.length == 1 && [_s characterAtIndex:0] == 0xF700;
 }
 
-static bool IsDown(NSString *_s)
+bool IsDown(NSString *_s) noexcept
 {
     return _s.length == 1 && [_s characterAtIndex:0] == 0xF701;
 }
@@ -553,7 +542,7 @@ static NSString *RemoveLastCharacterWithNormalization(NSString *_s)
     return s.decomposedStringWithCanonicalMapping;
 }
 
-static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key)
+NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key)
 {
     if( !_key )
         return _str;
@@ -566,7 +555,7 @@ static NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key)
     return _str;
 }
 
-static KeyModif KeyModifFromInt(int _k)
+KeyModif KeyModifFromInt(int _k) noexcept
 {
     if( _k >= 0 && _k <= static_cast<int>(KeyModif::Disabled) )
         return static_cast<KeyModif>(_k);

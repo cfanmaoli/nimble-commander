@@ -345,6 +345,39 @@ TEST_CASE(PREFIX "PreparedTextualFilter matches TextualFilter across Anywhere, B
     }
 }
 
+TEST_CASE(PREFIX "PreparedTextualFilter IsValidName matches modes and Pinyin initials")
+{
+    using RIL = std::initializer_list<QuickSearchHighlight::Range>;
+    auto match_name = [](std::string_view _name,
+                         bool _has_ext,
+                         NSString *_query,
+                         TextualFilter::Where _mode,
+                         QuickSearchHighlight &_hl) {
+        TextualFilter tf;
+        tf.type = _mode;
+        tf.text = _query;
+        return PreparedTextualFilter{tf}.IsValidName(_name, _has_ext, _hl);
+    };
+
+    QuickSearchHighlight hl;
+    CHECK(match_name("report_2026.pdf", true, @"2026", TextualFilter::Where::Anywhere, hl));
+    CHECK(hl == QuickSearchHighlight{RIL{{.offset = 7, .length = 4}}});
+
+    CHECK(match_name("report_2026.pdf", true, @"rep", TextualFilter::Where::Beginning, hl));
+    CHECK_FALSE(match_name("report_2026.pdf", true, @"2026", TextualFilter::Where::Beginning, hl));
+
+    CHECK(match_name("report_2026.pdf", true, @"2026", TextualFilter::Where::Ending, hl));
+    CHECK(match_name("report_2026.pdf", true, @"pdf", TextualFilter::Where::Ending, hl));
+    CHECK_FALSE(match_name("report_2026", false, @"rep", TextualFilter::Where::Ending, hl));
+
+    CHECK(match_name("report_2026.pdf", true, @"r26", TextualFilter::Where::Fuzzy, hl));
+    CHECK(match_name("report_2026.pdf", true, @"_[0-9]+\\.pdf$", TextualFilter::Where::Regex, hl));
+
+    CHECK(match_name("报告.pdf", true, @"bg", TextualFilter::Where::Anywhere, hl));
+    CHECK(hl == QuickSearchHighlight{RIL{{.offset = 0, .length = 2}}});
+    CHECK_FALSE(match_name("报告.pdf", true, @"zz", TextualFilter::Where::Anywhere, hl));
+}
+
 } // namespace
 
 #undef PREFIX
