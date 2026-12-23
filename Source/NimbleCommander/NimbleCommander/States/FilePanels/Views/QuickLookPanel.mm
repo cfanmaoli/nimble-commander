@@ -76,7 +76,9 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         return;
 
     const bool rapid_scrub = [m_Coordinator notePreviewSwitchAndCheckRapidScrub];
-    const std::string &path_str = _path.Path();
+    // Owned copy required: ObjC++ blocks capture C++ references by address, which dangles asynchronously.
+    // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
+    const std::string path_str = _path.Path();
     __weak NCPanelQLPanelAdaptor *const weak_self = self;
     [m_Coordinator resolvePreviewForPath:path_str
                                     host:_path.Host()

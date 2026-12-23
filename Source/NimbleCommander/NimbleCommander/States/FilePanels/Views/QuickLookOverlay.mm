@@ -149,6 +149,10 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
         return;
     }
 
+    // Owned copy required: ObjC++ blocks capture C++ references by address, which dangles asynchronously.
+    // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
+    const std::string path_str = _path.native();
+    const bool is_native_fs = _host->IsNativeFS();
     __weak NCPanelQLOverlayWrapper *const weak_self = self;
     [m_Coordinator
         resolvePreviewForPath:_path
@@ -174,14 +178,14 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
                          case NCQuickLookPreviewOutcome::ReadyVFSURL:
                              main_me.previewItem = _url;
                              if( _url != nil )
-                                 [main_me->m_Coordinator markPreviewCommittedAtPath:_path.native()];
+                                 [main_me->m_Coordinator markPreviewCommittedAtPath:path_str];
                              if( _status_callback )
                                  _status_callback(nil);
                              break;
                          case NCQuickLookPreviewOutcome::Unavailable:
                              main_me.previewItem = nil;
                              if( _status_callback )
-                                 _status_callback(_host->IsNativeFS()
+                                 _status_callback(is_native_fs
                                                       ? nil
                                                       : NSLocalizedString(@"Preview unavailable for this remote or "
                                                                           @"archive item.",

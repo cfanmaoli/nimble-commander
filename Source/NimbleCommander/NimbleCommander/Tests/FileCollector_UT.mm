@@ -19,7 +19,9 @@
 #include <VFS/VFSListingInput.h>
 #include <Cocoa/Cocoa.h>
 #include <chrono>
+#include <condition_variable>
 #include <fstream>
+#include <mutex>
 #include <numeric>
 #include <sys/dirent.h>
 #include <sys/stat.h>
@@ -710,6 +712,84 @@ TEST_CASE(PREFIX "FileCollectorWatcher caps directory watches and never blocks o
         const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
         CHECK(elapsed_ms < 200);
     }
+}
+
+TEST_CASE(PREFIX "FileCollectorWatcher ScheduleRefresh survives watcher destruction and FSEvents delivery")
+{
+    const TempTestDir tmp;
+    const auto alpha_path = TouchFile(tmp.directory / "alpha.txt", "x");
+    FileCollectorStorage storage(tmp.directory / "watcher_uaf.json", "Default", false);
+    const std::string cid = storage.ActiveCollectionId();
+
+    const std::vector<CollectedItemInput> seed = {CollectedItemInput{
+        .path = alpha_path.string(),
+        .is_dir = false,
+        .size = 999,
+        .status = CollectedItemStatus::Valid,
+    }};
+    storage.AddItems(cid, seed);
+
+    nc::utility::FSEventsDirUpdateImpl fs_events;
+
+    // Part A: destroy watchers immediately after scheduling a debounced refresh.
+    for( int i = 0; i < 5; ++i ) {
+        auto doomed = std::make_unique<FileCollectorWatcher>(storage, fs_events);
+        doomed->WatchCollection(cid);
+        doomed->ScheduleRefresh();
+        doomed.reset();
+        // Churn heap allocations to expose dangling references to freed shared_ptr<State>.
+        std::vector<std::string> churn;
+        churn.reserve(16);
+        for( int j = 0; j < 16; ++j )
+            churn.emplace_back(32, static_cast<char>('a' + (j % 26)));
+    }
+
+    // Part B: exercise real FSEvents delivery on the main queue -> ScheduleRefresh -> 150ms debounce.
+    std::mutex mtx;
+    std::condition_variable cv;
+    auto obs_token = storage.ObserveChanges(FileCollectorStorage::ItemsStatusChanged, [&] {
+        std::lock_guard guard{mtx};
+        cv.notify_all();
+    });
+
+    {
+        FileCollectorWatcher watcher(storage, fs_events);
+        watcher.WatchCollection(cid);
+
+        {
+            std::unique_lock lk{mtx};
+            const bool initial_probed = cv.wait_for(lk, std::chrono::seconds(5), [&] {
+                const auto snap = storage.CollectionSnapshotById(cid);
+                return snap && snap->items.size() == 1 && snap->items[0].size == 1;
+            });
+            REQUIRE(initial_probed);
+        }
+
+        std::filesystem::remove(alpha_path);
+        const auto missing_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while( std::chrono::steady_clock::now() < missing_deadline ) {
+            const auto snap = storage.CollectionSnapshotById(cid);
+            if( snap && snap->MissingCount() == 1 )
+                break;
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+        }
+        const auto after_remove = storage.CollectionSnapshotById(cid);
+        REQUIRE(after_remove);
+        CHECK(after_remove->MissingCount() == 1);
+
+        TouchFile(alpha_path, "restored");
+        watcher.ScheduleRefresh();
+        {
+            std::unique_lock lk{mtx};
+            const bool restored = cv.wait_for(lk, std::chrono::seconds(5), [&] {
+                const auto snap = storage.CollectionSnapshotById(cid);
+                return snap && snap->MissingCount() == 0;
+            });
+            CHECK(restored);
+        }
+    }
+
+    obs_token = {};
 }
 
 @interface FileCollectorOverlay (Wave4TestAccess)

@@ -21,15 +21,13 @@ struct FileCollectorWatcher::State {
 
     void ClearTickets()
     {
+        std::lock_guard fs_guard{fs_mutex};
         std::vector<uint64_t> old_tickets;
         {
             std::lock_guard guard{lock};
             old_tickets.swap(tickets);
         }
-        if( old_tickets.empty() )
-            return;
-        std::lock_guard fs_guard{fs_mutex};
-        if( fs_events == nullptr )
+        if( old_tickets.empty() || fs_events == nullptr )
             return;
         for( const uint64_t ticket : old_tickets )
             fs_events->RemoveWatchPathWithTicket(ticket);
@@ -64,29 +62,30 @@ struct FileCollectorWatcher::State {
         _state->storage->ApplyStatusUpdates(_collection_id, updates);
     }
 
-    static void ScheduleRefresh(const std::shared_ptr<State> &_state)
+    static void ScheduleRefresh(std::shared_ptr<State> _state)
     {
+        const std::shared_ptr<State> state = std::move(_state);
         std::string col_id;
         uint64_t gen = 0;
         {
-            std::lock_guard guard{_state->lock};
-            if( !_state->alive.load(std::memory_order_acquire) || _state->collection_id.empty() ||
-                _state->refresh_scheduled )
+            std::lock_guard guard{state->lock};
+            if( !state->alive.load(std::memory_order_acquire) || state->collection_id.empty() ||
+                state->refresh_scheduled )
                 return;
-            _state->refresh_scheduled = true;
-            col_id = _state->collection_id;
-            gen = _state->generation.load(std::memory_order_acquire);
+            state->refresh_scheduled = true;
+            col_id = state->collection_id;
+            gen = state->generation.load(std::memory_order_acquire);
         }
 
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kDebounceNs), _state->queue, ^{
-          if( !_state->alive.load(std::memory_order_acquire) ||
-              _state->generation.load(std::memory_order_acquire) != gen )
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kDebounceNs), state->queue, ^{
+          if( !state->alive.load(std::memory_order_acquire) ||
+              state->generation.load(std::memory_order_acquire) != gen )
               return;
           {
-              std::lock_guard guard{_state->lock};
-              _state->refresh_scheduled = false;
+              std::lock_guard guard{state->lock};
+              state->refresh_scheduled = false;
           }
-          RunProbe(_state, col_id, gen);
+          RunProbe(state, col_id, gen);
         });
     }
 
@@ -114,19 +113,19 @@ FileCollectorWatcher::~FileCollectorWatcher()
     state->alive.store(false, std::memory_order_release);
     state->generation.fetch_add(1, std::memory_order_acq_rel);
 
-    std::vector<uint64_t> old_tickets;
-    {
-        std::lock_guard guard{state->lock};
-        state->collection_id.clear();
-        state->refresh_scheduled = false;
-        old_tickets.swap(state->tickets);
-    }
     {
         std::lock_guard storage_guard{state->storage_mutex};
         state->storage = nullptr;
     }
     {
         std::lock_guard fs_guard{state->fs_mutex};
+        std::vector<uint64_t> old_tickets;
+        {
+            std::lock_guard guard{state->lock};
+            state->collection_id.clear();
+            state->refresh_scheduled = false;
+            old_tickets.swap(state->tickets);
+        }
         if( state->fs_events != nullptr ) {
             for( const uint64_t ticket : old_tickets )
                 state->fs_events->RemoveWatchPathWithTicket(ticket);
@@ -200,30 +199,24 @@ void FileCollectorWatcher::WatchCollection(std::string _collection_id)
                   new_tickets.push_back(ticket);
           }
 
-          if( !state->alive.load(std::memory_order_acquire) ||
-              state->generation.load(std::memory_order_acquire) != gen ) {
-              for( const uint64_t ticket : new_tickets )
-                  state->fs_events->RemoveWatchPathWithTicket(ticket);
+          bool discard = false;
+          std::vector<uint64_t> to_remove;
+          {
+              std::lock_guard guard{state->lock};
+              if( !state->alive.load(std::memory_order_acquire) ||
+                  state->generation.load(std::memory_order_acquire) != gen ) {
+                  discard = true;
+                  to_remove.swap(new_tickets);
+              }
+              else {
+                  to_remove.swap(state->tickets);
+                  state->tickets.swap(new_tickets);
+              }
+          }
+          for( const uint64_t ticket : to_remove )
+              state->fs_events->RemoveWatchPathWithTicket(ticket);
+          if( discard )
               return;
-          }
-      }
-
-      std::vector<uint64_t> discarded_tickets;
-      {
-          std::lock_guard guard{state->lock};
-          if( !state->alive.load(std::memory_order_acquire) ||
-              state->generation.load(std::memory_order_acquire) != gen )
-              discarded_tickets.swap(new_tickets);
-          else
-              state->tickets.swap(new_tickets);
-      }
-      if( !discarded_tickets.empty() ) {
-          std::lock_guard fs_guard{state->fs_mutex};
-          if( state->fs_events != nullptr ) {
-              for( const uint64_t ticket : discarded_tickets )
-                  state->fs_events->RemoveWatchPathWithTicket(ticket);
-          }
-          return;
       }
 
       State::RunProbe(state, _collection_id, gen);
