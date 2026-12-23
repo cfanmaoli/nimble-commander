@@ -15,6 +15,7 @@
 #include <Base/dispatch_cpp.h>
 #include <Base/mach_time.h>
 #include <Config/Config.h>
+#include <CUI/DestructiveButton.h>
 #include <CUI/OverlayScrollView.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Core/Alert.h>
@@ -2018,7 +2019,14 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
     m_CopyButton = MakeFooterButton(Loc(@"Copy →"), self, @selector(onCopyToOpposite:));
     m_MoveButton = MakeFooterButton(Loc(@"Move →"), self, @selector(onMoveToOpposite:));
-    m_ClearButton = MakeFooterButton(Loc(@"Clear"), self, @selector(onClearCollection:));
+    m_ClearButton = [[NCDestructiveButton alloc] initWithTitle:Loc(@"Clear")
+                                                   controlSize:NSControlSizeSmall
+                                                        target:self
+                                                        action:@selector(onClearCollection:)];
+    [m_ClearButton setContentHuggingPriority:NSLayoutPriorityRequired
+                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_ClearButton setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                            forOrientation:NSLayoutConstraintOrientationHorizontal];
 
     [footer_bar addSubview:m_StatusSummaryLabel];
     [footer_bar addSubview:m_CleanMissingButton];

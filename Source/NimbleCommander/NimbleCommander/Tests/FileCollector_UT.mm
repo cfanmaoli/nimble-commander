@@ -2,6 +2,7 @@
 #include "Tests.h"
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
+#include <CUI/DestructiveButton.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/States/FilePanels/DragReceiver.h>
@@ -984,6 +985,7 @@ TEST_CASE(PREFIX "FileCollectorOverlay quick filter, footer clean missing, backs
         NSView *const tab_scroll = [overlay valueForKey:@"m_TabScrollView"];
         NSTextField *const matches_field = [overlay valueForKey:@"m_QuickFilterMatchesField"];
         NSButton *const clean_btn = [overlay valueForKey:@"m_CleanMissingButton"];
+        NSButton *const clear_btn = [overlay valueForKey:@"m_ClearButton"];
         NSView *const footer_bar = [overlay valueForKey:@"m_FooterBar"];
 
         REQUIRE(table != nil);
@@ -991,6 +993,7 @@ TEST_CASE(PREFIX "FileCollectorOverlay quick filter, footer clean missing, backs
         REQUIRE(tab_scroll != nil);
         REQUIRE(matches_field != nil);
         REQUIRE(clean_btn != nil);
+        REQUIRE(clear_btn != nil);
         REQUIRE(footer_bar != nil);
 
         // Initial state: all 5 rows visible, inline quick-filter bar hidden, tab bar visible, Clean Missing in footer.
@@ -999,6 +1002,10 @@ TEST_CASE(PREFIX "FileCollectorOverlay quick filter, footer clean missing, backs
         CHECK(tab_scroll.hidden == false);
         CHECK(clean_btn.hidden == false);
         CHECK(clean_btn.superview == footer_bar);
+        CHECK([clear_btn isKindOfClass:NCDestructiveButton.class]);
+        CHECK(clear_btn.superview == footer_bar);
+        CHECK(clear_btn.controlSize == NSControlSizeSmall);
+        CHECK(clear_btn.intrinsicContentSize.height == Catch::Approx(20.0));
 
         // Hard filter typing "rep" -> 1 match, swaps header to inline filter bar.
         CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"r", 15)]);
