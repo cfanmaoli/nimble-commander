@@ -28,7 +28,6 @@
 #include <fstream>
 #include <set>
 #include <unordered_map>
-#include <unordered_set>
 
 #define PREFIX "MainMenu "
 
@@ -66,7 +65,7 @@ TEST_CASE(PREFIX "BuildMainMenu populates all system menus, references, alternat
     std::vector<NSInteger> tags;
     int alternates = 0;
     CollectMenuTags(refs.main_menu, tags, alternates);
-    CHECK(tags.size() == 148);
+    CHECK(tags.size() == 147);
     CHECK(alternates == 13);
 
     // Verify no duplicate tags exist in the main menu
@@ -100,18 +99,10 @@ TEST_CASE(PREFIX "BuildMainMenu populates all system menus, references, alternat
     CHECK([refs.main_menu itemWithTagHierarchical:14'290] != nil); // restore closed tab
     CHECK([refs.main_menu itemWithTagHierarchical:17'000] != nil); // help
 
-    // Every live menu.* action tag in g_ActionsTags (excluding known legacy/removed tags) must exist in the built menu.
-    const std::unordered_set<int> retired_tags{
-        10'080, 10'090, 10'100, 10'110, 10'120, // legacy license items
-        11'060, 11'070, 11'080,                 // removed page setup / print / checksum
-        13'000, 13'010, 13'170, 13'175, 13'185, 13'190, 13'200, 13'210, 13'220, 13'230, 13'240, 13'250, 13'260,
-        14'250, // legacy LAN share / removed view items
-    };
+    // Every live menu.* action tag in g_ActionsTags must exist in the built menu.
     for( const auto &[name, tag] : nc::bootstrap::g_ActionsTags ) {
         const std::string_view sv{name};
         if( !sv.starts_with("menu.") )
-            continue;
-        if( retired_tags.contains(tag) )
             continue;
         INFO("Missing menu item for action " << sv << " tag=" << tag);
         CHECK([refs.main_menu itemWithTagHierarchical:tag] != nil);
@@ -129,6 +120,8 @@ TEST_CASE(PREFIX "Default action shortcuts have no conflicts within any hotkey d
         if( shortcut.empty() )
             continue;
         const std::string_view name{action_name};
+        INFO("Action " << name << " contains literal 0x08 backspace byte in default shortcut");
+        CHECK(shortcut.find('\x08') == std::string_view::npos);
         // Submenu-only entries (e.g. Option-modified "Always Open With") are excluded from hotkeys conflict tracking.
         if( name == "menu.file.open_with_submenu" || name == "menu.file.always_open_with_submenu" )
             continue;

@@ -246,7 +246,7 @@ std::optional<int> FuzzyScore(std::u16string_view _query, std::u16string_view _t
 bool IsPaletteHotkey(std::string_view _action) noexcept
 {
     return _action.starts_with("palette.") || _action == "menu.command.command_palette" ||
-           _action == "menu.command.panel_folder_palette" || _action == "menu.go.go_to_palette";
+           _action == "menu.command.panel_folder_palette";
 }
 
 bool CanAssignShortcut(std::string_view _action, const nc::utility::ActionShortcut &_shortcut) noexcept

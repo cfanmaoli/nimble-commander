@@ -1,8 +1,10 @@
 // Copyright (C) 2019-2022 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ActionShortcut.h"
+#include "SheetWithHotkeys.h"
 #include "UnitTests_main.h"
 #include <Base/KeyCodes.h>
 #include <spdlog/fmt/fmt.h>
+#include <unordered_set>
 
 using nc::utility::ActionShortcut;
 
@@ -32,6 +34,11 @@ TEST_CASE(PREFIX "Properly parses persistency strings")
                                                     NSEventModifierFlagShift | NSEventModifierFlagControl |
                                                         NSEventModifierFlagOption | NSEventModifierFlagCommand});
     CHECK(ActionShortcut{"⌘\x7f"} == ActionShortcut{127, NSEventModifierFlagCommand});
+    CHECK(ActionShortcut{"⌘\x08"} == ActionShortcut{"⌘\x7f"});
+    CHECK(ActionShortcut{"⌘\x08\x7f"} == ActionShortcut{"⌘\x7f"});
+    CHECK(std::hash<ActionShortcut>{}(ActionShortcut{"⌘\x08"}) == std::hash<ActionShortcut>{}(ActionShortcut{"⌘\x7f"}));
+    std::unordered_set<ActionShortcut> seen{ActionShortcut{"⌘\x08"}};
+    CHECK(seen.contains(ActionShortcut{"⌘\x7f"}));
 }
 
 TEST_CASE(PREFIX "Handles serialized special symbols properly")
@@ -582,6 +589,42 @@ TEST_CASE(PREFIX "ActionShortcut(const EventData &_event)")
         const bool equal = manual_shortcut == event_shortcut;
         CHECK(equal == test_case.expected);
     }
+}
+
+TEST_CASE("NCSheetWithHotkeys only intercepts exact Control modifier")
+{
+    [NSApplication sharedApplication];
+    NCSheetWithHotkeys *const sheet = [[NCSheetWithHotkeys alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                                            styleMask:NSWindowStyleMaskTitled
+                                                                              backing:NSBackingStoreBuffered
+                                                                                defer:true];
+    sheet.releasedWhenClosed = false;
+    __block int ctrl_a_count = 0;
+    sheet.onCtrlA = ^{
+      ++ctrl_a_count;
+    };
+
+    const auto make_key = [&](NSEventModifierFlags _mods) {
+        return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                location:NSZeroPoint
+                           modifierFlags:_mods
+                               timestamp:0
+                            windowNumber:sheet.windowNumber
+                                 context:nil
+                              characters:@"a"
+             charactersIgnoringModifiers:@"a"
+                               isARepeat:NO
+                                 keyCode:nc::base::keycodes::kVK_ANSI_A];
+    };
+
+    CHECK_FALSE([sheet performKeyEquivalent:make_key(NSEventModifierFlagControl | NSEventModifierFlagCommand)]);
+    CHECK_FALSE([sheet performKeyEquivalent:make_key(NSEventModifierFlagControl | NSEventModifierFlagOption)]);
+    CHECK_FALSE([sheet performKeyEquivalent:make_key(NSEventModifierFlagControl | NSEventModifierFlagShift)]);
+    CHECK(ctrl_a_count == 0);
+
+    CHECK([sheet performKeyEquivalent:make_key(NSEventModifierFlagControl)]);
+    CHECK(ctrl_a_count == 1);
+    [sheet close];
 }
 
 #undef PREFIX

@@ -541,6 +541,7 @@ NSAttributedString *AttributedBreadcrumbTitle(NSString *_label)
     std::vector<std::any> m_FilteredNodes;
     SourceType m_SourceType;
     nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
+    nc::config::Config *m_Config;
     NSString *m_LastFilter;
 }
 
@@ -560,20 +561,31 @@ NSAttributedString *AttributedBreadcrumbTitle(NSString *_label)
 - (id)initWithToolsStorage:(std::function<nc::panel::ExternalToolsStorage &()>)_tool_storage
     actionsShortcutsManager:(nc::utility::ActionsShortcutsManager &)_actions_shortcuts_manager
 {
+    return [self initWithToolsStorage:std::move(_tool_storage)
+              actionsShortcutsManager:_actions_shortcuts_manager
+                               config:GlobalConfig()];
+}
+
+- (instancetype)initWithToolsStorage:(std::function<nc::panel::ExternalToolsStorage &()>)_tool_storage
+             actionsShortcutsManager:(nc::utility::ActionsShortcutsManager &)_actions_shortcuts_manager
+                              config:(nc::config::Config &)_config
+{
     self = [super initWithNibName:nil bundle:nil];
     if( self ) {
         m_SourceType = SourceType::All;
         m_LastFilter = @"";
         m_ToolsStorage = std::move(_tool_storage);
         m_ActionsShortcutsManager = &_actions_shortcuts_manager;
+        m_Config = &_config;
         m_Shortcuts = m_ActionsShortcutsManager->AllShortcuts();
 
-        // remove shortcuts which are absent in main menu
+        // remove shortcuts which are absent in main menu (keep dynamically hidden live items such as
+        // menu.file.close_window, which is hidden when fewer than two tabs are open)
         const auto absent = [](auto &_t) {
-            if( _t.first.find_first_of("menu.") != 0 )
+            if( !_t.first.starts_with("menu.") )
                 return false;
             const auto menu_item = [NSApp.mainMenu itemWithTagHierarchical:_t.second];
-            return menu_item == nil || menu_item.isHidden;
+            return menu_item == nil;
         };
         std::erase_if(m_Shortcuts, absent);
     }
@@ -603,14 +615,15 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     // The command palette handles its own hotkeys while it's open, before the menu.
     if( _action_name.starts_with("palette.") )
         return false;
-    // Only actions starting with "viewer." should not participate in conflicts resolution.
-    return _action_name.find_first_of("viewer.") != 0;
+    // Only actions starting with "viewer." should not participate in global conflicts resolution.
+    return !_action_name.starts_with("viewer.");
 }
 
 - (void)buildData
 {
     m_AllNodes.clear();
     ankerl::unordered_dense::map<ActionShortcut, std::vector<NSString *>> global_owners;
+    ankerl::unordered_dense::map<ActionShortcut, std::vector<NSString *>> viewer_owners;
     ankerl::unordered_dense::map<ActionShortcut, std::vector<NSString *>> palette_owners;
     int customized_amount = 0;
 
@@ -627,7 +640,7 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         shortcut.pinyin_initials = nc::utility::PinyinInitialsForText(shortcut.label);
         shortcut.current_shortcuts = m_ActionsShortcutsManager->ShortcutsFromTag(v.second).value();
         shortcut.default_shortcuts = m_ActionsShortcutsManager->DefaultShortcutsFromTag(v.second).value();
-        shortcut.is_menu_action = v.first.find_first_of("menu.") == 0;
+        shortcut.is_menu_action = v.first.starts_with("menu.");
         shortcut.is_customized = shortcut.current_shortcuts != shortcut.default_shortcuts;
         if( shortcut.is_customized )
             ++customized_amount;
@@ -637,6 +650,11 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
             for( const auto &sc : shortcut.current_shortcuts )
                 if( sc )
                     global_owners[sc].push_back(shortcut.label);
+        }
+        if( v.first.starts_with("viewer.") ) {
+            for( const auto &sc : shortcut.current_shortcuts )
+                if( sc )
+                    viewer_owners[sc].push_back(shortcut.label);
         }
         if( nc::panel::command_palette::IsPaletteHotkey(v.first) ) {
             for( const auto &sc : shortcut.current_shortcuts )
@@ -689,21 +707,28 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     for( auto &v : m_AllNodes ) {
         if( auto *const node = std::any_cast<ActionShortcutNode>(&v) ) {
             const bool is_palette = nc::panel::command_palette::IsPaletteHotkey(node->tag.first);
+            const bool is_viewer = node->tag.first.starts_with("viewer.");
             const bool palette_conflict =
                 is_palette && std::ranges::any_of(node->current_shortcuts, [&](const ActionShortcut &_sc) {
                     const auto it = palette_owners.find(_sc);
                     return _sc && it != palette_owners.end() && it->second.size() > 1;
+                });
+            const bool viewer_conflict =
+                is_viewer && std::ranges::any_of(node->current_shortcuts, [&](const ActionShortcut &_sc) {
+                    const auto it = viewer_owners.find(_sc);
+                    return _sc && it != viewer_owners.end() && it->second.size() > 1;
                 });
             const bool global_conflict = node->participates_in_conflicts &&
                                          std::ranges::any_of(node->current_shortcuts, [&](const ActionShortcut &_sc) {
                                              const auto it = global_owners.find(_sc);
                                              return _sc && it != global_owners.end() && it->second.size() > 1;
                                          });
-            node->is_conflicted = palette_conflict || global_conflict;
+            node->is_conflicted = palette_conflict || viewer_conflict || global_conflict;
             if( node->is_conflicted ) {
                 ++conflicts_amount;
-                node->conflict_tooltip = format_conflicts(
-                    node->label, node->current_shortcuts, palette_conflict ? palette_owners : global_owners);
+                const auto &owners =
+                    palette_conflict ? palette_owners : (viewer_conflict ? viewer_owners : global_owners);
+                node->conflict_tooltip = format_conflicts(node->label, node->current_shortcuts, owners);
             }
         }
         if( auto *const node = std::any_cast<ToolShortcutNode>(&v) ) {
@@ -723,8 +748,10 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
                                          @(customized_amount)]
             : NSLocalizedStringFromTable(@"Customized", @"Preferences", "");
     NSString *const conflicts_title =
-        conflicts_amount > 0 ? [NSString stringWithFormat:NSLocalizedString(@"Conflicts (%@)", ""), @(conflicts_amount)]
-                             : NSLocalizedStringFromTable(@"Conflicts", @"Preferences", "");
+        conflicts_amount > 0
+            ? [NSString stringWithFormat:NSLocalizedStringFromTable(@"Conflicts (%@)", @"Preferences", ""),
+                                         @(conflicts_amount)]
+            : NSLocalizedStringFromTable(@"Conflicts", @"Preferences", "");
 
     [self.sourceFilterControl setLabel:all_title forSegment:0];
     [self.sourceFilterControl setLabel:customized_title forSegment:1];
@@ -920,7 +947,7 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     NSSwitch *const force_fn_switch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
     force_fn_switch.translatesAutoresizingMaskIntoConstraints = false;
     force_fn_switch.controlSize = NSControlSizeSmall;
-    force_fn_switch.state = GlobalConfig().GetBool(g_ConfigForceFn) ? NSControlStateValueOn : NSControlStateValueOff;
+    force_fn_switch.state = m_Config->GetBool(g_ConfigForceFn) ? NSControlStateValueOn : NSControlStateValueOff;
     force_fn_switch.target = self;
     force_fn_switch.action = @selector(onForceFnChanged:);
     self.forceFnSwitch = force_fn_switch;
@@ -941,11 +968,11 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         force_fn_stack.hidden = true;
     self.forceFnContainer = force_fn_stack;
 
-    m_ForceFnObserver = GlobalConfig().Observe(g_ConfigForceFn, [weak_self] {
+    m_ForceFnObserver = m_Config->Observe(g_ConfigForceFn, [weak_self] {
         dispatch_to_main_queue([weak_self] {
             if( PreferencesWindowHotkeysTab *const strong_self = weak_self ) {
                 strong_self.forceFnSwitch.state =
-                    GlobalConfig().GetBool(g_ConfigForceFn) ? NSControlStateValueOn : NSControlStateValueOff;
+                    strong_self->m_Config->GetBool(g_ConfigForceFn) ? NSControlStateValueOn : NSControlStateValueOff;
             }
         });
     });
@@ -1224,7 +1251,7 @@ static NSView *SpawnConflictBadge(NSString *_tooltip)
 - (void)onForceFnChanged:(id) [[maybe_unused]] sender
 {
     const bool enabled = (self.forceFnSwitch.state == NSControlStateValueOn);
-    GlobalConfig().Set(g_ConfigForceFn, enabled);
+    m_Config->Set(g_ConfigForceFn, enabled);
     if( enabled )
         nc::utility::FunctionalKeysPass::Instance().Enable();
     else
@@ -1345,6 +1372,40 @@ static bool ValidateNodeForToken(const std::any &_node, NSString *_token, std::s
     [self buildSourceNodes];
     [self buildFilteredNodes];
     [self reloadTableAndEmptyState];
+}
+
+// Consulted by SettingsWindow (PreferencesWindow.swift) so Settings navigation follows live
+// ActionsShortcutsManager bindings (including overrides and secondary shortcuts).
+- (nullable NSNumber *)settingsNavigationActionForKeyEquivalent:(NSEvent *)_event
+{
+    if( m_ActionsShortcutsManager == nullptr || _event == nil || _event.type != NSEventTypeKeyDown )
+        return nil;
+    const ActionShortcut::EventData event_data{_event};
+    const ActionShortcut shortcut{event_data};
+    if( !shortcut )
+        return nil;
+    ActionShortcut unshifted_shortcut = shortcut;
+    if( _event.modifierFlags & NSEventModifierFlagShift ) {
+        if( NSString *const chars = [_event charactersByApplyingModifiers:0]; chars.length == 1 ) {
+            auto unshifted_data = event_data;
+            unshifted_data.char_without_modifiers = [chars characterAtIndex:0];
+            unshifted_shortcut = ActionShortcut{unshifted_data};
+        }
+    }
+    static constexpr std::array<std::string_view, 3> actions{
+        "menu.file.find",
+        "menu.go.back",
+        "menu.go.forward",
+    };
+    for( size_t i = 0; i < actions.size(); ++i ) {
+        const auto shortcuts = m_ActionsShortcutsManager->ShortcutsFromAction(actions[i]);
+        if( shortcuts && std::ranges::any_of(*shortcuts, [&](const ActionShortcut &_sc) {
+                return _sc == shortcut || _sc == unshifted_shortcut;
+            }) ) {
+            return @(static_cast<NSInteger>(i + 1)); // 1 = find, 2 = back, 3 = forward
+        }
+    }
+    return nil;
 }
 
 @end

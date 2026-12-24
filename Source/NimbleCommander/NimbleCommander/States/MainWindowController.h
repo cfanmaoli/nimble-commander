@@ -14,7 +14,7 @@ class Pool;
 class Operation;
 } // namespace nc::ops
 
-@interface NCMainWindowController : NSWindowController <NSWindowDelegate, NSWindowRestoration, NSMenuItemValidation>
+@interface NCMainWindowController : NSWindowController <NSWindowDelegate, NSMenuItemValidation>
 
 - (instancetype)initWithWindow:(NCMainWindow *)_window;
 

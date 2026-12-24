@@ -20,8 +20,6 @@ class ActionsShortcutsManager;
 
 - (id)init NS_UNAVAILABLE;
 - (id)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil NS_UNAVAILABLE;
-- (instancetype)initWithHistory:(nc::viewer::History &)_history;
-- (instancetype)initWithHistory:(nc::viewer::History &)_history config:(nc::config::Config &)_config;
 - (instancetype)initWithHistory:(nc::viewer::History &)_history
                          config:(nc::config::Config &)_config
                       shortcuts:(const nc::utility::ActionsShortcutsManager *)_shortcuts;

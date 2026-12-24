@@ -7,6 +7,10 @@
 
 #include <functional>
 
+namespace nc::config {
+class Config;
+}
+
 namespace nc::panel {
 class ExternalToolsStorage;
 }
@@ -22,5 +26,8 @@ class ActionsShortcutsManager;
 
 - (id)initWithToolsStorage:(std::function<nc::panel::ExternalToolsStorage &()>)_tool_storage
     actionsShortcutsManager:(nc::utility::ActionsShortcutsManager &)_actions_shortcuts_manager;
+- (instancetype)initWithToolsStorage:(std::function<nc::panel::ExternalToolsStorage &()>)_tool_storage
+             actionsShortcutsManager:(nc::utility::ActionsShortcutsManager &)_actions_shortcuts_manager
+                              config:(nc::config::Config &)_config;
 
 @end

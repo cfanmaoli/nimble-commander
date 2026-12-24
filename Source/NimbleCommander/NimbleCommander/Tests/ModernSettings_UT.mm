@@ -1,10 +1,13 @@
 // Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include "Tests.h"
+#include <Base/algo.h>
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
 #include <NimbleCommander/Bootstrap/Actions.h>
+#include <NimbleCommander/Bootstrap/MainMenuBuilder.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
+#include <NimbleCommander/Preferences/PreferencesWindowHotkeysTab.h>
 #include <NimbleCommander/Preferences/PreferencesWindowExternalEditorsTabNewEditorSheet.h>
 #include <NimbleCommander/Preferences/PreferencesWindowPanelsTabColoringFilterSheet.h>
 #include <NimbleCommander/Preferences/PreferencesWindowPanelsTabOperationsConcurrencySheet.h>
@@ -16,6 +19,7 @@
 #include <NimbleCommander/Preferences/SettingsModernUI.h>
 #include <NimbleCommander/Preferences/SettingsSearch.h>
 #include <Panel/ExternalTools.h>
+#include <Utility/NSMenu+Hierarchical.h>
 #include <Viewer/History.h>
 #include <swiftToCxx/_SwiftCxxInteroperability.h>
 #include <NimbleCommanderCommon-Swift.h>
@@ -888,5 +892,233 @@ TEST_CASE(PREFIX "ViewerTab binds Preview display, archive mode, QuickLook exten
         CHECK(cfg->GetString("viewer.quickLookPreferredExtensions") == "md, html");
 
         DrainMainQueue();
+    }
+}
+
+namespace {
+
+NSTableView *FindFirstTableView(NSView *_root)
+{
+    if( [_root isKindOfClass:NSTableView.class] )
+        return static_cast<NSTableView *>(_root);
+    for( NSView *sub in _root.subviews ) {
+        if( NSTableView *const found = FindFirstTableView(sub) )
+            return found;
+    }
+    return nil;
+}
+
+NSSegmentedControl *FindFirstSegmentedControl(NSView *_root)
+{
+    if( [_root isKindOfClass:NSSegmentedControl.class] )
+        return static_cast<NSSegmentedControl *>(_root);
+    for( NSView *sub in _root.subviews ) {
+        if( NSSegmentedControl *const found = FindFirstSegmentedControl(sub) )
+            return found;
+    }
+    return nil;
+}
+
+std::vector<std::string> CollectHotkeyActionIds(PreferencesWindowHotkeysTab *_tab, NSTableView *_table)
+{
+    std::vector<std::string> ids;
+    NSTableColumn *const action_col = [_table tableColumnWithIdentifier:@"action"];
+    if( action_col == nil )
+        return ids;
+    const NSInteger rows = [_tab numberOfRowsInTableView:_table];
+    for( NSInteger row = 0; row < rows; ++row ) {
+        NSView *const cell = [_tab tableView:_table viewForTableColumn:action_col row:row];
+        if( [cell isKindOfClass:NSTableCellView.class] ) {
+            NSString *const tooltip = static_cast<NSTableCellView *>(cell).textField.toolTip;
+            if( tooltip.UTF8String != nullptr )
+                ids.emplace_back(tooltip.UTF8String);
+        }
+    }
+    return ids;
+}
+
+NSEvent *KeyEvent(NSString *_chars, unsigned short _key_code, NSEventModifierFlags _mods)
+{
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                            location:NSZeroPoint
+                       modifierFlags:_mods
+                           timestamp:0
+                        windowNumber:0
+                             context:nil
+                          characters:_chars
+         charactersIgnoringModifiers:_chars
+                           isARepeat:NO
+                             keyCode:_key_code];
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "HotkeysTab uses starts_with, detects viewer intra-domain conflicts, and keeps hidden close_window")
+{
+    EnsureNSApp();
+    NSMenu *const previous_menu = NSApp.mainMenu;
+    const auto restore_menu = at_scope_end([&] { NSApp.mainMenu = previous_menu; });
+    const auto refs = nc::bootstrap::BuildMainMenu(NSApp, [NSObject new]);
+    NSApp.mainMenu = refs.main_menu;
+
+    // Simulate single-tab state where menu.file.close_window (11041) is dynamically hidden.
+    NSMenuItem *const close_window_item = [refs.main_menu itemWithTagHierarchical:11'041];
+    REQUIRE(close_window_item != nil);
+    close_window_item.hidden = YES;
+
+    auto cfg = MakeTestConfig(R"({
+        "general": {"alwaysUseFnKeysAsFunctional": false},
+        "hotkeyOverrides_v1": {},
+        "externalTools": {"tools_v1": []}
+    })");
+    nc::panel::ExternalToolsStorage tools{"externalTools.tools_v1", *cfg};
+
+    static constexpr std::pair<const char *, int> test_tags[] = {
+        {"menu.file.close_window", 11'041},
+        {"menu.go.quick_lists.parent_folders", 14'160},
+        {"mock.non_menu", 200'001},
+        {"vmock.global_clash", 200'002},
+        {"viewer.toggle_text", 101'000},
+        {"viewer.toggle_hex", 101'001},
+    };
+    static constexpr std::pair<const char *, const char *> test_defaults[] = {
+        {"menu.file.close_window", "⇧⌘w"},
+        {"menu.go.quick_lists.parent_folders", "⌘1"},
+        {"mock.non_menu", "⌥⌘9"},
+        {"vmock.global_clash", "⌘1"},
+        {"viewer.toggle_text", "⌘1"},
+        {"viewer.toggle_hex", "⌘2"},
+    };
+    nc::core::ActionsShortcutsManager shortcuts{test_tags, test_defaults, *cfg};
+
+    @autoreleasepool {
+        PreferencesWindowHotkeysTab *const tab = [[PreferencesWindowHotkeysTab alloc]
+               initWithToolsStorage:[&]() -> nc::panel::ExternalToolsStorage & { return tools; }
+            actionsShortcutsManager:shortcuts
+                             config:*cfg];
+        NSView *const root = tab.view;
+        REQUIRE(root != nil);
+        [root layoutSubtreeIfNeeded];
+        NSTableView *const table = FindFirstTableView(root);
+        NSSegmentedControl *const seg = FindFirstSegmentedControl(root);
+        REQUIRE(table != nil);
+        REQUIRE(seg != nil);
+
+        const auto contains = [](const std::vector<std::string> &_ids, std::string_view _target) {
+            return std::ranges::find(_ids, _target) != _ids.end();
+        };
+
+        // "All": menu.file.close_window stays visible even when hidden; "mock.non_menu" is not dropped by menu.
+        // prefix.
+        const auto all_ids = CollectHotkeyActionIds(tab, table);
+        CHECK(contains(all_ids, "menu.file.close_window"));
+        CHECK(contains(all_ids, "mock.non_menu"));
+        CHECK(contains(all_ids, "vmock.global_clash"));
+
+        // "Conflicts": "vmock.global_clash" clashes globally with "menu.go.quick_lists.parent_folders",
+        // while viewer.toggle_text (⌘1) does NOT clash with global ⌘1.
+        seg.selectedSegment = 2;
+        [NSApp sendAction:seg.action to:seg.target from:seg];
+        const auto initial_conflicts = CollectHotkeyActionIds(tab, table);
+        CHECK(contains(initial_conflicts, "vmock.global_clash"));
+        CHECK(contains(initial_conflicts, "menu.go.quick_lists.parent_folders"));
+        CHECK_FALSE(contains(initial_conflicts, "viewer.toggle_text"));
+
+        // Create an intra-domain viewer conflict (viewer.toggle_hex -> ⌘1) and a conflict with hidden close_window
+        // (⇧⌘w).
+        REQUIRE(shortcuts.SetShortcutOverride("viewer.toggle_hex", nc::utility::ActionShortcut{"⌘1"}));
+        REQUIRE(shortcuts.SetShortcutOverride("mock.non_menu", nc::utility::ActionShortcut{"⇧⌘w"}));
+        PreferencesWindowHotkeysTab *const updated_tab = [[PreferencesWindowHotkeysTab alloc]
+               initWithToolsStorage:[&]() -> nc::panel::ExternalToolsStorage & { return tools; }
+            actionsShortcutsManager:shortcuts
+                             config:*cfg];
+        NSView *const updated_root = updated_tab.view;
+        REQUIRE(updated_root != nil);
+        [updated_root layoutSubtreeIfNeeded];
+        NSTableView *const updated_table = FindFirstTableView(updated_root);
+        NSSegmentedControl *const updated_seg = FindFirstSegmentedControl(updated_root);
+        REQUIRE(updated_table != nil);
+        REQUIRE(updated_seg != nil);
+        updated_seg.selectedSegment = 2;
+        [NSApp sendAction:updated_seg.action to:updated_seg.target from:updated_seg];
+        const auto updated_conflicts = CollectHotkeyActionIds(updated_tab, updated_table);
+        CHECK(contains(updated_conflicts, "viewer.toggle_text"));
+        CHECK(contains(updated_conflicts, "viewer.toggle_hex"));
+        CHECK(contains(updated_conflicts, "menu.file.close_window"));
+        CHECK(contains(updated_conflicts, "mock.non_menu"));
+        CHECK([[updated_seg labelForSegment:2] containsString:@"6"]);
+    }
+}
+
+TEST_CASE(PREFIX "PreferencesWindow follows ActionsShortcutsManager bindings with fallback")
+{
+    EnsureNSApp();
+    NSMenu *const previous_menu = NSApp.mainMenu;
+    const auto restore_menu = at_scope_end([&] { NSApp.mainMenu = previous_menu; });
+    NSApp.mainMenu = nil;
+
+    auto *const pane_a = [[NCTestSettingsPaneController alloc] initWithId:@"General"
+                                                                    title:@"General"
+                                                                  section:@"S"
+                                                                      row:@"R"
+                                                                 subtitle:nil];
+    auto *const pane_b = [[NCTestSettingsPaneController alloc] initWithId:@"PanelsBehaviour"
+                                                                    title:@"Behaviour"
+                                                                  section:@"S"
+                                                                      row:@"R"
+                                                                 subtitle:nil];
+
+    SECTION("Falls back to ⌘F, ⌘[, and ⌘] when no resolver or main menu items are present")
+    {
+        PreferencesWindowController *const wc =
+            [[PreferencesWindowController alloc] initWithControllers:@[pane_a, pane_b] title:@"Settings"];
+        [wc.window layoutIfNeeded];
+        [wc selectPaneWithIdentifier:@"PanelsBehaviour"];
+        REQUIRE([wc.selectedPaneIdentifier isEqualToString:@"PanelsBehaviour"]);
+        CHECK([wc.window performKeyEquivalent:KeyEvent(@"[", 33, NSEventModifierFlagCommand)]);
+        CHECK([wc.selectedPaneIdentifier isEqualToString:@"General"]);
+        CHECK([wc.window performKeyEquivalent:KeyEvent(@"]", 30, NSEventModifierFlagCommand)]);
+        CHECK([wc.selectedPaneIdentifier isEqualToString:@"PanelsBehaviour"]);
+        CHECK([wc.window performKeyEquivalent:KeyEvent(@"f", 3, NSEventModifierFlagCommand)]);
+    }
+
+    SECTION("Uses HotkeysTab ActionsShortcutsManager overrides for find, back, and forward")
+    {
+        auto cfg = MakeTestConfig(R"({
+            "general": {"alwaysUseFnKeysAsFunctional": false},
+            "hotkeyOverrides_v1": {},
+            "externalTools": {"tools_v1": []}
+        })");
+        nc::panel::ExternalToolsStorage tools{"externalTools.tools_v1", *cfg};
+        nc::core::ActionsShortcutsManager shortcuts{
+            nc::bootstrap::g_ActionsTags, nc::bootstrap::g_DefaultActionShortcuts, *cfg};
+        REQUIRE(shortcuts.SetShortcutOverride("menu.file.find", nc::utility::ActionShortcut{"⌥⌘f"}));
+        REQUIRE(shortcuts.SetShortcutOverride("menu.go.back", nc::utility::ActionShortcut{"⌥⌘["}));
+        REQUIRE(shortcuts.SetShortcutOverride("menu.go.forward", nc::utility::ActionShortcut{"⌥⌘]"}));
+
+        PreferencesWindowHotkeysTab *const hotkeys_tab = [[PreferencesWindowHotkeysTab alloc]
+               initWithToolsStorage:[&]() -> nc::panel::ExternalToolsStorage & { return tools; }
+            actionsShortcutsManager:shortcuts
+                             config:*cfg];
+        PreferencesWindowController *const wc =
+            [[PreferencesWindowController alloc] initWithControllers:@[pane_a, pane_b, hotkeys_tab] title:@"Settings"];
+        [wc.window layoutIfNeeded];
+        [wc selectPaneWithIdentifier:@"PanelsBehaviour"];
+
+        // Old hardcoded keys are ignored once overridden.
+        CHECK_FALSE([wc.window performKeyEquivalent:KeyEvent(@"[", 33, NSEventModifierFlagCommand)]);
+        CHECK_FALSE([wc.window performKeyEquivalent:KeyEvent(@"]", 30, NSEventModifierFlagCommand)]);
+        CHECK_FALSE([wc.window performKeyEquivalent:KeyEvent(@"f", 3, NSEventModifierFlagCommand)]);
+        CHECK([wc.selectedPaneIdentifier isEqualToString:@"PanelsBehaviour"]);
+
+        // Rebound keys work.
+        CHECK([wc.window
+            performKeyEquivalent:KeyEvent(@"[", 33, NSEventModifierFlagOption | NSEventModifierFlagCommand)]);
+        CHECK([wc.selectedPaneIdentifier isEqualToString:@"General"]);
+        CHECK([wc.window
+            performKeyEquivalent:KeyEvent(@"]", 30, NSEventModifierFlagOption | NSEventModifierFlagCommand)]);
+        CHECK([wc.selectedPaneIdentifier isEqualToString:@"PanelsBehaviour"]);
+        CHECK(
+            [wc.window performKeyEquivalent:KeyEvent(@"f", 3, NSEventModifierFlagOption | NSEventModifierFlagCommand)]);
     }
 }

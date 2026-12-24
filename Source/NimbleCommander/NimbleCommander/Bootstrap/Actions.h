@@ -15,11 +15,6 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.nimble_commander.show_all",                  10'040},
     {"menu.nimble_commander.quit",                      10'050},
     {"menu.nimble_commander.toggle_admin_mode",         10'070},
-    {"menu.nimble_commander.active_license_file",       10'080}, // no longer used
-    {"menu.nimble_commander.purchase_license",          10'090}, // no longer used
-    {"menu.nimble_commander.purchase_pro_features",     10'100}, // no longer used
-    {"menu.nimble_commander.restore_purchases",         10'110}, // no longer used
-    {"menu.nimble_commander.registration_info",         10'120}, // no longer used
     
     {"menu.file.newwindow",                             11'000},
     {"menu.file.new_folder",                            11'090},
@@ -37,7 +32,6 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.file.feed_filenames_to_terminal",            11'023},
     {"menu.file.calculate_sizes",                       11'030},
     {"menu.file.calculate_all_sizes",                   11'031},
-    {"menu.file.calculate_checksum",                    11'080}, // no longer used
     {"menu.file.duplicate",                             11'150},
     {"menu.file.add_to_favorites",                      11'140},
     {"menu.file.add_to_file_collector",                 11'141},
@@ -48,8 +42,6 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.file.find_next",                             11'051},
     {"menu.file.find_previous",                         11'052},
     {"menu.file.find_with_spotlight",                   11'130},
-    {"menu.file.page_setup",                            11'060},
-    {"menu.file.print",                                 11'070},
     
     {"menu.edit.copy",                                  12'000},
     {"menu.edit.paste",                                 12'010},
@@ -82,8 +74,6 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.view.sorting_view_hidden",                   13'140},
     {"menu.view.sorting_separate_folders",              13'150},
     {"menu.view.sorting_extensionless_folders",         13'270},
-//  {"menu.view.sorting_case_sensitive",                13'160}, // no longer used
-//  {"menu.view.sorting_numeric_comparison",            13'170}, // no longer used
     {"menu.view.sorting_natural",                       13'161},
     {"menu.view.sorting_case_insens",                   13'162},
     {"menu.view.sorting_case_sens",                     13'163},
@@ -105,21 +95,19 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.go.desktop",                                 14'050},
     {"menu.go.downloads",                               14'060},
     {"menu.go.home",                                    14'070},
+    {"menu.go.trash",                                   14'255},
     {"menu.go.library",                                 14'080},
     {"menu.go.applications",                            14'090},
     {"menu.go.utilities",                               14'100},
     {"menu.go.root",                                    14'150},
     {"menu.go.processes_list",                          14'120},
     {"menu.go.favorites.manage",                        14'210},
-  /*{"menu.go.frequent.clear", NOT WIRED AT THE MOMENT  14'220},*/
     {"menu.go.restore_last_closed",                     14'290},
     {"menu.go.to_folder",                               14'110},
-    {"menu.go.go_to_palette",                           14'320},
     {"menu.go.connect.ftp",                             14'130},
     {"menu.go.connect.sftp",                            14'140},
     {"menu.go.connect.webdav",                          14'280},
     {"menu.go.connect.lanshare",                        14'230},
-//  {"menu.go.connect.dropbox",                         14'250}, // no longer used
     {"menu.go.connect.network_server",                  14'240},
     {"menu.go.quick_lists.parent_folders",              14'160},
     {"menu.go.quick_lists.history",                     14'170},
@@ -152,6 +140,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.command.create_directory",                   15'150},
     {"menu.command.create_directory_in_opposite_panel", 15'151},
     {"menu.command.move_to_trash",                      15'160},
+    {"menu.command.put_back",                           15'165},
     {"menu.command.delete",                             15'170},
     {"menu.command.delete_permanently",                 15'180},
     {"menu.command.compress_here",                      15'100},
@@ -167,7 +156,6 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.window.zoom",                                16'020},
     {"menu.window.show_previous_tab",                   16'040},
     {"menu.window.show_next_tab",                       16'050},
-//  {"menu.window.show_vfs_list",                       16'060}, // no longer used
     {"menu.window.bring_all_to_front",                  16'030},
     
     /**
@@ -216,7 +204,6 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"viewer.toggle_text",                              101'000},
     {"viewer.toggle_hex",                               101'001},
     {"viewer.toggle_preview",                           101'002},
-//  {"viewer.show_settings",                            101'003}, // no longer used
     {"viewer.show_goto",                                101'004},
     {"viewer.refresh",                                  101'005},
     {"viewer.toggle_archive",                           101'006},
@@ -237,11 +224,6 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.nimble_commander.hide_others",                   "⌥⌘h"     }, // cmd+alt+h
     {"menu.nimble_commander.show_all",                      ""        },
     {"menu.nimble_commander.quit",                          "⌘q"      }, // cmd+q
-    {"menu.nimble_commander.active_license_file",           ""        }, // no longer used
-    {"menu.nimble_commander.purchase_license",              ""        }, // no longer used
-    {"menu.nimble_commander.purchase_pro_features",         ""        }, // no longer used
-    {"menu.nimble_commander.restore_purchases",             ""        }, // no longer used
-    {"menu.nimble_commander.registration_info",             ""        }, // no longer used
 
     {"menu.file.newwindow",                                 "⌘n"      }, // cmd+n
     {"menu.file.new_folder",                                "⇧⌘n"     }, // cmd+shift+n
@@ -259,7 +241,6 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.file.calculate_all_sizes",                       "⇧^\\r"   }, // shift+ctrl+↵
     {"menu.file.feed_filename_to_terminal",                 "^⌥\\r"   }, // ctrl+alt+↵
     {"menu.file.feed_filenames_to_terminal",                "^⌥⌘\\r"  }, // ctrl+alt+cmd+↵
-//  {"menu.file.calculate_checksum",                        "⇧⌘k"     }, // shift+cmd+k, no longer used
     {"menu.file.duplicate",                                 "⌘d"      }, // cmd+d
     {"menu.file.add_to_favorites",                          "⌘b"      }, // cmd+b
     {"menu.file.add_to_file_collector",                     "⇧⌘k"     }, // shift+cmd+k
@@ -270,8 +251,6 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.file.find_next",                                 "⌘g"      }, // cmd+g
     {"menu.file.find_previous",                             ""        },
     {"menu.file.find_with_spotlight",                       "⌥⌘f"     }, // alt+cmd+f
-    {"menu.file.page_setup",                                "⇧⌘p"     }, // shift+cmd+p
-    {"menu.file.print",                                     ""        }, // legacy action, no menu item
 
     {"menu.edit.copy",                                      "⌘c"      }, // cmd+c
     {"menu.edit.paste",                                     "⌘v"      }, // cmd+v
@@ -304,8 +283,6 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.view.sorting_view_hidden",                       "⇧⌘."     }, // shift+cmd+.
     {"menu.view.sorting_separate_folders",                  ""        },
     {"menu.view.sorting_extensionless_folders",             ""        },
-//  {"menu.view.sorting_case_sensitive",                    ""        }, // no longer used
-//  {"menu.view.sorting_numeric_comparison",                ""        }, // no longer used
     {"menu.view.sorting_natural",                           ""        },
     {"menu.view.sorting_case_insens",                       ""        },
     {"menu.view.sorting_case_sens",                         ""        },
@@ -327,19 +304,18 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.go.desktop",                                     "⇧⌘d"     }, // shift+cmd+d
     {"menu.go.downloads",                                   "⌥⌘l"     }, // alt+cmd+l
     {"menu.go.home",                                        "⇧⌘h"     }, // shift+cmd+h
+    {"menu.go.trash",                                       ""        },
     {"menu.go.library",                                     ""        },
     {"menu.go.applications",                                "⇧⌘a"     }, // shift+cmd+a
     {"menu.go.utilities",                                   "⇧⌘u"     }, // shift+cmd+u
     {"menu.go.processes_list",                              "⌥⌘p"     }, // alt+cmd+p
     {"menu.go.favorites.manage",                            "^⌘b"     }, // ctrl+cmd+b
     {"menu.go.to_folder",                                   "⇧⌘g"     }, // shift+cmd+g
-    {"menu.go.go_to_palette",                               "^⌘g"     }, // ctrl+cmd+g
     {"menu.go.restore_last_closed",                         "⇧⌘r"     }, // shift+cmd+R
     {"menu.go.connect.ftp",                                 ""        },
     {"menu.go.connect.sftp",                                ""        },
     {"menu.go.connect.webdav",                              ""        },
     {"menu.go.connect.lanshare",                            ""        },
-//  {"menu.go.connect.dropbox",                             ""        }, // no longer used
     {"menu.go.connect.network_server",                      "⌘k"      }, // cmd+k
     {"menu.go.root",                                        ""        },
     {"menu.go.quick_lists.parent_folders",                  "⌘1"      }, // cmd+1
@@ -371,7 +347,8 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.command.rename_in_place",                        "^\uF709" }, // ctrl+F6
     {"menu.command.create_directory",                       "\uF70a"  }, // F7
     {"menu.command.create_directory_in_opposite_panel",     "⇧\uF70a" }, // shift+F7
-    {"menu.command.move_to_trash",                          "⌘\u007f" }, // cmd+backspace
+    {"menu.command.move_to_trash",                          "⌘\u007f"  }, // cmd+backspace
+    {"menu.command.put_back",                               ""        },
     {"menu.command.delete",                                 "\uF70b"  }, // F8
     {"menu.command.delete_permanently",                     "⇧\uF70b" }, // shift+F8
     {"menu.command.compress_here",                          "\uF70c"  }, // F9
@@ -388,7 +365,6 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.window.zoom",                                    ""        },
     {"menu.window.show_previous_tab",                       "⇧^\t"    }, // shift+ctrl+tab
     {"menu.window.show_next_tab",                           "^\t"     }, // ctrl+tab
-//  {"menu.window.show_vfs_list",                           ""        }, // no longer used
     {"menu.window.bring_all_to_front",                      ""        },
 
     {"panel.move_up",                                       "\uF700"  }, // up
@@ -430,7 +406,6 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"viewer.toggle_text",                                  "⌘1"      }, // cmd+1
     {"viewer.toggle_hex",                                   "⌘2"      }, // cmd+2
     {"viewer.toggle_preview",                               "⌘3"      }, // cmd+3
-//  {"viewer.show_settings",                                "⌘0"      }, // cmd+0, no longer used
     {"viewer.show_goto",                                    "⌘l"      }, // cmd+l
     {"viewer.refresh",                                      "⌘r"      }, // cmd+r
     {"viewer.toggle_archive",                               "⌘4"      }, // cmd+4

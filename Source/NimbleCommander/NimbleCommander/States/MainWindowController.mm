@@ -99,14 +99,6 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
     return true;
 }
 
-+ (void)restoreWindowWithIdentifier:(NSString *) [[maybe_unused]] _identifier
-                              state:(NSCoder *) [[maybe_unused]] _state
-                  completionHandler:(void (^)(NSWindow *, NSError *))completionHandler
-{
-    // this is a legacy stub. it needs to be here for some time.
-    completionHandler(nil, nil);
-}
-
 - (void)encodeRestorableStateWithCoder:(NSCoder *)coder
 {
     if( auto panels_state = [m_PanelState encodeRestorableState]; panels_state.GetType() != nc::config::kNullType ) {

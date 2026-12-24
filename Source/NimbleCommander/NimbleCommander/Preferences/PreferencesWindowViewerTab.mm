@@ -79,16 +79,6 @@ NSString *FormatViewerSubtitle(const nc::utility::ActionsShortcutsManager *_shor
 }
 
 - (instancetype)initWithHistory:(nc::viewer::History &)_history
-{
-    return [self initWithHistory:_history config:GlobalConfig() shortcuts:nullptr];
-}
-
-- (instancetype)initWithHistory:(nc::viewer::History &)_history config:(nc::config::Config &)_config
-{
-    return [self initWithHistory:_history config:_config shortcuts:nullptr];
-}
-
-- (instancetype)initWithHistory:(nc::viewer::History &)_history
                          config:(nc::config::Config &)_config
                       shortcuts:(const nc::utility::ActionsShortcutsManager *)_shortcuts
 {
@@ -99,12 +89,6 @@ NSString *FormatViewerSubtitle(const nc::utility::ActionsShortcutsManager *_shor
         m_Shortcuts = _shortcuts;
     }
     return self;
-}
-
-- (id)initWithNibName:(NSString *) [[maybe_unused]] _nibNameOrNil bundle:(NSBundle *) [[maybe_unused]] _nibBundleOrNil
-{
-    assert(0);
-    return nil;
 }
 
 - (void)dealloc

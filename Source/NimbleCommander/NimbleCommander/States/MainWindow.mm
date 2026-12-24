@@ -110,12 +110,6 @@ static bool NCKeyWindowFirstResponderIsTextEditing(NSWindow *_Nonnull window)
     return self;
 }
 
-- (void)dealloc
-{
-    // NB! do NOT place anything much useful here.
-    // It might not get called upoon Cmd+Q.
-}
-
 - (void)close
 {
     [self saveFrameUsingName:g_FrameIdentifier];
@@ -164,8 +158,13 @@ static const auto g_CloseWindowTitle = NSLocalizedString(@"Close Window", "Menu 
     using AS = nc::utility::ActionShortcut;
     using ASM = nc::utility::ActionsShortcutsManager;
 
+    // Let focused views and responder-chain handlers (e.g. viewer.* / panel.*) take precedence
+    // over secondary menu shortcuts before falling back to manual menu dispatch.
+    if( [super performKeyEquivalent:_event] )
+        return true;
+
     if( NCKeyWindowFirstResponderIsTextEditing(self) )
-        return [super performKeyEquivalent:_event];
+        return false;
 
     // Build a shortcut out of the keyboard event and check if it's not empty
     if( const AS event_shortcut = AS(AS::EventData(_event)) ) {
@@ -229,7 +228,7 @@ static const auto g_CloseWindowTitle = NSLocalizedString(@"Close Window", "Menu 
             }
         }
     }
-    return [super performKeyEquivalent:_event];
+    return false;
 }
 
 @end

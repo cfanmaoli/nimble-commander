@@ -61,7 +61,8 @@ using namespace nc::base::keycodes;
 
 - (BOOL)performKeyEquivalent:(NSEvent *)_event
 {
-    if( _event.type == NSEventTypeKeyDown && (_event.modifierFlags & NSEventModifierFlagControl) ) {
+    if( _event.type == NSEventTypeKeyDown &&
+        (_event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) == NSEventModifierFlagControl ) {
         const unsigned short keycode = _event.keyCode;
 #define trigger(KEYCODE, ACTION)                                                                                       \
     if( keycode == (KEYCODE) && (ACTION) ) {                                                                           \

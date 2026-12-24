@@ -517,7 +517,6 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
                 NSEventModifierFlagCommand,
                 false,
                 true);
-        AddItem(menu_8, @"Command Palette...", @selector(onShowGoToPalette:), nil, 14320, @"", 0, false, true);
         {
             NSMenu *const menu_13 = [[NSMenu alloc] initWithTitle:Loc(@"Connect To")];
             AddItem(menu_13, @"FTP Server...", @selector(OnGoToFTP:), nil, 14130, @"", 0, false, true);

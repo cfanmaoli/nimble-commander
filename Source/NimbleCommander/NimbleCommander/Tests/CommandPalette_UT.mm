@@ -310,8 +310,9 @@ TEST_CASE(PREFIX "Default palette shortcuts, alias reassignment, and collision c
             used.push_back(shortcut);
         }
     }
-    CHECK(palette_actions == 9);
+    CHECK(palette_actions == 8);
     CHECK_FALSE(IsPaletteHotkey("menu.go.enclosing_folder"));
+    CHECK_FALSE(IsPaletteHotkey("menu.go.go_to_palette"));
     CHECK_FALSE(IsPaletteHotkey("panel.open_with_palette"));
 
     // Panel open-with alias defaults to Escape and follows overrides.
