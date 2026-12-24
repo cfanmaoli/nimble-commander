@@ -24,7 +24,6 @@
 @property(nonatomic) int attachCount;
 @property(nonatomic) int ownerChangeCount;
 @property(nonatomic) int detachCount;
-@property(nonatomic) int directoryChangeCount;
 @property(nonatomic) int teardownCount;
 @end
 
@@ -39,7 +38,6 @@
 @synthesize attachCount;
 @synthesize ownerChangeCount;
 @synthesize detachCount;
-@synthesize directoryChangeCount;
 @synthesize teardownCount;
 
 - (instancetype)initWithIdentifier:(NSString *)_identifier
@@ -66,11 +64,6 @@
 - (void)overlayDidDetach
 {
     ++self.detachCount;
-}
-
-- (void)overlayOwnerDidChangeDirectory:(PanelController *) [[maybe_unused]] _owner
-{
-    ++self.directoryChangeCount;
 }
 
 - (void)teardownOverlay

@@ -59,9 +59,6 @@ enum NCPanelOverlayTabSwitchPolicy : uint8_t {
 - (void)overlayDidChangeOwner:(PanelController *)_new_owner;
 - (void)overlayDidDetach;
 
-// Owner panel change notifications dispatched when this overlay is active.
-- (void)overlayOwnerDidChangeDirectory:(PanelController *)_owner;
-
 // Called before window close so overlays drain background threads, PTYs, or observers on the main thread.
 - (void)teardownOverlay;
 
@@ -103,7 +100,6 @@ enum NCPanelOverlayTabSwitchPolicy : uint8_t {
 - (void)dismissTransientOverlayForOwner:(PanelController *)_owner;
 
 - (void)handleTabSwitchToPanel:(PanelController *)_panel onSide:(NCPanelOverlaySide)_panel_side;
-- (void)notifyOwnerDidChangeDirectory:(PanelController *)_panel;
 
 - (void)teardownAllOverlays;
 

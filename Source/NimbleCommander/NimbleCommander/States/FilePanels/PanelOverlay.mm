@@ -288,13 +288,6 @@ static bool SuspendsForTransient(id<NCPanelOverlay> _overlay)
     }
 }
 
-- (void)notifyOwnerDidChangeDirectory:(PanelController *)_panel
-{
-    if( m_ActiveOverlay != nil && m_OwnerPanel == _panel &&
-        [m_ActiveOverlay respondsToSelector:@selector(overlayOwnerDidChangeDirectory:)] )
-        [m_ActiveOverlay overlayOwnerDidChangeDirectory:_panel];
-}
-
 - (void)teardownAllOverlays
 {
     dispatch_assert_main_queue();

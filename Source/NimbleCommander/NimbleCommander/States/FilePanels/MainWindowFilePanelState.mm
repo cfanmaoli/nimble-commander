@@ -729,7 +729,6 @@ static const std::string &SessionTag()
     if( _panel == self.activePanelController ) {
         [self updateTitle];
         [self synchronizeTerminalInOppositePanelWithPanel:_panel];
-        [m_OverlayHost notifyOwnerDidChangeDirectory:_panel];
     }
 
     [self updateTabNameForController:_panel];
