@@ -3,14 +3,31 @@
 #include "Tests.h"
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
+#include <NimbleCommander/Core/ActionsShortcutsManager.h>
+#include <NimbleCommander/Core/Theming/ThemesManager.h>
+#include <NimbleCommander/States/FilePanels/Actions/DefaultAction.h>
+#include <NimbleCommander/States/FilePanels/PanelControllerActionsDispatcher.h>
 #include <NimbleCommander/States/FilePanels/Views/QuickLookOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/QuickLookPanel.h>
 #include <NimbleCommander/States/FilePanels/Views/QuickLookPreviewCoordinator.h>
 #include <NimbleCommander/States/FilePanels/Views/QuickLookVFSBridge.h>
+#include <NimbleCommander/States/InternalViewer/MainWindowInternalViewerState.h>
+#include <Panel/PanelData.h>
+#include <Utility/ActionsShortcutsManager.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
 #include <Utility/NativeFSManagerImpl.h>
 #include <Utility/TemporaryFileStorageImpl.h>
 #include <VFS/Native.h>
+#include <VFS/VFSGenericMemReadOnlyFile.h>
+#include <VFS/VFSListingInput.h>
+#include <Viewer/Highlighting/SettingsStorage.h>
+#include <Viewer/History.h>
+#include <Viewer/Theme.h>
+#include <Viewer/ViewerSearchView.h>
+#include <Viewer/ViewerView.h>
+#include <Viewer/ViewerViewController.h>
+#include <dirent.h>
+#include <filesystem>
 #include <sys/stat.h>
 
 #define PREFIX "NCQuickLookPreviewCoordinator "
@@ -22,6 +39,21 @@ struct Fixture {
         : storage(tmp.directory.native(), "ut"), bridge(storage),
           native_host(std::make_shared<nc::vfs::NativeHost>(fs_man, fsevents))
     {
+        EnsureCurrentTheme();
+    }
+
+    static void EnsureCurrentTheme()
+    {
+        static const bool init = [] {
+            static constexpr auto kJson =
+                R"({"current":"Light","themes":{"themes_v1":[{"themeName":"Light","themeAppearance":"light"}]}})";
+            [[clang::no_destroy]] static nc::config::ConfigImpl cfg{
+                kJson, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
+            [[clang::no_destroy]] static nc::ThemesManager mgr{cfg, "current", "themes"};
+            (void)mgr;
+            return true;
+        }();
+        (void)init;
     }
 
     TempTestDir tmp;
@@ -213,4 +245,559 @@ TEST_CASE("NCPanelQLOverlay floating callbacks handle cancelOperation and Tab ke
     [overlay teardownOverlay];
     CHECK(overlay.onCloseRequested == nil);
     CHECK(overlay.onReturnFocusRequested == nil);
+}
+
+namespace {
+
+struct QLStubTheme : nc::viewer::Theme {
+    [[nodiscard]] NSFont *Font() const override { return [NSFont fontWithName:@"Menlo-Regular" size:13.]; }
+    [[nodiscard]] NSColor *OverlayColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxCommentColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxPreprocessorColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxKeywordColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxOperatorColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxIdentifierColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxNumberColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxStringColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *ViewerSelectionColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *ViewerBackgroundColor() const override { return NSColor.blackColor; }
+    void ObserveChanges(std::function<void()>) override {}
+};
+
+class QLStubHighlightingSettings final : public nc::viewer::hl::SettingsStorage
+{
+public:
+    std::optional<std::string> Language(std::string_view) override { return {}; }
+    std::vector<std::string> List() override { return {}; }
+    std::shared_ptr<const std::string> Settings(std::string_view) override { return nullptr; }
+};
+
+class QLStubShortcutsManager final : public nc::utility::ActionsShortcutsManager
+{
+public:
+    Shortcut show_preview_shortcut{" "};
+
+    std::optional<int> TagFromAction(std::string_view _action) const noexcept override
+    {
+        if( _action == "menu.file.enter" )
+            return 11010;
+        if( _action == "menu.file.open" )
+            return 11020;
+        if( _action == "menu.file.close" )
+            return 11040;
+        if( _action == "panel.go_root" )
+            return 100090;
+        if( _action == "panel.go_home" )
+            return 100100;
+        if( _action == "panel.show_preview" )
+            return 100110;
+        if( _action == "panel.go_into_enclosing_folder" )
+            return 100120;
+        if( _action == "panel.go_into_folder" )
+            return 100130;
+        if( _action == "panel.show_context_menu" )
+            return 100180;
+        if( _action == "panel.open_with_palette" )
+            return 100190;
+        if( _action == "viewer.toggle_text" )
+            return 101000;
+        if( _action == "viewer.toggle_hex" )
+            return 101001;
+        if( _action == "viewer.toggle_preview" )
+            return 101002;
+        if( _action == "viewer.show_goto" )
+            return 101004;
+        if( _action == "viewer.refresh" )
+            return 101005;
+        if( _action == "viewer.toggle_archive" )
+            return 101006;
+        return std::nullopt;
+    }
+
+    std::optional<std::string_view> ActionFromTag(int _tag) const noexcept override
+    {
+        switch( _tag ) {
+            case 11040:
+                return "menu.file.close";
+            case 100110:
+                return "panel.show_preview";
+            case 101000:
+                return "viewer.toggle_text";
+            case 101001:
+                return "viewer.toggle_hex";
+            case 101002:
+                return "viewer.toggle_preview";
+            case 101004:
+                return "viewer.show_goto";
+            case 101005:
+                return "viewer.refresh";
+            case 101006:
+                return "viewer.toggle_archive";
+            default:
+                return std::nullopt;
+        }
+    }
+
+    std::optional<Shortcuts> ShortcutsFromAction(std::string_view _action) const noexcept override
+    {
+        if( _action == "panel.show_preview" )
+            return Shortcuts{show_preview_shortcut};
+        if( _action == "viewer.toggle_text" )
+            return Shortcuts{Shortcut{"⌘1"}};
+        if( _action == "viewer.toggle_hex" )
+            return Shortcuts{Shortcut{"⌘2"}};
+        if( _action == "viewer.toggle_preview" )
+            return Shortcuts{Shortcut{"⌘3"}};
+        if( _action == "viewer.show_goto" )
+            return Shortcuts{Shortcut{"⌘l"}};
+        if( _action == "viewer.refresh" )
+            return Shortcuts{Shortcut{"⌘r"}};
+        if( _action == "viewer.toggle_archive" )
+            return Shortcuts{Shortcut{"⌘4"}};
+        return std::nullopt;
+    }
+
+    std::optional<Shortcuts> ShortcutsFromTag(int _tag) const noexcept override
+    {
+        const auto action = ActionFromTag(_tag);
+        return action ? ShortcutsFromAction(*action) : std::nullopt;
+    }
+
+    std::optional<Shortcuts> DefaultShortcutsFromTag(int _tag) const noexcept override
+    {
+        return ShortcutsFromTag(_tag);
+    }
+
+    std::optional<ActionTags> ActionTagsFromShortcut(Shortcut _sc, std::string_view) const noexcept override
+    {
+        ActionTags matched;
+        for( const int tag : {100110, 101000, 101001, 101002, 101004, 101005, 101006} ) {
+            const auto shortcuts = ShortcutsFromTag(tag);
+            if( shortcuts && std::ranges::find(*shortcuts, _sc) != shortcuts->end() )
+                matched.push_back(tag);
+        }
+        if( matched.empty() )
+            return std::nullopt;
+        return matched;
+    }
+
+    std::optional<int>
+    FirstOfActionTagsFromShortcut(std::span<const int> _of_tags, Shortcut _sc, std::string_view) const noexcept override
+    {
+        for( const int tag : _of_tags ) {
+            const auto shortcuts = ShortcutsFromTag(tag);
+            if( shortcuts && std::ranges::find(*shortcuts, _sc) != shortcuts->end() )
+                return tag;
+        }
+        return std::nullopt;
+    }
+
+    std::vector<std::pair<std::string, int>> AllShortcuts() const override { return {}; }
+    void RevertToDefaults() override {}
+    bool SetShortcutOverride(std::string_view, Shortcut) override { return false; }
+    bool SetShortcutsOverride(std::string_view, std::span<const Shortcut>) override { return false; }
+    ObservationTicket ObserveChanges(std::function<void()>) const override { return {}; }
+};
+
+std::shared_ptr<nc::vfs::FileWindow> MakeQLTestFileWindow(std::string_view _bytes)
+{
+    auto file = std::make_shared<nc::vfs::GenericMemReadOnlyFile>("/doc.txt", VFSHost::DummyHost(), _bytes);
+    REQUIRE(file->Open(nc::vfs::Flags::OF_Read));
+    return std::make_shared<nc::vfs::FileWindow>(file);
+}
+
+VFSListingItem MakeQLTestItem(const VFSHostPtr &_host, std::string _dir, std::string _name, bool _is_dir)
+{
+    nc::vfs::ListingInput input;
+    input.hosts[0] = _host;
+    input.directories[0] = std::move(_dir);
+    input.filenames.push_back(std::move(_name));
+    input.unix_modes.push_back(_is_dir ? (S_IFDIR | 0755) : (S_IFREG | 0644));
+    input.unix_types.push_back(_is_dir ? DT_DIR : DT_REG);
+    input.sizes.reset(nc::base::variable_container<>::type::dense);
+    input.sizes.insert(0, 0);
+    return VFSListing::Build(std::move(input))->Item(0);
+}
+
+} // namespace
+
+@interface MainWindowInternalViewerState (TestCloseAccess)
+- (IBAction)performClose:(id)_sender;
+@end
+
+@interface NCMockViewerWindowDelegate : NSObject <NSWindowDelegate>
+@property(nonatomic) int resignCount;
+@property(nonatomic) int windowCloseCount;
+@end
+@implementation NCMockViewerWindowDelegate
+@synthesize resignCount = _resignCount;
+@synthesize windowCloseCount = _windowCloseCount;
+- (void)ResignAsWindowState:(id) [[maybe_unused]] _state
+{
+    ++self.resignCount;
+}
+- (void)windowWillClose:(NSNotification *) [[maybe_unused]] _note
+{
+    ++self.windowCloseCount;
+}
+@end
+
+TEST_CASE("MainWindowInternalViewerState Cmd+W closes viewer instead of window and Esc dismisses search first")
+{
+    Fixture f;
+    nc::config::ConfigImpl config("{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>(""));
+    nc::viewer::History history(config, config, "");
+    QLStubHighlightingSettings hl;
+    QLStubShortcutsManager shortcuts;
+
+    NCViewerViewController *const ctrl = [[NCViewerViewController alloc] initWithHistory:history
+                                                                                  config:config
+                                                                               shortcuts:shortcuts];
+    MainWindowInternalViewerState *const state = [[MainWindowInternalViewerState alloc]
+                  initWithFrame:NSMakeRect(0, 0, 400, 300)
+                  viewerFactory:[&](NSRect rc) {
+                      return [[NCViewerView alloc] initWithFrame:rc
+                                                     tempStorage:f.storage
+                                                          config:config
+                                                           theme:std::make_unique<QLStubTheme>()
+                                            highlightingSettings:hl];
+                  }
+                     controller:ctrl
+        actionsShortcutsManager:shortcuts];
+
+    NSWindow *const win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:false];
+    NCMockViewerWindowDelegate *const delegate = [[NCMockViewerWindowDelegate alloc] init];
+    win.delegate = delegate;
+    win.contentView = state;
+    [ctrl.view setKnownFile:MakeQLTestFileWindow("hello viewer")
+                   encoding:nc::utility::Encoding::ENCODING_UTF8
+                       mode:nc::viewer::ViewMode::Text
+                   language:std::nullopt];
+
+    NSMenuItem *const close_item = [[NSMenuItem alloc] initWithTitle:@"Close"
+                                                              action:@selector(performClose:)
+                                                       keyEquivalent:@"w"];
+    close_item.tag = 11040;
+    CHECK([state validateMenuItem:close_item]);
+    CHECK([close_item.title isEqualToString:@"Close Viewer"]);
+
+    // First Esc hides search bar without resigning viewer state.
+    ctrl.view.searchView.hidden = false;
+    [state cancelOperation:nil];
+    CHECK(ctrl.view.searchView.hidden);
+    CHECK(delegate.resignCount == 0);
+
+    // Cmd+W closes viewer immediately (even if search bar is open) and does NOT close host NSWindow.
+    ctrl.view.searchView.hidden = false;
+    [state performClose:nil];
+    CHECK(delegate.resignCount == 1);
+    CHECK(delegate.windowCloseCount == 0);
+
+    // Second Esc (with search bar hidden) resigns viewer state.
+    [state cancelOperation:nil];
+    CHECK(delegate.resignCount == 2);
+}
+
+@interface NSPanel (TestQLShortcutsAccess)
+- (void)setActionsShortcutsManager:(const nc::utility::ActionsShortcutsManager *)_mgr;
+@end
+
+TEST_CASE("NCFloatingPreviewPanel handles live show_preview shortcut, Cmd+Y, and Cmd+1..4 in Preview mode")
+{
+    Fixture f;
+    nc::config::ConfigImpl config("{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>(""));
+    nc::viewer::History history(config, config, "");
+    QLStubHighlightingSettings hl;
+    QLStubShortcutsManager shortcuts;
+    shortcuts.show_preview_shortcut = nc::utility::ActionShortcut{"⌥ "};
+
+    NCPanelQLPanelAdaptor *const adaptor = [[NCPanelQLPanelAdaptor alloc] initWithBridge:f.bridge config:config];
+    NSObject *const owner = [[NSObject alloc] init];
+    [adaptor showForOwner:owner parentWindow:nil];
+    NSPanel *const panel = [adaptor valueForKey:@"m_Panel"];
+    NCPanelQLOverlay *const overlay = [adaptor valueForKey:@"m_Overlay"];
+    REQUIRE(panel != nil);
+    REQUIRE(overlay != nil);
+    [panel setActionsShortcutsManager:&shortcuts];
+
+    // Wire a viewer controller like finishOpeningViewer: does for the floating panel.
+    NCViewerViewController *const ctrl = [[NCViewerViewController alloc] initWithHistory:history
+                                                                                  config:config
+                                                                               shortcuts:shortcuts];
+    NCViewerView *const view = [[NCViewerView alloc] initWithFrame:overlay.bounds
+                                                       tempStorage:f.storage
+                                                            config:config
+                                                             theme:std::make_unique<QLStubTheme>()
+                                              highlightingSettings:hl];
+    view.hotkeyDelegate = ctrl;
+    [overlay addSubview:view];
+    ctrl.view = view;
+    [overlay setValue:ctrl forKey:@"m_Viewer"];
+    [overlay setValue:panel forKey:@"m_ViewerResponderWindow"];
+    ctrl.nextResponder = panel.nextResponder;
+    panel.nextResponder = ctrl;
+    [view setKnownFile:MakeQLTestFileWindow("preview test")
+              encoding:nc::utility::Encoding::ENCODING_UTF8
+                  mode:nc::viewer::ViewMode::Preview
+              language:std::nullopt];
+
+    // With QLPreviewView declining focus (firstResponder == panel), Cmd+1..4 and Cmd+L work in Preview mode.
+    [panel makeFirstResponder:panel];
+    auto cmd_key = [](NSString *ch, unsigned short code) {
+        return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                location:NSZeroPoint
+                           modifierFlags:NSEventModifierFlagCommand
+                               timestamp:0
+                            windowNumber:0
+                                 context:nil
+                              characters:ch
+             charactersIgnoringModifiers:ch
+                               isARepeat:NO
+                                 keyCode:code];
+    };
+    NSMenuItem *const find_item = [[NSMenuItem alloc] initWithTitle:@"Find"
+                                                             action:@selector(onMainMenuPerformFindAction:)
+                                                      keyEquivalent:@""];
+    CHECK(![panel validateMenuItem:find_item]);
+    CHECK(![overlay validateMenuItem:find_item]);
+    CHECK([panel performKeyEquivalent:cmd_key(@"l", 37)]);
+    CHECK([panel performKeyEquivalent:cmd_key(@"1", 18)]);
+    CHECK(view.mode == nc::viewer::ViewMode::Text);
+    CHECK([panel performKeyEquivalent:cmd_key(@"2", 19)]);
+    CHECK(view.mode == nc::viewer::ViewMode::Hex);
+    CHECK([panel performKeyEquivalent:cmd_key(@"4", 21)]);
+    CHECK(view.mode == nc::viewer::ViewMode::Archive);
+    CHECK([panel performKeyEquivalent:cmd_key(@"3", 20)]);
+    CHECK(view.mode == nc::viewer::ViewMode::Preview);
+
+    // Live panel.show_preview shortcut (rebound to Option+Space): plain Space must NOT close; Option+Space closes.
+    NSEvent *const plain_space = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                  location:NSZeroPoint
+                                             modifierFlags:0
+                                                 timestamp:0
+                                              windowNumber:0
+                                                   context:nil
+                                                characters:@" "
+                               charactersIgnoringModifiers:@" "
+                                                 isARepeat:NO
+                                                   keyCode:49];
+    NSEvent *const opt_space = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                location:NSZeroPoint
+                                           modifierFlags:NSEventModifierFlagOption
+                                               timestamp:0
+                                            windowNumber:0
+                                                 context:nil
+                                              characters:@" "
+                             charactersIgnoringModifiers:@" "
+                                               isARepeat:NO
+                                                 keyCode:49];
+    [panel sendEvent:plain_space];
+    CHECK(adaptor.isVisible);
+
+    // When a text field is focused, even Option+Space is passed through instead of closing the panel.
+    NSTextField *const tf = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)];
+    [panel.contentView addSubview:tf];
+    [panel makeFirstResponder:tf];
+    [panel sendEvent:opt_space];
+    CHECK(adaptor.isVisible);
+
+    [panel makeFirstResponder:panel];
+    [panel sendEvent:opt_space];
+    CHECK(!adaptor.isVisible);
+
+    // Cmd+Y (OnFileViewCommand:) validates YES and toggles preview off.
+    [adaptor showForOwner:owner parentWindow:nil];
+    NSPanel *const panel2 = [adaptor valueForKey:@"m_Panel"];
+    NSMenuItem *const ql_item = [[NSMenuItem alloc] initWithTitle:@"Quick Look"
+                                                           action:@selector(OnFileViewCommand:)
+                                                    keyEquivalent:@"y"];
+    CHECK([panel2 validateMenuItem:ql_item]);
+    [panel2 performSelector:@selector(OnFileViewCommand:) withObject:nil];
+    CHECK(!adaptor.isVisible);
+
+    // Also verify standalone NCPanelQLOverlay handles OnFileViewCommand:.
+    NCPanelQLOverlay *const standalone = [[NCPanelQLOverlay alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)
+                                                                          bridge:f.bridge
+                                                                          config:config];
+    __block int standalone_close = 0;
+    standalone.onCloseRequested = ^{
+      ++standalone_close;
+    };
+    CHECK([standalone validateMenuItem:ql_item]);
+    [standalone OnFileViewCommand:nil];
+    CHECK(standalone_close == 1);
+}
+
+TEST_CASE("QuickLookVFSBridge::IsDirectoryPackage unifies native and UTType package detection")
+{
+    Fixture f;
+    const auto app_dir = f.tmp.directory / "Sample.app";
+    const auto normal_dir = f.tmp.directory / "RegularFolder";
+    std::filesystem::create_directories(app_dir);
+    std::filesystem::create_directories(normal_dir);
+
+    const auto native_app = MakeQLTestItem(f.native_host, f.tmp.directory.native() + "/", "Sample.app", true);
+    const auto native_dir = MakeQLTestItem(f.native_host, f.tmp.directory.native() + "/", "RegularFolder", true);
+    CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(native_app));
+    CHECK(!nc::panel::QuickLookVFSBridge::IsDirectoryPackage(native_dir));
+
+    const auto virtual_app = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Virtual.app", true);
+    const auto virtual_rtfd = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Doc.rtfd", true);
+    const auto virtual_fw = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Lib.framework", true);
+    const auto virtual_txt_dir = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Notes.txt", true);
+    const auto virtual_dir = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "VirtualDir", true);
+    CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_app));
+    CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_rtfd));
+    CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_fw));
+    CHECK(!nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_txt_dir));
+    CHECK(!nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_dir));
+}
+
+namespace {
+
+struct RecordingCalculateSizesAction final : nc::panel::actions::PanelAction {
+    int *perform_count = nullptr;
+    explicit RecordingCalculateSizesAction(int *_count) : perform_count(_count) {}
+    [[nodiscard]] bool Predicate(PanelController *) const override { return true; }
+    void Perform(PanelController *, id) const override
+    {
+        if( perform_count != nullptr )
+            ++(*perform_count);
+    }
+};
+
+} // namespace
+
+@interface NCSpaceTestState : NSObject
+@property(nonatomic) int makeTrueCalls;
+@property(nonatomic) int makeFalseCalls;
+@end
+@implementation NCSpaceTestState
+@synthesize makeTrueCalls = _makeTrueCalls;
+@synthesize makeFalseCalls = _makeFalseCalls;
+- (id<NCPanelPreview>)quickLookForPanel:(PanelController *) [[maybe_unused]] _panel make:(bool)_make_if_absent
+{
+    if( _make_if_absent )
+        ++self.makeTrueCalls;
+    else
+        ++self.makeFalseCalls;
+    return nil;
+}
+@end
+
+@interface NCSpaceTestView : NSObject
+@property(nonatomic) VFSListingItem item;
+@end
+@implementation NCSpaceTestView
+@synthesize item = _item;
+@end
+
+@interface NCSpaceTestPanelController : NSObject
+@property(nonatomic) NCSpaceTestState *state;
+@property(nonatomic) NCSpaceTestView *view;
+@property(nonatomic) int updateQLCalls;
+- (const nc::panel::data::Model &)data;
+- (nc::panel::data::Model &)mutableData;
+- (void)updateAttachedQuickLook;
+- (void)calculateSizeForPreviewedItem:(const VFSListingItem &)_item debounce:(bool)_debounce force:(bool)_force;
+@end
+@implementation NCSpaceTestPanelController {
+    nc::panel::data::Model m_Data;
+}
+@synthesize state = _state;
+@synthesize view = _view;
+@synthesize updateQLCalls = _updateQLCalls;
+- (const nc::panel::data::Model &)data
+{
+    return m_Data;
+}
+- (nc::panel::data::Model &)mutableData
+{
+    return m_Data;
+}
+- (void)updateAttachedQuickLook
+{
+    ++self.updateQLCalls;
+}
+- (void)calculateSizeForPreviewedItem:(const VFSListingItem &) [[maybe_unused]] _item
+                             debounce:(bool) [[maybe_unused]] _debounce
+                                force:(bool) [[maybe_unused]] _force
+{
+    ++self.updateQLCalls;
+}
+@end
+
+@interface NCSpaceTestDispatcher : NCPanelControllerActionsDispatcher
+@end
+@implementation NCSpaceTestDispatcher
+- (bool)showPreviewShouldCalculateFolderSize
+{
+    return true;
+}
+@end
+
+TEST_CASE("spaceCalculatesFolderSize does not open preview when preview is closed")
+{
+    QLStubShortcutsManager shortcuts;
+    int calc_calls = 0;
+    nc::panel::PanelActionsMap actions;
+    actions[@selector(OnCalculateSizes:)] = std::make_unique<RecordingCalculateSizesAction>(&calc_calls);
+
+    NCSpaceTestState *const state = [[NCSpaceTestState alloc] init];
+    NCSpaceTestView *const view = [[NCSpaceTestView alloc] init];
+    NCSpaceTestPanelController *const panel = [[NCSpaceTestPanelController alloc] init];
+    panel.state = state;
+    panel.view = view;
+
+    nc::vfs::ListingInput input;
+    input.hosts[0] = VFSHost::DummyHost();
+    input.directories[0] = "/tmp/";
+    input.filenames.push_back("FolderA");
+    input.unix_modes.push_back(S_IFDIR | 0755);
+    input.unix_types.push_back(DT_DIR);
+    input.sizes.reset(nc::base::variable_container<>::type::dense);
+    input.sizes.insert(0, 0);
+    const auto listing = VFSListing::Build(std::move(input));
+    view.item = listing->Item(0);
+    [panel mutableData].Load(listing, nc::panel::data::Model::PanelType::Directory);
+
+    NCSpaceTestDispatcher *const dispatcher =
+        [[NCSpaceTestDispatcher alloc] initWithController:static_cast<PanelController *>(static_cast<id>(panel))
+                                               actionsMap:actions
+                                  actionsShortcutsManager:shortcuts];
+
+    NSEvent *const space = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                            location:NSZeroPoint
+                                       modifierFlags:0
+                                           timestamp:0
+                                        windowNumber:0
+                                             context:nil
+                                          characters:@" "
+                         charactersIgnoringModifiers:@" "
+                                           isARepeat:NO
+                                             keyCode:49];
+
+    SECTION("No selection calculates size without creating preview")
+    {
+        [dispatcher handleKeyDown:space forPanelView:nil];
+        CHECK(calc_calls == 1);
+        CHECK(state.makeTrueCalls == 0);
+        CHECK(state.makeFalseCalls == 1);
+        CHECK(panel.updateQLCalls == 0);
+    }
+
+    SECTION("With selection calculates sizes without creating preview")
+    {
+        [panel mutableData].CustomFlagsSelectSorted(0, true);
+        REQUIRE(panel.data.Stats().selected_entries_amount == 1);
+        [dispatcher handleKeyDown:space forPanelView:nil];
+        CHECK(calc_calls == 1);
+        CHECK(state.makeTrueCalls == 0);
+        CHECK(state.makeFalseCalls == 1);
+        CHECK(panel.updateQLCalls == 0);
+    }
 }

@@ -1,5 +1,6 @@
 // Copyright (C) 2016-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ViewerViewController.h"
+#include "PreviewModeView.h"
 #include "ViewerFooter.h"
 #include "ViewerSearchView.h"
 #include <Viewer/BufferSearch.h>
@@ -44,18 +45,6 @@ struct SearchWorkerState {
     std::shared_ptr<nc::vfs::FileWindow> search_win;
     std::shared_ptr<nc::vfs::SearchInFile> search_ptr;
 };
-
-static bool IsControllerPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
-{
-    if( _path.empty() || _mount.empty() )
-        return false;
-    while( _mount.size() > 1 && _mount.back() == '/' )
-        _mount.remove_suffix(1);
-    if( _mount == "/" )
-        return _path.starts_with('/');
-    return _path == _mount ||
-           (_path.size() > _mount.size() && _path.starts_with(_mount) && _path[_mount.size()] == '/');
-}
 
 static utility::Encoding EncodingFromXAttr(const VFSFilePtr &_f);
 
@@ -260,22 +249,6 @@ static utility::Encoding EncodingFromXAttr(const VFSFilePtr &_f)
 
 } // namespace nc::viewer
 
-@interface NCViewerVerticalPostionToStringTransformer : NSValueTransformer
-@end
-@implementation NCViewerVerticalPostionToStringTransformer
-+ (Class)transformedValueClass
-{
-    return NSString.class;
-}
-- (id)transformedValue:(id)value
-{
-    if( auto number = nc::objc_cast<NSNumber>(value) )
-        return [NSString stringWithFormat:@"%2.0f%%", 100.0 * number.doubleValue];
-    else
-        return @"";
-}
-@end
-
 namespace nc::viewer {
 
 struct BackgroundFileOpener {
@@ -295,9 +268,9 @@ struct BackgroundFileOpener {
 
 @interface NCViewerViewController ()
 
-@property(nonatomic) IBOutlet NSPopover *goToPositionPopover;
-@property(nonatomic) IBOutlet NSTextField *goToPositionValueTextField;
-@property(nonatomic) IBOutlet NSPopUpButton *goToPositionKindButton;
+@property(nonatomic) NSPopover *goToPositionPopover;
+@property(nonatomic) NSTextField *goToPositionValueTextField;
+@property(nonatomic) NSPopUpButton *goToPositionKindButton;
 
 @end
 
@@ -500,7 +473,7 @@ struct BackgroundFileOpener {
 - (std::shared_ptr<nc::base::SerialQueue>)ensureSearchQueue
 {
     if( !m_SearchInFileQueue ) {
-        auto q = std::make_shared<nc::base::SerialQueue>("com.magnumbytes.NimbleCommander.ViewerSearch");
+        auto q = std::make_shared<nc::base::SerialQueue>("io.github.cfanmaoli.NCFork.ViewerSearch");
         __weak NCViewerViewController *weak_self = self;
         q->SetOnChange([weak_self] {
             dispatch_to_main_queue([weak_self] {
@@ -542,7 +515,7 @@ struct BackgroundFileOpener {
     if( mount_ns == nil || !m_VFS || !m_VFS->IsNativeFS() )
         return;
     const std::string mount_path = mount_ns.fileSystemRepresentationSafe;
-    if( !nc::viewer::IsControllerPathUnderMount(m_Path, mount_path) )
+    if( !nc::viewer::IsPathUnderMount(m_Path, mount_path) )
         return;
 
     m_LifecycleGeneration->fetch_add(1, std::memory_order_acq_rel);
@@ -819,6 +792,15 @@ struct BackgroundFileOpener {
     m_View.searchView.statusLabel.toolTip = nil;
 }
 
+- (bool)dismissSearchViewIfVisible
+{
+    if( m_View == nil || m_View.searchView == nil || m_View.searchView.hidden )
+        return false;
+    m_View.searchView.hidden = true;
+    [self onSearchViewClosed];
+    return true;
+}
+
 - (void)onSearchViewClosed
 {
     ++m_IncrementalDebounceGen;
@@ -855,8 +837,7 @@ struct BackgroundFileOpener {
     if( _text_view.hasMarkedText )
         return false;
     if( control == m_SearchField && commandSelector == @selector(cancelOperation:) ) {
-        m_View.searchView.hidden = true;
-        [self onSearchViewClosed];
+        [self dismissSearchViewIfVisible];
         return true;
     }
     if( control == m_SearchField && commandSelector == @selector(insertNewline:) ) {
@@ -985,8 +966,20 @@ struct BackgroundFileOpener {
     return menu;
 }
 
+- (BOOL)validateMenuItem:(NSMenuItem *)_item
+{
+    if( _item.action == @selector(onMainMenuPerformFindAction:) ||
+        _item.action == @selector(onMainMenuPerformFindNextAction:) ||
+        _item.action == @selector(onMainMenuPerformFindPreviousAction:) ) {
+        return m_View != nil && m_View.mode != nc::viewer::ViewMode::Preview;
+    }
+    return true;
+}
+
 - (IBAction)onMainMenuPerformFindAction:(id) [[maybe_unused]] _sender
 {
+    if( m_View == nil || m_View.mode == nc::viewer::ViewMode::Preview )
+        return;
     [self updateSearchPlaceholder];
     self.view.searchView.hidden = false;
     [self.view.window makeFirstResponder:m_SearchField];
@@ -1000,6 +993,8 @@ struct BackgroundFileOpener {
 
 - (IBAction)onMainMenuPerformFindNextAction:(id) [[maybe_unused]] _sender
 {
+    if( m_View == nil || m_View.mode == nc::viewer::ViewMode::Preview )
+        return;
     [self updateSearchPlaceholder];
     self.view.searchView.hidden = false;
     if( m_View.mode == nc::viewer::ViewMode::Archive ) {
@@ -1011,6 +1006,8 @@ struct BackgroundFileOpener {
 
 - (IBAction)onMainMenuPerformFindPreviousAction:(id) [[maybe_unused]] _sender
 {
+    if( m_View == nil || m_View.mode == nc::viewer::ViewMode::Preview )
+        return;
     [self updateSearchPlaceholder];
     self.view.searchView.hidden = false;
     if( m_View.mode == nc::viewer::ViewMode::Archive ) {
@@ -1726,6 +1723,7 @@ struct BackgroundFileOpener {
         return true;
     }
     if( event_action_tag == tags.toggle_preview ) {
+        [self dismissSearchViewIfVisible];
         [m_View setMode:ViewMode::Preview];
         [self updateSearchPlaceholder];
         return true;
@@ -1736,8 +1734,10 @@ struct BackgroundFileOpener {
         return true;
     }
     if( event_action_tag == tags.show_goto ) {
-        if( m_View.mode == ViewMode::Preview || m_View.mode == ViewMode::Archive )
-            return false;
+        if( m_View.mode == ViewMode::Preview || m_View.mode == ViewMode::Archive ) {
+            NSBeep();
+            return true;
+        }
         [m_View.footer performFilePositionClick:self];
         return true;
     }
@@ -1757,6 +1757,8 @@ struct BackgroundFileOpener {
     if( _object == m_View.footer ) {
         if( [_key_path isEqualToString:@"mode"] ) {
             const auto new_mode = m_View.footer.mode;
+            if( new_mode == nc::viewer::ViewMode::Preview )
+                [self dismissSearchViewIfVisible];
             if( new_mode != nc::viewer::ViewMode::Archive )
                 [m_View setArchiveFilterQuery:@""];
             m_View.mode = new_mode;

@@ -245,6 +245,4 @@ class Model;
 
 - (void)attachPanel:(PanelController *)_pc; // +detach in the future
 
-@property(nonatomic) IBOutlet NSToolbar *filePanelsToolsbar;
-
 @end

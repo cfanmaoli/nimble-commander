@@ -12,63 +12,9 @@ namespace nc::viewer::hl {
 namespace {
 
 static_assert(sizeof(Style) == 1);
-constexpr int64_t kSyncHighlightTimeoutNs = 5LL * NSEC_PER_SEC;
 constexpr uint8_t kMaxValidStyleValue = static_cast<uint8_t>(kStyleCount - 1);
 
-struct SyncReplyState {
-    dispatch_semaphore_t sem = nullptr;
-    std::mutex lock;
-    xpc_object_t reply = nullptr;
-    bool timed_out = false;
-
-    SyncReplyState() : sem(dispatch_semaphore_create(0)) {}
-    ~SyncReplyState()
-    {
-        if( reply != nullptr )
-            xpc_release(reply);
-#if !OS_OBJECT_USE_OBJC
-        if( sem != nullptr )
-            dispatch_release(sem);
-#endif
-    }
-    SyncReplyState(const SyncReplyState &) = delete;
-    SyncReplyState &operator=(const SyncReplyState &) = delete;
-};
-
 } // namespace
-
-namespace detail {
-
-// Sends an XPC request synchronously with a bounded timeout so an unresponsive XPC service cannot
-// hang the caller indefinitely. Returns {reply, timed_out}; caller owns non-null reply.
-std::pair<xpc_object_t, bool>
-SendMessageWithReplyTimeout(xpc_connection_t _connection, xpc_object_t _message, int64_t _timeout_ns)
-{
-    auto state = std::make_shared<SyncReplyState>();
-    const dispatch_queue_t reply_queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
-    xpc_connection_send_message_with_reply(_connection, _message, reply_queue, ^(xpc_object_t _reply) {
-      {
-          const std::lock_guard lock{state->lock};
-          if( !state->timed_out && _reply != nullptr ) {
-              xpc_retain(_reply);
-              state->reply = _reply;
-          }
-      }
-      dispatch_semaphore_signal(state->sem);
-    });
-
-    const long wait_res = dispatch_semaphore_wait(state->sem, dispatch_time(DISPATCH_TIME_NOW, _timeout_ns));
-    const std::lock_guard lock{state->lock};
-    if( wait_res != 0 ) {
-        state->timed_out = true;
-        return {nullptr, true};
-    }
-    const xpc_object_t result = state->reply;
-    state->reply = nullptr;
-    return {result, false};
-}
-
-} // namespace detail
 
 namespace {
 
@@ -87,7 +33,7 @@ public:
         if( m_Connection == nullptr ) {
             if( m_EventQueue == nullptr )
                 m_EventQueue =
-                    dispatch_queue_create("com.magnumbytes.NimbleCommander.HighlighterXPC", DISPATCH_QUEUE_SERIAL);
+                    dispatch_queue_create("io.github.cfanmaoli.NCFork.HighlighterXPC", DISPATCH_QUEUE_SERIAL);
 
             xpc_connection_t conn = xpc_connection_create(_service_name, m_EventQueue);
             if( conn == nullptr )
@@ -314,43 +260,6 @@ void SendHighlightAsyncAttempt(std::shared_ptr<AsyncHighlightRequest> _req, int 
 }
 
 } // namespace
-
-std::expected<std::vector<Style>, std::string> Client::Highlight(std::string_view _text, std::string_view _settings)
-{
-    Log::Trace("Client::Highlight called");
-
-    for( int attempt = 0; attempt < 2; ++attempt ) {
-        auto [connection, conn_id] = PersistentXPCChannel::Instance().RetainedConnection(m_ServiceName);
-        if( connection == nullptr ) {
-            Log::Error("Failed to create an XPC connection");
-            return std::unexpected<std::string>("Failed to create an XPC connection");
-        }
-        const auto release_connection = at_scope_end([&] { xpc_release(connection); });
-
-        xpc_object_t message = BuildHighlightMessage(_text, _settings);
-        const auto release_message = at_scope_end([&] { xpc_release(message); });
-
-        auto [reply, timed_out] = detail::SendMessageWithReplyTimeout(connection, message, kSyncHighlightTimeoutNs);
-        const auto release_reply = at_scope_end([&] {
-            if( reply != nullptr )
-                xpc_release(reply);
-        });
-        if( timed_out ) {
-            Log::Error("Highlighter XPC request timed out");
-            PersistentXPCChannel::Instance().InvalidateIfMatching(conn_id);
-            return std::unexpected<std::string>("XPC highlighting timed out");
-        }
-        Log::Trace("Got a response from the XPC service");
-
-        if( attempt == 0 && detail::IsRetryableXPCError(reply) ) {
-            if( reply == XPC_ERROR_CONNECTION_INVALID )
-                PersistentXPCChannel::Instance().InvalidateIfMatching(conn_id);
-            continue;
-        }
-        return detail::DecodeHighlightReply(reply);
-    }
-    return std::unexpected<std::string>("XPC highlighting failed");
-}
 
 void Client::HighlightAsync(std::string_view _text,
                             std::string_view _settings,

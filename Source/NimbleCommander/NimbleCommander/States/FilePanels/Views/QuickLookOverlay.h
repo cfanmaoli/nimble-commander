@@ -24,6 +24,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (IBAction)onMainMenuPerformFindAction:(nullable id)_sender;
 - (IBAction)onMainMenuPerformFindNextAction:(nullable id)_sender;
 - (IBAction)onMainMenuPerformFindPreviousAction:(nullable id)_sender;
+- (IBAction)OnFileViewCommand:(nullable id)_sender;
 
 @end
 

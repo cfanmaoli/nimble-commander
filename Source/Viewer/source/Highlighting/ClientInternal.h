@@ -14,11 +14,6 @@ namespace nc::viewer::hl::detail {
 
 inline constexpr size_t kMaxDecodedStylesBytes = 64ULL * 1024 * 1024;
 
-// Sends an XPC request synchronously with a bounded timeout so an unresponsive XPC service cannot
-// hang the caller indefinitely. Returns {reply, timed_out}; caller owns non-null reply.
-std::pair<xpc_object_t, bool>
-SendMessageWithReplyTimeout(xpc_connection_t _connection, xpc_object_t _message, int64_t _timeout_ns);
-
 bool IsRetryableXPCError(xpc_object_t _reply) noexcept;
 
 std::expected<std::vector<Style>, std::string>

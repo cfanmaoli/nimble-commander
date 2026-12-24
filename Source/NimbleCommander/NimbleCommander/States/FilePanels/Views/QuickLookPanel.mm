@@ -6,7 +6,9 @@
 #include "../MainWindowFilePanelState.h"
 #include "../PanelController.h"
 #include <Base/dispatch_cpp.h>
+#include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
+#include <Utility/ActionsShortcutsManager.h>
 #include <Utility/StringExtras.h>
 #include <algorithm>
 #include <cmath>
@@ -33,11 +35,30 @@ NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
 @interface NCFloatingPreviewPanel : NSPanel <NSMenuItemValidation>
 @property(nonatomic, weak, nullable) NCPanelQLOverlay *overlay;
 @property(nonatomic, copy, nullable) void (^onSpaceCloseRequested)();
+@property(nonatomic, nullable) const nc::utility::ActionsShortcutsManager *actionsShortcutsManager;
 @end
 
 @implementation NCFloatingPreviewPanel
 @synthesize overlay = _overlay;
 @synthesize onSpaceCloseRequested = _onSpaceCloseRequested;
+@synthesize actionsShortcutsManager = _actionsShortcutsManager;
+
+- (bool)eventMatchesShowPreviewShortcut:(NSEvent *)_event
+{
+    const nc::utility::ActionsShortcutsManager *const mgr =
+        self.actionsShortcutsManager != nullptr
+            ? self.actionsShortcutsManager
+            : (NCAppDelegate.me != nil ? &NCAppDelegate.me.actionsShortcutsManager : nullptr);
+    if( mgr == nullptr )
+        return false;
+    const auto shortcuts = mgr->ShortcutsFromAction("panel.show_preview");
+    if( !shortcuts || shortcuts->empty() )
+        return false;
+    const nc::utility::ActionShortcut event_sc{nc::utility::ActionShortcut::EventData(_event)};
+    if( !event_sc )
+        return false;
+    return std::ranges::find(*shortcuts, event_sc) != shortcuts->end();
+}
 
 - (void)cancelOperation:(id)_sender
 {
@@ -50,10 +71,10 @@ NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
 
 - (void)sendEvent:(NSEvent *)_event
 {
-    if( _event.type == NSEventTypeKeyDown && _event.keyCode == 49 &&
-        (_event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) == 0 ) {
+    if( _event.type == NSEventTypeKeyDown ) {
         NSResponder *const fr = self.firstResponder;
-        if( ![fr isKindOfClass:NSText.class] && ![fr isKindOfClass:NSTextField.class] ) {
+        if( ![fr isKindOfClass:NSText.class] && ![fr isKindOfClass:NSTextField.class] &&
+            [self eventMatchesShowPreviewShortcut:_event] ) {
             if( self.onSpaceCloseRequested != nil ) {
                 self.onSpaceCloseRequested();
                 return;
@@ -61,6 +82,19 @@ NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
         }
     }
     [super sendEvent:_event];
+}
+
+- (IBAction)OnFileViewCommand:(id)_sender
+{
+    if( NCPanelQLOverlay *const overlay = self.overlay ) {
+        [overlay OnFileViewCommand:_sender];
+        return;
+    }
+    if( self.onSpaceCloseRequested != nil ) {
+        self.onSpaceCloseRequested();
+        return;
+    }
+    [self close];
 }
 
 - (IBAction)onMainMenuPerformFindAction:(id)_sender
@@ -88,6 +122,9 @@ NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
         _item.action == @selector(onMainMenuPerformFindPreviousAction:) ) {
         NCPanelQLOverlay *const overlay = self.overlay;
         return overlay != nil && [overlay validateMenuItem:_item];
+    }
+    if( _item.action == @selector(OnFileViewCommand:) ) {
+        return self.overlay != nil || self.onSpaceCloseRequested != nil;
     }
     return true;
 }

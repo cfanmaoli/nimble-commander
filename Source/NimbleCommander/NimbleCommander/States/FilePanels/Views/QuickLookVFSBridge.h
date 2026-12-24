@@ -2,21 +2,21 @@
 #pragma once
 
 #include <VFS/VFS_fwd.h>
+#include <VFS/VFSListing.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <list>
-#include <mutex>
+#include <memory>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <unordered_set>
-#include <vector>
 
 namespace nc::utility {
 class TemporaryFileStorage;
+}
+namespace nc::viewer {
+class VFSPreviewCache;
 }
 
 namespace nc::panel {
@@ -47,55 +47,23 @@ public:
     void PinPath(const std::filesystem::path &_local_path) noexcept;
     void UnpinPath(const std::filesystem::path &_local_path) noexcept;
 
+    // Shared cache backing this bridge, injectable into NCViewerView so all previews share one LRU pool.
+    [[nodiscard]] const std::shared_ptr<nc::viewer::VFSPreviewCache> &SharedCache() const noexcept;
+
     // Updates a caller-owned pinned path to match _url (pinning the new file URL and unpinning the previous one).
     static void UpdatePinnedURL(QuickLookVFSBridge *_bridge, std::filesystem::path &_pinned_path, NSURL *_url) noexcept;
 
     // Returns true if _path lies at or beneath the mounted volume path _mount.
     [[nodiscard]] static bool IsPathUnderMount(std::string_view _path, std::string_view _mount) noexcept;
 
+    // Returns true if _item is a directory package/bundle (uses NSWorkspace on native FS, UTType fallback otherwise).
+    [[nodiscard]] static bool IsDirectoryPackage(const VFSListingItem &_item) noexcept;
+
     [[nodiscard]] size_t CachedItemsCount() const noexcept;
     [[nodiscard]] uint64_t CachedBytes() const noexcept;
 
 private:
-    struct CacheEntry {
-        VFSHostWeakPtr host;
-        std::string vfs_path;
-        bool is_dir = false;
-        uint64_t size = 0;
-        time_t mtime_sec = 0;
-        long mtime_nsec = 0;
-        std::filesystem::path local_path;
-        uint64_t disk_bytes = 0;
-    };
-
-    bool IsPinnedLocked(const std::filesystem::path &_local_path) const noexcept;
-    void ScheduleRemovalLocked(std::filesystem::path _local_path, std::vector<std::filesystem::path> &_to_remove);
-
-    NSURL *LookupCached(const VFSHostPtr &_host,
-                        const std::string &_path,
-                        bool _is_dir,
-                        uint64_t _size,
-                        time_t _mtime_sec,
-                        long _mtime_nsec);
-    void StoreCached(const VFSHostPtr &_host,
-                     const std::string &_path,
-                     bool _is_dir,
-                     uint64_t _size,
-                     time_t _mtime_sec,
-                     long _mtime_nsec,
-                     const std::filesystem::path &_local_path,
-                     uint64_t _disk_bytes);
-
-    nc::utility::TemporaryFileStorage &m_TempStorage;
-    uint64_t m_MaxSize;
-    uint64_t m_MaxCachedBytes;
-    size_t m_MaxCachedItems;
-    mutable std::mutex m_CacheLock;
-    std::list<CacheEntry> m_Cache; // MRU at front
-    std::vector<std::filesystem::path> m_UncachedTempPaths;
-    std::unordered_map<std::string, size_t> m_PinnedPaths;
-    std::unordered_set<std::string> m_DeferredRemovals;
-    uint64_t m_TotalCachedBytes = 0;
+    std::shared_ptr<nc::viewer::VFSPreviewCache> m_Cache;
 };
 
 } // namespace nc::panel

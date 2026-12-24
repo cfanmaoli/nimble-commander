@@ -86,7 +86,6 @@ static NSString *TitleForData(const data::Model *_data);
 @synthesize closedPanelsHistory = m_ClosedPanelsHistory;
 @synthesize fileCollectorStorage = m_FileCollectorStorage;
 @synthesize favoriteLocationsStorage = m_FavoriteLocationsStorage;
-@synthesize filePanelsToolsbar;
 
 - (instancetype)initBaseWithFrame:(NSRect)frameRect
                           andPool:(nc::ops::Pool &)_pool
@@ -886,7 +885,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         if( !_panel.isActive )
             return nil;
         [m_QLPanelAdaptor showForOwner:self parentWindow:self.window];
-        return m_QLPanelAdaptor.owner == self ? m_QLPanelAdaptor : nil;
+        return m_QLPanelAdaptor;
     }
     else {
         return [self quickLookOverlayForPanel:_panel make:true];

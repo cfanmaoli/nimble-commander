@@ -22,7 +22,8 @@ class Config;
 }
 namespace nc::viewer {
 class Theme;
-}
+class VFSPreviewCache;
+} // namespace nc::viewer
 
 namespace nc::viewer::hl {
 class SettingsStorage;
@@ -38,7 +39,6 @@ class SettingsStorage;
                         theme:(std::unique_ptr<nc::viewer::Theme>)_theme
          highlightingSettings:(nc::viewer::hl::SettingsStorage &)_hl_settings;
 
-- (void)setFile:(std::shared_ptr<nc::vfs::FileWindow>)_file;
 - (void)setFile:(std::shared_ptr<nc::vfs::FileWindow>)_file encodingHint:(nc::utility::Encoding)_encoding_hint;
 - (void)setKnownFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
             encoding:(nc::utility::Encoding)_encoding
@@ -120,10 +120,12 @@ class SettingsStorage;
 // Returns the entry count when in Archive mode, or 0 otherwise.
 - (size_t)archiveEntryCount;
 
+// Optional shared LRU cache for staging non-native VFS items to local temp files in Preview mode.
+// When unset, NCViewerView lazily creates a private cache backed by the TemporaryFileStorage passed at init.
+@property(nonatomic) std::shared_ptr<nc::viewer::VFSPreviewCache> previewCache;
+
 - (void)scrollToVerticalPosition:(double)_p; // [0..1]
 - (void)scrollToSelection;
-- (CFRange)SelectionWithinWindow;         // bytes within a decoded window
-- (CFRange)SelectionWithinWindowUnichars; // unichars within a decoded window
 
 /** Returns an object to be set as a first responder if the Viewer should have a focus. */
 @property(nonatomic, readonly) NSResponder *keyboardResponder;

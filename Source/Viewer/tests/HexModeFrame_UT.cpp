@@ -22,7 +22,7 @@ ProduceWorkingSet(const char *_chars, int _chars_number, long _ws_offset = 0);
 
 static bool Equal(CFStringRef _lhs, CFStringRef _rhs);
 
-TEST_CASE(PREFIX "Verify RowsBuilder against Hello, World!")
+TEST_CASE(PREFIX "Verify lazy HexModeFrame rows against Hello, World!")
 {
     const auto string = std::string{reinterpret_cast<const char *>(u8"Hello, World!")};
     const auto ws = ProduceWorkingSet(string.data(), static_cast<int>(string.length()));
@@ -40,8 +40,9 @@ TEST_CASE(PREFIX "Verify RowsBuilder against Hello, World!")
     {
         source.bytes_per_column = 8;
         source.number_of_columns = 2;
-        const HexModeFrame::RowsBuilder builder(source);
-        const auto row = builder.Build(std::make_pair(0, 13), std::make_pair(0, 13), std::make_pair(0, 13));
+        const HexModeFrame frame(source);
+        REQUIRE(frame.NumberOfRows() == 1);
+        const auto &row = frame.RowAtIndex(0);
         REQUIRE(row.ColumnsNumber() == 2);
         CHECK(Equal(row.AddressString(), CFSTR("000000")));
         CHECK(Equal(row.SnippetString(), CFSTR("Hello, World!")));
@@ -52,8 +53,9 @@ TEST_CASE(PREFIX "Verify RowsBuilder against Hello, World!")
     {
         source.bytes_per_column = 4;
         source.number_of_columns = 4;
-        const HexModeFrame::RowsBuilder builder(source);
-        const auto row = builder.Build(std::make_pair(0, 13), std::make_pair(0, 13), std::make_pair(0, 13));
+        const HexModeFrame frame(source);
+        REQUIRE(frame.NumberOfRows() == 1);
+        const auto &row = frame.RowAtIndex(0);
         REQUIRE(row.ColumnsNumber() == 4);
         CHECK(Equal(row.AddressString(), CFSTR("000000")));
         CHECK(Equal(row.SnippetString(), CFSTR("Hello, World!")));
@@ -62,29 +64,25 @@ TEST_CASE(PREFIX "Verify RowsBuilder against Hello, World!")
         CHECK(Equal(row.ColumnString(2), CFSTR("6F 72 6C 64")));
         CHECK(Equal(row.ColumnString(3), CFSTR("21")));
     }
-    SECTION("4 bytes per column, 2 columns, 1st row")
+    SECTION("4 bytes per column, 2 columns, two rows")
     {
         source.bytes_per_column = 4;
         source.number_of_columns = 2;
-        const HexModeFrame::RowsBuilder builder(source);
-        const auto row = builder.Build(std::make_pair(0, 8), std::make_pair(0, 8), std::make_pair(0, 8));
-        REQUIRE(row.ColumnsNumber() == 2);
-        CHECK(Equal(row.AddressString(), CFSTR("000000")));
-        CHECK(Equal(row.SnippetString(), CFSTR("Hello, W")));
-        CHECK(Equal(row.ColumnString(0), CFSTR("48 65 6C 6C")));
-        CHECK(Equal(row.ColumnString(1), CFSTR("6F 2C 20 57")));
-    }
-    SECTION("4 bytes per column, 2 columns, 2nd row")
-    {
-        source.bytes_per_column = 4;
-        source.number_of_columns = 2;
-        const HexModeFrame::RowsBuilder builder(source);
-        const auto row = builder.Build(std::make_pair(8, 5), std::make_pair(8, 5), std::make_pair(8, 5));
-        REQUIRE(row.ColumnsNumber() == 2);
-        CHECK(Equal(row.AddressString(), CFSTR("000008")));
-        CHECK(Equal(row.SnippetString(), CFSTR("orld!")));
-        CHECK(Equal(row.ColumnString(0), CFSTR("6F 72 6C 64")));
-        CHECK(Equal(row.ColumnString(1), CFSTR("21")));
+        const HexModeFrame frame(source);
+        REQUIRE(frame.NumberOfRows() == 2);
+        const auto &row0 = frame.RowAtIndex(0);
+        REQUIRE(row0.ColumnsNumber() == 2);
+        CHECK(Equal(row0.AddressString(), CFSTR("000000")));
+        CHECK(Equal(row0.SnippetString(), CFSTR("Hello, W")));
+        CHECK(Equal(row0.ColumnString(0), CFSTR("48 65 6C 6C")));
+        CHECK(Equal(row0.ColumnString(1), CFSTR("6F 2C 20 57")));
+
+        const auto &row1 = frame.RowAtIndex(1);
+        REQUIRE(row1.ColumnsNumber() == 2);
+        CHECK(Equal(row1.AddressString(), CFSTR("000008")));
+        CHECK(Equal(row1.SnippetString(), CFSTR("orld!")));
+        CHECK(Equal(row1.ColumnString(0), CFSTR("6F 72 6C 64")));
+        CHECK(Equal(row1.ColumnString(1), CFSTR("21")));
     }
 }
 

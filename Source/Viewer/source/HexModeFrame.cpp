@@ -110,14 +110,13 @@ HexModeFrame::HexModeFrame(const Source &_source)
     m_WorkingSet = _source.working_set;
     m_FontInfo = _source.font_info;
     m_DigitsInAddress = _source.digits_in_address;
-    m_Palette = std::make_shared<RowPalette>(_source);
+    auto palette = std::make_shared<RowPalette>(_source);
 
     auto raw_bytes = std::make_shared<std::vector<std::byte>>();
     if( _source.raw_bytes_begin != nullptr && _source.raw_bytes_end != nullptr &&
         _source.raw_bytes_end > _source.raw_bytes_begin ) {
         raw_bytes->assign(_source.raw_bytes_begin, _source.raw_bytes_end);
     }
-    m_RawBytes = raw_bytes;
 
     HexModeSplitter::Source splitter_source;
     splitter_source.working_set = _source.working_set.get();
@@ -126,8 +125,8 @@ HexModeFrame::HexModeFrame(const Source &_source)
 
     auto lazy_source = std::make_shared<Row::LazySource>();
     lazy_source->working_set = m_WorkingSet;
-    lazy_source->raw_bytes = raw_bytes;
-    lazy_source->palette = m_Palette;
+    lazy_source->raw_bytes = std::move(raw_bytes);
+    lazy_source->palette = std::move(palette);
     lazy_source->bytes_per_column = m_BytesPerColumn;
     lazy_source->number_of_columns = m_NumberOfColumns;
     lazy_source->digits_in_address = m_DigitsInAddress;
@@ -211,37 +210,12 @@ int HexModeFrame::FindClosest(const Row *_first, const Row *_last, int _bytes_of
     }
 }
 
-HexModeFrame::Row::Row(std::pair<int, int> _chars_indices, // start index, number of characters
-                       std::pair<int, int> _string_bytes,  // start index, number of bytes
-                       std::pair<int, int> _row_bytes,     // start index, number of bytes
-                       std::vector<base::CFPtr<CFStringRef>> &&_strings,
-                       std::vector<base::CFPtr<CTLineRef>> &&_lines,
-                       base::CFPtr<CFDictionaryRef> _attributes)
-{
-    if( _strings.size() < 3 )
-        throw std::invalid_argument("HexModeFrame::Row: _strings.size() can't be less than 3");
-    if( _lines.size() < 3 )
-        throw std::invalid_argument("HexModeFrame::Row: _lines.size() can't be less than 3");
-
-    m_CharsStart = _chars_indices.first;
-    m_CharsNum = _chars_indices.second;
-    m_StringBytesStart = _string_bytes.first;
-    m_StringBytesNum = _string_bytes.second;
-    m_RowBytesStart = _row_bytes.first;
-    m_RowBytesNum = _row_bytes.second;
-    m_ColumnsCount = static_cast<int>(_strings.size()) - ColumnsBaseIndex;
-    m_Strings = std::move(_strings);
-    m_Lines = std::move(_lines);
-    m_Attributes = std::move(_attributes);
-}
-
 HexModeFrame::Row::Row(std::pair<int, int> _chars_indices,
-                       std::pair<int, int> _string_bytes,
+                       [[maybe_unused]] std::pair<int, int> _string_bytes,
                        std::pair<int, int> _row_bytes,
                        std::shared_ptr<const LazySource> _lazy_source)
-    : m_CharsStart(_chars_indices.first), m_CharsNum(_chars_indices.second), m_StringBytesStart(_string_bytes.first),
-      m_StringBytesNum(_string_bytes.second), m_RowBytesStart(_row_bytes.first), m_RowBytesNum(_row_bytes.second),
-      m_LazySource(std::move(_lazy_source))
+    : m_CharsStart(_chars_indices.first), m_CharsNum(_chars_indices.second), m_RowBytesStart(_row_bytes.first),
+      m_RowBytesNum(_row_bytes.second), m_LazySource(std::move(_lazy_source))
 {
     if( m_LazySource && m_LazySource->raw_bytes && m_LazySource->bytes_per_column > 0 && m_RowBytesStart >= 0 &&
         m_RowBytesNum > 0 && static_cast<size_t>(m_RowBytesStart) <= m_LazySource->raw_bytes->size() &&
@@ -322,28 +296,6 @@ void HexModeFrame::Row::EnsureStrings() const
     m_LazySource.reset();
 }
 
-HexModeFrame::Row::Row(std::pair<int, int> _chars_indices, // start index, number of characters
-                       std::pair<int, int> _string_bytes,  // start index, number of bytes
-                       std::pair<int, int> _row_bytes,     // start index, number of bytes
-                       std::vector<base::CFPtr<CFStringRef>> &&_strings,
-                       std::vector<base::CFPtr<CTLineRef>> &&_lines,
-                       std::shared_ptr<const RowPalette> _palette,
-                       std::vector<uint8_t> &&_byte_categories,
-                       std::vector<uint8_t> &&_snippet_dim_flags,
-                       int _bytes_per_column)
-    : Row(_chars_indices,
-          _string_bytes,
-          _row_bytes,
-          std::move(_strings),
-          std::move(_lines),
-          _palette ? _palette->default_attrs : base::CFPtr<CFDictionaryRef>{})
-{
-    m_Palette = std::move(_palette);
-    m_ByteCategories = std::move(_byte_categories);
-    m_SnippetDimFlags = std::move(_snippet_dim_flags);
-    m_BytesPerColumn = _bytes_per_column;
-}
-
 HexModeFrame::Row::Row(Row &&) noexcept = default;
 
 HexModeFrame::Row::~Row() = default;
@@ -368,9 +320,8 @@ CTLineRef HexModeFrame::Row::AddressLine() const noexcept
 {
     EnsureStrings();
     auto &line = m_Lines[AddressIndex];
-    if( !line ) {
-        CFDictionaryRef attrs = m_Palette ? m_Palette->address_attrs.get() : m_Attributes.get();
-        line = ToCTLine(m_Strings[AddressIndex].get(), attrs);
+    if( !line && m_Palette ) {
+        line = ToCTLine(m_Strings[AddressIndex].get(), m_Palette->address_attrs.get());
     }
     return line.get();
 }
@@ -379,12 +330,11 @@ CTLineRef HexModeFrame::Row::SnippetLine() const noexcept
 {
     EnsureStrings();
     auto &line = m_Lines[SnippetIndex];
-    if( !line ) {
+    if( !line && m_Palette ) {
         CFStringRef str = m_Strings[SnippetIndex].get();
         const CFIndex len = CFStringGetLength(str);
-        if( !m_Palette || !m_Palette->has_distinct_non_printable_color || m_SnippetDimFlags.empty() || len <= 0 ) {
-            CFDictionaryRef attrs = m_Palette ? m_Palette->default_attrs.get() : m_Attributes.get();
-            line = ToCTLine(str, attrs);
+        if( !m_Palette->has_distinct_non_printable_color || m_SnippetDimFlags.empty() || len <= 0 ) {
+            line = ToCTLine(str, m_Palette->default_attrs.get());
         }
         else {
             const auto count = std::min(static_cast<size_t>(len), m_SnippetDimFlags.size());
@@ -429,14 +379,13 @@ CTLineRef HexModeFrame::Row::ColumnLine(int _column) const
 {
     EnsureStrings();
     auto &line = m_Lines.at(ColumnsBaseIndex + _column);
-    if( !line ) {
+    if( !line && m_Palette ) {
         CFStringRef str = m_Strings[ColumnsBaseIndex + _column].get();
         const int col_start = _column * m_BytesPerColumn;
         const int col_bytes = BytesInColum(_column);
-        if( !m_Palette || !m_Palette->has_distinct_byte_colors || m_BytesPerColumn <= 0 || col_bytes <= 0 ||
+        if( !m_Palette->has_distinct_byte_colors || m_BytesPerColumn <= 0 || col_bytes <= 0 ||
             col_start + col_bytes > static_cast<int>(m_ByteCategories.size()) ) {
-            CFDictionaryRef attrs = m_Palette ? m_Palette->default_attrs.get() : m_Attributes.get();
-            line = ToCTLine(str, attrs);
+            line = ToCTLine(str, m_Palette->default_attrs.get());
         }
         else {
             const uint8_t first_cat = m_ByteCategories[col_start];
@@ -480,95 +429,6 @@ CTLineRef HexModeFrame::Row::ColumnLine(int _column) const
         }
     }
     return line.get();
-}
-
-HexModeFrame::RowsBuilder::RowsBuilder(const Source &_source)
-    : m_Source{_source}, m_RawBytesNumber{int(_source.raw_bytes_end - _source.raw_bytes_begin)},
-      m_Palette{std::make_shared<RowPalette>(_source)}
-{
-}
-
-HexModeFrame::Row HexModeFrame::RowsBuilder::Build(const std::pair<int, int> _chars_indices,
-                                                   const std::pair<int, int> _string_bytes,
-                                                   const std::pair<int, int> _row_bytes) const
-{
-    if( _row_bytes.first < 0 || _row_bytes.second < 0 || _row_bytes.first + _row_bytes.second > m_RawBytesNumber )
-        throw std::out_of_range("HexModeFrame::RowsBuilder::Build invalid _row_bytes");
-
-    std::vector<base::CFPtr<CFStringRef>> strings;
-    strings.reserve(2 + static_cast<size_t>(m_Source.number_of_columns));
-
-    // AddressIndex = 0
-    auto address_str = HexModeSplitter::MakeAddressString(_row_bytes.first,
-                                                          m_Source.working_set->GlobalOffset(),
-                                                          m_Source.bytes_per_column * m_Source.number_of_columns,
-                                                          m_Source.digits_in_address);
-    strings.emplace_back(std::move(address_str));
-
-    // SnippetIndex = 1 (strictly 1:1 UTF-16 length with working_set chars)
-    const auto &ws = *m_Source.working_set;
-    const int chars_start = _chars_indices.first;
-    const int chars_num = _chars_indices.second;
-    assert(chars_start >= 0 && chars_num >= 0 && chars_start + chars_num <= ws.Length());
-
-    std::vector<uint8_t> snippet_dim_flags(static_cast<size_t>(chars_num), 0);
-    std::vector<UniChar> snippet_buf(static_cast<size_t>(chars_num));
-    const char16_t *const ws_chars = ws.Characters();
-    for( int i = 0; i < chars_num; ++i ) {
-        const int ws_idx = chars_start + i;
-        const char16_t ch = ws_chars[ws_idx];
-        const int b_start = ws.ToLocalByteOffset(ws_idx);
-        const int b_end = ws.ToLocalByteOffset(ws_idx + 1);
-        bool non_printable = false;
-        if( b_end - b_start == 1 && b_start >= 0 && b_start < m_RawBytesNumber ) {
-            const auto raw_b = std::to_integer<uint8_t>(m_Source.raw_bytes_begin[b_start]);
-            if( raw_b < 0x20 || raw_b == 0x7F )
-                non_printable = true;
-        }
-        if( ch < 0x0020 || ch == 0x007F || (ch >= 0x0080 && ch <= 0x009F) || ch == 0xFFFD )
-            non_printable = true;
-
-        if( non_printable && m_Source.replace_non_printable_in_snippet ) {
-            snippet_buf[i] = static_cast<UniChar>(0x00B7); // middle dot '·'
-            snippet_dim_flags[i] = 1;
-        }
-        else {
-            snippet_buf[i] = static_cast<UniChar>(ch);
-        }
-    }
-    strings.emplace_back(base::CFPtr<CFStringRef>::adopt(
-        CFStringCreateWithCharacters(nullptr, snippet_buf.data(), static_cast<CFIndex>(snippet_buf.size()))));
-
-    // Byte categories for semantic coloring of hex columns
-    std::vector<uint8_t> byte_categories;
-    byte_categories.reserve(static_cast<size_t>(_row_bytes.second));
-    for( int i = 0; i < _row_bytes.second; ++i ) {
-        byte_categories.emplace_back(
-            static_cast<uint8_t>(ClassifyHexByte(m_Source.raw_bytes_begin[_row_bytes.first + i])));
-    }
-
-    // ColumnsBaseIndex = 2
-    auto bytes_ptr = m_Source.raw_bytes_begin + _row_bytes.first;
-    const auto bytes_end = bytes_ptr + _row_bytes.second;
-    const auto bytes_per_column = m_Source.bytes_per_column;
-    for( int column = 0; column < m_Source.number_of_columns && bytes_ptr < bytes_end; ++column ) {
-        const auto to_consume = std::min(bytes_per_column, int(bytes_end - bytes_ptr));
-        strings.emplace_back(HexModeSplitter::MakeBytesHexString(bytes_ptr, bytes_ptr + to_consume));
-        bytes_ptr += to_consume;
-    }
-
-    // make place for future CTLine objects
-    std::vector<base::CFPtr<CTLineRef>> lines(strings.size());
-
-    return {_chars_indices,
-            _string_bytes,
-            _row_bytes,
-            std::move(strings),
-            std::move(lines),
-            m_Palette,
-            std::move(byte_categories),
-            std::move(snippet_dim_flags),
-            m_Source.bytes_per_column};
 }
 
 } // namespace nc::viewer

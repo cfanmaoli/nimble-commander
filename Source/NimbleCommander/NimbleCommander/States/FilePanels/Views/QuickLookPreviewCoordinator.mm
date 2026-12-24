@@ -128,11 +128,6 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
            (!_has_flags || _unix_flags == m_CurrentUnixFlags);
 }
 
-- (void)pinVFSURL:(NSURL *)_url
-{
-    nc::panel::QuickLookVFSBridge::UpdatePinnedURL(m_Bridge, m_PinnedVFSPath, _url);
-}
-
 - (void)unpinVFSURL
 {
     nc::panel::QuickLookVFSBridge::UpdatePinnedURL(m_Bridge, m_PinnedVFSPath, nil);

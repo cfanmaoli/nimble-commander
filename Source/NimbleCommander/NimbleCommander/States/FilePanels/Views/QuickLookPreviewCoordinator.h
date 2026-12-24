@@ -50,7 +50,6 @@ enum class NCQuickLookPreviewOutcome : uint8_t {
 // Registers a non-QuickLook preview (e.g. Gallery fallback icon) so unmount cleanup and ticket
 // invalidation apply uniformly.
 - (uint64_t)beginExternalRequestForPath:(const std::filesystem::path &)_path host:(const VFSHostPtr &)_host;
-- (void)pinVFSURL:(NSURL *_Nullable)_url;
 - (void)unpinVFSURL;
 
 // Returns true if the request started (false if closed or redundant with active state).

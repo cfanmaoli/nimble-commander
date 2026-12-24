@@ -12,12 +12,16 @@
 @implementation InternalViewerWindow
 - (void)cancelOperation:(id) [[maybe_unused]] _sender
 {
+    if( auto *const wc = nc::objc_cast<InternalViewerWindowController>(self.delegate) ) {
+        if( [wc.internalViewerController dismissSearchViewIfVisible] )
+            return;
+    }
     [self close];
 }
 @end
 
 @interface InternalViewerWindowController ()
-@property(nonatomic) IBOutlet NSView *viewerPlaceholder;
+@property(nonatomic) NSView *viewerPlaceholder;
 @property(nonatomic) NCViewerView *viewerView;
 
 @end

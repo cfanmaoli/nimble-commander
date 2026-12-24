@@ -8,6 +8,7 @@
 #include <Panel/PanelData.h>
 #include "MainWindowFilePanelState.h"
 #include "Helpers/Pasteboard.h"
+#include "Views/QuickLookVFSBridge.h"
 #include "Actions/GoToFolder.h"
 #include "Actions/OpenFile.h"
 #include "Actions/Enter.h"
@@ -106,10 +107,10 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
             if( _handle ) {
                 if( m_PC.data.Stats().selected_entries_amount > 0 ) {
                     [self OnCalculateSizes:self];
-                    if( [m_PC.state quickLookForPanel:m_PC make:true] )
+                    if( [m_PC.state quickLookForPanel:m_PC make:false] )
                         [m_PC updateAttachedQuickLook];
                 }
-                else if( [m_PC.state quickLookForPanel:m_PC make:true] ) {
+                else if( [m_PC.state quickLookForPanel:m_PC make:false] ) {
                     [m_PC calculateSizeForPreviewedItem:m_PC.view.item debounce:false force:true];
                     [m_PC updateAttachedQuickLook];
                 }
@@ -520,11 +521,10 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
         return false;
     if( [m_PC.state quickLookForPanel:m_PC make:false] != nil )
         return false;
-    if( item.Host()->IsNativeFS() ) {
-        NSString *const path = [NSString stringWithUTF8StdString:item.Path()];
-        if( path == nil || [NSWorkspace.sharedWorkspace isFilePackageAtPath:path] )
-            return false;
-    }
+    if( item.Host()->IsNativeFS() && [NSString stringWithUTF8StdString:item.Path()] == nil )
+        return false;
+    if( nc::panel::QuickLookVFSBridge::IsDirectoryPackage(item) )
+        return false;
     return [self validateActionBySelector:@selector(OnCalculateSizes:)];
 }
 - (IBAction)OnCalculateAllSizes:(id)sender

@@ -5,20 +5,30 @@
 #include <Utility/ObjCpp.h>
 #include "Internal.h"
 
+@interface NCViewerSheetPanel : NSPanel
+@end
+
+@implementation NCViewerSheetPanel
+- (void)cancelOperation:(id)_sender
+{
+    if( auto *const sheet = nc::objc_cast<NCViewerSheet>(self.delegate) ) {
+        [sheet cancelOperation:_sender];
+        return;
+    }
+    [super cancelOperation:_sender];
+}
+@end
+
 @interface NCViewerSheet () <NSWindowDelegate>
 
 @property(nonatomic) NCViewerView *view;
-@property(nonatomic) IBOutlet NSView *viewPlaceholder;
+@property(nonatomic) NSView *viewPlaceholder;
 
 - (IBAction)OnClose:(id)sender;
 
 @end
 
 @implementation NCViewerSheet {
-    VFSHostPtr m_VFS;
-    std::string m_Path;
-    std::unique_ptr<nc::vfs::FileWindow> m_FileWindow;
-
     NCViewerViewController *m_Controller;
 }
 @synthesize view;
@@ -32,9 +42,6 @@
     dispatch_assert_main_queue();
     self = [super init];
     if( self ) {
-        m_VFS = vfs;
-        m_Path = path;
-
         m_Controller = _viewer_controller;
         [m_Controller setFile:path at:vfs];
 
@@ -49,11 +56,11 @@
 {
     using namespace nc::viewer;
     NSPanel *const panel =
-        [[NSPanel alloc] initWithContentRect:NSMakeRect(0., 0., 739., 491.)
-                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                             NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
-                                     backing:NSBackingStoreBuffered
-                                       defer:true];
+        [[NCViewerSheetPanel alloc] initWithContentRect:NSMakeRect(0., 0., 739., 491.)
+                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                                        NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                backing:NSBackingStoreBuffered
+                                                  defer:true];
     panel.releasedWhenClosed = false;
     panel.allowsToolTipsWhenApplicationIsInactive = false;
     panel.minSize = NSMakeSize(300., 491.);
@@ -91,7 +98,6 @@
                                                    action:@selector(OnClose:)];
     close_btn.translatesAutoresizingMaskIntoConstraints = false;
     close_btn.bezelStyle = NSBezelStyleRounded;
-    close_btn.keyEquivalent = @"\x1b";
     [content addSubview:close_btn];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -165,6 +171,13 @@
 
     [self.window recalculateKeyViewLoop];
     [self.window makeFirstResponder:self.view.keyboardResponder];
+}
+
+- (void)cancelOperation:(id)_sender
+{
+    if( [m_Controller dismissSearchViewIfVisible] )
+        return;
+    [self OnClose:_sender];
 }
 
 - (IBAction)OnClose:(id) [[maybe_unused]] _sender

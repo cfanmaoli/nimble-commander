@@ -5,7 +5,6 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <array>
 #include <chrono>
-#include <mutex>
 #include <vector>
 #include <xpc/xpc.h>
 
@@ -29,12 +28,25 @@ WaitWithRunloop(std::chrono::nanoseconds _timeout, std::chrono::nanoseconds _sli
     return false;
 }
 
+static std::expected<std::vector<Style>, std::string> HighlightSyncViaAsync(std::string_view _text,
+                                                                            std::string_view _settings)
+{
+    std::expected<std::vector<Style>, std::string> hl;
+    bool done = false;
+    Client::HighlightAsync(_text, _settings, [&](std::expected<std::vector<Style>, std::string> _styles) {
+        hl = std::move(_styles);
+        done = true;
+    });
+    REQUIRE(WaitWithRunloop(std::chrono::seconds{60}, std::chrono::milliseconds{1}, [&] { return done; }));
+    return hl;
+}
+
 TEST_CASE(PREFIX "Connectivity test")
 {
     const std::string settings = R"({"grammar": "cpp"})";
     const std::string text = "#pragma once\n/*Hey!*/\nint hello = 10;\n";
 
-    const auto hl = Client::Highlight(text, settings).value();
+    const auto hl = HighlightSyncViaAsync(text, settings).value();
     REQUIRE(hl.size() == text.size());
     CHECK(hl[text.find("/*Hey!*/")] == Style::Comment);
     CHECK(hl[text.find("int")] == Style::Type);
@@ -46,15 +58,7 @@ TEST_CASE(PREFIX "Async connectivity test")
     const std::string settings = R"({"grammar": "diff"})";
     const std::string text = "-removed\n+added\n";
 
-    std::expected<std::vector<Style>, std::string> hl;
-    bool done = false;
-
-    Client::HighlightAsync(text, settings, [&](std::expected<std::vector<Style>, std::string> _styles) {
-        hl = std::move(_styles);
-        done = true;
-    });
-
-    REQUIRE(WaitWithRunloop(std::chrono::seconds{60}, std::chrono::milliseconds{1}, [&] { return done; }));
+    const auto hl = HighlightSyncViaAsync(text, settings);
     REQUIRE(hl);
     REQUIRE(hl->size() == text.size());
     CHECK(hl->at(1) == Style::DiffDelete);
@@ -65,7 +69,7 @@ TEST_CASE(PREFIX "Reacting to broken JSON")
 {
     const std::string settings = "definitely not a JSON";
     const std::string text;
-    const auto hl = Client::Highlight(text, settings);
+    const auto hl = HighlightSyncViaAsync(text, settings);
     REQUIRE(!hl.has_value());
     CHECK(hl.error().contains("Unable to parse the lexing settings"));
 }
@@ -74,7 +78,7 @@ TEST_CASE(PREFIX "Reacting to non-existing grammar")
 {
     const std::string settings = R"({"grammar": "totally_non_existing_grammar"})";
     const std::string text = "hello";
-    const auto hl = Client::Highlight(text, settings);
+    const auto hl = HighlightSyncViaAsync(text, settings);
     REQUIRE(!hl.has_value());
     CHECK(hl.error().contains("Unable to highlight the document"));
 }
@@ -83,7 +87,7 @@ TEST_CASE(PREFIX "Reacting to invalid mapping target style")
 {
     const std::string settings = R"({"grammar": "cpp", "mapping": {"comment": "no_such_style"}})";
     const std::string text = "int x = 1;";
-    const auto hl = Client::Highlight(text, settings);
+    const auto hl = HighlightSyncViaAsync(text, settings);
     REQUIRE(!hl.has_value());
     CHECK(hl.error().contains("Unable to parse the lexing settings"));
 }
@@ -94,111 +98,6 @@ xpc_object_t AsXPCObject(const void *_obj) noexcept
 {
     return const_cast<xpc_object_t>(_obj);
 }
-
-enum class PeerMode : uint8_t {
-    EchoReply,
-    Silent,
-    Drop,
-};
-
-struct AnonymousXPCPeer {
-    struct State {
-        PeerMode mode = PeerMode::EchoReply;
-        std::mutex lock;
-        bool closed = false;
-        std::vector<xpc_connection_t> peers;
-        std::vector<xpc_object_t> retained_msgs;
-    };
-
-    dispatch_queue_t queue = dispatch_queue_create("nc.viewer.hlclient.ut.peer", DISPATCH_QUEUE_SERIAL);
-    xpc_connection_t listener = nullptr;
-    std::shared_ptr<State> state = std::make_shared<State>();
-
-    explicit AnonymousXPCPeer(PeerMode _mode)
-    {
-        state->mode = _mode;
-        listener = xpc_connection_create(nullptr, queue);
-        const auto st = state;
-        const dispatch_queue_t target_queue = queue;
-        xpc_connection_set_event_handler(listener, ^(xpc_object_t _event) {
-          if( xpc_get_type(_event) != XPC_TYPE_CONNECTION )
-              return;
-          auto peer = static_cast<xpc_connection_t>(_event);
-          {
-              const std::lock_guard guard{st->lock};
-              if( st->closed ) {
-                  xpc_connection_cancel(peer);
-                  return;
-              }
-              xpc_retain(peer);
-              st->peers.push_back(peer);
-          }
-          xpc_connection_set_target_queue(peer, target_queue);
-          xpc_connection_set_event_handler(peer, ^(xpc_object_t _msg) {
-            if( xpc_get_type(_msg) != XPC_TYPE_DICTIONARY )
-                return;
-            if( st->mode == PeerMode::Silent ) {
-                // Keep the message alive so libxpc does not immediately fail the sender's reply.
-                const std::lock_guard guard{st->lock};
-                if( !st->closed ) {
-                    xpc_retain(_msg);
-                    st->retained_msgs.push_back(_msg);
-                }
-                return;
-            }
-            if( st->mode == PeerMode::Drop ) {
-                xpc_connection_cancel(peer);
-                return;
-            }
-            xpc_object_t reply = xpc_dictionary_create_reply(_msg);
-            if( reply != nullptr ) {
-                xpc_dictionary_set_int64(reply, "echo", xpc_dictionary_get_int64(_msg, "value"));
-                xpc_connection_send_message(peer, reply);
-                xpc_release(reply);
-            }
-          });
-          xpc_connection_resume(peer);
-        });
-        xpc_connection_resume(listener);
-    }
-
-    ~AnonymousXPCPeer()
-    {
-        xpc_connection_cancel(listener);
-        {
-            const std::lock_guard guard{state->lock};
-            state->closed = true;
-            for( auto msg : state->retained_msgs )
-                xpc_release(msg);
-            state->retained_msgs.clear();
-            for( auto peer : state->peers ) {
-                xpc_connection_cancel(peer);
-                xpc_release(peer);
-            }
-            state->peers.clear();
-        }
-        // Drain all queued listener/peer blocks before releasing the queue and returning.
-        dispatch_sync(queue,
-                      ^{
-                      });
-        xpc_release(listener);
-#if !OS_OBJECT_USE_OBJC
-        dispatch_release(queue);
-#endif
-    }
-
-    [[nodiscard]] xpc_connection_t Connect() const
-    {
-        xpc_endpoint_t ep = xpc_endpoint_create(listener);
-        xpc_connection_t conn = xpc_connection_create_from_endpoint(ep);
-        xpc_release(ep);
-        xpc_connection_set_event_handler(conn,
-                                         ^([[maybe_unused]] xpc_object_t _event){
-                                         });
-        xpc_connection_resume(conn);
-        return conn;
-    }
-};
 
 } // namespace
 
@@ -399,66 +298,6 @@ TEST_CASE(PREFIX "IsRetryableXPCError classification")
     CHECK(IsRetryableXPCError(AsXPCObject(XPC_ERROR_CONNECTION_INTERRUPTED)));
     CHECK(IsRetryableXPCError(AsXPCObject(XPC_ERROR_CONNECTION_INVALID)));
     CHECK_FALSE(IsRetryableXPCError(AsXPCObject(XPC_ERROR_TERMINATION_IMMINENT)));
-}
-
-TEST_CASE(PREFIX "SendMessageWithReplyTimeout with anonymous XPC peer")
-{
-    using detail::SendMessageWithReplyTimeout;
-
-    // Normal reply
-    {
-        AnonymousXPCPeer peer(PeerMode::EchoReply);
-        xpc_connection_t conn = peer.Connect();
-        xpc_object_t msg = xpc_dictionary_create(nullptr, nullptr, 0);
-        xpc_dictionary_set_int64(msg, "value", 123);
-
-        auto [reply, timed_out] = SendMessageWithReplyTimeout(conn, msg, 2LL * NSEC_PER_SEC);
-        xpc_release(msg);
-        xpc_connection_cancel(conn);
-        xpc_release(conn);
-
-        CHECK_FALSE(timed_out);
-        REQUIRE(reply != nullptr);
-        CHECK(xpc_get_type(reply) == XPC_TYPE_DICTIONARY);
-        CHECK(xpc_dictionary_get_int64(reply, "echo") == 123);
-        xpc_release(reply);
-    }
-
-    // Silent peer triggers timeout (~100ms)
-    {
-        AnonymousXPCPeer peer(PeerMode::Silent);
-        xpc_connection_t conn = peer.Connect();
-        xpc_object_t msg = xpc_dictionary_create(nullptr, nullptr, 0);
-
-        const auto started = std::chrono::steady_clock::now();
-        auto [reply, timed_out] = SendMessageWithReplyTimeout(conn, msg, 100LL * NSEC_PER_MSEC);
-        const auto elapsed = std::chrono::steady_clock::now() - started;
-        xpc_release(msg);
-        xpc_connection_cancel(conn);
-        xpc_release(conn);
-
-        CHECK(timed_out);
-        CHECK(reply == nullptr);
-        CHECK(elapsed >= std::chrono::milliseconds(80));
-        CHECK(elapsed < std::chrono::seconds(2));
-    }
-
-    // Dropped peer returns XPC error promptly
-    {
-        AnonymousXPCPeer peer(PeerMode::Drop);
-        xpc_connection_t conn = peer.Connect();
-        xpc_object_t msg = xpc_dictionary_create(nullptr, nullptr, 0);
-
-        auto [reply, timed_out] = SendMessageWithReplyTimeout(conn, msg, 2LL * NSEC_PER_SEC);
-        xpc_release(msg);
-        xpc_connection_cancel(conn);
-        xpc_release(conn);
-
-        CHECK_FALSE(timed_out);
-        REQUIRE(reply != nullptr);
-        CHECK(xpc_get_type(reply) == XPC_TYPE_ERROR);
-        xpc_release(reply);
-    }
 }
 
 } // namespace HLClientTests

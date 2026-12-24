@@ -17,7 +17,7 @@ struct ActionShortcut;
 class ActionsShortcutsManager;
 } // namespace nc::utility
 
-@interface NCViewerViewController : NSResponder <NSSearchFieldDelegate, NSPopoverDelegate>
+@interface NCViewerViewController : NSResponder <NSSearchFieldDelegate, NSPopoverDelegate, NSMenuItemValidation>
 
 // UI wiring
 @property(nonatomic) NCViewerView *view;
@@ -46,6 +46,9 @@ class ActionsShortcutsManager;
 - (void)saveFileState;
 
 - (void)markSelection:(CFRange)_selection forSearchTerm:(std::string)_request;
+
+// Hides the search bar and restores focus to viewer content if visible. Returns true if dismissed.
+- (bool)dismissSearchViewIfVisible;
 
 - (IBAction)onMainMenuPerformFindAction:(id)_sender;
 - (IBAction)onMainMenuPerformFindNextAction:(id)_sender;

@@ -17,8 +17,8 @@ dispatch_queue_t SharedAsyncQueue() noexcept
     static dispatch_queue_t queue = nullptr;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-      queue = dispatch_queue_create("com.magnumbytes.NimbleCommander.TextModeWorkingSetHighlighting",
-                                    DISPATCH_QUEUE_CONCURRENT);
+      queue =
+          dispatch_queue_create("io.github.cfanmaoli.NCFork.TextModeWorkingSetHighlighting", DISPATCH_QUEUE_CONCURRENT);
     });
     return queue;
 }

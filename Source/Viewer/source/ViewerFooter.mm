@@ -13,8 +13,6 @@
 #include <utility>
 
 @implementation NCViewerFooter {
-    nc::viewer::hl::SettingsStorage *m_SettingsStorage;
-
     nc::viewer::ViewMode m_Mode;
     nc::utility::Encoding m_Encoding;
     uint64_t m_FileSize;
@@ -46,7 +44,6 @@
     using namespace nc::viewer;
     self = [super initWithFrame:_frame];
     if( self ) {
-        m_SettingsStorage = &_stor;
         m_Mode = ViewMode::Text;
         m_Encoding = nc::utility::Encoding::ENCODING_UTF8;
         m_FileSize = 0;

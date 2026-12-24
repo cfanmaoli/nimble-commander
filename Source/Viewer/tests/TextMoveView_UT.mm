@@ -5,15 +5,28 @@
 #include "Theme.h"
 #include "Highlighting/SettingsStorage.h"
 #include "TextModeWorkingSet.h"
+#include "ViewerView.h"
+#include "ViewerViewController.h"
+#include "ViewerSearchView.h"
+#include "PreviewModeView.h"
+#include "History.h"
+#include "InternalViewerWindowController.h"
+#include "ViewerSheet.h"
+#include <Config/ConfigImpl.h>
+#include <Config/NonPersistentOverwritesStorage.h>
+#include <Utility/ActionsShortcutsManager.h>
 #include <Utility/Encodings.h>
+#include <Utility/TemporaryFileStorageImpl.h>
 #include <Base/algo.h>
 #include <VFS/VFSGenericMemReadOnlyFile.h>
 #include <VFS/Host.h>
 #include <VFS/FileWindow.h>
 
-#include <vector>
-#include <numeric>
+#include <algorithm>
 #include <iostream>
+#include <numeric>
+#include <thread>
+#include <vector>
 
 #define PREFIX "NCViewerTextModeView "
 
@@ -38,6 +51,35 @@ struct DummyTheme : Theme {
     void ObserveChanges(std::function<void()> /*_callback*/) override;
 };
 
+struct DummySettingsStorage : hl::SettingsStorage {
+    std::optional<std::string> Language(std::string_view /*_filename*/) override { return {}; }
+    std::vector<std::string> List() override { return {}; }
+    std::shared_ptr<const std::string> Settings(std::string_view /*_lang*/) override
+    {
+        const auto settings = R"({
+            "lexer": "cpp",
+            "wordlists": ["alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq"],
+            "mapping": {
+                "SCE_C_DEFAULT": "default",
+                "SCE_C_COMMENT": "comment",
+                "SCE_C_COMMENTLINE": "comment",
+                "SCE_C_COMMENTDOC": "comment",
+                "SCE_C_NUMBER": "number",
+                "SCE_C_WORD": "keyword",
+                "SCE_C_STRING": "string",
+                "SCE_C_CHARACTER": "string",
+                "SCE_C_UUID": "string",
+                "SCE_C_PREPROCESSOR": "preprocessor",
+                "SCE_C_OPERATOR": "operator",
+                "SCE_C_IDENTIFIER": "identifier",
+                "SCE_C_STRINGEOL": "string"
+            }
+        })";
+        [[clang::no_destroy]] static const auto ptr = std::make_shared<std::string>(settings);
+        return ptr;
+    }
+};
+
 struct Context {
     Context(std::string_view _string);
     void Reload(std::string_view _new_string);
@@ -45,7 +87,7 @@ struct Context {
     std::shared_ptr<nc::vfs::GenericMemReadOnlyFile> file;
     std::shared_ptr<nc::vfs::FileWindow> window;
     std::shared_ptr<DataBackend> backend;
-    hl::DummySettingsStorage hl_settings;
+    DummySettingsStorage hl_settings;
 
 private:
     void Open(std::string_view _string);
@@ -381,4 +423,390 @@ TEST_CASE(PREFIX "Instant scroll cancels in-flight async window move and ignores
     completions[0]({});
     CHECK(view.isAtTheBeginning == true);
     CHECK(ctx.backend->FilePos() == 0);
+}
+
+namespace {
+
+class StubActionsShortcutsManager final : public nc::utility::ActionsShortcutsManager
+{
+public:
+    std::optional<int> TagFromAction(std::string_view _action) const noexcept override
+    {
+        if( _action == "viewer.toggle_text" )
+            return 101000;
+        if( _action == "viewer.toggle_hex" )
+            return 101001;
+        if( _action == "viewer.toggle_preview" )
+            return 101002;
+        if( _action == "viewer.show_goto" )
+            return 101004;
+        if( _action == "viewer.refresh" )
+            return 101005;
+        if( _action == "viewer.toggle_archive" )
+            return 101006;
+        return std::nullopt;
+    }
+
+    std::optional<std::string_view> ActionFromTag(int _tag) const noexcept override
+    {
+        switch( _tag ) {
+            case 101000:
+                return "viewer.toggle_text";
+            case 101001:
+                return "viewer.toggle_hex";
+            case 101002:
+                return "viewer.toggle_preview";
+            case 101004:
+                return "viewer.show_goto";
+            case 101005:
+                return "viewer.refresh";
+            case 101006:
+                return "viewer.toggle_archive";
+            default:
+                return std::nullopt;
+        }
+    }
+
+    std::optional<Shortcuts> ShortcutsFromAction(std::string_view _action) const noexcept override
+    {
+        if( _action == "viewer.toggle_text" )
+            return Shortcuts{Shortcut{"⌘1"}};
+        if( _action == "viewer.toggle_hex" )
+            return Shortcuts{Shortcut{"⌘2"}};
+        if( _action == "viewer.toggle_preview" )
+            return Shortcuts{Shortcut{"⌘3"}};
+        if( _action == "viewer.show_goto" )
+            return Shortcuts{Shortcut{"⌘l"}};
+        if( _action == "viewer.refresh" )
+            return Shortcuts{Shortcut{"⌘r"}};
+        if( _action == "viewer.toggle_archive" )
+            return Shortcuts{Shortcut{"⌘4"}};
+        return std::nullopt;
+    }
+
+    std::optional<Shortcuts> ShortcutsFromTag(int _tag) const noexcept override
+    {
+        const auto action = ActionFromTag(_tag);
+        return action ? ShortcutsFromAction(*action) : std::nullopt;
+    }
+
+    std::optional<Shortcuts> DefaultShortcutsFromTag(int _tag) const noexcept override
+    {
+        return ShortcutsFromTag(_tag);
+    }
+
+    std::optional<ActionTags> ActionTagsFromShortcut(Shortcut _sc,
+                                                     std::string_view /*_in_domain*/) const noexcept override
+    {
+        ActionTags matched;
+        for( const int tag : {101000, 101001, 101002, 101004, 101005, 101006} ) {
+            const auto shortcuts = ShortcutsFromTag(tag);
+            if( shortcuts && std::ranges::find(*shortcuts, _sc) != shortcuts->end() )
+                matched.push_back(tag);
+        }
+        if( matched.empty() )
+            return std::nullopt;
+        return matched;
+    }
+
+    std::optional<int> FirstOfActionTagsFromShortcut(std::span<const int> _of_tags,
+                                                     Shortcut _sc,
+                                                     std::string_view /*_in_domain*/) const noexcept override
+    {
+        for( const int tag : _of_tags ) {
+            const auto shortcuts = ShortcutsFromTag(tag);
+            if( shortcuts && std::ranges::find(*shortcuts, _sc) != shortcuts->end() )
+                return tag;
+        }
+        return std::nullopt;
+    }
+
+    std::vector<std::pair<std::string, int>> AllShortcuts() const override { return {}; }
+    void RevertToDefaults() override {}
+    bool SetShortcutOverride(std::string_view /*_action*/, Shortcut /*_sc*/) override { return false; }
+    bool SetShortcutsOverride(std::string_view /*_action*/, std::span<const Shortcut> /*_shortcuts*/) override
+    {
+        return false;
+    }
+
+    ObservationTicket ObserveChanges(std::function<void()> /*_callback*/) const override { return {}; }
+};
+
+std::shared_ptr<nc::vfs::FileWindow> MakeMemFileWindow(std::string_view _bytes, const char *_path = "/sample.txt")
+{
+    auto file = std::make_shared<nc::vfs::GenericMemReadOnlyFile>(_path, nc::vfs::Host::DummyHost(), _bytes);
+    REQUIRE(file->Open(nc::vfs::Flags::OF_Read));
+    return std::make_shared<nc::vfs::FileWindow>(file);
+}
+
+NSEvent *MakeCmdKeyEvent(NSString *_chars, unsigned short _key_code)
+{
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                            location:NSZeroPoint
+                       modifierFlags:NSEventModifierFlagCommand
+                           timestamp:0
+                        windowNumber:0
+                             context:nil
+                          characters:_chars
+         charactersIgnoringModifiers:_chars
+                           isARepeat:NO
+                             keyCode:_key_code];
+}
+
+struct ViewerTestEnv {
+    TempTestDir tmp;
+    nc::utility::TemporaryFileStorageImpl temp_storage;
+    nc::config::ConfigImpl config;
+    History history;
+    DummySettingsStorage hl_settings;
+    StubActionsShortcutsManager shortcuts;
+
+    explicit ViewerTestEnv(std::string_view _json_config = "{}")
+        : temp_storage(tmp.directory.native(), "vut_"),
+          config(_json_config, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")),
+          history(config, config, "")
+    {
+    }
+
+    NCViewerView *MakeView()
+    {
+        return [[NCViewerView alloc] initWithFrame:NSMakeRect(0, 0, 500, 300)
+                                       tempStorage:temp_storage
+                                            config:config
+                                             theme:std::make_unique<DummyTheme>()
+                              highlightingSettings:hl_settings];
+    }
+
+    NCViewerViewController *MakeController()
+    {
+        return [[NCViewerViewController alloc] initWithHistory:history config:config shortcuts:shortcuts];
+    }
+};
+
+} // namespace
+
+TEST_CASE("NCViewerView encoding fallback preserves non-UTF default and defaults invalid to UTF-8")
+{
+    // Windows-1251 bytes ("Привет") that are neither valid UTF-8 nor UTF-16.
+    const std::string non_utf_bytes = {'\xCF', '\xF0', '\xE8', '\xE2', '\xE5', '\xF2'};
+    const std::string utf8_bytes = "Hello, UTF-8 text!";
+
+    SECTION("Invalid defaultEncoding falls back to UTF-8 when autoDetect is off")
+    {
+        ViewerTestEnv env{R"({"viewer":{"defaultEncoding":"NO_SUCH_ENCODING","autoDetectEncoding":false}})"};
+        NCViewerView *const view = env.MakeView();
+        [view setFile:MakeMemFileWindow(utf8_bytes) encodingHint:nc::utility::Encoding::ENCODING_INVALID];
+        CHECK(view.encoding == nc::utility::Encoding::ENCODING_UTF8);
+    }
+
+    SECTION("Auto-detect preserves configured non-UTF defaultEncoding for non-UTF-8 bytes")
+    {
+        ViewerTestEnv env{R"({"viewer":{"defaultEncoding":"ENCODING_WIN1251","autoDetectEncoding":true}})"};
+        NCViewerView *const view = env.MakeView();
+        [view setFile:MakeMemFileWindow(non_utf_bytes) encodingHint:nc::utility::Encoding::ENCODING_INVALID];
+        CHECK(view.encoding == nc::utility::Encoding::ENCODING_WIN1251);
+    }
+
+    SECTION("Auto-detect still detects UTF-8 when configured defaultEncoding is non-UTF")
+    {
+        ViewerTestEnv env{R"({"viewer":{"defaultEncoding":"ENCODING_WIN1251","autoDetectEncoding":true}})"};
+        NCViewerView *const view = env.MakeView();
+        [view setFile:MakeMemFileWindow(utf8_bytes) encodingHint:nc::utility::Encoding::ENCODING_INVALID];
+        CHECK(view.encoding == nc::utility::Encoding::ENCODING_UTF8);
+    }
+
+    SECTION("Auto-detect falls back to Mac Roman when configured defaultEncoding is UTF-8")
+    {
+        ViewerTestEnv env{R"({"viewer":{"defaultEncoding":"ENCODING_UTF8","autoDetectEncoding":true}})"};
+        NCViewerView *const view = env.MakeView();
+        [view setFile:MakeMemFileWindow(non_utf_bytes) encodingHint:nc::utility::Encoding::ENCODING_INVALID];
+        CHECK(view.encoding == nc::utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN);
+    }
+
+    SECTION("Auto-detect falls back to Mac Roman when configured defaultEncoding is invalid")
+    {
+        ViewerTestEnv env{R"({"viewer":{"defaultEncoding":"BAD_VALUE","autoDetectEncoding":true}})"};
+        NCViewerView *const view = env.MakeView();
+        [view setFile:MakeMemFileWindow(non_utf_bytes) encodingHint:nc::utility::Encoding::ENCODING_INVALID];
+        CHECK(view.encoding == nc::utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN);
+    }
+
+    SECTION("Auto-detect falls back to Mac Roman when configured defaultEncoding is UTF-16LE")
+    {
+        ViewerTestEnv env{R"({"viewer":{"defaultEncoding":"ENCODING_UTF16LE","autoDetectEncoding":true}})"};
+        NCViewerView *const view = env.MakeView();
+        [view setFile:MakeMemFileWindow(non_utf_bytes) encodingHint:nc::utility::Encoding::ENCODING_INVALID];
+        CHECK(view.encoding == nc::utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN);
+    }
+}
+
+TEST_CASE("NCViewerViewController disables Find in Preview mode, hides search bar, and consumes Cmd+L")
+{
+    ViewerTestEnv env;
+    NCViewerView *const view = env.MakeView();
+    NCViewerViewController *const ctrl = env.MakeController();
+    ctrl.view = view;
+    [view setKnownFile:MakeMemFileWindow("hello world")
+              encoding:nc::utility::Encoding::ENCODING_UTF8
+                  mode:ViewMode::Text
+              language:std::nullopt];
+
+    NSMenuItem *const find_item = [[NSMenuItem alloc] initWithTitle:@"Find"
+                                                             action:@selector(onMainMenuPerformFindAction:)
+                                                      keyEquivalent:@""];
+    NSMenuItem *const next_item = [[NSMenuItem alloc] initWithTitle:@"Find Next"
+                                                             action:@selector(onMainMenuPerformFindNextAction:)
+                                                      keyEquivalent:@""];
+    NSMenuItem *const prev_item = [[NSMenuItem alloc] initWithTitle:@"Find Previous"
+                                                             action:@selector(onMainMenuPerformFindPreviousAction:)
+                                                      keyEquivalent:@""];
+
+    CHECK([ctrl validateMenuItem:find_item]);
+    CHECK([ctrl validateMenuItem:next_item]);
+    CHECK([ctrl validateMenuItem:prev_item]);
+
+    [ctrl onMainMenuPerformFindAction:nil];
+    CHECK(!view.searchView.hidden);
+
+    // Switching into Preview mode via Cmd+3 hides the search bar automatically.
+    CHECK([ctrl performKeyEquivalent:MakeCmdKeyEvent(@"3", 20)]);
+    CHECK(view.mode == ViewMode::Preview);
+    CHECK(view.searchView.hidden);
+
+    // Find menu items are disabled and no-op in Preview mode.
+    CHECK(![ctrl validateMenuItem:find_item]);
+    CHECK(![ctrl validateMenuItem:next_item]);
+    CHECK(![ctrl validateMenuItem:prev_item]);
+    [ctrl onMainMenuPerformFindAction:nil];
+    [ctrl onMainMenuPerformFindNextAction:nil];
+    [ctrl onMainMenuPerformFindPreviousAction:nil];
+    CHECK(view.searchView.hidden);
+
+    // Cmd+L (viewer.show_goto) is consumed in Preview and Archive modes instead of leaking to MainMenu.
+    CHECK([ctrl performKeyEquivalent:MakeCmdKeyEvent(@"l", 37)]);
+    CHECK([ctrl performKeyEquivalent:MakeCmdKeyEvent(@"4", 21)]);
+    CHECK(view.mode == ViewMode::Archive);
+    CHECK([ctrl validateMenuItem:find_item]);
+    CHECK([ctrl performKeyEquivalent:MakeCmdKeyEvent(@"l", 37)]);
+
+    // Direct setMode:Preview also hides search bar.
+    [ctrl onMainMenuPerformFindAction:nil];
+    CHECK(!view.searchView.hidden);
+    view.mode = ViewMode::Preview;
+    CHECK(view.searchView.hidden);
+}
+
+TEST_CASE("NCViewerPreviewModeView resets QLPreviewView when leaving hazardous extension")
+{
+    const auto pdf_path = std::filesystem::path{"/tmp/sample_a.pdf"};
+    const auto pdf_path2 = std::filesystem::path{"/tmp/sample_b.pdf"};
+    const auto txt_path1 = std::filesystem::path{"/tmp/sample_1.txt"};
+    const auto txt_path2 = std::filesystem::path{"/tmp/sample_2.txt"};
+
+    NCViewerPreviewModeView *const pv = [[NCViewerPreviewModeView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)
+                                                                                  path:txt_path1
+                                                                                 theme:g_DummyTheme
+                                                               hazardousExtensionsList:"pdf"];
+    NSView *const txt_ql1 = [pv valueForKey:@"m_Preview"];
+    REQUIRE(txt_ql1 != nil);
+
+    [pv attachToNewFilepath:txt_path2];
+    CHECK([pv valueForKey:@"m_Preview"] == txt_ql1);
+
+    [pv attachToNewFilepath:pdf_path];
+    NSView *const pdf_ql1 = [pv valueForKey:@"m_Preview"];
+    REQUIRE(pdf_ql1 != nil);
+    CHECK(pdf_ql1 == txt_ql1);
+
+    // Leaving pdf recreates QLPreviewView while still previewing the next pdf normally.
+    [pv attachToNewFilepath:pdf_path2];
+    NSView *const pdf_ql2 = [pv valueForKey:@"m_Preview"];
+    REQUIRE(pdf_ql2 != nil);
+    CHECK(pdf_ql2 != pdf_ql1);
+
+    [pv attachToNewFilepath:txt_path1];
+    NSView *const txt_ql2 = [pv valueForKey:@"m_Preview"];
+    REQUIRE(txt_ql2 != nil);
+    CHECK(txt_ql2 != pdf_ql2);
+}
+
+class SingleMemFileHost final : public nc::vfs::Host
+{
+public:
+    explicit SingleMemFileHost(std::string _content) : Host("/mem/", nullptr, "mem"), m_Content(std::move(_content)) {}
+
+    std::expected<std::shared_ptr<VFSFile>, nc::Error>
+    CreateFile(std::string_view _path, const VFSCancelChecker & /*_cancel_checker*/ = {}) override
+    {
+        return std::make_shared<nc::vfs::GenericMemReadOnlyFile>(_path, SharedPtr(), m_Content);
+    }
+
+    std::expected<void, nc::Error>
+    IterateDirectoryListing(std::string_view /*_path*/,
+                            const std::function<bool(const VFSDirEnt &_dirent)> & /*_handler*/) override
+    {
+        return std::unexpected(nc::Error{nc::Error::POSIX, ENOTSUP});
+    }
+
+private:
+    std::string m_Content;
+};
+
+TEST_CASE("InternalViewerWindow and NCViewerSheet dismiss search bar before closing on Esc")
+{
+    ViewerTestEnv env;
+    const auto host = std::make_shared<SingleMemFileHost>("alpha beta gamma delta");
+    NCViewerView *const view = env.MakeView();
+    NCViewerViewController *const ctrl = env.MakeController();
+    InternalViewerWindowController *const wc =
+        [[InternalViewerWindowController alloc] initWithFilepath:"/sample.txt"
+                                                              at:host
+                                                   viewerFactory:[&](NSRect) { return view; }
+                                                      controller:ctrl];
+    bool opened_wc = false;
+    std::thread([&] { opened_wc = [wc performBackgrounOpening]; }).join();
+    REQUIRE(opened_wc);
+    [wc showAsFloatingWindow];
+    NSWindow *const win = wc.window;
+    REQUIRE(win != nil);
+    view.searchView.hidden = false;
+
+    [win cancelOperation:nil];
+    CHECK(view.searchView.hidden);
+    CHECK(win.delegate != nil);
+
+    // Second Esc closes the window cleanly.
+    [win cancelOperation:nil];
+    CHECK(win.delegate == nil);
+
+    // Verify NCViewerSheet close button no longer binds Esc directly and dismisses search bar first.
+    NCViewerView *const sheet_view = env.MakeView();
+    NCViewerViewController *const sheet_ctrl = env.MakeController();
+    NCViewerSheet *const sheet = [[NCViewerSheet alloc] initWithFilepath:"/sample.txt"
+                                                                      at:host
+                                                           viewerFactory:[&](NSRect) { return sheet_view; }
+                                                        viewerController:sheet_ctrl];
+    bool opened_sheet = false;
+    std::thread([&] { opened_sheet = [sheet open]; }).join();
+    REQUIRE(opened_sheet);
+    NSWindow *const sheet_win = sheet.window;
+    REQUIRE(sheet_win != nil);
+    for( NSView *subview in sheet_win.contentView.subviews ) {
+        if( [subview isKindOfClass:NSButton.class] )
+            CHECK(![static_cast<NSButton *>(subview).keyEquivalent isEqualToString:@"\x1b"]);
+    }
+    sheet_view.searchView.hidden = false;
+    [sheet_win cancelOperation:nil];
+    CHECK(sheet_view.searchView.hidden);
+}
+
+TEST_CASE("nc::viewer::IsPathUnderMount matches mount boundaries accurately")
+{
+    CHECK(IsPathUnderMount("/Volumes/USB", "/Volumes/USB"));
+    CHECK(IsPathUnderMount("/Volumes/USB/a/b", "/Volumes/USB"));
+    CHECK(IsPathUnderMount("/Volumes/USB/a", "/Volumes/USB/"));
+    CHECK(!IsPathUnderMount("/Volumes/USB2/a", "/Volumes/USB"));
+    CHECK(IsPathUnderMount("/a", "/"));
+    CHECK(!IsPathUnderMount("", "/Volumes/USB"));
+    CHECK(!IsPathUnderMount("/a", ""));
 }

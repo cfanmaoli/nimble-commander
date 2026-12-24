@@ -19,6 +19,7 @@
 #include "Theme.h"
 #include "ViewerFooter.h"
 #include "ViewerSearchView.h"
+#include <Viewer/Localizable.h>
 #include <algorithm>
 #include <atomic>
 
@@ -30,6 +31,7 @@ static const auto g_ConfigStickToBottomOnRefresh = "viewer.stickToBottomOnRefres
 static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting";
 static const auto g_ConfigArchiveDefaultMode = "viewer.archiveDefaultMode";
 static const auto g_ConfigQuickLookPreferredExtensions = "viewer.quickLookPreferredExtensions";
+static const auto g_ConfigQuickLookHazardousExtensionsList = "filePanel.presentation.quickLookHazardousExtensionsList";
 static constexpr uint64_t g_MaxVFSPreviewExtractBytes = 64ULL * 1024 * 1024;
 
 static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) noexcept
@@ -44,34 +46,14 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     }
 }
 
-static bool IsViewerPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
-{
-    if( _path.empty() || _mount.empty() )
-        return false;
-    while( _mount.size() > 1 && _mount.back() == '/' )
-        _mount.remove_suffix(1);
-    if( _mount == "/" )
-        return _path.starts_with('/');
-    return _path == _mount ||
-           (_path.size() > _mount.size() && _path.starts_with(_mount) && _path[_mount.size()] == '/');
-}
-
-static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_path) noexcept
-{
-    if( !_path )
-        return;
-    std::error_code ec;
-    std::filesystem::remove_all(*_path, ec);
-    _path.reset();
-}
-
 } // namespace nc::viewer
 
 @implementation NCViewerView {
     std::shared_ptr<nc::vfs::FileWindow> m_File;     // may be nullptr
     std::shared_ptr<nc::viewer::DataBackend> m_Data; // may be nullptr
 
-    std::optional<std::filesystem::path> m_NativeStoredFile;
+    std::shared_ptr<nc::viewer::VFSPreviewCache> m_PreviewCache;
+    std::optional<std::filesystem::path> m_PinnedPreviewPath;
     std::shared_ptr<std::atomic_ullong> m_PreviewExtractTicket;
 
     dispatch_queue_t m_WindowMoveQueue;
@@ -130,11 +112,6 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     return self;
 }
 
-- (void)awakeFromNib
-{
-    [self commonInit];
-}
-
 - (void)commonInit
 {
     using namespace nc::viewer;
@@ -147,8 +124,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     m_SelectionInWindow = CFRangeMake(-1, 0);
     m_SelectionInWindowUnichars = CFRangeMake(-1, 0);
     m_PreviewExtractTicket = std::make_shared<std::atomic_ullong>(0);
-    m_WindowMoveQueue =
-        dispatch_queue_create("com.magnumbytes.NimbleCommander.ViewerWindowMove", DISPATCH_QUEUE_SERIAL);
+    m_WindowMoveQueue = dispatch_queue_create("io.github.cfanmaoli.NCFork.ViewerWindowMove", DISPATCH_QUEUE_SERIAL);
     m_WindowMoveGeneration = 0;
     m_WindowMoveInFlight = false;
     m_HasPendingWindowMove = false;
@@ -242,12 +218,38 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
         [archive_view cancelInspection];
     m_View = nil;
-    nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
+    [self unpinActivePreviewPath];
 }
 
-- (void)setFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
+- (std::shared_ptr<nc::viewer::VFSPreviewCache>)previewCache
 {
-    [self setFile:std::move(_file) encodingHint:nc::utility::Encoding::ENCODING_INVALID];
+    return m_PreviewCache;
+}
+
+- (void)setPreviewCache:(std::shared_ptr<nc::viewer::VFSPreviewCache>)_preview_cache
+{
+    if( m_PreviewCache == _preview_cache )
+        return;
+    [self unpinActivePreviewPath];
+    m_PreviewCache = std::move(_preview_cache);
+}
+
+- (std::shared_ptr<nc::viewer::VFSPreviewCache>)ensurePreviewCache
+{
+    if( !m_PreviewCache && m_TempFileStorage != nullptr ) {
+        m_PreviewCache =
+            std::make_shared<nc::viewer::VFSPreviewCache>(*m_TempFileStorage, nc::viewer::g_MaxVFSPreviewExtractBytes);
+    }
+    return m_PreviewCache;
+}
+
+- (void)unpinActivePreviewPath
+{
+    if( !m_PinnedPreviewPath )
+        return;
+    if( m_PreviewCache )
+        m_PreviewCache->UnpinPath(*m_PinnedPreviewPath);
+    m_PinnedPreviewPath.reset();
 }
 
 - (void)setFile:(std::shared_ptr<nc::vfs::FileWindow>)_file encodingHint:(nc::utility::Encoding)_encoding_hint
@@ -261,16 +263,21 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     if( encoding == utility::Encoding::ENCODING_INVALID ) {
         encoding = utility::EncodingFromName(m_Config->GetString(g_ConfigDefaultEncoding).c_str());
         if( encoding == utility::Encoding::ENCODING_INVALID )
-            encoding = utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN;
+            encoding = utility::Encoding::ENCODING_UTF8;
         if( m_Config->GetBool(g_ConfigAutoDetectEncoding) ) {
-            if( stat.likely_utf16_le )
+            if( stat.likely_utf16_le ) {
                 encoding = utility::Encoding::ENCODING_UTF16LE;
-            else if( stat.likely_utf16_be )
+            }
+            else if( stat.likely_utf16_be ) {
                 encoding = utility::Encoding::ENCODING_UTF16BE;
-            else if( stat.can_be_utf8 )
+            }
+            else if( stat.can_be_utf8 ) {
                 encoding = utility::Encoding::ENCODING_UTF8;
-            else
+            }
+            else if( encoding == utility::Encoding::ENCODING_UTF8 || encoding == utility::Encoding::ENCODING_UTF16LE ||
+                     encoding == utility::Encoding::ENCODING_UTF16BE ) {
                 encoding = utility::Encoding::ENCODING_MACOS_ROMAN_WESTERN;
+            }
         }
     }
 
@@ -309,7 +316,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         [m_View removeFromSuperview];
         m_View = nil;
     }
-    nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
+    [self unpinActivePreviewPath];
 
     m_File = _file;
     m_Data = std::make_shared<DataBackend>(m_File, _encoding);
@@ -343,7 +350,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     m_Data = nullptr;
     m_File = nullptr;
     m_SearchHighlightRanges.clear();
-    nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
+    [self unpinActivePreviewPath];
 }
 
 - (void)releasePreviewForUnmountingMount:(std::string_view)_mount_path
@@ -352,7 +359,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     if( !m_File || !m_File->File() || !m_File->File()->Host() || !m_File->File()->Host()->IsNativeFS() )
         return;
     const char *raw_path = m_File->File()->Path();
-    if( raw_path == nullptr || !nc::viewer::IsViewerPathUnderMount(raw_path, _mount_path) )
+    if( raw_path == nullptr || !nc::viewer::IsPathUnderMount(raw_path, _mount_path) )
         return;
     if( m_PreviewExtractTicket )
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
@@ -379,7 +386,7 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     if( auto *preview_view = nc::objc_cast<NCViewerPreviewModeView>(m_View) )
         [preview_view releasePreviewForUnmount];
-    nc::viewer::RemoveTempPreviewFileIfAny(m_NativeStoredFile);
+    [self unpinActivePreviewPath];
 
     m_File = _file;
     m_Data = std::make_shared<DataBackend>(m_File, m_Data->Encoding());
@@ -422,13 +429,6 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         [m_View backendContentHasChanged];
 
     m_Footer.encoding = m_Data->Encoding();
-}
-
-- (void)RequestWindowMovementAt:(uint64_t)_pos
-{
-    [self cancelPendingWindowMoves];
-    // TODO: what to do if this fails?
-    std::ignore = m_Data->MoveWindowSync(_pos);
 }
 
 - (bool)wordWrap
@@ -487,6 +487,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     [self willChangeValueForKey:@"mode"];
 
     if( m_View ) {
+        if( [m_View isKindOfClass:NCViewerPreviewModeView.class] && _mode != ViewMode::Preview )
+            [self unpinActivePreviewPath];
         if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
             [archive_view cancelInspection];
         [m_View removeFromSuperview];
@@ -515,10 +517,16 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         m_View = view;
     }
     if( _mode == ViewMode::Preview ) {
+        if( m_SearchView != nil )
+            m_SearchView.hidden = true;
         const std::filesystem::path immediate_path = [self immediatePreviewPath];
+        std::string hazard_list = "pdf";
+        if( m_Config != nullptr && m_Config->Has(g_ConfigQuickLookHazardousExtensionsList) )
+            hazard_list = m_Config->GetString(g_ConfigQuickLookHazardousExtensionsList);
         auto view = [[NCViewerPreviewModeView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
                                                               path:immediate_path
-                                                             theme:*m_Theme];
+                                                             theme:*m_Theme
+                                           hazardousExtensionsList:hazard_list];
         [self addFillingSubview:view];
         m_View = view;
         if( immediate_path.empty() )
@@ -578,8 +586,8 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         return {};
     if( m_File->File()->Host()->IsNativeFS() )
         return m_File->File()->Path();
-    if( m_NativeStoredFile )
-        return *m_NativeStoredFile;
+    if( m_PinnedPreviewPath )
+        return *m_PinnedPreviewPath;
     return {};
 }
 
@@ -593,72 +601,69 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
         [_preview_view attachToNewFilepath:m_File->File()->Path()];
         return;
     }
-    if( m_NativeStoredFile ) {
-        [_preview_view attachToNewFilepath:*m_NativeStoredFile];
+    if( m_PinnedPreviewPath ) {
+        [_preview_view attachToNewFilepath:*m_PinnedPreviewPath];
         return;
     }
-    if( m_TempFileStorage == nullptr ) {
+    const auto cache = [self ensurePreviewCache];
+    if( !cache ) {
         [_preview_view attachToNewFilepath:{}];
         return;
     }
 
-    if( m_File->FileSize() > nc::viewer::g_MaxVFSPreviewExtractBytes ) {
-        [_preview_view showStatusMessage:@"Preview is unavailable for remote or archive files larger than 64 MB."];
+    if( m_File->FileSize() > cache->MaxSize() ) {
+        [_preview_view showStatusMessage:nc::viewer::localizable::PreviewTooLargeStatus()];
         return;
     }
 
-    [_preview_view showStatusMessage:@"Preparing Quick Look preview…"];
+    [_preview_view showStatusMessage:nc::viewer::localizable::PreviewPreparingStatus()];
     const uint64_t ticket = m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
     const auto ticket_ref = m_PreviewExtractTicket;
     const std::string vfs_path = m_File->File()->Path();
     const VFSHostPtr host = m_File->File()->Host();
-    auto *const temp_storage = m_TempFileStorage;
     __weak NCViewerView *const weak_self = self;
     __weak NCViewerPreviewModeView *const weak_preview = _preview_view;
 
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-                   [weak_self, weak_preview, ticket_ref, ticket, vfs_path, host, temp_storage] {
-                       const auto is_cancelled = [&] { return ticket != ticket_ref->load(std::memory_order_acquire); };
-                       if( is_cancelled() )
-                           return;
+    dispatch_async(
+        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+        [weak_self, weak_preview, ticket_ref, ticket, vfs_path, host, cache] {
+            const auto is_cancelled = [&] { return ticket != ticket_ref->load(std::memory_order_acquire); };
+            if( is_cancelled() )
+                return;
 
-                       auto extracted = nc::vfs::easy::CopyFileToTempStorage(
-                           vfs_path, *host, *temp_storage, is_cancelled, nc::viewer::g_MaxVFSPreviewExtractBytes);
-                       if( !extracted ) {
-                           if( !is_cancelled() ) {
-                               dispatch_to_main_queue([weak_self, weak_preview, ticket_ref, ticket] {
-                                   NCViewerView *const me = weak_self;
-                                   if( me == nil || ticket != ticket_ref->load(std::memory_order_acquire) )
-                                       return;
-                                   if( NCViewerPreviewModeView *const pv = weak_preview;
-                                       pv != nil && me->m_View == pv ) {
-                                       [pv showStatusMessage:@"Unable to prepare Quick Look preview for this file."];
-                                   }
-                               });
-                           }
-                           return;
-                       }
+            auto extracted = cache->FetchItem(vfs_path, *host, is_cancelled);
+            if( !extracted ) {
+                if( !is_cancelled() ) {
+                    dispatch_to_main_queue([weak_self, weak_preview, ticket_ref, ticket] {
+                        NCViewerView *const me = weak_self;
+                        if( me == nil || ticket != ticket_ref->load(std::memory_order_acquire) )
+                            return;
+                        if( NCViewerPreviewModeView *const pv = weak_preview; pv != nil && me->m_View == pv ) {
+                            [pv showStatusMessage:nc::viewer::localizable::PreviewPrepareFailedStatus()];
+                        }
+                    });
+                }
+                return;
+            }
 
-                       if( is_cancelled() ) {
-                           std::error_code ec;
-                           std::filesystem::remove_all(*extracted, ec);
-                           return;
-                       }
+            if( is_cancelled() )
+                return;
 
-                       dispatch_to_main_queue(
-                           [weak_self, weak_preview, ticket_ref, ticket, path = std::move(*extracted)]() mutable {
-                               NCViewerView *const me = weak_self;
-                               if( me == nil || ticket != ticket_ref->load(std::memory_order_acquire) ) {
-                                   std::error_code ec;
-                                   std::filesystem::remove_all(path, ec);
-                                   return;
-                               }
-                               nc::viewer::RemoveTempPreviewFileIfAny(me->m_NativeStoredFile);
-                               me->m_NativeStoredFile = path;
-                               if( NCViewerPreviewModeView *const pv = weak_preview; pv != nil && me->m_View == pv )
-                                   [pv attachToNewFilepath:path];
-                           });
-                   });
+            dispatch_to_main_queue(
+                [weak_self, weak_preview, ticket_ref, ticket, cache, path = std::move(*extracted)]() mutable {
+                    NCViewerView *const me = weak_self;
+                    if( me == nil || ticket != ticket_ref->load(std::memory_order_acquire) ||
+                        me->m_PreviewCache != cache )
+                        return;
+                    // Pin the replacement before updating the view, then unpin the old path.
+                    cache->PinPath(path);
+                    const auto old_path = std::exchange(me->m_PinnedPreviewPath, path);
+                    if( NCViewerPreviewModeView *const pv = weak_preview; pv != nil && me->m_View == pv )
+                        [pv attachToNewFilepath:path];
+                    if( old_path && *old_path != path )
+                        cache->UnpinPath(*old_path);
+                });
+        });
 }
 
 - (void)setFocusRingType:(NSFocusRingType)focusRingType
@@ -768,21 +773,6 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
 
     m_SelectionInWindow = CFRangeMake(start - window_pos, end - start);
     m_SelectionInWindowUnichars = CFRangeMake(startindex, endindex - startindex);
-}
-
-- (CFRange)SelectionWithinWindowUnichars
-{
-    return m_SelectionInWindowUnichars;
-}
-
-- (CFRange)SelectionWithinWindow
-{
-    return m_SelectionInWindow;
-}
-
-- (CFRange)SelectionInFile
-{
-    return m_SelectionInFile;
 }
 
 - (CFRange)selectionInFile

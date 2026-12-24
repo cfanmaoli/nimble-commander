@@ -24,12 +24,4 @@ public:
     virtual std::shared_ptr<const std::string> Settings(std::string_view _lang) = 0;
 };
 
-class DummySettingsStorage : public SettingsStorage
-{
-public:
-    std::optional<std::string> Language(std::string_view _filename) override;
-    std::vector<std::string> List() override;
-    std::shared_ptr<const std::string> Settings(std::string_view _lang) override;
-};
-
 } // namespace nc::viewer::hl

@@ -5,7 +5,6 @@
 
 #include <Utility/FontExtras.h>
 #include <Base/CFPtr.h>
-#include <Base/spinlock.h>
 
 #include <memory>
 #include <vector>
@@ -35,7 +34,6 @@ public:
 
     struct RowPalette;
     class Row;
-    class RowsBuilder;
 
     HexModeFrame(const Source &_source);
     HexModeFrame(const HexModeFrame &) = delete;
@@ -72,8 +70,6 @@ private:
     static base::CFPtr<CTLineRef> ToCTLine(CFStringRef _string, CFDictionaryRef _attributes);
 
     std::shared_ptr<const TextModeWorkingSet> m_WorkingSet;
-    std::shared_ptr<const std::vector<std::byte>> m_RawBytes;
-    std::shared_ptr<const RowPalette> m_Palette;
     std::vector<Row> m_Rows;
     nc::utility::FontGeometryInfo m_FontInfo;
     int m_BytesPerColumn;
@@ -94,22 +90,7 @@ public:
         bool replace_non_printable_in_snippet = true;
     };
 
-    Row() noexcept = default;               // not to be used outside HexModeFrame
-    Row(std::pair<int, int> _chars_indices, // start index, number of characters
-        std::pair<int, int> _string_bytes,  // start index, number of bytes
-        std::pair<int, int> _row_bytes,     // start index, number of bytes
-        std::vector<base::CFPtr<CFStringRef>> &&_strings,
-        std::vector<base::CFPtr<CTLineRef>> &&_lines,
-        base::CFPtr<CFDictionaryRef> _attributes = {});
-    Row(std::pair<int, int> _chars_indices, // start index, number of characters
-        std::pair<int, int> _string_bytes,  // start index, number of bytes
-        std::pair<int, int> _row_bytes,     // start index, number of bytes
-        std::vector<base::CFPtr<CFStringRef>> &&_strings,
-        std::vector<base::CFPtr<CTLineRef>> &&_lines,
-        std::shared_ptr<const RowPalette> _palette,
-        std::vector<uint8_t> &&_byte_categories,
-        std::vector<uint8_t> &&_snippet_dim_flags,
-        int _bytes_per_column);
+    Row() noexcept = default; // not to be used outside HexModeFrame
     Row(std::pair<int, int> _chars_indices,
         std::pair<int, int> _string_bytes,
         std::pair<int, int> _row_bytes,
@@ -160,34 +141,16 @@ private:
      */
     mutable std::vector<base::CFPtr<CFStringRef>> m_Strings;
     mutable std::vector<base::CFPtr<CTLineRef>> m_Lines;
-    int m_CharsStart = 0;       // unicode character index of the string start in the working set
-    int m_CharsNum = 0;         // amount of unicode characters in the line
-    int m_StringBytesStart = 0; // byte index of the string start in the working set
-    int m_StringBytesNum = 0;   // amount of bytes occupied by the string
-    int m_RowBytesStart = 0;    // byte index of the row start in the working set
-    int m_RowBytesNum = 0;      // amount of bytes occupied by the row
+    int m_CharsStart = 0;    // unicode character index of the string start in the working set
+    int m_CharsNum = 0;      // amount of unicode characters in the line
+    int m_RowBytesStart = 0; // byte index of the row start in the working set
+    int m_RowBytesNum = 0;   // amount of bytes occupied by the row
     int m_ColumnsCount = 0;
-    base::CFPtr<CFDictionaryRef> m_Attributes;
     mutable std::shared_ptr<const RowPalette> m_Palette;
     mutable std::vector<uint8_t> m_ByteCategories;
     mutable std::vector<uint8_t> m_SnippetDimFlags;
     mutable int m_BytesPerColumn = 0;
     mutable std::shared_ptr<const LazySource> m_LazySource;
-};
-
-class HexModeFrame::RowsBuilder
-{
-public:
-    RowsBuilder(const Source &_source);
-
-    [[nodiscard]] Row Build(std::pair<int, int> _chars_indices,    // start index, number of characters
-                            std::pair<int, int> _string_bytes,     // start index, number of bytes
-                            std::pair<int, int> _row_bytes) const; // start index, number of bytes
-
-private:
-    const Source &m_Source;
-    const int m_RawBytesNumber;
-    std::shared_ptr<const RowPalette> m_Palette;
 };
 
 inline int HexModeFrame::BytesPerRow() const noexcept
