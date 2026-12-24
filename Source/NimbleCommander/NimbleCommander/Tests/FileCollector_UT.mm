@@ -1154,3 +1154,82 @@ TEST_CASE(PREFIX "FileCollectorOverlay clear focuses table and supports undo/red
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
     CHECK(weak_overlay == nil);
 }
+
+TEST_CASE(PREFIX "FileCollectorOverlay selected row text contrast matches emphasized state off-window")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "OnyX.dmg", "x");
+
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "contrast.json", "Default", false);
+    const std::string tab1 = storage->ActiveCollectionId();
+    const std::vector<CollectedItemInput> seed_items = {
+        {.path = f1.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+    };
+    storage->AddItems(tab1, seed_items);
+
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 500, 300)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        weak_overlay = overlay;
+        [overlay reloadAll];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        REQUIRE(table != nil);
+        REQUIRE(table.numberOfRows == 1);
+        REQUIRE(table.tableColumns.count == 1);
+
+        NSTableRowView *const rv = [table.delegate tableView:table rowViewForRow:0];
+        NSTableCellView *const cell = static_cast<NSTableCellView *>([table.delegate tableView:table
+                                                                            viewForTableColumn:table.tableColumns[0]
+                                                                                           row:0]);
+        REQUIRE(rv != nil);
+        REQUIRE(cell != nil);
+        REQUIRE(rv.window == nil);
+
+        rv.selected = YES;
+        rv.emphasized = YES;
+        CHECK(rv.interiorBackgroundStyle == NSBackgroundStyleEmphasized);
+
+        [rv addSubview:cell];
+        NSTextField *const name_field = [cell valueForKey:@"m_NameField"];
+        REQUIRE(name_field != nil);
+        CHECK(cell.backgroundStyle == NSBackgroundStyleEmphasized);
+        NSColor *const emp_color = [name_field.attributedStringValue attribute:NSForegroundColorAttributeName
+                                                                       atIndex:0
+                                                                effectiveRange:nullptr];
+        CHECK([emp_color isEqual:NSColor.alternateSelectedControlTextColor]);
+
+        rv.emphasized = NO;
+        CHECK(rv.interiorBackgroundStyle == NSBackgroundStyleNormal);
+        CHECK(cell.backgroundStyle == NSBackgroundStyleNormal);
+        NSColor *const norm_color = [name_field.attributedStringValue attribute:NSForegroundColorAttributeName
+                                                                        atIndex:0
+                                                                 effectiveRange:nullptr];
+        CHECK([norm_color isEqual:NSColor.labelColor]);
+
+        rv.emphasized = YES;
+        CHECK(rv.interiorBackgroundStyle == NSBackgroundStyleEmphasized);
+        CHECK(cell.backgroundStyle == NSBackgroundStyleEmphasized);
+        NSColor *const re_emp_color = [name_field.attributedStringValue attribute:NSForegroundColorAttributeName
+                                                                          atIndex:0
+                                                                   effectiveRange:nullptr];
+        CHECK([re_emp_color isEqual:NSColor.alternateSelectedControlTextColor]);
+
+        rv.selected = NO;
+        CHECK(rv.interiorBackgroundStyle == NSBackgroundStyleNormal);
+        CHECK(cell.backgroundStyle == NSBackgroundStyleNormal);
+        NSColor *const desel_color = [name_field.attributedStringValue attribute:NSForegroundColorAttributeName
+                                                                         atIndex:0
+                                                                  effectiveRange:nullptr];
+        CHECK([desel_color isEqual:NSColor.labelColor]);
+
+        [overlay teardownOverlay];
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
+}

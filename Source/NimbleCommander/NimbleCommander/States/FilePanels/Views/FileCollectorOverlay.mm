@@ -1034,7 +1034,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 @property(nonatomic, copy) void (^onRemoveClicked)(NSString *path);
 - (void)configureWithItem:(const CollectedItem &)_item
                      icon:(NSImage *)_icon
-             selectedText:(bool)_selected_text
               qsHighlight:(nc::panel::data::QuickSearchHighlight)_qs_highlight;
 - (void)setRowHovered:(bool)_hovered;
 @end
@@ -1056,7 +1055,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     NSString *m_Filename;
     nc::panel::data::QuickSearchHighlight m_QsHighlight;
     CollectedItemStatus m_Status;
-    bool m_EmphasizedSelection;
     NSTrackingArea *m_TrackingArea;
     bool m_Hovered;
 }
@@ -1186,12 +1184,10 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)setBackgroundStyle:(NSBackgroundStyle)_background_style
 {
+    const bool changed = (self.backgroundStyle != _background_style);
     [super setBackgroundStyle:_background_style];
-    const bool emphasized = (_background_style == NSBackgroundStyleEmphasized);
-    if( m_EmphasizedSelection == emphasized )
-        return;
-    m_EmphasizedSelection = emphasized;
-    [self applyTextColors];
+    if( changed )
+        [self applyTextColors];
 }
 
 - (void)applyTextColors
@@ -1204,7 +1200,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     NSColor *dir_color = NSColor.secondaryLabelColor;
     NSColor *size_color = NSColor.secondaryLabelColor;
 
-    if( m_EmphasizedSelection ) {
+    if( self.backgroundStyle == NSBackgroundStyleEmphasized ) {
         name_color = NSColor.alternateSelectedControlTextColor;
         dir_color = [NSColor.alternateSelectedControlTextColor colorWithAlphaComponent:0.78];
         size_color = [NSColor.alternateSelectedControlTextColor colorWithAlphaComponent:0.85];
@@ -1263,14 +1259,12 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)configureWithItem:(const CollectedItem &)_item
                      icon:(NSImage *)_icon
-             selectedText:(bool)_selected_text
               qsHighlight:(nc::panel::data::QuickSearchHighlight)_qs_highlight
 {
     m_ItemPath = [NSString stringWithUTF8StdString:_item.path];
     m_Filename = [NSString stringWithUTF8StdString:_item.filename];
     m_QsHighlight = _qs_highlight;
     m_Status = _item.status;
-    m_EmphasizedSelection = _selected_text;
     m_IconView.image = _icon;
 
     m_DirField.stringValue = AbbreviateHomePath(_item.directory);
@@ -1362,8 +1356,43 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (NSBackgroundStyle)interiorBackgroundStyle
 {
-    return (self.selected && self.emphasized && self.window.isKeyWindow) ? NSBackgroundStyleEmphasized
-                                                                         : NSBackgroundStyleNormal;
+    return (self.selected && self.emphasized && self.selectionHighlightStyle != NSTableViewSelectionHighlightStyleNone)
+               ? NSBackgroundStyleEmphasized
+               : NSBackgroundStyleNormal;
+}
+
+- (void)syncCellBackgroundStyles
+{
+    const NSBackgroundStyle style = self.interiorBackgroundStyle;
+    for( NSView *subview in self.subviews ) {
+        if( [subview isKindOfClass:NSTableCellView.class] )
+            static_cast<NSTableCellView *>(subview).backgroundStyle = style;
+    }
+}
+
+- (void)setSelected:(BOOL)_selected
+{
+    [super setSelected:_selected];
+    [self syncCellBackgroundStyles];
+}
+
+- (void)setEmphasized:(BOOL)_emphasized
+{
+    [super setEmphasized:_emphasized];
+    [self syncCellBackgroundStyles];
+}
+
+- (void)setSelectionHighlightStyle:(NSTableViewSelectionHighlightStyle)_style
+{
+    [super setSelectionHighlightStyle:_style];
+    [self syncCellBackgroundStyles];
+}
+
+- (void)didAddSubview:(NSView *)_subview
+{
+    [super didAddSubview:_subview];
+    if( [_subview isKindOfClass:NSTableCellView.class] )
+        static_cast<NSTableCellView *>(_subview).backgroundStyle = self.interiorBackgroundStyle;
 }
 
 - (void)drawBackgroundInRect:(NSRect) [[maybe_unused]] _dirty_rect
@@ -1398,7 +1427,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     if( self.selectionHighlightStyle == NSTableViewSelectionHighlightStyleNone )
         return;
     const auto theme = m_Theme;
-    const bool is_key = self.window.isKeyWindow && self.emphasized;
+    const bool is_key = self.emphasized;
     NSColor *sel = nil;
     if( theme ) {
         sel = is_key ? theme->FilePanelsListFocusedActiveRowBackgroundColor()
@@ -3472,13 +3501,12 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
     const auto &item = tab->items[model_idx];
     NSImage *const icon = IconForCollectedItem(item, m_IconCache, true);
-    const bool selected = [m_TableView isRowSelected:_row] && self.window.isKeyWindow;
     nc::panel::data::QuickSearchHighlight qs_hl;
     if( m_QuickSearchShowTyping && m_CompiledFilter && m_QuickFilterQuery.length > 0 ) {
         std::ignore =
             m_CompiledFilter->fn_prepared.IsValidName(item.filename, HasFilenameExtension(item.filename), qs_hl);
     }
-    [cell configureWithItem:item icon:icon selectedText:selected qsHighlight:qs_hl];
+    [cell configureWithItem:item icon:icon qsHighlight:qs_hl];
 
     __weak FileCollectorOverlay *weak_self = self;
     cell.onRemoveClicked = ^(NSString *_path) {
