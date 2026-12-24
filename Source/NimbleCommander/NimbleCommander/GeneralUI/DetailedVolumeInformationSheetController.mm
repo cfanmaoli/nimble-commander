@@ -8,23 +8,22 @@
 
 @interface DetailedVolumeInformationSheetController () <NSWindowDelegate>
 
-@property(nonatomic) IBOutlet NSButton *OkButton;
-@property(nonatomic) IBOutlet NSTextField *NameTextField;
-@property(nonatomic) IBOutlet NSTextField *MountedAtTextField;
-@property(nonatomic) IBOutlet NSTextField *DeviceTextField;
-@property(nonatomic) IBOutlet NSTextField *FormatTextField;
-@property(nonatomic) IBOutlet NSTextField *TotalBytesTextField;
-@property(nonatomic) IBOutlet NSTextField *FreeBytesTextField;
-@property(nonatomic) IBOutlet NSTextField *AvailableBytesTextField;
-@property(nonatomic) IBOutlet NSTextField *UsedBytesTextField;
-@property(nonatomic) IBOutlet NSTextField *ObjectsCountTextField;
-@property(nonatomic) IBOutlet NSTextField *FileCountTextField;
-@property(nonatomic) IBOutlet NSTextField *FoldersCountTextField;
-@property(nonatomic) IBOutlet NSTextField *MaxObjectsTextField;
-@property(nonatomic) IBOutlet NSTextField *IOBlockSizeTextField;
-@property(nonatomic) IBOutlet NSTextField *MinAllocationTextField;
-@property(nonatomic) IBOutlet NSTextField *AllocationClumpTextField;
-@property(nonatomic) IBOutlet NSTextView *AdvancedTextView;
+@property(nonatomic) NSTextField *NameTextField;
+@property(nonatomic) NSTextField *MountedAtTextField;
+@property(nonatomic) NSTextField *DeviceTextField;
+@property(nonatomic) NSTextField *FormatTextField;
+@property(nonatomic) NSTextField *TotalBytesTextField;
+@property(nonatomic) NSTextField *FreeBytesTextField;
+@property(nonatomic) NSTextField *AvailableBytesTextField;
+@property(nonatomic) NSTextField *UsedBytesTextField;
+@property(nonatomic) NSTextField *ObjectsCountTextField;
+@property(nonatomic) NSTextField *FileCountTextField;
+@property(nonatomic) NSTextField *FoldersCountTextField;
+@property(nonatomic) NSTextField *MaxObjectsTextField;
+@property(nonatomic) NSTextField *IOBlockSizeTextField;
+@property(nonatomic) NSTextField *MinAllocationTextField;
+@property(nonatomic) NSTextField *AllocationClumpTextField;
+@property(nonatomic) NSTextView *AdvancedTextView;
 
 @end
 
@@ -35,7 +34,6 @@
     NSTimer *m_UpdateTimer;
     nc::utility::NativeFSManager *m_NativeFSManager;
 }
-@synthesize OkButton;
 @synthesize NameTextField;
 @synthesize MountedAtTextField;
 @synthesize DeviceTextField;
@@ -217,7 +215,6 @@ static NSString *Bool2ToString(const bool b[2])
     ok_btn.bezelStyle = NSBezelStyleRounded;
     ok_btn.keyEquivalent = @"\r";
     [content addSubview:ok_btn];
-    self.OkButton = ok_btn;
 
     [NSLayoutConstraint activateConstraints:@[
         [header.topAnchor constraintEqualToAnchor:content.topAnchor constant:18.],

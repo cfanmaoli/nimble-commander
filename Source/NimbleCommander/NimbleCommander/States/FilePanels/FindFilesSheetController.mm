@@ -304,7 +304,6 @@ struct FindFilesSearchState {
     std::atomic_uint64_t m_SortGeneration;
     void (^m_PendingSortCompletion)();
     uint64_t m_PendingSortCompletionGen;
-    NSDateFormatter *m_DateFormatter;
 
     bool m_UIChanged;
     bool m_DidAnySearchStarted;

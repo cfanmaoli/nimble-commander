@@ -248,11 +248,9 @@
 		CF0B78F425739F61003061D0 /* SparkleShim.m in Sources */ = {isa = PBXBuildFile; fileRef = CF0B78D925739F61003061D0 /* SparkleShim.m */; };
 		CF1257552CA96CAD003906C6 /* PanelListViewTableHeaderCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF1257542CA96CAD003906C6 /* PanelListViewTableHeaderCell.swift */; };
 		CF12580E2CB5C1B4003906C6 /* PreferencesWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF12580D2CB5C1B4003906C6 /* PreferencesWindow.swift */; };
-		CF2697A6307ACB3B001BD6F4 /* Preferences.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762962D3C59C3000498AA /* Preferences.xcstrings */; };
 		B20261217000000000000007 /* MainMenu.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B20261217000000000000006 /* MainMenu.xcstrings */; };
 		B20261217000000000000008 /* MainMenu.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B20261217000000000000006 /* MainMenu.xcstrings */; };
 		B20261217000000000000009 /* MainMenu.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B20261217000000000000006 /* MainMenu.xcstrings */; };
-		B2026121700000000000000A /* MainMenu.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B20261217000000000000006 /* MainMenu.xcstrings */; };
 		CF35C5B42FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.h in Headers */ = {isa = PBXBuildFile; fileRef = CF35C5B22FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.h */; };
 		CF35C5B52FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF35C5B32FBA3CF400370B89 /* PanelTabBarThemeProviderImpl.mm */; };
 		CF371DAA2D18472E0034EB3F /* ActionsShortcutsManager_UT.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CF371DA92D18472E0034EB3F /* ActionsShortcutsManager_UT.cpp */; };
@@ -331,13 +329,9 @@
 		CFC762782D3C53B6000498AA /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762772D3C53B6000498AA /* Localizable.xcstrings */; };
 		CFC762792D3C53B6000498AA /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762772D3C53B6000498AA /* Localizable.xcstrings */; };
 		CFC7627A2D3C53B6000498AA /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762772D3C53B6000498AA /* Localizable.xcstrings */; };
-		CFC7627B2D3C53B6000498AA /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762772D3C53B6000498AA /* Localizable.xcstrings */; };
 		CFC7627F2D3C59BD000498AA /* FilePanelsContextMenu.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC7627E2D3C59BD000498AA /* FilePanelsContextMenu.xcstrings */; };
 		CFC762802D3C59BD000498AA /* FilePanelsContextMenu.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC7627E2D3C59BD000498AA /* FilePanelsContextMenu.xcstrings */; };
 		CFC762812D3C59BD000498AA /* FilePanelsContextMenu.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC7627E2D3C59BD000498AA /* FilePanelsContextMenu.xcstrings */; };
-		CFC762892D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762882D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings */; };
-		CFC7628A2D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762882D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings */; };
-		CFC7628B2D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762882D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings */; };
 		CFC762972D3C59C3000498AA /* Preferences.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762962D3C59C3000498AA /* Preferences.xcstrings */; };
 		CFC762982D3C59C3000498AA /* Preferences.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762962D3C59C3000498AA /* Preferences.xcstrings */; };
 		CFC762992D3C59C3000498AA /* Preferences.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CFC762962D3C59C3000498AA /* Preferences.xcstrings */; };
@@ -392,6 +386,13 @@
 			remoteInfo = Highlighter;
 		};
 		CF4AC4F32C11064F00475EDC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = CFD79A7321F65A540043A26D /* Viewer.xcodeproj */;
+			proxyType = 1;
+			remoteGlobalIDString = CF5BF7A02BFD483D0057C92E;
+			remoteInfo = Highlighter;
+		};
+		CF4CBD3E2D0EFCE80072AE8A /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = CFD79A7321F65A540043A26D /* Viewer.xcodeproj */;
 			proxyType = 1;
@@ -1256,7 +1257,6 @@
 		CFC706462B497F5C0045D2C9 /* Sparkle.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Sparkle.framework; path = ../../../3rd_Party/Sparkle/Sparkle.framework; sourceTree = "<group>"; };
 		CFC762772D3C53B6000498AA /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Localizable.xcstrings; path = NimbleCommander/Resources/Localizable.xcstrings; sourceTree = "<group>"; };
 		CFC7627E2D3C59BD000498AA /* FilePanelsContextMenu.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = FilePanelsContextMenu.xcstrings; path = NimbleCommander/States/FilePanels/FilePanelsContextMenu.xcstrings; sourceTree = "<group>"; };
-		CFC762882D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = FilePanelsQuickSearch.xcstrings; path = NimbleCommander/States/FilePanels/FilePanelsQuickSearch.xcstrings; sourceTree = "<group>"; };
 		CFC762962D3C59C3000498AA /* Preferences.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Preferences.xcstrings; path = NimbleCommander/Preferences/Preferences.xcstrings; sourceTree = "<group>"; };
 		CFC762A42D3C59C7000498AA /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = InfoPlist.xcstrings; path = NimbleCommander/Resources/InfoPlist.xcstrings; sourceTree = "<group>"; };
 		CFCBA8B92CC3B1B4009ABD2C /* ShowContextMenu.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ShowContextMenu.h; path = NimbleCommander/States/FilePanels/Actions/ShowContextMenu.h; sourceTree = "<group>"; };
@@ -1712,7 +1712,6 @@
 			isa = PBXGroup;
 			children = (
 				CFC7627E2D3C59BD000498AA /* FilePanelsContextMenu.xcstrings */,
-				CFC762882D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings */,
 				CF11762818F5124D0069C59D /* Core */,
 				CF5FE7D21E120A3100CD83B4 /* Actions */,
 				B52D9A81173D324600EC7154 /* Presentation */,
@@ -2388,7 +2387,6 @@
 				CF5DE07A2583E73300604DEE /* Headers */,
 				CF5DE07B2583E73300604DEE /* Sources */,
 				CF5DE07C2583E73300604DEE /* Frameworks */,
-				CFB63D2625988A240038502E /* Resources */,
 			);
 			buildRules = (
 			);
@@ -2445,6 +2443,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				CF4CBD3F2D0EFCE80072AE8A /* PBXTargetDependency */,
 			);
 			name = "NimbleCommander-MAS";
 			productName = "Files Lite";
@@ -2522,7 +2521,7 @@
 					};
 					CF6D997C196675290077B146 = {
 						CreatedOnToolsVersion = 6.0;
-						DevelopmentTeam = AC5SJT236H;
+						DevelopmentTeam = 359W39ZS37;
 						ProvisioningStyle = Manual;
 						SystemCapabilities = {
 							com.apple.InAppPurchase = {
@@ -2537,7 +2536,7 @@
 						ProvisioningStyle = Manual;
 					};
 					CFC5121016C4BD3D00D247EE = {
-						DevelopmentTeam = AC5SJT236H;
+						DevelopmentTeam = 359W39ZS37;
 						ProvisioningStyle = Manual;
 						SystemCapabilities = {
 							com.apple.HardenedRuntime = {
@@ -2861,7 +2860,6 @@
 				CFC706562B497FB20045D2C9 /* PanelResources.bundle in Resources */,
 				CFC706582B497FB90045D2C9 /* ViewerResources.bundle in Resources */,
 				CFC706542B497FAC0045D2C9 /* CUIResources.bundle in Resources */,
-				CFC7628B2D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings in Resources */,
 				CF67F1B72952034200B92944 /* AppIcon.icon in Resources */,
 				CFC762A72D3C59C7000498AA /* InfoPlist.xcstrings in Resources */,
 				CFA7FA751C1D6E06000D039F /* Config.json in Resources */,
@@ -2894,19 +2892,8 @@
 				CF67F1B52952034200B92944 /* AppIcon.icon in Resources */,
 				CFC762972D3C59C3000498AA /* Preferences.xcstrings in Resources */,
 				B20261217000000000000008 /* MainMenu.xcstrings in Resources */,
-				CFC762892D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings in Resources */,
 				CFA53A5A1D433E2A00C562A7 /* State.json in Resources */,
 				CFC762A52D3C59C7000498AA /* InfoPlist.xcstrings in Resources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		CFB63D2625988A240038502E /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				CF2697A6307ACB3B001BD6F4 /* Preferences.xcstrings in Resources */,
-				B2026121700000000000000A /* MainMenu.xcstrings in Resources */,
-				CFC7627B2D3C53B6000498AA /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2928,7 +2915,6 @@
 				CFDF44A01D2B990A0062F7AD /* Media.xcassets in Resources */,
 				CFC762982D3C59C3000498AA /* Preferences.xcstrings in Resources */,
 				B20261217000000000000009 /* MainMenu.xcstrings in Resources */,
-				CFC7628A2D3C59BF000498AA /* FilePanelsQuickSearch.xcstrings in Resources */,
 				CFD6295D1C2CE3AD0050EC68 /* State.json in Resources */,
 				CFC762A62D3C59C7000498AA /* InfoPlist.xcstrings in Resources */,
 				CF67F1B62952034200B92944 /* AppIcon.icon in Resources */,
@@ -3341,6 +3327,11 @@
 			name = Highlighter;
 			targetProxy = CF4AC4F32C11064F00475EDC /* PBXContainerItemProxy */;
 		};
+		CF4CBD3F2D0EFCE80072AE8A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Highlighter;
+			targetProxy = CF4CBD3E2D0EFCE80072AE8A /* PBXContainerItemProxy */;
+		};
 		CF5BF7102BF2B32A0057C92E /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			name = RoutedIOResources;
@@ -3492,13 +3483,9 @@
 				CODE_SIGN_ENTITLEMENTS = "NimbleCommander/Resources/NimbleCommander-MAS.entitlements";
 				CODE_SIGN_IDENTITY = "Mac Developer";
 				CODE_SIGN_STYLE = Manual;
-				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)_MAS_Free";
-				DEVELOPMENT_TEAM = AC5SJT236H;
+				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)_MAS";
+				DEVELOPMENT_TEAM = 359W39ZS37;
 				ENABLE_HARDENED_RUNTIME = YES;
-				GCC_PREPROCESSOR_DEFINITIONS = (
-					"$(inherited)",
-					"__NC_VERSION_MAS__=1",
-				);
 				INFOPLIST_FILE = "NimbleCommander/Resources/NimbleCommander-MAS-Info.plist";
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.cfanmaoli.NCFork-Lite";
 				PRODUCT_NAME = "NC Fork";
@@ -3513,13 +3500,10 @@
 				CODE_SIGN_ENTITLEMENTS = "NimbleCommander/Resources/NimbleCommander-MAS.entitlements";
 				CODE_SIGN_IDENTITY = "3rd Party Mac Developer Application";
 				CODE_SIGN_STYLE = Manual;
-				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)_MAS_Free";
+				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)_MAS";
 				DEPLOYMENT_POSTPROCESSING = YES;
-				DEVELOPMENT_TEAM = AC5SJT236H;
-				GCC_PREPROCESSOR_DEFINITIONS = (
-					"$(inherited)",
-					"__NC_VERSION_MAS__=1",
-				);
+				DEVELOPMENT_TEAM = 359W39ZS37;
+				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = "NimbleCommander/Resources/NimbleCommander-MAS-Info.plist";
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.cfanmaoli.NCFork-Lite";
 				PRODUCT_NAME = "NC Fork";
@@ -3583,7 +3567,7 @@
 				CODE_SIGN_ENTITLEMENTS = "NimbleCommander/Resources/NimbleCommander-NonMAS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)_NonMAS_Trial";
+				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)_NonMAS";
 				DEVELOPMENT_TEAM = 359W39ZS37;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -3603,7 +3587,7 @@
 				CODE_SIGN_ENTITLEMENTS = "NimbleCommander/Resources/NimbleCommander-NonMAS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)_NonMAS_Trial";
+				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)_NonMAS";
 				DEPLOYMENT_POSTPROCESSING = YES;
 				DEVELOPMENT_TEAM = 359W39ZS37;
 				ENABLE_HARDENED_RUNTIME = YES;

@@ -106,16 +106,6 @@ void InterpretSingleByteBufferAsUniCharPreservingBufferSize(
     Encoding _codepage);
 // not setting a null-terminator!
 
-void InterpretUTF8BufferAsUniCharPreservingBufferSize(
-    const unsigned char *_input,
-    size_t _input_size,
-    unsigned short *_output,       // should be at least _input_size 16b words long
-    unsigned short _stuffing_symb, // something like '>'
-    unsigned short _bad_symb       // something like '?' or U+FFFD
-);
-// this function will also visualize non-printed symbols (0-32) in funny DOS-style
-// not setting a null-terminator!
-
 void InterpretUTF8BufferAsUTF16(const uint8_t *_input,
                                 size_t _input_size,
                                 uint16_t *_output_buf, // should be at least _input_size 16b words long

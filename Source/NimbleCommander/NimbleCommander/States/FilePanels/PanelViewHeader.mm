@@ -13,7 +13,7 @@ static void ChangeAttributedTitle(NSButton *_button, NSString *_new_text);
 static bool IsDark(NSColor *_color);
 
 @interface NCPanelViewHeader ()
-@property(nonatomic) IBOutlet NSMenu *sortMenuPopup;
+@property(nonatomic) NSMenu *sortMenuPopup;
 @end
 
 @implementation NCPanelViewHeader {
@@ -105,8 +105,6 @@ static bool IsDark(NSColor *_color);
         m_SearchTextField = [[NSTextField alloc] initWithFrame:NSRect()];
         m_SearchTextField.stringValue = @"";
         m_SearchTextField.translatesAutoresizingMaskIntoConstraints = false;
-        m_SearchTextField.target = self;
-        m_SearchTextField.action = @selector(onSearchFieldAction:);
         m_SearchTextField.bordered = false;
         m_SearchTextField.bezeled = false;
         m_SearchTextField.editable = true;
@@ -441,10 +439,6 @@ static bool IsDark(NSColor *_color);
             [self onSearchFieldDiscardButton:m_SearchTextField];
         }
     }
-}
-
-- (void)onSearchFieldAction:(id) [[maybe_unused]] _sender
-{
 }
 
 - (NSMenu *)buildSortMenuPopup

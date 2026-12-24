@@ -42,9 +42,9 @@ static std::vector<unsigned> ListDirsWithPrefix(const VFSListing &_listing, cons
 
 @property(nonatomic, readonly) std::string currentDirectory; // return expanded value
 @property(nonatomic, readonly) std::string currentFilename;
-@property(nonatomic) IBOutlet NSTextField *Text;
-@property(nonatomic) IBOutlet NSTextField *Error;
-@property(nonatomic) IBOutlet NSButton *GoButton;
+@property(nonatomic) NSTextField *Text;
+@property(nonatomic) NSTextField *Error;
+@property(nonatomic) NSButton *GoButton;
 
 - (IBAction)OnGo:(id)sender;
 - (IBAction)OnCancel:(id)sender;

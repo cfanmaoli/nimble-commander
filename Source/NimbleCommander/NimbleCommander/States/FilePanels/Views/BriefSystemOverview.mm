@@ -53,7 +53,6 @@ static NSTextField *CreateStockTF()
 
     std::string m_TargetVFSPath;
     std::shared_ptr<VFSHost> m_TargetVFSHost;
-    bool m_IsRight;
     bool m_OverviewLoaded;
     bool m_PendingForceRefresh;
     bool m_RefreshInFlight;
@@ -77,7 +76,6 @@ static NSTextField *CreateStockTF()
         m_UptimeFormatter.unitsStyle = NSDateComponentsFormatterUnitsStylePositional;
         m_UptimeFormatter.zeroFormattingBehavior = NSDateComponentsFormatterZeroFormattingBehaviorDropLeading;
 
-        m_IsRight = true;
         m_OverviewLoaded = false;
         m_PendingForceRefresh = false;
         m_RefreshInFlight = false;

@@ -82,12 +82,6 @@ std::function<void()> objc_callback_to_main_queue(T *_obj, SEL _sel) noexcept
     };
 }
 
-template <typename T>
-size_t objc_sizeof() noexcept
-{
-    return class_getInstanceSize([T class]);
-}
-
 } // namespace nc
 
 #endif

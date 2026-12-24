@@ -339,7 +339,7 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "";
 				INFOPLIST_FILE = resources/CUIResources.plist;
-				PRODUCT_BUNDLE_IDENTIFIER = com.magnumbytes.NimbleCommander.CUIResources;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.cfanmaoli.NCFork.CUIResources;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				WRAPPER_EXTENSION = bundle;
@@ -351,7 +351,7 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "";
 				INFOPLIST_FILE = resources/CUIResources.plist;
-				PRODUCT_BUNDLE_IDENTIFIER = com.magnumbytes.NimbleCommander.CUIResources;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.cfanmaoli.NCFork.CUIResources;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				WRAPPER_EXTENSION = bundle;

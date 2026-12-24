@@ -14,68 +14,6 @@ CFStringRef CFStringCreateWithUTF8StdString(const std::string &_s) noexcept
         nullptr, reinterpret_cast<const UInt8 *>(_s.data()), _s.length(), kCFStringEncodingUTF8, false);
 }
 
-CFStringRef CFStringCreateWithUTF8StringNoCopy(std::string_view _s) noexcept
-{
-    return CFStringCreateWithBytesNoCopy(nullptr,
-                                         reinterpret_cast<const UInt8 *>(_s.data()),
-                                         _s.length(),
-                                         kCFStringEncodingUTF8,
-                                         false,
-                                         kCFAllocatorNull);
-}
-
-CFStringRef CFStringCreateWithUTF8StdStringNoCopy(const std::string &_s) noexcept
-{
-    return CFStringCreateWithBytesNoCopy(nullptr,
-                                         reinterpret_cast<const UInt8 *>(_s.data()),
-                                         _s.length(),
-                                         kCFStringEncodingUTF8,
-                                         false,
-                                         kCFAllocatorNull);
-}
-
-CFStringRef CFStringCreateWithUTF8StringNoCopy(const char *_s) noexcept
-{
-    return CFStringCreateWithBytesNoCopy(nullptr,
-                                         reinterpret_cast<const UInt8 *>(_s),
-                                         std::string_view{_s}.length(),
-                                         kCFStringEncodingUTF8,
-                                         false,
-                                         kCFAllocatorNull);
-}
-
-CFStringRef CFStringCreateWithUTF8StringNoCopy(const char *_s, size_t _len) noexcept
-{
-    return CFStringCreateWithBytesNoCopy(
-        nullptr, reinterpret_cast<const UInt8 *>(_s), _len, kCFStringEncodingUTF8, false, kCFAllocatorNull);
-}
-
-CFStringRef CFStringCreateWithMacOSRomanStdStringNoCopy(const std::string &_s) noexcept
-{
-    return CFStringCreateWithBytesNoCopy(nullptr,
-                                         reinterpret_cast<const UInt8 *>(_s.data()),
-                                         _s.length(),
-                                         kCFStringEncodingMacRoman,
-                                         false,
-                                         kCFAllocatorNull);
-}
-
-CFStringRef CFStringCreateWithMacOSRomanStringNoCopy(const char *_s) noexcept
-{
-    return CFStringCreateWithBytesNoCopy(nullptr,
-                                         reinterpret_cast<const UInt8 *>(_s),
-                                         std::string_view{_s}.length(),
-                                         kCFStringEncodingMacRoman,
-                                         false,
-                                         kCFAllocatorNull);
-}
-
-CFStringRef CFStringCreateWithMacOSRomanStringNoCopy(const char *_s, size_t _len) noexcept
-{
-    return CFStringCreateWithBytesNoCopy(
-        nullptr, reinterpret_cast<const UInt8 *>(_s), _len, kCFStringEncodingMacRoman, false, kCFAllocatorNull);
-}
-
 std::string CFStringGetUTF8StdString(CFStringRef _str)
 {
     if( const char *cstr = CFStringGetCStringPtr(_str, kCFStringEncodingUTF8) )

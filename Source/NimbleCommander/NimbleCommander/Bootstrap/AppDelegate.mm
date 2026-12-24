@@ -22,7 +22,6 @@
 #include <spdlog/sinks/stdout_sinks.h>
 
 #include <Base/CommonPaths.h>
-#include <Base/CFDefaultsCPP.h>
 #include <Base/algo.h>
 #include <Base/debug.h>
 
@@ -256,7 +255,6 @@ static NCAppDelegate *g_Me = nil;
     std::filesystem::path m_SupportDirectory;
     std::filesystem::path m_ConfigDirectory;
     std::filesystem::path m_StateDirectory;
-    std::vector<nc::config::Token> m_ConfigObservationTickets;
     upward_flag m_FinishedLaunching;
     std::shared_ptr<nc::panel::FavoriteLocationsStorageImpl> m_Favorites;
     NSMutableArray<NSString *> *m_FilesToOpen;

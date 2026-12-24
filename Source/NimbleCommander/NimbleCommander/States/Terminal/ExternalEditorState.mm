@@ -188,18 +188,6 @@ using namespace nc::term;
 
 - (void)updateTitle
 {
-    //    auto lock = m_TermScrollView.screen.AcquireLock();
-    ////    NSString *title = [NSString stringWithUTF8StdString:m_TermScrollView.screen.Title()];
-    //    NSString *title = @"";
-    //
-    //    if(title.length == 0)
-    //        title = [NSString stringWithFormat:@"%@ - %@",
-    //                 [NSString stringWithUTF8StdString:m_Task->TaskBinaryName()],
-    //                 [NSString stringWithUTF8StdString:m_FileTitle]];
-    //
-    //    dispatch_or_run_in_main_queue([=]{
-    //        self.window.title = title;
-    //    });
     const auto &screen_title = m_Title;
     const auto title = [NSString
         stringWithUTF8StdString:screen_title.empty() ? (m_Task->TaskBinaryName() + " - " + m_FileTitle) : screen_title];

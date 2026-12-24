@@ -81,7 +81,6 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
     NSToolbar *m_Toolbar;
 
     NCOpsPoolViewController *m_PoolViewController;
-    NSToolbarItem *m_PoolViewToolbarItem;
     NSToolbarItem *m_LeftGoToToolbarItem;
     NSToolbarItem *m_RightGoToToolbarItem;
     NSToolbarItem *m_CollectorToolbarItem;
@@ -333,7 +332,6 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
         item.view = m_PoolViewController.view;
         item.paletteLabel = item.label = NSLocalizedString(@"Operations", "Toolbar palette");
         item.bordered = false;
-        m_PoolViewToolbarItem = item;
         return item;
     }
     if( const auto tool = [self findToolWithIdentifier:itemIdentifier] ) {

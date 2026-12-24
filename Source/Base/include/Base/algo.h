@@ -11,16 +11,6 @@
 #include <sys/stat.h>
 #include <vector>
 
-template <typename T>
-auto linear_generator(T _base, T _step)
-{
-    return [=, value = _base]() mutable {
-        auto v = value;
-        value += _step;
-        return v;
-    };
-}
-
 template <typename C, typename T>
 size_t linear_find_or_insert(C &_c, const T &_v)
 {
@@ -80,27 +70,6 @@ public:
     operator bool() const noexcept { return _state; };
     void toggle() noexcept { _state = true; };
 };
-
-class downward_flag
-{
-    bool _state = true;
-
-public:
-    operator bool() const noexcept { return _state; };
-    void toggle() noexcept { _state = false; };
-};
-
-template <class InputIt>
-bool all_equal(InputIt _first, InputIt _last)
-{
-    if( _first == _last )
-        return true;
-    const auto &v = *(_first++);
-    while( _first != _last )
-        if( *(_first++) != v )
-            return false;
-    return true;
-}
 
 template <class InputIt, class UnaryPredicate>
 bool all_equal(InputIt _first, InputIt _last, UnaryPredicate _p)

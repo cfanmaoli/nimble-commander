@@ -8,13 +8,13 @@
 @end
 
 @interface NCOpsHaltReasonDialog ()
-@property(strong, nonatomic) IBOutlet NSTextField *pathLabel;
-@property(strong, nonatomic) IBOutlet NSTextField *pathLabelPrompt;
-@property(strong, nonatomic) IBOutlet NSTextField *errorLabel;
-@property(strong, nonatomic) IBOutlet NSTextField *errorLabelPrompt;
-@property(strong, nonatomic) IBOutlet NSTextField *messageLabel;
-@property(strong, nonatomic) IBOutlet NSImageView *appIcon;
-@property(strong, nonatomic) IBOutlet NSButton *closeButton;
+@property(strong, nonatomic) NSTextField *pathLabel;
+@property(strong, nonatomic) NSTextField *pathLabelPrompt;
+@property(strong, nonatomic) NSTextField *errorLabel;
+@property(strong, nonatomic) NSTextField *errorLabelPrompt;
+@property(strong, nonatomic) NSTextField *messageLabel;
+@property(strong, nonatomic) NSImageView *appIcon;
+@property(strong, nonatomic) NSButton *closeButton;
 
 @end
 

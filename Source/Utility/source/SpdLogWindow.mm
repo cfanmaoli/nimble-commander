@@ -90,11 +90,9 @@ void SpdLogUISink::DoFlush()
 
 @implementation NCSpdLogWindowController {
     std::span<nc::base::SpdLogger *const> m_Loggers;
-    NSScrollView *m_ScrollView;
     NSTextView *m_TextView;
     NSTextStorage *m_TextStorage;
     NSButton *m_NowButton;
-    NSButton *m_ClearButton;
     NSButton *m_SettingsButton;
     std::shared_ptr<nc::utility::SpdLogUISink> m_Sink;
     NSTimer *m_DrainTimer;
@@ -126,10 +124,6 @@ void SpdLogUISink::DoFlush()
             log->Get().sinks().push_back(m_Sink);
     }
     return self;
-}
-
-- (void)dealloc
-{
 }
 
 - (IBAction)showWindow:(id)_sender
@@ -259,11 +253,9 @@ void SpdLogUISink::DoFlush()
         NSForegroundColorAttributeName: NSColor.systemRedColor
     };
 
-    m_ScrollView = sv;
     m_TextView = tv;
     m_TextStorage = tv.textStorage;
     m_NowButton = now;
-    m_ClearButton = clear;
     m_SettingsButton = settings;
     [self updateNowButtonTint];
 

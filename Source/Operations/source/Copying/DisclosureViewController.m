@@ -47,15 +47,14 @@
 
 #import <Quartz/Quartz.h>
 #import "DisclosureViewController.h"
-//@import QuartzCore;   // for kCAMediaTimingFunctionEaseInEaseOut
 
 @interface DisclosureViewController ()
 {
     NSView *_disclosedView;
 }
-@property (weak, nonatomic) IBOutlet NSTextField *titleTextField;      // the title of the discloved view
-@property (weak, nonatomic) IBOutlet NSButton *disclosureButton;       // the hide/show button
-@property (weak, nonatomic) IBOutlet NSView *headerView;               // header/title section of this view controller
+@property (weak, nonatomic) NSTextField *titleTextField;      // the title of the discloved view
+@property (weak, nonatomic) NSButton *disclosureButton;       // the hide/show button
+@property (weak, nonatomic) NSView *headerView;               // header/title section of this view controller
 
 @property (strong, nonatomic) NSLayoutConstraint *closingConstraint;   // layout constraint applied to this view controller when closed
 

@@ -26,10 +26,6 @@ int GetBSDProcessList(kinfo_proc **procList, size_t *procCount)
     // sysctl because the prototype doesn't include the const modifier.
     size_t length;
 
-    //    assert( procList != NULL);
-    //    assert(*procList == NULL);
-    //    assert(procCount != NULL);
-
     *procCount = 0;
 
     // We start by calling sysctl with result == NULL and length == 0.
