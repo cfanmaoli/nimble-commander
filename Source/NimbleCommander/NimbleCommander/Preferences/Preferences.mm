@@ -11,6 +11,7 @@
 #include "PreferencesWindowThemesTab.h"
 #include "PreferencesWindowLanguageTab.h"
 #include "Preferences.h"
+#include "../Bootstrap/Config.h"
 
 static PreferencesWindowController *CreatePrefWindow()
 {
@@ -20,7 +21,9 @@ static PreferencesWindowController *CreatePrefWindow()
         [PreferencesWindowGeneralTab new],
         [PreferencesWindowThemesTab new],
         [PreferencesWindowPanelsTab new],
-        [[PreferencesWindowViewerTab alloc] initWithHistory:app_del.internalViewerHistory],
+        [[PreferencesWindowViewerTab alloc] initWithHistory:app_del.internalViewerHistory
+                                                     config:GlobalConfig()
+                                                  shortcuts:&app_del.actionsShortcutsManager],
         [[PreferencesWindowExternalEditorsTab alloc] initWithEditorsStorage:app_del.externalEditorsStorage],
         [PreferencesWindowTerminalTab new],
         [PreferencesWindowCompressionTab new],

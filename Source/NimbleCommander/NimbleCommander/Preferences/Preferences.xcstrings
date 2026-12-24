@@ -1428,36 +1428,66 @@
         }
       }
     },
-    "Applies to Space and F3 quick preview.": {
-      "comment": "Viewer preferences: preview presentation subtitle",
+    "Applies to full Internal Viewer (%@).": {
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Applies to Space and F3 quick preview."
+            "state": "new",
+            "value": "Applies to full Internal Viewer (%@)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "适用于空格键与 F3 快速预览。"
+            "value": "适用于完整内置查看器（%@）。"
           }
         }
       }
     },
-    "Applies to full Internal Viewer (⌥F3).": {
-      "comment": "Viewer preferences: full viewer subtitle",
+    "Applies to full Internal Viewer.": {
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Applies to full Internal Viewer (⌥F3)."
+            "state": "new",
+            "value": "Applies to full Internal Viewer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "适用于完整内置查看器（⌥F3）。"
+            "value": "适用于完整内置查看器。"
+          }
+        }
+      }
+    },
+    "Applies to quick preview (%@).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Applies to quick preview (%@)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适用于快速预览（%@）。"
+          }
+        }
+      }
+    },
+    "Applies to quick preview.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Applies to quick preview."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适用于快速预览。"
           }
         }
       }

@@ -492,7 +492,7 @@ bool FileOpener::AskUserForPermissionToOpen(NSString *_message_str, NSString *_i
         [alert.buttons objectAtIndex:0].keyEquivalent = @"\r";
         [alert.buttons objectAtIndex:0].toolTip = NSLocalizedString(@"⏎", "");
         [alert.buttons objectAtIndex:1].keyEquivalent = @"\e";
-        [alert.buttons objectAtIndex:1].toolTip = NSLocalizedString(@"␛", "");
+        [alert.buttons objectAtIndex:1].toolTip = NSLocalizedString(@"⎋", "");
         [alert beginSheetModalForWindow:_panel.window
                       completionHandler:[&allow](NSModalResponse result) {
                           allow.store(result == NSAlertFirstButtonReturn);

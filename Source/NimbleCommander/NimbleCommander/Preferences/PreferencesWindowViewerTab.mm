@@ -5,8 +5,10 @@
 #include "SettingsModernUI.h"
 #include "../Bootstrap/Config.h"
 #include <Base/dispatch_cpp.h>
+#include <Utility/ActionsShortcutsManager.h>
 #include <Utility/Encodings.h>
 #include <Viewer/History.h>
+#include <string_view>
 
 namespace {
 
@@ -23,27 +25,78 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     _popup.lastItem.tag = _tag;
 }
 
+NSString *FirstShortcutPretty(const nc::utility::ActionsShortcutsManager *_shortcuts, std::string_view _action)
+{
+    if( _shortcuts == nullptr )
+        return nil;
+    const auto shortcuts = _shortcuts->ShortcutsFromAction(_action);
+    if( !shortcuts || shortcuts->empty() )
+        return nil;
+    NSString *const pretty = shortcuts->front().PrettyString();
+    return pretty.length > 0 ? pretty : nil;
+}
+
+NSString *FormatPreviewSubtitle(const nc::utility::ActionsShortcutsManager *_shortcuts)
+{
+    NSMutableArray<NSString *> *const parts = [NSMutableArray array];
+    for( const std::string_view action : {"panel.show_preview", "menu.command.quick_look"} ) {
+        if( NSString *const sc = FirstShortcutPretty(_shortcuts, action) ) {
+            if( ![parts containsObject:sc] )
+                [parts addObject:sc];
+        }
+    }
+    if( parts.count > 0 ) {
+        NSString *const joined = [parts componentsJoinedByString:@" / "];
+        return [NSString stringWithFormat:Loc(@"Applies to quick preview (%@).",
+                                              "Viewer preferences: preview presentation subtitle with shortcuts"),
+                                          joined];
+    }
+    return Loc(@"Applies to quick preview.", "Viewer preferences: preview presentation subtitle");
+}
+
+NSString *FormatViewerSubtitle(const nc::utility::ActionsShortcutsManager *_shortcuts)
+{
+    if( NSString *const sc = FirstShortcutPretty(_shortcuts, "menu.command.internal_viewer") ) {
+        return [NSString stringWithFormat:Loc(@"Applies to full Internal Viewer (%@).",
+                                              "Viewer preferences: full viewer subtitle with shortcut"),
+                                          sc];
+    }
+    return Loc(@"Applies to full Internal Viewer.", "Viewer preferences: full viewer subtitle");
+}
+
 } // namespace
 
 @implementation PreferencesWindowViewerTab {
     nc::viewer::History *m_History;
     nc::config::Config *m_Config;
+    const nc::utility::ActionsShortcutsManager *m_Shortcuts;
     NCSettingsBindBag *m_Bindings;
     NSPopUpButton *m_DefaultEncodingPopUp;
+    NCSettingsRow *m_PreviewDisplayRow;
+    NCSettingsRow *m_ViewerDisplayRow;
     nc::config::Token m_EncodingToken;
+    nc::utility::ActionsShortcutsManager::ObservationTicket m_ShortcutsToken;
 }
 
 - (instancetype)initWithHistory:(nc::viewer::History &)_history
 {
-    return [self initWithHistory:_history config:GlobalConfig()];
+    return [self initWithHistory:_history config:GlobalConfig() shortcuts:nullptr];
 }
 
 - (instancetype)initWithHistory:(nc::viewer::History &)_history config:(nc::config::Config &)_config
+{
+    return [self initWithHistory:_history config:_config shortcuts:nullptr];
+}
+
+- (instancetype)initWithHistory:(nc::viewer::History &)_history
+                         config:(nc::config::Config &)_config
+                      shortcuts:(const nc::utility::ActionsShortcutsManager *)_shortcuts
 {
     self = [super initWithNibName:nil bundle:nil];
     if( self ) {
         m_History = &_history;
         m_Config = &_config;
+        m_Shortcuts = _shortcuts;
     }
     return self;
 }
@@ -56,8 +109,25 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 
 - (void)dealloc
 {
+    m_ShortcutsToken = {};
     m_EncodingToken = {};
     [m_Bindings unbindAll];
+}
+
+- (void)syncShortcutSubtitles
+{
+    if( m_PreviewDisplayRow != nil ) {
+        NSString *const subtitle = FormatPreviewSubtitle(m_Shortcuts);
+        m_PreviewDisplayRow.subtitleLabel.stringValue = subtitle;
+        if( [m_PreviewDisplayRow.trailingView isKindOfClass:NSControl.class] )
+            m_PreviewDisplayRow.trailingView.accessibilityHelp = subtitle;
+    }
+    if( m_ViewerDisplayRow != nil ) {
+        NSString *const subtitle = FormatViewerSubtitle(m_Shortcuts);
+        m_ViewerDisplayRow.subtitleLabel.stringValue = subtitle;
+        if( [m_ViewerDisplayRow.trailingView isKindOfClass:NSControl.class] )
+            m_ViewerDisplayRow.trailingView.accessibilityHelp = subtitle;
+    }
 }
 
 - (void)syncDefaultEncodingFromConfig
@@ -106,15 +176,24 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     NSSwitch *const autoreload_switch = [[NSSwitch alloc] initWithFrame:NSZeroRect];
     [m_Bindings bindSwitch:autoreload_switch toBoolKey:"viewer.automaticRefresh"];
 
+    __weak PreferencesWindowViewerTab *weak_self = self;
     NCSettingsCard *const display_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
-    [display_card addRow:[NCSettingsRow rowWithTitle:Loc(@"Show Preview as a", "Panels preferences: quicklook mode")
-                                            subtitle:Loc(@"Applies to Space and F3 quick preview.",
-                                                         "Viewer preferences: preview presentation subtitle")
-                                        trailingView:quicklook_popup]];
-    [display_card addRow:[NCSettingsRow rowWithTitle:Loc(@"Show viewer in", "Viewer preferences: show viewer in")
-                                            subtitle:Loc(@"Applies to full Internal Viewer (⌥F3).",
-                                                         "Viewer preferences: full viewer subtitle")
-                                        trailingView:show_in_popup]];
+    m_PreviewDisplayRow = [NCSettingsRow rowWithTitle:Loc(@"Show Preview as a", "Panels preferences: quicklook mode")
+                                             subtitle:FormatPreviewSubtitle(m_Shortcuts)
+                                         trailingView:quicklook_popup];
+    m_ViewerDisplayRow = [NCSettingsRow rowWithTitle:Loc(@"Show viewer in", "Viewer preferences: show viewer in")
+                                            subtitle:FormatViewerSubtitle(m_Shortcuts)
+                                        trailingView:show_in_popup];
+    [display_card addRow:m_PreviewDisplayRow];
+    [display_card addRow:m_ViewerDisplayRow];
+    if( m_Shortcuts != nullptr ) {
+        m_ShortcutsToken = m_Shortcuts->ObserveChanges([weak_self] {
+            dispatch_to_main_queue([weak_self] {
+                if( PreferencesWindowViewerTab *const me = weak_self )
+                    [me syncShortcutSubtitles];
+            });
+        });
+    }
     [display_card
         addRow:[NCSettingsRow rowWithTitle:Loc(@"Enable syntax highlighting", "Viewer preferences: syntax highlighting")
                                   subtitle:nil
@@ -142,7 +221,6 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     ql_exts_field.bezelStyle = NSTextFieldRoundedBezel;
     ql_exts_field.usesSingleLineMode = YES;
     ql_exts_field.placeholderString = @"md, markdown, html";
-    ql_exts_field.toolTip = @"QuickLook Quick Look";
     [ql_exts_field.widthAnchor constraintEqualToConstant:210.0].active = YES;
     [m_Bindings bindTextField:ql_exts_field toStringKey:"viewer.quickLookPreferredExtensions" continuous:true];
 
@@ -172,7 +250,6 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     m_DefaultEncodingPopUp.action = @selector(DefaultEncodingChanged:);
     [self syncDefaultEncodingFromConfig];
 
-    __weak PreferencesWindowViewerTab *weak_self = self;
     m_EncodingToken = m_Config->Observe(g_ConfigDefaultEncoding, [weak_self] {
         dispatch_to_main_queue([weak_self] {
             if( PreferencesWindowViewerTab *const me = weak_self )

@@ -95,12 +95,12 @@ NSString *ViewControllerRegexSearchMenuTitle()
 
 NSString *ViewControllerFindPreviousTooltip()
 {
-    return NSLocalizedString(@"Find Previous (⇧⌘G)", "Tooltip for previous match button in internal viewer search");
+    return NSLocalizedString(@"Find Previous", "Tooltip for previous match button in internal viewer search");
 }
 
 NSString *ViewControllerFindNextTooltip()
 {
-    return NSLocalizedString(@"Find Next (⌘G)", "Tooltip for next match button in internal viewer search");
+    return NSLocalizedString(@"Find Next", "Tooltip for next match button in internal viewer search");
 }
 
 NSString *ViewControllerRegexTooltip()

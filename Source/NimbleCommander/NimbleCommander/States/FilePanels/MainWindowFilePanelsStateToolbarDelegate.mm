@@ -82,6 +82,8 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
 
     NCOpsPoolViewController *m_PoolViewController;
     NSToolbarItem *m_PoolViewToolbarItem;
+    NSToolbarItem *m_LeftGoToToolbarItem;
+    NSToolbarItem *m_RightGoToToolbarItem;
     NSToolbarItem *m_CollectorToolbarItem;
 
     NSArray *m_AllowedToolbarItemsIdentifiers;
@@ -89,6 +91,7 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
     nc::panel::ExternalToolsStorage::ObservationTicket m_ToolsChangesTicket;
     std::shared_ptr<nc::panel::FileCollectorStorage> m_CollectorStorage;
     nc::base::ObservableBase::ObservationTicket m_CollectorChangesTicket;
+    nc::utility::ActionsShortcutsManager::ObservationTicket m_ShortcutsChangesTicket;
     const nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
 
     id m_RepresentedObject;
@@ -130,6 +133,13 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
                 });
         }
 
+        m_ShortcutsChangesTicket = m_ActionsShortcutsManager->ObserveChanges([weak_self] {
+            dispatch_to_main_queue([weak_self] {
+                if( MainWindowFilePanelsStateToolbarDelegate *const me = weak_self )
+                    [me updateShortcutTooltips];
+            });
+        });
+
         m_PoolViewController = [[NCOpsPoolViewController alloc] initWithPool:_pool];
         [m_PoolViewController loadView];
     }
@@ -156,6 +166,20 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
         }
     }
     [m_Toolbar insertItemWithItemIdentifier:g_FileCollectorToolbarIdentifier atIndex:insert_idx];
+}
+
+- (void)updateShortcutTooltips
+{
+    auto shortcut_tip = [&](std::string_view _action) -> NSString * {
+        if( const auto sc = m_ActionsShortcutsManager->ShortcutsFromAction(_action); sc && !sc->empty() )
+            return sc->front().PrettyString();
+        return @"";
+    };
+    if( m_LeftGoToToolbarItem != nil )
+        m_LeftGoToToolbarItem.toolTip = shortcut_tip("menu.go.left_panel");
+    if( m_RightGoToToolbarItem != nil )
+        m_RightGoToToolbarItem.toolTip = shortcut_tip("menu.go.right_panel");
+    [self updateFileCollectorState];
 }
 
 - (void)updateFileCollectorState
@@ -274,8 +298,8 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
                          ?: [NSImage imageNamed:NSImageNamePathTemplate];
         item.target = nil;
         item.action = @selector(onLeftPanelGoToButtonAction:);
-        auto shortcuts = m_ActionsShortcutsManager->ShortcutsFromAction("menu.go.left_panel").value();
-        item.toolTip = shortcuts.empty() ? @"" : shortcuts.front().PrettyString();
+        m_LeftGoToToolbarItem = item;
+        [self updateShortcutTooltips];
         return item;
     }
     if( [itemIdentifier isEqualToString:@"filepanels_right_goto_button"] ) {
@@ -288,8 +312,8 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
                          ?: [NSImage imageNamed:NSImageNamePathTemplate];
         item.target = nil;
         item.action = @selector(onRightPanelGoToButtonAction:);
-        auto shortcuts = m_ActionsShortcutsManager->ShortcutsFromAction("menu.go.right_panel").value();
-        item.toolTip = shortcuts.empty() ? @"" : shortcuts.front().PrettyString();
+        m_RightGoToToolbarItem = item;
+        [self updateShortcutTooltips];
         return item;
     }
     if( [itemIdentifier isEqualToString:g_FileCollectorToolbarIdentifier] ) {

@@ -1079,3 +1079,78 @@ TEST_CASE(PREFIX "FileCollectorOverlay quick filter, footer clean missing, backs
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
     CHECK(weak_overlay == nil);
 }
+
+TEST_CASE(PREFIX "FileCollectorOverlay clear focuses table and supports undo/redo menu validation")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "one.txt", "1");
+    const auto f2 = TouchFile(tmp.directory / "two.txt", "2");
+
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "undo_focus.json", "Default", false);
+    const std::string tab1 = storage->ActiveCollectionId();
+    const std::vector<CollectedItemInput> seed_items = {
+        {.path = f1.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+        {.path = f2.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+    };
+    storage->AddItems(tab1, seed_items);
+
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 600, 400)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+
+        NSView *const other_view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 400)];
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(100, 0, 500, 400)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        weak_overlay = overlay;
+        [window.contentView addSubview:other_view];
+        [window.contentView addSubview:overlay];
+        [overlay reloadAll];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        NSButton *const clear_btn = [overlay valueForKey:@"m_ClearButton"];
+        REQUIRE(table != nil);
+        REQUIRE(clear_btn != nil);
+
+        const SEL undo_sel = NSSelectorFromString(@"undo:");
+        const SEL redo_sel = NSSelectorFromString(@"redo:");
+        NSMenuItem *const undo_item = [[NSMenuItem alloc] initWithTitle:@"Undo" action:undo_sel keyEquivalent:@"z"];
+        NSMenuItem *const redo_item = [[NSMenuItem alloc] initWithTitle:@"Redo" action:redo_sel keyEquivalent:@"Z"];
+
+        CHECK([overlay validateMenuItem:undo_item]); // AddItems pushed an undo entry
+        CHECK_FALSE([overlay validateMenuItem:redo_item]);
+
+        // Focus sits outside the collector when the user clicks Clear.
+        REQUIRE([window makeFirstResponder:other_view]);
+        CHECK(window.firstResponder == other_view);
+
+        [clear_btn performClick:nil];
+        CHECK(storage->TotalItemsCount() == 0);
+        CHECK(window.firstResponder == table);
+        CHECK([overlay validateMenuItem:undo_item]);
+        CHECK_FALSE([overlay validateMenuItem:redo_item]);
+
+        // Standard AppKit responder-chain dispatch starting from window.firstResponder (table -> overlay).
+        CHECK([window.firstResponder tryToPerform:undo_sel with:nil]);
+        CHECK(storage->TotalItemsCount() == 2);
+        CHECK([overlay validateMenuItem:undo_item]);
+        CHECK([overlay validateMenuItem:redo_item]);
+
+        CHECK([window.firstResponder tryToPerform:redo_sel with:nil]);
+        CHECK(storage->TotalItemsCount() == 0);
+        CHECK([overlay validateMenuItem:undo_item]);
+        CHECK_FALSE([overlay validateMenuItem:redo_item]);
+
+        [overlay teardownOverlay];
+        [window close];
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
+}

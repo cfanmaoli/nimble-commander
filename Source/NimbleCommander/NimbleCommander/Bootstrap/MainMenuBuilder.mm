@@ -330,8 +330,8 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
                 @selector(ToggleViewHiddenFiles:),
                 nil,
                 13140,
-                @"I",
-                NSEventModifierFlagCommand | NSEventModifierFlagOption,
+                @".",
+                NSEventModifierFlagCommand | NSEventModifierFlagShift,
                 false,
                 true);
         AddItem(menu_5,
@@ -634,14 +634,22 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
         AddItem(
             menu_14, @"Deselect by Extension", @selector(OnQuickDeselectByExtension:), nil, 15061, @"", 0, true, true);
         [menu_14 addItem:NSMenuItem.separatorItem];
-        AddItem(menu_14, @"Preview", @selector(OnFileViewCommand:), nil, 15070, @"\uf706", 0, false, true);
+        AddItem(menu_14,
+                @"Preview",
+                @selector(OnFileViewCommand:),
+                nil,
+                15070,
+                @"y",
+                NSEventModifierFlagCommand,
+                false,
+                true);
         AddItem(menu_14,
                 @"Internal Viewer",
                 @selector(OnFileInternalBigViewCommand:),
                 nil,
                 15080,
                 @"\uf706",
-                NSEventModifierFlagOption,
+                0,
                 false,
                 true);
         AddItem(menu_14, @"External Editor", @selector(OnOpenWithExternalEditor:), nil, 15081, @"", 0, false, true);

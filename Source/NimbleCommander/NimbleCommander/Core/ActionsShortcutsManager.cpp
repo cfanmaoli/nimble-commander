@@ -233,13 +233,24 @@ bool ActionsShortcutsManager::SetShortcutsOverride(std::string_view _action, std
 
     // immediately write to config file
     WriteOverridesToConfig();
+    m_ChangeNotifier.FireObservers();
     return true;
 }
 
 void ActionsShortcutsManager::RevertToDefaults()
 {
+    const bool had_overrides = !m_ShortcutsOverrides.empty();
     m_ShortcutsOverrides.clear();
+    BuildShortcutUsageMap();
     WriteOverridesToConfig();
+    if( had_overrides )
+        m_ChangeNotifier.FireObservers();
+}
+
+ActionsShortcutsManager::ObservationTicket
+ActionsShortcutsManager::ObserveChanges(std::function<void()> _callback) const
+{
+    return m_ChangeNotifier.AddObserver(std::move(_callback));
 }
 
 void ActionsShortcutsManager::WriteOverridesToConfig() const

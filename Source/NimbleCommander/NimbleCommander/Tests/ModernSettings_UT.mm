@@ -3,6 +3,8 @@
 #include "Tests.h"
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
+#include <NimbleCommander/Bootstrap/Actions.h>
+#include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <NimbleCommander/Preferences/PreferencesWindowExternalEditorsTabNewEditorSheet.h>
 #include <NimbleCommander/Preferences/PreferencesWindowPanelsTabColoringFilterSheet.h>
 #include <NimbleCommander/Preferences/PreferencesWindowPanelsTabOperationsConcurrencySheet.h>
@@ -768,17 +770,24 @@ TEST_CASE(PREFIX "Programmatic ToolsTab, NCSettingsCard tiny bounds, and destruc
 
 namespace {
 
-NSView *FindTrailingViewForRowTitle(NSView *_root, NSString *_title)
+NCSettingsRow *FindRowForTitle(NSView *_root, NSString *_title)
 {
     if( [_root isKindOfClass:NCSettingsRow.class] ) {
         NCSettingsRow *const row = static_cast<NCSettingsRow *>(_root);
         if( [row.titleLabel.stringValue isEqualToString:_title] )
-            return row.trailingView;
+            return row;
     }
     for( NSView *sub in _root.subviews ) {
-        if( NSView *const found = FindTrailingViewForRowTitle(sub, _title) )
+        if( NCSettingsRow *const found = FindRowForTitle(sub, _title) )
             return found;
     }
+    return nil;
+}
+
+NSView *FindTrailingViewForRowTitle(NSView *_root, NSString *_title)
+{
+    if( NCSettingsRow *const row = FindRowForTitle(_root, _title) )
+        return row.trailingView;
     return nil;
 }
 
@@ -789,6 +798,7 @@ TEST_CASE(PREFIX "ViewerTab binds Preview display, archive mode, QuickLook exten
     EnsureNSApp();
 
     auto cfg = MakeTestConfig(R"({
+        "hotkeyOverrides_v1": {},
         "filePanel": {
             "presentation": {
                 "showQuickLookAsFloatingPanel": false
@@ -815,10 +825,13 @@ TEST_CASE(PREFIX "ViewerTab binds Preview display, archive mode, QuickLook exten
         }
     })");
     nc::viewer::History history{*cfg, *cfg, "viewer.history"};
+    nc::core::ActionsShortcutsManager shortcuts{
+        nc::bootstrap::g_ActionsTags, nc::bootstrap::g_DefaultActionShortcuts, *cfg};
 
     @autoreleasepool {
         PreferencesWindowViewerTab *const viewer_tab = [[PreferencesWindowViewerTab alloc] initWithHistory:history
-                                                                                                    config:*cfg];
+                                                                                                    config:*cfg
+                                                                                                 shortcuts:&shortcuts];
         NSView *const root = viewer_tab.view;
         REQUIRE(root != nil);
         [root layoutSubtreeIfNeeded];
@@ -829,8 +842,26 @@ TEST_CASE(PREFIX "ViewerTab binds Preview display, archive mode, QuickLook exten
         CHECK([index matchesForQuery:@"Quick Look"].count > 0);
         CHECK([index matchesForQuery:@"Archive"].count > 0);
 
-        NSPopUpButton *const preview_popup =
-            static_cast<NSPopUpButton *>(FindTrailingViewForRowTitle(root, @"Show Preview as a"));
+        NCSettingsRow *const preview_row = FindRowForTitle(root, @"Show Preview as a");
+        NCSettingsRow *const viewer_row = FindRowForTitle(root, @"Show viewer in");
+        REQUIRE(preview_row != nil);
+        REQUIRE(viewer_row != nil);
+        CHECK([preview_row.subtitleLabel.stringValue containsString:@"Space"]);
+        CHECK([preview_row.subtitleLabel.stringValue containsString:@"⌘Y"]);
+        CHECK(![preview_row.subtitleLabel.stringValue containsString:@"F3"]);
+        CHECK([viewer_row.subtitleLabel.stringValue containsString:@"F3"]);
+        CHECK(![viewer_row.subtitleLabel.stringValue containsString:@"⌥F3"]);
+
+        REQUIRE(shortcuts.SetShortcutOverride("menu.command.internal_viewer", nc::utility::ActionShortcut{"⌘3"}));
+        DrainMainQueue();
+        CHECK([viewer_row.subtitleLabel.stringValue containsString:@"⌘3"]);
+        CHECK(![viewer_row.subtitleLabel.stringValue containsString:@"F3"]);
+
+        REQUIRE(shortcuts.SetShortcutOverride("menu.command.internal_viewer", nc::utility::ActionShortcut{}));
+        DrainMainQueue();
+        CHECK(![viewer_row.subtitleLabel.stringValue containsString:@"("]);
+
+        NSPopUpButton *const preview_popup = static_cast<NSPopUpButton *>(preview_row.trailingView);
         NSPopUpButton *const archive_popup =
             static_cast<NSPopUpButton *>(FindTrailingViewForRowTitle(root, @"Archive default mode"));
         NSTextField *const ql_exts_field =
@@ -839,6 +870,7 @@ TEST_CASE(PREFIX "ViewerTab binds Preview display, archive mode, QuickLook exten
         REQUIRE(preview_popup != nil);
         REQUIRE(archive_popup != nil);
         REQUIRE(ql_exts_field != nil);
+        CHECK(ql_exts_field.toolTip.length == 0);
 
         CHECK(preview_popup.selectedTag == 0);
         [preview_popup selectItemWithTag:1];

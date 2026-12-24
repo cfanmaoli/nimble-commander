@@ -24,7 +24,7 @@ namespace nc::vfs {
 class NativeHost;
 }
 
-@interface FileCollectorOverlay : NSView <NCPanelOverlay>
+@interface FileCollectorOverlay : NSView <NCPanelOverlay, NSMenuItemValidation>
 
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initWithFrame:(NSRect)_frame NS_UNAVAILABLE;

@@ -202,7 +202,7 @@ using namespace nc::base::keycodes;
       return btn;
     };
 
-    NSButton *const abort_btn = make_btn(NSLocalizedString(@"Abort", ""), @selector(OnCancel:), @"⌘⎋", @"\x1b");
+    NSButton *const abort_btn = make_btn(NSLocalizedString(@"Abort", ""), @selector(OnCancel:), @"\u238B", @"\x1b");
     NSButton *const append_btn = make_btn(NSLocalizedString(@"Append", ""), @selector(OnAppend:), @"^P", nil);
     NSButton *const keep_btn = make_btn(NSLocalizedString(@"Keep Both", ""), @selector(OnKeepBoth:), @"^K", nil);
     NSButton *const skip_btn = make_btn(NSLocalizedString(@"Skip", ""), @selector(OnSkip:), @"^S", nil);

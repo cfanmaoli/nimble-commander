@@ -338,38 +338,38 @@
         }
       }
     },
-    "Find Previous (⇧⌘G)": {
+    "Find Previous": {
       "comment": "Tooltip for previous match button in internal viewer search",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Find Previous (⇧⌘G)"
+            "value": "Find Previous"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "查找上一个 (⇧⌘G)"
+            "value": "查找上一个"
           }
         }
       }
     },
-    "Find Next (⌘G)": {
+    "Find Next": {
       "comment": "Tooltip for next match button in internal viewer search",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Find Next (⌘G)"
+            "value": "Find Next"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "查找下一个 (⌘G)"
+            "value": "查找下一个"
           }
         }
       }

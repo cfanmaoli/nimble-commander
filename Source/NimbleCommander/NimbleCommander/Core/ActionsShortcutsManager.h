@@ -87,6 +87,9 @@ public:
     // If the _action doesn't exist or already has the same value, returns false.
     bool SetShortcutsOverride(std::string_view _action, std::span<const Shortcut> _shortcuts) override;
 
+    // Registers a callback invoked whenever shortcut overrides change or revert to defaults.
+    [[nodiscard]] ObservationTicket ObserveChanges(std::function<void()> _callback) const override;
+
 private:
     // An unordered list of numeric tags indicating which actions are using a shortcut.
     // An inlined vector is used to avoid memory allocating for such tiny memory blocks.
@@ -129,6 +132,12 @@ private:
 
     // A backup copy of the original input, preserving the order.
     std::vector<std::pair<std::string, int>> m_OriginalOrderedActions;
+
+    struct ChangeNotifier : nc::base::ObservableBase {
+        using ObservableBase::AddObserver;
+        using ObservableBase::FireObservers;
+    };
+    mutable ChangeNotifier m_ChangeNotifier;
 };
 
 } // namespace nc::core

@@ -2942,8 +2942,10 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 - (void)onCleanMissing:(id) [[maybe_unused]] _sender
 {
     const size_t removed = m_Storage->RemoveMissingItems(m_ActiveId);
-    if( removed > 0 )
+    if( removed > 0 ) {
         [self showNotice:[NSString stringWithFormat:Loc(@"Removed %zu missing item(s) · ⌘Z to Undo"), removed]];
+        [self.window makeFirstResponder:m_TableView];
+    }
 }
 
 - (void)onCopyToOpposite:(id) [[maybe_unused]] _sender
@@ -2959,8 +2961,10 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 - (void)onClearCollection:(id) [[maybe_unused]] _sender
 {
     const size_t removed = m_Storage->ClearCollection(m_ActiveId);
-    if( removed > 0 )
+    if( removed > 0 ) {
         [self showNotice:[NSString stringWithFormat:Loc(@"Cleared %zu item(s) · ⌘Z to Undo"), removed]];
+        [self.window makeFirstResponder:m_TableView];
+    }
 }
 
 - (void)handleTabAction:(NSString *)_action forCollectionId:(const std::string &)_cid
@@ -2985,13 +2989,17 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     }
     else if( [_action isEqualToString:@"clean_missing"] ) {
         const size_t removed = m_Storage->RemoveMissingItems(_cid);
-        if( removed > 0 )
+        if( removed > 0 ) {
             [self showNotice:[NSString stringWithFormat:Loc(@"Removed %zu missing item(s) · ⌘Z to Undo"), removed]];
+            [self.window makeFirstResponder:m_TableView];
+        }
     }
     else if( [_action isEqualToString:@"clear"] ) {
         const size_t removed = m_Storage->ClearCollection(_cid);
-        if( removed > 0 )
+        if( removed > 0 ) {
             [self showNotice:[NSString stringWithFormat:Loc(@"Cleared %zu item(s) · ⌘Z to Undo"), removed]];
+            [self.window makeFirstResponder:m_TableView];
+        }
     }
     else if( [_action isEqualToString:@"delete"] ) {
         m_Storage->DeleteCollection(_cid);
@@ -3124,6 +3132,27 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         PasteboardSupport::WriteURLSPBoard(items, NSPasteboard.generalPasteboard);
         [self showNotice:[NSString stringWithFormat:Loc(@"Copied %zu file(s)"), items.size()]];
     }
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)_item
+{
+    if( _item.action == @selector(undo:) )
+        return m_Storage && m_Storage->CanUndo();
+    if( _item.action == @selector(redo:) )
+        return m_Storage && m_Storage->CanRedo();
+    return YES;
+}
+
+- (IBAction)undo:(id) [[maybe_unused]] _sender
+{
+    if( m_Storage && m_Storage->Undo() )
+        [self showNotice:Loc(@"Undone")];
+}
+
+- (IBAction)redo:(id) [[maybe_unused]] _sender
+{
+    if( m_Storage && m_Storage->Redo() )
+        [self showNotice:Loc(@"Redone")];
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent *)_event
@@ -3455,8 +3484,10 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     cell.onRemoveClicked = ^(NSString *_path) {
       if( FileCollectorOverlay *const me = weak_self ) {
           const std::string p{_path.UTF8String};
-          if( me->m_Storage->RemovePaths(me->m_ActiveId, std::span<const std::string>{&p, 1}) > 0 )
+          if( me->m_Storage->RemovePaths(me->m_ActiveId, std::span<const std::string>{&p, 1}) > 0 ) {
               [me showNotice:Loc(@"Removed 1 item · ⌘Z to Undo")];
+              [me.window makeFirstResponder:me->m_TableView];
+          }
       }
     };
     return cell;

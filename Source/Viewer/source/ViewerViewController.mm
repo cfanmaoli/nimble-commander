@@ -17,6 +17,7 @@
 #include "History.h"
 #include <Base/SerialQueue.h>
 #include <Base/algo.h>
+#include <Base/dispatch_cpp.h>
 #include "Internal.h"
 #include <atomic>
 #include <fcntl.h>
@@ -331,6 +332,7 @@ struct BackgroundFileOpener {
     nc::viewer::History *m_History;
     nc::config::Config *m_Config;
     const nc::utility::ActionsShortcutsManager *m_Shortcuts;
+    nc::utility::ActionsShortcutsManager::ObservationTicket m_ShortcutsObservationToken;
     nc::utility::Encoding m_DetectedXAttrEncoding;
 
     // UI
@@ -359,6 +361,13 @@ struct BackgroundFileOpener {
         m_History = &_history;
         m_Config = &_config;
         m_Shortcuts = &_shortcuts;
+        __weak NCViewerViewController *const weak_self = self;
+        m_ShortcutsObservationToken = m_Shortcuts->ObserveChanges([weak_self] {
+            dispatch_to_main_queue([weak_self] {
+                if( NCViewerViewController *const strong_self = weak_self )
+                    [strong_self updateSearchNavigationTooltips];
+            });
+        });
         m_DetectedXAttrEncoding = nc::utility::Encoding::ENCODING_INVALID;
         m_AutomaticFileRefreshScheduled = false;
         m_LifecycleGeneration = std::make_shared<std::atomic_uint64_t>(0);
@@ -475,6 +484,7 @@ struct BackgroundFileOpener {
 {
     using namespace nc::viewer;
     dispatch_assert_main_queue();
+    m_ShortcutsObservationToken = {};
     Log::Debug("deallocating NCViewerViewController {}", nc::objc_bridge_cast<void>(self));
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [m_View removeObserver:self forKeyPath:@"verticalPositionPercentage"];
@@ -739,17 +749,35 @@ struct BackgroundFileOpener {
 
     sv.previousButton.target = self;
     sv.previousButton.action = @selector(onMainMenuPerformFindPreviousAction:);
-    sv.previousButton.toolTip = nc::viewer::localizable::ViewControllerFindPreviousTooltip();
 
     sv.nextButton.target = self;
     sv.nextButton.action = @selector(onMainMenuPerformFindNextAction:);
-    sv.nextButton.toolTip = nc::viewer::localizable::ViewControllerFindNextTooltip();
+    [self updateSearchNavigationTooltips];
 
     __weak NCViewerViewController *const weak_self = self;
     sv.onClose = [weak_self] {
         if( NCViewerViewController *const strong_self = weak_self )
             [strong_self onSearchViewClosed];
     };
+}
+
+- (void)updateSearchNavigationTooltips
+{
+    NCViewerSearchView *const sv = m_View.searchView;
+    if( sv == nil )
+        return;
+    auto format_tip = [&](NSString *_base, std::string_view _action) -> NSString * {
+        if( m_Shortcuts == nullptr )
+            return _base;
+        const auto shortcuts = m_Shortcuts->ShortcutsFromAction(_action);
+        if( !shortcuts || shortcuts->empty() )
+            return _base;
+        NSString *const pretty = shortcuts->front().PrettyString();
+        return pretty.length > 0 ? [NSString stringWithFormat:@"%@ (%@)", _base, pretty] : _base;
+    };
+    sv.previousButton.toolTip =
+        format_tip(nc::viewer::localizable::ViewControllerFindPreviousTooltip(), "menu.file.find_previous");
+    sv.nextButton.toolTip = format_tip(nc::viewer::localizable::ViewControllerFindNextTooltip(), "menu.file.find_next");
 }
 
 - (void)updateSearchPlaceholder
