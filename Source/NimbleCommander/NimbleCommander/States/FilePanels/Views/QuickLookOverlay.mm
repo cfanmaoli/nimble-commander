@@ -224,7 +224,12 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     std::chrono::steady_clock::time_point m_LastPreviewActivityTime;
     std::shared_ptr<std::atomic_ullong> m_FolderTicket;
     std::shared_ptr<std::atomic_bool> m_Closed;
+    void (^m_OnCloseRequested)();
+    void (^m_OnReturnFocusRequested)();
 }
+
+@synthesize onCloseRequested = m_OnCloseRequested;
+@synthesize onReturnFocusRequested = m_OnReturnFocusRequested;
 
 - (instancetype)initWithFrame:(NSRect)frameRect
                        bridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge
@@ -359,6 +364,8 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 {
     m_OwnerPanel = nil;
     [self shutdownPreviewResources];
+    m_OnCloseRequested = nil;
+    m_OnReturnFocusRequested = nil;
 }
 
 - (void)ensureQLView
@@ -798,14 +805,20 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 
 - (void)drawRect:(NSRect)dirtyRect
 {
-    [nc::CurrentTheme()->ViewerBackgroundColor() set];
-    NSRectFill(dirtyRect);
+    if( const auto theme = nc::CurrentTheme() ) {
+        [theme->ViewerBackgroundColor() set];
+        NSRectFill(dirtyRect);
+    }
 }
 
 - (void)keyDown:(NSEvent *)_event
 {
     if( _event.keyCode == 48 && (_event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) == 0 ) {
-        // Tab returns focus to the owner file panel when focus is inside the opposite-panel Viewer.
+        // Tab returns focus to the owner file panel when focus is inside the Viewer.
+        if( m_OnReturnFocusRequested != nil ) {
+            m_OnReturnFocusRequested();
+            return;
+        }
         if( PanelController *const owner = m_OwnerPanel ) {
             [owner.state switchFocusBetweenOppositeOverlayAndPanel];
             return;
@@ -823,6 +836,10 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     if( m_Viewer != nil && m_Viewer.view != nil && !m_Viewer.view.searchView.hidden ) {
         m_Viewer.view.searchView.hidden = true;
         [self.window makeFirstResponder:m_Viewer.view.keyboardResponder];
+        return;
+    }
+    if( m_OnCloseRequested != nil ) {
+        m_OnCloseRequested();
         return;
     }
     if( PanelController *const owner = m_OwnerPanel ) {

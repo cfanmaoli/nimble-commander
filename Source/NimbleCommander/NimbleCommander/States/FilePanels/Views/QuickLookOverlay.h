@@ -10,10 +10,21 @@ namespace nc::panel {
 class QuickLookVFSBridge;
 }
 
-@interface NCPanelQLOverlay : NSView <NCPanelPreview, NCPanelOverlay>
+NS_ASSUME_NONNULL_BEGIN
+
+@interface NCPanelQLOverlay : NSView <NCPanelPreview, NCPanelOverlay, NSMenuItemValidation>
+
+@property(nonatomic, copy, nullable) void (^onCloseRequested)();
+@property(nonatomic, copy, nullable) void (^onReturnFocusRequested)();
 
 - (instancetype)initWithFrame:(NSRect)frameRect
                        bridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge
                        config:(nc::config::Config &)_config;
 
+- (IBAction)onMainMenuPerformFindAction:(nullable id)_sender;
+- (IBAction)onMainMenuPerformFindNextAction:(nullable id)_sender;
+- (IBAction)onMainMenuPerformFindPreviousAction:(nullable id)_sender;
+
 @end
+
+NS_ASSUME_NONNULL_END

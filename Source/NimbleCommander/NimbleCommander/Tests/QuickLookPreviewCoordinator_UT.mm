@@ -1,6 +1,10 @@
 // Copyright (C) 2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include "Tests.h"
+#include <Config/ConfigImpl.h>
+#include <Config/NonPersistentOverwritesStorage.h>
+#include <NimbleCommander/States/FilePanels/Views/QuickLookOverlay.h>
+#include <NimbleCommander/States/FilePanels/Views/QuickLookPanel.h>
 #include <NimbleCommander/States/FilePanels/Views/QuickLookPreviewCoordinator.h>
 #include <NimbleCommander/States/FilePanels/Views/QuickLookVFSBridge.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
@@ -120,4 +124,93 @@ TEST_CASE(PREFIX "Unmount callback fires only when active native path is under m
 
     [coord releaseIfUnderMount:"/Volumes/USB"];
     CHECK(cleared_count == 1);
+}
+
+@interface NCPanelQLOverlay (FloatingPreviewTestAccess)
+- (void)teardownOverlay;
+@end
+
+TEST_CASE("NCPanelQLPanelAdaptor floating window hosts NCPanelQLOverlay and manages lifecycle")
+{
+    Fixture f;
+    nc::config::ConfigImpl config("{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>(""));
+    NCPanelQLPanelAdaptor *const adaptor = [[NCPanelQLPanelAdaptor alloc] initWithBridge:f.bridge config:config];
+    NSObject *const owner1 = [[NSObject alloc] init];
+    NSObject *const owner2 = [[NSObject alloc] init];
+
+    [adaptor showForOwner:owner1 parentWindow:nil];
+    CHECK(adaptor.isVisible);
+    CHECK(adaptor.owner == owner1);
+
+    NSPanel *const panel = [adaptor valueForKey:@"m_Panel"];
+    NCPanelQLOverlay *const old_overlay = [adaptor valueForKey:@"m_Overlay"];
+    REQUIRE(panel != nil);
+    REQUIRE(old_overlay != nil);
+    CHECK([panel isKindOfClass:NSPanel.class]);
+    CHECK(panel.floatingPanel);
+    CHECK(panel.hidesOnDeactivate);
+    CHECK(!panel.releasedWhenClosed);
+    CHECK([old_overlay isKindOfClass:NCPanelQLOverlay.class]);
+    CHECK(old_overlay.superview == panel.contentView);
+
+    [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, "/tmp/demo_report.pdf"} forPanel:nil];
+    CHECK([panel.title isEqualToString:@"demo_report.pdf"]);
+
+    [adaptor closeIfOwnedBy:owner2];
+    CHECK(adaptor.isVisible);
+    CHECK(adaptor.owner == owner1);
+
+    [adaptor closeIfOwnedBy:owner1];
+    CHECK(!adaptor.isVisible);
+    CHECK(adaptor.owner == nil);
+    CHECK([adaptor valueForKey:@"m_Overlay"] == nil);
+
+    [adaptor showForOwner:owner2 parentWindow:nil];
+    NCPanelQLOverlay *const new_overlay = [adaptor valueForKey:@"m_Overlay"];
+    REQUIRE(new_overlay != nil);
+    CHECK(new_overlay != old_overlay);
+    CHECK(adaptor.isVisible);
+    CHECK(adaptor.owner == owner2);
+
+    [adaptor close];
+    CHECK(!adaptor.isVisible);
+}
+
+TEST_CASE("NCPanelQLOverlay floating callbacks handle cancelOperation and Tab key")
+{
+    Fixture f;
+    nc::config::ConfigImpl config("{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>(""));
+    NCPanelQLOverlay *const overlay = [[NCPanelQLOverlay alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)
+                                                                       bridge:f.bridge
+                                                                       config:config];
+    __block int close_calls = 0;
+    __block int focus_calls = 0;
+    overlay.onCloseRequested = ^{
+      ++close_calls;
+    };
+    overlay.onReturnFocusRequested = ^{
+      ++focus_calls;
+    };
+
+    [overlay cancelOperation:nil];
+    CHECK(close_calls == 1);
+    CHECK(focus_calls == 0);
+
+    NSEvent *const tab_event = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                location:NSZeroPoint
+                                           modifierFlags:0
+                                               timestamp:0
+                                            windowNumber:0
+                                                 context:nil
+                                              characters:@"\t"
+                             charactersIgnoringModifiers:@"\t"
+                                               isARepeat:NO
+                                                 keyCode:48];
+    [overlay keyDown:tab_event];
+    CHECK(close_calls == 1);
+    CHECK(focus_calls == 1);
+
+    [overlay teardownOverlay];
+    CHECK(overlay.onCloseRequested == nil);
+    CHECK(overlay.onReturnFocusRequested == nil);
 }

@@ -34,7 +34,6 @@
 #include <Operations/Pool.h>
 #include <Operations/PoolViewController.h>
 #include "Views/QuickLookPanel.h"
-#include <Quartz/Quartz.h>
 #include "PanelAux.h"
 #include "PanelControllerPersistency.h"
 #include "Helpers/ClosedPanelsHistory.h"
@@ -502,6 +501,8 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
     [self updateTitle];
     m_LastFocusedPanelController = controller;
     [self synchronizeTerminalInOppositePanelWithPanel:controller];
+    if( m_QLPanelAdaptor.isVisible && m_QLPanelAdaptor.owner == self )
+        [controller updateAttachedQuickLook];
     [self markRestorableStateAsInvalid];
 }
 
@@ -753,6 +754,7 @@ static const std::string &SessionTag()
                                                  object:self.window];
     }
     else {
+        [m_QLPanelAdaptor closeIfOwnedBy:self];
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResizeNotification object:nil];
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
     }
@@ -772,6 +774,7 @@ static const std::string &SessionTag()
 
 - (void)windowStateWillClose
 {
+    [m_QLPanelAdaptor closeIfOwnedBy:self];
     [m_OverlayHost teardownAllOverlays];
 
     for( auto pc : m_LeftPanelControllers )
@@ -873,23 +876,20 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     if( const auto ql = [self quickLookOverlayForPanel:_panel make:false] )
         return ql;
 
+    if( m_QLPanelAdaptor.isVisible && m_QLPanelAdaptor.owner == self )
+        return _panel.isActive ? m_QLPanelAdaptor : nil;
+
+    if( !_make_if_absent )
+        return nil;
+
     if( ShowQuickLookAsFloatingPanel() ) {
         if( !_panel.isActive )
             return nil;
-
-        if( QLPreviewPanel.sharedPreviewPanelExists && QLPreviewPanel.sharedPreviewPanel.isVisible ) {
-            if( m_QLPanelAdaptor.owner == self )
-                return m_QLPanelAdaptor;
-        }
-
-        if( !_make_if_absent )
-            return nil;
-
-        [QLPreviewPanel.sharedPreviewPanel makeKeyAndOrderFront:nil];
+        [m_QLPanelAdaptor showForOwner:self parentWindow:self.window];
         return m_QLPanelAdaptor.owner == self ? m_QLPanelAdaptor : nil;
     }
     else {
-        return [self quickLookOverlayForPanel:_panel make:_make_if_absent];
+        return [self quickLookOverlayForPanel:_panel make:true];
     }
 }
 
@@ -1213,9 +1213,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 {
     [_panel cancelPreviewSizeCalculation];
     [m_OverlayHost dismissTransientOverlayForOwner:_panel];
-
-    if( QLPreviewPanel.sharedPreviewPanelExists && QLPreviewPanel.sharedPreviewPanel.isVisible )
-        [QLPreviewPanel.sharedPreviewPanel orderOut:nil];
+    [m_QLPanelAdaptor closeIfOwnedBy:self];
 }
 
 - (void)onShowTabsSettingChanged
@@ -1232,6 +1230,8 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 {
     m_SeparatorLine.borderColor = nc::CurrentTheme()->FilePanelsGeneralTopSeparatorColor();
     self.window.backgroundColor = nc::CurrentTheme()->FilePanelsGeneralOverlayColor();
+    if( m_QLPanelAdaptor.owner == self )
+        [m_QLPanelAdaptor applyTheme];
     [self setNeedsDisplay:true];
 }
 
@@ -1426,24 +1426,6 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     swap(m_LeftPanelControllers, m_RightPanelControllers);
     [m_SplitView swapViews];
     [self markRestorableStateAsInvalid];
-}
-
-- (BOOL)acceptsPreviewPanelControl:(QLPreviewPanel *) [[maybe_unused]] _panel
-{
-    return ShowQuickLookAsFloatingPanel();
-}
-
-- (void)beginPreviewPanelControl:(QLPreviewPanel *) [[maybe_unused]] _panel
-{
-    if( [m_QLPanelAdaptor registerExistingQLPreviewPanelFor:self] ) {
-        if( auto pc = self.activePanelController )
-            [pc updateAttachedQuickLook];
-    }
-}
-
-- (void)endPreviewPanelControl:(QLPreviewPanel *) [[maybe_unused]] _panel
-{
-    [m_QLPanelAdaptor unregisterExistingQLPreviewPanelFor:self];
 }
 
 - (void)attachPanel:(PanelController *)_pc

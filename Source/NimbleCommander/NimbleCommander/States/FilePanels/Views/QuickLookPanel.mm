@@ -1,21 +1,108 @@
 // Copyright (C) 2013-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public
 // License version 3.
 #include "QuickLookPanel.h"
-#include <Quartz/Quartz.h>
+#include "QuickLookOverlay.h"
+#include "QuickLookVFSBridge.h"
 #include "../MainWindowFilePanelState.h"
 #include "../PanelController.h"
-#include "../PanelView.h"
-#include "QuickLookPreviewCoordinator.h"
-#include "QuickLookVFSBridge.h"
 #include <Base/dispatch_cpp.h>
+#include <NimbleCommander/Core/Theming/Theme.h>
+#include <Utility/StringExtras.h>
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
 
-static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookHazardousExtensionsList";
+namespace {
+
+constexpr NSSize kDefaultFloatingSize = {.width = 760., .height = 560.};
+constexpr NSSize kMinimumFloatingSize = {.width = 520., .height = 400.};
+NSString *const g_FloatingFrameAutosaveName = @"NCFloatingPreviewWindow";
+
+NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
+{
+    if( !_path || _path.Path().empty() )
+        return NSLocalizedString(@"Preview", "Floating preview window title");
+    const auto filename = std::filesystem::path{_path.Path()}.filename().native();
+    const std::string &display = filename.empty() ? _path.Path() : filename;
+    NSString *const title = [NSString stringWithUTF8StdString:display];
+    return title.length > 0 ? title : NSLocalizedString(@"Preview", "Floating preview window title");
+}
+
+} // namespace
+
+@interface NCFloatingPreviewPanel : NSPanel <NSMenuItemValidation>
+@property(nonatomic, weak, nullable) NCPanelQLOverlay *overlay;
+@property(nonatomic, copy, nullable) void (^onSpaceCloseRequested)();
+@end
+
+@implementation NCFloatingPreviewPanel
+@synthesize overlay = _overlay;
+@synthesize onSpaceCloseRequested = _onSpaceCloseRequested;
+
+- (void)cancelOperation:(id)_sender
+{
+    if( NCPanelQLOverlay *const overlay = self.overlay ) {
+        [overlay cancelOperation:_sender];
+        return;
+    }
+    [self close];
+}
+
+- (void)sendEvent:(NSEvent *)_event
+{
+    if( _event.type == NSEventTypeKeyDown && _event.keyCode == 49 &&
+        (_event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) == 0 ) {
+        NSResponder *const fr = self.firstResponder;
+        if( ![fr isKindOfClass:NSText.class] && ![fr isKindOfClass:NSTextField.class] ) {
+            if( self.onSpaceCloseRequested != nil ) {
+                self.onSpaceCloseRequested();
+                return;
+            }
+        }
+    }
+    [super sendEvent:_event];
+}
+
+- (IBAction)onMainMenuPerformFindAction:(id)_sender
+{
+    if( NCPanelQLOverlay *const overlay = self.overlay )
+        [overlay onMainMenuPerformFindAction:_sender];
+}
+
+- (IBAction)onMainMenuPerformFindNextAction:(id)_sender
+{
+    if( NCPanelQLOverlay *const overlay = self.overlay )
+        [overlay onMainMenuPerformFindNextAction:_sender];
+}
+
+- (IBAction)onMainMenuPerformFindPreviousAction:(id)_sender
+{
+    if( NCPanelQLOverlay *const overlay = self.overlay )
+        [overlay onMainMenuPerformFindPreviousAction:_sender];
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)_item
+{
+    if( _item.action == @selector(onMainMenuPerformFindAction:) ||
+        _item.action == @selector(onMainMenuPerformFindNextAction:) ||
+        _item.action == @selector(onMainMenuPerformFindPreviousAction:) ) {
+        NCPanelQLOverlay *const overlay = self.overlay;
+        return overlay != nil && [overlay validateMenuItem:_item];
+    }
+    return true;
+}
+
+@end
 
 @implementation NCPanelQLPanelAdaptor {
-    NCQuickLookPreviewCoordinator *m_Coordinator;
-    NSURL *m_URL;
-    __weak id m_Owner;
+    NCFloatingPreviewPanel *m_Panel;
+    NCPanelQLOverlay *m_Overlay;
     nc::panel::QuickLookVFSBridge *m_VFSBridge;
+    nc::config::Config *m_Config;
+    __weak id m_Owner;
+    __weak NSWindow *m_ParentWindow;
+    __weak PanelController *m_LastPanel;
+    bool m_IsClosing;
 }
 
 - (instancetype)initWithBridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge config:(nc::config::Config &)_config
@@ -23,28 +110,10 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     self = [super init];
     if( self ) {
         m_VFSBridge = &_vfs_bridge;
-        m_Coordinator =
-            [[NCQuickLookPreviewCoordinator alloc] initWithBridge:_vfs_bridge
-                                          hazardousExtensionsList:_config.GetString(g_HazardousExtensionsList)];
-        __weak NCPanelQLPanelAdaptor *const weak_self = self;
-        m_Coordinator.onUnmountClear = ^{
-          if( NCPanelQLPanelAdaptor *const main_me = weak_self )
-              [main_me setPreviewURL:nil];
-        };
+        m_Config = &_config;
+        m_IsClosing = false;
     }
     return self;
-}
-
-- (void)dealloc
-{
-    [m_Coordinator close];
-}
-
-- (void)clearPreview
-{
-    dispatch_assert_main_queue();
-    [self setPreviewURL:nil];
-    [m_Coordinator clear];
 }
 
 - (instancetype)init
@@ -53,81 +122,196 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     return nil;
 }
 
+- (void)dealloc
+{
+    m_Panel.delegate = nil;
+    m_Panel.onSpaceCloseRequested = nil;
+    [self teardownOverlay];
+}
+
+- (void)ensurePanelWithParentWindow:(NSWindow *)_parent_window
+{
+    if( m_Panel != nil )
+        return;
+
+    NCFloatingPreviewPanel *const panel = [[NCFloatingPreviewPanel alloc]
+        initWithContentRect:NSMakeRect(0., 0., kDefaultFloatingSize.width, kDefaultFloatingSize.height)
+                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
+                    backing:NSBackingStoreBuffered
+                      defer:true];
+    panel.floatingPanel = true;
+    panel.hidesOnDeactivate = true;
+    panel.releasedWhenClosed = false;
+    panel.allowsToolTipsWhenApplicationIsInactive = false;
+    panel.minSize = kMinimumFloatingSize;
+    panel.title = NSLocalizedString(@"Preview", "Floating preview window title");
+    panel.delegate = self;
+
+    if( ![panel setFrameUsingName:g_FloatingFrameAutosaveName] ) {
+        NSScreen *const screen = _parent_window.screen ?: NSScreen.mainScreen;
+        if( screen != nil ) {
+            const NSRect visible = screen.visibleFrame;
+            const CGFloat width = std::min(kDefaultFloatingSize.width, visible.size.width);
+            const CGFloat height = std::min(kDefaultFloatingSize.height, visible.size.height);
+            const NSRect anchor = _parent_window != nil ? _parent_window.frame : visible;
+            CGFloat origin_x = std::floor(NSMidX(anchor) - (width * 0.5));
+            CGFloat origin_y = std::floor(NSMidY(anchor) - (height * 0.5));
+            origin_x = std::clamp(origin_x, visible.origin.x, NSMaxX(visible) - width);
+            origin_y = std::clamp(origin_y, visible.origin.y, NSMaxY(visible) - height);
+            [panel setFrame:NSMakeRect(origin_x, origin_y, width, height) display:false];
+        }
+        else {
+            [panel center];
+        }
+    }
+    panel.frameAutosaveName = g_FloatingFrameAutosaveName;
+
+    __weak NCPanelQLPanelAdaptor *const weak_self = self;
+    panel.onSpaceCloseRequested = ^{
+      if( NCPanelQLPanelAdaptor *const me = weak_self )
+          [me closeAndRestoreFocus];
+    };
+
+    m_Panel = panel;
+    [self applyTheme];
+}
+
+- (void)ensureOverlay
+{
+    if( m_Overlay != nil )
+        return;
+
+    NSView *const content = m_Panel.contentView;
+    NCPanelQLOverlay *const overlay = [[NCPanelQLOverlay alloc] initWithFrame:content.bounds
+                                                                       bridge:*m_VFSBridge
+                                                                       config:*m_Config];
+    overlay.translatesAutoresizingMaskIntoConstraints = false;
+    [content addSubview:overlay];
+    [NSLayoutConstraint activateConstraints:@[
+        [overlay.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [overlay.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [overlay.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [overlay.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+    ]];
+
+    __weak NCPanelQLPanelAdaptor *const weak_self = self;
+    overlay.onCloseRequested = ^{
+      if( NCPanelQLPanelAdaptor *const me = weak_self )
+          [me closeAndRestoreFocus];
+    };
+    overlay.onReturnFocusRequested = ^{
+      if( NCPanelQLPanelAdaptor *const me = weak_self )
+          [me restoreFocusToParent];
+    };
+
+    m_Overlay = overlay;
+    m_Panel.overlay = overlay;
+}
+
+- (void)showForOwner:(id)_owner parentWindow:(nullable NSWindow *)_parent_window
+{
+    dispatch_assert_main_queue();
+    [self ensurePanelWithParentWindow:_parent_window];
+    [self ensureOverlay];
+    m_Owner = _owner;
+    m_ParentWindow = _parent_window;
+    [m_Panel orderFront:nil];
+}
+
 - (void)previewVFSItem:(const nc::vfs::VFSPath &)_path forPanel:(PanelController *)_panel
 {
     dispatch_assert_main_queue();
-
-    if( !_path.Host() || _path.Path().empty() ) {
-        [self clearPreview];
+    if( !self.isVisible || m_Overlay == nil )
         return;
-    }
-
-    uint32_t unix_flags = 0;
-    bool has_flags = false;
-    if( _path.Host()->IsNativeFS() && _panel != nil ) {
-        const auto item = _panel.view.item;
-        if( item && item.Host() == _path.Host() && item.Path() == _path.Path() ) {
-            unix_flags = item.UnixFlags();
-            has_flags = true;
-        }
-    }
-
-    if( [m_Coordinator isRedundantForPath:_path.Path() host:_path.Host() unixFlags:unix_flags hasFlags:has_flags] )
-        return;
-
-    const bool rapid_scrub = [m_Coordinator notePreviewSwitchAndCheckRapidScrub];
-    // Owned copy required: ObjC++ blocks capture C++ references by address, which dangles asynchronously.
-    // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
-    const std::string path_str = _path.Path();
-    __weak NCPanelQLPanelAdaptor *const weak_self = self;
-    [m_Coordinator resolvePreviewForPath:path_str
-                                    host:_path.Host()
-                               unixFlags:unix_flags
-                                hasFlags:has_flags
-                                debounce:rapid_scrub
-                              completion:^(NCQuickLookPreviewOutcome _outcome, NSURL *_url) {
-                                NCPanelQLPanelAdaptor *const main_me = weak_self;
-                                if( main_me == nil )
-                                    return;
-                                if( [main_me->m_Coordinator consumeHazardousResetNeeded] )
-                                    [main_me setPreviewURL:nil];
-
-                                if( _outcome == NCQuickLookPreviewOutcome::ReadyNativeURL ||
-                                    _outcome == NCQuickLookPreviewOutcome::ReadyVFSURL ) {
-                                    [main_me setPreviewURL:_url];
-                                    if( _url != nil )
-                                        [main_me->m_Coordinator markPreviewCommittedAtPath:path_str];
-                                }
-                                else {
-                                    [main_me setPreviewURL:nil];
-                                }
-                              }];
+    m_LastPanel = _panel;
+    m_Panel.title = TitleForPreviewPath(_path);
+    [m_Overlay previewVFSItem:_path forPanel:_panel];
 }
 
-- (bool)registerExistingQLPreviewPanelFor:(id)_controller
+- (bool)isVisible
 {
-    if( !QLPreviewPanel.sharedPreviewPanelExists )
-        return false;
-    auto ql_panel = QLPreviewPanel.sharedPreviewPanel;
-
-    if( ql_panel.currentController != _controller )
-        return false;
-
-    m_Owner = _controller;
-    ql_panel.dataSource = self;
-    ql_panel.delegate = self;
-    return true;
+    return m_Panel != nil && m_Panel.isVisible;
 }
 
-- (bool)unregisterExistingQLPreviewPanelFor:(id)_controller
+- (void)applyTheme
 {
-    if( _controller != m_Owner )
-        return false;
+    if( m_Panel == nil )
+        return;
+    if( const auto theme = nc::CurrentTheme() ) {
+        m_Panel.appearance = theme->Appearance();
+        m_Panel.backgroundColor = theme->ViewerBackgroundColor();
+    }
+}
 
+- (void)teardownOverlay
+{
+    m_Panel.overlay = nil;
+    if( m_Overlay != nil ) {
+        [m_Overlay teardownOverlay];
+        [m_Overlay removeFromSuperview];
+        m_Overlay = nil;
+    }
     m_Owner = nil;
-    [self clearPreview];
+    m_LastPanel = nil;
+}
 
-    return true;
+- (void)restoreFocusToParent
+{
+    NSWindow *const parent = m_ParentWindow;
+    PanelController *const panel = m_LastPanel;
+    if( parent != nil && parent.isVisible )
+        [parent makeKeyAndOrderFront:nil];
+    if( panel != nil )
+        [panel.state ActivatePanelByController:panel];
+}
+
+- (void)closeAndRestoreFocus
+{
+    dispatch_assert_main_queue();
+    NSWindow *const parent = m_ParentWindow;
+    PanelController *const panel = m_LastPanel;
+    [self close];
+    if( parent != nil && parent.isVisible )
+        [parent makeKeyAndOrderFront:nil];
+    if( panel != nil )
+        [panel.state ActivatePanelByController:panel];
+}
+
+- (void)close
+{
+    dispatch_assert_main_queue();
+    if( m_IsClosing )
+        return;
+    m_IsClosing = true;
+    if( m_Panel != nil && m_Panel.isVisible )
+        [m_Panel orderOut:nil];
+    [self teardownOverlay];
+    m_ParentWindow = nil;
+    m_IsClosing = false;
+}
+
+- (void)closeIfOwnedBy:(id)_owner
+{
+    if( _owner != nil && m_Owner == _owner )
+        [self close];
+}
+
+- (void)windowWillClose:(NSNotification *) [[maybe_unused]] _note
+{
+    if( m_IsClosing )
+        return;
+    m_IsClosing = true;
+    const bool was_key = m_Panel != nil && m_Panel.isKeyWindow;
+    NSWindow *const parent = m_ParentWindow;
+    PanelController *const panel = m_LastPanel;
+    [self teardownOverlay];
+    m_ParentWindow = nil;
+    m_IsClosing = false;
+    if( was_key && parent != nil && parent.isVisible ) {
+        [parent makeKeyAndOrderFront:nil];
+        if( panel != nil )
+            [panel.state ActivatePanelByController:panel];
+    }
 }
 
 - (__weak id)owner
@@ -138,37 +322,6 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 - (nc::panel::QuickLookVFSBridge &)bridge
 {
     return *m_VFSBridge;
-}
-
-- (NSInteger)numberOfPreviewItemsInPreviewPanel:(QLPreviewPanel *) [[maybe_unused]] _panel
-{
-    return m_URL ? 1 : 0;
-}
-
-- (id<QLPreviewItem>)previewPanel:(QLPreviewPanel *) [[maybe_unused]] _panel previewItemAtIndex:(NSInteger)index
-{
-    return index == 0 ? m_URL : nil;
-}
-
-- (void)setPreviewURL:(NSURL *)_url
-{
-    if( _url == m_URL )
-        return;
-
-    m_URL = _url;
-    [QLPreviewPanel.sharedPreviewPanel reloadData];
-}
-
-- (BOOL)previewPanel:(QLPreviewPanel *) [[maybe_unused]] _panel handleEvent:(NSEvent *)event
-{
-    if( event.type == NSEventTypeKeyDown ) {
-        auto main_wnd = NSApp.mainWindow;
-        if( main_wnd && main_wnd.visible ) {
-            [main_wnd.firstResponder keyDown:event];
-            return true;
-        }
-    }
-    return false;
 }
 
 @end
