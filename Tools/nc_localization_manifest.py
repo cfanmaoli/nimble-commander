@@ -30,7 +30,7 @@ SKIPPED_TABLES = {"InfoPlist"}
 
 
 # keys of interface-file strings look like "ftk-l8-B5i.title" - the object id plus the property
-XIB_KEY = re.compile(r"^(?P<object>[A-Za-z0-9]{3}-[A-Za-z0-9]{2}-[A-Za-z0-9]{3})\\.(?P<prop>[A-Za-z]+)$")
+XIB_KEY = re.compile(r"^(?P<object>[A-Za-z0-9]{3}-[A-Za-z0-9]{2}-[A-Za-z0-9]{3})\.(?P<prop>[A-Za-z]+)$")
 
 
 def xib_literal(xib_path, object_id, prop):
@@ -45,11 +45,11 @@ def xib_literal(xib_path, object_id, prop):
             text = handle.read()
     except OSError:
         return None
-    element = re.search(r'<[^>]*\\bid="%s"[^>]*>' % re.escape(object_id), text)
+    element = re.search(r'<[^>]*\bid="%s"[^>]*>' % re.escape(object_id), text)
     if element is None:
         return None
     tag = element.group(0)
-    attribute = re.search(r'\\b%s="([^"]*)"' % re.escape(prop), tag)
+    attribute = re.search(r'\b%s="([^"]*)"' % re.escape(prop), tag)
     if attribute is not None:
         return attribute.group(1)
     child = re.search(r'<string key="%s">(.*?)</string>' % re.escape(prop), text, re.S)

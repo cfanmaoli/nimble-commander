@@ -17,23 +17,6 @@
           }
         }
       }
-    },
-    "INSTALL_HELPER_APP_PROMPT" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Please authenticate as an Administrator to allow NC Fork install additional components."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请以管理员身份进行认证，以允许 NC Fork 安装附加组件。"
-          }
-        }
-      }
     }
   },
   "version" : "1.0"

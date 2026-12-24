@@ -3795,6 +3795,23 @@
           }
         }
       }
+    },
+    "… (%zu more)": {
+      "comment": "Autocomplete overflow indicator",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "… (%zu more)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "…（另 %zu 项）"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

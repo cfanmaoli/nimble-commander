@@ -45,23 +45,6 @@
         }
       }
     },
-    "%zu differences": {
-      "comment": "Deep folder comparison summary",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%zu differences"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%zu 处差异"
-          }
-        }
-      }
-    },
     "%zu files": {
       "comment": "Synchronize Folders: count",
       "localizations": {
@@ -135,28 +118,6 @@
         }
       }
     },
-    "%zu items will be left alone: special files, or pairs whose names differ only in case or Unicode form.": {
-      "comment": "Deep folder comparison copy confirmation",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将跳过 %zu 个项目：特殊文件，或名称仅在大小写/Unicode 形式上不同的成对项目。"
-          }
-        }
-      }
-    },
-    "%zu to the right, %zu to the left. Items missing on the other side are copied unless something with that name appeared meanwhile; newer files replace older ones only; for files of the same date and changed links you'll be asked.": {
-      "comment": "Deep folder comparison sync confirmation",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "向右复制 %zu 项，向左复制 %zu 项。另一侧缺失的项目将在同名项未新出现时复制；仅以较新文件替换较旧文件；修改时间相同的文件与变更的符号链接将逐一询问。"
-          }
-        }
-      }
-    },
     "%zu+ items (%zu+ folders, %zu+ files)": {
       "localizations": {
         "en": {
@@ -207,23 +168,6 @@
         }
       }
     },
-    "1 difference": {
-      "comment": "Deep folder comparison summary",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "1 difference"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 处差异"
-          }
-        }
-      }
-    },
     "1 item": {
       "comment": "Summary label for 1 item in File Collector",
       "localizations": {
@@ -231,17 +175,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 项"
-          }
-        }
-      }
-    },
-    "1 item will be left alone: a special file, or a pair whose names differ only in case or Unicode form.": {
-      "comment": "Deep folder comparison copy confirmation",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将跳过 1 个项目：特殊文件，或名称仅在大小写/Unicode 形式上不同的成对项目。"
           }
         }
       }
@@ -488,17 +421,6 @@
         }
       }
     },
-    "Also compare contents of files with equal date and size": {
-      "comment": "Deep folder comparison option",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同时比较日期和大小相同的文件内容"
-          }
-        }
-      }
-    },
     "App:": {
       "comment": "Brief System Information app label title",
       "localizations": {
@@ -517,6 +439,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "管理员模式需要系统批准"
+          }
+        }
+      }
+    },
+    "Are you sure you want to create %zu symbolic links?": {
+      "comment": "Confirmation dialog title when creating many symlinks via drag",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Are you sure you want to create %zu symbolic links?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确定要创建 %zu 个符号链接吗？"
           }
         }
       }
@@ -793,17 +732,6 @@
         }
       }
     },
-    "Can't open %@: %@": {
-      "comment": "Command line open error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法打开 %@：%@"
-          }
-        }
-      }
-    },
     "Cancel": {
       "localizations": {
         "zh-Hans": {
@@ -893,17 +821,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "请检查 NC Fork“设置 → 终端”中的 shell 路径。"
-          }
-        }
-      }
-    },
-    "Choose /bin/zsh, bash or tcsh in NC Fork Settings → Terminal.": {
-      "comment": "Command line unsupported shell error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请在 NC Fork“设置 → 终端”中选择 /bin/zsh、bash 或 tcsh。"
           }
         }
       }
@@ -1100,17 +1017,6 @@
         }
       }
     },
-    "Closing this window will terminate the running processes: ": {
-      "comment": "Informing when closing with running terminal processes",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭此窗口将终止正在运行的进程："
-          }
-        }
-      }
-    },
     "Cloud-only file (not downloaded locally).": {
       "comment": "QuickLook status for dataless cloud file",
       "localizations": {
@@ -1245,28 +1151,6 @@
         }
       }
     },
-    "Commands can't run in this folder: its path contains a line break or another control character.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法在此目录运行命令：路径包含换行符或其他控制字符。"
-          }
-        }
-      }
-    },
-    "Commands run only in folders on this Mac, not in an archive, on a server or in search results.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命令仅可在本地目录中运行，不能在压缩包、远程服务器或搜索结果中运行。"
-          }
-        }
-      }
-    },
     "Compare": {
       "comment": "Synchronize Folders: button",
       "localizations": {
@@ -1280,23 +1164,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "比较"
-          }
-        }
-      }
-    },
-    "Compare Folders in Detail": {
-      "comment": "Deep folder comparison window title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Compare Folders in Detail"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "详细比较文件夹"
           }
         }
       }
@@ -1443,16 +1310,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "覆盖已有文件前询问"
-          }
-        }
-      }
-    },
-    "Conflicts (%@)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "冲突 (%@)"
           }
         }
       }
@@ -1650,28 +1507,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "拷贝"
-          }
-        }
-      }
-    },
-    "Copy %zu items?": {
-      "comment": "Deep folder comparison confirm title",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要复制 %zu 个项目吗？"
-          }
-        }
-      }
-    },
-    "Copy 1 item?": {
-      "comment": "Deep folder comparison confirm title",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要复制 1 个项目吗？"
           }
         }
       }
@@ -1879,17 +1714,6 @@
         }
       }
     },
-    "Copy to Right →": {
-      "comment": "Deep folder comparison action button",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "复制到右侧 →"
-          }
-        }
-      }
-    },
     "Copy →": {
       "comment": "Footer button to copy collected items to opposite panel",
       "localizations": {
@@ -1897,28 +1721,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制 →"
-          }
-        }
-      }
-    },
-    "Copying was stopped. Rescan to see the current state.": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "复制已停止。请重新扫描以查看当前状态。"
-          }
-        }
-      }
-    },
-    "Copying…": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在复制…"
           }
         }
       }
@@ -1970,6 +1772,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法导入设置"
+          }
+        }
+      }
+    },
+    "Create Links": {
+      "comment": "Confirm button for creating many symlinks",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Links"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建链接"
           }
         }
       }
@@ -2210,34 +2029,6 @@
         }
       }
     },
-    "Differences": {
-      "comment": "Deep folder comparison column",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Differences"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "差异"
-          }
-        }
-      }
-    },
-    "Different content": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "内容不同"
-          }
-        }
-      }
-    },
     "Different content (click to choose direction)": {
       "comment": "Synchronize Folders: action tooltip",
       "localizations": {
@@ -2268,39 +2059,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "项目类型不同（无法自动复制）"
-          }
-        }
-      }
-    },
-    "Different kind": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "类型不同"
-          }
-        }
-      }
-    },
-    "Different link target": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "链接目标不同"
-          }
-        }
-      }
-    },
-    "Different size": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "大小不同"
           }
         }
       }
@@ -2378,17 +2136,6 @@
         }
       }
     },
-    "Do you want to close this window?": {
-      "comment": "Asking to close window with processes running",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要关闭此窗口吗？"
-          }
-        }
-      }
-    },
     "Do you want to delete tag “%@”?": {
       "comment": "Alert shown when a user removes a tag",
       "localizations": {
@@ -2433,26 +2180,13 @@
         }
       }
     },
-    "Dropbox connection error:": {
-      "comment": "Showing error when connecting to Dropbox service",
-      "extractionState": "stale",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dropbox 连接错误："
-          }
-        }
-      },
-      "shouldTranslate": false
-    },
     "Duplicate": {
       "comment": "Confirm button when duplicating many items",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "创建副本"
+            "value": "复制"
           }
         }
       }
@@ -2771,17 +2505,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "部分项目放回原处失败。"
-          }
-        }
-      }
-    },
-    "Failed to retreive Finder's Favorites": {
-      "comment": "Showing an error when NC isn't able to get Finder Favorites",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法获取访达的收藏夹"
           }
         }
       }
@@ -3293,17 +3016,6 @@
         }
       }
     },
-    "Folder or file to go to, or !command to run in the terminal": {
-      "comment": "Command line placeholder",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "输入要前往的目录或文件，或输入 !命令 在终端运行"
-          }
-        }
-      }
-    },
     "Folders": {
       "extractionState": "manual",
       "localizations": {
@@ -3543,23 +3255,6 @@
         }
       }
     },
-    "Hide Command Line": {
-      "comment": "Menu item title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Hide Command Line"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏命令行"
-          }
-        }
-      }
-    },
     "Hide File Collector": {
       "comment": "Menu item title for hiding the file collector",
       "localizations": {
@@ -3567,17 +3262,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐藏文件收集箱"
-          }
-        }
-      }
-    },
-    "Hide Panels": {
-      "comment": "Menu item for hiding panels",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏面板"
           }
         }
       }
@@ -3600,23 +3284,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐藏终端"
-          }
-        }
-      }
-    },
-    "Hide Terminal in Opposite Panel": {
-      "comment": "Menu item title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Hide Terminal in Opposite Panel"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏对侧面板终端"
           }
         }
       }
@@ -3935,17 +3602,6 @@
         }
       }
     },
-    "Left: %@": {
-      "comment": "Deep folder comparison header",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "左侧：%@"
-          }
-        }
-      }
-    },
     "Line %llu · %@ match: ": {
       "comment": "Find files content preview prefix (singular)",
       "extractionState": "manual",
@@ -4074,18 +3730,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在子目录中查找"
-          }
-        }
-      }
-    },
-    "Mac Model:": {
-      "comment": "Brief System Information mac model label title",
-      "extractionState": "stale",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac 型号："
           }
         }
       }
@@ -4492,17 +4136,6 @@
         }
       }
     },
-    "Name clash": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "名称冲突"
-          }
-        }
-      }
-    },
     "Name clash (case or Unicode conflict)": {
       "comment": "Synchronize Folders: action tooltip",
       "localizations": {
@@ -4637,28 +4270,6 @@
         }
       }
     },
-    "Newer left": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "左侧较新"
-          }
-        }
-      }
-    },
-    "Newer right": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "右侧较新"
-          }
-        }
-      }
-    },
     "No": {
       "localizations": {
         "zh-Hans": {
@@ -4692,23 +4303,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "未找到 Nimble Commander 的设置"
-          }
-        }
-      }
-    },
-    "No differences": {
-      "comment": "Deep folder comparison summary",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "No differences"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无差异"
           }
         }
       }
@@ -4757,17 +4351,6 @@
         }
       }
     },
-    "No such folder or file: %@": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "找不到目录或文件：%@"
-          }
-        }
-      }
-    },
     "No valid items to transfer.": {
       "comment": "Notice when all selected items are missing",
       "localizations": {
@@ -4775,17 +4358,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有可操作的有效条目。"
-          }
-        }
-      }
-    },
-    "None of these rows can be copied in this direction. Items that are newer on the other side, items of different kinds, name clashes, unreadable items, special files and pairs whose names differ only in case or Unicode form are never copied.": {
-      "comment": "Deep folder comparison nothing to copy detail",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前方向没有可复制的项目。另一侧较新的文件、类型不同的项、名称冲突项、不可读项、特殊文件以及名称仅在大小写或 Unicode 形式上不同的项目不会被复制。"
           }
         }
       }
@@ -4813,17 +4385,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "尚未计算"
-          }
-        }
-      }
-    },
-    "Nothing to copy": {
-      "comment": "Deep folder comparison alert title",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有可复制的项目"
           }
         }
       }
@@ -4858,28 +4419,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "未作任何修改。请重新点击“比较”后再试。\n首个变更项目：%@"
-          }
-        }
-      }
-    },
-    "Nothing was copied": {
-      "comment": "Deep folder comparison alert title",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未复制任何内容"
-          }
-        }
-      }
-    },
-    "Nothing was copied. Rescan and try again. First changed item: %@": {
-      "comment": "Deep folder comparison alert detail",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未复制任何内容。请重新扫描后再试。首个发生变化的项：%@"
           }
         }
       }
@@ -4928,17 +4467,6 @@
         }
       }
     },
-    "One panel shows the same folder as the other, or a folder inside it.": {
-      "comment": "Deep folder comparison refusal",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "两个面板显示的是同一目录，或其中一个位于另一个目录内部。"
-          }
-        }
-      }
-    },
     "One path points to the same folder as the other, or a folder inside it.": {
       "comment": "Synchronize Folders: refusing to synchronize nested folders",
       "localizations": {
@@ -4956,17 +4484,6 @@
         }
       }
     },
-    "Only left": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅左侧存在"
-          }
-        }
-      }
-    },
     "Only local or mounted files can be added to the File Collector.": {
       "comment": "Notice when dropping unsupported non-local VFS items",
       "localizations": {
@@ -4974,17 +4491,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "仅支持添加本地或已挂载卷中的文件。"
-          }
-        }
-      }
-    },
-    "Only right": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅右侧存在"
           }
         }
       }
@@ -5121,6 +4627,23 @@
     "Opening a large number of items at once may slow down your Mac.": {
       "comment": "Confirmation dialog body when opening many selected items at once",
       "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一次打开大量项目可能会导致 Mac 变慢。"
+          }
+        }
+      }
+    },
+    "Opening many items at once may slow down your Mac.": {
+      "comment": "Confirmation dialog body when opening many collected items at once",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening many items at once may slow down your Mac."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -5400,13 +4923,36 @@
         }
       }
     },
-    "Preparing to copy…": {
-      "comment": "Deep folder comparison status",
+    "Preview": {
+      "comment": "Floating preview window title",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在准备复制…"
+            "value": "预览"
+          }
+        }
+      }
+    },
+    "Preview unavailable for this remote or archive item.": {
+      "comment": "QuickLook status when VFS preview cannot be extracted",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview unavailable for this remote or archive item."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法预览此远程或压缩包项目。"
           }
         }
       }
@@ -5645,23 +5191,6 @@
         }
       }
     },
-    "Rescan": {
-      "comment": "Deep folder comparison button",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Rescan"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新扫描"
-          }
-        }
-      }
-    },
     "Reset to Default Favorites": {
       "extractionState": "manual",
       "localizations": {
@@ -5814,17 +5343,6 @@
         }
       }
     },
-    "Right: %@": {
-      "comment": "Deep folder comparison header",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "右侧：%@"
-          }
-        }
-      }
-    },
     "Run Anyway": {
       "comment": "Confirm running a quarantined file in terminal",
       "localizations": {
@@ -5921,23 +5439,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "“%@”的 SSH 提示"
-          }
-        }
-      }
-    },
-    "Same": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Same"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "相同"
           }
         }
       }
@@ -6261,23 +5762,6 @@
         }
       }
     },
-    "Show Command Line": {
-      "comment": "Menu item title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Show Command Line"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示命令行"
-          }
-        }
-      }
-    },
     "Show File Collector": {
       "comment": "Menu item title for showing the file collector",
       "localizations": {
@@ -6285,17 +5769,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示文件收集箱"
-          }
-        }
-      }
-    },
-    "Show Panels": {
-      "comment": "Menu item for showing panels",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示面板"
           }
         }
       }
@@ -6318,23 +5791,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示终端"
-          }
-        }
-      }
-    },
-    "Show Terminal in Opposite Panel": {
-      "comment": "Menu item title",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Show Terminal in Opposite Panel"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在对侧面板显示终端"
           }
         }
       }
@@ -6431,17 +5887,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示将从右复制到左的文件 (←)"
-          }
-        }
-      }
-    },
-    "Show identical items": {
-      "comment": "Deep folder comparison checkbox",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示相同项目"
           }
         }
       }
@@ -6656,17 +6101,6 @@
         }
       }
     },
-    "Special file": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "特殊文件"
-          }
-        }
-      }
-    },
     "Specify a regular expression to match filenames with. (^M)": {
       "comment": "Tooltip for a regex filename match",
       "localizations": {
@@ -6685,23 +6119,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Spotlight 搜索不可用，可直接输入文件夹路径。"
-          }
-        }
-      }
-    },
-    "Status": {
-      "comment": "Deep folder comparison column",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Status"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "状态"
           }
         }
       }
@@ -6824,17 +6241,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在选中项与面板文件夹之间切换"
-          }
-        }
-      }
-    },
-    "Sync Both Ways": {
-      "comment": "Deep folder comparison button",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "双向同步"
           }
         }
       }
@@ -7042,17 +6448,6 @@
         }
       }
     },
-    "Terminate and Close": {
-      "comment": "User confirmation on message box",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终止并关闭"
-          }
-        }
-      }
-    },
     "The application has running operations. Do you want to stop all operations and quit?": {
       "comment": "Asking user for quitting app with activity",
       "localizations": {
@@ -7060,72 +6455,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "应用程序有正在运行的操作。是否要停止所有操作并退出？"
-          }
-        }
-      }
-    },
-    "The command and the folder's path together are too long for the terminal.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命令与目录路径总长度超出终端限制。"
-          }
-        }
-      }
-    },
-    "The command contains a line break, a tab or another control character.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命令包含换行符、制表符或其他控制字符。"
-          }
-        }
-      }
-    },
-    "The command is too long.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命令过长。"
-          }
-        }
-      }
-    },
-    "The comparison failed: %@": {
-      "comment": "Deep folder comparison error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "比较失败：%@"
-          }
-        }
-      }
-    },
-    "The copy buttons act on the selected rows, or on all listed rows if none is selected.": {
-      "comment": "Deep folder comparison hint",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "复制按钮作用于选中的行；若未选中任何行，则作用于列表中的全部项。"
-          }
-        }
-      }
-    },
-    "The copy could not be started": {
-      "comment": "Deep folder comparison alert title",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法启动复制"
           }
         }
       }
@@ -7181,17 +6510,6 @@
         }
       }
     },
-    "The folders changed before copying": {
-      "comment": "Deep folder comparison alert title",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "复制前文件夹内容已变化"
-          }
-        }
-      }
-    },
     "The folders changed before synchronizing": {
       "comment": "Synchronize Folders: alert",
       "localizations": {
@@ -7231,28 +6549,6 @@
         }
       }
     },
-    "The full-window terminal is busy: a program is running in it, or it is changing its folder.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全窗口终端正忙：有程序正在运行或正在切换目录。"
-          }
-        }
-      }
-    },
-    "The full-window terminal may have pending input. Press Ctrl+C at its prompt.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全窗口终端可能有未提交的输入，请在其提示符处按 Ctrl+C。"
-          }
-        }
-      }
-    },
     "The item was restored, but the copy in the Trash couldn't be removed.": {
       "comment": "Message text when a put-back restored the item but the trash copy stayed behind",
       "localizations": {
@@ -7270,17 +6566,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "这些项目正在被移回它们原来的位置。"
-          }
-        }
-      }
-    },
-    "The line contains a character that can't be used.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "该行包含无法使用的字符。"
           }
         }
       }
@@ -7318,17 +6603,6 @@
         }
       }
     },
-    "The path contains a line break, a tab or another control character.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "路径包含换行符、制表符或其他控制字符。"
-          }
-        }
-      }
-    },
     "The put back was cancelled.": {
       "localizations": {
         "zh-Hans": {
@@ -7357,67 +6631,12 @@
         }
       }
     },
-    "The remaining copies could not be started": {
-      "comment": "Deep folder comparison alert title",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法启动其余复制任务"
-          }
-        }
-      }
-    },
     "The selected items are %@ in size.\nAre you sure you want to open them?": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "所选内容的大小为 %@。\n确定要打开它们吗？"
-          }
-        }
-      }
-    },
-    "The terminal below the panels may have pending input. Press Ctrl+C at its prompt.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "面板下方终端可能有未提交的输入，请在其提示符处按 Ctrl+C。"
-          }
-        }
-      }
-    },
-    "The terminal didn't get ready to run the command.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终端未能就绪以运行该命令。"
-          }
-        }
-      }
-    },
-    "The terminal in the other panel may have pending input. Press Ctrl+C at its prompt.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "对侧面板终端可能有未提交的输入，请在其提示符处按 Ctrl+C。"
-          }
-        }
-      }
-    },
-    "The terminal runs tcsh in another folder, and tcsh can't safely change the folder first. Switch the terminal to this folder and try again.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终端正在另一个目录运行 tcsh，无法安全地先切换目录。请先将终端切到当前目录后再试。"
           }
         }
       }
@@ -7473,17 +6692,6 @@
         }
       }
     },
-    "These folders can't be compared in detail": {
-      "comment": "Deep folder comparison alert title",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法详细比较这些文件夹"
-          }
-        }
-      }
-    },
     "These folders can't be synchronized": {
       "comment": "Synchronize Folders: refusing to synchronize nested folders",
       "localizations": {
@@ -7519,17 +6727,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此操作不可撤销。"
-          }
-        }
-      }
-    },
-    "This version of NC Fork can't run commands.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前版本的 NC Fork 不支持运行命令。"
           }
         }
       }
@@ -7678,28 +6875,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "请尝试使用字符更少或不含标点符号的名称。"
-          }
-        }
-      }
-    },
-    "Type a command after “!”.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请在“!”后输入命令。"
-          }
-        }
-      }
-    },
-    "Type the path of a folder or file.": {
-      "comment": "Command line error",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请输入目录或文件路径。"
           }
         }
       }
@@ -8004,16 +7179,6 @@
         }
       }
     },
-    "Viewer ▶ Show Settings": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查看器 ▶ 显示设置"
-          }
-        }
-      }
-    },
     "Viewer ▶ Toggle Archive": {
       "localizations": {
         "zh-Hans": {
@@ -8159,23 +7324,6 @@
         }
       }
     },
-    "Working": {
-      "comment": "Deep folder comparison status",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Working"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "处理中"
-          }
-        }
-      }
-    },
     "Yellow": {
       "localizations": {
         "zh-Hans": {
@@ -8203,91 +7351,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "你无法撤销此操作。"
-          }
-        }
-      }
-    },
-    "__BYTECOUNTFORMATTER_BYTES_WORD": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "bytes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "字节"
-          }
-        }
-      }
-    },
-    "__BYTECOUNTFORMATTER_BYTE_POSTFIX": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "B"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "B"
-          }
-        }
-      }
-    },
-    "__BYTECOUNTFORMATTER_SI_LETTERS_ARRAY": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " KMGTP"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " KMGTP"
-          }
-        }
-      }
-    },
-    "__CLASSICPRESENTATION_FOLDER_WORD": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹"
-          }
-        }
-      }
-    },
-    "__CLASSICPRESENTATION_UP_WORD": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "    Up"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "    向上"
           }
         }
       }
@@ -8482,57 +7545,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "临时面板：%@"
-          }
-        }
-      }
-    },
-    "__THANKS_FOR_REGISTER_INFORMATIVE": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thank you for using a registered copy of NC Fork! Please restart it for the changes to take effect."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "感谢你使用 NC Fork 的已注册副本！请重新启动以使更改生效。"
-          }
-        }
-      }
-    },
-    "__THANKS_FOR_REGISTER_MESSAGE": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activated successfully"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "激活成功"
-          }
-        }
-      }
-    },
-    "__TRIAL_WINDOW_NOTE": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This is a trial version of NC Fork.\nTo continue using this software after the 30-day trial period, you have to either buy a license or install the paid version from Mac App Store.\nThis window appears only in the trial version."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这是 NC Fork 的试用版。\n30 天试用期结束后若需继续使用本软件，你必须购买许可证或从 Mac App Store 安装付费版本。\n此窗口仅在试用版中显示。"
           }
         }
       }
@@ -8811,6 +7823,23 @@
         }
       }
     },
+    "… (%zu more)": {
+      "comment": "Autocomplete overflow indicator",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "… (%zu more)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "…（另 %zu 项）"
+          }
+        }
+      }
+    },
     "… and %zu more items": {
       "comment": "Folder brief info truncated items footer",
       "localizations": {
@@ -8844,13 +7873,12 @@
         }
       }
     },
-    "← Copy to Left": {
-      "comment": "Deep folder comparison action button",
+    "⎋": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "← 复制到左侧"
+            "value": "⎋"
           }
         }
       }
@@ -8861,16 +7889,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "⏎"
-          }
-        }
-      }
-    },
-    "⎋": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "⎋"
           }
         }
       }

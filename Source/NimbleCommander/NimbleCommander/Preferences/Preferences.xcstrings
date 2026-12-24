@@ -408,23 +408,6 @@
         }
       }
     },
-    "%@ (%@) · built-in": {
-      "comment": "Language preferences tab status",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%@ (%@) · built-in"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@（%@）· 内置"
-          }
-        }
-      }
-    },
     "%@ (%@) · language pack · %@ entries": {
       "comment": "Language preferences tab status",
       "localizations": {
@@ -1228,23 +1211,6 @@
         }
       }
     },
-    "Adjust listing appearance, file size formatting, and preview behavior.": {
-      "comment": "Panels presentation settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Adjust listing appearance, file size formatting, and preview behavior."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "调整文件列表外观、文件大小格式与预览行为。"
-          }
-        }
-      }
-    },
     "Algorithm": {
       "comment": "Compression preferences: compression algorithm",
       "localizations": {
@@ -1407,23 +1373,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "应用程序路径："
-          }
-        }
-      }
-    },
-    "Application:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Application:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "应用程序："
           }
         }
       }
@@ -1658,23 +1607,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "返回"
-          }
-        }
-      }
-    },
-    "Back/Forward": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Back/Forward"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "后退/前进"
+            "value": "后退"
           }
         }
       }
@@ -2225,6 +2158,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "冲突"
+          }
+        }
+      }
+    },
+    "Conflicts (%@)": {
+      "comment": "Hotkeys preferences: conflict count filter title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflicts (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冲突 (%@)"
           }
         }
       }
@@ -3923,23 +3873,6 @@
         }
       }
     },
-    "Import Settings:": {
-      "comment": "Label for the button importing the settings of the original Nimble Commander app",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Import Settings:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导入设置："
-          }
-        }
-      }
-    },
     "Import as a new theme:": {
       "extractionState": "manual",
       "localizations": {
@@ -4207,23 +4140,6 @@
         }
       }
     },
-    "Interface language:": {
-      "comment": "Language preferences tab label",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Interface language:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "界面语言："
-          }
-        }
-      }
-    },
     "Key modifier": {
       "localizations": {
         "en": {
@@ -4302,23 +4218,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "语言包"
-          }
-        }
-      }
-    },
-    "Language pack:": {
-      "comment": "Language preferences tab label",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Language pack:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语言包："
           }
         }
       }
@@ -4680,7 +4579,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新标签页"
+            "value": "新建标签页"
           }
         }
       }
@@ -4696,7 +4595,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新窗口"
+            "value": "新建窗口"
           }
         }
       }
@@ -5030,23 +4929,6 @@
         }
       }
     },
-    "Parameters:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Parameters:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "参数："
-          }
-        }
-      }
-    },
     "Path bar accent": {
       "comment": "Theme settings entry title",
       "localizations": {
@@ -5098,23 +4980,6 @@
         }
       }
     },
-    "Please note that command-line external tools are not supported in MacAppStore versions": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Please note that command-line external tools are not supported in MacAppStore versions"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请注意，Mac App Store 版本不支持命令行外部工具"
-          }
-        }
-      }
-    },
     "Prefer the encoding recorded in the file extended attribute.": {
       "localizations": {
         "en": {
@@ -5143,22 +5008,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "呈现方式"
-          }
-        }
-      }
-    },
-    "Preview": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Preview"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预览"
           }
         }
       }
@@ -5512,23 +5361,6 @@
         }
       }
     },
-    "Restart Required": {
-      "comment": "Language preferences tab restart prompt",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Restart Required"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要重启"
-          }
-        }
-      }
-    },
     "Restart to Apply": {
       "comment": "Language preferences tab button",
       "localizations": {
@@ -5857,22 +5689,6 @@
         }
       }
     },
-    "Search": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Search"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索"
-          }
-        }
-      }
-    },
     "Search and customize keyboard shortcuts across NC Fork.": {
       "comment": "Hotkeys pane header subtitle",
       "localizations": {
@@ -6052,7 +5868,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "所选内容"
+            "value": "选中项"
           }
         }
       }
@@ -6119,23 +5935,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "分隔线"
-          }
-        }
-      }
-    },
-    "Set default fonts, text encodings, and internal viewer history.": {
-      "comment": "Viewer settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set default fonts, text encodings, and internal viewer history."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置内置查看器的默认字体、文本编码与历史记录。"
           }
         }
       }
@@ -6327,7 +6126,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "独立查看器打开位置"
+            "value": "内置查看器打开位置"
           }
         }
       }
@@ -6510,23 +6309,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "标准"
-          }
-        }
-      }
-    },
-    "Startup Mode:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Startup Mode:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动方式："
           }
         }
       }
@@ -7159,23 +6941,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "工具标题"
-          }
-        }
-      }
-    },
-    "Tool title:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tool title:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工具标题："
           }
         }
       }

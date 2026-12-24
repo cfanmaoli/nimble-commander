@@ -1883,23 +1883,6 @@
         }
       }
     },
-    "Preferences…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Preferences…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "偏好设置…"
-          }
-        }
-      }
-    },
     "Preview": {
       "extractionState": "manual",
       "localizations": {

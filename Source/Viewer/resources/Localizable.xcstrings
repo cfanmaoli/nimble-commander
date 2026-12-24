@@ -567,7 +567,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制为十六进制"
+            "value": "拷贝为十六进制"
           }
         }
       }
@@ -585,7 +585,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制为紧凑十六进制"
+            "value": "拷贝为紧凑十六进制"
           }
         }
       }
@@ -603,7 +603,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制为文本"
+            "value": "拷贝为文本"
           }
         }
       }
@@ -621,7 +621,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制为 C 字节数组"
+            "value": "拷贝为 C 字节数组"
           }
         }
       }
@@ -639,7 +639,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制偏移量"
+            "value": "拷贝偏移量"
           }
         }
       }
@@ -883,7 +883,7 @@
       "extractionState": "manual",
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Quick Look" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "快速查看" } }
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "QuickLook 预览" } }
       }
     },
     "Copy Path": {
@@ -891,7 +891,7 @@
       "extractionState": "manual",
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Copy Path" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "复制路径" } }
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "拷贝路径" } }
       }
     },
     "Copy Name": {
@@ -899,7 +899,7 @@
       "extractionState": "manual",
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Copy Name" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "复制名称" } }
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "拷贝名称" } }
       }
     },
     "Expand All": {
@@ -956,6 +956,30 @@
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "%zu items" } },
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "%zu 项" } }
+      }
+    },
+    "Preview is unavailable for remote or archive files larger than 64 MB.": {
+      "comment": "Preview viewer status when remote or archive file exceeds size limit",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Preview is unavailable for remote or archive files larger than 64 MB." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法预览超过 64 MB 的远程或压缩包文件。" } }
+      }
+    },
+    "Preparing Quick Look preview…": {
+      "comment": "Preview viewer status while staging a remote or archive file for Quick Look",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Preparing Quick Look preview…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在准备 QuickLook 预览…" } }
+      }
+    },
+    "Unable to prepare Quick Look preview for this file.": {
+      "comment": "Preview viewer status when staging a remote or archive file for Quick Look fails",
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Unable to prepare Quick Look preview for this file." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法为此文件准备 QuickLook 预览。" } }
       }
     }
   },
