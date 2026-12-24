@@ -9,10 +9,12 @@
 #include <NimbleCommander/Preferences/PreferencesWindowThemesTabAutomaticSwitchingSheet.h>
 #include <NimbleCommander/Preferences/PreferencesWindowThemesTabImportSheet.h>
 #include <NimbleCommander/Preferences/PreferencesWindowToolsTab.h>
+#include <NimbleCommander/Preferences/PreferencesWindowViewerTab.h>
 #include <NimbleCommander/Preferences/SettingsConfigBinder.h>
 #include <NimbleCommander/Preferences/SettingsModernUI.h>
 #include <NimbleCommander/Preferences/SettingsSearch.h>
 #include <Panel/ExternalTools.h>
+#include <Viewer/History.h>
 #include <swiftToCxx/_SwiftCxxInteroperability.h>
 #include <NimbleCommanderCommon-Swift.h>
 
@@ -762,4 +764,97 @@ TEST_CASE(PREFIX "Programmatic ToolsTab, NCSettingsCard tiny bounds, and destruc
     CHECK(destructive.isEnabled == false);
     destructive.enabled = true;
     CHECK(destructive.isEnabled == true);
+}
+
+namespace {
+
+NSView *FindTrailingViewForRowTitle(NSView *_root, NSString *_title)
+{
+    if( [_root isKindOfClass:NCSettingsRow.class] ) {
+        NCSettingsRow *const row = static_cast<NCSettingsRow *>(_root);
+        if( [row.titleLabel.stringValue isEqualToString:_title] )
+            return row.trailingView;
+    }
+    for( NSView *sub in _root.subviews ) {
+        if( NSView *const found = FindTrailingViewForRowTitle(sub, _title) )
+            return found;
+    }
+    return nil;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "ViewerTab binds Preview display, archive mode, QuickLook extensions, and indexes search")
+{
+    EnsureNSApp();
+
+    auto cfg = MakeTestConfig(R"({
+        "filePanel": {
+            "presentation": {
+                "showQuickLookAsFloatingPanel": false
+            }
+        },
+        "viewer": {
+            "modalMode": true,
+            "fileWindowSize": 3,
+            "defaultEncoding": "ENCODING_UTF8",
+            "autoDetectEncoding": true,
+            "respectComAppleTextEncoding": true,
+            "saveFileEncoding": true,
+            "saveFileMode": true,
+            "saveFilePosition": true,
+            "saveFileWrapping": true,
+            "saveFileSelection": true,
+            "saveFileLanguage": true,
+            "maximumHistoryEntries": 256,
+            "automaticRefresh": true,
+            "enableHighlighting": true,
+            "archiveDefaultMode": 0,
+            "quickLookPreferredExtensions": "",
+            "history": []
+        }
+    })");
+    nc::viewer::History history{*cfg, *cfg, "viewer.history"};
+
+    @autoreleasepool {
+        PreferencesWindowViewerTab *const viewer_tab = [[PreferencesWindowViewerTab alloc] initWithHistory:history
+                                                                                                    config:*cfg];
+        NSView *const root = viewer_tab.view;
+        REQUIRE(root != nil);
+        [root layoutSubtreeIfNeeded];
+
+        NCSettingsSearchIndex *const index = [[NCSettingsSearchIndex alloc] init];
+        [index indexPaneWithIdentifier:@"Viewer" title:@"Viewer" rootView:root];
+        CHECK([index matchesForQuery:@"Floating Window"].count > 0);
+        CHECK([index matchesForQuery:@"Quick Look"].count > 0);
+        CHECK([index matchesForQuery:@"Archive"].count > 0);
+
+        NSPopUpButton *const preview_popup =
+            static_cast<NSPopUpButton *>(FindTrailingViewForRowTitle(root, @"Show Preview as a"));
+        NSPopUpButton *const archive_popup =
+            static_cast<NSPopUpButton *>(FindTrailingViewForRowTitle(root, @"Archive default mode"));
+        NSTextField *const ql_exts_field =
+            static_cast<NSTextField *>(FindTrailingViewForRowTitle(root, @"Quick Look extensions"));
+
+        REQUIRE(preview_popup != nil);
+        REQUIRE(archive_popup != nil);
+        REQUIRE(ql_exts_field != nil);
+
+        CHECK(preview_popup.selectedTag == 0);
+        [preview_popup selectItemWithTag:1];
+        [NSApp sendAction:preview_popup.action to:preview_popup.target from:preview_popup];
+        CHECK(cfg->GetBool("filePanel.presentation.showQuickLookAsFloatingPanel") == true);
+
+        CHECK(archive_popup.selectedTag == 0);
+        [archive_popup selectItemWithTag:1];
+        [NSApp sendAction:archive_popup.action to:archive_popup.target from:archive_popup];
+        CHECK(cfg->GetInt("viewer.archiveDefaultMode") == 1);
+
+        ql_exts_field.stringValue = @"md, html";
+        [NSNotificationCenter.defaultCenter postNotificationName:NSControlTextDidChangeNotification
+                                                          object:ql_exts_field];
+        CHECK(cfg->GetString("viewer.quickLookPreferredExtensions") == "md, html");
+
+        DrainMainQueue();
+    }
 }

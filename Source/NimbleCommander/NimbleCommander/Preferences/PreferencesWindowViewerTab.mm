@@ -27,6 +27,7 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 
 @implementation PreferencesWindowViewerTab {
     nc::viewer::History *m_History;
+    nc::config::Config *m_Config;
     NCSettingsBindBag *m_Bindings;
     NSPopUpButton *m_DefaultEncodingPopUp;
     nc::config::Token m_EncodingToken;
@@ -34,9 +35,15 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 
 - (instancetype)initWithHistory:(nc::viewer::History &)_history
 {
+    return [self initWithHistory:_history config:GlobalConfig()];
+}
+
+- (instancetype)initWithHistory:(nc::viewer::History &)_history config:(nc::config::Config &)_config
+{
     self = [super initWithNibName:nil bundle:nil];
     if( self ) {
         m_History = &_history;
+        m_Config = &_config;
     }
     return self;
 }
@@ -58,7 +65,7 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     if( m_DefaultEncodingPopUp == nil )
         return;
     nc::utility::Encoding encoding =
-        nc::utility::EncodingFromName(GlobalConfig().GetString(g_ConfigDefaultEncoding).c_str());
+        nc::utility::EncodingFromName(m_Config->GetString(g_ConfigDefaultEncoding).c_str());
     if( encoding == nc::utility::Encoding::ENCODING_INVALID )
         encoding = nc::utility::Encoding::ENCODING_UTF8;
     for( const auto &item : nc::utility::LiteralEncodingsList() ) {
@@ -71,11 +78,21 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 
 - (void)loadView
 {
-    m_Bindings = [[NCSettingsBindBag alloc] initWithConfig:GlobalConfig()];
+    m_Bindings = [[NCSettingsBindBag alloc] initWithConfig:*m_Config];
 
     NCSettingsFormView *const form = [[NCSettingsFormView alloc] initWithInitialWidth:560.0];
 
-    // Section 1: Window & Display
+    // Section 1: Display
+    NSPopUpButton *const quicklook_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    quicklook_popup.translatesAutoresizingMaskIntoConstraints = NO;
+    [quicklook_popup.widthAnchor constraintGreaterThanOrEqualToConstant:180.0].active = YES;
+    AddTaggedItem(quicklook_popup, Loc(@"Panel Overlay", "Panels preferences: quicklook overlay"), 0);
+    AddTaggedItem(quicklook_popup, Loc(@"Floating Window", "Panels preferences: quicklook floating"), 1);
+    [m_Bindings bindPopUp:quicklook_popup
+             toBoolTagKey:"filePanel.presentation.showQuickLookAsFloatingPanel"
+                 inverted:false
+                 onChange:{}];
+
     NSPopUpButton *const show_in_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     show_in_popup.translatesAutoresizingMaskIntoConstraints = NO;
     [show_in_popup.widthAnchor constraintGreaterThanOrEqualToConstant:180.0].active = YES;
@@ -90,8 +107,13 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     [m_Bindings bindSwitch:autoreload_switch toBoolKey:"viewer.automaticRefresh"];
 
     NCSettingsCard *const display_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [display_card addRow:[NCSettingsRow rowWithTitle:Loc(@"Show Preview as a", "Panels preferences: quicklook mode")
+                                            subtitle:Loc(@"Applies to Space and F3 quick preview.",
+                                                         "Viewer preferences: preview presentation subtitle")
+                                        trailingView:quicklook_popup]];
     [display_card addRow:[NCSettingsRow rowWithTitle:Loc(@"Show viewer in", "Viewer preferences: show viewer in")
-                                            subtitle:nil
+                                            subtitle:Loc(@"Applies to full Internal Viewer (⌥F3).",
+                                                         "Viewer preferences: full viewer subtitle")
                                         trailingView:show_in_popup]];
     [display_card
         addRow:[NCSettingsRow rowWithTitle:Loc(@"Enable syntax highlighting", "Viewer preferences: syntax highlighting")
@@ -106,7 +128,41 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
                          card:display_card
                        footer:nil];
 
-    // Section 2: Encoding & Performance
+    // Section 2: File Modes & Quick Look
+    NSPopUpButton *const archive_mode_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    archive_mode_popup.translatesAutoresizingMaskIntoConstraints = NO;
+    [archive_mode_popup.widthAnchor constraintGreaterThanOrEqualToConstant:180.0].active = YES;
+    AddTaggedItem(archive_mode_popup, Loc(@"Archive Contents", "Viewer preferences: archive contents mode"), 0);
+    AddTaggedItem(archive_mode_popup, Loc(@"Hex", "Viewer preferences: hex mode"), 1);
+    AddTaggedItem(archive_mode_popup, Loc(@"Quick Look Preview", "Viewer preferences: quick look preview mode"), 2);
+    [m_Bindings bindPopUp:archive_mode_popup toIntTagKey:"viewer.archiveDefaultMode"];
+
+    NSTextField *const ql_exts_field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    ql_exts_field.translatesAutoresizingMaskIntoConstraints = NO;
+    ql_exts_field.bezelStyle = NSTextFieldRoundedBezel;
+    ql_exts_field.usesSingleLineMode = YES;
+    ql_exts_field.placeholderString = @"md, markdown, html";
+    ql_exts_field.toolTip = @"QuickLook Quick Look";
+    [ql_exts_field.widthAnchor constraintEqualToConstant:210.0].active = YES;
+    [m_Bindings bindTextField:ql_exts_field toStringKey:"viewer.quickLookPreferredExtensions" continuous:true];
+
+    NCSettingsCard *const modes_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
+    [modes_card
+        addRow:[NCSettingsRow rowWithTitle:Loc(@"Archive default mode", "Viewer preferences: archive default mode")
+                                  subtitle:Loc(@"Initial view mode when opening archive files.",
+                                               "Viewer preferences: archive default mode subtitle")
+                              trailingView:archive_mode_popup]];
+    [modes_card
+        addRow:[NCSettingsRow rowWithTitle:Loc(@"Quick Look extensions", "Viewer preferences: quick look extensions")
+                                  subtitle:Loc(@"Comma-separated extensions (e.g. md, html) or * to default to "
+                                               @"Quick Look.",
+                                               "Viewer preferences: quick look extensions subtitle")
+                              trailingView:ql_exts_field]];
+    [form addSectionWithTitle:Loc(@"File Modes & Quick Look", "Viewer preferences: file modes section title")
+                         card:modes_card
+                       footer:nil];
+
+    // Section 3: Encoding & Performance
     m_DefaultEncodingPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     m_DefaultEncodingPopUp.translatesAutoresizingMaskIntoConstraints = NO;
     [m_DefaultEncodingPopUp.widthAnchor constraintGreaterThanOrEqualToConstant:210.0].active = YES;
@@ -117,7 +173,7 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
     [self syncDefaultEncodingFromConfig];
 
     __weak PreferencesWindowViewerTab *weak_self = self;
-    m_EncodingToken = GlobalConfig().Observe(g_ConfigDefaultEncoding, [weak_self] {
+    m_EncodingToken = m_Config->Observe(g_ConfigDefaultEncoding, [weak_self] {
         dispatch_to_main_queue([weak_self] {
             if( PreferencesWindowViewerTab *const me = weak_self )
                 [me syncDefaultEncodingFromConfig];
@@ -160,7 +216,7 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
                          card:encoding_card
                        footer:nil];
 
-    // Section 3: File History
+    // Section 4: File History
     auto make_switch_row = [&](NSString *_title, const char *_key) -> NCSettingsRow * {
         NSSwitch *const sw = [[NSSwitch alloc] initWithFrame:NSZeroRect];
         [m_Bindings bindSwitch:sw toBoolKey:_key];
@@ -211,7 +267,7 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
 {
     for( const auto &item : nc::utility::LiteralEncodingsList() ) {
         if( [(__bridge NSString *)item.second isEqualToString:m_DefaultEncodingPopUp.selectedItem.title] ) {
-            GlobalConfig().Set(g_ConfigDefaultEncoding, nc::utility::NameFromEncoding(item.first));
+            m_Config->Set(g_ConfigDefaultEncoding, nc::utility::NameFromEncoding(item.first));
             break;
         }
     }

@@ -73,4 +73,42 @@ TEST_CASE(PREFIX "Leaves unknown and binary extensions to content analysis")
     CHECK(DefaultModeForFileType("/tmp/my_binary_without_ext") == std::nullopt);
 }
 
+TEST_CASE(PREFIX "Applies archive_default_mode option without overriding Office containers")
+{
+    using nc::viewer::FileTypeModeOptions;
+
+    const FileTypeModeOptions hex_opts{.archive_default_mode = ViewMode::Hex};
+    CHECK(DefaultModeForFileType("/tmp/bundle.zip", false, hex_opts) == ViewMode::Hex);
+    CHECK(DefaultModeForFileType("/tmp/src.tar.gz", false, hex_opts) == ViewMode::Hex);
+    CHECK(DefaultModeForFileType("/tmp/pack.7z", false, hex_opts) == ViewMode::Hex);
+    CHECK(DefaultModeForFileType("/tmp/report.docx", false, hex_opts) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/sheet.xlsx", false, hex_opts) == ViewMode::Preview);
+
+    const FileTypeModeOptions ql_opts{.archive_default_mode = ViewMode::Preview};
+    CHECK(DefaultModeForFileType("/tmp/bundle.zip", false, ql_opts) == ViewMode::Preview);
+
+    const FileTypeModeOptions invalid_opts{.archive_default_mode = ViewMode::Text};
+    CHECK(DefaultModeForFileType("/tmp/bundle.zip", false, invalid_opts) == ViewMode::Archive);
+}
+
+TEST_CASE(PREFIX "Applies quicklook_preferred_extensions overrides and wildcard")
+{
+    using nc::viewer::FileTypeModeOptions;
+
+    const FileTypeModeOptions opts{.quicklook_preferred_extensions = "md, .HTML ; yml, zip"};
+    CHECK(DefaultModeForFileType("/tmp/notes.md", true, opts) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/index.html", true, opts) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/config.YML", true, opts) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/bundle.zip", false, opts) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/main.cpp", true, opts) == ViewMode::Text);
+    CHECK(DefaultModeForFileType("/tmp/config.json", true, opts) == ViewMode::Text);
+    CHECK(DefaultModeForFileType("/tmp/archive.bin", false, opts) == std::nullopt);
+
+    const FileTypeModeOptions wildcard{.quicklook_preferred_extensions = " * "};
+    CHECK(DefaultModeForFileType("/tmp/main.cpp", true, wildcard) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/notes.md", true, wildcard) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/bundle.zip", false, wildcard) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/my_binary_without_ext", false, wildcard) == ViewMode::Preview);
+}
+
 #undef PREFIX

@@ -28,7 +28,21 @@ static const auto g_ConfigDefaultEncoding = "viewer.defaultEncoding";
 static const auto g_ConfigAutoDetectEncoding = "viewer.autoDetectEncoding";
 static const auto g_ConfigStickToBottomOnRefresh = "viewer.stickToBottomOnRefresh";
 static const auto g_ConfigEnableSyntaxHighlighting = "viewer.enableHighlighting";
+static const auto g_ConfigArchiveDefaultMode = "viewer.archiveDefaultMode";
+static const auto g_ConfigQuickLookPreferredExtensions = "viewer.quickLookPreferredExtensions";
 static constexpr uint64_t g_MaxVFSPreviewExtractBytes = 64ULL * 1024 * 1024;
+
+static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) noexcept
+{
+    switch( _config.GetInt(g_ConfigArchiveDefaultMode) ) {
+        case 1:
+            return ViewMode::Hex;
+        case 2:
+            return ViewMode::Preview;
+        default:
+            return ViewMode::Archive;
+    }
+}
 
 static bool IsViewerPathUnderMount(std::string_view _path, std::string_view _mount) noexcept
 {
@@ -263,8 +277,15 @@ static void RemoveTempPreviewFileIfAny(std::optional<std::filesystem::path> &_pa
     const std::string_view file_path = (_file && _file->File()) ? std::string_view{_file->File()->Path()} : "";
     const std::filesystem::path filename = std::filesystem::path{file_path}.filename();
     const bool has_syntax = m_HighlightingSettings && m_HighlightingSettings->Language(filename.native()).has_value();
-    const ViewMode mode =
-        DefaultModeForFileType(file_path, has_syntax).value_or(stat.is_binary ? ViewMode::Hex : ViewMode::Text);
+    std::string preferred_ql_exts;
+    FileTypeModeOptions mode_options;
+    if( m_Config != nullptr ) {
+        preferred_ql_exts = m_Config->GetString(g_ConfigQuickLookPreferredExtensions);
+        mode_options.archive_default_mode = ArchiveDefaultModeFromConfig(*m_Config);
+        mode_options.quicklook_preferred_extensions = preferred_ql_exts;
+    }
+    const ViewMode mode = DefaultModeForFileType(file_path, has_syntax, mode_options)
+                              .value_or(stat.is_binary ? ViewMode::Hex : ViewMode::Text);
 
     [self setKnownFile:_file encoding:encoding mode:mode language:std::nullopt];
 }

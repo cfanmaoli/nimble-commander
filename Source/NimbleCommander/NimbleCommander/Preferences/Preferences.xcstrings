@@ -1211,6 +1211,23 @@
         }
       }
     },
+    "Adjust listing appearance, file size formatting, and folder change menu.": {
+      "comment": "Panels presentation settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjust listing appearance, file size formatting, and folder change menu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "调整文件列表外观、文件大小格式与切换文件夹菜单。"
+          }
+        }
+      }
+    },
     "Adjust listing appearance, file size formatting, and preview behavior.": {
       "comment": "Panels presentation settings page description",
       "localizations": {
@@ -1407,6 +1424,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "应用程序："
+          }
+        }
+      }
+    },
+    "Applies to Space and F3 quick preview.": {
+      "comment": "Viewer preferences: preview presentation subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to Space and F3 quick preview."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适用于空格键与 F3 快速预览。"
+          }
+        }
+      }
+    },
+    "Applies to full Internal Viewer (⌥F3).": {
+      "comment": "Viewer preferences: full viewer subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to full Internal Viewer (⌥F3)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适用于独立内置查看器（⌥F3）。"
+          }
+        }
+      }
+    },
+    "Archive Contents": {
+      "comment": "Viewer preferences: archive contents mode",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive Contents"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩包内容"
+          }
+        }
+      }
+    },
+    "Archive default mode": {
+      "comment": "Viewer preferences: archive default mode",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive default mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩包默认视图"
           }
         }
       }
@@ -1911,6 +1996,23 @@
         }
       }
     },
+    "Comma-separated extensions (e.g. md, html) or * to default to Quick Look.": {
+      "comment": "Viewer preferences: quick look extensions subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comma-separated extensions (e.g. md, html) or * to default to Quick Look."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以逗号分隔的扩展名（如 md, html），或填 * 默认使用系统快速查看。"
+          }
+        }
+      }
+    },
     "Command (complete path)": {
       "localizations": {
         "en": {
@@ -2025,6 +2127,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "配置键盘即时筛选与匹配规则。"
+          }
+        }
+      }
+    },
+    "Configure preview display, default file modes, encodings, and viewer history.": {
+      "comment": "Viewer settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure preview display, default file modes, encodings, and viewer history."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置预览显示方式、默认打开模式、文本编码与查看器历史记录。"
           }
         }
       }
@@ -2885,6 +3004,23 @@
         }
       }
     },
+    "File Modes & Quick Look": {
+      "comment": "Viewer preferences: file modes section title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File Modes & Quick Look"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开模式与快速查看"
+          }
+        }
+      }
+    },
     "File Operations": {
       "localizations": {
         "en": {
@@ -3546,6 +3682,23 @@
         }
       }
     },
+    "Hex": {
+      "comment": "Viewer preferences: hex mode",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "十六进制"
+          }
+        }
+      }
+    },
     "Hidden": {
       "extractionState": "manual",
       "localizations": {
@@ -3854,6 +4007,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "非活动背景"
+          }
+        }
+      }
+    },
+    "Initial view mode when opening archive files.": {
+      "comment": "Viewer preferences: archive default mode subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Initial view mode when opening archive files."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开压缩包文件时的默认显示模式。"
           }
         }
       }
@@ -4960,6 +5130,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "主"
+          }
+        }
+      }
+    },
+    "Quick Look Preview": {
+      "comment": "Viewer preferences: quick look preview mode",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Look Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统快速查看"
+          }
+        }
+      }
+    },
+    "Quick Look extensions": {
+      "comment": "Viewer preferences: quick look extensions",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Look extensions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优先系统快速查看的扩展名"
           }
         }
       }

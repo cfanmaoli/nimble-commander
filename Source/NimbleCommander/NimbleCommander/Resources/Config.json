@@ -505,7 +505,21 @@
         /**
          * Whether the viewer should try do syntax highlighting.
          */
-         "enableHighlighting": true
+         "enableHighlighting": true,
+
+        /**
+         * Initial view mode when opening archive files:
+         * 0 - Archive Contents,
+         * 1 - Hex,
+         * 2 - Quick Look Preview
+         */
+        "archiveDefaultMode": 0,
+
+        /**
+         * Comma-separated extensions (or "*") that should default to Quick Look Preview mode
+         * inside the unified built-in viewer.
+         */
+        "quickLookPreferredExtensions": ""
     },
     
     /**

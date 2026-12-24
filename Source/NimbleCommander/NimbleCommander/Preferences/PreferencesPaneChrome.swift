@@ -75,7 +75,7 @@ func pageSubtitle(for identifier: String) -> String? {
         )
     case "PanelsPresentation", "PreferencesWindowPanelsPresentationTab":
         return localizedPrefs(
-            "Adjust listing appearance, file size formatting, and preview behavior.",
+            "Adjust listing appearance, file size formatting, and folder change menu.",
             comment: "Panels presentation settings page description"
         )
     case "PanelsQuickSearch", "PreferencesWindowPanelsQuickSearchTab":
@@ -90,7 +90,7 @@ func pageSubtitle(for identifier: String) -> String? {
         )
     case "Viewer", "PreferencesWindowViewerTab":
         return localizedPrefs(
-            "Set default fonts, text encodings, and internal viewer history.",
+            "Configure preview display, default file modes, encodings, and viewer history.",
             comment: "Viewer settings page description"
         )
     case "Terminal", "PreferencesWindowTerminalTab":
