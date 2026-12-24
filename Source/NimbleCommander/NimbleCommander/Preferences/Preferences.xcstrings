@@ -1457,7 +1457,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "适用于独立内置查看器（⌥F3）。"
+            "value": "适用于完整内置查看器（⌥F3）。"
           }
         }
       }
@@ -1503,7 +1503,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "确定要清除已存储的文件状态吗？"
+            "value": "确定要清除已保存的文件状态吗？"
           }
         }
       }
@@ -1826,7 +1826,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "检查 com.apple.TextEncoding"
+            "value": "读取 com.apple.TextEncoding"
           }
         }
       }
@@ -2008,7 +2008,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "以逗号分隔的扩展名（如 md, html），或填 * 默认使用系统快速查看。"
+            "value": "以逗号分隔扩展名（如 md, html），或填 * 对所有文件默认使用系统 QuickLook。"
           }
         }
       }
@@ -2143,7 +2143,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "配置预览显示方式、默认打开模式、文本编码与查看器历史记录。"
+            "value": "配置快速预览方式、默认打开模式、文本编码与文件历史记录。"
           }
         }
       }
@@ -2815,7 +2815,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "清除已保存的位置、编码、所选内容和显示模式。"
+            "value": "清除已记住的浏览位置、编码、选区与显示模式。"
           }
         }
       }
@@ -3016,7 +3016,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开模式与快速查看"
+            "value": "打开模式与 QuickLook"
           }
         }
       }
@@ -3147,7 +3147,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件窗口大小"
+            "value": "文件读取缓冲区大小"
           }
         }
       }
@@ -4966,7 +4966,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "面板叠加"
+            "value": "对侧面板"
           }
         }
       }
@@ -5085,6 +5085,22 @@
         }
       }
     },
+    "Prefer the encoding recorded in the file extended attribute.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Prefer the encoding recorded in the file extended attribute."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优先采用文件扩展属性中记录的文本编码。"
+          }
+        }
+      }
+    },
     "Presentation": {
       "localizations": {
         "en": {
@@ -5146,7 +5162,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "系统快速查看"
+            "value": "系统 QuickLook 预览"
           }
         }
       }
@@ -5163,7 +5179,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "优先系统快速查看的扩展名"
+            "value": "优先使用系统 QuickLook 的扩展名"
           }
         }
       }
@@ -5228,7 +5244,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件在磁盘上发生变化时自动刷新查看器。"
+            "value": "磁盘上的文件内容变化时自动刷新。"
           }
         }
       }
@@ -5361,7 +5377,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自动重新载入"
+            "value": "自动刷新"
           }
         }
       }
@@ -5694,7 +5710,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "同一窗口"
+            "value": "当前窗口"
           }
         }
       }
@@ -5710,7 +5726,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储编码"
+            "value": "记住文本编码"
           }
         }
       }
@@ -5726,7 +5742,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储语言"
+            "value": "记住语法语言"
           }
         }
       }
@@ -5742,7 +5758,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储位置"
+            "value": "记住浏览位置"
           }
         }
       }
@@ -5758,7 +5774,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储所选内容"
+            "value": "记住文本/字节选区"
           }
         }
       }
@@ -5774,7 +5790,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储显示模式"
+            "value": "记住显示模式"
           }
         }
       }
@@ -5790,7 +5806,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储换行"
+            "value": "记住自动换行"
           }
         }
       }
@@ -6055,7 +6071,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "单独窗口"
+            "value": "独立窗口"
           }
         }
       }
@@ -6185,7 +6201,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将预览显示为"
+            "value": "快速预览显示方式"
           }
         }
       }
@@ -6281,7 +6297,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在以下位置显示查看器"
+            "value": "独立查看器打开位置"
           }
         }
       }
@@ -6414,6 +6430,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已跳过 %@ 条格式错误的条目。"
+          }
+        }
+      }
+    },
+    "Sliding memory buffer size used for Text and Hex views.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Sliding memory buffer size used for Text and Hex views."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本与十六进制模式下分块读入内存的滑动缓冲区大小。"
           }
         }
       }
@@ -6897,7 +6929,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文本编码与缓冲"
+            "value": "文本编码与缓冲区"
           }
         }
       }
@@ -7063,7 +7095,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这将清除已存储的位置、编码、选择等内容。"
+            "value": "这将清除所有文件已记住的浏览位置、编码、选区与显示模式。"
           }
         }
       }

@@ -205,12 +205,15 @@ void AddTaggedItem(NSPopUpButton *_popup, NSString *_title, NSInteger _tag)
         addRow:[NCSettingsRow rowWithTitle:Loc(@"Auto-detect encoding", "Viewer preferences: auto-detect encoding")
                                   subtitle:nil
                               trailingView:autodetect_switch]];
-    [encoding_card addRow:[NCSettingsRow rowWithTitle:Loc(@"Check com.apple.TextEncoding",
-                                                          "Viewer preferences: check text encoding xattr")
-                                             subtitle:nil
-                                         trailingView:xattr_switch]];
+    [encoding_card
+        addRow:[NCSettingsRow
+                   rowWithTitle:Loc(@"Check com.apple.TextEncoding", "Viewer preferences: check text encoding xattr")
+                       subtitle:Loc(@"Prefer the encoding recorded in the file extended attribute.",
+                                    "Viewer preferences: check text encoding xattr subtitle")
+                   trailingView:xattr_switch]];
     [encoding_card addRow:[NCSettingsRow rowWithTitle:Loc(@"File window size", "Viewer preferences: file window size")
-                                             subtitle:nil
+                                             subtitle:Loc(@"Sliding memory buffer size used for Text and Hex views.",
+                                                          "Viewer preferences: file window size subtitle")
                                          trailingView:window_size_popup]];
     [form addSectionWithTitle:Loc(@"Text Encoding & Buffer", "Viewer preferences: encoding section title")
                          card:encoding_card
