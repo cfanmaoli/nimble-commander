@@ -15,8 +15,10 @@
 #include <Base/dispatch_cpp.h>
 #include <Base/mach_time.h>
 #include <Config/Config.h>
+#include <Config/Json.h>
 #include <CUI/DestructiveButton.h>
 #include <CUI/OverlayScrollView.h>
+#include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Core/Alert.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
@@ -25,6 +27,8 @@
 #include <Operations/Copying.h>
 #include <Panel/PanelDataFilter.h>
 #include <Panel/QuickSearch.h>
+#include <Utility/ActionShortcut.h>
+#include <Utility/ActionsShortcutsManager.h>
 #include <Utility/ByteCountFormatter.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/Pinyin.h>
@@ -57,6 +61,63 @@ constexpr size_t kLargeCollectionThreshold = 2000;
 constexpr size_t kFastListingBatchThreshold = 256;
 constexpr size_t kOpenItemsConfirmThreshold = 20;
 constexpr NSTimeInterval kFilterDebounceSeconds = 0.03;
+
+nc::utility::ActionShortcut NormalizeBackspaceShortcut(nc::utility::ActionShortcut _sc) noexcept
+{
+    if( _sc.unicode == 0x0008 ) // NSBackspaceCharacter -> NSDeleteCharacter
+        _sc.unicode = 0x007F;
+    return _sc;
+}
+
+std::vector<nc::utility::ActionShortcut>
+ResolveActionShortcuts(std::string_view _action, std::string_view _default_pers, const nc::config::Config *_config)
+{
+    if( NCAppDelegate *const delegate = NCAppDelegate.me;
+        delegate != nil && (_config == nullptr || _config == &delegate.globalConfig) ) {
+        if( auto shortcuts = delegate.actionsShortcutsManager.ShortcutsFromAction(_action) )
+            return *shortcuts;
+        return {};
+    }
+    if( _config != nullptr ) {
+        const auto overrides = _config->Get("hotkeyOverrides_v1");
+        if( overrides.IsObject() ) {
+            if( const auto it = overrides.FindMember(_action); it != overrides.MemberEnd() ) {
+                std::vector<nc::utility::ActionShortcut> out;
+                if( it->value.IsString() ) {
+                    if( nc::utility::ActionShortcut sc{it->value.StringView()} )
+                        out.push_back(sc);
+                }
+                else if( it->value.IsArray() ) {
+                    for( const auto &entry : it->value ) {
+                        if( entry.IsString() ) {
+                            if( nc::utility::ActionShortcut sc{entry.StringView()} )
+                                out.push_back(sc);
+                        }
+                    }
+                }
+                return out;
+            }
+        }
+    }
+    std::vector<nc::utility::ActionShortcut> out;
+    if( nc::utility::ActionShortcut sc{_default_pers} )
+        out.push_back(sc);
+    return out;
+}
+
+bool MatchesActionShortcut(nc::utility::ActionShortcut _event_sc,
+                           std::string_view _action,
+                           std::string_view _default_pers,
+                           const nc::config::Config *_config)
+{
+    if( !_event_sc )
+        return false;
+    const auto normalized_event = NormalizeBackspaceShortcut(_event_sc);
+    const auto shortcuts = ResolveActionShortcuts(_action, _default_pers, _config);
+    return std::ranges::any_of(shortcuts, [normalized_event](nc::utility::ActionShortcut _sc) {
+        return NormalizeBackspaceShortcut(_sc) == normalized_event;
+    });
+}
 
 bool HasFilenameExtension(std::string_view _filename) noexcept
 {
@@ -1566,7 +1627,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     nc::config::Config *m_Config;
     std::unique_ptr<FileCollectorWatcher> m_Watcher;
     __weak PanelController *m_OwnerPanel;
-    NCPanelOverlaySide m_Side;
 
     // Subscriptions
     nc::base::ObservableBase::ObservationTicket m_StorageCollectionsTicket;
@@ -1645,18 +1705,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
                       storage:(std::shared_ptr<FileCollectorStorage>)_storage
                    nativeHost:(nc::vfs::NativeHost &)_native_host
                 themesManager:(nc::ThemesManager &)_themes_manager
-{
-    return [self initWithFrame:_frame
-                       storage:std::move(_storage)
-                    nativeHost:_native_host
-                 themesManager:_themes_manager
-                        config:GlobalConfig()];
-}
-
-- (instancetype)initWithFrame:(NSRect)_frame
-                      storage:(std::shared_ptr<FileCollectorStorage>)_storage
-                   nativeHost:(nc::vfs::NativeHost &)_native_host
-                themesManager:(nc::ThemesManager &)_themes_manager
                        config:(nc::config::Config &)_config
 {
     self = [super initWithFrame:_frame];
@@ -1666,7 +1714,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         m_ThemesManager = &_themes_manager;
         m_Config = &_config;
         m_Watcher = std::make_unique<FileCollectorWatcher>(*m_Storage);
-        m_Side = NCPanelOverlaySideRight;
         m_QuickSearchWhere = nc::panel::data::TextualFilter::Anywhere;
         m_QuickSearchSoftFiltering = false;
         m_QuickSearchShowTyping = true;
@@ -1783,10 +1830,9 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         [m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
 }
 
-- (void)overlayDidAttachToOwner:(PanelController *)_owner onSide:(NCPanelOverlaySide)_side
+- (void)overlayDidAttachToOwner:(PanelController *)_owner onSide:(NCPanelOverlaySide) [[maybe_unused]] _side
 {
     m_OwnerPanel = _owner;
-    m_Side = _side;
     [self reloadAll];
     if( !m_ActiveId.empty() )
         m_Watcher->WatchCollection(m_ActiveId);
@@ -3144,8 +3190,25 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     if( indices.empty() )
         return;
     const size_t removed = m_Storage->RemoveIndices(m_ActiveId, indices);
-    if( removed > 0 )
+    if( removed > 0 ) {
         [self showNotice:[NSString stringWithFormat:Loc(@"Removed %zu item(s) · ⌘Z to Undo"), removed]];
+        [self.window makeFirstResponder:m_TableView];
+    }
+}
+
+- (bool)canCopySelectedItems
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab )
+        return false;
+    for( const size_t idx : [self selectedOrAllModelIndices:false] ) {
+        if( idx >= tab->items.size() )
+            continue;
+        const auto status = tab->items[idx].status;
+        if( status != CollectedItemStatus::Missing && status != CollectedItemStatus::Unmounted )
+            return true;
+    }
+    return false;
 }
 
 - (void)copySelectedURLsToPasteboard
@@ -3169,7 +3232,21 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         return m_Storage && m_Storage->CanUndo();
     if( _item.action == @selector(redo:) )
         return m_Storage && m_Storage->CanRedo();
+    if( _item.action == @selector(copy:) )
+        return [self canCopySelectedItems];
+    if( _item.action == @selector(onMainMenuPerformFindAction:) )
+        return YES;
     return YES;
+}
+
+- (IBAction)copy:(id) [[maybe_unused]] _sender
+{
+    [self copySelectedURLsToPasteboard];
+}
+
+- (IBAction)onMainMenuPerformFindAction:(id) [[maybe_unused]] _sender
+{
+    [self activateQuickFilterInput];
 }
 
 - (IBAction)undo:(id) [[maybe_unused]] _sender
@@ -3186,14 +3263,27 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (BOOL)performKeyEquivalent:(NSEvent *)_event
 {
-    const NSEventModifierFlags mods = _event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
-    if( mods == NSEventModifierFlagCommand &&
-        [_event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"f"] ) {
+    if( _event.type == NSEventTypeKeyDown ) {
         NSResponder *const fr = self.window.firstResponder;
-        if( fr == m_TableView ||
-            (nc::objc_cast<NSView>(fr) != nil && [static_cast<NSView *>(fr) isDescendantOf:self]) ) {
-            [self activateQuickFilterInput];
-            return YES;
+        const bool focus_in_overlay =
+            fr == m_TableView || (nc::objc_cast<NSView>(fr) != nil && [static_cast<NSView *>(fr) isDescendantOf:self]);
+        if( focus_in_overlay ) {
+            const nc::utility::ActionShortcut event_sc{nc::utility::ActionShortcut::EventData{_event}};
+            if( MatchesActionShortcut(event_sc, "menu.file.find", "⌘f", m_Config) ) {
+                [self activateQuickFilterInput];
+                return YES;
+            }
+            if( fr == m_TableView ) {
+                const auto norm_event_sc = NormalizeBackspaceShortcut(event_sc);
+                const bool is_cmd_backspace =
+                    norm_event_sc.modifiers == nc::utility::NSEventModifierFlagsHolder{NSEventModifierFlagCommand} &&
+                    (norm_event_sc.unicode == 0x007F || _event.keyCode == 51);
+                if( is_cmd_backspace ||
+                    MatchesActionShortcut(event_sc, "menu.command.move_to_trash", "⌘\u007f", m_Config) ) {
+                    [self onContextRemove:nil];
+                    return YES;
+                }
+            }
         }
     }
     return [super performKeyEquivalent:_event];
@@ -3203,39 +3293,10 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 {
     using namespace nc::panel::QuickSearch;
     const NSEventModifierFlags mods = _event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    if( mods & NSEventModifierFlagCommand )
+        return false;
     const unsigned short key = _event.keyCode;
     NSString *const chars_raw = _event.charactersIgnoringModifiers ?: @"";
-
-    // Command shortcuts
-    if( mods & NSEventModifierFlagCommand ) {
-        NSString *const chars = chars_raw.lowercaseString;
-        if( [chars isEqualToString:@"z"] ) {
-            if( mods & NSEventModifierFlagShift ) {
-                if( m_Storage->Redo() )
-                    [self showNotice:Loc(@"Redone")];
-            }
-            else if( m_Storage->Undo() ) {
-                [self showNotice:Loc(@"Undone")];
-            }
-            return true;
-        }
-        if( [chars isEqualToString:@"c"] ) {
-            [self copySelectedURLsToPasteboard];
-            return true;
-        }
-        if( [chars isEqualToString:@"a"] ) {
-            [m_TableView selectAll:nil];
-            return true;
-        }
-        if( [chars isEqualToString:@"f"] ) {
-            [self activateQuickFilterInput];
-            return true;
-        }
-        if( key == 51 ) {
-            [self onContextRemove:nil];
-            return true;
-        }
-    }
 
     // Esc clears active quick filter first
     if( key == 53 && (m_QuickFilterQuery.length > 0 || m_QuickFilterExplicitInput) ) {
@@ -3519,11 +3580,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
       }
     };
     return cell;
-}
-
-- (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] _note
-{
-    // Re-tint selected row text where needed without full rebuild.
 }
 
 - (NSDragOperation)tableView:(NSTableView *)_tv

@@ -223,29 +223,4 @@ void FileCollectorWatcher::WatchCollection(std::string _collection_id)
     });
 }
 
-void FileCollectorWatcher::ScheduleRefresh()
-{
-    State::ScheduleRefresh(m_State);
-}
-
-void FileCollectorWatcher::RefreshNow()
-{
-    auto state = m_State;
-    std::string col_id;
-    uint64_t gen = 0;
-    {
-        std::lock_guard guard{state->lock};
-        if( state->collection_id.empty() )
-            return;
-        col_id = state->collection_id;
-        gen = state->generation.load(std::memory_order_acquire);
-    }
-
-    dispatch_async(state->queue, ^{
-      if( !state->alive.load(std::memory_order_acquire) || state->generation.load(std::memory_order_acquire) != gen )
-          return;
-      State::RunProbe(state, col_id, gen);
-    });
-}
-
 } // namespace nc::panel

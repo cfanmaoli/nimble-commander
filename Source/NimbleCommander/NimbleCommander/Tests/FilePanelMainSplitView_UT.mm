@@ -21,12 +21,10 @@
 @property(nonatomic) NCPanelOverlayTabSwitchPolicy overlayTabSwitchPolicy;
 @property(nonatomic) bool overlayProtectsSlotFromTransientOverlays;
 @property(nonatomic, strong) NSString *overlaySplitRatioKey;
-@property(nonatomic) double overlayDefaultWidthFraction;
 @property(nonatomic) int attachCount;
 @property(nonatomic) int ownerChangeCount;
 @property(nonatomic) int detachCount;
 @property(nonatomic) int directoryChangeCount;
-@property(nonatomic) int selectionChangeCount;
 @property(nonatomic) int teardownCount;
 @end
 
@@ -38,12 +36,10 @@
 @synthesize overlayTabSwitchPolicy;
 @synthesize overlayProtectsSlotFromTransientOverlays;
 @synthesize overlaySplitRatioKey;
-@synthesize overlayDefaultWidthFraction;
 @synthesize attachCount;
 @synthesize ownerChangeCount;
 @synthesize detachCount;
 @synthesize directoryChangeCount;
-@synthesize selectionChangeCount;
 @synthesize teardownCount;
 
 - (instancetype)initWithIdentifier:(NSString *)_identifier
@@ -52,7 +48,6 @@
     if( self ) {
         self.overlayIdentifier = _identifier;
         self.overlayView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
-        self.overlayDefaultWidthFraction = 0.5;
     }
     return self;
 }
@@ -76,11 +71,6 @@
 - (void)overlayOwnerDidChangeDirectory:(PanelController *) [[maybe_unused]] _owner
 {
     ++self.directoryChangeCount;
-}
-
-- (void)overlayOwnerDidChangeSelection:(PanelController *) [[maybe_unused]] _owner
-{
-    ++self.selectionChangeCount;
 }
 
 - (void)teardownOverlay
@@ -306,20 +296,19 @@ TEST_CASE(PREFIX "NCPanelOverlayHost enforces slot protection, tab policy, indep
         CHECK(!split.anyOverlayed);
         CHECK(preview.detachCount == 1);
 
-        // 2. Persistent overlay with independent split ratio (e.g. Directory Tree at 28% on right -> left 72%).
+        // 2. Persistent overlay with independent split ratio (defaults to 50/50 per side).
         NCTestPanelOverlay *const tree = [[NCTestPanelOverlay alloc] initWithIdentifier:@"directory_tree"];
         tree.overlayAcceptsFocus = true;
         tree.overlayTabSwitchPolicy = NCPanelOverlayTabSwitchFollowOwner;
         tree.overlayProtectsSlotFromTransientOverlays = true;
         tree.overlaySplitRatioKey = @"directory_tree";
-        tree.overlayDefaultWidthFraction = 0.28;
         [host setCachedOverlay:tree forIdentifier:@"directory_tree"];
 
         CHECK([host showOverlay:tree onSide:NCPanelOverlaySideRight owner:nil transient:false]);
         CHECK(host.hasFocusableOverlay);
-        CHECK(split.splitRatio == Catch::Approx(0.72));
-        CHECK(LeftWidth(split) == 720.);
-        CHECK(RightWidth(split) == 280.);
+        CHECK(split.splitRatio == Catch::Approx(0.5));
+        CHECK(LeftWidth(split) == 500.);
+        CHECK(RightWidth(split) == 500.);
 
         // Transient overlay must NOT clobber a protected persistent overlay.
         CHECK(!host.allowsTransientOverlay);
@@ -346,10 +335,10 @@ TEST_CASE(PREFIX "NCPanelOverlayHost enforces slot protection, tab policy, indep
         CHECK(LeftWidth(split) == 400.);
         CHECK(RightWidth(split) == 600.);
 
-        // Opening tree on the LEFT side uses its default 28% width on the left (not 65% from the right side!).
+        // Opening tree on the LEFT side uses the default 50/50 ratio (not 65% from the right side!).
         CHECK([host showOverlay:tree onSide:NCPanelOverlaySideLeft owner:nil transient:false]);
-        CHECK(split.splitRatio == Catch::Approx(0.28));
-        CHECK(LeftWidth(split) == 280.);
+        CHECK(split.splitRatio == Catch::Approx(0.5));
+        CHECK(LeftWidth(split) == 500.);
 
         // Re-opening tree on the RIGHT side restores its remembered 65/35 ratio!
         CHECK([host showOverlay:tree onSide:NCPanelOverlaySideRight owner:nil transient:false]);

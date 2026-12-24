@@ -1,6 +1,7 @@
 // Copyright (C) 2026 NC Fork contributors. Subject to GNU General Public License version 3.
 #include "Tests.h"
 #include <Config/ConfigImpl.h>
+#include <Config/Json.h>
 #include <Config/NonPersistentOverwritesStorage.h>
 #include <CUI/DestructiveButton.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
@@ -20,10 +21,9 @@
 #include <VFS/VFSListingInput.h>
 #include <Cocoa/Cocoa.h>
 #include <chrono>
-#include <condition_variable>
 #include <fstream>
-#include <mutex>
 #include <numeric>
+#include <objc/message.h>
 #include <sys/dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -40,6 +40,22 @@ std::filesystem::path TouchFile(const std::filesystem::path &_path, const std::s
     std::ofstream ofs(_path, std::ios::binary);
     ofs << _content;
     return _path;
+}
+
+std::vector<CollectedItemInput> MakeProbedInputs(const std::vector<std::string> &_paths)
+{
+    std::vector<CollectedItemInput> inputs;
+    inputs.reserve(_paths.size());
+    for( const auto &raw : _paths ) {
+        const auto probe = FileCollectorStorage::ProbePathStatus(raw);
+        inputs.push_back(CollectedItemInput{
+            .path = probe.path.empty() ? raw : probe.path,
+            .is_dir = probe.is_dir,
+            .size = probe.size,
+            .status = probe.path.empty() ? CollectedItemStatus::Unknown : probe.status,
+        });
+    }
+    return inputs;
 }
 
 constexpr auto g_ConfigJSON = R"({
@@ -139,13 +155,13 @@ TEST_CASE(PREFIX "FileCollectorStorage multi-tab lifecycle, deduplication, and u
     std::filesystem::create_directories(dir1);
 
     FileCollectorStorage storage(tmp.directory / "collector.json", "Default", false);
-    REQUIRE(storage.Collections().size() == 1);
+    REQUIRE(storage.CollectionSummaries().size() == 1);
     const std::string default_id = storage.ActiveCollectionId();
-    CHECK(storage.Collections().front().title == "Default");
+    CHECK(storage.CollectionSummaries().front().title == "Default");
 
     // Add paths with duplicates and invalid entries
     const std::vector<std::string> batch{f1.string(), f1.string() + "/", dir1.string(), "relative.txt", f2.string()};
-    const auto res = storage.AddPaths(default_id, batch);
+    const auto res = storage.AddItems(default_id, MakeProbedInputs(batch));
     CHECK(res.added_count == 3);
     CHECK(res.duplicate_count == 1);
     CHECK(res.rejected_count == 1);
@@ -153,7 +169,7 @@ TEST_CASE(PREFIX "FileCollectorStorage multi-tab lifecycle, deduplication, and u
 
     // Re-adding existing item reports duplicate index
     const std::vector<std::string> dup_batch{f2.string()};
-    const auto dup_res = storage.AddPaths(default_id, dup_batch);
+    const auto dup_res = storage.AddItems(default_id, MakeProbedInputs(dup_batch));
     CHECK(dup_res.added_count == 0);
     CHECK(dup_res.duplicate_count == 1);
     REQUIRE(dup_res.duplicate_indices.size() == 1);
@@ -162,29 +178,31 @@ TEST_CASE(PREFIX "FileCollectorStorage multi-tab lifecycle, deduplication, and u
     // Reorder item 2 -> index 0
     const std::vector<size_t> move_src{2};
     CHECK(storage.ReorderItems(default_id, move_src, 0));
-    auto col = storage.CollectionById(default_id);
-    REQUIRE(col.has_value());
+    auto col = storage.CollectionSnapshotById(default_id);
+    REQUIRE(col != nullptr);
     CHECK(col->items[0].filename == "beta.txt");
     CHECK(col->items[1].filename == "alpha.txt");
 
     // Undo reorder
     CHECK(storage.CanUndo());
     CHECK(storage.Undo());
-    col = storage.CollectionById(default_id);
+    col = storage.CollectionSnapshotById(default_id);
+    REQUIRE(col != nullptr);
     CHECK(col->items[0].filename == "alpha.txt");
     CHECK(storage.CanRedo());
     CHECK(storage.Redo());
-    col = storage.CollectionById(default_id);
+    col = storage.CollectionSnapshotById(default_id);
+    REQUIRE(col != nullptr);
     CHECK(col->items[0].filename == "beta.txt");
 
     // Create, rename, and delete collection
     const std::string proj_id = storage.CreateCollection("Project A");
     CHECK(storage.ActiveCollectionId() == proj_id);
-    CHECK(storage.Collections().size() == 2);
+    CHECK(storage.CollectionSummaries().size() == 2);
     CHECK(storage.RenameCollection(proj_id, "Renamed A"));
-    CHECK(storage.CollectionById(proj_id)->title == "Renamed A");
+    CHECK(storage.CollectionSnapshotById(proj_id)->title == "Renamed A");
     CHECK(storage.DeleteCollection(proj_id));
-    CHECK(storage.Collections().size() == 1);
+    CHECK(storage.CollectionSummaries().size() == 1);
     CHECK(storage.ActiveCollectionId() == default_id);
 
     // Clear + undo restores items
@@ -195,8 +213,9 @@ TEST_CASE(PREFIX "FileCollectorStorage multi-tab lifecycle, deduplication, and u
 
     // Deleting the last remaining tab resets to a fresh empty default tab (never 0 tabs)
     CHECK(storage.DeleteCollection(default_id));
-    CHECK(storage.Collections().size() == 1);
-    CHECK(storage.Collections().front().items.empty());
+    CHECK(storage.CollectionSummaries().size() == 1);
+    REQUIRE(storage.ActiveCollectionSnapshot() != nullptr);
+    CHECK(storage.ActiveCollectionSnapshot()->items.empty());
     CHECK(storage.Undo());
     CHECK(storage.TotalItemsCount() == 3);
 }
@@ -249,12 +268,12 @@ TEST_CASE(PREFIX "FileCollectorStorage JSON persistence roundtrip and observer i
             observer_reentered = (s1.TotalItemsCount() >= 1);
         });
         const std::vector<std::string> p1{f1.string()};
-        s1.AddPaths(s1.ActiveCollectionId(), p1);
+        s1.AddItems(s1.ActiveCollectionId(), MakeProbedInputs(p1));
         CHECK(observer_reentered);
 
         second_id = s1.CreateCollection("Work");
         const std::vector<std::string> p2{f2.string()};
-        s1.AddPaths(second_id, p2);
+        s1.AddItems(second_id, MakeProbedInputs(p2));
         s1.FlushPersistence();
         (void)ticket;
     }
@@ -262,11 +281,12 @@ TEST_CASE(PREFIX "FileCollectorStorage JSON persistence roundtrip and observer i
     // Remove f1 externally and reload from disk
     std::filesystem::remove(f1);
     FileCollectorStorage s2(json_path, "Default", false);
-    REQUIRE(s2.Collections().size() == 2);
+    const auto summaries = s2.CollectionSummaries();
+    REQUIRE(summaries.size() == 2);
     CHECK(s2.ActiveCollectionId() == second_id);
     CHECK(s2.TotalItemsCount() == 2);
 
-    const auto default_col = s2.Collections().front();
+    const auto default_col = summaries.front();
     const auto probe = FileCollectorStorage::ProbePathStatus(f1.string());
     CHECK(probe.status == CollectedItemStatus::Missing);
     const std::vector<PathProbeResult> updates{probe};
@@ -286,13 +306,13 @@ TEST_CASE(PREFIX "FileCollectorStorage RemovePaths removes only specified moved 
     FileCollectorStorage storage(tmp.directory / "c.json", "Default", false);
     const std::string cid = storage.ActiveCollectionId();
     const std::vector<std::string> all{f1.string(), f2.string(), f3.string()};
-    storage.AddPaths(cid, all);
+    storage.AddItems(cid, MakeProbedInputs(all));
 
     // Simulate only f2 actually moved
     const std::vector<std::string> moved{f2.string()};
     CHECK(storage.RemovePaths(cid, moved) == 1);
-    const auto col = storage.CollectionById(cid);
-    REQUIRE(col.has_value());
+    const auto col = storage.CollectionSnapshotById(cid);
+    REQUIRE(col != nullptr);
     REQUIRE(col->items.size() == 2);
     CHECK(col->items[0].filename == "a.txt");
     CHECK(col->items[1].filename == "c.txt");
@@ -447,15 +467,15 @@ TEST_CASE(PREFIX "FileCollectorStorage async persistence flushes safely on destr
         FileCollectorStorage s(json_path, "Default", true);
         const std::string def_id = s.ActiveCollectionId();
         const std::vector<std::string> batch1{f1.string(), f2.string()};
-        s.AddPaths(def_id, batch1);
+        s.AddItems(def_id, MakeProbedInputs(batch1));
         work_id = s.CreateCollection("Work");
         const std::vector<std::string> batch2{f3.string()};
-        s.AddPaths(work_id, batch2);
+        s.AddItems(work_id, MakeProbedInputs(batch2));
         // Immediate destruction triggers FlushPersistence() via condition_variable (no UAF/sleep).
     }
 
     FileCollectorStorage reloaded(json_path, "Default", false);
-    REQUIRE(reloaded.Collections().size() == 2);
+    REQUIRE(reloaded.CollectionSummaries().size() == 2);
     CHECK(reloaded.ActiveCollectionId() == work_id);
     CHECK(reloaded.TotalItemsCount() == 3);
 }
@@ -715,7 +735,7 @@ TEST_CASE(PREFIX "FileCollectorWatcher caps directory watches and never blocks o
     }
 }
 
-TEST_CASE(PREFIX "FileCollectorWatcher ScheduleRefresh survives watcher destruction and FSEvents delivery")
+TEST_CASE(PREFIX "FileCollectorWatcher survives watcher destruction and delivers FSEvents updates")
 {
     const TempTestDir tmp;
     const auto alpha_path = TouchFile(tmp.directory / "alpha.txt", "x");
@@ -732,11 +752,11 @@ TEST_CASE(PREFIX "FileCollectorWatcher ScheduleRefresh survives watcher destruct
 
     nc::utility::FSEventsDirUpdateImpl fs_events;
 
-    // Part A: destroy watchers immediately after scheduling a debounced refresh.
+    // Part A: destroy watchers immediately while FSEvents watches and probes are being scheduled.
     for( int i = 0; i < 5; ++i ) {
         auto doomed = std::make_unique<FileCollectorWatcher>(storage, fs_events);
         doomed->WatchCollection(cid);
-        doomed->ScheduleRefresh();
+        TouchFile(tmp.directory / ("churn_" + std::to_string(i) + ".txt"), "c");
         doomed.reset();
         // Churn heap allocations to expose dangling references to freed shared_ptr<State>.
         std::vector<std::string> churn;
@@ -745,52 +765,35 @@ TEST_CASE(PREFIX "FileCollectorWatcher ScheduleRefresh survives watcher destruct
             churn.emplace_back(32, static_cast<char>('a' + (j % 26)));
     }
 
-    // Part B: exercise real FSEvents delivery on the main queue -> ScheduleRefresh -> 150ms debounce.
-    std::mutex mtx;
-    std::condition_variable cv;
-    auto obs_token = storage.ObserveChanges(FileCollectorStorage::ItemsStatusChanged, [&] {
-        std::lock_guard guard{mtx};
-        cv.notify_all();
-    });
+    auto pump_until = [](const std::function<bool()> &_pred) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while( !_pred() && std::chrono::steady_clock::now() < deadline )
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+        return _pred();
+    };
 
+    // Part B: exercise real FSEvents delivery on the main queue -> debounced probe for remove and restore.
     {
         FileCollectorWatcher watcher(storage, fs_events);
         watcher.WatchCollection(cid);
 
-        {
-            std::unique_lock lk{mtx};
-            const bool initial_probed = cv.wait_for(lk, std::chrono::seconds(5), [&] {
-                const auto snap = storage.CollectionSnapshotById(cid);
-                return snap && snap->items.size() == 1 && snap->items[0].size == 1;
-            });
-            REQUIRE(initial_probed);
-        }
+        REQUIRE(pump_until([&] {
+            const auto snap = storage.CollectionSnapshotById(cid);
+            return snap && snap->items.size() == 1 && snap->items[0].size == 1;
+        }));
 
         std::filesystem::remove(alpha_path);
-        const auto missing_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while( std::chrono::steady_clock::now() < missing_deadline ) {
+        REQUIRE(pump_until([&] {
             const auto snap = storage.CollectionSnapshotById(cid);
-            if( snap && snap->MissingCount() == 1 )
-                break;
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
-        }
-        const auto after_remove = storage.CollectionSnapshotById(cid);
-        REQUIRE(after_remove);
-        CHECK(after_remove->MissingCount() == 1);
+            return snap && snap->MissingCount() == 1;
+        }));
 
         TouchFile(alpha_path, "restored");
-        watcher.ScheduleRefresh();
-        {
-            std::unique_lock lk{mtx};
-            const bool restored = cv.wait_for(lk, std::chrono::seconds(5), [&] {
-                const auto snap = storage.CollectionSnapshotById(cid);
-                return snap && snap->MissingCount() == 0;
-            });
-            CHECK(restored);
-        }
+        REQUIRE(pump_until([&] {
+            const auto snap = storage.CollectionSnapshotById(cid);
+            return snap && snap->MissingCount() == 0 && snap->items[0].size == 8;
+        }));
     }
-
-    obs_token = {};
 }
 
 @interface FileCollectorOverlay (Wave4TestAccess)
@@ -799,6 +802,8 @@ TEST_CASE(PREFIX "FileCollectorWatcher ScheduleRefresh survives watcher destruct
                                                        leadItem:(VFSListingItem *)_out_lead
                                                    skippedCount:(size_t *)_out_skipped;
 - (bool)handleTableKeyEvent:(NSEvent *)_event;
+- (void)onQuickFilterClear:(id)_sender;
+- (void)onContextRemove:(id)_sender;
 - (void)teardownOverlay;
 @end
 
@@ -1229,6 +1234,235 @@ TEST_CASE(PREFIX "FileCollectorOverlay selected row text contrast matches emphas
         CHECK([desel_color isEqual:NSColor.labelColor]);
 
         [overlay teardownOverlay];
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
+}
+
+TEST_CASE(PREFIX "FileCollectorOverlay copy action validates selection and writes URLs to pasteboard")
+{
+    const TempTestDir tmp;
+    const auto f_valid = TouchFile(tmp.directory / "valid.txt", "abc");
+    const auto f_missing = tmp.directory / "missing.txt";
+
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "copy_test.json", "Default", false);
+    const std::vector<CollectedItemInput> seed_items = {
+        {.path = f_valid.string(), .is_dir = false, .size = 3, .status = CollectedItemStatus::Valid},
+        {.path = f_missing.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Missing},
+    };
+    storage->AddItems(storage->ActiveCollectionId(), seed_items);
+
+    NSPasteboard *const pb = NSPasteboard.generalPasteboard;
+    NSMutableArray<NSPasteboardItem *> *const saved_items = [NSMutableArray array];
+    for( NSPasteboardItem *const item in pb.pasteboardItems ?: @[] ) {
+        NSPasteboardItem *const copy = [[NSPasteboardItem alloc] init];
+        for( NSPasteboardType type in item.types ) {
+            if( NSData *const data = [item dataForType:type] )
+                [copy setData:data forType:type];
+        }
+        [saved_items addObject:copy];
+    }
+
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 320)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 500, 320)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        weak_overlay = overlay;
+        [window.contentView addSubview:overlay];
+        [overlay reloadAll];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        REQUIRE(table != nil);
+        REQUIRE(table.numberOfRows == 2);
+        REQUIRE([window makeFirstResponder:table]);
+
+        NSMenuItem *const copy_item = [[NSMenuItem alloc] initWithTitle:@"Copy"
+                                                                 action:@selector(copy:)
+                                                          keyEquivalent:@"c"];
+
+        // Empty selection -> copy: disabled
+        [table deselectAll:nil];
+        CHECK_FALSE([overlay validateMenuItem:copy_item]);
+
+        // Only missing item selected -> copy: disabled
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:false];
+        CHECK_FALSE([overlay validateMenuItem:copy_item]);
+
+        // Valid item selected -> copy: enabled and writes file URL via responder chain
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        CHECK([overlay validateMenuItem:copy_item]);
+        [pb clearContents];
+        CHECK([window.firstResponder tryToPerform:@selector(copy:) with:nil]);
+        NSArray *const urls = [pb readObjectsForClasses:@[NSURL.class] options:nil];
+        CHECK(urls.count == 1);
+        if( urls.count == 1 ) {
+            NSURL *const copied_url = urls.firstObject;
+            CHECK(copied_url.isFileURL);
+            CHECK(std::string{copied_url.path.UTF8String} == f_valid.string());
+        }
+
+        [overlay teardownOverlay];
+        [window close];
+    }
+
+    [pb clearContents];
+    if( saved_items.count > 0 )
+        [pb writeObjects:saved_items];
+
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
+}
+
+TEST_CASE(PREFIX
+          "FileCollectorOverlay find action, custom shortcuts, Cmd+Backspace focus guard, and context remove undo")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "first.txt", "1");
+    const auto f2 = TouchFile(tmp.directory / "second.txt", "2");
+    const auto f3 = TouchFile(tmp.directory / "third.txt", "3");
+
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "shortcuts_test.json", "Default", false);
+    const std::vector<CollectedItemInput> seed_items = {
+        {.path = f1.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+        {.path = f2.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+        {.path = f3.string(), .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+    };
+    storage->AddItems(storage->ActiveCollectionId(), seed_items);
+
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 560, 360)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+
+        NSView *const other_view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 60, 360)];
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(60, 0, 500, 360)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        weak_overlay = overlay;
+        [window.contentView addSubview:other_view];
+        [window.contentView addSubview:overlay];
+        [overlay reloadAll];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        NSView *const qf_bar = [overlay valueForKey:@"m_QuickFilterBar"];
+        NSTextField *const qf_field = [overlay valueForKey:@"m_QuickFilterField"];
+        NSStackView *const tab_stack = [overlay valueForKey:@"m_TabStackView"];
+        REQUIRE(table != nil);
+        REQUIRE(qf_bar != nil);
+        REQUIRE(qf_field != nil);
+        REQUIRE(tab_stack != nil);
+        REQUIRE(table.numberOfRows == 3);
+
+        // 1. onMainMenuPerformFindAction: validates YES and activates quick filter via responder chain
+        const SEL find_sel = NSSelectorFromString(@"onMainMenuPerformFindAction:");
+        NSMenuItem *const find_item = [[NSMenuItem alloc] initWithTitle:@"Find..." action:find_sel keyEquivalent:@"f"];
+        CHECK([overlay validateMenuItem:find_item]);
+        REQUIRE([window makeFirstResponder:table]);
+        CHECK([window.firstResponder tryToPerform:find_sel with:nil]);
+        CHECK(qf_bar.hidden == false);
+        CHECK(window.firstResponder != table);
+
+        // 2. Cmd+Backspace while editing quick filter must NOT be hijacked or remove items
+        NSEvent *const cmd_bs = MakeKeyEvent(@"\x7f", 51, NSEventModifierFlagCommand);
+        CHECK_FALSE([overlay performKeyEquivalent:cmd_bs]);
+        CHECK(storage->TotalItemsCount() == 3);
+
+        // Dismiss quick filter back to table
+        [overlay onQuickFilterClear:nil];
+        CHECK(qf_bar.hidden == true);
+        CHECK(window.firstResponder == table);
+
+        // 3. Cmd+Backspace while renaming a tab must NOT be hijacked or remove items
+        NSView *const first_pill = tab_stack.arrangedSubviews.firstObject;
+        REQUIRE(first_pill != nil);
+        const SEL begin_rename_sel = NSSelectorFromString(@"beginRename");
+        REQUIRE([first_pill respondsToSelector:begin_rename_sel]);
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        reinterpret_cast<void (*)(id, SEL)>(objc_msgSend)(first_pill, begin_rename_sel);
+        REQUIRE(window.firstResponder != table);
+        CHECK_FALSE([overlay performKeyEquivalent:cmd_bs]);
+        CHECK(storage->TotalItemsCount() == 3);
+
+        // 4. Default Cmd+F via performKeyEquivalent: activates quick filter
+        REQUIRE([window makeFirstResponder:table]);
+        NSEvent *const cmd_f = MakeKeyEvent(@"f", 3, NSEventModifierFlagCommand);
+        CHECK([overlay performKeyEquivalent:cmd_f]);
+        CHECK(qf_bar.hidden == false);
+
+        // 5. Custom menu.file.find override (Option+Cmd+F) is honored and Cmd+F is no longer hijacked
+        nc::config::Value overrides{nc::config::kObjectType};
+        overrides.AddMember("menu.file.find", nc::config::Value("⌥⌘f"));
+        overrides.AddMember("menu.command.move_to_trash", nc::config::Value("⌘d"));
+        fixture.config.Set("hotkeyOverrides_v1", overrides);
+
+        [overlay onQuickFilterClear:nil];
+        REQUIRE([window makeFirstResponder:table]);
+        CHECK_FALSE([overlay performKeyEquivalent:cmd_f]);
+        CHECK(qf_bar.hidden == true);
+        NSEvent *const opt_cmd_f = MakeKeyEvent(@"f", 3, NSEventModifierFlagOption | NSEventModifierFlagCommand);
+        CHECK([overlay performKeyEquivalent:opt_cmd_f]);
+        CHECK(qf_bar.hidden == false);
+
+        // 6. Cmd+Backspace with table focused & no selection consumes event without deleting
+        [overlay onQuickFilterClear:nil];
+        REQUIRE([window makeFirstResponder:table]);
+        [table deselectAll:nil];
+        CHECK([overlay performKeyEquivalent:cmd_bs]);
+        CHECK(storage->TotalItemsCount() == 3);
+
+        // 7. Cmd+Backspace with table focused & row selected removes item and allows Cmd+Z Undo
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        CHECK([overlay performKeyEquivalent:cmd_bs]);
+        CHECK(storage->TotalItemsCount() == 2);
+        CHECK(window.firstResponder == table);
+        CHECK([window.firstResponder tryToPerform:NSSelectorFromString(@"undo:") with:nil]);
+        CHECK(storage->TotalItemsCount() == 3);
+
+        // 8. Custom menu.command.move_to_trash override (Cmd+D) removes selected item when table focused
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        NSEvent *const cmd_d = MakeKeyEvent(@"d", 2, NSEventModifierFlagCommand);
+        CHECK([overlay performKeyEquivalent:cmd_d]);
+        CHECK(storage->TotalItemsCount() == 2);
+        CHECK([window.firstResponder tryToPerform:NSSelectorFromString(@"undo:") with:nil]);
+        CHECK(storage->TotalItemsCount() == 3);
+
+        // 9. onContextRemove: restores first responder to table so Undo works immediately
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:false];
+        REQUIRE([window makeFirstResponder:other_view]);
+        CHECK(window.firstResponder == other_view);
+        [overlay onContextRemove:nil];
+        CHECK(storage->TotalItemsCount() == 2);
+        CHECK(window.firstResponder == table);
+        CHECK([window.firstResponder tryToPerform:NSSelectorFromString(@"undo:") with:nil]);
+        CHECK(storage->TotalItemsCount() == 3);
+
+        // 10. handleTableKeyEvent: no longer intercepts dead Command shortcuts
+        CHECK_FALSE([overlay handleTableKeyEvent:MakeKeyEvent(@"z", 6, NSEventModifierFlagCommand)]);
+        CHECK_FALSE([overlay handleTableKeyEvent:MakeKeyEvent(@"c", 8, NSEventModifierFlagCommand)]);
+        CHECK_FALSE([overlay handleTableKeyEvent:MakeKeyEvent(@"a", 0, NSEventModifierFlagCommand)]);
+        CHECK_FALSE([overlay handleTableKeyEvent:cmd_f]);
+        CHECK_FALSE([overlay handleTableKeyEvent:cmd_bs]);
+        CHECK(storage->TotalItemsCount() == 3);
+        CHECK(qf_bar.hidden == true);
+
+        [overlay teardownOverlay];
+        [window close];
     }
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
     CHECK(weak_overlay == nil);

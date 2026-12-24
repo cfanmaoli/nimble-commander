@@ -31,10 +31,6 @@ class NativeHost;
 - (instancetype)initWithFrame:(NSRect)_frame
                       storage:(std::shared_ptr<nc::panel::FileCollectorStorage>)_storage
                    nativeHost:(nc::vfs::NativeHost &)_native_host
-                themesManager:(nc::ThemesManager &)_themes_manager;
-- (instancetype)initWithFrame:(NSRect)_frame
-                      storage:(std::shared_ptr<nc::panel::FileCollectorStorage>)_storage
-                   nativeHost:(nc::vfs::NativeHost &)_native_host
                 themesManager:(nc::ThemesManager &)_themes_manager
                        config:(nc::config::Config &)_config;
 

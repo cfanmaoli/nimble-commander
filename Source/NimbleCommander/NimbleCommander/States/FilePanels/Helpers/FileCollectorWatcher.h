@@ -32,12 +32,6 @@ public:
     // Removes all active directory watches and cancels pending probes.
     void StopWatching();
 
-    // Schedules a debounced lstat probe of the watched collection.
-    void ScheduleRefresh();
-
-    // Immediately probes the watched collection on the background queue.
-    void RefreshNow();
-
 private:
     struct State;
     std::shared_ptr<State> m_State;

@@ -50,11 +50,6 @@ static bool SuspendsForTransient(id<NCPanelOverlay> _overlay)
     return m_ActiveOverlay;
 }
 
-- (NSString *)activeOverlayIdentifier
-{
-    return m_ActiveOverlay.overlayIdentifier;
-}
-
 - (NCPanelOverlaySide)overlaySide
 {
     return m_OverlaySide;
@@ -177,13 +172,9 @@ static bool SuspendsForTransient(id<NCPanelOverlay> _overlay)
         ratio_key = _overlay.overlaySplitRatioKey;
 
     if( ratio_key != nil && ratio_key.length > 0 ) {
-        double frac = 0.5;
-        if( [_overlay respondsToSelector:@selector(overlayDefaultWidthFraction)] )
-            frac = _overlay.overlayDefaultWidthFraction;
-        const double default_left_ratio = (_side == NCPanelOverlaySideLeft) ? frac : (1.0 - frac);
         NSString *const scoped_key =
             [NSString stringWithFormat:@"%@:%s", ratio_key, _side == NCPanelOverlaySideLeft ? "L" : "R"];
-        [split_view setActiveRatioKey:scoped_key defaultRatio:default_left_ratio];
+        [split_view setActiveRatioKey:scoped_key defaultRatio:0.5];
     }
     else {
         [split_view setActiveRatioKey:@"" defaultRatio:0.5];
@@ -302,13 +293,6 @@ static bool SuspendsForTransient(id<NCPanelOverlay> _overlay)
     if( m_ActiveOverlay != nil && m_OwnerPanel == _panel &&
         [m_ActiveOverlay respondsToSelector:@selector(overlayOwnerDidChangeDirectory:)] )
         [m_ActiveOverlay overlayOwnerDidChangeDirectory:_panel];
-}
-
-- (void)notifyOwnerDidChangeSelection:(PanelController *)_panel
-{
-    if( m_ActiveOverlay != nil && m_OwnerPanel == _panel &&
-        [m_ActiveOverlay respondsToSelector:@selector(overlayOwnerDidChangeSelection:)] )
-        [m_ActiveOverlay overlayOwnerDidChangeSelection:_panel];
 }
 
 - (void)teardownAllOverlays

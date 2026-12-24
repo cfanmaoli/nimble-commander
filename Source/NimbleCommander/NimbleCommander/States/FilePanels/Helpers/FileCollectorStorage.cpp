@@ -324,20 +324,6 @@ void FileCollectorStorage::PushUndoLocked()
     m_RedoStack.clear();
 }
 
-std::vector<CollectionTab> FileCollectorStorage::Collections() const
-{
-    CollectionsVec snaps;
-    {
-        std::lock_guard lock{m_Lock};
-        snaps = m_Collections;
-    }
-    std::vector<CollectionTab> out;
-    out.reserve(snaps.size());
-    for( const auto &tab : snaps )
-        out.push_back(*tab);
-    return out;
-}
-
 std::vector<CollectionTabSummary> FileCollectorStorage::CollectionSummaries() const
 {
     std::lock_guard lock{m_Lock};
@@ -358,20 +344,6 @@ std::string FileCollectorStorage::ActiveCollectionId() const
 {
     std::lock_guard lock{m_Lock};
     return m_ActiveId;
-}
-
-std::optional<CollectionTab> FileCollectorStorage::ActiveCollection() const
-{
-    if( const auto snap = ActiveCollectionSnapshot() )
-        return *snap;
-    return std::nullopt;
-}
-
-std::optional<CollectionTab> FileCollectorStorage::CollectionById(std::string_view _id) const
-{
-    if( const auto snap = CollectionSnapshotById(_id) )
-        return *snap;
-    return std::nullopt;
 }
 
 std::shared_ptr<const CollectionTab> FileCollectorStorage::ActiveCollectionSnapshot() const
@@ -516,36 +488,6 @@ bool FileCollectorStorage::SetActiveCollection(std::string_view _id)
     }
     FireObservers(ActiveCollectionChanged);
     return true;
-}
-
-AddItemsResult FileCollectorStorage::AddPaths(std::string_view _collection_id, std::span<const std::string> _paths)
-{
-    if( _paths.empty() )
-        return {};
-
-    const bool sync_probe = (_paths.size() <= kMaxSyncProbePaths);
-    std::vector<CollectedItemInput> inputs;
-    inputs.reserve(_paths.size());
-    for( const auto &raw : _paths ) {
-        if( sync_probe ) {
-            const PathProbeResult probe = ProbePathStatus(raw);
-            inputs.push_back(CollectedItemInput{
-                .path = probe.path.empty() ? raw : probe.path,
-                .is_dir = probe.is_dir,
-                .size = probe.size,
-                .status = probe.path.empty() ? CollectedItemStatus::Unknown : probe.status,
-            });
-        }
-        else {
-            inputs.push_back(CollectedItemInput{
-                .path = raw,
-                .is_dir = false,
-                .size = 0,
-                .status = CollectedItemStatus::Unknown,
-            });
-        }
-    }
-    return AddItems(_collection_id, inputs);
 }
 
 AddItemsResult FileCollectorStorage::AddItems(std::string_view _collection_id,

@@ -8,7 +8,6 @@
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,7 +41,6 @@ struct CollectionTab {
     size_t missing_count = 0;
 
     [[nodiscard]] size_t MissingCount() const noexcept { return missing_count; }
-    [[nodiscard]] size_t ValidCount() const noexcept { return items.size() - missing_count; }
 };
 
 struct CollectionTabSummary {
@@ -104,12 +102,9 @@ public:
     [[nodiscard]] static std::pair<std::string, std::string> SplitDirectoryAndFilename(std::string_view _normalized);
     [[nodiscard]] static PathProbeResult ProbePathStatus(std::string_view _path);
 
-    // Queries returning value or O(1) copy-on-write snapshots.
-    [[nodiscard]] std::vector<CollectionTab> Collections() const;
+    // Queries returning O(1) copy-on-write snapshots.
     [[nodiscard]] std::vector<CollectionTabSummary> CollectionSummaries() const;
     [[nodiscard]] std::string ActiveCollectionId() const;
-    [[nodiscard]] std::optional<CollectionTab> ActiveCollection() const;
-    [[nodiscard]] std::optional<CollectionTab> CollectionById(std::string_view _id) const;
     [[nodiscard]] std::shared_ptr<const CollectionTab> ActiveCollectionSnapshot() const;
     [[nodiscard]] std::shared_ptr<const CollectionTab> CollectionSnapshotById(std::string_view _id) const;
     [[nodiscard]] size_t TotalItemsCount() const;
@@ -122,7 +117,6 @@ public:
     bool DeleteCollection(std::string_view _id);
     bool SetActiveCollection(std::string_view _id);
 
-    AddItemsResult AddPaths(std::string_view _collection_id, std::span<const std::string> _paths);
     AddItemsResult AddItems(std::string_view _collection_id, std::span<const CollectedItemInput> _items);
     size_t RemoveIndices(std::string_view _collection_id, std::span<const size_t> _indices);
     size_t RemovePaths(std::string_view _collection_id, std::span<const std::string> _paths);
@@ -157,7 +151,6 @@ private:
     static constexpr size_t kMaxUndoDepth = 32;
     static constexpr size_t kMaxRetainedUndoItems = 200'000;
     static constexpr size_t kMaxDuplicateIndices = 256;
-    static constexpr size_t kMaxSyncProbePaths = 256;
 
     void EnsureValidStateLocked();
     [[nodiscard]] size_t FindCollectionIndexLocked(std::string_view _id) const noexcept;
