@@ -107,10 +107,10 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
             if( _handle ) {
                 if( m_PC.data.Stats().selected_entries_amount > 0 ) {
                     [self OnCalculateSizes:self];
-                    if( [m_PC.state quickLookForPanel:m_PC make:false] )
+                    if( [m_PC.state quickLookForPanel:m_PC make:true] )
                         [m_PC updateAttachedQuickLook];
                 }
-                else if( [m_PC.state quickLookForPanel:m_PC make:false] ) {
+                else if( [m_PC.state quickLookForPanel:m_PC make:true] ) {
                     [m_PC calculateSizeForPreviewedItem:m_PC.view.item debounce:false force:true];
                     [m_PC updateAttachedQuickLook];
                 }

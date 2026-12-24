@@ -673,18 +673,21 @@ struct RecordingCalculateSizesAction final : nc::panel::actions::PanelAction {
 } // namespace
 
 @interface NCSpaceTestState : NSObject
+@property(nonatomic) bool canCreatePreview;
 @property(nonatomic) int makeTrueCalls;
 @property(nonatomic) int makeFalseCalls;
 @end
 @implementation NCSpaceTestState
+@synthesize canCreatePreview = _canCreatePreview;
 @synthesize makeTrueCalls = _makeTrueCalls;
 @synthesize makeFalseCalls = _makeFalseCalls;
 - (id<NCPanelPreview>)quickLookForPanel:(PanelController *) [[maybe_unused]] _panel make:(bool)_make_if_absent
 {
-    if( _make_if_absent )
+    if( _make_if_absent ) {
         ++self.makeTrueCalls;
-    else
-        ++self.makeFalseCalls;
+        return self.canCreatePreview ? static_cast<id<NCPanelPreview>>(static_cast<id>(self)) : nil;
+    }
+    ++self.makeFalseCalls;
     return nil;
 }
 @end
@@ -700,6 +703,7 @@ struct RecordingCalculateSizesAction final : nc::panel::actions::PanelAction {
 @property(nonatomic) NCSpaceTestState *state;
 @property(nonatomic) NCSpaceTestView *view;
 @property(nonatomic) int updateQLCalls;
+@property(nonatomic) int calcPreviewSizeCalls;
 - (const nc::panel::data::Model &)data;
 - (nc::panel::data::Model &)mutableData;
 - (void)updateAttachedQuickLook;
@@ -711,6 +715,7 @@ struct RecordingCalculateSizesAction final : nc::panel::actions::PanelAction {
 @synthesize state = _state;
 @synthesize view = _view;
 @synthesize updateQLCalls = _updateQLCalls;
+@synthesize calcPreviewSizeCalls = _calcPreviewSizeCalls;
 - (const nc::panel::data::Model &)data
 {
     return m_Data;
@@ -727,7 +732,7 @@ struct RecordingCalculateSizesAction final : nc::panel::actions::PanelAction {
                              debounce:(bool) [[maybe_unused]] _debounce
                                 force:(bool) [[maybe_unused]] _force
 {
-    ++self.updateQLCalls;
+    ++self.calcPreviewSizeCalls;
 }
 @end
 
@@ -740,7 +745,7 @@ struct RecordingCalculateSizesAction final : nc::panel::actions::PanelAction {
 }
 @end
 
-TEST_CASE("spaceCalculatesFolderSize does not open preview when preview is closed")
+TEST_CASE("spaceCalculatesFolderSize opens folder preview and calculates size")
 {
     QLStubShortcutsManager shortcuts;
     int calc_calls = 0;
@@ -781,23 +786,38 @@ TEST_CASE("spaceCalculatesFolderSize does not open preview when preview is close
                                            isARepeat:NO
                                              keyCode:49];
 
-    SECTION("No selection calculates size without creating preview")
+    SECTION("No selection opens preview and calculates previewed item size")
     {
+        state.canCreatePreview = true;
         [dispatcher handleKeyDown:space forPanelView:nil];
-        CHECK(calc_calls == 1);
-        CHECK(state.makeTrueCalls == 0);
-        CHECK(state.makeFalseCalls == 1);
-        CHECK(panel.updateQLCalls == 0);
+        CHECK(calc_calls == 0);
+        CHECK(state.makeTrueCalls == 1);
+        CHECK(state.makeFalseCalls == 0);
+        CHECK(panel.calcPreviewSizeCalls == 1);
+        CHECK(panel.updateQLCalls == 1);
     }
 
-    SECTION("With selection calculates sizes without creating preview")
+    SECTION("With selection calculates sizes and opens preview")
     {
+        state.canCreatePreview = true;
         [panel mutableData].CustomFlagsSelectSorted(0, true);
         REQUIRE(panel.data.Stats().selected_entries_amount == 1);
         [dispatcher handleKeyDown:space forPanelView:nil];
         CHECK(calc_calls == 1);
-        CHECK(state.makeTrueCalls == 0);
-        CHECK(state.makeFalseCalls == 1);
+        CHECK(state.makeTrueCalls == 1);
+        CHECK(state.makeFalseCalls == 0);
+        CHECK(panel.calcPreviewSizeCalls == 0);
+        CHECK(panel.updateQLCalls == 1);
+    }
+
+    SECTION("No selection falls back to OnCalculateSizes when preview is unavailable")
+    {
+        state.canCreatePreview = false;
+        [dispatcher handleKeyDown:space forPanelView:nil];
+        CHECK(calc_calls == 1);
+        CHECK(state.makeTrueCalls == 1);
+        CHECK(state.makeFalseCalls == 0);
+        CHECK(panel.calcPreviewSizeCalls == 0);
         CHECK(panel.updateQLCalls == 0);
     }
 }

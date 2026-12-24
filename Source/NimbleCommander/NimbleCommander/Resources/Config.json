@@ -196,8 +196,8 @@
             "deselectItemsAfterFileOperations": true,
 
             /**
-             * True if pressing the preview key (Space by default) on a folder calculates its size instead of
-             * showing a preview. Packages like applications are still previewed.
+             * True if pressing the preview key (Space by default) on an ordinary folder also calculates its size
+             * while displaying folder brief info in Preview. Packages like applications are still previewed normally.
              */
             "spaceCalculatesFolderSize": true,
             
