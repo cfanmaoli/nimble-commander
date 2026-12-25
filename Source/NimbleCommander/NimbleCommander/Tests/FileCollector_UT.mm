@@ -1467,3 +1467,125 @@ TEST_CASE(PREFIX
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
     CHECK(weak_overlay == nil);
 }
+
+TEST_CASE(PREFIX "keeps at most one hovered row across hover moves, live scroll, reload, and reuse")
+{
+    const TempTestDir tmp;
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "hover.json", "Default", false);
+    const auto tab_id = storage->ActiveCollectionId();
+    std::vector<CollectedItemInput> items;
+    items.reserve(15);
+    for( int i = 0; i < 15; ++i ) {
+        items.push_back({
+            .path = "/tmp/nc_hover_test_" + std::to_string(i) + ".txt",
+            .is_dir = false,
+            .size = static_cast<uint64_t>(100 + i),
+            .status = CollectedItemStatus::Valid,
+        });
+    }
+    storage->AddItems(tab_id, items);
+
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 520, 360)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        weak_overlay = overlay;
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 360)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+        [window.contentView addSubview:overlay];
+        overlay.frame = window.contentView.bounds;
+        [overlay reloadAll];
+        [window.contentView layoutSubtreeIfNeeded];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        REQUIRE(table != nil);
+        [table updateTrackingAreas];
+        REQUIRE(table.numberOfRows == 15);
+        CHECK(table.trackingAreas.count >= 1);
+
+        auto cell_at = [&](NSInteger row) -> NSView * { return [table viewAtColumn:0 row:row makeIfNecessary:false]; };
+        auto set_hovered = [&](NSInteger row) {
+            reinterpret_cast<void (*)(id, SEL, NSInteger)>(objc_msgSend)(
+                table, NSSelectorFromString(@"setHoveredRow:"), row);
+        };
+        auto get_hovered = [&]() -> NSInteger {
+            return reinterpret_cast<NSInteger (*)(id, SEL)>(objc_msgSend)(table, NSSelectorFromString(@"hoveredRow"));
+        };
+        auto remove_button = [](NSView *cell) -> NSButton * { return [cell valueForKey:@"m_RemoveButton"]; };
+        auto size_field = [](NSView *cell) -> NSTextField * { return [cell valueForKey:@"m_SizeField"]; };
+
+        const NSRange vis = [table rowsInRect:table.visibleRect];
+        REQUIRE(vis.length >= 5);
+
+        // No cell view may own a custom hover tracking area (AppKit may still attach an internal toolTip area).
+        for( NSInteger r = 0; r < static_cast<NSInteger>(vis.length); ++r ) {
+            NSView *const cell = cell_at(r);
+            REQUIRE(cell != nil);
+            for( NSTrackingArea *ta in cell.trackingAreas )
+                CHECK(ta.owner != cell);
+            CHECK(remove_button(cell).hidden == true);
+            CHECK(size_field(cell).hidden == false);
+        }
+
+        // Moving hover across rows 0..4 leaves only the active row showing the remove button.
+        for( NSInteger active = 0; active < 5; ++active ) {
+            set_hovered(active);
+            CHECK(get_hovered() == active);
+            for( NSInteger r = 0; r < static_cast<NSInteger>(vis.length); ++r ) {
+                NSView *const cell = cell_at(r);
+                REQUIRE(cell != nil);
+                CHECK(remove_button(cell).hidden == (r != active));
+                CHECK(size_field(cell).hidden == (r == active));
+            }
+        }
+
+        // Live scroll clears hover and suppresses remove buttons until scrolling ends.
+        NSScrollView *const scroll = table.enclosingScrollView;
+        REQUIRE(scroll != nil);
+        [NSNotificationCenter.defaultCenter postNotificationName:NSScrollViewWillStartLiveScrollNotification
+                                                          object:scroll];
+        CHECK(get_hovered() == -1);
+        for( NSInteger r = 0; r < static_cast<NSInteger>(vis.length); ++r ) {
+            NSView *const cell = cell_at(r);
+            REQUIRE(cell != nil);
+            CHECK(remove_button(cell).hidden == true);
+            CHECK(size_field(cell).hidden == false);
+        }
+        [NSNotificationCenter.defaultCenter postNotificationName:NSScrollViewDidEndLiveScrollNotification
+                                                          object:scroll];
+
+        // Window resign key clears active hover.
+        set_hovered(2);
+        CHECK(get_hovered() == 2);
+        [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification object:window];
+        CHECK(get_hovered() == -1);
+        CHECK(remove_button(cell_at(2)).hidden == true);
+        CHECK(size_field(cell_at(2)).hidden == false);
+
+        // Reload clears hover cleanly so no reused cell keeps a stuck remove button.
+        set_hovered(1);
+        CHECK(get_hovered() == 1);
+        [table reloadData];
+        [window.contentView layoutSubtreeIfNeeded];
+        CHECK(get_hovered() == -1);
+        for( NSInteger r = 0; r < static_cast<NSInteger>(vis.length); ++r ) {
+            NSView *const cell = cell_at(r);
+            if( cell == nil )
+                continue;
+            CHECK(remove_button(cell).hidden == true);
+            CHECK(size_field(cell).hidden == false);
+        }
+
+        [overlay teardownOverlay];
+        [window close];
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
+}

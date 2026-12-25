@@ -910,6 +910,30 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     }];
 }
 
+- (void)syncHoveredFromMouse
+{
+    bool hovered = false;
+    if( self.window != nil && self.window.isKeyWindow && !self.hiddenOrHasHiddenAncestor ) {
+        const NSPoint pt = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+        hovered = NSPointInRect(pt, self.visibleRect);
+    }
+    if( m_Hovered == hovered )
+        return;
+    m_Hovered = hovered;
+    if( m_Theme )
+        [self applyTheme:*m_Theme];
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)_new_window
+{
+    [super viewWillMoveToWindow:_new_window];
+    if( m_Hovered ) {
+        m_Hovered = false;
+        if( m_Theme )
+            [self applyTheme:*m_Theme];
+    }
+}
+
 - (void)updateTrackingAreas
 {
     [super updateTrackingAreas];
@@ -917,10 +941,11 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         [self removeTrackingArea:m_TrackingArea];
     m_TrackingArea = [[NSTrackingArea alloc]
         initWithRect:self.bounds
-             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
+             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
                owner:self
             userInfo:nil];
     [self addTrackingArea:m_TrackingArea];
+    [self syncHoveredFromMouse];
 }
 
 - (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
@@ -1092,6 +1117,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 // ============================================================================
 
 @interface NCFileCollectorRowCellView : NSTableCellView
+@property(nonatomic, readonly) bool rowHovered;
 @property(nonatomic, copy) void (^onRemoveClicked)(NSString *path);
 - (void)configureWithItem:(const CollectedItem &)_item
                      icon:(NSImage *)_icon
@@ -1116,7 +1142,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     NSString *m_Filename;
     nc::panel::data::QuickSearchHighlight m_QsHighlight;
     CollectedItemStatus m_Status;
-    NSTrackingArea *m_TrackingArea;
     bool m_Hovered;
 }
 
@@ -1225,7 +1250,12 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     [NCPanelFilenameHoverController.shared cancelForAnchorView:m_NameField];
     m_QsHighlight = {};
     m_Hovered = false;
-    m_RemoveButton.hidden = true;
+    [self updateTrailingConstraintsForStatus:m_Status];
+}
+
+- (bool)rowHovered
+{
+    return m_Hovered;
 }
 
 - (void)updateTrailingConstraintsForStatus:(CollectedItemStatus)_status
@@ -1360,29 +1390,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     }
 }
 
-- (void)updateTrackingAreas
-{
-    [super updateTrackingAreas];
-    if( m_TrackingArea != nil )
-        [self removeTrackingArea:m_TrackingArea];
-    m_TrackingArea = [[NSTrackingArea alloc]
-        initWithRect:self.bounds
-             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
-               owner:self
-            userInfo:nil];
-    [self addTrackingArea:m_TrackingArea];
-}
-
-- (void)mouseEntered:(NSEvent *) [[maybe_unused]] _event
-{
-    [self setRowHovered:true];
-}
-
-- (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
-{
-    [self setRowHovered:false];
-}
-
 - (void)onRemove:(id) [[maybe_unused]] _sender
 {
     if( self.onRemoveClicked && m_ItemPath != nil )
@@ -1512,16 +1519,281 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 // ============================================================================
 
 @interface NCFileCollectorTableView : NSTableView
+@property(nonatomic, readonly) NSInteger hoveredRow;
 @property(nonatomic, copy) bool (^onKeyEvent)(NSEvent *event);
 @property(nonatomic, copy) void (^onDragRow)(NSInteger row, NSEvent *event);
 @property(nonatomic, copy) void (^onDragExited)();
+- (void)setHoveredRow:(NSInteger)_candidate;
+- (void)clearHoveredRow;
+- (void)updateHoveredRowFromCurrentMouse;
+- (void)syncCell:(NCFileCollectorRowCellView *)_cell forRow:(NSInteger)_row;
 @end
 
-@implementation NCFileCollectorTableView
+@implementation NCFileCollectorTableView {
+    NSTrackingArea *m_HoverTrackingArea;
+    NSInteger m_HoveredRow;
+    __weak NCFileCollectorRowCellView *m_HoveredCell;
+    bool m_LiveScrolling;
+    id m_WindowResignObserver;
+    id m_BoundsChangeObserver;
+    id m_WillStartLiveScrollObserver;
+    id m_DidEndLiveScrollObserver;
+}
 
 @synthesize onKeyEvent;
 @synthesize onDragRow;
 @synthesize onDragExited;
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self )
+        m_HoveredRow = -1;
+    return self;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)_coder
+{
+    self = [super initWithCoder:_coder];
+    if( self )
+        m_HoveredRow = -1;
+    return self;
+}
+
+- (void)dealloc
+{
+    [self detachHoverObservers];
+}
+
+- (NSInteger)hoveredRow
+{
+    return m_HoveredRow;
+}
+
+- (void)detachHoverObservers
+{
+    NSNotificationCenter *const nc = NSNotificationCenter.defaultCenter;
+    if( m_WindowResignObserver != nil ) {
+        [nc removeObserver:m_WindowResignObserver];
+        m_WindowResignObserver = nil;
+    }
+    if( m_BoundsChangeObserver != nil ) {
+        [nc removeObserver:m_BoundsChangeObserver];
+        m_BoundsChangeObserver = nil;
+    }
+    if( m_WillStartLiveScrollObserver != nil ) {
+        [nc removeObserver:m_WillStartLiveScrollObserver];
+        m_WillStartLiveScrollObserver = nil;
+    }
+    if( m_DidEndLiveScrollObserver != nil ) {
+        [nc removeObserver:m_DidEndLiveScrollObserver];
+        m_DidEndLiveScrollObserver = nil;
+    }
+}
+
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    [self detachHoverObservers];
+    m_LiveScrolling = false;
+    [self clearHoveredRow];
+
+    NSNotificationCenter *const nc = NSNotificationCenter.defaultCenter;
+    __weak NCFileCollectorTableView *weak_self = self;
+
+    if( NSWindow *const window = self.window ) {
+        m_WindowResignObserver = [nc addObserverForName:NSWindowDidResignKeyNotification
+                                                 object:window
+                                                  queue:NSOperationQueue.mainQueue
+                                             usingBlock:^(NSNotification *) {
+                                               if( NCFileCollectorTableView *const me = weak_self )
+                                                   [me clearHoveredRow];
+                                             }];
+    }
+
+    if( NSScrollView *const scroll = self.enclosingScrollView ) {
+        NSClipView *const clip = scroll.contentView;
+        if( clip != nil ) {
+            clip.postsBoundsChangedNotifications = true;
+            m_BoundsChangeObserver = [nc addObserverForName:NSViewBoundsDidChangeNotification
+                                                     object:clip
+                                                      queue:NSOperationQueue.mainQueue
+                                                 usingBlock:^(NSNotification *) {
+                                                   if( NCFileCollectorTableView *const me = weak_self ) {
+                                                       if( !me->m_LiveScrolling )
+                                                           [me updateHoveredRowFromCurrentMouse];
+                                                   }
+                                                 }];
+        }
+        m_WillStartLiveScrollObserver = [nc addObserverForName:NSScrollViewWillStartLiveScrollNotification
+                                                        object:scroll
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(NSNotification *) {
+                                                      if( NCFileCollectorTableView *const me = weak_self ) {
+                                                          me->m_LiveScrolling = true;
+                                                          [me clearHoveredRow];
+                                                      }
+                                                    }];
+        m_DidEndLiveScrollObserver = [nc addObserverForName:NSScrollViewDidEndLiveScrollNotification
+                                                     object:scroll
+                                                      queue:NSOperationQueue.mainQueue
+                                                 usingBlock:^(NSNotification *) {
+                                                   if( NCFileCollectorTableView *const me = weak_self ) {
+                                                       me->m_LiveScrolling = false;
+                                                       [me updateHoveredRowFromCurrentMouse];
+                                                   }
+                                                 }];
+    }
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_HoverTrackingArea != nil )
+        [self removeTrackingArea:m_HoverTrackingArea];
+    const NSTrackingAreaOptions opts =
+        NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
+    m_HoverTrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
+    [self addTrackingArea:m_HoverTrackingArea];
+    if( m_LiveScrolling )
+        [self clearHoveredRow];
+    else
+        [self updateHoveredRowFromCurrentMouse];
+}
+
+- (void)updateHoveredRowFromWindowPoint:(NSPoint)_window_point
+{
+    if( m_LiveScrolling || self.window == nil || !self.window.isKeyWindow || self.hiddenOrHasHiddenAncestor ) {
+        [self clearHoveredRow];
+        return;
+    }
+    const NSPoint pt = [self convertPoint:_window_point fromView:nil];
+    if( !NSPointInRect(pt, self.visibleRect) ) {
+        [self clearHoveredRow];
+        return;
+    }
+    [self setHoveredRow:[self rowAtPoint:pt]];
+}
+
+- (void)updateHoveredRowFromCurrentMouse
+{
+    if( self.window == nil ) {
+        [self clearHoveredRow];
+        return;
+    }
+    [self updateHoveredRowFromWindowPoint:self.window.mouseLocationOutsideOfEventStream];
+}
+
+- (void)clearHoveredRow
+{
+    [self setHoveredRow:-1];
+}
+
+- (void)setHoveredRow:(NSInteger)_candidate
+{
+    NCFileCollectorRowCellView *next_cell = nil;
+    NSInteger effective_row = -1;
+    if( _candidate >= 0 && _candidate < self.numberOfRows ) {
+        NSView *const view = [self viewAtColumn:0 row:_candidate makeIfNecessary:false];
+        if( [view isKindOfClass:NCFileCollectorRowCellView.class] ) {
+            next_cell = static_cast<NCFileCollectorRowCellView *>(view);
+            effective_row = _candidate;
+        }
+    }
+
+    if( effective_row == m_HoveredRow && next_cell == m_HoveredCell )
+        return;
+
+    if( NCFileCollectorRowCellView *const prev_cell = m_HoveredCell ) {
+        if( prev_cell != next_cell )
+            [prev_cell setRowHovered:false];
+    }
+    if( m_HoveredRow >= 0 && m_HoveredRow != effective_row && m_HoveredRow < self.numberOfRows ) {
+        NSView *const old_view = [self viewAtColumn:0 row:m_HoveredRow makeIfNecessary:false];
+        if( [old_view isKindOfClass:NCFileCollectorRowCellView.class] && old_view != next_cell )
+            [static_cast<NCFileCollectorRowCellView *>(old_view) setRowHovered:false];
+    }
+
+    m_HoveredRow = effective_row;
+    m_HoveredCell = next_cell;
+    if( next_cell != nil )
+        [next_cell setRowHovered:true];
+}
+
+- (void)syncCell:(NCFileCollectorRowCellView *)_cell forRow:(NSInteger)_row
+{
+    if( _cell == nil )
+        return;
+    if( _row == m_HoveredRow ) {
+        if( NCFileCollectorRowCellView *const prev_cell = m_HoveredCell ) {
+            if( prev_cell != _cell )
+                [prev_cell setRowHovered:false];
+        }
+        m_HoveredCell = _cell;
+        [_cell setRowHovered:true];
+    }
+    else {
+        if( m_HoveredCell == _cell )
+            m_HoveredCell = nil;
+        [_cell setRowHovered:false];
+    }
+}
+
+- (void)mouseEntered:(NSEvent *)_event
+{
+    [super mouseEntered:_event];
+    [self updateHoveredRowFromWindowPoint:_event.locationInWindow];
+}
+
+- (void)mouseMoved:(NSEvent *)_event
+{
+    [super mouseMoved:_event];
+    [self updateHoveredRowFromWindowPoint:_event.locationInWindow];
+}
+
+- (void)mouseExited:(NSEvent *)_event
+{
+    [super mouseExited:_event];
+    [self clearHoveredRow];
+}
+
+- (void)rightMouseDown:(NSEvent *)_event
+{
+    [self clearHoveredRow];
+    [super rightMouseDown:_event];
+}
+
+- (void)reloadData
+{
+    [self clearHoveredRow];
+    [super reloadData];
+    if( !m_LiveScrolling )
+        [self updateHoveredRowFromCurrentMouse];
+}
+
+- (void)noteNumberOfRowsChanged
+{
+    [self clearHoveredRow];
+    [super noteNumberOfRowsChanged];
+    if( !m_LiveScrolling )
+        [self updateHoveredRowFromCurrentMouse];
+}
+
+- (void)removeRowsAtIndexes:(NSIndexSet *)_indexes withAnimation:(NSTableViewAnimationOptions)_options
+{
+    [self clearHoveredRow];
+    [super removeRowsAtIndexes:_indexes withAnimation:_options];
+    if( !m_LiveScrolling )
+        [self updateHoveredRowFromCurrentMouse];
+}
+
+- (void)insertRowsAtIndexes:(NSIndexSet *)_indexes withAnimation:(NSTableViewAnimationOptions)_options
+{
+    [self clearHoveredRow];
+    [super insertRowsAtIndexes:_indexes withAnimation:_options];
+    if( !m_LiveScrolling )
+        [self updateHoveredRowFromCurrentMouse];
+}
 
 - (void)keyDown:(NSEvent *)_event
 {
@@ -1590,6 +1862,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         }
         const NSPoint cur_pt = [self convertPoint:next.locationInWindow fromView:nil];
         if( std::hypot(cur_pt.x - down_pt.x, cur_pt.y - down_pt.y) >= kDragThresholdPt ) {
+            [self clearHoveredRow];
             if( self.onDragRow )
                 self.onDragRow(row, _event);
             break;
@@ -1600,6 +1873,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 - (void)draggingExited:(id<NSDraggingInfo>)_sender
 {
     [super draggingExited:_sender];
+    [self clearHoveredRow];
     if( self.onDragExited )
         self.onDragExited();
 }
@@ -1607,6 +1881,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 - (void)draggingEnded:(id<NSDraggingInfo>)_sender
 {
     [super draggingEnded:_sender];
+    [self clearHoveredRow];
     if( self.onDragExited )
         self.onDragExited();
 }
@@ -1845,6 +2120,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)overlayDidDetach
 {
+    [m_TableView clearHoveredRow];
     [NCPanelFilenameHoverController.shared hideImmediately];
     ++m_SoftTimeoutGen;
     [m_FilterTimer invalidate];
@@ -1856,6 +2132,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)teardownOverlay
 {
+    [m_TableView clearHoveredRow];
     ++m_SoftTimeoutGen;
     m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
     [m_NoticeTimer invalidate];
@@ -3568,6 +3845,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
             m_CompiledFilter->fn_prepared.IsValidName(item.filename, HasFilenameExtension(item.filename), qs_hl);
     }
     [cell configureWithItem:item icon:icon qsHighlight:qs_hl];
+    [m_TableView syncCell:cell forRow:_row];
 
     __weak FileCollectorOverlay *weak_self = self;
     cell.onRemoveClicked = ^(NSString *_path) {
