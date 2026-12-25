@@ -555,4 +555,44 @@ TEST_CASE("Large selection (20k) drag source, OpenWith dedup, and JoinItemString
     }
 }
 
+TEST_CASE("PanelDraggingFileURLWriter publishes 1-to-1 file URLs and private drag UTI on pasteboard")
+{
+    CHECK([[PanelDraggingFileURLWriter alloc] initWithURL:nil includePrivateUTI:true] == nil);
+
+    NSPasteboard *const pb = [NSPasteboard pasteboardWithUniqueName];
+    REQUIRE(pb != nil);
+    [pb clearContents];
+
+    NSURL *const u1 = [NSURL fileURLWithFileSystemRepresentation:"/tmp/clip one.mp4"
+                                                     isDirectory:false
+                                                   relativeToURL:nil];
+    NSURL *const u2 = [NSURL fileURLWithFileSystemRepresentation:"/tmp/视频测试.mkv"
+                                                     isDirectory:false
+                                                   relativeToURL:nil];
+    REQUIRE(u1 != nil);
+    REQUIRE(u2 != nil);
+
+    PanelDraggingFileURLWriter *const writer0 = [[PanelDraggingFileURLWriter alloc] initWithURL:u1
+                                                                              includePrivateUTI:true];
+    REQUIRE(writer0 != nil);
+    REQUIRE([pb writeObjects:@[writer0, u2]]);
+
+    NSArray<NSPasteboardItem *> *const items = pb.pasteboardItems;
+    REQUIRE(items.count == 2);
+    CHECK([items[0].types containsObject:FilesDraggingSource.fileURLsDragUTI]);
+    CHECK([items[0].types containsObject:FilesDraggingSource.privateDragUTI]);
+    CHECK([items[1].types containsObject:FilesDraggingSource.fileURLsDragUTI]);
+    CHECK([pb availableTypeFromArray:@[NSPasteboardTypeURL]] != nil);
+
+    NSArray<NSURL *> *const read_urls = [pb readObjectsForClasses:@[NSURL.class]
+                                                          options:@{
+                                                              NSPasteboardURLReadingFileURLsOnlyKey: @YES
+                                                          }];
+    REQUIRE(read_urls.count == 2);
+    CHECK([read_urls[0].path isEqualToString:u1.path]);
+    CHECK([read_urls[1].path isEqualToString:u2.path]);
+
+    [pb releaseGlobally];
+}
+
 //@end

@@ -273,8 +273,13 @@ static const auto g_FavoritesWindowControllerDragDataType = @"com.magnumbytes.nc
     if( operation == NSTableViewDropOn )
         return NSDragOperationNone;
 
-    const auto external_drag = nc::objc_cast<FilesDraggingSource>(info.draggingSource) ||
-                               [info.draggingPasteboard.types containsObject:FilesDraggingSource.fileURLsDragUTI];
+    const bool is_local_source = nc::objc_cast<FilesDraggingSource>(info.draggingSource) != nil;
+    if( is_local_source ) {
+        info.numberOfValidItemsForDrop = 1;
+        info.draggingFormation = NSDraggingFormationNone;
+    }
+    const auto external_drag =
+        is_local_source || [info.draggingPasteboard.types containsObject:FilesDraggingSource.fileURLsDragUTI];
 
     return external_drag ? NSDragOperationCopy : NSDragOperationMove;
 }

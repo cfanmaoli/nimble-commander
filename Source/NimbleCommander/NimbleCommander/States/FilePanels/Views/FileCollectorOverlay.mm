@@ -1056,8 +1056,13 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     if( self.shouldAcceptDrop && !self.shouldAcceptDrop(_sender) )
         return NSDragOperationNone;
 
-    if( nc::objc_cast<FilesDraggingSource>(_sender.draggingSource) != nil ||
+    const bool is_local_source = nc::objc_cast<FilesDraggingSource>(_sender.draggingSource) != nil;
+    if( is_local_source ||
         [_sender.draggingPasteboard availableTypeFromArray:@[FilesDraggingSource.fileURLsDragUTI]] != nil ) {
+        if( is_local_source ) {
+            _sender.numberOfValidItemsForDrop = 1;
+            _sender.draggingFormation = NSDraggingFormationNone;
+        }
         m_DropHighlighted = true;
         if( m_Theme )
             [self applyTheme:*m_Theme];
@@ -3872,14 +3877,21 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         if( m_QuickFilterQuery.length == 0 && m_ActiveDragCollectionId == m_ActiveId ) {
             if( _op == NSTableViewDropOn )
                 [_tv setDropRow:_row dropOperation:NSTableViewDropAbove];
+            _info.numberOfValidItemsForDrop = 1;
+            _info.draggingFormation = NSDraggingFormationNone;
             return NSDragOperationMove;
         }
         return NSDragOperationNone;
     }
 
-    if( nc::objc_cast<FilesDraggingSource>(_info.draggingSource) != nil ||
+    const bool is_local_source = nc::objc_cast<FilesDraggingSource>(_info.draggingSource) != nil;
+    if( is_local_source ||
         [_info.draggingPasteboard availableTypeFromArray:@[FilesDraggingSource.fileURLsDragUTI]] != nil ) {
         [_tv setDropRow:-1 dropOperation:NSTableViewDropOn];
+        if( is_local_source ) {
+            _info.numberOfValidItemsForDrop = 1;
+            _info.draggingFormation = NSDraggingFormationNone;
+        }
         m_DropBorderView.active = true;
         return NSDragOperationCopy;
     }
@@ -3913,8 +3925,13 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 {
     if( _sender.draggingSource != nil && _sender.draggingSource == m_ActiveDragSource )
         return NSDragOperationNone;
-    if( nc::objc_cast<FilesDraggingSource>(_sender.draggingSource) != nil ||
+    const bool is_local_source = nc::objc_cast<FilesDraggingSource>(_sender.draggingSource) != nil;
+    if( is_local_source ||
         [_sender.draggingPasteboard availableTypeFromArray:@[FilesDraggingSource.fileURLsDragUTI]] != nil ) {
+        if( is_local_source ) {
+            _sender.numberOfValidItemsForDrop = 1;
+            _sender.draggingFormation = NSDraggingFormationNone;
+        }
         m_DropBorderView.active = true;
         return NSDragOperationCopy;
     }

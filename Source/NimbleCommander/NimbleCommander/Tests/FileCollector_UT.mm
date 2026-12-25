@@ -562,8 +562,8 @@ TEST_CASE(PREFIX "FilesDraggingSource prefersCopyByDefault omits external delete
     const NSDragOperation ext_mask = [src draggingSession:dummy_session
                     sourceOperationMaskForDraggingContext:NSDraggingContextOutsideApplication];
     CHECK((ext_mask & NSDragOperationCopy) != 0);
+    CHECK((ext_mask & NSDragOperationGeneric) != 0);
     CHECK((ext_mask & NSDragOperationDelete) == 0);
-    CHECK((ext_mask & NSDragOperationGeneric) == 0);
 
     auto *const dst_panel = [[CollectorTestPanelStub alloc] initWithDirectory:(dst_dir.string() + "/") host:env.host];
     auto validate_with = [&](FilesDraggingSource *_source, NSDragOperation _mask) {

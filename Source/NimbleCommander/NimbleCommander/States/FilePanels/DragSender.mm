@@ -124,20 +124,34 @@ FilesDraggingSource *DragSender::StartWithItems(NSView *_from_view,
     const size_t badge_count = total_count > 1 ? total_count : 0;
 
     // Always render a single compact floating pill card (O(1) bitmap work and minimal target obstruction).
-    // For <= kMaxExternalDragItems non-native VFS items, still attach file promise writers without visual
-    // components on trailing items so external drops keep working; native items get file URLs via writeURLsPBoard().
+    // For <= kMaxExternalDragItems, provide 1-to-1 NSDraggingItem pasteboard writers so AppKit pairs each
+    // drag item with its pasteboard entry and external apps using enumerateDraggingItemsWithOptions: (e.g.
+    // Movist Pro) receive every file URL or promise without a pasteboard/drag-item count mismatch.
     NSMutableArray<NSDraggingItem *> *drag_items = nil;
-    const bool attach_vfs_promises = allow_external && !dragging_source.areAllHostsNative;
-    if( attach_vfs_promises ) {
+    if( allow_external ) {
         drag_items = [[NSMutableArray alloc] initWithCapacity:total_count];
         for( size_t idx = 0; idx < total_count; ++idx ) {
             const auto &item = items[idx];
-            const id<NSPasteboardWriting> writer =
-                item.Host()->IsNativeFS()
-                    ? static_cast<id<NSPasteboardWriting>>(MakePrivateDragPasteboardItem())
-                    : static_cast<id<NSPasteboardWriting>>([[PanelDraggingFilePromiseProvider alloc]
-                          initWithItem:item
-                            nativeHost:_native_vfs.SharedPtr()]);
+            id<NSPasteboardWriting> writer = nil;
+            if( item.Host()->IsNativeFS() ) {
+                const std::string path = item.Path();
+                NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:path.c_str()
+                                                                  isDirectory:item.IsDir()
+                                                                relativeToURL:nil];
+                if( url != nil ) {
+                    writer = (idx == 0) ? static_cast<id<NSPasteboardWriting>>([[PanelDraggingFileURLWriter alloc]
+                                                    initWithURL:url
+                                              includePrivateUTI:true])
+                                        : static_cast<id<NSPasteboardWriting>>(url);
+                }
+                else {
+                    writer = MakePrivateDragPasteboardItem();
+                }
+            }
+            else {
+                writer = [[PanelDraggingFilePromiseProvider alloc] initWithItem:item
+                                                                     nativeHost:_native_vfs.SharedPtr()];
+            }
             NSDraggingItem *const drag_item = [[NSDraggingItem alloc] initWithPasteboardWriter:writer];
             drag_item.draggingFrame = drag_frame;
             if( idx == 0 ) {
@@ -167,8 +181,7 @@ FilesDraggingSource *DragSender::StartWithItems(NSView *_from_view,
 
     const auto session = [_from_view beginDraggingSessionWithItems:drag_items event:_via_event source:dragging_source];
     if( session ) {
-        if( allow_external )
-            [dragging_source writeURLsPBoard:session.draggingPasteboard];
+        session.draggingFormation = NSDraggingFormationNone;
         [NSApp preventWindowOrdering];
         return dragging_source;
     }

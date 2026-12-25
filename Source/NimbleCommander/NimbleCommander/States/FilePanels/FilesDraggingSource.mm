@@ -212,6 +212,49 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
 
 @end
 
+@implementation PanelDraggingFileURLWriter {
+    NSURL *m_URL;
+    bool m_IncludePrivateUTI;
+}
+
+- (instancetype)initWithURL:(NSURL *)_url includePrivateUTI:(bool)_include_private
+{
+    if( _url == nil )
+        return nil;
+    self = [super init];
+    if( self ) {
+        m_URL = _url;
+        m_IncludePrivateUTI = _include_private;
+    }
+    return self;
+}
+
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)_pasteboard
+{
+    NSMutableArray<NSPasteboardType> *const types = [[m_URL writableTypesForPasteboard:_pasteboard] mutableCopy];
+    if( m_IncludePrivateUTI )
+        [types addObject:g_PrivateDragUTI];
+    return types;
+}
+
+- (NSPasteboardWritingOptions)writingOptionsForType:(NSPasteboardType)_type pasteboard:(NSPasteboard *)_pasteboard
+{
+    if( [_type isEqualToString:g_PrivateDragUTI] )
+        return 0;
+    if( [m_URL respondsToSelector:@selector(writingOptionsForType:pasteboard:)] )
+        return [m_URL writingOptionsForType:_type pasteboard:_pasteboard];
+    return 0;
+}
+
+- (id)pasteboardPropertyListForType:(NSPasteboardType)_type
+{
+    if( [_type isEqualToString:g_PrivateDragUTI] )
+        return [NSData data];
+    return [m_URL pasteboardPropertyListForType:_type];
+}
+
+@end
+
 @implementation FilesDraggingSource {
     std::vector<VFSListingItem> m_Items;
     __weak PanelController *m_SourceController;
@@ -456,7 +499,7 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
                 return NSDragOperationNone;
             if( m_PrefersCopyByDefault )
                 return m_AreAllHostsNative && m_AreAllHostsWriteable
-                           ? (NSDragOperationCopy | NSDragOperationLink | NSDragOperationMove)
+                           ? (NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric | NSDragOperationMove)
                            : NSDragOperationCopy;
             if( m_AreAllHostsNative && m_AreAllHostsWriteable )
                 return NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric | NSDragOperationMove |
@@ -473,33 +516,6 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
         default:
             return NSDragOperationNone;
     }
-}
-
-// From Apple's doc:
-//    The recommended approach for writing URLs to the pasteboard is as follows:
-//    NSArray *arrayOfURLs; // assume this exists
-//    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard]; // get pasteboard
-//    [pasteboard clearContents]; // clear pasteboard to take ownership
-//    [pasteboard writeObjects:arrayOfURLs]; // write the URLs
-- (void)writeURLsPBoard:(NSPasteboard *)_sender
-{
-    if( !m_AllowExternalDrop || _sender == nil )
-        return;
-
-    NSMutableArray<NSURL *> *const urls = [NSMutableArray arrayWithCapacity:m_Items.size()];
-    for( const auto &item : m_Items ) {
-        if( item.Host()->IsNativeFS() ) {
-            const std::string path = item.Path();
-            if( NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:path.c_str()
-                                                                  isDirectory:item.IsDir()
-                                                                relativeToURL:nil] ) {
-                [urls addObject:url];
-            }
-        }
-    }
-
-    if( urls.count )
-        [_sender writeObjects:urls];
 }
 
 - (void)draggingSession:(NSDraggingSession *) [[maybe_unused]] session
