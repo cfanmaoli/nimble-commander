@@ -503,6 +503,7 @@
 				CFD79B4D22106E010043A26D /* Frameworks */,
 				CFD79B4E22106E010043A26D /* CopyFiles */,
 				CF5BF7B52BFE8A630057C92E /* CopyFiles */,
+				CF2026122500000000000001 /* Re-sign Highlighter.xpc without sandbox for ViewerUT */,
 			);
 			buildRules = (
 			);
@@ -585,6 +586,25 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		CF2026122500000000000001 /* Re-sign Highlighter.xpc without sandbox for ViewerUT */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"${TARGET_BUILD_DIR}/../XPCServices/Highlighter.xpc",
+			);
+			name = "Re-sign Highlighter.xpc without sandbox for ViewerUT";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "XPC=\"${TARGET_BUILD_DIR}/../XPCServices/Highlighter.xpc\"\nif [[ -d \"${XPC}\" ]]; then\n    codesign --force --sign - --timestamp=none \"${XPC}\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		CF5BF79D2BFD483D0057C92E /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -655,7 +675,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = resources/Highlighter.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Highlighter;
+				INFOPLIST_KEY_CFBundleDisplayName = "NC Fork Highlighter";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2024 Michael G. Kazakov. All rights reserved.";
 				OTHER_LDFLAGS = "-lfmt -ltree-sitter-pack -lyyjson";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.cfanmaoli.NCFork.Highlighter;
@@ -674,7 +694,7 @@
 				DEPLOYMENT_POSTPROCESSING = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = resources/Highlighter.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Highlighter;
+				INFOPLIST_KEY_CFBundleDisplayName = "NC Fork Highlighter";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2024 Michael G. Kazakov. All rights reserved.";
 				OTHER_LDFLAGS = "-lfmt -ltree-sitter-pack -lyyjson";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.cfanmaoli.NCFork.Highlighter;

@@ -124,7 +124,21 @@ TEST_CASE(PREFIX "Adaptive columns, header height, and horizontal scroll")
         .left_inset = 8., .address_columns_gap = 24., .between_columns_gap = 14., .columns_snippet_gap = 24.};
     CHECK(HexModeLayout::ChooseColumnsForWidth(420., fi, 8, 8, gaps) == 1);
     CHECK(HexModeLayout::ChooseColumnsForWidth(760., fi, 8, 8, gaps) == 2);
+    CHECK(HexModeLayout::ChooseColumnsForWidth(950., fi, 8, 8, gaps) == 3);
     CHECK(HexModeLayout::ChooseColumnsForWidth(1400., fi, 8, 8, gaps) == 4);
+
+    const HexModeLayout::Gaps modern_gaps{
+        .left_inset = 8., .address_columns_gap = 16., .between_columns_gap = 10., .columns_snippet_gap = 16.};
+    CHECK(HexModeLayout::ChooseAutoLayoutForWidth(420., fi, 8, modern_gaps) ==
+          HexModeLayout::ColumnConfig{.bytes_per_column = 8, .number_of_columns = 1});
+    CHECK(HexModeLayout::ChooseAutoLayoutForWidth(520., fi, 8, modern_gaps) ==
+          HexModeLayout::ColumnConfig{.bytes_per_column = 4, .number_of_columns = 3});
+    CHECK(HexModeLayout::ChooseAutoLayoutForWidth(630., fi, 8, modern_gaps) ==
+          HexModeLayout::ColumnConfig{.bytes_per_column = 8, .number_of_columns = 2});
+    CHECK(HexModeLayout::ChooseAutoLayoutForWidth(920., fi, 8, modern_gaps) ==
+          HexModeLayout::ColumnConfig{.bytes_per_column = 8, .number_of_columns = 3});
+    CHECK(HexModeLayout::ChooseAutoLayoutForWidth(1400., fi, 8, modern_gaps) ==
+          HexModeLayout::ColumnConfig{.bytes_per_column = 8, .number_of_columns = 4});
 
     const auto string = std::string(128, 'A');
     const auto ws = ProduceWorkingSet(string.data(), static_cast<int>(string.length()));

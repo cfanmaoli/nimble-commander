@@ -2,13 +2,14 @@
 #include "HexModeLayout.h"
 #include <Base/CFRange.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace nc::viewer {
 
 namespace {
 
-constexpr double g_ContentRightInset = 16.;
+constexpr double g_ContentRightInset = 8.;
 
 double ComputeTotalContentWidth(const nc::utility::FontGeometryInfo &_font_info,
                                 int _digits_in_address,
@@ -120,16 +121,39 @@ double HexModeLayout::MaxHorizontalOffset() const noexcept
     return std::max(0., ContentWidth() - m_ViewSize.width);
 }
 
+HexModeLayout::ColumnConfig HexModeLayout::ChooseAutoLayoutForWidth(double _available_width,
+                                                                    const nc::utility::FontGeometryInfo &_font_info,
+                                                                    int _digits_in_address,
+                                                                    const Gaps &_gaps) noexcept
+{
+    constexpr std::array<ColumnConfig, 4> candidates{{
+        {.bytes_per_column = 8, .number_of_columns = 4}, // 32 bytes
+        {.bytes_per_column = 8, .number_of_columns = 3}, // 24 bytes
+        {.bytes_per_column = 8, .number_of_columns = 2}, // 16 bytes
+        {.bytes_per_column = 4, .number_of_columns = 3}, // 12 bytes
+    }};
+    for( const auto &cfg : candidates ) {
+        if( ComputeTotalContentWidth(
+                _font_info, _digits_in_address, cfg.bytes_per_column, cfg.number_of_columns, _gaps) <=
+            _available_width ) {
+            return cfg;
+        }
+    }
+    return {.bytes_per_column = 8, .number_of_columns = 1};
+}
+
 int HexModeLayout::ChooseColumnsForWidth(double _available_width,
                                          const nc::utility::FontGeometryInfo &_font_info,
                                          int _digits_in_address,
                                          int _bytes_per_column,
                                          const Gaps &_gaps) noexcept
 {
-    if( ComputeTotalContentWidth(_font_info, _digits_in_address, _bytes_per_column, 4, _gaps) <= _available_width )
-        return 4;
-    if( ComputeTotalContentWidth(_font_info, _digits_in_address, _bytes_per_column, 2, _gaps) <= _available_width )
-        return 2;
+    for( const int cols : {4, 3, 2} ) {
+        if( ComputeTotalContentWidth(_font_info, _digits_in_address, _bytes_per_column, cols, _gaps) <=
+            _available_width ) {
+            return cols;
+        }
+    }
     return 1;
 }
 

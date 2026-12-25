@@ -33,9 +33,9 @@ constexpr int g_BytesPerColumn = 8;
 
 constexpr HexModeLayout::Gaps g_ModernGaps{
     .left_inset = 8.,
-    .address_columns_gap = 24.,
-    .between_columns_gap = 14.,
-    .columns_snippet_gap = 24.,
+    .address_columns_gap = 16.,
+    .between_columns_gap = 10.,
+    .columns_snippet_gap = 16.,
 };
 
 NSColor *BlendColors(NSColor *_a, NSColor *_b, CGFloat _t)
@@ -448,7 +448,7 @@ enum class HexSelectionOrigin : uint8_t {
     nc::viewer::HexSelectionOrigin m_SelectionOrigin;
     bool m_InspectorVisible;
     bool m_InspectorBigEndian;
-    int m_NumColumns;
+    nc::viewer::HexModeLayout::ColumnConfig m_ColumnConfig;
     uint64_t m_AsyncWindowMoveGen;
     bool m_AsyncWindowMoveInFlight;
 }
@@ -474,7 +474,7 @@ enum class HexSelectionOrigin : uint8_t {
         m_AsyncWindowMoveGen = 0;
         m_AsyncWindowMoveInFlight = false;
         m_WorkingSet = nc::viewer::MakeEmptyWorkingSet();
-        m_NumColumns = [self desiredColumnCountForWidth:_frame.size.width];
+        m_ColumnConfig = [self desiredColumnConfigForWidth:_frame.size.width];
         m_Frame = [self buildFrame];
 
         nc::viewer::HexModeLayout::Source layout_source;
@@ -582,22 +582,22 @@ enum class HexSelectionOrigin : uint8_t {
     return std::max(0., self.bounds.size.height - [self inspectorHeight]);
 }
 
-- (int)desiredColumnCountForWidth:(double)_width
+- (nc::viewer::HexModeLayout::ColumnConfig)desiredColumnConfigForWidth:(double)_width
 {
+    using nc::viewer::HexModeLayout;
     switch( m_BytesPerRowMode ) {
         case nc::viewer::HexBytesPerRowMode::Bytes8:
-            return 1;
+            return {.bytes_per_column = nc::viewer::g_BytesPerColumn, .number_of_columns = 1};
         case nc::viewer::HexBytesPerRowMode::Bytes16:
-            return 2;
+            return {.bytes_per_column = nc::viewer::g_BytesPerColumn, .number_of_columns = 2};
         case nc::viewer::HexBytesPerRowMode::Bytes32:
-            return 4;
+            return {.bytes_per_column = nc::viewer::g_BytesPerColumn, .number_of_columns = 4};
         case nc::viewer::HexBytesPerRowMode::Auto: {
             const int digits = nc::viewer::AddressDigitsForFileSize(m_Backend ? m_Backend->FileSize() : 0);
-            return nc::viewer::HexModeLayout::ChooseColumnsForWidth(
-                _width, m_FontInfo, digits, nc::viewer::g_BytesPerColumn, nc::viewer::g_ModernGaps);
+            return HexModeLayout::ChooseAutoLayoutForWidth(_width, m_FontInfo, digits, nc::viewer::g_ModernGaps);
         }
     }
-    return 2;
+    return {.bytes_per_column = nc::viewer::g_BytesPerColumn, .number_of_columns = 2};
 }
 
 - (nc::viewer::HexBytesPerRowMode)bytesPerRowMode
@@ -635,7 +635,7 @@ enum class HexSelectionOrigin : uint8_t {
 
 - (int)effectiveBytesPerRow
 {
-    return m_Frame ? m_Frame->BytesPerRow() : (m_NumColumns * nc::viewer::g_BytesPerColumn);
+    return m_Frame ? m_Frame->BytesPerRow() : m_ColumnConfig.BytesPerRow();
 }
 
 - (bool)inspectorBigEndian
@@ -654,12 +654,12 @@ enum class HexSelectionOrigin : uint8_t {
 
 - (void)updateColumnsIfNeeded
 {
-    const int desired = [self desiredColumnCountForWidth:self.bounds.size.width];
-    if( desired == m_NumColumns )
+    const auto desired = [self desiredColumnConfigForWidth:self.bounds.size.width];
+    if( desired == m_ColumnConfig )
         return;
     const auto old_frame = m_Frame;
     const auto scroll_offset = m_Layout->GetOffset();
-    m_NumColumns = desired;
+    m_ColumnConfig = desired;
     m_Frame = [self buildFrame];
     m_Layout->SetFrame(m_Frame);
     const int new_row =
@@ -731,7 +731,7 @@ enum class HexSelectionOrigin : uint8_t {
 - (void)rebuildWorkingSetAndFrame
 {
     m_WorkingSet = nc::viewer::BuildWorkingSetForBackendState(*m_Backend);
-    m_NumColumns = [self desiredColumnCountForWidth:self.bounds.size.width];
+    m_ColumnConfig = [self desiredColumnConfigForWidth:self.bounds.size.width];
     m_Frame = [self buildFrame];
     m_HoverHit.reset();
 
@@ -757,8 +757,8 @@ enum class HexSelectionOrigin : uint8_t {
     source.working_set = m_WorkingSet;
     source.raw_bytes_begin = reinterpret_cast<const std::byte *>(m_Backend->Raw());
     source.raw_bytes_end = reinterpret_cast<const std::byte *>(m_Backend->Raw()) + m_Backend->RawSize();
-    source.number_of_columns = m_NumColumns;
-    source.bytes_per_column = nc::viewer::g_BytesPerColumn;
+    source.number_of_columns = m_ColumnConfig.number_of_columns;
+    source.bytes_per_column = m_ColumnConfig.bytes_per_column;
     source.digits_in_address = nc::viewer::AddressDigitsForFileSize(m_Backend->FileSize());
 
     return std::make_shared<nc::viewer::HexModeFrame>(source);
@@ -1894,7 +1894,7 @@ enum class HexSelectionOrigin : uint8_t {
 
     const auto scroll_offset = m_Layout->GetOffset();
     const auto old_frame = m_Frame;
-    m_NumColumns = [self desiredColumnCountForWidth:self.bounds.size.width];
+    m_ColumnConfig = [self desiredColumnConfigForWidth:self.bounds.size.width];
     m_Frame = [self buildFrame];
     m_Layout->SetFrame(m_Frame);
     auto new_offset =

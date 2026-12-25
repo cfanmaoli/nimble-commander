@@ -45,6 +45,12 @@ public:
         double between_columns_gap = 16.;
         double columns_snippet_gap = 32.;
     };
+    struct ColumnConfig {
+        int bytes_per_column = 8;
+        int number_of_columns = 2;
+        [[nodiscard]] constexpr int BytesPerRow() const noexcept { return bytes_per_column * number_of_columns; }
+        bool operator==(const ColumnConfig &) const noexcept = default;
+    };
     struct HorizontalOffsets {
         double address;
         double snippet;
@@ -75,6 +81,11 @@ public:
 
     [[nodiscard]] double ContentWidth() const noexcept;
     [[nodiscard]] double MaxHorizontalOffset() const noexcept;
+
+    [[nodiscard]] static ColumnConfig ChooseAutoLayoutForWidth(double _available_width,
+                                                               const nc::utility::FontGeometryInfo &_font_info,
+                                                               int _digits_in_address,
+                                                               const Gaps &_gaps) noexcept;
 
     [[nodiscard]] static int ChooseColumnsForWidth(double _available_width,
                                                    const nc::utility::FontGeometryInfo &_font_info,
