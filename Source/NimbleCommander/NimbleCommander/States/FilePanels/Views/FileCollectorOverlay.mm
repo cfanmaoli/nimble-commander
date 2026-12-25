@@ -1880,7 +1880,9 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)draggingEnded:(id<NSDraggingInfo>)_sender
 {
-    [super draggingEnded:_sender];
+    // NSDraggingDestination's draggingEnded: is @optional and not implemented by NSView/NSTableView.
+    if( [NSTableView instancesRespondToSelector:@selector(draggingEnded:)] )
+        [super draggingEnded:_sender];
     [self clearHoveredRow];
     if( self.onDragExited )
         self.onDragExited();

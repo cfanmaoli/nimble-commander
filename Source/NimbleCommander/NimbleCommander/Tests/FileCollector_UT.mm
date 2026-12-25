@@ -1589,3 +1589,92 @@ TEST_CASE(PREFIX "keeps at most one hovered row across hover moves, live scroll,
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
     CHECK(weak_overlay == nil);
 }
+
+TEST_CASE(PREFIX "draggingEnded: and draggingExited: clear hover and drop border without throwing")
+{
+    const TempTestDir tmp;
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "drag_end.json", "Default", false);
+    const auto tab_id = storage->ActiveCollectionId();
+    std::vector<CollectedItemInput> items;
+    items.reserve(3);
+    for( int i = 0; i < 3; ++i ) {
+        items.push_back({
+            .path = "/tmp/nc_drag_end_test_" + std::to_string(i) + ".txt",
+            .is_dir = false,
+            .size = static_cast<uint64_t>(100 + i),
+            .status = CollectedItemStatus::Valid,
+        });
+    }
+    storage->AddItems(tab_id, items);
+
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 520, 360)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        weak_overlay = overlay;
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 360)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+        [window.contentView addSubview:overlay];
+        overlay.frame = window.contentView.bounds;
+        [overlay reloadAll];
+        [window.contentView layoutSubtreeIfNeeded];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        NSView *const drop_border = [overlay valueForKey:@"m_DropBorderView"];
+        REQUIRE(table != nil);
+        REQUIRE(drop_border != nil);
+
+        auto set_hovered = [&](NSInteger row) {
+            reinterpret_cast<void (*)(id, SEL, NSInteger)>(objc_msgSend)(
+                table, NSSelectorFromString(@"setHoveredRow:"), row);
+        };
+        auto get_hovered = [&]() -> NSInteger {
+            return reinterpret_cast<NSInteger (*)(id, SEL)>(objc_msgSend)(table, NSSelectorFromString(@"hoveredRow"));
+        };
+
+        set_hovered(1);
+        [drop_border setValue:@YES forKey:@"active"];
+        CHECK(get_hovered() == 1);
+        CHECK([[drop_border valueForKey:@"active"] boolValue] == true);
+
+        const id<NSDraggingDestination> dest = table;
+        auto *const drag_info = [CollectorTestDraggingInfo new];
+
+        bool ended_threw = false;
+        @try {
+            [dest draggingEnded:reinterpret_cast<id<NSDraggingInfo>>(drag_info)];
+        } @catch( NSException * ) {
+            ended_threw = true;
+        }
+        CHECK_FALSE(ended_threw);
+        CHECK(get_hovered() == -1);
+        CHECK([[drop_border valueForKey:@"active"] boolValue] == false);
+
+        set_hovered(2);
+        [drop_border setValue:@YES forKey:@"active"];
+        CHECK(get_hovered() == 2);
+        CHECK([[drop_border valueForKey:@"active"] boolValue] == true);
+
+        bool exited_threw = false;
+        @try {
+            [dest draggingExited:nil];
+        } @catch( NSException * ) {
+            exited_threw = true;
+        }
+        CHECK_FALSE(exited_threw);
+        CHECK(get_hovered() == -1);
+        CHECK([[drop_border valueForKey:@"active"] boolValue] == false);
+
+        [overlay teardownOverlay];
+        [window close];
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
+}
