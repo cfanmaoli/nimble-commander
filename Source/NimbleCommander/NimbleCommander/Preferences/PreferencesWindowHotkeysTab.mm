@@ -585,7 +585,11 @@ NSAttributedString *AttributedBreadcrumbTitle(NSString *_label)
             if( !_t.first.starts_with("menu.") )
                 return false;
             const auto menu_item = [NSApp.mainMenu itemWithTagHierarchical:_t.second];
-            return menu_item == nil;
+            if( menu_item == nil )
+                return true;
+            if( _t.first == "menu.file.close_window" )
+                return false;
+            return static_cast<bool>(menu_item.isHidden);
         };
         std::erase_if(m_Shortcuts, absent);
     }

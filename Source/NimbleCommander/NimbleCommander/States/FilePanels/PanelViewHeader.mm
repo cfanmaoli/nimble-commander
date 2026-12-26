@@ -608,7 +608,8 @@ static bool IsDark(NSColor *_color);
         return;
     }
 
-    [super cancelOperation:_sender];
+    if( NSResponder *const next = self.nextResponder )
+        [next doCommandBySelector:@selector(cancelOperation:)];
 }
 
 @end

@@ -167,28 +167,37 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
     [m_Toolbar insertItemWithItemIdentifier:g_FileCollectorToolbarIdentifier atIndex:insert_idx];
 }
 
-- (void)updateShortcutTooltips
+- (void)configureGoToItem:(NSToolbarItem *)_item action:(SEL)_action
 {
-    auto shortcut_tip = [&](std::string_view _action) -> NSString * {
-        if( const auto sc = m_ActionsShortcutsManager->ShortcutsFromAction(_action); sc && !sc->empty() )
-            return sc->front().PrettyString();
-        return @"";
-    };
-    if( m_LeftGoToToolbarItem != nil )
-        m_LeftGoToToolbarItem.toolTip = shortcut_tip("menu.go.left_panel");
-    if( m_RightGoToToolbarItem != nil )
-        m_RightGoToToolbarItem.toolTip = shortcut_tip("menu.go.right_panel");
-    [self updateFileCollectorState];
+    const bool is_left = (_action == @selector(onLeftPanelGoToButtonAction:));
+    NSString *const label = is_left ? NSLocalizedString(@"Left GoTo", "Toolbar palette")
+                                    : NSLocalizedString(@"Right GoTo", "Toolbar palette");
+    _item.label = label;
+    _item.paletteLabel = label;
+    _item.bordered = true;
+    _item.image = [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:label]
+                      ?: [NSImage imageNamed:NSImageNamePathTemplate];
+    _item.target = nil;
+    _item.action = _action;
+    const std::string_view shortcut_action = is_left ? "menu.go.left_panel" : "menu.go.right_panel";
+    if( const auto sc = m_ActionsShortcutsManager->ShortcutsFromAction(shortcut_action); sc && !sc->empty() )
+        _item.toolTip = sc->front().PrettyString();
+    else
+        _item.toolTip = @"";
 }
 
-- (void)updateFileCollectorState
+- (void)configureFileCollectorItem:(NSToolbarItem *)_item
 {
-    NSToolbarItem *const item = m_CollectorToolbarItem;
-    if( item == nil )
-        return;
+    NSString *const label = NSLocalizedString(@"Collector", "Short toolbar label for File Collector");
+    _item.label = label;
+    _item.paletteLabel = NSLocalizedString(@"File Collector", "Toolbar palette");
+    _item.bordered = true;
+    _item.target = nil;
+    _item.action = @selector(OnShowFileCollectorInOppositePanel:);
+
     const size_t total = m_CollectorStorage ? m_CollectorStorage->TotalItemsCount() : 0;
     const size_t missing = m_CollectorStorage ? m_CollectorStorage->TotalMissingCount() : 0;
-    item.image = MakeFileCollectorToolbarImage(total, missing);
+    _item.image = MakeFileCollectorToolbarImage(total, missing);
 
     NSString *base_tip = NSLocalizedString(@"File Collector", "Toolbar palette");
     if( const auto sc = m_ActionsShortcutsManager->ShortcutsFromAction("menu.view.show_file_collector");
@@ -196,11 +205,26 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
         base_tip = [NSString stringWithFormat:@"%@ (%@)", base_tip, sc->front().PrettyString()];
 
     if( total > 0 && missing > 0 )
-        item.toolTip = [NSString stringWithFormat:@"%@ — %zu / %zu", base_tip, total, missing];
+        _item.toolTip = [NSString stringWithFormat:@"%@ — %zu / %zu", base_tip, total, missing];
     else if( total > 0 )
-        item.toolTip = [NSString stringWithFormat:@"%@ — %zu", base_tip, total];
+        _item.toolTip = [NSString stringWithFormat:@"%@ — %zu", base_tip, total];
     else
-        item.toolTip = base_tip;
+        _item.toolTip = base_tip;
+}
+
+- (void)updateShortcutTooltips
+{
+    if( m_LeftGoToToolbarItem != nil )
+        [self configureGoToItem:m_LeftGoToToolbarItem action:@selector(onLeftPanelGoToButtonAction:)];
+    if( m_RightGoToToolbarItem != nil )
+        [self configureGoToItem:m_RightGoToToolbarItem action:@selector(onRightPanelGoToButtonAction:)];
+    [self updateFileCollectorState];
+}
+
+- (void)updateFileCollectorState
+{
+    if( m_CollectorToolbarItem != nil )
+        [self configureFileCollectorItem:m_CollectorToolbarItem];
 }
 
 - (void)buildToolbar
@@ -285,46 +309,27 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
 
 - (NSToolbarItem *)toolbar:(NSToolbar *) [[maybe_unused]] _toolbar
         itemForItemIdentifier:(NSString *)itemIdentifier
-    willBeInsertedIntoToolbar:(BOOL) [[maybe_unused]] _flag
+    willBeInsertedIntoToolbar:(BOOL)_flag
 {
     if( [itemIdentifier isEqualToString:@"filepanels_left_goto_button"] ) {
         NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
-        NSString *const label = NSLocalizedString(@"Left GoTo", "Toolbar palette");
-        item.label = label;
-        item.paletteLabel = label;
-        item.bordered = true;
-        item.image = [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:label]
-                         ?: [NSImage imageNamed:NSImageNamePathTemplate];
-        item.target = nil;
-        item.action = @selector(onLeftPanelGoToButtonAction:);
-        m_LeftGoToToolbarItem = item;
-        [self updateShortcutTooltips];
+        [self configureGoToItem:item action:@selector(onLeftPanelGoToButtonAction:)];
+        if( _flag )
+            m_LeftGoToToolbarItem = item;
         return item;
     }
     if( [itemIdentifier isEqualToString:@"filepanels_right_goto_button"] ) {
         NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
-        NSString *const label = NSLocalizedString(@"Right GoTo", "Toolbar palette");
-        item.label = label;
-        item.paletteLabel = label;
-        item.bordered = true;
-        item.image = [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:label]
-                         ?: [NSImage imageNamed:NSImageNamePathTemplate];
-        item.target = nil;
-        item.action = @selector(onRightPanelGoToButtonAction:);
-        m_RightGoToToolbarItem = item;
-        [self updateShortcutTooltips];
+        [self configureGoToItem:item action:@selector(onRightPanelGoToButtonAction:)];
+        if( _flag )
+            m_RightGoToToolbarItem = item;
         return item;
     }
     if( [itemIdentifier isEqualToString:g_FileCollectorToolbarIdentifier] ) {
         NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
-        NSString *const label = NSLocalizedString(@"Collector", "Short toolbar label for File Collector");
-        item.label = label;
-        item.paletteLabel = NSLocalizedString(@"File Collector", "Toolbar palette");
-        item.bordered = true;
-        item.target = nil;
-        item.action = @selector(OnShowFileCollectorInOppositePanel:);
-        m_CollectorToolbarItem = item;
-        [self updateFileCollectorState];
+        [self configureFileCollectorItem:item];
+        if( _flag )
+            m_CollectorToolbarItem = item;
         return item;
     }
     if( [itemIdentifier isEqualToString:@"operations_pool"] ) {

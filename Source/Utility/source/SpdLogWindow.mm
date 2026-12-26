@@ -128,12 +128,14 @@ void SpdLogUISink::DoFlush()
 
 - (IBAction)showWindow:(id)_sender
 {
-    m_DrainTimer = [NSTimer scheduledTimerWithTimeInterval:1. / 15.
-                                                    target:self
-                                                  selector:@selector(drain:)
-                                                  userInfo:nil
-                                                   repeats:YES];
-    m_DrainTimer.tolerance = m_DrainTimer.timeInterval;
+    if( m_DrainTimer == nil ) {
+        m_DrainTimer = [NSTimer scheduledTimerWithTimeInterval:1. / 15.
+                                                        target:self
+                                                      selector:@selector(drain:)
+                                                      userInfo:nil
+                                                       repeats:YES];
+        m_DrainTimer.tolerance = m_DrainTimer.timeInterval;
+    }
 
     [super showWindow:_sender];
 }

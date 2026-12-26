@@ -624,6 +624,9 @@ TEST_CASE("NCSheetWithHotkeys only intercepts exact Control modifier")
 
     CHECK([sheet performKeyEquivalent:make_key(NSEventModifierFlagControl)]);
     CHECK(ctrl_a_count == 1);
+
+    CHECK([sheet performKeyEquivalent:make_key(NSEventModifierFlagControl | NSEventModifierFlagCapsLock)]);
+    CHECK(ctrl_a_count == 2);
     [sheet close];
 }
 

@@ -126,7 +126,7 @@ NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
     if( _item.action == @selector(OnFileViewCommand:) ) {
         return self.overlay != nil || self.onSpaceCloseRequested != nil;
     }
-    return true;
+    return [super validateMenuItem:_item];
 }
 
 @end
