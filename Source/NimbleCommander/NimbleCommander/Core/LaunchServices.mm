@@ -243,11 +243,28 @@ std::vector<size_t> LauchServicesHandlers::SelectRepresentativePathIndices(std::
         return indices;
     }
 
+    bool seen_extensionless_dir = false;
+    bool seen_extensionless_file = false;
     ankerl::unordered_dense::set<std::string, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual> seen;
     for( size_t i = 0; i < _paths.size(); ++i ) {
-        std::string key = AsciiLowercase(nc::utility::PathManip::Extension(_paths[i]));
+        const std::string_view path = _paths[i];
+        std::string key = AsciiLowercase(nc::utility::PathManip::Extension(path));
         if( key == "app" ) {
             indices.push_back(i);
+            continue;
+        }
+        if( key.empty() ) {
+            bool is_dir = path.ends_with('/');
+            if( !is_dir ) {
+                struct stat st{};
+                if( ::stat(_paths[i].c_str(), &st) == 0 )
+                    is_dir = S_ISDIR(st.st_mode);
+            }
+            bool &flag = is_dir ? seen_extensionless_dir : seen_extensionless_file;
+            if( !flag ) {
+                flag = true;
+                indices.push_back(i);
+            }
             continue;
         }
         if( seen.emplace(std::move(key)).second )

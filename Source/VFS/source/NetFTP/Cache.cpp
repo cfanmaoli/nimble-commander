@@ -274,12 +274,16 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
         copy->dirty_structure = dir->dirty_structure;
         copy->has_dirty_items = dir->has_dirty_items;
 
+        const std::string old_name = old_path.filename().native();
+        const std::string target_name = new_path.filename().native();
         for( const auto &i : dir->entries )
-            if( i.name != old_path.filename() ) {
+            if( i.name != old_name ) {
+                if( same_dir && i.name == target_name )
+                    continue;
                 copy->entries.emplace_back(i);
             }
             else if( same_dir ) {
-                Entry e(new_path.filename().native());
+                Entry e(target_name);
                 e.size = i.size;
                 e.time = i.time;
                 e.mode = i.mode;

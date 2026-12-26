@@ -477,7 +477,11 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     if( _mode == ViewMode::Archive && [m_View isKindOfClass:NCViewerArchiveModeView.class] )
         return;
 
-    const auto is_first_responder = m_View && self.window && self.window.firstResponder == m_View;
+    NSResponder *const current_fr = self.window ? self.window.firstResponder : nil;
+    const auto is_first_responder =
+        m_View && current_fr != nil &&
+        (current_fr == m_View || current_fr == self.keyboardResponder ||
+         (nc::objc_cast<NSView>(current_fr) != nil && [static_cast<NSView *>(current_fr) isDescendantOf:m_View]));
 
     [self cancelPendingWindowMoves];
 
@@ -557,7 +561,7 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     [self didChangeValueForKey:@"mode"];
 
     if( is_first_responder )
-        [self.window makeFirstResponder:m_View];
+        [self.window makeFirstResponder:self.keyboardResponder];
 
     [m_View setFocusRingType:self.focusRingType];
     m_Footer.mode = _mode;

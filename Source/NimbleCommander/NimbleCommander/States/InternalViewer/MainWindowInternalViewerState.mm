@@ -71,6 +71,11 @@
     m_Controller.view = self.embeddedFileView;
 }
 
+- (BOOL)acceptsFirstResponder
+{
+    return true;
+}
+
 - (NSView *)windowStateContentView
 {
     return self;
@@ -111,7 +116,8 @@
 
     [m_Controller show];
     self.window.title = m_Controller.verboseTitle;
-    [self.embeddedFileView.window makeFirstResponder:self.embeddedFileView.keyboardResponder];
+    if( ![self.embeddedFileView.window makeFirstResponder:self.embeddedFileView.keyboardResponder] )
+        [self.window makeFirstResponder:self];
 }
 
 - (void)windowStateDidResign

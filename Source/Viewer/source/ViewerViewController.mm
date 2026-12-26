@@ -595,7 +595,6 @@ struct BackgroundFileOpener {
     m_SeqWrapper = std::move(opener.seq_wrapper);
     m_WorkFile = std::move(opener.work_file);
     m_ViewerFileWindow = std::move(opener.viewer_file_window);
-    m_SearchWorkerState = std::make_shared<SearchWorkerState>();
     m_LastSearchQuery = nil;
     m_LastSearchEncoding = nc::utility::Encoding::ENCODING_INVALID;
     m_PendingSearchStartOffset.reset();
@@ -627,6 +626,7 @@ struct BackgroundFileOpener {
 {
     using namespace nc::viewer;
     dispatch_assert_main_queue();
+    m_SearchWorkerState = std::make_shared<SearchWorkerState>();
     assert(self.view != nil);
     [self buildTitle];
 

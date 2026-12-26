@@ -1116,6 +1116,9 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
     const uint64_t sort_gen = m_SortGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
     const auto spec = m_SortSpec;
     if( n <= 2000 ) {
+        void (^completion)() = m_PendingSortCompletion;
+        if( _completion != nil )
+            completion = [_completion copy];
         m_PendingSortCompletion = nil;
         m_PendingSortCompletionGen = 0;
         std::vector<size_t> indices(n);
@@ -1126,16 +1129,21 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
         m_SortedIndices = std::move(indices);
         [self.TableView reloadData];
         [self refreshFocusedItemFromSelection];
-        if( _completion != nil )
-            _completion();
+        if( completion != nil )
+            completion();
         return;
     }
 
     // Keep existing m_SortedIndices intact while sorting in the background so the table stays
     // populated and Panelize/GoTo/View remain valid; store completion on main thread so the
     // background block never retains self.
-    m_PendingSortCompletion = [_completion copy];
-    m_PendingSortCompletionGen = sort_gen;
+    if( _completion != nil ) {
+        m_PendingSortCompletion = [_completion copy];
+        m_PendingSortCompletionGen = sort_gen;
+    }
+    else if( m_PendingSortCompletion != nil ) {
+        m_PendingSortCompletionGen = sort_gen;
+    }
     auto items_ptr = std::make_shared<std::vector<FindFilesSheetControllerFoundItem>>(m_FoundItems);
     auto indices = std::vector<size_t>(n);
     std::ranges::iota(indices, size_t{0});

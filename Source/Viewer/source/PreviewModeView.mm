@@ -354,6 +354,11 @@ VFSPreviewCache::FetchItem(const std::string &_path, VFSHost &_host, const std::
     std::atomic_bool m_Closed;
 }
 
+- (BOOL)acceptsFirstResponder
+{
+    return true;
+}
+
 - (instancetype)initWithFrame:(NSRect)_frame
                          path:(const std::filesystem::path &)_path
                         theme:(const nc::viewer::Theme &)_theme

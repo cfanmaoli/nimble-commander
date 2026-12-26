@@ -204,6 +204,17 @@ TEST_CASE("NCPanelQLPanelAdaptor floating window hosts NCPanelQLOverlay and mana
     CHECK(adaptor.isVisible);
     CHECK(adaptor.owner == owner2);
 
+    NSPanel *const floating_panel = [adaptor valueForKey:@"m_Panel"];
+    REQUIRE(floating_panel != nil);
+    NSMenuItem *const mini_item = [[NSMenuItem alloc] initWithTitle:@"Minimize"
+                                                             action:@selector(performMiniaturize:)
+                                                      keyEquivalent:@""];
+    NSMenuItem *const view_item = [[NSMenuItem alloc] initWithTitle:@"View"
+                                                             action:@selector(OnFileViewCommand:)
+                                                      keyEquivalent:@""];
+    CHECK_FALSE([floating_panel validateMenuItem:mini_item]);
+    CHECK([floating_panel validateMenuItem:view_item]);
+
     [adaptor close];
     CHECK(!adaptor.isVisible);
 }
@@ -500,6 +511,71 @@ TEST_CASE("MainWindowInternalViewerState Cmd+W closes viewer instead of window a
     // Second Esc (with search bar hidden) resigns viewer state.
     [state cancelOperation:nil];
     CHECK(delegate.resignCount == 2);
+}
+
+TEST_CASE("MainWindowInternalViewerState keeps first responder across Preview and Archive mode switches")
+{
+    Fixture f;
+    nc::config::ConfigImpl config("{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>(""));
+    nc::viewer::History history(config, config, "");
+    QLStubHighlightingSettings hl;
+    QLStubShortcutsManager shortcuts;
+
+    NCViewerViewController *const ctrl = [[NCViewerViewController alloc] initWithHistory:history
+                                                                                  config:config
+                                                                               shortcuts:shortcuts];
+    MainWindowInternalViewerState *const state = [[MainWindowInternalViewerState alloc]
+                  initWithFrame:NSMakeRect(0, 0, 400, 300)
+                  viewerFactory:[&](NSRect rc) {
+                      return [[NCViewerView alloc] initWithFrame:rc
+                                                     tempStorage:f.storage
+                                                          config:config
+                                                           theme:std::make_unique<QLStubTheme>()
+                                            highlightingSettings:hl];
+                  }
+                     controller:ctrl
+        actionsShortcutsManager:shortcuts];
+
+    NSWindow *const win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:false];
+    win.releasedWhenClosed = false;
+    NCMockViewerWindowDelegate *const delegate = [[NCMockViewerWindowDelegate alloc] init];
+    win.delegate = delegate;
+    win.contentView = state;
+    [ctrl.view setKnownFile:MakeQLTestFileWindow("hello viewer")
+                   encoding:nc::utility::Encoding::ENCODING_UTF8
+                       mode:nc::viewer::ViewMode::Text
+                   language:std::nullopt];
+
+    REQUIRE([win makeFirstResponder:ctrl.view.keyboardResponder]);
+    ctrl.view.mode = nc::viewer::ViewMode::Preview;
+    CHECK(win.firstResponder != win);
+
+    ctrl.view.mode = nc::viewer::ViewMode::Text;
+    CHECK(win.firstResponder == ctrl.view.keyboardResponder);
+
+    ctrl.view.mode = nc::viewer::ViewMode::Archive;
+    CHECK(win.firstResponder == ctrl.view.keyboardResponder);
+    ctrl.view.mode = nc::viewer::ViewMode::Text;
+    CHECK(win.firstResponder == ctrl.view.keyboardResponder);
+
+    // Esc in Preview mode closes the viewer.
+    ctrl.view.mode = nc::viewer::ViewMode::Preview;
+    CHECK(win.firstResponder != win);
+    CHECK([win.firstResponder tryToPerform:@selector(cancelOperation:) with:nil]);
+    CHECK(delegate.resignCount == 1);
+
+    // Cmd+W in Text mode closes the viewer (reload first because closeViewer cleared the controller).
+    [ctrl.view setKnownFile:MakeQLTestFileWindow("hello viewer")
+                   encoding:nc::utility::Encoding::ENCODING_UTF8
+                       mode:nc::viewer::ViewMode::Text
+                   language:std::nullopt];
+    REQUIRE([win makeFirstResponder:ctrl.view.keyboardResponder]);
+    CHECK([win.firstResponder tryToPerform:@selector(performClose:) with:nil]);
+    CHECK(delegate.resignCount == 2);
+    [win close];
 }
 
 @interface NSPanel (TestQLShortcutsAccess)

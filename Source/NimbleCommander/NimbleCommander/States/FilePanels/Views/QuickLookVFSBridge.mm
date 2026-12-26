@@ -89,12 +89,6 @@ bool QuickLookVFSBridge::IsDirectoryPackage(const VFSListingItem &_item) noexcep
 {
     if( !_item || !_item.IsDir() || _item.IsDotDot() )
         return false;
-    if( _item.Host() && _item.Host()->IsNativeFS() ) {
-        NSString *const path = [NSString stringWithUTF8StdString:_item.Path()];
-        if( path == nil )
-            return false;
-        return [NSWorkspace.sharedWorkspace isFilePackageAtPath:path];
-    }
     if( !_item.HasExtension() )
         return false;
     NSString *const ext = [NSString stringWithUTF8StdString:std::string{_item.Extension()}];
