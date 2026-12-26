@@ -453,7 +453,7 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "";
 				COMBINE_HIDPI_IMAGES = YES;
-				INFOPLIST_FILE = Resources/RoutedIOResources.plist;
+				INFOPLIST_FILE = resources/RoutedIOResources.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.cfanmaoli.NCFork.RoutedIOResources;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -466,7 +466,7 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "";
 				COMBINE_HIDPI_IMAGES = YES;
-				INFOPLIST_FILE = Resources/RoutedIOResources.plist;
+				INFOPLIST_FILE = resources/RoutedIOResources.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.cfanmaoli.NCFork.RoutedIOResources;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

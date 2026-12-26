@@ -20,6 +20,7 @@ public:
                                dispatch_queue_t _queue = nullptr);
 
 private:
+    static const char *DefaultServiceName() noexcept;
     static constexpr const char *m_ServiceName = "io.github.cfanmaoli.NCFork.Highlighter";
 };
 

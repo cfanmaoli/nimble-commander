@@ -37,7 +37,7 @@ static void EnqueuePasteOrMove(PanelController *_target,
                                bool _holds_written_urls,
                                std::shared_ptr<nc::utility::URLSecurityScopedResourceGuard> _guard)
 {
-    if( _items.empty() || _target == nil || !_dest_vfs || !_dest_vfs->IsWritable() )
+    if( _items.empty() || _target == nil || !_dest_vfs || !_dest_vfs->IsWritableAtPath(_dest_dir) )
         return;
 
     auto opts = MakeDefaultFileCopyOptions();
@@ -60,7 +60,7 @@ static void EnqueuePasteOrMove(PanelController *_target,
 static void PasteOrMove(PanelController *_target, bool _paste, vfs::NativeHost &_native_host)
 {
     // check if we're on uniform panel with a writeable VFS
-    if( !_target.isUniform || !_target.vfs->IsWritable() )
+    if( !_target.isUniform || !_target.vfs->IsWritableAtPath(_target.currentDirectoryPath) )
         return;
 
     // Snapshot destination directory and host before any async work so user navigation cannot drift it.
@@ -143,7 +143,7 @@ PasteFromPasteboard::PasteFromPasteboard(nc::vfs::NativeHost &_native_host) : m_
 
 bool PasteFromPasteboard::Predicate(PanelController *_target) const
 {
-    return _target.isUniform && _target.vfs->IsWritable() && PasteboardHasFileURLs();
+    return _target.isUniform && _target.vfs->IsWritableAtPath(_target.currentDirectoryPath) && PasteboardHasFileURLs();
 }
 
 void PasteFromPasteboard::Perform(PanelController *_target, [[maybe_unused]] id _sender) const
@@ -157,7 +157,7 @@ MoveFromPasteboard::MoveFromPasteboard(nc::vfs::NativeHost &_native_host) : m_Na
 
 bool MoveFromPasteboard::Predicate(PanelController *_target) const
 {
-    return _target.isUniform && _target.vfs->IsWritable() && PasteboardHasFileURLs();
+    return _target.isUniform && _target.vfs->IsWritableAtPath(_target.currentDirectoryPath) && PasteboardHasFileURLs();
 }
 
 void MoveFromPasteboard::Perform(PanelController *_target, [[maybe_unused]] id _sender) const

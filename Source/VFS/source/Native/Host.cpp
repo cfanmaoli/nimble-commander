@@ -1846,6 +1846,14 @@ bool NativeHost::IsWritable() const
     return true; // dummy now
 }
 
+bool NativeHost::IsWritableAtPath(std::string_view _dir) const
+{
+    if( _dir.empty() )
+        return true;
+    const auto vol = m_NativeFSManager.VolumeFromPath(_dir);
+    return vol == nullptr || !vol->mount_flags.read_only;
+}
+
 std::expected<void, Error>
 NativeHost::CreateDirectory(std::string_view _path, int _mode, [[maybe_unused]] const VFSCancelChecker &_cancel_checker)
 {

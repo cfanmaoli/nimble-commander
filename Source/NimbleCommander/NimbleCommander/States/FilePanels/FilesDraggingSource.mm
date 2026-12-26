@@ -97,7 +97,13 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
 
 - (instancetype)initWithItem:(const VFSListingItem &)_item nativeHost:(const VFSHostPtr &)_native_host
 {
-    const auto type = _item.IsDir() ? UTTypeFolder.identifier : UTTypeData.identifier;
+    NSString *type = _item.IsDir() ? UTTypeFolder.identifier : UTTypeData.identifier;
+    if( !_item.IsDir() && _item.HasExtension() ) {
+        if( NSString *const ext = [NSString stringWithUTF8StdString:std::string{_item.Extension()}]; ext.length > 0 ) {
+            if( UTType *const ut = [UTType typeWithFilenameExtension:ext]; ut != nil && !ut.isDynamic )
+                type = ut.identifier;
+        }
+    }
     self = [super initWithFileType:type delegate:self];
     if( self ) {
         m_Item = _item;
@@ -324,7 +330,7 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
     if( m_Items.size() == 1 ) {
         m_CommonHost = host;
         m_AreAllHostsNative = host->IsNativeFS();
-        m_AreAllHostsWriteable = host->IsWritable();
+        m_AreAllHostsWriteable = host->IsWritableAtPath(_item.Directory());
         m_CommonDirectory = _item.Directory();
         m_HasCommonDirectory = true;
     }
@@ -340,7 +346,7 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
         }
         if( m_AreAllHostsNative && !host->IsNativeFS() )
             m_AreAllHostsNative = false;
-        if( m_AreAllHostsWriteable && !host->IsWritable() )
+        if( m_AreAllHostsWriteable && !host->IsWritableAtPath(_item.Directory()) )
             m_AreAllHostsWriteable = false;
     }
 
@@ -397,7 +403,6 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
     if( single_listing && first_listing->HasCommonHost() ) {
         m_CommonHost = first_listing->Host();
         m_AreAllHostsNative = m_CommonHost->IsNativeFS();
-        m_AreAllHostsWriteable = m_CommonHost->IsWritable();
         if( first_listing->HasCommonDirectory() ) {
             m_CommonDirectory = first_listing->Directory();
             m_HasCommonDirectory = true;
@@ -418,12 +423,17 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
                 m_DraggedDirPaths.emplace(std::move(dir_path));
             }
         }
+        m_AreAllHostsWriteable =
+            m_CommonHost->IsNativeFS()
+                ? std::ranges::all_of(m_UniqueItemDirectories,
+                                      [&](const std::string &_d) { return m_CommonHost->IsWritableAtPath(_d); })
+                : m_CommonHost->IsWritable();
     }
     else {
         const auto &first = m_Items.front();
         m_CommonHost = first.Host();
         m_AreAllHostsNative = m_CommonHost->IsNativeFS();
-        m_AreAllHostsWriteable = m_CommonHost->IsWritable();
+        m_AreAllHostsWriteable = m_CommonHost->IsWritableAtPath(first.Directory());
         m_CommonDirectory = first.Directory();
         m_HasCommonDirectory = true;
         for( const auto &item : m_Items ) {
@@ -442,7 +452,7 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
             }
             if( m_AreAllHostsNative && !host->IsNativeFS() )
                 m_AreAllHostsNative = false;
-            if( m_AreAllHostsWriteable && !host->IsWritable() )
+            if( m_AreAllHostsWriteable && !host->IsWritableAtPath(item.Directory()) )
                 m_AreAllHostsWriteable = false;
             if( m_CommonHost ) {
                 if( m_ItemDirectoriesSet.emplace(item.Directory()).second )
@@ -498,9 +508,8 @@ static const auto g_PasteboardFileURLUTI = NSPasteboardTypeFileURL;
             if( !m_AllowExternalDrop )
                 return NSDragOperationNone;
             if( m_PrefersCopyByDefault )
-                return m_AreAllHostsNative && m_AreAllHostsWriteable
-                           ? (NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric | NSDragOperationMove)
-                           : NSDragOperationCopy;
+                return m_AreAllHostsNative ? (NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric)
+                                           : NSDragOperationCopy;
             if( m_AreAllHostsNative && m_AreAllHostsWriteable )
                 return NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric | NSDragOperationMove |
                        NSDragOperationDelete;

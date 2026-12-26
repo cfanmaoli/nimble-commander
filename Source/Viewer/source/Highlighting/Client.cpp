@@ -2,6 +2,7 @@
 #include <Base/algo.h>
 #include <Base/dispatch_cpp.h>
 #include "ClientInternal.h"
+#include <CoreFoundation/CoreFoundation.h>
 #include <Viewer/Log.h>
 #include <cassert>
 #include <mutex>
@@ -261,6 +262,17 @@ void SendHighlightAsyncAttempt(std::shared_ptr<AsyncHighlightRequest> _req, int 
 
 } // namespace
 
+const char *Client::DefaultServiceName() noexcept
+{
+    if( CFBundleRef main_bundle = CFBundleGetMainBundle() ) {
+        if( CFStringRef bundle_id = CFBundleGetIdentifier(main_bundle) ) {
+            if( CFStringCompare(bundle_id, CFSTR("io.github.cfanmaoli.NCFork-Lite"), 0) == kCFCompareEqualTo )
+                return "io.github.cfanmaoli.NCFork-Lite.Highlighter";
+        }
+    }
+    return m_ServiceName;
+}
+
 void Client::HighlightAsync(std::string_view _text,
                             std::string_view _settings,
                             std::function<void(std::expected<std::vector<Style>, std::string>)> _done,
@@ -274,7 +286,7 @@ void Client::HighlightAsync(std::string_view _text,
     }
 
     auto req = std::make_shared<AsyncHighlightRequest>();
-    req->service_name = m_ServiceName;
+    req->service_name = DefaultServiceName();
 #if !OS_OBJECT_USE_OBJC
     dispatch_retain(_queue);
 #endif

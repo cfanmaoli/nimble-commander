@@ -2438,6 +2438,7 @@
 				CF6D997A196675290077B146 /* Frameworks */,
 				CF6D997B196675290077B146 /* Resources */,
 				CFEB6F7C19694639000FD09D /* ShellScript */,
+				CF2026122600000000000002 /* Sign Highlighter.xpc (MAS) */,
 			A1B2C3D40000000000000010 /* Generate LocalizationManifest.json */,
 			);
 			buildRules = (
@@ -2462,6 +2463,7 @@
 				CFA53A181D433E2A00C562A7 /* Frameworks */,
 				CFA53A331D433E2A00C562A7 /* Resources */,
 				CFA53A651D433E2A00C562A7 /* ShellScript */,
+				CF2026122600000000000001 /* Re-sign Highlighter.xpc without sandbox (Unsigned) */,
 			A1B2C3D40000000000000010 /* Generate LocalizationManifest.json */,
 			);
 			buildRules = (
@@ -2955,7 +2957,45 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [[ $CODE_SIGNING_ALLOWED == NO ]] ; then exit ; fi\ncodesign \\\n --verbose \\\n --sign \"${CODE_SIGN_IDENTITY}\" \\\n --force \\\n --deep \\\n --timestamp \\\n --entitlements \"${PROJECT_DIR}/../Viewer/resources/Highlighter.entitlements\" \\\n --options runtime \\\n \"${TARGET_BUILD_DIR}/${XPCSERVICES_FOLDER_PATH}/Highlighter.xpc\"\n";
+			shellScript = "if [[ $CODE_SIGNING_ALLOWED == NO ]] ; then exit 0 ; fi\nSIGN_ID=\"${EXPANDED_CODE_SIGN_IDENTITY:-${CODE_SIGN_IDENTITY}}\"\nif [[ -z \"${SIGN_ID}\" ]] ; then exit 0 ; fi\ncodesign --verbose --sign \"${SIGN_ID}\" --force --timestamp --entitlements \"${PROJECT_DIR}/../Viewer/resources/Highlighter.entitlements\" --options runtime \"${TARGET_BUILD_DIR}/${XPCSERVICES_FOLDER_PATH}/Highlighter.xpc\"\nSPARKLE_VER=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/Sparkle.framework/Versions/B\"\nif [[ -d \"${SPARKLE_VER}\" ]] ; then\n  codesign --verbose --sign \"${SIGN_ID}\" --force --timestamp --options runtime \"${SPARKLE_VER}/XPCServices/Installer.xpc\"\n  codesign --verbose --sign \"${SIGN_ID}\" --force --timestamp --options runtime \"${SPARKLE_VER}/XPCServices/Downloader.xpc\"\n  codesign --verbose --sign \"${SIGN_ID}\" --force --timestamp --options runtime \"${SPARKLE_VER}/Updater.app\"\n  codesign --verbose --sign \"${SIGN_ID}\" --force --timestamp --options runtime \"${SPARKLE_VER}/Autoupdate\"\n  codesign --verbose --sign \"${SIGN_ID}\" --force --timestamp --options runtime \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/Sparkle.framework\"\nfi\n";
+		};
+		CF2026122600000000000001 /* Re-sign Highlighter.xpc without sandbox (Unsigned) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Re-sign Highlighter.xpc without sandbox (Unsigned)";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [[ -z \"${CODE_SIGN_IDENTITY}\" || \"${CODE_SIGNING_ALLOWED}\" == \"NO\" ]] ; then\n  XPC=\"${TARGET_BUILD_DIR}/${XPCSERVICES_FOLDER_PATH}/Highlighter.xpc\"\n  if [[ -d \"${XPC}\" ]] ; then\n    codesign --force --sign - \"${XPC}\"\n  fi\nfi\n";
+		};
+		CF2026122600000000000002 /* Sign Highlighter.xpc (MAS) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Sign Highlighter.xpc (MAS)";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [[ \"${CODE_SIGNING_ALLOWED}\" == \"NO\" ]] ; then exit 0 ; fi\nSIGN_ID=\"${EXPANDED_CODE_SIGN_IDENTITY:-${CODE_SIGN_IDENTITY}}\"\nXPC=\"${TARGET_BUILD_DIR}/${XPCSERVICES_FOLDER_PATH}/Highlighter.xpc\"\nif [[ -d \"${XPC}\" ]] ; then\n  /usr/libexec/PlistBuddy -c \"Set :CFBundleIdentifier ${PRODUCT_BUNDLE_IDENTIFIER}.Highlighter\" \"${XPC}/Contents/Info.plist\"\n  if [[ -n \"${SIGN_ID}\" ]] ; then\n    codesign --verbose --sign \"${SIGN_ID}\" --force --timestamp --entitlements \"${PROJECT_DIR}/../Viewer/resources/Highlighter.entitlements\" --options runtime \"${XPC}\"\n  fi\nfi\n";
 		};
 		CF9EEB3E17256372001443FA /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;

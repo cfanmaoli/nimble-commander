@@ -563,6 +563,7 @@ TEST_CASE(PREFIX "FilesDraggingSource prefersCopyByDefault omits external delete
                     sourceOperationMaskForDraggingContext:NSDraggingContextOutsideApplication];
     CHECK((ext_mask & NSDragOperationCopy) != 0);
     CHECK((ext_mask & NSDragOperationGeneric) != 0);
+    CHECK((ext_mask & NSDragOperationMove) == 0);
     CHECK((ext_mask & NSDragOperationDelete) == 0);
 
     auto *const dst_panel = [[CollectorTestPanelStub alloc] initWithDirectory:(dst_dir.string() + "/") host:env.host];
@@ -1671,6 +1672,163 @@ TEST_CASE(PREFIX "draggingEnded: and draggingExited: clear hover and drop border
         CHECK_FALSE(exited_threw);
         CHECK(get_hovered() == -1);
         CHECK([[drop_border valueForKey:@"active"] boolValue] == false);
+
+        [overlay teardownOverlay];
+        [window close];
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
+}
+
+TEST_CASE(PREFIX "tab pill menu disables autoenablesItems, new tab enters rename, row hover has no constraint "
+                 "conflict, and cross-tab drag copies")
+{
+    const TempTestDir tmp;
+    const auto sample_file = TouchFile(tmp.directory / "sample_cross_tab.txt", "hello");
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "commit2.json", "Default", false);
+    const std::string tab_a = storage->ActiveCollectionId();
+
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 520, 360)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        weak_overlay = overlay;
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 360)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+        [window.contentView addSubview:overlay];
+        overlay.frame = window.contentView.bounds;
+        [overlay reloadAll];
+        [window.contentView layoutSubtreeIfNeeded];
+
+        auto pump_until = [](const std::function<bool()> &_pred) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while( !_pred() && std::chrono::steady_clock::now() < deadline )
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+            return _pred();
+        };
+
+        // 1. Empty single tab context menu disables autoenablesItems so disabled items stay disabled after update.
+        NSStackView *const tab_stack = [overlay valueForKey:@"m_TabStackView"];
+        REQUIRE(tab_stack != nil);
+        REQUIRE(tab_stack.arrangedSubviews.count == 1);
+        NSView *const default_pill = tab_stack.arrangedSubviews[0];
+        NSEvent *const menu_ev = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown
+                                                    location:NSZeroPoint
+                                               modifierFlags:0
+                                                   timestamp:0
+                                                windowNumber:window.windowNumber
+                                                     context:nil
+                                                 eventNumber:0
+                                                  clickCount:1
+                                                    pressure:1.0];
+        NSMenu *const menu = [default_pill menuForEvent:menu_ev];
+        REQUIRE(menu != nil);
+        CHECK_FALSE(menu.autoenablesItems);
+        [menu update];
+        int disabled_count = 0;
+        for( NSMenuItem *item in menu.itemArray ) {
+            if( !item.isSeparatorItem && !item.isEnabled )
+                ++disabled_count;
+        }
+        CHECK(disabled_count == 4);
+
+        // 2. onCreateCollection: enters rename on the NEW pill, not Default.
+        reinterpret_cast<void (*)(id, SEL, id)>(objc_msgSend)(
+            overlay, NSSelectorFromString(@"onCreateCollection:"), nil);
+        REQUIRE(pump_until([&] { return tab_stack.arrangedSubviews.count == 2; }));
+        NSView *const new_pill = tab_stack.arrangedSubviews[1];
+        NSTextField *const default_rename = [default_pill valueForKey:@"m_RenameField"];
+        NSTextField *const new_rename = [new_pill valueForKey:@"m_RenameField"];
+        REQUIRE(default_rename != nil);
+        REQUIRE(new_rename != nil);
+        CHECK(default_rename.hidden == true);
+        CHECK(new_rename.hidden == false);
+        const std::string tab_b = [[new_pill valueForKey:@"collectionId"] UTF8String];
+        REQUIRE(tab_b != tab_a);
+
+        // 3. NCFileCollectorRowCellView hover false -> true -> false never activates conflicting trailing constraints.
+        const std::vector<CollectedItemInput> tab_a_items = {CollectedItemInput{
+            .path = sample_file.string(), .is_dir = false, .size = 5, .status = CollectedItemStatus::Valid}};
+        storage->AddItems(tab_a, tab_a_items);
+        storage->SetActiveCollection(tab_a);
+        REQUIRE(pump_until([&] {
+            NSTableView *const tv = [overlay valueForKey:@"m_TableView"];
+            return tv.numberOfRows == 1;
+        }));
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        [window.contentView layoutSubtreeIfNeeded];
+        NSView *const cell = [table viewAtColumn:0 row:0 makeIfNecessary:true];
+        REQUIRE(cell != nil);
+        NSLayoutConstraint *const dir_to_edge = [cell valueForKey:@"m_DirTrailingToEdge"];
+        NSLayoutConstraint *const dir_to_remove = [cell valueForKey:@"m_DirTrailingToRemove"];
+        REQUIRE(dir_to_edge != nil);
+        REQUIRE(dir_to_remove != nil);
+        CHECK(dir_to_edge.active);
+        CHECK_FALSE(dir_to_remove.active);
+        auto set_hovered = [&](NSInteger row) {
+            reinterpret_cast<void (*)(id, SEL, NSInteger)>(objc_msgSend)(
+                table, NSSelectorFromString(@"setHoveredRow:"), row);
+        };
+        set_hovered(0);
+        CHECK_FALSE(dir_to_edge.active);
+        CHECK(dir_to_remove.active);
+        set_hovered(-1);
+        CHECK(dir_to_edge.active);
+        CHECK_FALSE(dir_to_remove.active);
+
+        // 4. Cross-tab drag after switching m_ActiveId from tab_a to tab_b returns Copy and adds items to tab_b.
+        const auto listing = NativeEnv().host->FetchSingleItemListing(sample_file.c_str(), 0);
+        REQUIRE(listing.has_value());
+        FilesDraggingSource *const src = [[FilesDraggingSource alloc] initWithSourceController:nil];
+        [src setItems:{(*listing)->Item(0)} allowExternalDrop:true];
+        [overlay setValue:src forKey:@"m_ActiveDragSource"];
+        auto *const drag_col_id = reinterpret_cast<std::string *>(
+            reinterpret_cast<char *>((__bridge void *)overlay) +
+            ivar_getOffset(class_getInstanceVariable(object_getClass(overlay), "m_ActiveDragCollectionId")));
+        *drag_col_id = tab_a;
+
+        storage->SetActiveCollection(tab_b);
+        REQUIRE(pump_until([&] {
+            const auto *active_id = reinterpret_cast<const std::string *>(
+                reinterpret_cast<const char *>((__bridge void *)overlay) +
+                ivar_getOffset(class_getInstanceVariable(object_getClass(overlay), "m_ActiveId")));
+            return *active_id == tab_b;
+        }));
+
+        NSPasteboard *const pb = [NSPasteboard pasteboardWithUniqueName];
+        [pb clearContents];
+        NSURL *const file_url = [NSURL fileURLWithFileSystemRepresentation:sample_file.c_str()
+                                                               isDirectory:false
+                                                             relativeToURL:nil];
+        REQUIRE([pb writeObjects:@[file_url]]);
+        auto *const info = [CollectorTestDraggingInfo new];
+        info.draggingSource = src;
+        info.draggingPasteboard = pb;
+        info.draggingSourceOperationMask = NSDragOperationEvery;
+
+        const id<NSTableViewDataSource> ds = reinterpret_cast<id<NSTableViewDataSource>>(overlay);
+        CHECK([ds tableView:table
+                           validateDrop:reinterpret_cast<id<NSDraggingInfo>>(info)
+                            proposedRow:0
+                  proposedDropOperation:NSTableViewDropAbove] == NSDragOperationCopy);
+        CHECK([overlay draggingEntered:reinterpret_cast<id<NSDraggingInfo>>(info)] == NSDragOperationCopy);
+        CHECK([ds tableView:table
+                 acceptDrop:reinterpret_cast<id<NSDraggingInfo>>(info)
+                        row:0
+              dropOperation:NSTableViewDropOn]);
+        CHECK(src.handledLocally == true);
+        const auto snap_b = storage->CollectionSnapshotById(tab_b);
+        REQUIRE(snap_b != nullptr);
+        CHECK(snap_b->items.size() == 1);
+        CHECK(snap_b->items[0].path == sample_file.string());
+        [pb releaseGlobally];
 
         [overlay teardownOverlay];
         [window close];

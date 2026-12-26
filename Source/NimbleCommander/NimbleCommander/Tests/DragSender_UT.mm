@@ -12,6 +12,7 @@
 #include <Utility/NativeFSManagerImpl.h>
 #include <Panel/PanelData.h>
 #include <Panel/PanelDataSelection.h>
+#include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <filesystem>
 #include <fstream>
 #include <sys/dirent.h>
@@ -593,6 +594,109 @@ TEST_CASE("PanelDraggingFileURLWriter publishes 1-to-1 file URLs and private dra
     CHECK([read_urls[1].path isEqualToString:u2.path]);
 
     [pb releaseGlobally];
+}
+
+namespace {
+
+class WritableNonNativeHost final : public VFSHost
+{
+public:
+    WritableNonNativeHost() : VFSHost("/virtual", nullptr, "ut_writable_virtual") {}
+    bool IsWritable() const override { return true; }
+    bool IsNativeFS() const noexcept override { return false; }
+    VFSConfiguration Configuration() const override { return VFSConfiguration{VFSHost::DummyHost()->Configuration()}; }
+};
+
+} // namespace
+
+TEST_CASE("LauchServicesHandlers::SelectRepresentativePathIndices keeps extensionless dir and file separately")
+{
+    const TempTestDir tmp;
+    std::vector<std::string> paths;
+    paths.reserve(34);
+    for( int i = 0; i < 33; ++i ) {
+        const auto dir = tmp.directory / ("dir_" + std::to_string(i));
+        std::filesystem::create_directories(dir);
+        paths.push_back(dir.string());
+    }
+    const auto makefile = tmp.directory / "Makefile";
+    {
+        std::ofstream ofs(makefile);
+        ofs << "all:\n";
+    }
+    paths.push_back(makefile.string());
+
+    const auto reps = nc::core::LauchServicesHandlers::SelectRepresentativePathIndices(paths);
+    REQUIRE(reps.size() == 2);
+    CHECK(reps[0] == 0);
+    CHECK(reps[1] == 33);
+}
+
+TEST_CASE("DragReceiver::BuildOperationForURLs handles modifier masks and writable VFS")
+{
+    const auto &env = NativeEnv();
+    const TempTestDir tmp;
+    const auto src_dir = tmp.directory / "src";
+    const auto dst_dir = tmp.directory / "dst";
+    std::filesystem::create_directories(src_dir);
+    std::filesystem::create_directories(dst_dir);
+    const auto src_file = src_dir / "item.bin";
+    {
+        std::ofstream ofs(src_file);
+        ofs << "x";
+    }
+    NSURL *const src_url = [NSURL fileURLWithFileSystemRepresentation:src_file.c_str()
+                                                          isDirectory:false
+                                                        relativeToURL:nil];
+    REQUIRE(src_url != nil);
+
+    auto *const native_dst = [[DragReceiverTestPanelStub alloc] initWithDirectory:(dst_dir.string() + "/")
+                                                                             host:env.host
+                                                                          uniform:true
+                                                                          entries:{}];
+    auto virtual_host = std::make_shared<WritableNonNativeHost>();
+    auto *const virtual_dst = [[DragReceiverTestPanelStub alloc] initWithDirectory:"/"
+                                                                              host:virtual_host
+                                                                           uniform:true
+                                                                           entries:{}];
+
+    auto validate = [&](DragReceiverTestPanelStub *_dst, NSDragOperation _mask) {
+        auto *drag = [DragReceiverTestDraggingInfo new];
+        drag.draggingSource = nil;
+        drag.draggingSourceOperationMask = _mask;
+        drag.draggingPasteboard =
+            AsPasteboard([[DragReceiverTestPasteboard alloc] initWithTypes:@[FilesDraggingSource.fileURLsDragUTI]
+                                                                      urls:@[src_url]]);
+        return DragReceiver(AsPanel(_dst), AsDragInfo(drag), -1, *env.fs_man, *env.host, true, true).Validate();
+    };
+
+    // Cmd drag (exact Generic) moves even on writable non-native VFS.
+    CHECK(validate(virtual_dst, NSDragOperationGeneric) == NSDragOperationMove);
+    // Option+Cmd (Link or Copy|Generic) creates symlinks on native host.
+    CHECK(validate(native_dst, NSDragOperationLink) == NSDragOperationLink);
+    CHECK(validate(native_dst, NSDragOperationCopy | NSDragOperationGeneric) == NSDragOperationLink);
+    // Parallels Desktop advertises Copy|Link and should copy.
+    CHECK(validate(native_dst, NSDragOperationCopy | NSDragOperationLink) == NSDragOperationCopy);
+    // Exact Copy stays Copy.
+    CHECK(validate(native_dst, NSDragOperationCopy) == NSDragOperationCopy);
+}
+
+TEST_CASE("PanelDraggingFilePromiseProvider derives concrete UTType from extension")
+{
+    const auto listing = ProduceListing(
+        "/tmp/", VFSHost::DummyHost(), {{"photo.png", false}, {"folder", true}, {"unknown.nc_ext_xyz", false}});
+    auto *const png = [[PanelDraggingFilePromiseProvider alloc] initWithItem:listing->Item(0)
+                                                                  nativeHost:NativeEnv().host];
+    auto *const dir = [[PanelDraggingFilePromiseProvider alloc] initWithItem:listing->Item(1)
+                                                                  nativeHost:NativeEnv().host];
+    auto *const unk = [[PanelDraggingFilePromiseProvider alloc] initWithItem:listing->Item(2)
+                                                                  nativeHost:NativeEnv().host];
+    REQUIRE(png != nil);
+    REQUIRE(dir != nil);
+    REQUIRE(unk != nil);
+    CHECK([png.fileType isEqualToString:UTTypePNG.identifier]);
+    CHECK([dir.fileType isEqualToString:UTTypeFolder.identifier]);
+    CHECK([unk.fileType isEqualToString:UTTypeData.identifier]);
 }
 
 //@end
