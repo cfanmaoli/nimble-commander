@@ -365,6 +365,23 @@
         }
       }
     },
+    "All Collections": {
+      "comment": "Tooltip for overflow tab menu button in File Collector",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Collections"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有集合"
+          }
+        }
+      }
+    },
     "Allocation clump:": {
       "extractionState": "manual",
       "localizations": {

@@ -44,6 +44,7 @@
 #include <cctype>
 #include <cmath>
 #include <numeric>
+#include <optional>
 #include <sys/dirent.h>
 #include <sys/stat.h>
 #include <unordered_map>
@@ -61,6 +62,14 @@ constexpr size_t kLargeCollectionThreshold = 2000;
 constexpr size_t kFastListingBatchThreshold = 256;
 constexpr size_t kOpenItemsConfirmThreshold = 20;
 constexpr NSTimeInterval kFilterDebounceSeconds = 0.03;
+constexpr CGFloat kTabEdgeFadeWidth = 18.0;
+constexpr CGFloat kTabScrollPadding = 16.0;
+constexpr CGFloat kTabAutoScrollEdgeWidth = 26.0;
+constexpr CGFloat kTabAutoScrollStepPt = 6.0;
+constexpr CGFloat kTabWheelLineStepPt = 18.0;
+constexpr CGFloat kTabOverflowButtonSize = 22.0;
+constexpr CGFloat kTabOverflowSpacing = 2.0;
+constexpr CGFloat kTabFixedTrailingChrome = 6.0 + 22.0 + 4.0 + 22.0 + kTabOverflowSpacing;
 
 nc::utility::ActionShortcut NormalizeBackspaceShortcut(nc::utility::ActionShortcut _sc) noexcept
 {
@@ -704,6 +713,279 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 @end
 
 // ============================================================================
+// NCFileCollectorTabScrollView — horizontal tab strip with fade mask & drag scroll
+// ============================================================================
+
+@interface NCFileCollectorTabScrollView : NSScrollView
+@property(nonatomic, copy) void (^onScrollOffsetChanged)(void);
+@property(nonatomic, readonly) bool canScrollLeft;
+@property(nonatomic, readonly) bool canScrollRight;
+- (void)syncDocumentWidth:(CGFloat)_content_width height:(CGFloat)_height;
+- (void)scrollToHorizontalOffset:(CGFloat)_offset;
+- (void)scrollRectToVisibleHorizontally:(NSRect)_rect padding:(CGFloat)_padding;
+- (void)updateEdgeFadeMask;
+- (void)updateAutoScrollForDragLocationInWindow:(NSPoint)_location_in_window;
+- (void)stopAutoScroll;
+@end
+
+@implementation NCFileCollectorTabScrollView {
+    CAGradientLayer *m_FadeMaskLayer;
+    NSTimer *m_DragScrollTimer;
+    CGFloat m_DragScrollVelocity;
+}
+
+@synthesize onScrollOffsetChanged;
+
+- (instancetype)initWithFrame:(NSRect)_frame
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        self.drawsBackground = false;
+        self.hasHorizontalScroller = false;
+        self.hasVerticalScroller = false;
+        self.borderType = NSNoBorder;
+        self.wantsLayer = true;
+        self.horizontalScrollElasticity = NSScrollElasticityAllowed;
+        self.verticalScrollElasticity = NSScrollElasticityNone;
+        self.contentView.postsBoundsChangedNotifications = true;
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(onContentViewBoundsDidChange:)
+                                                   name:NSViewBoundsDidChangeNotification
+                                                 object:self.contentView];
+        [self registerForDraggedTypes:@[FilesDraggingSource.privateDragUTI, FilesDraggingSource.fileURLsDragUTI]];
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    [m_DragScrollTimer invalidate];
+    m_DragScrollTimer = nil;
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (bool)canScrollLeft
+{
+    return self.contentView.bounds.origin.x > 0.5;
+}
+
+- (bool)canScrollRight
+{
+    const CGFloat doc_w = self.documentView ? self.documentView.bounds.size.width : 0.0;
+    const CGFloat vis_w = self.contentView.bounds.size.width;
+    const CGFloat max_x = std::max<CGFloat>(0.0, doc_w - vis_w);
+    return self.contentView.bounds.origin.x < max_x - 0.5;
+}
+
+- (void)onContentViewBoundsDidChange:(NSNotification *) [[maybe_unused]] _note
+{
+    [self updateEdgeFadeMask];
+    if( self.onScrollOffsetChanged )
+        self.onScrollOffsetChanged();
+}
+
+- (void)layout
+{
+    [super layout];
+    [self updateEdgeFadeMask];
+}
+
+- (void)syncDocumentWidth:(CGFloat)_content_width height:(CGFloat)_height
+{
+    NSView *const doc = self.documentView;
+    if( doc == nil )
+        return;
+    const CGFloat vis_w = self.contentView.bounds.size.width;
+    const CGFloat target_w = std::max<CGFloat>(_content_width, vis_w);
+    const NSRect cur = doc.frame;
+    if( std::fabs(cur.size.width - target_w) > 0.5 || std::fabs(cur.size.height - _height) > 0.5 )
+        [doc setFrameSize:NSMakeSize(target_w, _height)];
+
+    const CGFloat max_x = std::max<CGFloat>(0.0, target_w - vis_w);
+    const CGFloat cur_x = self.contentView.bounds.origin.x;
+    const CGFloat clamped_x = std::clamp<CGFloat>(cur_x, 0.0, max_x);
+    if( std::fabs(clamped_x - cur_x) > 0.5 ) {
+        [self.contentView scrollToPoint:NSMakePoint(clamped_x, 0.0)];
+        [self reflectScrolledClipView:self.contentView];
+    }
+    [self updateEdgeFadeMask];
+}
+
+- (void)scrollToHorizontalOffset:(CGFloat)_offset
+{
+    const CGFloat doc_w = self.documentView ? self.documentView.bounds.size.width : 0.0;
+    const CGFloat vis_w = self.contentView.bounds.size.width;
+    const CGFloat max_x = std::max<CGFloat>(0.0, doc_w - vis_w);
+    const CGFloat clamped = std::clamp<CGFloat>(_offset, 0.0, max_x);
+    if( std::fabs(self.contentView.bounds.origin.x - clamped) > 0.1 ) {
+        [self.contentView scrollToPoint:NSMakePoint(clamped, 0.0)];
+        [self reflectScrolledClipView:self.contentView];
+    }
+    [self updateEdgeFadeMask];
+    if( self.onScrollOffsetChanged )
+        self.onScrollOffsetChanged();
+}
+
+- (void)scrollRectToVisibleHorizontally:(NSRect)_rect padding:(CGFloat)_padding
+{
+    const CGFloat vis_x = self.contentView.bounds.origin.x;
+    const CGFloat vis_w = self.contentView.bounds.size.width;
+    if( vis_w <= 0.0 )
+        return;
+    const CGFloat vis_max = vis_x + vis_w;
+    if( NSMinX(_rect) < vis_x ) {
+        [self scrollToHorizontalOffset:std::max<CGFloat>(0.0, NSMinX(_rect) - _padding)];
+    }
+    else if( NSMaxX(_rect) > vis_max ) {
+        [self scrollToHorizontalOffset:NSMaxX(_rect) + _padding - vis_w];
+    }
+}
+
+- (void)scrollWheel:(NSEvent *)_event
+{
+    const CGFloat doc_w = self.documentView ? self.documentView.bounds.size.width : 0.0;
+    const CGFloat vis_w = self.contentView.bounds.size.width;
+    const CGFloat max_x = std::max<CGFloat>(0.0, doc_w - vis_w);
+    if( max_x <= 0.5 ) {
+        [super scrollWheel:_event];
+        return;
+    }
+    const CGFloat delta_x = _event.scrollingDeltaX;
+    const CGFloat delta_y = _event.scrollingDeltaY;
+    const CGFloat raw = (std::fabs(delta_x) >= std::fabs(delta_y)) ? delta_x : delta_y;
+    if( std::fabs(raw) < 0.01 ) {
+        [super scrollWheel:_event];
+        return;
+    }
+    const CGFloat dx = _event.hasPreciseScrollingDeltas ? -raw : (-raw * kTabWheelLineStepPt);
+    [self scrollToHorizontalOffset:self.contentView.bounds.origin.x + dx];
+}
+
+- (void)updateEdgeFadeMask
+{
+    if( self.layer == nil )
+        return;
+    const CGFloat width = self.bounds.size.width;
+    const bool fade_left = self.canScrollLeft;
+    const bool fade_right = self.canScrollRight;
+    [CATransaction begin];
+    [CATransaction setDisableActions:true];
+    if( (!fade_left && !fade_right) || width <= 1.0 ) {
+        self.layer.mask = nil;
+        [CATransaction commit];
+        return;
+    }
+    if( m_FadeMaskLayer == nil ) {
+        m_FadeMaskLayer = [CAGradientLayer layer];
+        m_FadeMaskLayer.startPoint = CGPointMake(0.0, 0.5);
+        m_FadeMaskLayer.endPoint = CGPointMake(1.0, 0.5);
+    }
+    m_FadeMaskLayer.frame = self.bounds;
+    const CGFloat fade_frac = std::min<CGFloat>(kTabEdgeFadeWidth, width * 0.25) / width;
+    const CGColorRef clear_c = NSColor.clearColor.CGColor;
+    const CGColorRef opaque_c = NSColor.blackColor.CGColor;
+    if( fade_left && fade_right ) {
+        m_FadeMaskLayer.colors =
+            @[(__bridge id)clear_c, (__bridge id)opaque_c, (__bridge id)opaque_c, (__bridge id)clear_c];
+        m_FadeMaskLayer.locations = @[@0.0, @(fade_frac), @(1.0 - fade_frac), @1.0];
+    }
+    else if( fade_left ) {
+        m_FadeMaskLayer.colors = @[(__bridge id)clear_c, (__bridge id)opaque_c, (__bridge id)opaque_c];
+        m_FadeMaskLayer.locations = @[@0.0, @(fade_frac), @1.0];
+    }
+    else {
+        m_FadeMaskLayer.colors = @[(__bridge id)opaque_c, (__bridge id)opaque_c, (__bridge id)clear_c];
+        m_FadeMaskLayer.locations = @[@0.0, @(1.0 - fade_frac), @1.0];
+    }
+    if( self.layer.mask != m_FadeMaskLayer )
+        self.layer.mask = m_FadeMaskLayer;
+    [CATransaction commit];
+}
+
+- (void)updateAutoScrollForDragLocationInWindow:(NSPoint)_location_in_window
+{
+    const NSPoint pt = [self convertPoint:_location_in_window fromView:nil];
+    const NSSize sz = self.bounds.size;
+    if( pt.y < -8.0 || pt.y > sz.height + 8.0 || pt.x < -8.0 || pt.x > sz.width + 8.0 ) {
+        [self stopAutoScroll];
+        return;
+    }
+    CGFloat velocity = 0.0;
+    if( pt.x < kTabAutoScrollEdgeWidth && self.canScrollLeft )
+        velocity = -kTabAutoScrollStepPt;
+    else if( pt.x > sz.width - kTabAutoScrollEdgeWidth && self.canScrollRight )
+        velocity = kTabAutoScrollStepPt;
+
+    if( velocity == 0.0 ) {
+        [self stopAutoScroll];
+        return;
+    }
+    m_DragScrollVelocity = velocity;
+    if( m_DragScrollTimer == nil ) {
+        __weak NCFileCollectorTabScrollView *weak_self = self;
+        m_DragScrollTimer = [NSTimer
+            timerWithTimeInterval:(1.0 / 60.0)
+                          repeats:true
+                            block:^(NSTimer *) {
+                              NCFileCollectorTabScrollView *const me = weak_self;
+                              if( me == nil )
+                                  return;
+                              const CGFloat doc_w = me.documentView ? me.documentView.bounds.size.width : 0.0;
+                              const CGFloat vis_w = me.contentView.bounds.size.width;
+                              const CGFloat max_x = std::max<CGFloat>(0.0, doc_w - vis_w);
+                              const CGFloat cur_x = me.contentView.bounds.origin.x;
+                              const CGFloat next_x = std::clamp<CGFloat>(cur_x + me->m_DragScrollVelocity, 0.0, max_x);
+                              if( std::fabs(next_x - cur_x) <= 0.01 ) {
+                                  [me stopAutoScroll];
+                                  return;
+                              }
+                              [me scrollToHorizontalOffset:next_x];
+                            }];
+        [NSRunLoop.mainRunLoop addTimer:m_DragScrollTimer forMode:NSRunLoopCommonModes];
+    }
+}
+
+- (void)stopAutoScroll
+{
+    [m_DragScrollTimer invalidate];
+    m_DragScrollTimer = nil;
+    m_DragScrollVelocity = 0.0;
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)_sender
+{
+    [self updateAutoScrollForDragLocationInWindow:_sender.draggingLocation];
+    return NSDragOperationNone;
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)_sender
+{
+    [self updateAutoScrollForDragLocationInWindow:_sender.draggingLocation];
+    return NSDragOperationNone;
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>) [[maybe_unused]] _sender
+{
+    [self stopAutoScroll];
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>) [[maybe_unused]] _sender
+{
+    [self stopAutoScroll];
+}
+
+@end
+
+static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
+{
+    for( NSView *v = _view.superview; v != nil; v = v.superview ) {
+        if( NCFileCollectorTabScrollView *const sv = nc::objc_cast<NCFileCollectorTabScrollView>(v) )
+            return sv;
+    }
+    return nil;
+}
+
+// ============================================================================
 // NCFileCollectorTabPill — rounded project tab with badge, red dot, drop & rename
 // ============================================================================
 
@@ -974,6 +1256,12 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)beginRename
 {
+    if( NCFileCollectorTabScrollView *const sv = EnclosingTabScrollView(self) ) {
+        if( sv.documentView != nil ) {
+            const NSRect rect = [sv.documentView convertRect:self.bounds fromView:self];
+            [sv scrollRectToVisibleHorizontally:rect padding:kTabScrollPadding];
+        }
+    }
     m_TitleLabel.hidden = true;
     m_CountLabel.hidden = true;
     m_MissingDot.hidden = true;
@@ -1056,6 +1344,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 // Drag-and-drop directly onto a tab pill (and auto-switch after 400ms hover).
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)_sender
 {
+    [EnclosingTabScrollView(self) updateAutoScrollForDragLocationInWindow:_sender.draggingLocation];
     if( self.shouldAcceptDrop && !self.shouldAcceptDrop(_sender) )
         return NSDragOperationNone;
 
@@ -1086,8 +1375,15 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     return NSDragOperationNone;
 }
 
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)_sender
+{
+    [EnclosingTabScrollView(self) updateAutoScrollForDragLocationInWindow:_sender.draggingLocation];
+    return m_DropHighlighted ? NSDragOperationCopy : NSDragOperationNone;
+}
+
 - (void)draggingExited:(id<NSDraggingInfo>) [[maybe_unused]] _sender
 {
+    [EnclosingTabScrollView(self) stopAutoScroll];
     [m_HoverSwitchTimer invalidate];
     m_HoverSwitchTimer = nil;
     m_DropHighlighted = false;
@@ -1097,6 +1393,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)draggingEnded:(id<NSDraggingInfo>) [[maybe_unused]] _sender
 {
+    [EnclosingTabScrollView(self) stopAutoScroll];
     [m_HoverSwitchTimer invalidate];
     m_HoverSwitchTimer = nil;
     m_DropHighlighted = false;
@@ -1106,6 +1403,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)_sender
 {
+    [EnclosingTabScrollView(self) stopAutoScroll];
     [m_HoverSwitchTimer invalidate];
     m_HoverSwitchTimer = nil;
     m_DropHighlighted = false;
@@ -1968,8 +2266,15 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
     // UI elements
     NSView *m_TabBar;
-    NSScrollView *m_TabScrollView;
+    NCFileCollectorTabScrollView *m_TabScrollView;
+    NSView *m_TabDocumentView;
     NSStackView *m_TabStackView;
+    NSButton *m_OverflowTabsButton;
+    NSView *m_OverflowMissingDot;
+    NSLayoutConstraint *m_OverflowWidthConstraint;
+    NSLayoutConstraint *m_OverflowTrailingConstraint;
+    bool m_TabsOverflowing;
+    bool m_UpdatingTabBarLayout;
     NSButton *m_AddTabButton;
     NSButton *m_CloseButton;
     NSView *m_QuickFilterBar;
@@ -2142,6 +2447,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)overlayDidDetach
 {
+    [m_TabScrollView stopAutoScroll];
     [m_TableView clearHoveredRow];
     [NCPanelFilenameHoverController.shared hideImmediately];
     ++m_SoftTimeoutGen;
@@ -2154,6 +2460,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (void)teardownOverlay
 {
+    [m_TabScrollView stopAutoScroll];
     [m_TableView clearHoveredRow];
     ++m_SoftTimeoutGen;
     m_FilterGen->fetch_add(1, std::memory_order_acq_rel);
@@ -2184,12 +2491,13 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     m_TabBar.wantsLayer = true;
     NSView *const tab_bar = m_TabBar;
 
-    m_TabScrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    m_TabScrollView = [[NCFileCollectorTabScrollView alloc] initWithFrame:NSZeroRect];
     m_TabScrollView.translatesAutoresizingMaskIntoConstraints = false;
-    m_TabScrollView.drawsBackground = false;
-    m_TabScrollView.hasHorizontalScroller = false;
-    m_TabScrollView.hasVerticalScroller = false;
-    m_TabScrollView.borderType = NSNoBorder;
+    __weak FileCollectorOverlay *weak_self = self;
+    m_TabScrollView.onScrollOffsetChanged = ^{
+      if( FileCollectorOverlay *const me = weak_self )
+          [me updateOverflowMissingDot];
+    };
 
     m_TabStackView = [[NSStackView alloc] initWithFrame:NSZeroRect];
     m_TabStackView.translatesAutoresizingMaskIntoConstraints = false;
@@ -2197,23 +2505,33 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     m_TabStackView.spacing = 4.0;
     m_TabStackView.alignment = NSLayoutAttributeCenterY;
     m_TabStackView.edgeInsets = NSEdgeInsetsMake(0, 8, 0, 4);
+    [m_TabStackView setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
 
-    NSView *const tab_doc = [[NSView alloc] initWithFrame:NSZeroRect];
-    tab_doc.translatesAutoresizingMaskIntoConstraints = false;
-    [tab_doc addSubview:m_TabStackView];
+    m_TabDocumentView = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, kTabBarHeight)];
+    m_TabDocumentView.translatesAutoresizingMaskIntoConstraints = true;
+    [m_TabDocumentView addSubview:m_TabStackView];
     [NSLayoutConstraint activateConstraints:@[
-        [m_TabStackView.leadingAnchor constraintEqualToAnchor:tab_doc.leadingAnchor],
-        [m_TabStackView.trailingAnchor constraintEqualToAnchor:tab_doc.trailingAnchor],
-        [m_TabStackView.topAnchor constraintEqualToAnchor:tab_doc.topAnchor],
-        [m_TabStackView.bottomAnchor constraintEqualToAnchor:tab_doc.bottomAnchor],
+        [m_TabStackView.leadingAnchor constraintEqualToAnchor:m_TabDocumentView.leadingAnchor],
+        [m_TabStackView.topAnchor constraintEqualToAnchor:m_TabDocumentView.topAnchor],
+        [m_TabStackView.bottomAnchor constraintEqualToAnchor:m_TabDocumentView.bottomAnchor],
         [m_TabStackView.heightAnchor constraintEqualToConstant:kTabBarHeight],
     ]];
-    m_TabScrollView.documentView = tab_doc;
+    m_TabScrollView.documentView = m_TabDocumentView;
+
+    m_OverflowTabsButton =
+        MakeCompactIconButton(@"chevron.down", Loc(@"All Collections"), self, @selector(onShowAllCollectionsMenu:));
+    m_OverflowTabsButton.hidden = true;
+    m_OverflowMissingDot = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_OverflowMissingDot.translatesAutoresizingMaskIntoConstraints = false;
+    m_OverflowMissingDot.wantsLayer = true;
+    m_OverflowMissingDot.layer.cornerRadius = 2.5;
+    m_OverflowMissingDot.hidden = true;
+    [m_OverflowTabsButton addSubview:m_OverflowMissingDot];
     [NSLayoutConstraint activateConstraints:@[
-        [tab_doc.leadingAnchor constraintEqualToAnchor:m_TabScrollView.contentView.leadingAnchor],
-        [tab_doc.topAnchor constraintEqualToAnchor:m_TabScrollView.contentView.topAnchor],
-        [tab_doc.bottomAnchor constraintEqualToAnchor:m_TabScrollView.contentView.bottomAnchor],
-        [tab_doc.heightAnchor constraintEqualToConstant:kTabBarHeight],
+        [m_OverflowMissingDot.trailingAnchor constraintEqualToAnchor:m_OverflowTabsButton.trailingAnchor constant:-2.0],
+        [m_OverflowMissingDot.topAnchor constraintEqualToAnchor:m_OverflowTabsButton.topAnchor constant:2.0],
+        [m_OverflowMissingDot.widthAnchor constraintEqualToConstant:5.0],
+        [m_OverflowMissingDot.heightAnchor constraintEqualToConstant:5.0],
     ]];
 
     m_AddTabButton = MakeCompactIconButton(@"plus", Loc(@"New Collection"), self, @selector(onCreateCollection:));
@@ -2279,6 +2597,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     [qf_bar addSubview:m_QuickFilterClearButton];
 
     [tab_bar addSubview:m_TabScrollView];
+    [tab_bar addSubview:m_OverflowTabsButton];
     [tab_bar addSubview:m_AddTabButton];
     [tab_bar addSubview:m_CloseButton];
     [tab_bar addSubview:qf_bar];
@@ -2330,7 +2649,6 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     [m_TableView addTableColumn:col];
     m_TableView.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
 
-    __weak FileCollectorOverlay *weak_self = self;
     m_TableView.onKeyEvent = ^bool(NSEvent *_event) {
       FileCollectorOverlay *const me = weak_self;
       return me != nil && [me handleTableKeyEvent:_event];
@@ -2416,6 +2734,10 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     [self addSubview:m_FooterSeparator];
     [self addSubview:footer_bar];
 
+    m_OverflowWidthConstraint = [m_OverflowTabsButton.widthAnchor constraintEqualToConstant:0.0];
+    m_OverflowTrailingConstraint =
+        [m_OverflowTabsButton.trailingAnchor constraintEqualToAnchor:m_AddTabButton.leadingAnchor constant:0.0];
+
     [NSLayoutConstraint activateConstraints:@[
         // Tab bar
         [tab_bar.topAnchor constraintEqualToAnchor:self.topAnchor],
@@ -2426,7 +2748,13 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         [m_TabScrollView.leadingAnchor constraintEqualToAnchor:tab_bar.leadingAnchor],
         [m_TabScrollView.topAnchor constraintEqualToAnchor:tab_bar.topAnchor],
         [m_TabScrollView.bottomAnchor constraintEqualToAnchor:tab_bar.bottomAnchor],
-        [m_TabScrollView.trailingAnchor constraintEqualToAnchor:m_AddTabButton.leadingAnchor constant:-2.0],
+        [m_TabScrollView.trailingAnchor constraintEqualToAnchor:m_OverflowTabsButton.leadingAnchor
+                                                       constant:-kTabOverflowSpacing],
+
+        [m_OverflowTabsButton.centerYAnchor constraintEqualToAnchor:tab_bar.centerYAnchor],
+        m_OverflowTrailingConstraint,
+        m_OverflowWidthConstraint,
+        [m_OverflowTabsButton.heightAnchor constraintEqualToConstant:kTabOverflowButtonSize],
 
         [m_AddTabButton.centerYAnchor constraintEqualToAnchor:tab_bar.centerYAnchor],
         [m_AddTabButton.trailingAnchor constraintEqualToAnchor:m_CloseButton.leadingAnchor constant:-4.0],
@@ -2586,6 +2914,8 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
       m_TableView.backgroundColor = theme->FilePanelsListRegularEvenRowBackgroundColor();
       m_DropBorderView.borderColor = theme->FilePanelsGeneralDropBorderColor() ?: NSColor.controlAccentColor;
 
+      m_OverflowTabsButton.contentTintColor = NSColor.secondaryLabelColor;
+      m_OverflowMissingDot.layer.backgroundColor = NSColor.systemRedColor.CGColor;
       m_AddTabButton.contentTintColor = NSColor.secondaryLabelColor;
       m_CloseButton.contentTintColor = NSColor.secondaryLabelColor;
       m_StatusSummaryLabel.textColor = NSColor.secondaryLabelColor;
@@ -2658,6 +2988,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     const bool show = m_QuickFilterExplicitInput || (m_QuickSearchShowTyping && m_QuickFilterQuery.length > 0);
     m_QuickFilterBar.hidden = !show;
     m_TabScrollView.hidden = show;
+    m_OverflowTabsButton.hidden = show || !m_TabsOverflowing;
     m_AddTabButton.hidden = show;
     m_CloseButton.hidden = show;
 }
@@ -2774,12 +3105,129 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     [m_TableView reloadData];
 }
 
+- (void)updateTabBarOverflowLayoutPreservingOffset:(std::optional<CGFloat>)_preserve_offset
+                              scrollActiveIntoView:(bool)_scroll_active_into_view
+{
+    if( m_UpdatingTabBarLayout )
+        return;
+    m_UpdatingTabBarLayout = true;
+
+    [m_TabStackView layoutSubtreeIfNeeded];
+    const CGFloat content_w = std::ceil(m_TabStackView.fittingSize.width);
+    const CGFloat tab_bar_w = m_TabBar.bounds.size.width > 0.0 ? m_TabBar.bounds.size.width : self.bounds.size.width;
+    const CGFloat full_strip_w = std::max<CGFloat>(0.0, tab_bar_w - kTabFixedTrailingChrome);
+    const bool overflowing = (full_strip_w > 0.0) && (content_w > full_strip_w + 0.5);
+    m_TabsOverflowing = overflowing;
+
+    const CGFloat target_width = overflowing ? kTabOverflowButtonSize : 0.0;
+    const CGFloat target_trailing = overflowing ? -kTabOverflowSpacing : 0.0;
+    const bool show_qf = !m_QuickFilterBar.hidden;
+    const bool target_hidden = show_qf || !overflowing;
+    bool constraints_changed = false;
+    if( std::fabs(m_OverflowWidthConstraint.constant - target_width) > 0.1 ) {
+        m_OverflowWidthConstraint.constant = target_width;
+        constraints_changed = true;
+    }
+    if( std::fabs(m_OverflowTrailingConstraint.constant - target_trailing) > 0.1 ) {
+        m_OverflowTrailingConstraint.constant = target_trailing;
+        constraints_changed = true;
+    }
+    if( m_OverflowTabsButton.hidden != target_hidden )
+        m_OverflowTabsButton.hidden = target_hidden;
+    if( constraints_changed )
+        [m_TabBar layoutSubtreeIfNeeded];
+
+    [m_TabScrollView syncDocumentWidth:content_w height:kTabBarHeight];
+    [m_TabDocumentView layoutSubtreeIfNeeded];
+    if( _preserve_offset.has_value() )
+        [m_TabScrollView scrollToHorizontalOffset:*_preserve_offset];
+    if( _scroll_active_into_view ) {
+        for( NSView *v in m_TabStackView.arrangedSubviews ) {
+            if( NCFileCollectorTabPill *const pill = nc::objc_cast<NCFileCollectorTabPill>(v);
+                pill != nil && pill.active ) {
+                const NSRect pill_rect = [m_TabDocumentView convertRect:pill.bounds fromView:pill];
+                [m_TabScrollView scrollRectToVisibleHorizontally:pill_rect padding:kTabScrollPadding];
+                break;
+            }
+        }
+    }
+    [self updateOverflowMissingDot];
+    m_UpdatingTabBarLayout = false;
+}
+
+- (void)updateOverflowMissingDot
+{
+    if( !m_TabsOverflowing || m_TabDocumentView == nil ) {
+        m_OverflowMissingDot.hidden = true;
+        return;
+    }
+    const NSRect vis = m_TabScrollView.contentView.bounds;
+    const CGFloat vis_min = NSMinX(vis);
+    const CGFloat vis_max = NSMaxX(vis);
+    bool has_offscreen_missing = false;
+    for( NSView *v in m_TabStackView.arrangedSubviews ) {
+        if( NCFileCollectorTabPill *const pill = nc::objc_cast<NCFileCollectorTabPill>(v);
+            pill != nil && pill.missingCount > 0 ) {
+            const NSRect rect = [m_TabDocumentView convertRect:pill.bounds fromView:pill];
+            if( NSMinX(rect) < vis_min - 0.5 || NSMaxX(rect) > vis_max + 0.5 ) {
+                has_offscreen_missing = true;
+                break;
+            }
+        }
+    }
+    m_OverflowMissingDot.hidden = !has_offscreen_missing;
+}
+
+- (NSMenu *)buildAllCollectionsMenu
+{
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = false;
+    for( const auto &summary : m_TabSummaries ) {
+        NSString *const name = [NSString stringWithUTF8StdString:summary.title];
+        NSString *const count_str =
+            summary.missing_count > 0
+                ? [NSString stringWithFormat:Loc(@"%zu items (%zu missing)"), summary.item_count, summary.missing_count]
+                : [NSString stringWithFormat:@"%zu", summary.item_count];
+        NSString *const item_title = [NSString stringWithFormat:@"%@  (%@)", name, count_str];
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:item_title
+                                                            action:@selector(onSelectCollectionFromMenu:)
+                                                     keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = [NSString stringWithUTF8StdString:summary.id];
+        item.state = (summary.id == m_ActiveId) ? NSControlStateValueOn : NSControlStateValueOff;
+        [menu addItem:item];
+    }
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *const create_item = [[NSMenuItem alloc] initWithTitle:Loc(@"New Collection")
+                                                               action:@selector(onCreateCollection:)
+                                                        keyEquivalent:@""];
+    create_item.target = self;
+    [menu addItem:create_item];
+    return menu;
+}
+
+- (void)onShowAllCollectionsMenu:(NSButton *)_sender
+{
+    NSMenu *const menu = [self buildAllCollectionsMenu];
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0.0, NSMaxY(_sender.bounds) + 2.0) inView:_sender];
+}
+
+- (void)onSelectCollectionFromMenu:(NSMenuItem *)_sender
+{
+    NSString *const cid = nc::objc_cast<NSString>(_sender.representedObject);
+    if( cid != nil )
+        m_Storage->SetActiveCollection(cid.UTF8String);
+}
+
 - (void)rebuildTabPills
 {
     if( m_TabSummaries == m_RenderedTabSummaries && m_ActiveId == m_RenderedActiveId &&
         m_TabStackView.arrangedSubviews.count == m_TabSummaries.size() ) {
+        [self updateOverflowMissingDot];
         return;
     }
+    const CGFloat prev_scroll_x = m_TabScrollView.contentView.bounds.origin.x;
+    const bool active_changed = (m_ActiveId != m_RenderedActiveId);
     m_RenderedTabSummaries = m_TabSummaries;
     m_RenderedActiveId = m_ActiveId;
 
@@ -2832,7 +3280,11 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         [m_TabStackView addArrangedSubview:pill];
     }
 
-    if( !m_PendingRenameCollectionId.empty() ) {
+    const bool has_pending_rename = !m_PendingRenameCollectionId.empty();
+    [self updateTabBarOverflowLayoutPreservingOffset:prev_scroll_x
+                                scrollActiveIntoView:(active_changed || has_pending_rename)];
+
+    if( has_pending_rename ) {
         const std::string pending_id = m_PendingRenameCollectionId;
         NCFileCollectorTabPill *target_pill = nil;
         for( NSView *v in m_TabStackView.arrangedSubviews ) {
@@ -2845,7 +3297,8 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
         }
         if( target_pill != nil ) {
             m_PendingRenameCollectionId.clear();
-            [self layoutSubtreeIfNeeded];
+            const NSRect target_rect = [m_TabDocumentView convertRect:target_pill.bounds fromView:target_pill];
+            [m_TabScrollView scrollRectToVisibleHorizontally:target_rect padding:kTabScrollPadding];
             [target_pill beginRename];
         }
     }
@@ -3066,6 +3519,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 - (void)layout
 {
     [super layout];
+    [self updateTabBarOverflowLayoutPreservingOffset:std::nullopt scrollActiveIntoView:false];
     const CollectionTab *const tab = [self currentTab];
     const size_t missing = tab ? tab->MissingCount() : 0;
     const bool should_hide = (missing > 0) || (self.bounds.size.width > 0 && self.bounds.size.width < 430.0);

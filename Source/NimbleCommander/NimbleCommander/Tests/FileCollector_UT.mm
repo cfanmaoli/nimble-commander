@@ -1066,7 +1066,7 @@ TEST_CASE(PREFIX "FileCollectorOverlay quick filter, footer clean missing, backs
 
         // Soft filtering keeps all rows visible while jumping selection across matches ("pdf" matches rows 0 and 2).
         fixture.config.Set("filePanel.quickSearch.softFiltering", true);
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+        REQUIRE(pump_until([&] { return [[overlay valueForKey:@"m_QuickSearchSoftFiltering"] boolValue]; }));
         CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"p", 35)]);
         CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"d", 2)]);
         CHECK([overlay handleTableKeyEvent:MakeKeyEvent(@"f", 3)]);
@@ -1830,6 +1830,143 @@ TEST_CASE(PREFIX "tab pill menu disables autoenablesItems, new tab enters rename
         CHECK(snap_b->items[0].path == sample_file.string());
         [pb releaseGlobally];
 
+        [overlay teardownOverlay];
+        [window close];
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    CHECK(weak_overlay == nil);
+}
+
+TEST_CASE(PREFIX "tab bar scrolls horizontally on overflow, shows edge fade mask, tracks off-screen missing dot, and "
+                 "builds overflow menu")
+{
+    const TempTestDir tmp;
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "tabbar_overflow.json", "Default", false);
+    const std::string default_id = storage->ActiveCollectionId();
+
+    CollectorSplitViewFixture fixture;
+    __weak FileCollectorOverlay *weak_overlay = nil;
+    @autoreleasepool {
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 420, 360)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        weak_overlay = overlay;
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 420, 360)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+        [window.contentView addSubview:overlay];
+        overlay.frame = window.contentView.bounds;
+        [overlay reloadAll];
+        [window.contentView layoutSubtreeIfNeeded];
+
+        auto pump_until = [](const std::function<bool()> &_pred) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while( !_pred() && std::chrono::steady_clock::now() < deadline )
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+            return _pred();
+        };
+
+        NSScrollView *const tab_scroll = [overlay valueForKey:@"m_TabScrollView"];
+        NSStackView *const tab_stack = [overlay valueForKey:@"m_TabStackView"];
+        NSButton *const overflow_btn = [overlay valueForKey:@"m_OverflowTabsButton"];
+        NSView *const overflow_dot = [overlay valueForKey:@"m_OverflowMissingDot"];
+        NSLayoutConstraint *const overflow_width = [overlay valueForKey:@"m_OverflowWidthConstraint"];
+        REQUIRE(tab_scroll != nil);
+        REQUIRE(tab_stack != nil);
+        REQUIRE(overflow_btn != nil);
+        REQUIRE(overflow_dot != nil);
+        REQUIRE(overflow_width != nil);
+
+        // 1. Single tab: no overflow button, no fade mask, offset at 0.
+        CHECK(tab_stack.arrangedSubviews.count == 1);
+        CHECK(overflow_btn.hidden == true);
+        CHECK(overflow_width.constant == Catch::Approx(0.0).margin(0.1));
+        CHECK(tab_scroll.layer.mask == nil);
+        CHECK(tab_scroll.contentView.bounds.origin.x == Catch::Approx(0.0).margin(0.1));
+
+        // 2. Create 10 more tabs (11 total): overflow visible, newest tab scrolled into view & in rename.
+        for( NSUInteger i = 0; i < 10; ++i ) {
+            reinterpret_cast<void (*)(id, SEL, id)>(objc_msgSend)(
+                overlay, NSSelectorFromString(@"onCreateCollection:"), nil);
+            REQUIRE(pump_until([&] { return tab_stack.arrangedSubviews.count == i + 2; }));
+        }
+        NSView *const last_pill = tab_stack.arrangedSubviews.lastObject;
+        REQUIRE(last_pill != nil);
+        REQUIRE(tab_scroll.documentView != nil);
+        const NSRect last_rect_immediate = [tab_scroll.documentView convertRect:last_pill.bounds fromView:last_pill];
+        CHECK(NSMaxX(last_rect_immediate) <= NSMaxX(tab_scroll.contentView.bounds) + 1.0);
+        [window.contentView layoutSubtreeIfNeeded];
+
+        CHECK(overflow_btn.hidden == false);
+        CHECK(overflow_width.constant == Catch::Approx(22.0).margin(0.1));
+        CHECK(tab_scroll.documentView.bounds.size.width > tab_scroll.contentView.bounds.size.width);
+        CHECK(tab_scroll.contentView.bounds.origin.x > 0.0);
+        CHECK(tab_scroll.layer.mask != nil);
+
+        const NSRect last_rect = [tab_scroll.documentView convertRect:last_pill.bounds fromView:last_pill];
+        CHECK(NSMaxX(last_rect) <= NSMaxX(tab_scroll.contentView.bounds) + 1.0);
+        NSTextField *const last_rename = [last_pill valueForKey:@"m_RenameField"];
+        REQUIRE(last_rename != nil);
+        CHECK(last_rename.hidden == false);
+        const std::string tab_11_id = [[last_pill valueForKey:@"collectionId"] UTF8String];
+
+        // 3. Explicit scroll offset persists across layout passes.
+        reinterpret_cast<void (*)(id, SEL, CGFloat)>(objc_msgSend)(
+            tab_scroll, NSSelectorFromString(@"scrollToHorizontalOffset:"), 50.0);
+        CHECK(tab_scroll.contentView.bounds.origin.x == Catch::Approx(50.0).margin(0.5));
+        [window.contentView layoutSubtreeIfNeeded];
+        CHECK(tab_scroll.contentView.bounds.origin.x == Catch::Approx(50.0).margin(0.5));
+
+        // 4. Switching active tab back to Default auto-scrolls origin.x back to 0.
+        storage->SetActiveCollection(default_id);
+        REQUIRE(pump_until([&] {
+            const auto *active_id = reinterpret_cast<const std::string *>(
+                reinterpret_cast<const char *>((__bridge void *)overlay) +
+                ivar_getOffset(class_getInstanceVariable(object_getClass(overlay), "m_ActiveId")));
+            return *active_id == default_id;
+        }));
+        [window.contentView layoutSubtreeIfNeeded];
+        CHECK(tab_scroll.contentView.bounds.origin.x == Catch::Approx(0.0).margin(0.5));
+
+        // 5. Adding a missing item to off-screen tab 11 reveals the overflow red dot.
+        const std::vector<CollectedItemInput> missing_items = {
+            CollectedItemInput{.path = (tmp.directory / "missing_tab11.txt").string(),
+                               .is_dir = false,
+                               .size = 0,
+                               .status = CollectedItemStatus::Missing}};
+        storage->AddItems(tab_11_id, missing_items);
+        REQUIRE(pump_until([&] { return overflow_dot.hidden == false; }));
+
+        // 6. Quick Filter hides overflow button; clearing restores it.
+        reinterpret_cast<void (*)(id, SEL)>(objc_msgSend)(overlay, NSSelectorFromString(@"activateQuickFilterInput"));
+        CHECK(overflow_btn.hidden == true);
+        reinterpret_cast<void (*)(id, SEL, bool)>(objc_msgSend)(
+            overlay, NSSelectorFromString(@"clearQuickFilterRestoreFocus:"), false);
+        CHECK(overflow_btn.hidden == false);
+
+        // 7. Overflow menu lists all 11 tabs (active checked) + separator + New Collection.
+        NSMenu *const menu = reinterpret_cast<NSMenu *(*)(id, SEL)>(objc_msgSend)(
+            overlay, NSSelectorFromString(@"buildAllCollectionsMenu"));
+        REQUIRE(menu != nil);
+        REQUIRE(menu.itemArray.count == 13);
+        int checked_count = 0;
+        for( NSUInteger i = 0; i < 11; ++i ) {
+            NSMenuItem *const item = menu.itemArray[i];
+            if( item.state == NSControlStateValueOn ) {
+                ++checked_count;
+                CHECK(default_id == [item.representedObject UTF8String]);
+            }
+        }
+        CHECK(checked_count == 1);
+        CHECK(menu.itemArray[11].isSeparatorItem == true);
+        CHECK(menu.itemArray[12].action == NSSelectorFromString(@"onCreateCollection:"));
+        CHECK([menu.itemArray[10].title rangeOfString:@"1"].location != NSNotFound);
+
+        // 8. Teardown releases overlay cleanly.
         [overlay teardownOverlay];
         [window close];
     }
