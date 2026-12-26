@@ -979,8 +979,10 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     m_MissingDot.hidden = true;
     m_RenameField.hidden = false;
     m_RenameField.stringValue = self.title ?: @"";
-    [self.window makeFirstResponder:m_RenameField];
-    [m_RenameField selectText:nil];
+    if( [self.window makeFirstResponder:m_RenameField] ) {
+        if( NSText *const editor = m_RenameField.currentEditor )
+            [editor selectAll:nil];
+    }
 }
 
 - (void)finishRenameCommit:(bool)_commit
@@ -1020,6 +1022,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 - (NSMenu *)menuForEvent:(NSEvent *) [[maybe_unused]] _event
 {
     NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = false;
     auto add = [&](NSString *menu_title, NSString *menu_tag, bool menu_enabled = true) {
         NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:menu_title
                                                             action:@selector(onMenuItemAction:)
@@ -1271,11 +1274,22 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     m_StatusPill.hidden = !show_pill;
     m_RemoveButton.hidden = !m_Hovered;
 
-    m_NameTrailingToRemove.active = m_Hovered;
-    m_DirTrailingToRemove.active = m_Hovered;
-    m_DirTrailingToEdge.active = !m_Hovered;
-    m_NameTrailingToPill.active = !m_Hovered && show_pill;
-    m_NameTrailingToSize.active = !m_Hovered && !show_pill;
+    if( m_Hovered ) {
+        m_DirTrailingToEdge.active = false;
+        m_NameTrailingToPill.active = false;
+        m_NameTrailingToSize.active = false;
+        m_NameTrailingToRemove.active = true;
+        m_DirTrailingToRemove.active = true;
+    }
+    else {
+        m_NameTrailingToRemove.active = false;
+        m_DirTrailingToRemove.active = false;
+        m_NameTrailingToPill.active = false;
+        m_NameTrailingToSize.active = false;
+        m_DirTrailingToEdge.active = true;
+        m_NameTrailingToPill.active = show_pill;
+        m_NameTrailingToSize.active = !show_pill;
+    }
 }
 
 - (void)setBackgroundStyle:(NSBackgroundStyle)_background_style
@@ -1927,6 +1941,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     __weak FilesDraggingSource *m_ActiveDragSource;
     std::vector<size_t> m_ActiveDragIndices;
     std::string m_ActiveDragCollectionId;
+    std::string m_PendingRenameCollectionId;
 
     // Snapshot cache for fast filtering and rendering (zero-copy tab snapshot)
     std::vector<CollectionTabSummary> m_TabSummaries;
@@ -2154,6 +2169,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
     m_StorageStatusTicket = {};
     m_ThemeTicket = {};
     m_QuickSearchConfigTokens = {};
+    m_PendingRenameCollectionId.clear();
 }
 
 // ============================================================================
@@ -2815,6 +2831,24 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
         [m_TabStackView addArrangedSubview:pill];
     }
+
+    if( !m_PendingRenameCollectionId.empty() ) {
+        const std::string pending_id = m_PendingRenameCollectionId;
+        NCFileCollectorTabPill *target_pill = nil;
+        for( NSView *v in m_TabStackView.arrangedSubviews ) {
+            if( NCFileCollectorTabPill *const pill = nc::objc_cast<NCFileCollectorTabPill>(v) ) {
+                if( pill.collectionId != nil && pending_id == pill.collectionId.UTF8String ) {
+                    target_pill = pill;
+                    break;
+                }
+            }
+        }
+        if( target_pill != nil ) {
+            m_PendingRenameCollectionId.clear();
+            [self layoutSubtreeIfNeeded];
+            [target_pill beginRename];
+        }
+    }
 }
 
 - (void)updateMatchesDisplay
@@ -3284,11 +3318,7 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 {
     const size_t next_num = m_TabSummaries.size() + 1;
     NSString *const title = [NSString stringWithFormat:Loc(@"Collection %zu"), next_num];
-    m_Storage->CreateCollection(title.UTF8String);
-    if( NSView *const last = m_TabStackView.arrangedSubviews.lastObject ) {
-        if( NCFileCollectorTabPill *const pill = nc::objc_cast<NCFileCollectorTabPill>(last) )
-            [pill beginRename];
-    }
+    m_PendingRenameCollectionId = m_Storage->CreateCollection(title.UTF8String);
 }
 
 - (void)onCloseOverlay:(id) [[maybe_unused]] _sender
@@ -3329,22 +3359,23 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 - (void)handleTabAction:(NSString *)_action forCollectionId:(const std::string &)_cid
 {
     if( [_action isEqualToString:@"copy_paths"] ) {
-        if( const auto tab = m_Storage->CollectionSnapshotById(_cid) ) {
-            std::string joined;
-            size_t total_len = 0;
-            for( const auto &item : tab->items )
-                total_len += item.path.size() + 1;
-            joined.reserve(total_len);
-            for( size_t i = 0; i < tab->items.size(); ++i ) {
-                if( i > 0 )
-                    joined.push_back('\n');
-                joined.append(tab->items[i].path);
-            }
-            [NSPasteboard.generalPasteboard clearContents];
-            [NSPasteboard.generalPasteboard setString:[NSString stringWithUTF8StdString:joined]
-                                              forType:NSPasteboardTypeString];
-            [self showNotice:Loc(@"Copied file paths")];
+        const auto tab = m_Storage->CollectionSnapshotById(_cid);
+        if( tab == nullptr || tab->items.empty() )
+            return;
+        std::string joined;
+        size_t total_len = 0;
+        for( const auto &item : tab->items )
+            total_len += item.path.size() + 1;
+        joined.reserve(total_len);
+        for( size_t i = 0; i < tab->items.size(); ++i ) {
+            if( i > 0 )
+                joined.push_back('\n');
+            joined.append(tab->items[i].path);
         }
+        [NSPasteboard.generalPasteboard clearContents];
+        [NSPasteboard.generalPasteboard setString:[NSString stringWithUTF8StdString:joined]
+                                          forType:NSPasteboardTypeString];
+        [self showNotice:Loc(@"Copied file paths")];
     }
     else if( [_action isEqualToString:@"clean_missing"] ) {
         const size_t removed = m_Storage->RemoveMissingItems(_cid);
@@ -3873,8 +3904,15 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
        proposedDropOperation:(NSTableViewDropOperation)_op
 {
     if( _info.draggingSource != nil && _info.draggingSource == m_ActiveDragSource ) {
+        if( m_ActiveDragCollectionId != m_ActiveId ) {
+            [_tv setDropRow:-1 dropOperation:NSTableViewDropOn];
+            _info.numberOfValidItemsForDrop = 1;
+            _info.draggingFormation = NSDraggingFormationNone;
+            m_DropBorderView.active = true;
+            return NSDragOperationCopy;
+        }
         m_DropBorderView.active = false;
-        if( m_QuickFilterQuery.length == 0 && m_ActiveDragCollectionId == m_ActiveId ) {
+        if( m_QuickFilterQuery.length == 0 ) {
             if( _op == NSTableViewDropOn )
                 [_tv setDropRow:_row dropOperation:NSTableViewDropAbove];
             _info.numberOfValidItemsForDrop = 1;
@@ -3905,7 +3943,12 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 {
     m_DropBorderView.active = false;
     if( _info.draggingSource != nil && _info.draggingSource == m_ActiveDragSource ) {
-        if( m_QuickFilterQuery.length == 0 && m_ActiveDragCollectionId == m_ActiveId ) {
+        if( m_ActiveDragCollectionId != m_ActiveId ) {
+            m_ActiveDragSource.handledLocally = true;
+            [self handleDrop:_info intoCollectionId:m_ActiveId];
+            return true;
+        }
+        if( m_QuickFilterQuery.length == 0 ) {
             m_ActiveDragSource.handledLocally = true;
             const size_t target = _row >= 0 ? static_cast<size_t>(_row) : m_VisibleIndices.size();
             return m_Storage->ReorderItems(m_ActiveId, m_ActiveDragIndices, target);
@@ -3923,7 +3966,8 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)_sender
 {
-    if( _sender.draggingSource != nil && _sender.draggingSource == m_ActiveDragSource )
+    if( _sender.draggingSource != nil && _sender.draggingSource == m_ActiveDragSource &&
+        m_ActiveDragCollectionId == m_ActiveId )
         return NSDragOperationNone;
     const bool is_local_source = nc::objc_cast<FilesDraggingSource>(_sender.draggingSource) != nil;
     if( is_local_source ||
@@ -3956,6 +4000,8 @@ NSButton *MakeFooterButton(NSString *_title, id _target, SEL _action)
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)_sender
 {
     m_DropBorderView.active = false;
+    if( _sender.draggingSource != nil && _sender.draggingSource == m_ActiveDragSource )
+        m_ActiveDragSource.handledLocally = true;
     [self handleDrop:_sender intoCollectionId:m_ActiveId];
     return true;
 }
