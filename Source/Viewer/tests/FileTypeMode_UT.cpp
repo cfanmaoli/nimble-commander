@@ -24,6 +24,15 @@ TEST_CASE(PREFIX "Routes source code and text files to Text mode")
     CHECK(DefaultModeForFileType("/tmp/config.json", true) == ViewMode::Text);
 }
 
+TEST_CASE(PREFIX "Routes CSV, TSV, and TAB files to Table mode")
+{
+    CHECK(ClassifyViewerFileType("/tmp/data.csv") == FileTypeGroup::Table);
+    CHECK(DefaultModeForFileType("/tmp/data.csv") == ViewMode::Table);
+    CHECK(DefaultModeForFileType("/tmp/data.CSV", true) == ViewMode::Table);
+    CHECK(DefaultModeForFileType("/tmp/export.tsv") == ViewMode::Table);
+    CHECK(DefaultModeForFileType("/tmp/records.tab") == ViewMode::Table);
+}
+
 TEST_CASE(PREFIX "Routes images, PDFs, Office documents, and media to Preview (QuickLook) mode")
 {
     CHECK(ClassifyViewerFileType("/tmp/report.pdf") == FileTypeGroup::PDFAndImage);
@@ -95,11 +104,13 @@ TEST_CASE(PREFIX "Applies quicklook_preferred_extensions overrides and wildcard"
 {
     using nc::viewer::FileTypeModeOptions;
 
-    const FileTypeModeOptions opts{.quicklook_preferred_extensions = "md, .HTML ; yml, zip"};
+    const FileTypeModeOptions opts{.quicklook_preferred_extensions = "md, .HTML ; yml, zip, csv"};
     CHECK(DefaultModeForFileType("/tmp/notes.md", true, opts) == ViewMode::Preview);
     CHECK(DefaultModeForFileType("/tmp/index.html", true, opts) == ViewMode::Preview);
     CHECK(DefaultModeForFileType("/tmp/config.YML", true, opts) == ViewMode::Preview);
     CHECK(DefaultModeForFileType("/tmp/bundle.zip", false, opts) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/data.csv", false, opts) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/data.tsv", false, opts) == ViewMode::Table);
     CHECK(DefaultModeForFileType("/tmp/main.cpp", true, opts) == ViewMode::Text);
     CHECK(DefaultModeForFileType("/tmp/config.json", true, opts) == ViewMode::Text);
     CHECK(DefaultModeForFileType("/tmp/archive.bin", false, opts) == std::nullopt);

@@ -298,6 +298,7 @@ struct BackgroundFileOpener {
     bool m_LastSearchRegex;
     bool m_LastSearchCaseSensitive;
     bool m_LastSearchWholePhrase;
+    bool m_TableSearchDirty;
     std::optional<uint64_t> m_PendingSearchStartOffset;
     std::optional<size_t> m_LastHighlightedWindowPos;
     bool m_PendingHighlightWrapped;
@@ -348,6 +349,7 @@ struct BackgroundFileOpener {
         m_SearchGeneration = 0;
         m_HighlightGeneration = 0;
         m_PendingHighlightWrapped = false;
+        m_TableSearchDirty = false;
         m_LastSearchQuery = nil;
         m_LastSearchEncoding = nc::utility::Encoding::ENCODING_INVALID;
         m_SearchWorkerState = std::make_shared<SearchWorkerState>();
@@ -544,6 +546,7 @@ struct BackgroundFileOpener {
     m_ViewerFileWindow.reset();
     m_LastSearchQuery = nil;
     m_LastSearchEncoding = nc::utility::Encoding::ENCODING_INVALID;
+    m_TableSearchDirty = false;
     m_PendingSearchStartOffset.reset();
     m_LastHighlightedWindowPos.reset();
     m_PendingHighlightWrapped = false;
@@ -762,6 +765,8 @@ struct BackgroundFileOpener {
     auto *const cell = static_cast<NSSearchFieldCell *>(m_SearchField.cell);
     if( is_archive )
         cell.placeholderString = nc::viewer::localizable::ViewControllerSearchInArchivePlaceholder();
+    else if( mode == nc::viewer::ViewMode::Table )
+        cell.placeholderString = nc::viewer::localizable::ViewControllerSearchInTablePlaceholder();
     else if( mode == nc::viewer::ViewMode::Hex )
         cell.placeholderString = nc::viewer::localizable::ViewControllerSearchInHexPlaceholder();
     else
@@ -772,6 +777,76 @@ struct BackgroundFileOpener {
         sv.previousButton.hidden = is_archive;
         sv.nextButton.hidden = is_archive;
     }
+}
+
+- (void)updateTableSearchStatusIndex:(size_t)_idx
+                               total:(size_t)_total
+                              capped:(bool)_capped
+                        invalidRegex:(bool)_invalid_regex
+                        errorMessage:(NSString *)_error_message
+{
+    if( m_View == nil || m_View.searchView == nil )
+        return;
+    if( _invalid_regex ) {
+        m_View.searchView.statusLabel.textColor = NSColor.systemRedColor;
+        m_View.searchView.statusLabel.stringValue = nc::viewer::localizable::ViewControllerSearchInvalidRegexStatus();
+        m_View.searchView.statusLabel.toolTip = _error_message;
+        return;
+    }
+    NSString *const str = m_SearchField.stringValue ?: @"";
+    m_View.searchView.statusLabel.textColor = NSColor.secondaryLabelColor;
+    m_View.searchView.statusLabel.toolTip = nil;
+    if( str.length == 0 ) {
+        m_View.searchView.statusLabel.stringValue = @"";
+    }
+    else if( _total == 0 ) {
+        m_View.searchView.statusLabel.stringValue = nc::viewer::localizable::ViewControllerSearchNotFoundStatus();
+    }
+    else {
+        m_View.searchView.statusLabel.stringValue =
+            [NSString stringWithFormat:@"%zu/%zu%@", _idx, _total, _capped ? @"+" : @""];
+    }
+}
+
+- (void)applyTableSearchFromSearchField
+{
+    m_TableSearchDirty = false;
+    NSString *const str = m_SearchField.stringValue ?: @"";
+    const bool case_sensitive = m_Config->GetBool(nc::viewer::g_ConfigSearchCaseSensitive);
+    const bool is_regex = m_Config->GetBool(nc::viewer::g_ConfigSearchRegex);
+    __weak NCViewerViewController *const weak_self = self;
+    [m_View setTableSearchQuery:str
+                  caseSensitive:case_sensitive
+                        isRegex:is_regex
+                     completion:^(size_t idx, size_t total, bool capped, bool invalid_regex, NSString *err) {
+                       if( NCViewerViewController *const strong_self = weak_self ) {
+                           [strong_self updateTableSearchStatusIndex:idx
+                                                               total:total
+                                                              capped:capped
+                                                        invalidRegex:invalid_regex
+                                                        errorMessage:err];
+                       }
+                     }];
+}
+
+- (void)performTableSearchForward:(bool)_forward
+{
+    if( m_TableSearchDirty || m_SearchField.stringValue.length == 0 ) {
+        ++m_IncrementalDebounceGen;
+        [self applyTableSearchFromSearchField];
+        return;
+    }
+    __weak NCViewerViewController *const weak_self = self;
+    [m_View navigateTableSearchMatchForward:_forward
+                                 completion:^(size_t idx, size_t total, bool capped) {
+                                   if( NCViewerViewController *const strong_self = weak_self ) {
+                                       [strong_self updateTableSearchStatusIndex:idx
+                                                                           total:total
+                                                                          capped:capped
+                                                                    invalidRegex:false
+                                                                    errorMessage:nil];
+                                   }
+                                 }];
 }
 
 - (void)applyArchiveFilterFromSearchField
@@ -809,6 +884,8 @@ struct BackgroundFileOpener {
     m_PendingHighlightWrapped = false;
     [m_View setSearchHighlightRanges:{}];
     [m_View setArchiveFilterQuery:@""];
+    [m_View clearTableSearch];
+    m_TableSearchDirty = false;
     m_View.searchView.statusLabel.stringValue = @"";
     m_View.searchView.statusLabel.toolTip = nil;
     [m_View.window makeFirstResponder:m_View.keyboardResponder];
@@ -846,6 +923,10 @@ struct BackgroundFileOpener {
             return true;
         }
         const bool shift = (NSApp.currentEvent.modifierFlags & NSEventModifierFlagShift) != 0;
+        if( m_View.mode == nc::viewer::ViewMode::Table ) {
+            [self performTableSearchForward:!shift];
+            return true;
+        }
         [self performSearchForward:!shift incremental:false];
         return true;
     }
@@ -873,6 +954,26 @@ struct BackgroundFileOpener {
         else {
             [self applyArchiveFilterFromSearchField];
         }
+        return;
+    }
+
+    if( m_View.mode == nc::viewer::ViewMode::Table ) {
+        m_TableSearchDirty = true;
+        NSString *const query_str = m_SearchField.stringValue ?: @"";
+        if( query_str.length == 0 ) {
+            ++m_IncrementalDebounceGen;
+            [self applyTableSearchFromSearchField];
+            return;
+        }
+        const uint64_t debounce_gen = ++m_IncrementalDebounceGen;
+        __weak NCViewerViewController *const weak_self = self;
+        dispatch_to_main_queue_after(nc::viewer::g_IncrementalSearchDebounce, [weak_self, debounce_gen] {
+            if( NCViewerViewController *const strong_self = weak_self;
+                strong_self != nil && strong_self->m_IncrementalDebounceGen == debounce_gen &&
+                strong_self->m_View.mode == nc::viewer::ViewMode::Table && !strong_self->m_View.searchView.hidden ) {
+                [strong_self applyTableSearchFromSearchField];
+            }
+        });
         return;
     }
 
@@ -987,6 +1088,13 @@ struct BackgroundFileOpener {
         [self applyArchiveFilterFromSearchField];
         return;
     }
+    if( m_View.mode == nc::viewer::ViewMode::Table ) {
+        if( m_SearchField.stringValue.length > 0 ) {
+            m_TableSearchDirty = true;
+            [self applyTableSearchFromSearchField];
+        }
+        return;
+    }
     if( m_SearchField.stringValue.length > 0 )
         [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
 }
@@ -1001,6 +1109,10 @@ struct BackgroundFileOpener {
         [self applyArchiveFilterFromSearchField];
         return;
     }
+    if( m_View.mode == nc::viewer::ViewMode::Table ) {
+        [self performTableSearchForward:true];
+        return;
+    }
     [self performSearchForward:true incremental:false];
 }
 
@@ -1012,6 +1124,10 @@ struct BackgroundFileOpener {
     self.view.searchView.hidden = false;
     if( m_View.mode == nc::viewer::ViewMode::Archive ) {
         [self applyArchiveFilterFromSearchField];
+        return;
+    }
+    if( m_View.mode == nc::viewer::ViewMode::Table ) {
+        [self performTableSearchForward:false];
         return;
     }
     [self performSearchForward:false incremental:false];
@@ -1062,7 +1178,7 @@ struct BackgroundFileOpener {
     }
 
     const ViewMode mode = m_View.mode;
-    if( mode == ViewMode::Archive || mode == ViewMode::Preview )
+    if( mode == ViewMode::Archive || mode == ViewMode::Preview || mode == ViewMode::Table )
         return;
     const bool is_regex = m_Config->GetBool(g_ConfigSearchRegex);
     const bool case_sensitive = m_Config->GetBool(g_ConfigSearchCaseSensitive);
@@ -1158,6 +1274,10 @@ struct BackgroundFileOpener {
 
 - (void)onSearchFieldAction:(id) [[maybe_unused]] _sender
 {
+    if( m_View.mode == nc::viewer::ViewMode::Table ) {
+        [self performTableSearchForward:true];
+        return;
+    }
     [self performSearchForward:true incremental:false];
 }
 
@@ -1169,6 +1289,10 @@ struct BackgroundFileOpener {
 
     if( m_View.mode == ViewMode::Archive ) {
         [self applyArchiveFilterFromSearchField];
+        return;
+    }
+    if( m_View.mode == ViewMode::Table ) {
+        [self performTableSearchForward:_forward];
         return;
     }
 
@@ -1195,7 +1319,7 @@ struct BackgroundFileOpener {
 
     const nc::utility::Encoding encoding = m_View.encoding;
     const ViewMode mode = m_View.mode;
-    if( mode == ViewMode::Archive || mode == ViewMode::Preview )
+    if( mode == ViewMode::Archive || mode == ViewMode::Preview || mode == ViewMode::Table )
         return;
     const bool case_sensitive = m_Config->GetBool(g_ConfigSearchCaseSensitive);
     const bool whole_phrase = m_Config->GetBool(g_ConfigSearchForWholePhrase);
@@ -1448,8 +1572,15 @@ struct BackgroundFileOpener {
     NSMenu *menu = cell.searchMenuTemplate;
     [menu itemAtIndex:0].state = new_case_sensitive;
     cell.searchMenuTemplate = menu;
-    if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 )
-        [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
+    if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 ) {
+        if( m_View.mode == ViewMode::Table ) {
+            m_TableSearchDirty = true;
+            [self applyTableSearchFromSearchField];
+        }
+        else {
+            [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
+        }
+    }
 }
 
 - (void)onSearchFiledMenuWholePhraseSearch:(id) [[maybe_unused]] _sender
@@ -1482,8 +1613,15 @@ struct BackgroundFileOpener {
     [menu itemAtIndex:2].state = new_regex;
     cell.searchMenuTemplate = menu;
 
-    if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 )
-        [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
+    if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 ) {
+        if( m_View.mode == ViewMode::Table ) {
+            m_TableSearchDirty = true;
+            [self applyTableSearchFromSearchField];
+        }
+        else {
+            [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
+        }
+    }
 }
 
 - (void)setSearchProgressIndicator:(NSProgressIndicator *)searchProgressIndicator
@@ -1497,6 +1635,12 @@ struct BackgroundFileOpener {
 
 - (void)onPositionButtonClicked:(id)_sender
 {
+    using namespace nc::viewer;
+    if( NSMenuItem *const second_item = [self.goToPositionKindButton.menu itemWithTag:1] ) {
+        second_item.title = (m_View != nil && m_View.mode == ViewMode::Table)
+                                ? localizable::ViewControllerGoToRowTitle()
+                                : NSLocalizedString(@"Offset (B)", "");
+    }
     [self.goToPositionPopover showRelativeToRect:nc::objc_cast<NSView>(_sender).bounds
                                           ofView:nc::objc_cast<NSView>(_sender)
                                    preferredEdge:/*NSMaxYEdge*/ NSMinYEdge];
@@ -1517,6 +1661,11 @@ struct BackgroundFileOpener {
         [m_View scrollToVerticalPosition:std::clamp(pos, 0., 1.)];
     }
     if( self.goToPositionKindButton.selectedTag == 1 ) {
+        if( m_View != nil && m_View.mode == nc::viewer::ViewMode::Table ) {
+            const long long row_1based = std::max<long long>(1LL, string.longLongValue);
+            [m_View scrollTableToRow:static_cast<uint64_t>(row_1based - 1)];
+            return;
+        }
         if( !m_WorkFile )
             return;
         const unsigned long long pos = static_cast<unsigned long long>(std::max<NSInteger>(0, string.integerValue));
@@ -1684,6 +1833,7 @@ struct BackgroundFileOpener {
         int toggle_hex = -1;
         int toggle_preview = -1;
         int toggle_archive = -1;
+        int toggle_table = -1;
         int show_goto = -1;
         int refresh = -1;
     };
@@ -1693,18 +1843,21 @@ struct BackgroundFileOpener {
         t.toggle_hex = m_Shortcuts->TagFromAction("viewer.toggle_hex").value();
         t.toggle_preview = m_Shortcuts->TagFromAction("viewer.toggle_preview").value();
         t.toggle_archive = m_Shortcuts->TagFromAction("viewer.toggle_archive").value_or(-1);
+        t.toggle_table = m_Shortcuts->TagFromAction("viewer.toggle_table").value_or(-1);
         t.show_goto = m_Shortcuts->TagFromAction("viewer.show_goto").value();
         t.refresh = m_Shortcuts->TagFromAction("viewer.refresh").value();
         return t;
     }();
 
-    int active_tags[6];
+    int active_tags[7];
     size_t active_count = 0;
     active_tags[active_count++] = tags.toggle_text;
     active_tags[active_count++] = tags.toggle_hex;
     active_tags[active_count++] = tags.toggle_preview;
     if( tags.toggle_archive >= 0 )
         active_tags[active_count++] = tags.toggle_archive;
+    if( tags.toggle_table >= 0 )
+        active_tags[active_count++] = tags.toggle_table;
     active_tags[active_count++] = tags.show_goto;
     active_tags[active_count++] = tags.refresh;
 
@@ -1730,6 +1883,11 @@ struct BackgroundFileOpener {
     }
     if( tags.toggle_archive >= 0 && event_action_tag == tags.toggle_archive ) {
         [m_View setMode:ViewMode::Archive];
+        [self updateSearchPlaceholder];
+        return true;
+    }
+    if( tags.toggle_table >= 0 && event_action_tag == tags.toggle_table ) {
+        [m_View setMode:ViewMode::Table];
         [self updateSearchPlaceholder];
         return true;
     }
@@ -1761,11 +1919,23 @@ struct BackgroundFileOpener {
                 [self dismissSearchViewIfVisible];
             if( new_mode != nc::viewer::ViewMode::Archive )
                 [m_View setArchiveFilterQuery:@""];
+            if( new_mode != nc::viewer::ViewMode::Table ) {
+                [m_View clearTableSearch];
+                m_TableSearchDirty = false;
+            }
             m_View.mode = new_mode;
             [self updateSearchPlaceholder];
+            if( new_mode == nc::viewer::ViewMode::Text || new_mode == nc::viewer::ViewMode::Hex ) {
+                m_View.footer.filePosition =
+                    [NSString stringWithFormat:@"%2.0f%%", 100.0 * m_View.verticalPositionPercentage];
+            }
             if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 ) {
                 if( new_mode == nc::viewer::ViewMode::Archive )
                     [self applyArchiveFilterFromSearchField];
+                else if( new_mode == nc::viewer::ViewMode::Table ) {
+                    m_TableSearchDirty = true;
+                    [self applyTableSearchFromSearchField];
+                }
                 else
                     [self refreshWindowSearchHighlightsForActiveSelection:m_View.selectionInFile wrapped:false];
             }
@@ -1790,8 +1960,10 @@ struct BackgroundFileOpener {
     }
     else if( _object == m_View ) {
         if( [_key_path isEqualToString:@"verticalPositionPercentage"] ) {
-            m_View.footer.filePosition =
-                [NSString stringWithFormat:@"%2.0f%%", 100.0 * m_View.verticalPositionPercentage];
+            if( m_View.mode != nc::viewer::ViewMode::Table ) {
+                m_View.footer.filePosition =
+                    [NSString stringWithFormat:@"%2.0f%%", 100.0 * m_View.verticalPositionPercentage];
+            }
             if( !m_View.searchView.hidden && m_SearchField.stringValue.length > 0 && m_ViewerFileWindow &&
                 m_ViewerFileWindow->FileOpened() && m_LastHighlightedWindowPos != m_ViewerFileWindow->WindowPos() ) {
                 const bool wrapped = std::exchange(m_PendingHighlightWrapped, false);

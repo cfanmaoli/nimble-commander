@@ -80,7 +80,7 @@ class SettingsStorage;
 @property(nonatomic) bool wordWrap;
 
 /**
- * Visual presentation mode. Currently supports Text, Hex, Preview and Archive.
+ * Visual presentation mode. Currently supports Text, Hex, Preview, Archive and Table.
  * KVO-compatible.
  */
 @property(nonatomic) nc::viewer::ViewMode mode;
@@ -119,6 +119,26 @@ class SettingsStorage;
 
 // Returns the entry count when in Archive mode, or 0 otherwise.
 - (size_t)archiveEntryCount;
+
+// Scrolls to a 0-based display row when in Table mode.
+- (void)scrollTableToRow:(uint64_t)_display_row;
+
+// Runs a cell search when in Table mode.
+- (void)setTableSearchQuery:(NSString *)_query
+              caseSensitive:(bool)_case_sensitive
+                    isRegex:(bool)_is_regex
+                 completion:(void (^)(size_t current_index,
+                                      size_t total_matches,
+                                      bool capped,
+                                      bool invalid_regex,
+                                      NSString *error_message))_completion;
+
+// Navigates to next/previous cell search match when in Table mode.
+- (void)navigateTableSearchMatchForward:(bool)_forward
+                             completion:(void (^)(size_t current_index, size_t total_matches, bool capped))_completion;
+
+// Clears active cell search highlights when in Table mode.
+- (void)clearTableSearch;
 
 // Optional shared LRU cache for staging non-native VFS items to local temp files in Preview mode.
 // When unset, NCViewerView lazily creates a private cache backed by the TemporaryFileStorage passed at init.

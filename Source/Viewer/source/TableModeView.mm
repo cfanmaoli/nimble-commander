@@ -1,0 +1,2690 @@
+// Copyright (C) 2026 Nimble Commander-Fork contributors. Subject to GNU General Public License version 3.
+#include <Viewer/TableModeView.h>
+#include <Viewer/Localizable.h>
+#include <Viewer/Theme.h>
+#include <Base/dispatch_cpp.h>
+#include <CUI/OverlayScrollView.h>
+#include <Utility/ColoredSeparatorLine.h>
+#include <Utility/FontExtras.h>
+#include <Utility/ObjCpp.h>
+#include <Utility/StringExtras.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <limits>
+#include <vector>
+
+namespace nc::viewer {
+namespace {
+namespace table_view_detail {
+
+constexpr CGFloat kToolbarHeight = 28.0;
+constexpr CGFloat kHeaderHeight = 24.0;
+constexpr CGFloat kDetailBarHeight = 26.0;
+constexpr CGFloat kCellHorizPadding = 6.0;
+constexpr CGFloat kMinColWidth = 44.0;
+constexpr CGFloat kMaxColWidth = 800.0;
+constexpr CGFloat kDefaultMinSampleWidth = 64.0;
+constexpr CGFloat kDefaultMaxSampleWidth = 320.0;
+constexpr CGFloat kAutoFitMinWidth = 48.0;
+constexpr CGFloat kAutoFitMaxWidth = 480.0;
+constexpr CGFloat kResizeHitMargin = 4.0;
+constexpr size_t kMaxCopyCells = 50000;
+constexpr size_t kMaxDrawCellChars = 512;
+
+bool IsDarkColor(NSColor *_color)
+{
+    if( _color == nil )
+        return false;
+    NSColor *const srgb = [_color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if( srgb == nil )
+        return false;
+    const CGFloat lum = (0.2126 * srgb.redComponent) + (0.7152 * srgb.greenComponent) + (0.0722 * srgb.blueComponent);
+    return lum < 0.5;
+}
+
+NSColor *BlendColors(NSColor *_base, NSColor *_tint, CGFloat _amount)
+{
+    NSColor *const b = [_base colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColor *const t = [_tint colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if( b == nil || t == nil )
+        return _base;
+    return [b blendedColorWithFraction:_amount ofColor:t] ?: _base;
+}
+
+NSString *EncodingDisplayName(TableEncoding _enc)
+{
+    switch( _enc ) {
+        case TableEncoding::UTF8:
+            return @"UTF-8";
+        case TableEncoding::GB18030:
+            return @"GB18030";
+        case TableEncoding::UTF16LE:
+            return @"UTF-16LE";
+        case TableEncoding::UTF16BE:
+            return @"UTF-16BE";
+        case TableEncoding::Windows1252:
+            return @"Windows-1252";
+        case TableEncoding::ShiftJIS:
+            return @"Shift-JIS";
+        case TableEncoding::ISO8859_1:
+            return @"ISO-8859-1";
+    }
+    return @"UTF-8";
+}
+
+// Replaces line breaks with visible return glyph and caps raw length for fast single-line CoreText drawing.
+struct DisplayCellText {
+    NSString *ns_text = @"";
+    std::string utf8_display;
+    bool has_newline = false;
+    bool length_capped = false;
+};
+
+DisplayCellText PrepareSingleLineDisplayText(const std::string &_raw)
+{
+    DisplayCellText out;
+    if( _raw.empty() )
+        return out;
+
+    std::string buf;
+    buf.reserve(std::min<size_t>(_raw.size(), kMaxDrawCellChars * 3));
+    size_t codepoints = 0;
+    const size_t n = _raw.size();
+    for( size_t i = 0; i < n; ) {
+        const char ch = _raw[i];
+        if( ch == '\r' || ch == '\n' ) {
+            out.has_newline = true;
+            if( ch == '\r' && i + 1 < n && _raw[i + 1] == '\n' )
+                ++i;
+            ++i;
+            if( codepoints < kMaxDrawCellChars ) {
+                buf.append(" \xE2\x86\xB5 "); // " ↵ "
+                codepoints += 3;
+            }
+            continue;
+        }
+        if( ch == '\t' ) {
+            ++i;
+            if( codepoints < kMaxDrawCellChars ) {
+                buf.push_back(' ');
+                ++codepoints;
+            }
+            continue;
+        }
+        const auto b0 = static_cast<uint8_t>(ch);
+        size_t seq_len = 1;
+        if( (b0 & 0xE0) == 0xC0 )
+            seq_len = 2;
+        else if( (b0 & 0xF0) == 0xE0 )
+            seq_len = 3;
+        else if( (b0 & 0xF8) == 0xF0 )
+            seq_len = 4;
+        if( i + seq_len > n )
+            seq_len = 1;
+
+        if( codepoints >= kMaxDrawCellChars ) {
+            out.length_capped = true;
+            break;
+        }
+        buf.append(_raw.data() + i, seq_len);
+        i += seq_len;
+        ++codepoints;
+    }
+
+    out.utf8_display = std::move(buf);
+    out.ns_text = [NSString stringWithUTF8StdString:out.utf8_display] ?: @"";
+    return out;
+}
+
+// Converts a UTF-8 byte offset within _utf8 into a UTF-16 code-unit index for CoreText.
+CFIndex UTF8ByteOffsetToUTF16Index(std::string_view _utf8, size_t _byte_offset) noexcept
+{
+    const size_t limit = std::min(_byte_offset, _utf8.size());
+    CFIndex utf16 = 0;
+    size_t i = 0;
+    while( i < limit ) {
+        const auto b0 = static_cast<uint8_t>(_utf8[i]);
+        if( b0 < 0x80 ) {
+            ++utf16;
+            ++i;
+        }
+        else if( (b0 & 0xE0) == 0xC0 ) {
+            ++utf16;
+            i += 2;
+        }
+        else if( (b0 & 0xF0) == 0xE0 ) {
+            ++utf16;
+            i += 3;
+        }
+        else if( (b0 & 0xF8) == 0xF0 ) {
+            utf16 += 2; // surrogate pair
+            i += 4;
+        }
+        else {
+            ++utf16;
+            ++i;
+        }
+    }
+    return utf16;
+}
+
+// Draws a single-line CoreText string clipped & truncated to _rect with optional right alignment and match highlights.
+// Returns true if the text had to be truncated to fit _rect.
+bool DrawCoreTextCell(CGContextRef _ctx,
+                      NSString *_text,
+                      std::string_view _utf8_text,
+                      NSFont *_font,
+                      NSColor *_text_color,
+                      CGFloat _ascent,
+                      CGFloat _descent,
+                      NSRect _rect,
+                      bool _right_align,
+                      const std::vector<TableCellMatchRange> *_matches,
+                      const TableCellMatchRange *_active_match,
+                      NSColor *_match_bg,
+                      NSColor *_active_match_bg)
+{
+    if( _text.length == 0 || _rect.size.width <= 1.0 )
+        return false;
+
+    NSDictionary *const attrs = @{
+        NSFontAttributeName: _font,
+        NSForegroundColorAttributeName: _text_color,
+    };
+    NSAttributedString *const attr_obj = [[NSAttributedString alloc] initWithString:_text attributes:attrs];
+    CTLineRef raw_line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attr_obj);
+    if( raw_line == nullptr )
+        return false;
+
+    const double full_width = CTLineGetTypographicBounds(raw_line, nullptr, nullptr, nullptr);
+    bool truncated = false;
+    CTLineRef draw_line = raw_line;
+    CTLineRef trunc_line = nullptr;
+
+    if( full_width > _rect.size.width + 0.5 ) {
+        truncated = true;
+        NSAttributedString *const ellipsis_obj = [[NSAttributedString alloc] initWithString:@"\u2026" attributes:attrs];
+        CTLineRef ellipsis_line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)ellipsis_obj);
+        if( ellipsis_line != nullptr ) {
+            trunc_line = CTLineCreateTruncatedLine(raw_line, _rect.size.width, kCTLineTruncationEnd, ellipsis_line);
+            CFRelease(ellipsis_line);
+        }
+        if( trunc_line != nullptr )
+            draw_line = trunc_line;
+    }
+
+    const double draw_width = truncated ? CTLineGetTypographicBounds(draw_line, nullptr, nullptr, nullptr) : full_width;
+    const CGFloat draw_x = (_right_align && !truncated)
+                               ? (_rect.origin.x + _rect.size.width - static_cast<CGFloat>(draw_width))
+                               : _rect.origin.x;
+    const CGFloat baseline_y = _rect.origin.y + (_rect.size.height - (_ascent + _descent)) * 0.5 + _ascent;
+
+    CGContextSaveGState(_ctx);
+    CGContextClipToRect(_ctx, _rect);
+
+    if( _matches != nullptr && !_matches->empty() ) {
+        const CGFloat hl_y = _rect.origin.y + 2.0;
+        const CGFloat hl_h = std::max<CGFloat>(1.0, _rect.size.height - 4.0);
+        for( const auto &m : *_matches ) {
+            const CFIndex idx0 = UTF8ByteOffsetToUTF16Index(_utf8_text, m.byte_offset);
+            const CFIndex idx1 = UTF8ByteOffsetToUTF16Index(_utf8_text, m.byte_offset + m.byte_length);
+            const CGFloat x0 = draw_x + CTLineGetOffsetForStringIndex(draw_line, idx0, nullptr);
+            const CGFloat x1 = draw_x + CTLineGetOffsetForStringIndex(draw_line, idx1, nullptr);
+            if( x1 > x0 + 0.5 ) {
+                const bool is_active = (_active_match != nullptr && _active_match->byte_offset == m.byte_offset &&
+                                        _active_match->byte_length == m.byte_length);
+                NSColor *const fill = is_active ? _active_match_bg : _match_bg;
+                CGContextSetFillColorWithColor(_ctx, fill.CGColor);
+                CGContextFillRect(_ctx, CGRectMake(x0, hl_y, x1 - x0, hl_h));
+            }
+        }
+    }
+
+    CGContextSetTextMatrix(_ctx, CGAffineTransformMakeScale(1.0, -1.0));
+    CGContextSetTextPosition(_ctx, draw_x, baseline_y);
+    CTLineDraw(draw_line, _ctx);
+    CGContextRestoreGState(_ctx);
+
+    if( trunc_line != nullptr )
+        CFRelease(trunc_line);
+    CFRelease(raw_line);
+    return truncated;
+}
+
+} // namespace table_view_detail
+} // namespace
+} // namespace nc::viewer
+
+@class NCTableGridCanvas;
+
+@interface NCViewerTableModeView () <NSSearchFieldDelegate>
+- (void)canvasDidClickHeaderColumn:(size_t)_col;
+- (void)canvasDidSelectionChange;
+- (void)canvasDidScroll;
+- (void)canvasRequestViewAsText;
+- (const nc::viewer::Theme *)viewerTheme;
+- (std::shared_ptr<nc::viewer::TableDocument>)currentDocument;
+- (uint64_t)dataRowForDisplayRow:(uint64_t)_display_row;
+- (uint64_t)displayRowCountInternal;
+- (const nc::viewer::TableSortSpec &)currentSortSpec;
+- (const std::string &)currentSearchQuery;
+- (bool)currentSearchCaseSensitive;
+- (bool)currentSearchIsRegex;
+- (std::optional<nc::viewer::TableSearchMatch>)currentActiveSearchMatch;
+- (NSString *)emptyOrErrorMessage;
+@end
+
+// ============================================================================
+// NCTableGridCanvas: CoreText 2D Virtualized Spreadsheet Canvas
+// ============================================================================
+@interface NCTableGridCanvas : NSView
+@property(nonatomic, weak) NCViewerTableModeView *owner;
+@property(nonatomic) bool freezeFirstColumn;
+@property(nonatomic, readonly) bool hasSelection;
+@property(nonatomic, readonly) nc::viewer::TableCellCoord anchorCell;
+@property(nonatomic, readonly) nc::viewer::TableCellCoord activeCell;
+@property(nonatomic, readonly) uint64_t topRow;
+@property(nonatomic, readonly) double scrollX;
+
+- (void)reloadGeometryForDocument;
+- (void)rebuildFontsAndTheme;
+- (void)resetScrollAndSelection;
+- (void)clampScrollAndSyncScrollbars;
+- (void)scrollToDisplayRow:(uint64_t)_display_row;
+- (void)scrollToVerticalFraction:(double)_fraction;
+- (void)scrollCellIntoView:(nc::viewer::TableCellCoord)_cell;
+- (void)selectCell:(nc::viewer::TableCellCoord)_cell;
+- (void)selectRangeFrom:(nc::viewer::TableCellCoord)_from to:(nc::viewer::TableCellCoord)_to;
+- (double)columnWidthAt:(size_t)_col;
+- (void)autoFitColumn:(size_t)_col;
+- (bool)isCellTextTruncatedAtRow:(uint64_t)_display_row col:(size_t)_col;
+- (void)copy:(id)_sender;
+- (NSString *)copySelectionAsTSVString;
+- (NSString *)copySelectionAsCSVString;
+@end
+
+@implementation NCTableGridCanvas {
+    __weak NCViewerTableModeView *m_Owner;
+    NSFont *m_Font;
+    NSFont *m_HeaderFont;
+    CGFloat m_Ascent;
+    CGFloat m_Descent;
+    CGFloat m_CharWidth;
+    CGFloat m_RowHeight;
+    CGFloat m_GutterWidth;
+
+    bool m_FreezeFirstColumn;
+    std::vector<double> m_ColWidths;
+    std::vector<double> m_ColOffsets; // size == colCount + 1
+
+    // 2D virtual scroll state (topRow + sub-row pixel keeps precision up to 100M+ rows).
+    uint64_t m_TopRow;
+    double m_SubRowY;
+    double m_ScrollX;
+
+    // Selection state.
+    bool m_HasSelection;
+    nc::viewer::TableCellCoord m_AnchorCell;
+    nc::viewer::TableCellCoord m_ActiveCell;
+
+    // Mouse drag / resize state.
+    enum class DragMode : uint8_t {
+        None,
+        SelectCells,
+        SelectRows,
+        ResizeColumn
+    };
+    DragMode m_DragMode;
+    size_t m_ResizingCol;
+    CGFloat m_ResizeStartX;
+    double m_ResizeStartWidth;
+    NSTrackingArea *m_TrackingArea;
+    bool m_ResizeCursorActive;
+
+    NCFloatingScrollbar *m_VerticalScroller;
+    NCFloatingScrollbar *m_HorizontalScroller;
+}
+
+@synthesize owner = m_Owner;
+@synthesize freezeFirstColumn = m_FreezeFirstColumn;
+@synthesize hasSelection = m_HasSelection;
+@synthesize anchorCell = m_AnchorCell;
+@synthesize activeCell = m_ActiveCell;
+@synthesize topRow = m_TopRow;
+@synthesize scrollX = m_ScrollX;
+
+- (instancetype)initWithFrame:(NSRect)_frame owner:(NCViewerTableModeView *)_owner
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        m_Owner = _owner;
+        self.translatesAutoresizingMaskIntoConstraints = false;
+        self.clipsToBounds = true;
+        m_TopRow = 0;
+        m_SubRowY = 0.0;
+        m_ScrollX = 0.0;
+        m_HasSelection = false;
+        m_AnchorCell = {0, 0};
+        m_ActiveCell = {0, 0};
+        m_DragMode = DragMode::None;
+        m_ResizingCol = 0;
+        m_ResizeStartX = 0.0;
+        m_ResizeStartWidth = 0.0;
+        m_FreezeFirstColumn = false;
+        m_ResizeCursorActive = false;
+
+        m_VerticalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
+        m_VerticalScroller.translatesAutoresizingMaskIntoConstraints = false;
+        __weak NCTableGridCanvas *const weak_self = self;
+        m_VerticalScroller.onScrollToFraction = ^(CGFloat _fraction) {
+          if( NCTableGridCanvas *const strong_self = weak_self )
+              [strong_self scrollToVerticalFraction:static_cast<double>(_fraction)];
+        };
+        [self addSubview:m_VerticalScroller];
+
+        m_HorizontalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:true];
+        m_HorizontalScroller.translatesAutoresizingMaskIntoConstraints = false;
+        m_HorizontalScroller.onScrollToFraction = ^(CGFloat _fraction) {
+          if( NCTableGridCanvas *const strong_self = weak_self )
+              [strong_self scrollToHorizontalFraction:static_cast<double>(_fraction)];
+        };
+        [self addSubview:m_HorizontalScroller];
+
+        const CGFloat thickness = NCFloatingScrollbar.stripThickness;
+        [NSLayoutConstraint activateConstraints:@[
+            [m_VerticalScroller.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [m_VerticalScroller.topAnchor constraintEqualToAnchor:self.topAnchor
+                                                         constant:nc::viewer::table_view_detail::kHeaderHeight],
+            [m_VerticalScroller.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [m_VerticalScroller.widthAnchor constraintEqualToConstant:thickness],
+
+            [m_HorizontalScroller.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [m_HorizontalScroller.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-thickness],
+            [m_HorizontalScroller.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [m_HorizontalScroller.heightAnchor constraintEqualToConstant:thickness],
+        ]];
+
+        [self rebuildFontsAndTheme];
+    }
+    return self;
+}
+
+- (BOOL)isFlipped
+{
+    return true;
+}
+
+- (BOOL)isOpaque
+{
+    return true;
+}
+
+- (BOOL)acceptsFirstResponder
+{
+    return true;
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if( m_TrackingArea != nil )
+        [self removeTrackingArea:m_TrackingArea];
+    const NSTrackingAreaOptions opts =
+        NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
+    m_TrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
+    [self addTrackingArea:m_TrackingArea];
+}
+
+- (void)setFrameSize:(NSSize)_new_size
+{
+    [super setFrameSize:_new_size];
+    [self clampScrollAndSyncScrollbars];
+}
+
+- (void)rebuildFontsAndTheme
+{
+    const nc::viewer::Theme *const theme = m_Owner.viewerTheme;
+    m_Font = (theme != nullptr && theme->Font() != nil)
+                 ? theme->Font()
+                 : [NSFont monospacedSystemFontOfSize:12.0 weight:NSFontWeightRegular];
+    m_HeaderFont = [NSFont systemFontOfSize:std::max<CGFloat>(11.0, m_Font.pointSize - 0.5)
+                                     weight:NSFontWeightSemibold];
+    const nc::utility::FontGeometryInfo fi{(__bridge CTFontRef)m_Font};
+    m_Ascent = static_cast<CGFloat>(fi.Ascent());
+    m_Descent = static_cast<CGFloat>(fi.Descent());
+    m_CharWidth = std::max<CGFloat>(6.5, static_cast<CGFloat>(fi.MonospaceWidth()));
+    m_RowHeight = std::max<CGFloat>(21.0, std::ceil(m_Ascent + m_Descent + 7.0));
+    m_GutterWidth = 48.0;
+
+    if( theme != nullptr ) {
+        m_VerticalScroller.backdropColor = theme->ViewerBackgroundColor();
+        m_HorizontalScroller.backdropColor = theme->ViewerBackgroundColor();
+    }
+    [self updateGutterWidth];
+    [self clampScrollAndSyncScrollbars];
+    [self setNeedsDisplay:true];
+}
+
+- (void)updateGutterWidth
+{
+    const uint64_t rows = m_Owner.displayRowCountInternal;
+    size_t digits = 2;
+    uint64_t v = std::max<uint64_t>(rows, 1);
+    size_t d = 0;
+    while( v > 0 ) {
+        ++d;
+        v /= 10;
+    }
+    digits = std::max<size_t>(3, d);
+    m_GutterWidth = std::ceil(static_cast<CGFloat>(digits) * m_CharWidth + 16.0);
+}
+
+- (void)rebuildColumnOffsets
+{
+    m_ColOffsets.resize(m_ColWidths.size() + 1);
+    double x = 0.0;
+    for( size_t i = 0; i < m_ColWidths.size(); ++i ) {
+        m_ColOffsets[i] = x;
+        x += m_ColWidths[i];
+    }
+    m_ColOffsets[m_ColWidths.size()] = x;
+}
+
+- (void)reloadGeometryForDocument
+{
+    const auto doc = m_Owner.currentDocument;
+    if( !doc ) {
+        m_ColWidths.clear();
+        m_ColOffsets.assign(1, 0.0);
+        [self updateGutterWidth];
+        [self clampScrollAndSyncScrollbars];
+        [self setNeedsDisplay:true];
+        return;
+    }
+
+    const size_t col_count = doc->ColumnCount();
+    const size_t prev_count = m_ColWidths.size();
+    if( col_count > prev_count ) {
+        m_ColWidths.resize(col_count);
+        for( size_t c = prev_count; c < col_count; ++c ) {
+            const double sampled = static_cast<double>(doc->SampledColumnChars(c));
+            const double w = sampled * static_cast<double>(m_CharWidth) + 24.0;
+            m_ColWidths[c] = std::clamp(std::ceil(w),
+                                        static_cast<double>(nc::viewer::table_view_detail::kDefaultMinSampleWidth),
+                                        static_cast<double>(nc::viewer::table_view_detail::kDefaultMaxSampleWidth));
+        }
+    }
+    else if( col_count < prev_count ) {
+        m_ColWidths.resize(col_count);
+    }
+
+    [self rebuildColumnOffsets];
+    [self updateGutterWidth];
+    [self clampScrollAndSyncScrollbars];
+    [self setNeedsDisplay:true];
+}
+
+- (void)resetScrollAndSelection
+{
+    m_TopRow = 0;
+    m_SubRowY = 0.0;
+    m_ScrollX = 0.0;
+    m_ColWidths.clear();
+    m_ColOffsets.assign(1, 0.0);
+    m_HasSelection = false;
+    m_AnchorCell = {0, 0};
+    m_ActiveCell = {0, 0};
+    m_DragMode = DragMode::None;
+    [self reloadGeometryForDocument];
+    [m_Owner canvasDidSelectionChange];
+}
+
+- (void)setFreezeFirstColumn:(bool)_freeze
+{
+    if( m_FreezeFirstColumn == _freeze )
+        return;
+    m_FreezeFirstColumn = _freeze;
+    [self clampScrollAndSyncScrollbars];
+    [self setNeedsDisplay:true];
+}
+
+- (double)frozenCol0Width
+{
+    return (m_FreezeFirstColumn && m_ColWidths.size() > 1) ? m_ColWidths[0] : 0.0;
+}
+
+- (double)scrollableOriginX
+{
+    return static_cast<double>(m_GutterWidth) + [self frozenCol0Width];
+}
+
+- (double)scrollableTotalWidth
+{
+    if( m_ColOffsets.empty() )
+        return 0.0;
+    const double total = m_ColOffsets.back();
+    return std::max(0.0, total - [self frozenCol0Width]);
+}
+
+- (double)dataViewportHeight
+{
+    return std::max(0.0,
+                    static_cast<double>(self.bounds.size.height) -
+                        static_cast<double>(nc::viewer::table_view_detail::kHeaderHeight));
+}
+
+- (double)scrollableViewportWidth
+{
+    return std::max(0.0, static_cast<double>(self.bounds.size.width) - [self scrollableOriginX]);
+}
+
+- (double)maxScrollY
+{
+    const uint64_t rows = m_Owner.displayRowCountInternal;
+    const double total_h = static_cast<double>(rows) * static_cast<double>(m_RowHeight);
+    return std::max(0.0, total_h - [self dataViewportHeight]);
+}
+
+- (double)maxScrollX
+{
+    return std::max(0.0, [self scrollableTotalWidth] - [self scrollableViewportWidth]);
+}
+
+- (double)currentScrollY
+{
+    return static_cast<double>(m_TopRow) * static_cast<double>(m_RowHeight) + m_SubRowY;
+}
+
+- (void)setScrollYAbsolute:(double)_y
+{
+    const double max_y = [self maxScrollY];
+    const double clamped = std::clamp(_y, 0.0, max_y);
+    const double rh = static_cast<double>(m_RowHeight);
+    const uint64_t row = static_cast<uint64_t>(std::floor(clamped / rh));
+    const double sub = clamped - static_cast<double>(row) * rh;
+    m_TopRow = row;
+    m_SubRowY = std::clamp(sub, 0.0, rh - 0.001);
+}
+
+- (void)clampScrollAndSyncScrollbars
+{
+    [self setScrollYAbsolute:[self currentScrollY]];
+    m_ScrollX = std::clamp(m_ScrollX, 0.0, [self maxScrollX]);
+
+    const uint64_t rows = m_Owner.displayRowCountInternal;
+    const double total_h = static_cast<double>(rows) * static_cast<double>(m_RowHeight);
+    const double vis_h = [self dataViewportHeight];
+    const double max_y = [self maxScrollY];
+    const double v_prop = (total_h > 0.5) ? std::clamp(vis_h / total_h, 0.0, 1.0) : 1.0;
+    const double v_frac = (max_y > 0.5) ? std::clamp([self currentScrollY] / max_y, 0.0, 1.0) : 0.0;
+    [m_VerticalScroller updateProportion:static_cast<CGFloat>(v_prop) fraction:static_cast<CGFloat>(v_frac)];
+
+    const double total_w = [self scrollableTotalWidth];
+    const double vis_w = [self scrollableViewportWidth];
+    const double max_x = [self maxScrollX];
+    const double h_prop = (total_w > 0.5) ? std::clamp(vis_w / total_w, 0.0, 1.0) : 1.0;
+    const double h_frac = (max_x > 0.5) ? std::clamp(m_ScrollX / max_x, 0.0, 1.0) : 0.0;
+    [m_HorizontalScroller updateProportion:static_cast<CGFloat>(h_prop) fraction:static_cast<CGFloat>(h_frac)];
+}
+
+- (void)scrollToVerticalFraction:(double)_fraction
+{
+    const double clamped = std::clamp(_fraction, 0.0, 1.0);
+    [self setScrollYAbsolute:clamped * [self maxScrollY]];
+    [self clampScrollAndSyncScrollbars];
+    [m_Owner canvasDidScroll];
+    [self setNeedsDisplay:true];
+}
+
+- (void)scrollToHorizontalFraction:(double)_fraction
+{
+    const double clamped = std::clamp(_fraction, 0.0, 1.0);
+    m_ScrollX = clamped * [self maxScrollX];
+    [self clampScrollAndSyncScrollbars];
+    [m_Owner canvasDidScroll];
+    [self setNeedsDisplay:true];
+}
+
+- (void)scrollToDisplayRow:(uint64_t)_display_row
+{
+    const uint64_t rows = m_Owner.displayRowCountInternal;
+    if( rows == 0 )
+        return;
+    const uint64_t clamped = std::min(_display_row, rows - 1);
+    [self setScrollYAbsolute:static_cast<double>(clamped) * static_cast<double>(m_RowHeight)];
+    [self clampScrollAndSyncScrollbars];
+    [m_Owner canvasDidScroll];
+    [self setNeedsDisplay:true];
+}
+
+- (void)scrollCellIntoView:(nc::viewer::TableCellCoord)_cell
+{
+    const uint64_t rows = m_Owner.displayRowCountInternal;
+    if( rows == 0 || m_ColWidths.empty() )
+        return;
+    const uint64_t r = std::min(_cell.row, rows - 1);
+    const size_t c = std::min(_cell.col, m_ColWidths.size() - 1);
+
+    const double rh = static_cast<double>(m_RowHeight);
+    const double cell_top = static_cast<double>(r) * rh;
+    const double cell_bot = cell_top + rh;
+    const double cur_y = [self currentScrollY];
+    const double vis_h = [self dataViewportHeight];
+    if( cell_top < cur_y )
+        [self setScrollYAbsolute:cell_top];
+    else if( cell_bot > cur_y + vis_h && vis_h > rh )
+        [self setScrollYAbsolute:cell_bot - vis_h];
+
+    const bool frozen_c0 = (m_FreezeFirstColumn && m_ColWidths.size() > 1 && c == 0);
+    if( !frozen_c0 ) {
+        const double col_left = m_ColOffsets[c] - [self frozenCol0Width];
+        const double col_right = col_left + m_ColWidths[c];
+        const double vis_w = [self scrollableViewportWidth];
+        if( col_left < m_ScrollX )
+            m_ScrollX = col_left;
+        else if( col_right > m_ScrollX + vis_w && vis_w > 10.0 )
+            m_ScrollX = col_right - vis_w;
+    }
+
+    [self clampScrollAndSyncScrollbars];
+    [m_Owner canvasDidScroll];
+    [self setNeedsDisplay:true];
+}
+
+- (double)columnWidthAt:(size_t)_col
+{
+    return (_col < m_ColWidths.size()) ? m_ColWidths[_col] : 0.0;
+}
+
+- (void)autoFitColumn:(size_t)_col
+{
+    const auto doc = m_Owner.currentDocument;
+    if( !doc || _col >= m_ColWidths.size() )
+        return;
+
+    NSDictionary *const header_attrs = @{NSFontAttributeName: m_HeaderFont};
+    NSDictionary *const cell_attrs = @{NSFontAttributeName: m_Font};
+
+    NSString *const header_str = [NSString stringWithUTF8StdString:doc->ColumnHeader(_col)] ?: @"";
+    double best = static_cast<double>([header_str sizeWithAttributes:header_attrs].width) + 28.0;
+
+    const uint64_t total_rows = m_Owner.displayRowCountInternal;
+    const uint64_t vis_count =
+        static_cast<uint64_t>(std::ceil([self dataViewportHeight] / static_cast<double>(m_RowHeight))) + 2;
+    const uint64_t end_row = std::min<uint64_t>(total_rows, m_TopRow + std::max<uint64_t>(vis_count, 50));
+
+    for( uint64_t dr = m_TopRow; dr < end_row; ++dr ) {
+        const auto row = doc->GetDataRow([m_Owner dataRowForDisplayRow:dr]);
+        if( !row || _col >= row->cells.size() )
+            continue;
+        const auto disp = nc::viewer::table_view_detail::PrepareSingleLineDisplayText(row->cells[_col]);
+        const double w = static_cast<double>([disp.ns_text sizeWithAttributes:cell_attrs].width) +
+                         static_cast<double>(nc::viewer::table_view_detail::kCellHorizPadding) * 2.0 + 6.0;
+        if( w > best )
+            best = w;
+    }
+
+    m_ColWidths[_col] = std::clamp(std::ceil(best),
+                                   static_cast<double>(nc::viewer::table_view_detail::kAutoFitMinWidth),
+                                   static_cast<double>(nc::viewer::table_view_detail::kAutoFitMaxWidth));
+    [self rebuildColumnOffsets];
+    [self clampScrollAndSyncScrollbars];
+    [self setNeedsDisplay:true];
+}
+
+- (void)selectCell:(nc::viewer::TableCellCoord)_cell
+{
+    const uint64_t rows = m_Owner.displayRowCountInternal;
+    if( rows == 0 || m_ColWidths.empty() ) {
+        m_HasSelection = false;
+        [m_Owner canvasDidSelectionChange];
+        [self setNeedsDisplay:true];
+        return;
+    }
+    const nc::viewer::TableCellCoord clamped{std::min(_cell.row, rows - 1),
+                                             std::min(_cell.col, m_ColWidths.size() - 1)};
+    m_HasSelection = true;
+    m_AnchorCell = clamped;
+    m_ActiveCell = clamped;
+    [self scrollCellIntoView:clamped];
+    [m_Owner canvasDidSelectionChange];
+    [self setNeedsDisplay:true];
+}
+
+- (void)selectRangeFrom:(nc::viewer::TableCellCoord)_from to:(nc::viewer::TableCellCoord)_to
+{
+    const uint64_t rows = m_Owner.displayRowCountInternal;
+    if( rows == 0 || m_ColWidths.empty() ) {
+        m_HasSelection = false;
+        [m_Owner canvasDidSelectionChange];
+        [self setNeedsDisplay:true];
+        return;
+    }
+    m_HasSelection = true;
+    m_AnchorCell = {std::min(_from.row, rows - 1), std::min(_from.col, m_ColWidths.size() - 1)};
+    m_ActiveCell = {std::min(_to.row, rows - 1), std::min(_to.col, m_ColWidths.size() - 1)};
+    [self scrollCellIntoView:m_ActiveCell];
+    [m_Owner canvasDidSelectionChange];
+    [self setNeedsDisplay:true];
+}
+
+- (bool)isCellTextTruncatedAtRow:(uint64_t)_display_row col:(size_t)_col
+{
+    const auto doc = m_Owner.currentDocument;
+    if( !doc || _display_row >= m_Owner.displayRowCountInternal || _col >= m_ColWidths.size() )
+        return false;
+    const auto row = doc->GetDataRow([m_Owner dataRowForDisplayRow:_display_row]);
+    if( !row || _col >= row->cells.size() )
+        return false;
+    const std::string &raw = row->cells[_col];
+    if( raw.empty() )
+        return false;
+    if( row->truncated || raw.find('\n') != std::string::npos || raw.find('\r') != std::string::npos )
+        return true;
+    const auto disp = nc::viewer::table_view_detail::PrepareSingleLineDisplayText(raw);
+    if( disp.length_capped )
+        return true;
+    NSDictionary *const attrs = @{NSFontAttributeName: m_Font};
+    const double text_w = static_cast<double>([disp.ns_text sizeWithAttributes:attrs].width);
+    const double inner_w =
+        std::max(0.0, m_ColWidths[_col] - static_cast<double>(nc::viewer::table_view_detail::kCellHorizPadding) * 2.0);
+    return text_w > inner_w + 0.5;
+}
+
+// Hit-testing helpers (in flipped canvas coordinates).
+- (std::optional<size_t>)hitTestHeaderResizeColumnAtPoint:(NSPoint)_pt
+{
+    if( _pt.y < 0.0 || _pt.y > nc::viewer::table_view_detail::kHeaderHeight || m_ColWidths.empty() )
+        return std::nullopt;
+
+    const double margin = static_cast<double>(nc::viewer::table_view_detail::kResizeHitMargin);
+    const double x = static_cast<double>(_pt.x);
+
+    if( m_FreezeFirstColumn && m_ColWidths.size() > 1 ) {
+        const double edge0 = static_cast<double>(m_GutterWidth) + m_ColWidths[0];
+        if( std::abs(x - edge0) <= margin )
+            return size_t{0};
+    }
+
+    const double scroll_origin = [self scrollableOriginX];
+    if( x < scroll_origin - margin )
+        return std::nullopt;
+
+    const double doc_x = (x - scroll_origin) + m_ScrollX + [self frozenCol0Width];
+    const size_t first_col = (m_FreezeFirstColumn && m_ColWidths.size() > 1) ? 1 : 0;
+    const auto it = std::lower_bound(
+        m_ColOffsets.begin() + static_cast<ptrdiff_t>(first_col + 1), m_ColOffsets.end(), doc_x - margin);
+    if( it != m_ColOffsets.end() ) {
+        const size_t idx = static_cast<size_t>(it - m_ColOffsets.begin());
+        if( idx >= first_col + 1 && std::abs(*it - doc_x) <= margin )
+            return idx - 1;
+    }
+    return std::nullopt;
+}
+
+- (std::optional<size_t>)columnAtCanvasX:(double)_x
+{
+    if( m_ColWidths.empty() || _x < static_cast<double>(m_GutterWidth) )
+        return std::nullopt;
+
+    if( m_FreezeFirstColumn && m_ColWidths.size() > 1 ) {
+        const double frozen_end = static_cast<double>(m_GutterWidth) + m_ColWidths[0];
+        if( _x < frozen_end )
+            return size_t{0};
+    }
+
+    const double scroll_origin = [self scrollableOriginX];
+    if( _x < scroll_origin )
+        return std::nullopt;
+
+    const double doc_x = (_x - scroll_origin) + m_ScrollX + [self frozenCol0Width];
+    if( doc_x < 0.0 || doc_x >= m_ColOffsets.back() )
+        return std::nullopt;
+
+    const auto it = std::upper_bound(m_ColOffsets.begin(), m_ColOffsets.end(), doc_x);
+    if( it == m_ColOffsets.begin() )
+        return std::nullopt;
+    const size_t col = static_cast<size_t>((it - m_ColOffsets.begin()) - 1);
+    return (col < m_ColWidths.size()) ? std::optional<size_t>{col} : std::nullopt;
+}
+
+- (std::optional<uint64_t>)displayRowAtCanvasY:(double)_y
+{
+    const uint64_t total = m_Owner.displayRowCountInternal;
+    if( total == 0 || _y < static_cast<double>(nc::viewer::table_view_detail::kHeaderHeight) )
+        return std::nullopt;
+    const double rel_y =
+        (_y - static_cast<double>(nc::viewer::table_view_detail::kHeaderHeight)) + [self currentScrollY];
+    if( rel_y < 0.0 )
+        return std::nullopt;
+    const uint64_t r = static_cast<uint64_t>(std::floor(rel_y / static_cast<double>(m_RowHeight)));
+    return (r < total) ? std::optional<uint64_t>{r} : std::nullopt;
+}
+
+- (void)scrollWheel:(NSEvent *)_event
+{
+    double dx = 0.0;
+    double dy = 0.0;
+    if( _event.hasPreciseScrollingDeltas ) {
+        dx = -static_cast<double>(_event.scrollingDeltaX);
+        dy = -static_cast<double>(_event.scrollingDeltaY);
+    }
+    else {
+        const double step = static_cast<double>(m_RowHeight) * 3.0;
+        dx = -static_cast<double>(_event.scrollingDeltaX) * 40.0;
+        dy = -static_cast<double>(_event.scrollingDeltaY) * step;
+    }
+
+    if( (_event.modifierFlags & NSEventModifierFlagShift) != 0 && std::abs(dx) < 0.01 && std::abs(dy) > 0.01 ) {
+        dx = dy;
+        dy = 0.0;
+    }
+
+    bool changed = false;
+    if( std::abs(dy) > 0.01 ) {
+        const double before = [self currentScrollY];
+        [self setScrollYAbsolute:before + dy];
+        if( std::abs([self currentScrollY] - before) > 0.01 )
+            changed = true;
+    }
+    if( std::abs(dx) > 0.01 ) {
+        const double before = m_ScrollX;
+        m_ScrollX = std::clamp(m_ScrollX + dx, 0.0, [self maxScrollX]);
+        if( std::abs(m_ScrollX - before) > 0.01 )
+            changed = true;
+    }
+
+    if( changed ) {
+        [self clampScrollAndSyncScrollbars];
+        if( std::abs(dy) > 0.01 )
+            [m_VerticalScroller flashScroller];
+        if( std::abs(dx) > 0.01 )
+            [m_HorizontalScroller flashScroller];
+        [m_Owner canvasDidScroll];
+        [self setNeedsDisplay:true];
+    }
+}
+
+- (void)mouseMoved:(NSEvent *)_event
+{
+    const NSPoint pt = [self convertPoint:_event.locationInWindow fromView:nil];
+    const bool over_resize = [self hitTestHeaderResizeColumnAtPoint:pt].has_value();
+    if( over_resize && !m_ResizeCursorActive ) {
+        [NSCursor.resizeLeftRightCursor set];
+        m_ResizeCursorActive = true;
+    }
+    else if( !over_resize && m_ResizeCursorActive ) {
+        [NSCursor.arrowCursor set];
+        m_ResizeCursorActive = false;
+    }
+}
+
+- (void)mouseExited:(NSEvent *) [[maybe_unused]] _event
+{
+    if( m_ResizeCursorActive ) {
+        [NSCursor.arrowCursor set];
+        m_ResizeCursorActive = false;
+    }
+}
+
+- (void)mouseDown:(NSEvent *)_event
+{
+    [self.window makeFirstResponder:self];
+    const NSPoint pt = [self convertPoint:_event.locationInWindow fromView:nil];
+
+    // 1. Header resize handle (drag or double-click auto-fit).
+    if( const auto resize_col = [self hitTestHeaderResizeColumnAtPoint:pt] ) {
+        if( _event.clickCount == 2 ) {
+            [self autoFitColumn:*resize_col];
+            return;
+        }
+        m_DragMode = DragMode::ResizeColumn;
+        m_ResizingCol = *resize_col;
+        m_ResizeStartX = pt.x;
+        m_ResizeStartWidth = m_ColWidths[*resize_col];
+        return;
+    }
+
+    // 2. Header column click -> sort (or corner click -> select all).
+    if( pt.y < nc::viewer::table_view_detail::kHeaderHeight ) {
+        if( pt.x < m_GutterWidth ) {
+            [self selectAll:nil];
+            return;
+        }
+        if( const auto col = [self columnAtCanvasX:static_cast<double>(pt.x)] ) {
+            [m_Owner canvasDidClickHeaderColumn:*col];
+        }
+        return;
+    }
+
+    // 3. Gutter click -> select full row(s).
+    const auto hit_row = [self displayRowAtCanvasY:static_cast<double>(pt.y)];
+    if( !hit_row || m_ColWidths.empty() )
+        return;
+
+    const bool shift = (_event.modifierFlags & NSEventModifierFlagShift) != 0;
+    if( pt.x < m_GutterWidth ) {
+        m_DragMode = DragMode::SelectRows;
+        if( shift && m_HasSelection ) {
+            m_AnchorCell.col = 0;
+            m_ActiveCell = {*hit_row, m_ColWidths.size() - 1};
+        }
+        else {
+            m_HasSelection = true;
+            m_AnchorCell = {*hit_row, 0};
+            m_ActiveCell = {*hit_row, m_ColWidths.size() - 1};
+        }
+        [m_Owner canvasDidSelectionChange];
+        [self setNeedsDisplay:true];
+        return;
+    }
+
+    // 4. Data cell click -> select cell or extend range.
+    const auto hit_col = [self columnAtCanvasX:static_cast<double>(pt.x)];
+    if( !hit_col )
+        return;
+
+    m_DragMode = DragMode::SelectCells;
+    if( shift && m_HasSelection ) {
+        m_ActiveCell = {*hit_row, *hit_col};
+    }
+    else {
+        m_HasSelection = true;
+        m_AnchorCell = {*hit_row, *hit_col};
+        m_ActiveCell = {*hit_row, *hit_col};
+    }
+    [m_Owner canvasDidSelectionChange];
+    [self setNeedsDisplay:true];
+}
+
+- (void)mouseDragged:(NSEvent *)_event
+{
+    const NSPoint pt = [self convertPoint:_event.locationInWindow fromView:nil];
+    if( m_DragMode == DragMode::ResizeColumn ) {
+        if( m_ResizingCol < m_ColWidths.size() ) {
+            const double delta = static_cast<double>(pt.x - m_ResizeStartX);
+            m_ColWidths[m_ResizingCol] = std::clamp(m_ResizeStartWidth + delta,
+                                                    static_cast<double>(nc::viewer::table_view_detail::kMinColWidth),
+                                                    static_cast<double>(nc::viewer::table_view_detail::kMaxColWidth));
+            [self rebuildColumnOffsets];
+            [self clampScrollAndSyncScrollbars];
+            [self setNeedsDisplay:true];
+        }
+        return;
+    }
+
+    const uint64_t total_rows = m_Owner.displayRowCountInternal;
+    if( total_rows == 0 || m_ColWidths.empty() )
+        return;
+
+    const double clamped_y = std::clamp(static_cast<double>(pt.y),
+                                        static_cast<double>(nc::viewer::table_view_detail::kHeaderHeight),
+                                        static_cast<double>(self.bounds.size.height) - 1.0);
+    const auto row = [self displayRowAtCanvasY:clamped_y].value_or(total_rows - 1);
+
+    if( m_DragMode == DragMode::SelectRows ) {
+        m_ActiveCell = {row, m_ColWidths.size() - 1};
+        [self scrollCellIntoView:m_ActiveCell];
+        [m_Owner canvasDidSelectionChange];
+        [self setNeedsDisplay:true];
+        return;
+    }
+
+    if( m_DragMode == DragMode::SelectCells ) {
+        const double clamped_x = std::clamp(static_cast<double>(pt.x),
+                                            static_cast<double>(m_GutterWidth) + 1.0,
+                                            static_cast<double>(self.bounds.size.width) - 1.0);
+        const size_t col = [self columnAtCanvasX:clamped_x].value_or(m_ColWidths.size() - 1);
+        m_ActiveCell = {row, col};
+        [self scrollCellIntoView:m_ActiveCell];
+        [m_Owner canvasDidSelectionChange];
+        [self setNeedsDisplay:true];
+    }
+}
+
+- (void)mouseUp:(NSEvent *) [[maybe_unused]] _event
+{
+    m_DragMode = DragMode::None;
+}
+
+- (void)keyDown:(NSEvent *)_event
+{
+    const uint64_t rows = m_Owner.displayRowCountInternal;
+    const size_t cols = m_ColWidths.size();
+    NSString *const chars = _event.charactersIgnoringModifiers;
+    if( chars.length == 0 ) {
+        [super keyDown:_event];
+        return;
+    }
+
+    const unichar ch = [chars characterAtIndex:0];
+    const NSEventModifierFlags mods = _event.modifierFlags;
+    const bool shift = (mods & NSEventModifierFlagShift) != 0;
+    const bool cmd = (mods & NSEventModifierFlagCommand) != 0;
+
+    if( rows == 0 || cols == 0 ) {
+        [super keyDown:_event];
+        return;
+    }
+
+    auto move_to = [&](uint64_t _nr, size_t _nc) {
+        if( !m_HasSelection ) {
+            m_HasSelection = true;
+            m_AnchorCell = {_nr, _nc};
+            m_ActiveCell = {_nr, _nc};
+        }
+        else if( shift ) {
+            m_ActiveCell = {_nr, _nc};
+        }
+        else {
+            m_AnchorCell = {_nr, _nc};
+            m_ActiveCell = {_nr, _nc};
+        }
+        [self scrollCellIntoView:m_ActiveCell];
+        [m_Owner canvasDidSelectionChange];
+        [self setNeedsDisplay:true];
+    };
+
+    const uint64_t cur_r = m_HasSelection ? m_ActiveCell.row : m_TopRow;
+    const size_t cur_c = m_HasSelection ? m_ActiveCell.col : 0;
+    const uint64_t page_rows = std::max<uint64_t>(
+        1, static_cast<uint64_t>(std::floor([self dataViewportHeight] / static_cast<double>(m_RowHeight))));
+
+    switch( ch ) {
+        case NSUpArrowFunctionKey:
+            move_to(cmd ? 0 : (cur_r > 0 ? cur_r - 1 : 0), cur_c);
+            return;
+        case NSDownArrowFunctionKey:
+            move_to(cmd ? (rows - 1) : std::min(cur_r + 1, rows - 1), cur_c);
+            return;
+        case NSLeftArrowFunctionKey:
+            move_to(cur_r, cmd ? 0 : (cur_c > 0 ? cur_c - 1 : 0));
+            return;
+        case NSRightArrowFunctionKey:
+            move_to(cur_r, cmd ? (cols - 1) : std::min(cur_c + 1, cols - 1));
+            return;
+        case NSTabCharacter:
+            move_to(cur_r, std::min(cur_c + 1, cols - 1));
+            return;
+        case NSBackTabCharacter:
+            move_to(cur_r, cur_c > 0 ? cur_c - 1 : 0);
+            return;
+        case NSPageUpFunctionKey:
+            move_to(cur_r > page_rows ? (cur_r - page_rows) : 0, cur_c);
+            return;
+        case NSPageDownFunctionKey:
+            move_to(std::min(cur_r + page_rows, rows - 1), cur_c);
+            return;
+        case NSHomeFunctionKey:
+            move_to(0, 0);
+            return;
+        case NSEndFunctionKey:
+            move_to(rows - 1, cur_c);
+            return;
+        default:
+            break;
+    }
+
+    [super keyDown:_event];
+}
+
+- (void)selectAll:(id) [[maybe_unused]] _sender
+{
+    const uint64_t rows = m_Owner.displayRowCountInternal;
+    if( rows == 0 || m_ColWidths.empty() )
+        return;
+    m_HasSelection = true;
+    m_AnchorCell = {0, 0};
+    m_ActiveCell = {rows - 1, m_ColWidths.size() - 1};
+    [m_Owner canvasDidSelectionChange];
+    [self setNeedsDisplay:true];
+}
+
+- (std::vector<std::vector<std::string>>)gatherSelectedRowsCapped
+{
+    std::vector<std::vector<std::string>> out;
+    const auto doc = m_Owner.currentDocument;
+    if( !doc || !m_HasSelection || m_Owner.displayRowCountInternal == 0 || m_ColWidths.empty() )
+        return out;
+
+    const uint64_t r0 = std::min(m_AnchorCell.row, m_ActiveCell.row);
+    const uint64_t r1 = std::min(std::max(m_AnchorCell.row, m_ActiveCell.row), m_Owner.displayRowCountInternal - 1);
+    const size_t c0 = std::min(m_AnchorCell.col, m_ActiveCell.col);
+    const size_t c1 = std::min(std::max(m_AnchorCell.col, m_ActiveCell.col), m_ColWidths.size() - 1);
+
+    const size_t sel_cols = c1 - c0 + 1;
+    const uint64_t max_rows =
+        std::max<uint64_t>(1, nc::viewer::table_view_detail::kMaxCopyCells / std::max<size_t>(1, sel_cols));
+    const uint64_t actual_r1 = std::min(r1, r0 + max_rows - 1);
+
+    out.reserve(static_cast<size_t>(actual_r1 - r0 + 1));
+    for( uint64_t dr = r0; dr <= actual_r1; ++dr ) {
+        const uint64_t data_row = [m_Owner dataRowForDisplayRow:dr];
+        const auto row = doc->GetDataRow(data_row);
+        std::vector<std::string> line;
+        line.reserve(sel_cols);
+        for( size_t c = c0; c <= c1; ++c ) {
+            if( r0 == r1 && c0 == c1 )
+                line.push_back(doc->GetFullCellText(data_row, c));
+            else if( row && c < row->cells.size() )
+                line.push_back(row->cells[c]);
+            else
+                line.emplace_back();
+        }
+        out.push_back(std::move(line));
+    }
+    return out;
+}
+
+- (NSString *)copySelectionAsTSVString
+{
+    const auto rows = [self gatherSelectedRowsCapped];
+    if( rows.empty() )
+        return @"";
+    if( rows.size() == 1 && rows[0].size() == 1 )
+        return [NSString stringWithUTF8StdString:rows[0][0]] ?: @"";
+    return [NSString stringWithUTF8StdString:nc::viewer::FormatRowsAsTSV(rows)] ?: @"";
+}
+
+- (NSString *)copySelectionAsCSVString
+{
+    const auto rows = [self gatherSelectedRowsCapped];
+    if( rows.empty() )
+        return @"";
+    const auto doc = m_Owner.currentDocument;
+    const char delim = doc ? doc->Dialect().delimiter : ',';
+    return [NSString stringWithUTF8StdString:nc::viewer::FormatRowsAsCSV(rows, delim)] ?: @"";
+}
+
+- (void)writeStringToPasteboard:(NSString *)_text
+{
+    if( _text == nil )
+        return;
+    NSPasteboard *const pb = NSPasteboard.generalPasteboard;
+    [pb clearContents];
+    [pb setString:_text forType:NSPasteboardTypeString];
+}
+
+- (void)copy:(id) [[maybe_unused]] _sender
+{
+    if( !m_HasSelection )
+        return;
+    [self writeStringToPasteboard:[self copySelectionAsTSVString]];
+}
+
+- (NSMenu *)menuForEvent:(NSEvent *)_event
+{
+    using namespace nc::viewer;
+    const NSPoint pt = [self convertPoint:_event.locationInWindow fromView:nil];
+    const auto col = [self columnAtCanvasX:static_cast<double>(pt.x)];
+    const auto row = [self displayRowAtCanvasY:static_cast<double>(pt.y)];
+
+    if( row && col ) {
+        const uint64_t r0 = std::min(m_AnchorCell.row, m_ActiveCell.row);
+        const uint64_t r1 = std::max(m_AnchorCell.row, m_ActiveCell.row);
+        const size_t c0 = std::min(m_AnchorCell.col, m_ActiveCell.col);
+        const size_t c1 = std::max(m_AnchorCell.col, m_ActiveCell.col);
+        const bool inside = m_HasSelection && (*row >= r0 && *row <= r1 && *col >= c0 && *col <= c1);
+        if( !inside )
+            [self selectCell:{*row, *col}];
+    }
+
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+    if( m_HasSelection ) {
+        NSMenuItem *const copy_cell = [[NSMenuItem alloc] initWithTitle:localizable::TableMenuCopyCell()
+                                                                 action:@selector(onMenuCopyCell:)
+                                                          keyEquivalent:@""];
+        copy_cell.target = self;
+        [menu addItem:copy_cell];
+
+        NSMenuItem *const copy_tsv = [[NSMenuItem alloc] initWithTitle:localizable::TableMenuCopySelectionTSV()
+                                                                action:@selector(copy:)
+                                                         keyEquivalent:@""];
+        copy_tsv.target = self;
+        [menu addItem:copy_tsv];
+
+        NSMenuItem *const copy_csv = [[NSMenuItem alloc] initWithTitle:localizable::TableMenuCopySelectionCSV()
+                                                                action:@selector(onMenuCopyCSV:)
+                                                         keyEquivalent:@""];
+        copy_csv.target = self;
+        [menu addItem:copy_csv];
+
+        NSMenuItem *const copy_row = [[NSMenuItem alloc] initWithTitle:localizable::TableMenuCopyRow()
+                                                                action:@selector(onMenuCopyRow:)
+                                                         keyEquivalent:@""];
+        copy_row.target = self;
+        [menu addItem:copy_row];
+    }
+
+    if( col ) {
+        NSMenuItem *const copy_hdr = [[NSMenuItem alloc] initWithTitle:localizable::TableMenuCopyColumnHeader()
+                                                                action:@selector(onMenuCopyHeader:)
+                                                         keyEquivalent:@""];
+        copy_hdr.target = self;
+        copy_hdr.tag = static_cast<NSInteger>(*col);
+        [menu addItem:copy_hdr];
+
+        NSMenuItem *const autofit = [[NSMenuItem alloc] initWithTitle:localizable::TableMenuAutoFitColumn()
+                                                               action:@selector(onMenuAutoFitColumn:)
+                                                        keyEquivalent:@""];
+        autofit.target = self;
+        autofit.tag = static_cast<NSInteger>(*col);
+        [menu addItem:autofit];
+    }
+
+    if( menu.numberOfItems > 0 )
+        [menu addItem:NSMenuItem.separatorItem];
+
+    NSMenuItem *const as_text = [[NSMenuItem alloc] initWithTitle:localizable::TableMenuViewAsText()
+                                                           action:@selector(onMenuViewAsText:)
+                                                    keyEquivalent:@""];
+    as_text.target = self;
+    [menu addItem:as_text];
+    return menu;
+}
+
+- (void)onMenuCopyCell:(id) [[maybe_unused]] _sender
+{
+    const auto doc = m_Owner.currentDocument;
+    if( !doc || !m_HasSelection )
+        return;
+    const std::string text = doc->GetFullCellText([m_Owner dataRowForDisplayRow:m_ActiveCell.row], m_ActiveCell.col);
+    [self writeStringToPasteboard:[NSString stringWithUTF8StdString:text] ?: @""];
+}
+
+- (void)onMenuCopyCSV:(id) [[maybe_unused]] _sender
+{
+    [self writeStringToPasteboard:[self copySelectionAsCSVString]];
+}
+
+- (void)onMenuCopyRow:(id) [[maybe_unused]] _sender
+{
+    const auto doc = m_Owner.currentDocument;
+    if( !doc || !m_HasSelection )
+        return;
+    const auto row = doc->GetDataRow([m_Owner dataRowForDisplayRow:m_ActiveCell.row]);
+    if( !row )
+        return;
+    std::vector<std::vector<std::string>> rows{row->cells};
+    [self writeStringToPasteboard:[NSString stringWithUTF8StdString:nc::viewer::FormatRowsAsTSV(rows)] ?: @""];
+}
+
+- (void)onMenuCopyHeader:(NSMenuItem *)_sender
+{
+    const auto doc = m_Owner.currentDocument;
+    if( !doc || _sender.tag < 0 )
+        return;
+    const std::string hdr = doc->ColumnHeader(static_cast<size_t>(_sender.tag));
+    [self writeStringToPasteboard:[NSString stringWithUTF8StdString:hdr] ?: @""];
+}
+
+- (void)onMenuAutoFitColumn:(NSMenuItem *)_sender
+{
+    if( _sender.tag >= 0 )
+        [self autoFitColumn:static_cast<size_t>(_sender.tag)];
+}
+
+- (void)onMenuViewAsText:(id) [[maybe_unused]] _sender
+{
+    [m_Owner canvasRequestViewAsText];
+}
+
+// ============================================================================
+// CoreText 2D Virtual Rendering
+// ============================================================================
+- (void)drawRect:(NSRect)_dirty_rect
+{
+    using namespace nc::viewer::table_view_detail;
+    const CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    if( ctx == nullptr )
+        return;
+
+    const nc::viewer::Theme *const theme = m_Owner.viewerTheme;
+    NSColor *const bg = theme ? theme->ViewerBackgroundColor() : NSColor.textBackgroundColor;
+    NSColor *const text_color = theme ? theme->TextColor() : NSColor.labelColor;
+    NSColor *const sel_color = theme ? theme->ViewerSelectionColor() : NSColor.selectedContentBackgroundColor;
+    const bool is_dark = IsDarkColor(bg);
+    NSColor *const contrast = is_dark ? NSColor.whiteColor : NSColor.blackColor;
+    NSColor *const alt_row_bg = BlendColors(bg, contrast, is_dark ? 0.025 : 0.028);
+    NSColor *const header_bg = BlendColors(bg, contrast, is_dark ? 0.065 : 0.055);
+    NSColor *const gutter_bg = BlendColors(bg, contrast, is_dark ? 0.04 : 0.035);
+    NSColor *const grid_color = BlendColors(bg, contrast, is_dark ? 0.12 : 0.11);
+    NSColor *const header_sep_color = BlendColors(bg, contrast, is_dark ? 0.22 : 0.18);
+    NSColor *const gutter_text_color = BlendColors(text_color, bg, 0.45);
+    NSColor *const sel_fill = [sel_color colorWithAlphaComponent:is_dark ? 0.35 : 0.28];
+    NSColor *const active_border = NSColor.controlAccentColor;
+    NSColor *const match_bg = [NSColor.systemYellowColor colorWithAlphaComponent:is_dark ? 0.32 : 0.45];
+    NSColor *const active_match_bg = [NSColor.systemOrangeColor colorWithAlphaComponent:is_dark ? 0.58 : 0.65];
+
+    const NSRect bounds = self.bounds;
+    const CGFloat scale = self.window ? std::max<CGFloat>(1.0, self.window.backingScaleFactor) : 2.0;
+    const CGFloat hairline = 1.0 / scale;
+
+    CGContextSetFillColorWithColor(ctx, bg.CGColor);
+    CGContextFillRect(ctx, _dirty_rect);
+
+    const auto doc = m_Owner.currentDocument;
+    const uint64_t total_rows = m_Owner.displayRowCountInternal;
+    const size_t col_count = m_ColWidths.size();
+
+    NSString *const empty_msg = m_Owner.emptyOrErrorMessage;
+    if( !doc || total_rows == 0 || col_count == 0 ) {
+        NSString *const msg = (empty_msg.length > 0) ? empty_msg : nc::viewer::localizable::TableStatusEmptyTitle();
+        NSDictionary *const msg_attrs = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName: gutter_text_color,
+        };
+        const NSSize sz = [msg sizeWithAttributes:msg_attrs];
+        const NSPoint p = NSMakePoint(std::floor((bounds.size.width - sz.width) * 0.5),
+                                      std::floor((bounds.size.height - sz.height) * 0.5));
+        [msg drawAtPoint:p withAttributes:msg_attrs];
+        return;
+    }
+
+    const CGFloat rh = m_RowHeight;
+    const double cur_scroll_y = [self currentScrollY];
+    const double data_dirty_top =
+        std::max(0.0, static_cast<double>(_dirty_rect.origin.y) - static_cast<double>(kHeaderHeight));
+    const double data_dirty_bot =
+        std::max(0.0, static_cast<double>(NSMaxY(_dirty_rect)) - static_cast<double>(kHeaderHeight));
+    const uint64_t first_row =
+        static_cast<uint64_t>(std::floor((cur_scroll_y + data_dirty_top) / static_cast<double>(rh)));
+    const uint64_t last_row_excl = std::min<uint64_t>(
+        total_rows, static_cast<uint64_t>(std::ceil((cur_scroll_y + data_dirty_bot) / static_cast<double>(rh))) + 1);
+
+    const bool freeze_c0 = (m_FreezeFirstColumn && col_count > 1);
+    const double scroll_origin_x = [self scrollableOriginX];
+    const double frozen_w = [self frozenCol0Width];
+    const size_t scroll_first_col_idx = freeze_c0 ? 1 : 0;
+
+    // Binary search visible scrollable columns in O(log C).
+    const double vis_doc_x0 = m_ScrollX + frozen_w;
+    const double vis_doc_x1 = vis_doc_x0 + std::max(0.0, static_cast<double>(bounds.size.width) - scroll_origin_x);
+    size_t first_vis_col = col_count;
+    size_t last_vis_col_excl = col_count;
+    if( scroll_first_col_idx < col_count ) {
+        auto it0 = std::upper_bound(
+            m_ColOffsets.begin() + static_cast<ptrdiff_t>(scroll_first_col_idx), m_ColOffsets.end(), vis_doc_x0);
+        first_vis_col = (it0 > m_ColOffsets.begin() + static_cast<ptrdiff_t>(scroll_first_col_idx))
+                            ? static_cast<size_t>((it0 - m_ColOffsets.begin()) - 1)
+                            : scroll_first_col_idx;
+        auto it1 = std::lower_bound(
+            m_ColOffsets.begin() + static_cast<ptrdiff_t>(first_vis_col), m_ColOffsets.end(), vis_doc_x1);
+        last_vis_col_excl = std::min(col_count, static_cast<size_t>(it1 - m_ColOffsets.begin()));
+    }
+
+    const uint64_t sel_r0 = std::min(m_AnchorCell.row, m_ActiveCell.row);
+    const uint64_t sel_r1 = std::max(m_AnchorCell.row, m_ActiveCell.row);
+    const size_t sel_c0 = std::min(m_AnchorCell.col, m_ActiveCell.col);
+    const size_t sel_c1 = std::max(m_AnchorCell.col, m_ActiveCell.col);
+
+    const std::string &search_query = m_Owner.currentSearchQuery;
+    const bool search_cs = m_Owner.currentSearchCaseSensitive;
+    const bool search_rx = m_Owner.currentSearchIsRegex;
+    const auto active_search_match = m_Owner.currentActiveSearchMatch;
+
+    auto draw_cell = [&](uint64_t _dr,
+                         size_t _col,
+                         const std::shared_ptr<const nc::viewer::TableRow> &_row,
+                         CGFloat _x,
+                         CGFloat _y,
+                         CGFloat _w) {
+        const NSRect cell_rect = NSMakeRect(_x, _y, _w, rh);
+        if( m_HasSelection && _dr >= sel_r0 && _dr <= sel_r1 && _col >= sel_c0 && _col <= sel_c1 ) {
+            CGContextSetFillColorWithColor(ctx, sel_fill.CGColor);
+            CGContextFillRect(ctx, cell_rect);
+        }
+
+        if( _row && _col < _row->cells.size() && !_row->cells[_col].empty() ) {
+            const auto disp = PrepareSingleLineDisplayText(_row->cells[_col]);
+            std::vector<nc::viewer::TableCellMatchRange> cell_matches;
+            nc::viewer::TableCellMatchRange active_range{};
+            const nc::viewer::TableCellMatchRange *active_ptr = nullptr;
+            if( !search_query.empty() ) {
+                cell_matches = nc::viewer::FindCellMatches(disp.utf8_display, search_query, search_cs, search_rx);
+                if( active_search_match && active_search_match->row == _dr && active_search_match->col == _col ) {
+                    active_range = {active_search_match->byte_offset, active_search_match->byte_length};
+                    active_ptr = &active_range;
+                }
+            }
+            const NSRect text_rect =
+                NSMakeRect(_x + kCellHorizPadding, _y, std::max<CGFloat>(0.0, _w - kCellHorizPadding * 2.0), rh);
+            DrawCoreTextCell(ctx,
+                             disp.ns_text,
+                             disp.utf8_display,
+                             m_Font,
+                             text_color,
+                             m_Ascent,
+                             m_Descent,
+                             text_rect,
+                             doc->IsColumnNumeric(_col),
+                             cell_matches.empty() ? nullptr : &cell_matches,
+                             active_ptr,
+                             match_bg,
+                             active_match_bg);
+        }
+
+        if( m_HasSelection && _dr == m_ActiveCell.row && _col == m_ActiveCell.col ) {
+            CGContextSetStrokeColorWithColor(ctx, active_border.CGColor);
+            CGContextSetLineWidth(ctx, 1.5);
+            CGContextStrokeRect(ctx, NSInsetRect(cell_rect, 0.75, 0.75));
+        }
+    };
+
+    // --- 1. Draw data area (clipped below header) ---
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx, CGRectMake(0.0, kHeaderHeight, bounds.size.width, bounds.size.height - kHeaderHeight));
+
+    // Fetch visible rows once for both scrollable and frozen columns.
+    std::vector<std::shared_ptr<const nc::viewer::TableRow>> visible_rows;
+    if( first_row < last_row_excl ) {
+        visible_rows.reserve(static_cast<size_t>(last_row_excl - first_row));
+        for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
+            visible_rows.push_back(doc->GetDataRow([m_Owner dataRowForDisplayRow:dr]));
+        }
+    }
+
+    // Alternating row backgrounds across entire viewport width.
+    for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
+        if( (dr & 1u) != 0 ) {
+            const CGFloat y =
+                kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
+            CGContextSetFillColorWithColor(ctx, alt_row_bg.CGColor);
+            CGContextFillRect(ctx, CGRectMake(0.0, y, bounds.size.width, rh));
+        }
+    }
+
+    // Scrollable columns (clipped to [scroll_origin_x, width]).
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx,
+                        CGRectMake(static_cast<CGFloat>(scroll_origin_x),
+                                   kHeaderHeight,
+                                   std::max<CGFloat>(0.0, bounds.size.width - static_cast<CGFloat>(scroll_origin_x)),
+                                   bounds.size.height - kHeaderHeight));
+
+    for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
+        const CGFloat y =
+            kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
+        const auto &row = visible_rows[static_cast<size_t>(dr - first_row)];
+        for( size_t c = first_vis_col; c < last_vis_col_excl; ++c ) {
+            const CGFloat x = static_cast<CGFloat>(scroll_origin_x + (m_ColOffsets[c] - frozen_w) - m_ScrollX);
+            draw_cell(dr, c, row, x, y, static_cast<CGFloat>(m_ColWidths[c]));
+        }
+        // Horizontal row gridline.
+        CGContextSetFillColorWithColor(ctx, grid_color.CGColor);
+        CGContextFillRect(
+            ctx, CGRectMake(static_cast<CGFloat>(scroll_origin_x), y + rh - hairline, bounds.size.width, hairline));
+    }
+    // Vertical gridlines for scrollable columns.
+    CGContextSetFillColorWithColor(ctx, grid_color.CGColor);
+    for( size_t c = first_vis_col; c < last_vis_col_excl; ++c ) {
+        const CGFloat edge_x =
+            static_cast<CGFloat>(scroll_origin_x + (m_ColOffsets[c + 1] - frozen_w) - m_ScrollX) - hairline;
+        CGContextFillRect(ctx, CGRectMake(edge_x, kHeaderHeight, hairline, bounds.size.height - kHeaderHeight));
+    }
+    CGContextRestoreGState(ctx);
+
+    // Frozen Column 0 (if enabled).
+    if( freeze_c0 ) {
+        const CGFloat fx = m_GutterWidth;
+        const CGFloat fw = static_cast<CGFloat>(m_ColWidths[0]);
+        for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
+            const CGFloat y =
+                kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
+            CGContextSetFillColorWithColor(ctx, ((dr & 1u) != 0 ? alt_row_bg : bg).CGColor);
+            CGContextFillRect(ctx, CGRectMake(fx, y, fw, rh));
+            draw_cell(dr, 0, visible_rows[static_cast<size_t>(dr - first_row)], fx, y, fw);
+            CGContextSetFillColorWithColor(ctx, grid_color.CGColor);
+            CGContextFillRect(ctx, CGRectMake(fx, y + rh - hairline, fw, hairline));
+        }
+        NSColor *const freeze_line = (m_ScrollX > 0.5) ? header_sep_color : grid_color;
+        CGContextSetFillColorWithColor(ctx, freeze_line.CGColor);
+        CGContextFillRect(ctx,
+                          CGRectMake(fx + fw - hairline, kHeaderHeight, hairline, bounds.size.height - kHeaderHeight));
+    }
+
+    // Frozen Row Number Gutter.
+    CGContextSetFillColorWithColor(ctx, gutter_bg.CGColor);
+    CGContextFillRect(ctx, CGRectMake(0.0, kHeaderHeight, m_GutterWidth, bounds.size.height - kHeaderHeight));
+    for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
+        const CGFloat y =
+            kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
+        if( m_HasSelection && dr >= sel_r0 && dr <= sel_r1 ) {
+            CGContextSetFillColorWithColor(ctx, [sel_color colorWithAlphaComponent:0.18].CGColor);
+            CGContextFillRect(ctx, CGRectMake(0.0, y, m_GutterWidth, rh));
+        }
+        const std::string num_utf8 = std::to_string(dr + 1);
+        NSString *const num_str = [NSString stringWithUTF8StdString:num_utf8] ?: @"";
+        const NSRect num_rect = NSMakeRect(4.0, y, std::max<CGFloat>(0.0, m_GutterWidth - 10.0), rh);
+        DrawCoreTextCell(ctx,
+                         num_str,
+                         num_utf8,
+                         m_Font,
+                         gutter_text_color,
+                         m_Ascent,
+                         m_Descent,
+                         num_rect,
+                         true,
+                         nullptr,
+                         nullptr,
+                         nil,
+                         nil);
+        CGContextSetFillColorWithColor(ctx, grid_color.CGColor);
+        CGContextFillRect(ctx, CGRectMake(0.0, y + rh - hairline, m_GutterWidth, hairline));
+    }
+    CGContextSetFillColorWithColor(ctx, header_sep_color.CGColor);
+    CGContextFillRect(
+        ctx, CGRectMake(m_GutterWidth - hairline, kHeaderHeight, hairline, bounds.size.height - kHeaderHeight));
+    CGContextRestoreGState(ctx);
+
+    // --- 2. Draw frozen column header ---
+    CGContextSetFillColorWithColor(ctx, header_bg.CGColor);
+    CGContextFillRect(ctx, CGRectMake(0.0, 0.0, bounds.size.width, kHeaderHeight));
+
+    const auto &sort = m_Owner.currentSortSpec;
+    const nc::utility::FontGeometryInfo hfi{(__bridge CTFontRef)m_HeaderFont};
+    const CGFloat h_ascent = static_cast<CGFloat>(hfi.Ascent());
+    const CGFloat h_descent = static_cast<CGFloat>(hfi.Descent());
+
+    auto draw_header_col = [&](size_t _col, CGFloat _x, CGFloat _w) {
+        std::string title = doc->ColumnHeader(_col);
+        if( sort.column == static_cast<int>(_col) )
+            title.append(sort.ascending ? " \xE2\x96\xB2" : " \xE2\x96\xBC"); // ▲ / ▼
+        NSString *const title_ns = [NSString stringWithUTF8StdString:title] ?: @"";
+        const NSRect hrect = NSMakeRect(
+            _x + kCellHorizPadding, 0.0, std::max<CGFloat>(0.0, _w - kCellHorizPadding * 2.0), kHeaderHeight);
+        DrawCoreTextCell(ctx,
+                         title_ns,
+                         title,
+                         m_HeaderFont,
+                         text_color,
+                         h_ascent,
+                         h_descent,
+                         hrect,
+                         false,
+                         nullptr,
+                         nullptr,
+                         nil,
+                         nil);
+        CGContextSetFillColorWithColor(ctx, header_sep_color.CGColor);
+        CGContextFillRect(ctx, CGRectMake(_x + _w - hairline, 3.0, hairline, kHeaderHeight - 6.0));
+    };
+
+    // Scrollable header columns.
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx,
+                        CGRectMake(static_cast<CGFloat>(scroll_origin_x),
+                                   0.0,
+                                   std::max<CGFloat>(0.0, bounds.size.width - static_cast<CGFloat>(scroll_origin_x)),
+                                   kHeaderHeight));
+    for( size_t c = first_vis_col; c < last_vis_col_excl; ++c ) {
+        const CGFloat x = static_cast<CGFloat>(scroll_origin_x + (m_ColOffsets[c] - frozen_w) - m_ScrollX);
+        draw_header_col(c, x, static_cast<CGFloat>(m_ColWidths[c]));
+    }
+    CGContextRestoreGState(ctx);
+
+    // Frozen Column 0 header.
+    if( freeze_c0 ) {
+        CGContextSetFillColorWithColor(ctx, header_bg.CGColor);
+        CGContextFillRect(ctx, CGRectMake(m_GutterWidth, 0.0, static_cast<CGFloat>(m_ColWidths[0]), kHeaderHeight));
+        draw_header_col(0, m_GutterWidth, static_cast<CGFloat>(m_ColWidths[0]));
+    }
+
+    // Top-left "#" corner cell.
+    CGContextSetFillColorWithColor(ctx, header_bg.CGColor);
+    CGContextFillRect(ctx, CGRectMake(0.0, 0.0, m_GutterWidth, kHeaderHeight));
+    DrawCoreTextCell(ctx,
+                     @"#",
+                     "#",
+                     m_HeaderFont,
+                     gutter_text_color,
+                     h_ascent,
+                     h_descent,
+                     NSMakeRect(4.0, 0.0, std::max<CGFloat>(0.0, m_GutterWidth - 10.0), kHeaderHeight),
+                     true,
+                     nullptr,
+                     nullptr,
+                     nil,
+                     nil);
+    CGContextSetFillColorWithColor(ctx, header_sep_color.CGColor);
+    CGContextFillRect(ctx, CGRectMake(m_GutterWidth - hairline, 0.0, hairline, kHeaderHeight));
+    CGContextFillRect(ctx, CGRectMake(0.0, kHeaderHeight - hairline, bounds.size.width, hairline));
+}
+
+@end
+
+// ============================================================================
+// NCViewerTableModeView: Toolbar + 2D Grid + Auto Detail Bar + Async Controller
+// ============================================================================
+@implementation NCViewerTableModeView {
+    const nc::viewer::Theme *m_Theme;
+    std::shared_ptr<nc::viewer::TableByteSource> m_Source;
+    std::string m_FilenameHint;
+    std::shared_ptr<nc::viewer::TableDocument> m_Document;
+    NSString *m_ErrorMessage;
+
+    // Active view mapping (identity when unsorted & unfiltered).
+    nc::viewer::TableSortSpec m_SortSpec;
+    nc::viewer::TableFilterSpec m_FilterSpec;
+    bool m_ViewIsIdentity;
+    std::vector<uint32_t> m_ViewRows;
+    bool m_QueryBusy;
+    NSString *m_QueryBusyText;
+
+    // Active search state.
+    std::string m_SearchQuery;
+    bool m_SearchCaseSensitive;
+    bool m_SearchIsRegex;
+    std::vector<nc::viewer::TableSearchMatch> m_SearchMatches;
+    size_t m_SearchTotalMatches;
+    bool m_SearchCapped;
+    size_t m_CurrentSearchIndex; // 0-based into m_SearchMatches
+
+    // Background execution & cancellation.
+    dispatch_queue_t m_WorkQueue;
+    uint64_t m_OpenGeneration;
+    uint64_t m_QueryGeneration;
+    uint64_t m_SearchGeneration;
+    uint64_t m_FilterDebounceGen;
+    std::shared_ptr<std::atomic<bool>> m_QueryCancel;
+    std::shared_ptr<std::atomic<bool>> m_SearchCancel;
+
+    // UI Controls.
+    NSView *m_ToolbarView;
+    ColoredSeparatorLine *m_ToolbarSep;
+    NSPopUpButton *m_DelimiterPopUp;
+    NSPopUpButton *m_EncodingPopUp;
+    NSButton *m_HeaderCheckbox;
+    NSButton *m_FreezeCol1Button;
+    NSSearchField *m_FilterField;
+    NSTextField *m_StatusLabel;
+
+    NCTableGridCanvas *m_Canvas;
+
+    NSView *m_DetailBar;
+    ColoredSeparatorLine *m_DetailSep;
+    NSTextField *m_DetailCoordLabel;
+    NSTextField *m_DetailTextField;
+    NSButton *m_DetailCopyButton;
+    NSLayoutConstraint *m_DetailBarHeightConstraint;
+    bool m_DetailBarVisible;
+
+    void (^m_OnRequestModeSwitch)(nc::viewer::ViewMode);
+    void (^m_OnFooterPositionChanged)(NSString *);
+}
+
+@synthesize onRequestModeSwitch = m_OnRequestModeSwitch;
+@synthesize onFooterPositionChanged = m_OnFooterPositionChanged;
+@synthesize detailBarVisible = m_DetailBarVisible;
+
+- (void)setOnFooterPositionChanged:(void (^)(NSString *))_callback
+{
+    m_OnFooterPositionChanged = [_callback copy];
+    [self updateFooterPosition];
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame theme:(const nc::viewer::Theme &)_theme
+{
+    self = [super initWithFrame:_frame];
+    if( self ) {
+        self.translatesAutoresizingMaskIntoConstraints = false;
+        m_Theme = &_theme;
+        m_ViewIsIdentity = true;
+        m_QueryBusy = false;
+        m_SearchCaseSensitive = false;
+        m_SearchIsRegex = false;
+        m_SearchTotalMatches = 0;
+        m_SearchCapped = false;
+        m_CurrentSearchIndex = 0;
+        m_OpenGeneration = 0;
+        m_QueryGeneration = 0;
+        m_SearchGeneration = 0;
+        m_FilterDebounceGen = 0;
+        m_DetailBarVisible = false;
+        m_QueryCancel = std::make_shared<std::atomic<bool>>(false);
+        m_SearchCancel = std::make_shared<std::atomic<bool>>(false);
+        m_WorkQueue = dispatch_queue_create("io.github.cfanmaoli.NCFork.ViewerTableWork", DISPATCH_QUEUE_SERIAL);
+
+        [self buildUI];
+        [self applyTheme];
+    }
+    return self;
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+                         file:(std::shared_ptr<nc::vfs::FileWindow>)_file
+                        theme:(const nc::viewer::Theme &)_theme
+{
+    self = [self initWithFrame:_frame theme:_theme];
+    if( self ) {
+        [self attachToNewFile:std::move(_file)];
+    }
+    return self;
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+                       source:(std::shared_ptr<nc::viewer::TableByteSource>)_source
+                 filenameHint:(std::string_view)_filename_hint
+                        theme:(const nc::viewer::Theme &)_theme
+{
+    self = [self initWithFrame:_frame theme:_theme];
+    if( self ) {
+        m_Source = std::move(_source);
+        m_FilenameHint = std::string{_filename_hint};
+        [self openCurrentSourceWithDialect:std::nullopt];
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    [self cancelBackgroundWork];
+}
+
+- (void)buildUI
+{
+    using namespace nc::viewer;
+    using namespace nc::viewer::table_view_detail;
+
+    // --- Compact Top Toolbar ---
+    m_ToolbarView = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_ToolbarView.translatesAutoresizingMaskIntoConstraints = false;
+    m_ToolbarView.wantsLayer = true;
+    [self addSubview:m_ToolbarView];
+
+    m_ToolbarSep = [[ColoredSeparatorLine alloc] initWithFrame:NSZeroRect];
+    m_ToolbarSep.translatesAutoresizingMaskIntoConstraints = false;
+    [m_ToolbarView addSubview:m_ToolbarSep];
+
+    m_DelimiterPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    m_DelimiterPopUp.translatesAutoresizingMaskIntoConstraints = false;
+    m_DelimiterPopUp.controlSize = NSControlSizeSmall;
+    m_DelimiterPopUp.font = [NSFont systemFontOfSize:11.0];
+    m_DelimiterPopUp.bordered = false;
+    m_DelimiterPopUp.toolTip = localizable::TableDelimiterTooltip();
+    NSMenu *const dmenu = [[NSMenu alloc] init];
+    [dmenu addItemWithTitle:localizable::TableDelimiterCommaTitle() action:nullptr keyEquivalent:@""].tag = ',';
+    [dmenu addItemWithTitle:localizable::TableDelimiterTabTitle() action:nullptr keyEquivalent:@""].tag = '\t';
+    [dmenu addItemWithTitle:localizable::TableDelimiterSemicolonTitle() action:nullptr keyEquivalent:@""].tag = ';';
+    [dmenu addItemWithTitle:localizable::TableDelimiterPipeTitle() action:nullptr keyEquivalent:@""].tag = '|';
+    m_DelimiterPopUp.menu = dmenu;
+    m_DelimiterPopUp.target = self;
+    m_DelimiterPopUp.action = @selector(onDelimiterPopUpChanged:);
+    [m_ToolbarView addSubview:m_DelimiterPopUp];
+
+    m_EncodingPopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:false];
+    m_EncodingPopUp.translatesAutoresizingMaskIntoConstraints = false;
+    m_EncodingPopUp.controlSize = NSControlSizeSmall;
+    m_EncodingPopUp.font = [NSFont systemFontOfSize:11.0];
+    m_EncodingPopUp.bordered = false;
+    m_EncodingPopUp.toolTip = localizable::TableEncodingTooltip();
+    NSMenu *const emenu = [[NSMenu alloc] init];
+    for( const TableEncoding enc : {TableEncoding::UTF8,
+                                    TableEncoding::GB18030,
+                                    TableEncoding::UTF16LE,
+                                    TableEncoding::UTF16BE,
+                                    TableEncoding::Windows1252,
+                                    TableEncoding::ShiftJIS,
+                                    TableEncoding::ISO8859_1} ) {
+        [emenu addItemWithTitle:EncodingDisplayName(enc) action:nullptr keyEquivalent:@""].tag =
+            static_cast<NSInteger>(enc);
+    }
+    m_EncodingPopUp.menu = emenu;
+    m_EncodingPopUp.target = self;
+    m_EncodingPopUp.action = @selector(onEncodingPopUpChanged:);
+    [m_ToolbarView addSubview:m_EncodingPopUp];
+
+    m_HeaderCheckbox = [NSButton checkboxWithTitle:localizable::TableHeaderToggleTitle()
+                                            target:self
+                                            action:@selector(onHeaderCheckboxToggled:)];
+    m_HeaderCheckbox.translatesAutoresizingMaskIntoConstraints = false;
+    m_HeaderCheckbox.controlSize = NSControlSizeSmall;
+    m_HeaderCheckbox.font = [NSFont systemFontOfSize:11.0];
+    [m_ToolbarView addSubview:m_HeaderCheckbox];
+
+    m_FreezeCol1Button = [NSButton checkboxWithTitle:localizable::TableFreezeFirstColumnTitle()
+                                              target:self
+                                              action:@selector(onFreezeCol1Toggled:)];
+    m_FreezeCol1Button.translatesAutoresizingMaskIntoConstraints = false;
+    m_FreezeCol1Button.controlSize = NSControlSizeSmall;
+    m_FreezeCol1Button.font = [NSFont systemFontOfSize:11.0];
+    [m_ToolbarView addSubview:m_FreezeCol1Button];
+
+    m_FilterField = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    m_FilterField.translatesAutoresizingMaskIntoConstraints = false;
+    m_FilterField.controlSize = NSControlSizeSmall;
+    m_FilterField.font = [NSFont systemFontOfSize:11.0];
+    m_FilterField.placeholderString = localizable::TableFilterPlaceholder();
+    m_FilterField.delegate = self;
+    m_FilterField.target = self;
+    m_FilterField.action = @selector(onFilterFieldAction:);
+    [m_ToolbarView addSubview:m_FilterField];
+
+    m_StatusLabel = [NSTextField labelWithString:@""];
+    m_StatusLabel.translatesAutoresizingMaskIntoConstraints = false;
+    m_StatusLabel.font = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightRegular];
+    m_StatusLabel.alignment = NSTextAlignmentRight;
+    m_StatusLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [m_StatusLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                            forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_ToolbarView addSubview:m_StatusLabel];
+
+    // --- 2D Virtual Grid Canvas ---
+    m_Canvas = [[NCTableGridCanvas alloc] initWithFrame:NSZeroRect owner:self];
+    [self addSubview:m_Canvas];
+
+    // --- Auto-Shown Bottom Cell Detail Bar ---
+    m_DetailBar = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_DetailBar.translatesAutoresizingMaskIntoConstraints = false;
+    m_DetailBar.wantsLayer = true;
+    m_DetailBar.clipsToBounds = true;
+    m_DetailBar.hidden = true;
+    [self addSubview:m_DetailBar];
+
+    m_DetailSep = [[ColoredSeparatorLine alloc] initWithFrame:NSZeroRect];
+    m_DetailSep.translatesAutoresizingMaskIntoConstraints = false;
+    [m_DetailBar addSubview:m_DetailSep];
+
+    m_DetailCoordLabel = [NSTextField labelWithString:@""];
+    m_DetailCoordLabel.translatesAutoresizingMaskIntoConstraints = false;
+    m_DetailCoordLabel.font = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightMedium];
+    [m_DetailCoordLabel setContentHuggingPriority:NSLayoutPriorityRequired
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_DetailCoordLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                                 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_DetailBar addSubview:m_DetailCoordLabel];
+
+    m_DetailTextField = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    m_DetailTextField.translatesAutoresizingMaskIntoConstraints = false;
+    m_DetailTextField.editable = false;
+    m_DetailTextField.selectable = true;
+    m_DetailTextField.bordered = false;
+    m_DetailTextField.drawsBackground = false;
+    m_DetailTextField.usesSingleLineMode = true;
+    m_DetailTextField.lineBreakMode = NSLineBreakByTruncatingTail;
+    m_DetailTextField.font = [NSFont monospacedSystemFontOfSize:11.5 weight:NSFontWeightRegular];
+    [m_DetailTextField setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                                forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_DetailBar addSubview:m_DetailTextField];
+
+    m_DetailCopyButton = [NSButton buttonWithTitle:localizable::TableDetailCopyTitle()
+                                            target:self
+                                            action:@selector(onDetailCopyClicked:)];
+    m_DetailCopyButton.translatesAutoresizingMaskIntoConstraints = false;
+    m_DetailCopyButton.controlSize = NSControlSizeSmall;
+    m_DetailCopyButton.bezelStyle = NSBezelStyleRecessed;
+    [m_DetailCopyButton setContentHuggingPriority:NSLayoutPriorityRequired
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [m_DetailBar addSubview:m_DetailCopyButton];
+
+    m_DetailBarHeightConstraint = [m_DetailBar.heightAnchor constraintEqualToConstant:0.0];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [m_ToolbarView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_ToolbarView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [m_ToolbarView.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [m_ToolbarView.heightAnchor constraintEqualToConstant:kToolbarHeight],
+
+        [m_ToolbarSep.leadingAnchor constraintEqualToAnchor:m_ToolbarView.leadingAnchor],
+        [m_ToolbarSep.trailingAnchor constraintEqualToAnchor:m_ToolbarView.trailingAnchor],
+        [m_ToolbarSep.bottomAnchor constraintEqualToAnchor:m_ToolbarView.bottomAnchor],
+        [m_ToolbarSep.heightAnchor constraintEqualToConstant:1.0],
+
+        [m_DelimiterPopUp.leadingAnchor constraintEqualToAnchor:m_ToolbarView.leadingAnchor constant:6.0],
+        [m_DelimiterPopUp.centerYAnchor constraintEqualToAnchor:m_ToolbarView.centerYAnchor],
+
+        [m_EncodingPopUp.leadingAnchor constraintEqualToAnchor:m_DelimiterPopUp.trailingAnchor constant:4.0],
+        [m_EncodingPopUp.centerYAnchor constraintEqualToAnchor:m_ToolbarView.centerYAnchor],
+
+        [m_HeaderCheckbox.leadingAnchor constraintEqualToAnchor:m_EncodingPopUp.trailingAnchor constant:8.0],
+        [m_HeaderCheckbox.centerYAnchor constraintEqualToAnchor:m_ToolbarView.centerYAnchor],
+
+        [m_FreezeCol1Button.leadingAnchor constraintEqualToAnchor:m_HeaderCheckbox.trailingAnchor constant:8.0],
+        [m_FreezeCol1Button.centerYAnchor constraintEqualToAnchor:m_ToolbarView.centerYAnchor],
+
+        [m_FilterField.leadingAnchor constraintEqualToAnchor:m_FreezeCol1Button.trailingAnchor constant:10.0],
+        [m_FilterField.centerYAnchor constraintEqualToAnchor:m_ToolbarView.centerYAnchor],
+        [m_FilterField.widthAnchor constraintGreaterThanOrEqualToConstant:120.0],
+        [m_FilterField.widthAnchor constraintLessThanOrEqualToConstant:220.0],
+
+        [m_StatusLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:m_FilterField.trailingAnchor constant:8.0],
+        [m_StatusLabel.trailingAnchor constraintEqualToAnchor:m_ToolbarView.trailingAnchor constant:-10.0],
+        [m_StatusLabel.centerYAnchor constraintEqualToAnchor:m_ToolbarView.centerYAnchor],
+
+        [m_Canvas.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_Canvas.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [m_Canvas.topAnchor constraintEqualToAnchor:m_ToolbarView.bottomAnchor],
+        [m_Canvas.bottomAnchor constraintEqualToAnchor:m_DetailBar.topAnchor],
+
+        [m_DetailBar.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_DetailBar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [m_DetailBar.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        m_DetailBarHeightConstraint,
+
+        [m_DetailSep.leadingAnchor constraintEqualToAnchor:m_DetailBar.leadingAnchor],
+        [m_DetailSep.trailingAnchor constraintEqualToAnchor:m_DetailBar.trailingAnchor],
+        [m_DetailSep.topAnchor constraintEqualToAnchor:m_DetailBar.topAnchor],
+        [m_DetailSep.heightAnchor constraintEqualToConstant:1.0],
+
+        [m_DetailCoordLabel.leadingAnchor constraintEqualToAnchor:m_DetailBar.leadingAnchor constant:8.0],
+        [m_DetailCoordLabel.centerYAnchor constraintEqualToAnchor:m_DetailBar.centerYAnchor],
+
+        [m_DetailTextField.leadingAnchor constraintEqualToAnchor:m_DetailCoordLabel.trailingAnchor constant:8.0],
+        [m_DetailTextField.trailingAnchor constraintEqualToAnchor:m_DetailCopyButton.leadingAnchor constant:-8.0],
+        [m_DetailTextField.centerYAnchor constraintEqualToAnchor:m_DetailBar.centerYAnchor],
+
+        [m_DetailCopyButton.trailingAnchor constraintEqualToAnchor:m_DetailBar.trailingAnchor constant:-8.0],
+        [m_DetailCopyButton.centerYAnchor constraintEqualToAnchor:m_DetailBar.centerYAnchor],
+    ]];
+}
+
+- (void)applyTheme
+{
+    using namespace nc::viewer::table_view_detail;
+    NSColor *const bg = m_Theme ? m_Theme->ViewerBackgroundColor() : NSColor.textBackgroundColor;
+    NSColor *const fg = m_Theme ? m_Theme->TextColor() : NSColor.labelColor;
+    const bool is_dark = IsDarkColor(bg);
+    NSColor *const contrast = is_dark ? NSColor.whiteColor : NSColor.blackColor;
+    NSColor *const bar_bg = BlendColors(bg, contrast, is_dark ? 0.05 : 0.045);
+    NSColor *const sep = BlendColors(bg, contrast, is_dark ? 0.16 : 0.14);
+    NSColor *const secondary = BlendColors(fg, bg, 0.35);
+
+    m_ToolbarView.layer.backgroundColor = bar_bg.CGColor;
+    m_ToolbarSep.borderColor = sep;
+    m_StatusLabel.textColor = secondary;
+    m_DelimiterPopUp.contentTintColor = fg;
+    m_EncodingPopUp.contentTintColor = fg;
+
+    m_DetailBar.layer.backgroundColor = bar_bg.CGColor;
+    m_DetailSep.borderColor = sep;
+    m_DetailCoordLabel.textColor = secondary;
+    m_DetailTextField.textColor = fg;
+
+    [m_Canvas rebuildFontsAndTheme];
+}
+
+- (void)themeHasChanged
+{
+    [self applyTheme];
+}
+
+- (void)cancelBackgroundWork
+{
+    ++m_OpenGeneration;
+    ++m_QueryGeneration;
+    ++m_SearchGeneration;
+    ++m_FilterDebounceGen;
+    if( m_QueryCancel )
+        m_QueryCancel->store(true, std::memory_order_release);
+    if( m_SearchCancel )
+        m_SearchCancel->store(true, std::memory_order_release);
+    if( m_Document ) {
+        m_Document->CancelBackgroundIndexing();
+        m_Document->WaitForBackgroundIndexing();
+    }
+}
+
+- (void)attachToNewFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
+{
+    [self cancelBackgroundWork];
+    m_Document.reset();
+    m_Source.reset();
+    m_ErrorMessage = nil;
+    m_SortSpec = {};
+    m_FilterSpec = {};
+    m_ViewIsIdentity = true;
+    m_ViewRows.clear();
+    m_QueryBusy = false;
+    m_QueryBusyText = nil;
+    m_FilterField.stringValue = @"";
+    [self clearSearchInternal];
+
+    if( !_file || !_file->FileOpened() || !_file->File() ) {
+        [m_Canvas resetScrollAndSelection];
+        [self updateStatusLabel];
+        return;
+    }
+
+    const std::string path = _file->File()->Path() ?: "";
+    m_FilenameHint = path;
+
+    const auto src_exp = nc::viewer::MakeVFSTableByteSource(_file);
+    if( !src_exp ) {
+        m_ErrorMessage = nc::viewer::localizable::TableStatusErrorTitle();
+        [m_Canvas resetScrollAndSelection];
+        [self updateStatusLabel];
+        return;
+    }
+
+    m_Source = *src_exp;
+    [self openCurrentSourceWithDialect:std::nullopt];
+}
+
+- (void)openCurrentSourceWithDialect:(std::optional<nc::viewer::TableDialect>)_override
+{
+    if( m_Document ) {
+        m_Document->CancelBackgroundIndexing();
+        m_Document->WaitForBackgroundIndexing();
+        m_Document.reset();
+    }
+    ++m_OpenGeneration;
+    const uint64_t open_gen = m_OpenGeneration;
+
+    m_ErrorMessage = nil;
+    m_SortSpec = {};
+    m_ViewIsIdentity = true;
+    m_ViewRows.clear();
+    m_QueryBusy = false;
+    m_QueryBusyText = nil;
+    [self clearSearchInternal];
+
+    if( !m_Source ) {
+        [m_Canvas resetScrollAndSelection];
+        [self updateStatusLabel];
+        return;
+    }
+
+    const auto doc_exp = nc::viewer::TableDocument::Open(m_Source, m_FilenameHint, _override);
+    if( !doc_exp ) {
+        m_ErrorMessage = nc::viewer::localizable::TableStatusErrorTitle();
+        [m_Canvas resetScrollAndSelection];
+        [self updateStatusLabel];
+        return;
+    }
+
+    m_Document = *doc_exp;
+    [self syncToolbarFromDialect];
+    [m_Canvas resetScrollAndSelection];
+    [self updateStatusLabel];
+    [self updateFooterPosition];
+
+    __weak NCViewerTableModeView *const weak_self = self;
+    m_Document->StartBackgroundIndexing([weak_self, open_gen](const nc::viewer::TableIndexProgress &_prog) {
+        dispatch_to_main_queue([weak_self, open_gen, _prog] {
+            NCViewerTableModeView *const strong_self = weak_self;
+            if( !strong_self || strong_self->m_OpenGeneration != open_gen )
+                return;
+            [strong_self->m_Canvas reloadGeometryForDocument];
+            [strong_self updateStatusLabel];
+            [strong_self updateFooterPosition];
+            if( _prog.complete && (strong_self->m_SortSpec.column >= 0 || strong_self->m_FilterSpec.Active()) )
+                [strong_self rebuildActiveViewAsync];
+        });
+    });
+
+    if( m_FilterSpec.Active() )
+        [self rebuildActiveViewAsync];
+}
+
+- (void)syncToolbarFromDialect
+{
+    if( !m_Document )
+        return;
+    const auto d = m_Document->Dialect();
+    [m_DelimiterPopUp selectItemWithTag:static_cast<NSInteger>(static_cast<unsigned char>(d.delimiter))];
+    [m_EncodingPopUp selectItemWithTag:static_cast<NSInteger>(d.encoding)];
+    m_HeaderCheckbox.state = d.has_header ? NSControlStateValueOn : NSControlStateValueOff;
+    m_FreezeCol1Button.state = m_Canvas.freezeFirstColumn ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+- (void)updateStatusLabel
+{
+    using namespace nc::viewer;
+    if( m_ErrorMessage.length > 0 ) {
+        m_StatusLabel.stringValue = m_ErrorMessage;
+        return;
+    }
+    if( !m_Document ) {
+        m_StatusLabel.stringValue = @"";
+        return;
+    }
+    if( m_QueryBusy && m_QueryBusyText.length > 0 ) {
+        m_StatusLabel.stringValue = m_QueryBusyText;
+        return;
+    }
+    const auto prog = m_Document->IndexProgress();
+    const uint64_t total_data = m_Document->DataRowCount();
+    const size_t cols = m_Document->ColumnCount();
+    if( !prog.complete && prog.total_bytes > 0 ) {
+        const int pct = static_cast<int>(std::clamp(
+            100.0 * static_cast<double>(prog.indexed_bytes) / static_cast<double>(prog.total_bytes), 0.0, 99.0));
+        m_StatusLabel.stringValue = [NSString stringWithFormat:localizable::TableStatusIndexingFormat(),
+                                                               static_cast<unsigned long long>(total_data),
+                                                               pct];
+        return;
+    }
+    if( !m_ViewIsIdentity && m_FilterSpec.Active() ) {
+        m_StatusLabel.stringValue = [NSString stringWithFormat:localizable::TableStatusFilteredFormat(),
+                                                               static_cast<unsigned long long>(m_ViewRows.size()),
+                                                               static_cast<unsigned long long>(total_data),
+                                                               cols];
+        return;
+    }
+    m_StatusLabel.stringValue = [NSString
+        stringWithFormat:localizable::TableStatusRowsColsFormat(), static_cast<unsigned long long>(total_data), cols];
+}
+
+- (void)updateFooterPosition
+{
+    if( !m_OnFooterPositionChanged )
+        return;
+    const uint64_t total = [self displayRowCountInternal];
+    if( total == 0 ) {
+        m_OnFooterPositionChanged(@"");
+        return;
+    }
+    const uint64_t cur_row = m_Canvas.hasSelection ? (m_Canvas.activeCell.row + 1) : (m_Canvas.topRow + 1);
+    NSString *const text = [NSString stringWithFormat:nc::viewer::localizable::TableFooterPositionFormat(),
+                                                      static_cast<unsigned long long>(std::min(cur_row, total)),
+                                                      static_cast<unsigned long long>(total)];
+    m_OnFooterPositionChanged(text);
+}
+
+- (void)updateDetailBar
+{
+    if( !m_Document || !m_Canvas.hasSelection || [self displayRowCountInternal] == 0 ) {
+        [self setDetailBarShown:false coord:@"" text:@""];
+        return;
+    }
+    const auto cell = m_Canvas.activeCell;
+    const bool truncated = [m_Canvas isCellTextTruncatedAtRow:cell.row col:cell.col];
+    if( !truncated ) {
+        [self setDetailBarShown:false coord:@"" text:@""];
+        return;
+    }
+    const std::string full = m_Document->GetFullCellText([self dataRowForDisplayRow:cell.row], cell.col);
+    const std::string hdr = m_Document->ColumnHeader(cell.col);
+    NSString *const hdr_ns = [NSString stringWithUTF8StdString:hdr] ?: @"";
+    NSString *const coord = [NSString
+        stringWithFormat:@"R%llu · C%zu (%@)", static_cast<unsigned long long>(cell.row + 1), cell.col + 1, hdr_ns];
+    NSString *const full_ns = [NSString stringWithUTF8StdString:full] ?: @"";
+    [self setDetailBarShown:true coord:coord text:full_ns];
+}
+
+- (void)setDetailBarShown:(bool)_shown coord:(NSString *)_coord text:(NSString *)_text
+{
+    m_DetailBarVisible = _shown;
+    m_DetailBar.hidden = !_shown;
+    m_DetailBarHeightConstraint.constant = _shown ? nc::viewer::table_view_detail::kDetailBarHeight : 0.0;
+    m_DetailCoordLabel.stringValue = _coord ?: @"";
+    m_DetailTextField.stringValue = _text ?: @"";
+}
+
+// --- Toolbar Actions & Public Setters ---
+- (void)onDelimiterPopUpChanged:(NSPopUpButton *)_sender
+{
+    [self setDelimiter:static_cast<char>(_sender.selectedTag)];
+}
+
+- (void)onEncodingPopUpChanged:(NSPopUpButton *)_sender
+{
+    [self setTableEncoding:static_cast<nc::viewer::TableEncoding>(_sender.selectedTag)];
+}
+
+- (void)onHeaderCheckboxToggled:(NSButton *)_sender
+{
+    [self setHasHeader:_sender.state == NSControlStateValueOn];
+}
+
+- (void)onFreezeCol1Toggled:(NSButton *)_sender
+{
+    [self setFreezeFirstColumn:_sender.state == NSControlStateValueOn];
+}
+
+- (void)onDetailCopyClicked:(id) [[maybe_unused]] _sender
+{
+    if( m_DetailTextField.stringValue.length == 0 )
+        return;
+    NSPasteboard *const pb = NSPasteboard.generalPasteboard;
+    [pb clearContents];
+    [pb setString:m_DetailTextField.stringValue forType:NSPasteboardTypeString];
+}
+
+- (void)setDelimiter:(char)_delimiter
+{
+    if( !m_Document || m_Document->Dialect().delimiter == _delimiter )
+        return;
+    auto d = m_Document->Dialect();
+    d.delimiter = _delimiter;
+    [self openCurrentSourceWithDialect:d];
+}
+
+- (void)setTableEncoding:(nc::viewer::TableEncoding)_encoding
+{
+    if( !m_Document || m_Document->Dialect().encoding == _encoding )
+        return;
+    auto d = m_Document->Dialect();
+    d.encoding = _encoding;
+    d.bom_bytes = 0; // Recomputed in TableDocument::Open if matching BOM exists.
+    [self openCurrentSourceWithDialect:d];
+}
+
+- (void)setHasHeader:(bool)_has_header
+{
+    if( !m_Document || m_Document->Dialect().has_header == _has_header )
+        return;
+    m_Document->SetHasHeader(_has_header);
+    [self syncToolbarFromDialect];
+    if( !m_ViewIsIdentity ) {
+        [self rebuildActiveViewAsync];
+    }
+    else {
+        [m_Canvas reloadGeometryForDocument];
+        [self updateStatusLabel];
+        [self updateFooterPosition];
+        [self updateDetailBar];
+    }
+}
+
+- (void)setFreezeFirstColumn:(bool)_freeze
+{
+    m_Canvas.freezeFirstColumn = _freeze;
+    m_FreezeCol1Button.state = _freeze ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+- (bool)freezeFirstColumn
+{
+    return m_Canvas.freezeFirstColumn;
+}
+
+- (void)setFilterQuery:(NSString *)_query
+{
+    const std::string q = (_query != nil && _query.UTF8String != nullptr) ? _query.UTF8String : "";
+    if( m_FilterSpec.query == q )
+        return;
+    m_FilterSpec.query = q;
+    m_FilterSpec.case_sensitive = false;
+    m_FilterSpec.is_regex = false;
+    if( ![m_FilterField.stringValue isEqualToString:(_query ?: @"")] )
+        m_FilterField.stringValue = _query ?: @"";
+    [self rebuildActiveViewAsync];
+}
+
+- (void)onFilterFieldAction:(id) [[maybe_unused]] _sender
+{
+    ++m_FilterDebounceGen;
+    [self setFilterQuery:m_FilterField.stringValue ?: @""];
+}
+
+- (void)controlTextDidChange:(NSNotification *)_notification
+{
+    if( _notification.object != m_FilterField )
+        return;
+    const uint64_t gen = ++m_FilterDebounceGen;
+    NSString *const query = [m_FilterField.stringValue copy] ?: @"";
+    __weak NCViewerTableModeView *const weak_self = self;
+    dispatch_to_main_queue_after(std::chrono::milliseconds{120}, [weak_self, gen, query] {
+        NCViewerTableModeView *const strong_self = weak_self;
+        if( !strong_self || strong_self->m_FilterDebounceGen != gen )
+            return;
+        [strong_self setFilterQuery:query];
+    });
+}
+
+- (void)toggleSortForColumn:(size_t)_col
+{
+    if( !m_Document || _col >= m_Document->ColumnCount() )
+        return;
+    const int col_i = static_cast<int>(_col);
+    if( m_SortSpec.column != col_i ) {
+        m_SortSpec.column = col_i;
+        m_SortSpec.ascending = true;
+    }
+    else if( m_SortSpec.ascending ) {
+        m_SortSpec.ascending = false;
+    }
+    else {
+        m_SortSpec.column = -1;
+        m_SortSpec.ascending = true;
+    }
+    [self rebuildActiveViewAsync];
+}
+
+- (void)rebuildActiveViewAsync
+{
+    if( m_QueryCancel )
+        m_QueryCancel->store(true, std::memory_order_release);
+
+    const uint64_t qgen = ++m_QueryGeneration;
+    if( !m_Document )
+        return;
+
+    if( m_SortSpec.column < 0 && !m_FilterSpec.Active() ) {
+        m_ViewIsIdentity = true;
+        m_ViewRows.clear();
+        m_QueryBusy = false;
+        m_QueryBusyText = nil;
+        [m_Canvas clampScrollAndSyncScrollbars];
+        [self updateStatusLabel];
+        [self updateFooterPosition];
+        [self updateDetailBar];
+        [m_Canvas setNeedsDisplay:true];
+        return;
+    }
+
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_QueryCancel = cancel;
+    m_QueryBusy = true;
+    m_QueryBusyText = m_SortSpec.column >= 0 ? nc::viewer::localizable::TableStatusSorting()
+                                             : nc::viewer::localizable::TableStatusFiltering();
+    [self updateStatusLabel];
+
+    const auto doc = m_Document;
+    const auto sort_spec = m_SortSpec;
+    const auto filter_spec = m_FilterSpec;
+    const uint64_t open_gen = m_OpenGeneration;
+    __weak NCViewerTableModeView *const weak_self = self;
+
+    dispatch_async(m_WorkQueue, ^{
+      auto result = doc->BuildView(sort_spec, filter_spec, *cancel);
+      if( result.cancelled )
+          return;
+      auto shared_res = std::make_shared<nc::viewer::TableViewResult>(std::move(result));
+      dispatch_to_main_queue([weak_self, open_gen, qgen, shared_res] {
+          NCViewerTableModeView *const strong_self = weak_self;
+          if( !strong_self || strong_self->m_OpenGeneration != open_gen || strong_self->m_QueryGeneration != qgen )
+              return;
+          strong_self->m_QueryBusy = false;
+          strong_self->m_QueryBusyText = nil;
+          strong_self->m_ViewIsIdentity = shared_res->is_identity;
+          strong_self->m_ViewRows = std::move(shared_res->row_indices);
+          [strong_self->m_Canvas scrollToDisplayRow:0];
+          [strong_self->m_Canvas clampScrollAndSyncScrollbars];
+          [strong_self updateStatusLabel];
+          [strong_self updateFooterPosition];
+          [strong_self updateDetailBar];
+          [strong_self->m_Canvas setNeedsDisplay:true];
+      });
+    });
+}
+
+// --- Integrated Search (⌘F) ---
+- (void)clearSearchInternal
+{
+    ++m_SearchGeneration;
+    if( m_SearchCancel )
+        m_SearchCancel->store(true, std::memory_order_release);
+    m_SearchQuery.clear();
+    m_SearchMatches.clear();
+    m_SearchTotalMatches = 0;
+    m_SearchCapped = false;
+    m_CurrentSearchIndex = 0;
+}
+
+- (void)clearSearch
+{
+    [self clearSearchInternal];
+    [m_Canvas setNeedsDisplay:true];
+}
+
+- (void)setSearchQuery:(NSString *)_query
+         caseSensitive:(bool)_case_sensitive
+               isRegex:(bool)_is_regex
+            completion:(void (^)(size_t, size_t, bool, bool, NSString *))_completion
+{
+    [self clearSearchInternal];
+    const std::string q = (_query != nil && _query.UTF8String != nullptr) ? _query.UTF8String : "";
+    if( q.empty() || !m_Document ) {
+        [m_Canvas setNeedsDisplay:true];
+        if( _completion )
+            _completion(0, 0, false, false, nil);
+        return;
+    }
+
+    m_SearchQuery = q;
+    m_SearchCaseSensitive = _case_sensitive;
+    m_SearchIsRegex = _is_regex;
+
+    const uint64_t sgen = ++m_SearchGeneration;
+    const uint64_t open_gen = m_OpenGeneration;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_SearchCancel = cancel;
+
+    const auto doc = m_Document;
+    const bool use_identity = m_ViewIsIdentity;
+    auto view_rows_copy = std::make_shared<std::vector<uint32_t>>(m_ViewRows);
+    void (^completion_copy)(size_t, size_t, bool, bool, NSString *) = [_completion copy];
+    __weak NCViewerTableModeView *const weak_self = self;
+
+    dispatch_async(m_WorkQueue, ^{
+      auto res = doc->SearchCells(q, _case_sensitive, _is_regex, *view_rows_copy, use_identity, *cancel);
+      if( res.cancelled )
+          return;
+      auto shared_res = std::make_shared<nc::viewer::TableSearchResult>(std::move(res));
+      dispatch_to_main_queue([weak_self, open_gen, sgen, shared_res, completion_copy] {
+          NCViewerTableModeView *const strong_self = weak_self;
+          if( !strong_self || strong_self->m_OpenGeneration != open_gen || strong_self->m_SearchGeneration != sgen )
+              return;
+          if( shared_res->invalid_regex ) {
+              strong_self->m_SearchMatches.clear();
+              strong_self->m_SearchTotalMatches = 0;
+              strong_self->m_SearchCapped = false;
+              [strong_self->m_Canvas setNeedsDisplay:true];
+              if( completion_copy ) {
+                  NSString *const err = [NSString stringWithUTF8StdString:shared_res->error_message] ?: @"";
+                  completion_copy(0, 0, false, true, err);
+              }
+              return;
+          }
+          strong_self->m_SearchMatches = std::move(shared_res->matches);
+          strong_self->m_SearchTotalMatches = shared_res->total_matches;
+          strong_self->m_SearchCapped = shared_res->capped;
+          strong_self->m_CurrentSearchIndex = 0;
+
+          if( !strong_self->m_SearchMatches.empty() ) {
+              const auto &m = strong_self->m_SearchMatches[0];
+              [strong_self->m_Canvas selectCell:{m.row, m.col}];
+          }
+          [strong_self->m_Canvas setNeedsDisplay:true];
+          if( completion_copy ) {
+              const size_t idx_1based = strong_self->m_SearchMatches.empty() ? 0 : 1;
+              completion_copy(idx_1based, strong_self->m_SearchTotalMatches, strong_self->m_SearchCapped, false, nil);
+          }
+      });
+    });
+}
+
+- (void)navigateSearchMatchForward:(bool)_forward completion:(void (^)(size_t, size_t, bool))_completion
+{
+    if( m_SearchMatches.empty() ) {
+        if( _completion )
+            _completion(0, 0, false);
+        return;
+    }
+    if( _forward )
+        m_CurrentSearchIndex = (m_CurrentSearchIndex + 1) % m_SearchMatches.size();
+    else
+        m_CurrentSearchIndex = (m_CurrentSearchIndex + m_SearchMatches.size() - 1) % m_SearchMatches.size();
+
+    const auto &m = m_SearchMatches[m_CurrentSearchIndex];
+    [m_Canvas selectCell:{m.row, m.col}];
+    [m_Canvas setNeedsDisplay:true];
+    if( _completion )
+        _completion(m_CurrentSearchIndex + 1, m_SearchTotalMatches, m_SearchCapped);
+}
+
+// --- Canvas callbacks & accessors ---
+- (void)canvasDidClickHeaderColumn:(size_t)_col
+{
+    [self toggleSortForColumn:_col];
+}
+
+- (void)canvasDidSelectionChange
+{
+    [self updateFooterPosition];
+    [self updateDetailBar];
+}
+
+- (void)canvasDidScroll
+{
+    [self updateFooterPosition];
+}
+
+- (void)canvasRequestViewAsText
+{
+    if( m_OnRequestModeSwitch )
+        m_OnRequestModeSwitch(nc::viewer::ViewMode::Text);
+}
+
+- (const nc::viewer::Theme *)viewerTheme
+{
+    return m_Theme;
+}
+
+- (std::shared_ptr<nc::viewer::TableDocument>)currentDocument
+{
+    return m_Document;
+}
+
+- (uint64_t)dataRowForDisplayRow:(uint64_t)_display_row
+{
+    if( m_ViewIsIdentity )
+        return _display_row;
+    if( _display_row < m_ViewRows.size() )
+        return m_ViewRows[static_cast<size_t>(_display_row)];
+    return 0;
+}
+
+- (uint64_t)displayRowCountInternal
+{
+    if( !m_Document )
+        return 0;
+    return m_ViewIsIdentity ? m_Document->DataRowCount() : static_cast<uint64_t>(m_ViewRows.size());
+}
+
+- (const nc::viewer::TableSortSpec &)currentSortSpec
+{
+    return m_SortSpec;
+}
+
+- (const std::string &)currentSearchQuery
+{
+    return m_SearchQuery;
+}
+
+- (bool)currentSearchCaseSensitive
+{
+    return m_SearchCaseSensitive;
+}
+
+- (bool)currentSearchIsRegex
+{
+    return m_SearchIsRegex;
+}
+
+- (std::optional<nc::viewer::TableSearchMatch>)currentActiveSearchMatch
+{
+    if( m_CurrentSearchIndex < m_SearchMatches.size() )
+        return m_SearchMatches[m_CurrentSearchIndex];
+    return std::nullopt;
+}
+
+- (NSString *)emptyOrErrorMessage
+{
+    return m_ErrorMessage;
+}
+
+// --- Public forwarded properties & methods ---
+- (NSResponder *)keyboardResponder
+{
+    return m_Canvas;
+}
+
+- (uint64_t)displayRowCount
+{
+    return [self displayRowCountInternal];
+}
+
+- (size_t)columnCount
+{
+    return m_Document ? m_Document->ColumnCount() : 0;
+}
+
+- (nc::viewer::TableDialect)dialect
+{
+    return m_Document ? m_Document->Dialect() : nc::viewer::TableDialect{};
+}
+
+- (nc::viewer::TableSortSpec)sortSpec
+{
+    return m_SortSpec;
+}
+
+- (nc::viewer::TableCellCoord)activeCell
+{
+    return m_Canvas.activeCell;
+}
+
+- (bool)hasSelection
+{
+    return m_Canvas.hasSelection;
+}
+
+- (NSString *)detailBarText
+{
+    return m_DetailTextField.stringValue ?: @"";
+}
+
+- (NSView *)gridCanvas
+{
+    return m_Canvas;
+}
+
+- (void)scrollToRow:(uint64_t)_display_row
+{
+    [m_Canvas scrollToDisplayRow:_display_row];
+}
+
+- (void)scrollToVerticalFraction:(double)_fraction
+{
+    [m_Canvas scrollToVerticalFraction:_fraction];
+}
+
+- (double)columnWidthAt:(size_t)_col
+{
+    return [m_Canvas columnWidthAt:_col];
+}
+
+- (void)autoFitColumn:(size_t)_col
+{
+    [m_Canvas autoFitColumn:_col];
+}
+
+- (void)selectCellRow:(uint64_t)_row col:(size_t)_col
+{
+    [m_Canvas selectCell:{_row, _col}];
+}
+
+- (void)selectRangeFromRow:(uint64_t)_r0 col:(size_t)_c0 toRow:(uint64_t)_r1 col:(size_t)_c1
+{
+    [m_Canvas selectRangeFrom:{_r0, _c0} to:{_r1, _c1}];
+}
+
+- (NSString *)copySelectionAsTSVString
+{
+    return [m_Canvas copySelectionAsTSVString];
+}
+
+- (NSString *)copySelectionAsCSVString
+{
+    return [m_Canvas copySelectionAsCSVString];
+}
+
+- (void)copy:(id)_sender
+{
+    [m_Canvas copy:_sender];
+}
+
+- (bool)isAtTheBeginning
+{
+    return m_Canvas.topRow == 0;
+}
+
+- (bool)isAtTheEnd
+{
+    const uint64_t total = [self displayRowCountInternal];
+    return total == 0 || m_Canvas.topRow + 1 >= total;
+}
+
+@end

@@ -30,6 +30,7 @@ TEST_CASE(PREFIX "classifies action scopes accurately")
     CHECK(ScopeForAction("viewer.toggle_hex") == HotkeyScope::ViewerFocused);
     CHECK(ScopeForAction("viewer.toggle_preview") == HotkeyScope::ViewerFocused);
     CHECK(ScopeForAction("viewer.toggle_archive") == HotkeyScope::ViewerFocused);
+    CHECK(ScopeForAction("viewer.toggle_table") == HotkeyScope::ViewerFocused);
     CHECK(ScopeForAction("viewer.show_goto") == HotkeyScope::ViewerFocused);
     CHECK(ScopeForAction("viewer.refresh") == HotkeyScope::ViewerFocused);
 

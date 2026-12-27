@@ -8,6 +8,7 @@
 #include "HexModeProcessing.cpp"
 #include "History.cpp"
 #include "Log.cpp"
+#include "TableDocument.cpp"
 #include "TextModeFrame.cpp"
 #include "TextModeIndexedTextLine.cpp"
 #include "TextModeWorkingSet.cpp"

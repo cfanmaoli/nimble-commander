@@ -39,17 +39,23 @@ std::string FileTypeExtension(std::string_view _path)
     return ASCIILowercase(utility::PathManip::Extension(name));
 }
 
+bool IsKnownTableExtension(std::string_view _ext) noexcept
+{
+    static constexpr std::array<std::string_view, 3> exts{"csv", "tab", "tsv"};
+    static_assert(std::ranges::is_sorted(exts));
+    return std::ranges::binary_search(exts, _ext);
+}
+
 bool IsKnownTextExtension(std::string_view _ext) noexcept
 {
     // Sorted for binary_search. Includes extensions like "ts"/"mts"/"cts" whose macOS UTI
     // can resolve to public.mpeg-2-transport-stream (audiovisual-content).
-    static constexpr std::array<std::string_view, 63> exts{
-        "bash",     "c",         "cc",         "cfg",   "cjs",   "cmake", "conf", "cpp", "css",      "csv", "cts",
-        "cxx",      "diff",      "dockerfile", "go",    "h",     "hh",    "hpp",  "htm", "html",     "hxx", "ini",
-        "java",     "js",        "json",       "jsonc", "jsx",   "log",   "lua",  "m",   "markdown", "md",  "mjs",
-        "mk",       "mm",        "mts",        "patch", "plist", "py",    "pyi",  "pyw", "qmd",      "r",   "rs",
-        "rst",      "scss",      "sh",         "sql",   "swift", "tab",   "toml", "ts",  "tsv",      "tsx", "txt",
-        "xcconfig", "xcstrings", "xml",        "yaml",  "yml",   "zig",   "zon",  "zsh",
+    static constexpr std::array<std::string_view, 60> exts{
+        "bash",       "c",   "cc",  "cfg", "cjs",      "cmake",     "conf", "cpp",  "css",  "cts",  "cxx", "diff",
+        "dockerfile", "go",  "h",   "hh",  "hpp",      "htm",       "html", "hxx",  "ini",  "java", "js",  "json",
+        "jsonc",      "jsx", "log", "lua", "m",        "markdown",  "md",   "mjs",  "mk",   "mm",   "mts", "patch",
+        "plist",      "py",  "pyi", "pyw", "qmd",      "r",         "rs",   "rst",  "scss", "sh",   "sql", "swift",
+        "toml",       "ts",  "tsx", "txt", "xcconfig", "xcstrings", "xml",  "yaml", "yml",  "zig",  "zon", "zsh",
     };
     static_assert(std::ranges::is_sorted(exts));
     return std::ranges::binary_search(exts, _ext);
@@ -163,6 +169,9 @@ FileTypeGroup ClassifyViewerFileType(std::string_view _path, bool _has_syntax_hi
         if( IsKnownArchiveExtension(extension) )
             return FileTypeGroup::Archive;
 
+        if( IsKnownTableExtension(extension) )
+            return FileTypeGroup::Table;
+
         if( _has_syntax_highlighting || IsKnownTextExtension(extension) )
             return FileTypeGroup::Text;
 
@@ -199,6 +208,8 @@ std::optional<ViewMode> DefaultModeForFileType(std::string_view _path,
     switch( ClassifyViewerFileType(_path, _has_syntax_highlighting) ) {
         case FileTypeGroup::Text:
             return ViewMode::Text;
+        case FileTypeGroup::Table:
+            return ViewMode::Table;
         case FileTypeGroup::PDFAndImage:
         case FileTypeGroup::DocumentAndMedia:
             return ViewMode::Preview;

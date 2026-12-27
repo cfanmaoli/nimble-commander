@@ -103,6 +103,8 @@
         static_cast<int>(ViewMode::Preview);
     [mode_menu addItemWithTitle:localizable::FooterModeArchiveTitle() action:nullptr keyEquivalent:@""].tag =
         static_cast<int>(ViewMode::Archive);
+    [mode_menu addItemWithTitle:localizable::FooterModeTableTitle() action:nullptr keyEquivalent:@""].tag =
+        static_cast<int>(ViewMode::Table);
 
     m_ModeButton = [[NSPopUpButton alloc] initWithFrame:NSRect() pullsDown:false];
     m_ModeButton.imagePosition = NSNoImage;
@@ -299,6 +301,7 @@
     using namespace nc::viewer;
     const bool is_text = m_Mode == ViewMode::Text;
     const bool is_hex = m_Mode == ViewMode::Hex;
+    const bool is_table = m_Mode == ViewMode::Table;
     const bool is_text_or_hex = is_text || is_hex;
     m_VSep1.hidden = !is_text_or_hex;
     m_LineWrapButton.hidden = !is_text;
@@ -309,8 +312,8 @@
     m_VSep3.hidden = !is_text_or_hex;
     m_EncodingButton.hidden = !is_text_or_hex;
     m_VSep4.hidden = !is_text_or_hex;
-    m_LinePositionButton.hidden = !is_text_or_hex;
-    m_VSep5.hidden = !is_text_or_hex;
+    m_LinePositionButton.hidden = !(is_text_or_hex || is_table);
+    m_VSep5.hidden = !(is_text_or_hex || is_table);
 }
 
 - (void)setMode:(nc::viewer::ViewMode)_mode

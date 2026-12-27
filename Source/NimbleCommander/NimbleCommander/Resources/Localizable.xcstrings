@@ -7311,6 +7311,16 @@
         }
       }
     },
+    "Viewer ▶ Toggle Table": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看器 ▶ 切换表格视图"
+          }
+        }
+      }
+    },
     "Viewer ▶ Toggle Text": {
       "localizations": {
         "zh-Hans": {

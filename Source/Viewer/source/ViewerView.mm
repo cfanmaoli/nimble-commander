@@ -15,6 +15,7 @@
 #include "ArchiveModeView.h"
 #include "HexModeView.h"
 #include "PreviewModeView.h"
+#include "TableModeView.h"
 #include "TextModeView.h"
 #include "Theme.h"
 #include "ViewerFooter.h"
@@ -203,7 +204,7 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
 - (void)resetCursorRects
 {
     if( m_View && ![m_View isKindOfClass:NCViewerPreviewModeView.class] &&
-        ![m_View isKindOfClass:NCViewerArchiveModeView.class] ) {
+        ![m_View isKindOfClass:NCViewerArchiveModeView.class] && ![m_View isKindOfClass:NCViewerTableModeView.class] ) {
         [self addCursorRect:m_View.frame cursor:NSCursor.IBeamCursor];
     }
 }
@@ -217,6 +218,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         [preview_view releasePreviewForUnmount];
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
         [archive_view cancelInspection];
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        [table_view cancelBackgroundWork];
     m_View = nil;
     [self unpinActivePreviewPath];
 }
@@ -313,6 +316,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
             [preview_view releasePreviewForUnmount];
         if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
             [archive_view cancelInspection];
+        if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+            [table_view cancelBackgroundWork];
         [m_View removeFromSuperview];
         m_View = nil;
     }
@@ -345,6 +350,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
         [archive_view cancelInspection];
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        [table_view cancelBackgroundWork];
     [m_View removeFromSuperview];
     m_View = nil;
     m_Data = nullptr;
@@ -367,6 +374,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         [preview_view releasePreviewForUnmount];
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
         [archive_view cancelInspection];
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        [table_view cancelBackgroundWork];
 }
 
 - (bool)isAtTheEnd
@@ -405,6 +414,9 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     }
     else if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) ) {
         [archive_view attachToNewFile:m_File];
+    }
+    else if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) ) {
+        [table_view attachToNewFile:m_File];
     }
 }
 
@@ -462,6 +474,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         return ViewMode::Preview;
     if( [m_View isKindOfClass:NCViewerArchiveModeView.class] )
         return ViewMode::Archive;
+    if( [m_View isKindOfClass:NCViewerTableModeView.class] )
+        return ViewMode::Table;
     return ViewMode::Text;
 }
 
@@ -475,6 +489,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     if( _mode == ViewMode::Preview && [m_View isKindOfClass:NCViewerPreviewModeView.class] )
         return;
     if( _mode == ViewMode::Archive && [m_View isKindOfClass:NCViewerArchiveModeView.class] )
+        return;
+    if( _mode == ViewMode::Table && [m_View isKindOfClass:NCViewerTableModeView.class] )
         return;
 
     NSResponder *const current_fr = self.window ? self.window.firstResponder : nil;
@@ -495,6 +511,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
             [self unpinActivePreviewPath];
         if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
             [archive_view cancelInspection];
+        if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+            [table_view cancelBackgroundWork];
         [m_View removeFromSuperview];
     }
 
@@ -547,6 +565,20 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         };
         [self addFillingSubview:view];
         m_View = view;
+    }
+    if( _mode == ViewMode::Table ) {
+        auto view = [[NCViewerTableModeView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100) file:m_File theme:*m_Theme];
+        [self addFillingSubview:view];
+        m_View = view;
+        __weak NCViewerView *const weak_self = self;
+        view.onRequestModeSwitch = ^(ViewMode _target_mode) {
+          if( NCViewerView *const me = weak_self )
+              me.mode = _target_mode;
+        };
+        view.onFooterPositionChanged = ^(NSString *_position) {
+          if( NCViewerView *const me = weak_self; me != nil && me.mode == ViewMode::Table )
+              me->m_Footer.filePosition = _position ?: @"";
+        };
     }
 
     if( [m_View respondsToSelector:@selector(scrollToGlobalBytesOffset:)] )
@@ -710,6 +742,41 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     return 0;
 }
 
+- (void)scrollTableToRow:(uint64_t)_display_row
+{
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        [table_view scrollToRow:_display_row];
+}
+
+- (void)setTableSearchQuery:(NSString *)_query
+              caseSensitive:(bool)_case_sensitive
+                    isRegex:(bool)_is_regex
+                 completion:(void (^)(size_t, size_t, bool, bool, NSString *))_completion
+{
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) ) {
+        [table_view setSearchQuery:_query caseSensitive:_case_sensitive isRegex:_is_regex completion:_completion];
+        return;
+    }
+    if( _completion )
+        _completion(0, 0, false, false, nil);
+}
+
+- (void)navigateTableSearchMatchForward:(bool)_forward completion:(void (^)(size_t, size_t, bool))_completion
+{
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) ) {
+        [table_view navigateSearchMatchForward:_forward completion:_completion];
+        return;
+    }
+    if( _completion )
+        _completion(0, 0, false);
+}
+
+- (void)clearTableSearch
+{
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        [table_view clearSearch];
+}
+
 - (uint64_t)verticalPositionInBytes
 {
     // should always be = uint64_t(m_ViewImpl->GetOffsetWithinWindow()) + m_File->WindowPos()
@@ -727,6 +794,10 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
 
 - (void)scrollToVerticalPosition:(double)_p
 {
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) ) {
+        [table_view scrollToVerticalFraction:_p];
+        return;
+    }
     if( [m_View respondsToSelector:@selector(scrollToGlobalBytesOffset:)] ) {
         const auto offset = int64_t(double(m_File->FileSize()) * _p);
         [m_View scrollToGlobalBytesOffset:offset];
@@ -828,6 +899,10 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     }
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) ) {
         [archive_view copy:_sender];
+        return;
+    }
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) ) {
+        [table_view copy:_sender];
         return;
     }
     if( !m_Data )
@@ -1112,6 +1187,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
 {
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
         return archive_view.keyboardResponder;
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        return table_view.keyboardResponder;
     return m_View;
 }
 

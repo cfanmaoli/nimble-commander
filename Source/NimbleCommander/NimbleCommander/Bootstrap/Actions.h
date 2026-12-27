@@ -207,6 +207,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"viewer.show_goto",                                101'004},
     {"viewer.refresh",                                  101'005},
     {"viewer.toggle_archive",                           101'006},
+    {"viewer.toggle_table",                             101'007},
 
     {"palette.previous_section",                        102'000},
     {"palette.next_section",                            102'001},
@@ -409,6 +410,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"viewer.show_goto",                                    "⌘l"      }, // cmd+l
     {"viewer.refresh",                                      "⌘r"      }, // cmd+r
     {"viewer.toggle_archive",                               "⌘4"      }, // cmd+4
+    {"viewer.toggle_table",                                 "⌘5"      }, // cmd+5
 
     {"palette.previous_section",                            "⌘\uF700" }, // cmd+up
     {"palette.next_section",                                "⌘\uF701" }, // cmd+down
