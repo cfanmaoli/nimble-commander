@@ -206,8 +206,11 @@ static NSString *ExtractFilePathFromDescriptor(NSAppleEventDescriptor *_desc)
     if( url_str.length == 0 )
         return nil;
     NSURL *const url = [NSURL URLWithString:url_str];
-    if( url == nil || !url.isFileURL || url.path.length == 0 )
+    if( url == nil || !url.isFileURL ||
+        (url.host.length != 0 && [url.host caseInsensitiveCompare:@"localhost"] != NSOrderedSame) ||
+        !url.path.isAbsolutePath ) {
         return nil;
+    }
     return url.path;
 }
 

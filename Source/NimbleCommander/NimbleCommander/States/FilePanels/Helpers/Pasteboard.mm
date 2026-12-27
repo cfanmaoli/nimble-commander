@@ -177,7 +177,8 @@ static bool WaitForCoordinatedReading(NSArray<NSURL *> *_urls, const VFSCancelCh
 
 static bool FindEmptyFiles(NSURL *_directory, NSMutableArray<NSURL *> *_found, const VFSCancelChecker &_cancel_checker)
 {
-    static NSArray<NSURLResourceKey> *const keys = @[NSURLIsRegularFileKey, NSURLFileSizeKey];
+    static NSArray<NSURLResourceKey> *const keys =
+        @[NSURLIsRegularFileKey, NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey, NSURLVolumeIsLocalKey];
     NSDirectoryEnumerator<NSURL *> *const enumerator = [NSFileManager.defaultManager enumeratorAtURL:_directory
                                                                           includingPropertiesForKeys:keys
                                                                                              options:0
@@ -187,6 +188,12 @@ static bool FindEmptyFiles(NSURL *_directory, NSMutableArray<NSURL *> *_found, c
             if( _cancel_checker != nullptr && _cancel_checker() )
                 return false;
             NSDictionary<NSURLResourceKey, id> *const values = [url resourceValuesForKeys:keys error:nil];
+            if( [values[NSURLIsSymbolicLinkKey] boolValue] )
+                continue;
+            if( [values[NSURLIsDirectoryKey] boolValue] && ![values[NSURLVolumeIsLocalKey] boolValue] ) {
+                [enumerator skipDescendants];
+                continue;
+            }
             if( [values[NSURLIsRegularFileKey] boolValue] && [values[NSURLFileSizeKey] unsignedLongLongValue] == 0 )
                 [_found addObject:url];
         }

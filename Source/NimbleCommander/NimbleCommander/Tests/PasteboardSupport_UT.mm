@@ -153,3 +153,44 @@ TEST_CASE(PREFIX "CoordinateReading stops waiting once cancelled")
     CHECK(elapsed < 5s);
     CHECK(provided == 0);
 }
+
+TEST_CASE(PREFIX "CoordinateReading does not skip sibling subfolders after symlinks")
+{
+    const TempTestDir dir;
+    const auto folder = dir.directory / "folder";
+    const auto outside = dir.directory / "outside";
+    std::filesystem::create_directories(folder);
+    std::filesystem::create_directories(outside);
+
+    NSData *const contents = [@"Hello, World!" dataUsingEncoding:NSUTF8StringEncoding];
+    REQUIRE([contents writeToURL:URLFor(outside / "file.txt") atomically:false]);
+
+    NSMutableArray<NCPasteboardSupportUTPlaceholder *> *const presenters = [NSMutableArray array];
+    const auto outside_placeholder = outside / "target.txt";
+    [presenters addObject:MakePlaceholder(outside_placeholder, contents)];
+
+    std::filesystem::create_symlink(outside / "file.txt", folder / "link0");
+    std::filesystem::create_directory_symlink(outside, folder / "link1");
+    std::filesystem::create_symlink(outside / "file.txt", folder / "link2");
+    std::filesystem::create_directory_symlink(outside, folder / "link3");
+
+    std::vector<std::filesystem::path> placeholder_paths;
+    for( int i = 0; i < 6; ++i ) {
+        const auto sub = folder / ("d" + std::to_string(i));
+        std::filesystem::create_directories(sub);
+        const auto placeholder_path = sub / "p.txt";
+        [presenters addObject:MakePlaceholder(placeholder_path, contents)];
+        placeholder_paths.push_back(placeholder_path);
+    }
+
+    const bool done = PasteboardSupport::CoordinateReading(@[URLFor(folder)], [] { return false; });
+    for( NCPasteboardSupportUTPlaceholder *const presenter in presenters )
+        [NSFileCoordinator removeFilePresenter:presenter];
+
+    CHECK(done);
+    for( const auto &path : placeholder_paths ) {
+        CAPTURE(path.string());
+        CHECK(std::filesystem::file_size(path) == contents.length);
+    }
+    CHECK(std::filesystem::file_size(outside_placeholder) == 0);
+}
