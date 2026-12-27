@@ -558,6 +558,7 @@ private class TabBarScrollView: NSScrollView {
     private var dragScrollVelocity: CGFloat = 0
     private var hoverTrackingArea: NSTrackingArea?
     private(set) var isPointerInside: Bool = false
+    private var isReconcilingScrollLayout: Bool = false
     var onHoverLocationChanged: ((NSPoint?) -> Void)?
     var onScrollBoundsChanged: (() -> Void)?
 
@@ -647,12 +648,21 @@ private class TabBarScrollView: NSScrollView {
 
     @objc private func contentViewBoundsDidChange(_ note: Notification) {
         updateEdgeFadeMask()
+        if !isReconcilingScrollLayout {
+            isReconcilingScrollLayout = true
+            documentView?.layoutSubtreeIfNeeded()
+            isReconcilingScrollLayout = false
+        }
         onScrollBoundsChanged?()
     }
 
     override func layout() {
         super.layout()
         updateEdgeFadeMask()
+    }
+
+    func clampHorizontalScrollOffset() {
+        scrollToHorizontalOffset(contentView.bounds.origin.x)
     }
 
     func scrollToHorizontalOffset(_ offset: CGFloat) {
@@ -663,6 +673,11 @@ private class TabBarScrollView: NSScrollView {
         if abs(contentView.bounds.origin.x - clamped) > 0.1 {
             contentView.scroll(to: NSPoint(x: clamped, y: 0))
             reflectScrolledClipView(contentView)
+            if !isReconcilingScrollLayout {
+                isReconcilingScrollLayout = true
+                documentView?.layoutSubtreeIfNeeded()
+                isReconcilingScrollLayout = false
+            }
         }
         updateEdgeFadeMask()
     }
@@ -922,8 +937,17 @@ private class AddTabButton: TabBarActionButton {
 }
 
 private class SeparatorFlowLayout: NSCollectionViewFlowLayout {
+    private var lastLayoutBoundsSize: NSSize = .zero
+
+    override func prepare() {
+        super.prepare()
+        lastLayoutBoundsSize =
+            collectionView?.enclosingScrollView?.contentView.bounds.size ?? collectionView?.bounds.size ?? .zero
+    }
+
     override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
-        return true
+        return abs(newBounds.width - lastLayoutBoundsSize.width) > 0.5 ||
+               abs(newBounds.height - lastLayoutBoundsSize.height) > 0.5
     }
     
     override func invalidationContext(forBoundsChange newBounds: NSRect) -> NSCollectionViewLayoutInvalidationContext {
@@ -1252,10 +1276,14 @@ public class NCPanelTabBarView: NSView,
     
     /// Reload when tabView changes
     @objc public func reloadTabs() {
+        reloadTabs(ensureSelectedVisible: true, scrollPadding: kTabScrollIntoViewPadding)
+    }
+
+    private func reloadTabs(ensureSelectedVisible: Bool, scrollPadding: CGFloat) {
         rebuildCollectionViewFromTabView()
         updateOverflowChrome(commitLayout: true)
         collectionView.collectionViewLayout?.invalidateLayout()
-        syncSelectionToCollectionView()
+        syncSelectionToCollectionView(ensureVisible: ensureSelectedVisible, scrollPadding: scrollPadding)
         updateActiveFlags()
         reconcileHoverState()
     }
@@ -1269,26 +1297,33 @@ public class NCPanelTabBarView: NSView,
         dataSource.apply(snapshot, animatingDifferences: false)
     }
     
-    private func syncSelectionToCollectionView() {
+    private func syncSelectionToCollectionView(ensureVisible: Bool = true,
+                                               scrollPadding: CGFloat = kTabScrollIntoViewPadding) {
         guard let tabView = tabView,
               let selected = tabView.selectedTabViewItem,
               let indexPath = dataSource.indexPath(for: selected) else { return }
         collectionView.selectionIndexPaths = [indexPath]
         updateOverflowChrome(commitLayout: true)
         collectionView.layoutSubtreeIfNeeded()
-        let itemRect: NSRect
-        if let attrs = flowLayout.layoutAttributesForItem(at: indexPath) {
-            itemRect = attrs.frame
+        if ensureVisible {
+            let itemRect: NSRect
+            if let attrs = flowLayout.layoutAttributesForItem(at: indexPath) {
+                itemRect = attrs.frame
+            }
+            else {
+                itemRect = NSRect(
+                    x: CGFloat(indexPath.item) * kMinTabWidth,
+                    y: 0,
+                    width: kMinTabWidth,
+                    height: kTabHeight
+                )
+            }
+            scrollView.scrollRectToVisibleHorizontally(itemRect, padding: scrollPadding)
         }
         else {
-            itemRect = NSRect(
-                x: CGFloat(indexPath.item) * kMinTabWidth,
-                y: 0,
-                width: kMinTabWidth,
-                height: kTabHeight
-            )
+            scrollView.clampHorizontalScrollOffset()
         }
-        scrollView.scrollRectToVisibleHorizontally(itemRect, padding: kTabScrollIntoViewPadding)
+        collectionView.layoutSubtreeIfNeeded()
     }
     
     @objc public func numberOfTabViewItems() -> Int {
@@ -1340,13 +1375,21 @@ public class NCPanelTabBarView: NSView,
         }
         guard !toRemove.isEmpty else { return }
 
+        let selectedBefore = tabView.selectedTabViewItem
+        let closedSelected = (selectedBefore != nil) && toRemove.contains { $0 === selectedBefore }
+
         suppressCollectionViewReload = true
         for item in toRemove {
             tabView.removeTabViewItem(item)
         }
         suppressCollectionViewReload = false
 
-        tabViewDidChangeNumberOfTabViewItems(tabView)
+        if let delegate = delegate,
+           delegate.responds(to: #selector(NSTabViewDelegate.tabViewDidChangeNumberOfTabViewItems(_:)))
+        {
+            delegate.tabViewDidChangeNumberOfTabViewItems?(tabView)
+        }
+        reloadTabs(ensureSelectedVisible: closedSelected, scrollPadding: 0.0)
         if let delegate,
            delegate.responds(to: #selector(NCPanelTabBarViewDelegate.tabView(_:didCloseTabViewItem:))) {
             for item in toRemove {
@@ -1375,6 +1418,7 @@ public class NCPanelTabBarView: NSView,
         if let delegate = delegate, delegate.responds(to: #selector(NSTabViewDelegate.tabView(_:didSelect:))) {
             delegate.tabView?(tabView, didSelect: tabViewItem)
         }
+        guard !suppressCollectionViewReload else { return }
         syncSelectionToCollectionView()
         updateActiveFlags()
     }
