@@ -160,6 +160,22 @@ find "$BUILD_DIR" -type f -name '*-Swift.h' | while read file; do
   sed -i '' -E 's/^(@import [A-Za-z]+;)/\/\/ \1/' "$file"
 done
 
+# When checking a PR via --base without an explicit --files list, narrow to changed C/C++/ObjC++
+# files automatically unless Source/.clang-tidy itself was modified.
+if [ -n "${base_ref}" ] && [ -z "${files_list}" ]; then
+    if git -C "${ROOT_DIR}" diff --name-only "${base_ref}" HEAD -- Source/.clang-tidy | grep -q .; then
+        echo "Source/.clang-tidy changed since ${base_ref} - scanning full compilation database."
+    else
+        CHANGED_FILES_LIST="${BUILD_DIR}/changed-files.txt"
+        git -C "${ROOT_DIR}" diff --name-only --diff-filter=ACMR "${base_ref}" HEAD -- Source | grep -E '\.(h|hh|hpp|hxx|c|cc|cpp|cxx|mm)$' > "${CHANGED_FILES_LIST}" || true
+        if ! [ -s "${CHANGED_FILES_LIST}" ]; then
+            echo "No changed C/C++/ObjC++ files since ${base_ref} - skipping clang-tidy."
+            exit 0
+        fi
+        files_list="${CHANGED_FILES_LIST}"
+    fi
+fi
+
 # Optionally narrow the analysis down to a list of files, e.g. the ones touched by a pull request
 TIDY_DB_DIR="${DB_DIR}"
 if [ -n "${files_list}" ]; then
@@ -169,13 +185,13 @@ if [ -n "${files_list}" ]; then
     fi
     FILTERED_DB_DIR="${BUILD_DIR}/filtered-compile-db"
     mkdir -p "${FILTERED_DB_DIR}"
-    python3 - "${DB_DIR}/compile_commands.json" "${files_list}" "${ROOT_DIR}" "${FILTERED_DB_DIR}/compile_commands.json" <<'PYTHON'
+    python3 - "${DB_DIR}/compile_commands.json" "${files_list}" "${ROOT_DIR}" "${FILTERED_DB_DIR}/compile_commands.json" "${base_ref}" <<'PYTHON'
 import json
 import os
 import re
 import sys
 
-database_path, list_path, root, output_path = sys.argv[1:]
+database_path, list_path, root, output_path, base_ref = sys.argv[1:]
 with open(database_path) as file:
     database = json.load(file)
 wanted = set()
@@ -251,8 +267,11 @@ with open(output_path, "w") as file:
     json.dump(selected, file, indent=1)
 print(f"Restricted the compilation database to {len(selected)} of {len(database)} entries (from {len(wanted)} changed file(s)).")
 if wanted and not selected:
-    print("ERROR: None of the requested files mapped to any compilation unit in compile_commands.json.", file=sys.stderr)
-    sys.exit(2)
+    if base_ref:
+        print(f"WARNING: None of the {len(wanted)} changed file(s) mapped to any compilation unit in compile_commands.json - skipping clang-tidy.")
+    else:
+        print("ERROR: None of the requested files mapped to any compilation unit in compile_commands.json.", file=sys.stderr)
+        sys.exit(2)
 PYTHON
     TIDY_DB_DIR="${FILTERED_DB_DIR}"
 fi
