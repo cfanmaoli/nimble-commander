@@ -7,6 +7,9 @@
 @interface NCOpsAttrsChangingDialog : NSWindowController
 
 - (instancetype)initWithItems:(std::vector<VFSListingItem>)_items;
+- (instancetype)initWithItems:(std::vector<VFSListingItem>)_items
+                        users:(std::vector<VFSUser>)_users
+                       groups:(std::vector<VFSGroup>)_groups;
 
 + (bool)canEditAnythingInItems:(const std::vector<VFSListingItem> &)_items;
 + (bool)canEditAnythingInHost:(const VFSHost &)_host;

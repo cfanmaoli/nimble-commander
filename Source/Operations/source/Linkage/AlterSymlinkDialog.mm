@@ -7,8 +7,8 @@
 
 @interface NCOpsAlterSymlinkDialog ()
 
-@property(strong, nonatomic) IBOutlet NSTextField *Text;
-@property(strong, nonatomic) IBOutlet NSTextField *SourcePath;
+@property(strong, nonatomic) NSTextField *Text;
+@property(strong, nonatomic) NSTextField *SourcePath;
 
 - (IBAction)OnOk:(id)sender;
 - (IBAction)OnCancel:(id)sender;

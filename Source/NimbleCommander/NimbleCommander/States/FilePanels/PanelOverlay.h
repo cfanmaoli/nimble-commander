@@ -10,6 +10,7 @@
 extern NSString *const NCPanelOverlayIdentifierQuickLook;
 extern NSString *const NCPanelOverlayIdentifierSystemOverview;
 extern NSString *const NCPanelOverlayIdentifierTerminal;
+extern NSString *const NCPanelOverlayIdentifierFileCollector;
 
 enum NCPanelOverlaySide : uint8_t {
     NCPanelOverlaySideLeft = 0,
@@ -43,12 +44,12 @@ enum NCPanelOverlayTabSwitchPolicy : uint8_t {
 // Whether transient overlays (QuickLook, System Overview) are refused while this overlay occupies the slot.
 @property(nonatomic, readonly) bool overlayProtectsSlotFromTransientOverlays;
 
+// Whether a transient overlay (e.g. QuickLook via Space) temporarily suspends this overlay and
+// restores it automatically once the transient overlay is dismissed.
+@property(nonatomic, readonly) bool overlaySuspendsForTransientOverlays;
+
 // Optional split-ratio profile key (e.g. @"directory_tree"). Return nil to share the standard dual-pane ratio.
 @property(nonatomic, readonly) NSString *overlaySplitRatioKey;
-
-// Default fraction of split view width occupied by this overlay when overlaySplitRatioKey has no saved ratio yet
-// (e.g. 0.28 for a directory tree -> left width 0.28 when on left, 0.72 when on right). Defaults to 0.5.
-@property(nonatomic, readonly) double overlayDefaultWidthFraction;
 
 // Moves keyboard focus into this overlay (invoked when overlayAcceptsFocus is true).
 - (void)focusOverlay;
@@ -57,10 +58,6 @@ enum NCPanelOverlayTabSwitchPolicy : uint8_t {
 - (void)overlayDidAttachToOwner:(PanelController *)_owner onSide:(NCPanelOverlaySide)_side;
 - (void)overlayDidChangeOwner:(PanelController *)_new_owner;
 - (void)overlayDidDetach;
-
-// Owner panel change notifications dispatched when this overlay is active.
-- (void)overlayOwnerDidChangeDirectory:(PanelController *)_owner;
-- (void)overlayOwnerDidChangeSelection:(PanelController *)_owner;
 
 // Called before window close so overlays drain background threads, PTYs, or observers on the main thread.
 - (void)teardownOverlay;
@@ -76,7 +73,6 @@ enum NCPanelOverlayTabSwitchPolicy : uint8_t {
 - (instancetype)initWithSplitView:(FilePanelMainSplitView *)_split_view;
 
 @property(nonatomic, readonly) id<NCPanelOverlay> activeOverlay;
-@property(nonatomic, readonly) NSString *activeOverlayIdentifier;
 @property(nonatomic, readonly) NCPanelOverlaySide overlaySide;
 @property(nonatomic, readonly) PanelController *ownerPanel;
 @property(nonatomic, readonly) bool hasActiveOverlay;
@@ -84,6 +80,8 @@ enum NCPanelOverlayTabSwitchPolicy : uint8_t {
 @property(nonatomic, readonly) bool allowsTransientOverlay;
 
 - (id<NCPanelOverlay>)overlayWithIdentifier:(NSString *)_identifier;
+- (id<NCPanelOverlay>)suspendedOverlayWithIdentifier:(NSString *)_identifier;
+- (bool)isOverlayActiveOrSuspendedWithIdentifier:(NSString *)_identifier;
 
 // Optional window-scoped session cache so hidden overlays (e.g. terminal, file collector, directory tree)
 // preserve their live state across show/hide cycles and are torn down uniformly on window close.
@@ -102,8 +100,6 @@ enum NCPanelOverlayTabSwitchPolicy : uint8_t {
 - (void)dismissTransientOverlayForOwner:(PanelController *)_owner;
 
 - (void)handleTabSwitchToPanel:(PanelController *)_panel onSide:(NCPanelOverlaySide)_panel_side;
-- (void)notifyOwnerDidChangeDirectory:(PanelController *)_panel;
-- (void)notifyOwnerDidChangeSelection:(PanelController *)_panel;
 
 - (void)teardownAllOverlays;
 

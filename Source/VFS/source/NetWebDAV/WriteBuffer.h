@@ -24,12 +24,13 @@ public:
     static size_t ReadCURL(void *_ptr, size_t _elements, size_t _nmemb, void *_data) noexcept;
 
 private:
-    void Grow(size_t _new_size) noexcept;
+    void Grow(size_t _min_capacity) noexcept;
     void PushBack(const void *_data, size_t _size) noexcept;
     void PopFront(size_t _size) noexcept;
 
     static constexpr size_t m_DefaultCapacity = 32768;
     uint8_t *m_Bytes = nullptr;
+    size_t m_Head = 0;
     size_t m_Size = 0;
     size_t m_Capacity = 0;
 };

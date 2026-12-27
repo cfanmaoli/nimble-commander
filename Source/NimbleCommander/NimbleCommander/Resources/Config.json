@@ -196,8 +196,8 @@
             "deselectItemsAfterFileOperations": true,
 
             /**
-             * True if pressing the preview key (Space by default) on a folder calculates its size instead of
-             * showing a preview. Packages like applications are still previewed.
+             * True if pressing the preview key (Space by default) on an ordinary folder also calculates its size
+             * while displaying folder brief info in Preview. Packages like applications are still previewed normally.
              */
             "spaceCalculatesFolderSize": true,
             
@@ -505,7 +505,21 @@
         /**
          * Whether the viewer should try do syntax highlighting.
          */
-         "enableHighlighting": true
+         "enableHighlighting": true,
+
+        /**
+         * Initial view mode when opening archive files:
+         * 0 - Archive Contents,
+         * 1 - Hex,
+         * 2 - Quick Look Preview
+         */
+        "archiveDefaultMode": 0,
+
+        /**
+         * Comma-separated extensions (or "*") that should default to Quick Look Preview mode
+         * inside the unified built-in viewer.
+         */
+        "quickLookPreferredExtensions": ""
     },
     
     /**

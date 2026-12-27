@@ -43,3 +43,10 @@ TEST_CASE("WorkspaceExtensionIconsCacheImpl provides default images")
     CHECK(cache.GenericFileIcon() != nil);
     CHECK(cache.GenericFolderIcon() != nil);
 }
+
+TEST_CASE("WorkspaceExtensionIconsCacheImpl handles non-UTF-8 extension without throwing")
+{
+    const UTIDBImpl utidb;
+    WorkspaceExtensionIconsCacheImpl cache{utidb};
+    CHECK(cache.IconForExtension("\xff\xfe") == nil);
+}

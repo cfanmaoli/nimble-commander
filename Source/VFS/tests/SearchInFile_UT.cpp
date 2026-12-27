@@ -291,6 +291,152 @@ TEST_CASE(PREFIX "Case-sensitive UTF-8 fast path matches CJK and emoji across wi
     CHECK(search.Search().response == SearchInFile::Response::NotFound);
 }
 
+TEST_CASE(PREFIX "Whole-phrase search handles overlapping rejections and window reuse boundaries")
+{
+    SECTION("Overlapping hellohello followed by standalone hello")
+    {
+        auto fw = MakeFileWindow("hellohello hello");
+        SearchInFile search{fw};
+        search.SetSearchOptions(SearchInFile::Options::FindWholePhrase);
+        search.ToggleTextSearch(CFSTR("hello"), Encoding::ENCODING_UTF8);
+
+        const auto res1 = search.Search();
+        REQUIRE(res1.response == SearchInFile::Response::Found);
+        CHECK(res1.location->offset == 11);
+        CHECK(res1.location->bytes_len == 5);
+
+        const auto res2 = search.Search();
+        CHECK(res2.response != SearchInFile::Response::Found);
+    }
+
+    SECTION("Previous match does not hide left word boundary on window reuse")
+    {
+        auto fw = MakeFileWindow("foo barfoo bar");
+        SearchInFile search{fw};
+        search.SetSearchOptions(SearchInFile::Options::FindWholePhrase);
+        search.ToggleTextSearch(CFSTR("foo"), Encoding::ENCODING_UTF8);
+
+        const auto res1 = search.Search();
+        REQUIRE(res1.response == SearchInFile::Response::Found);
+        CHECK(res1.location->offset == 0);
+        CHECK(res1.location->bytes_len == 3);
+
+        const auto res2 = search.Search();
+        CHECK(res2.response != SearchInFile::Response::Found);
+    }
+
+    SECTION("Repeated hits across a 64 KiB buffer are all found at exact offsets")
+    {
+        constexpr size_t kTotalSize = size_t{64} * size_t{1024};
+        constexpr size_t kCount = 50;
+        constexpr size_t kStride = 1024;
+        std::string buf(kTotalSize, ' ');
+        for( size_t i = 0; i < kCount; ++i )
+            buf.replace(i * kStride, 6, "needle");
+
+        auto fw = MakeFileWindow(buf);
+        SearchInFile search{fw};
+        search.SetSearchOptions(SearchInFile::Options::FindWholePhrase);
+        search.ToggleTextSearch(CFSTR("needle"), Encoding::ENCODING_UTF8);
+
+        for( size_t i = 0; i < kCount; ++i ) {
+            const auto res = search.Search();
+            REQUIRE(res.response == SearchInFile::Response::Found);
+            CHECK(res.location->offset == i * kStride);
+            CHECK(res.location->bytes_len == 6);
+        }
+        CHECK(search.Search().response != SearchInFile::Response::Found);
+    }
+
+    SECTION("Left word boundary before 64-byte window prevents false positive")
+    {
+        std::string haystack(63, ' ');
+        haystack += "Xcat ";
+        haystack.append(12, ' ');
+        haystack += " cat ";
+        haystack.append(64, ' ');
+        const auto mem_file = std::make_shared<GenericMemReadOnlyFile>("", nullptr, haystack);
+        REQUIRE(mem_file->Open(VFSFlags::OF_Read));
+        FileWindow fw{mem_file, 64};
+
+        SearchInFile search{fw};
+        search.SetSearchOptions(SearchInFile::Options::FindWholePhrase);
+        search.ToggleTextSearch(CFSTR("cat"), Encoding::ENCODING_UTF8);
+
+        const auto res1 = search.Search();
+        REQUIRE(res1.response == SearchInFile::Response::Found);
+        CHECK(res1.location->offset == 81);
+        CHECK(res1.location->bytes_len == 3);
+        CHECK(search.Search().response != SearchInFile::Response::Found);
+    }
+
+    SECTION("4-byte UTF-8 boundary character straddling 64-byte window")
+    {
+        std::string haystack(62, ' ');
+        haystack += reinterpret_cast<const char *>(u8"🚀match ");
+        haystack.append(64, ' ');
+        const auto mem_file = std::make_shared<GenericMemReadOnlyFile>("", nullptr, haystack);
+        REQUIRE(mem_file->Open(VFSFlags::OF_Read));
+        FileWindow fw{mem_file, 64};
+
+        SearchInFile search{fw};
+        search.SetSearchOptions(SearchInFile::Options::FindWholePhrase);
+        const auto needle = CFString(reinterpret_cast<const char *>(u8"match"));
+        search.ToggleTextSearch(*needle, Encoding::ENCODING_UTF8);
+
+        const auto res = search.Search();
+        REQUIRE(res.response == SearchInFile::Response::Found);
+        CHECK(res.location->offset == 66);
+        CHECK(res.location->bytes_len == 5);
+    }
+
+    SECTION("Odd-length UTF-16LE buffer reports even byte length at window tail")
+    {
+        std::string raw(58, '\0');
+        for( size_t i = 0; i < 58; i += 2 )
+            raw[i] = ' ';
+        const char match[] = {'a', '\0', 'b', '\0', 'c', '\0'};
+        raw.append(match, sizeof(match));
+        raw.push_back(' '); // trailing odd byte at offset 64
+        REQUIRE(raw.size() == 65);
+
+        const auto mem_file = std::make_shared<GenericMemReadOnlyFile>("", nullptr, raw);
+        REQUIRE(mem_file->Open(VFSFlags::OF_Read));
+        FileWindow fw{mem_file, 65};
+
+        SearchInFile search{fw};
+        search.SetSearchOptions(SearchInFile::Options::FindWholePhrase);
+        search.ToggleTextSearch(CFSTR("abc"), Encoding::ENCODING_UTF16LE);
+
+        const auto res = search.Search();
+        REQUIRE(res.response == SearchInFile::Response::Found);
+        CHECK(res.location->offset == 58);
+        CHECK(res.location->bytes_len == 6);
+    }
+
+    SECTION("Near-window-size whole-phrase match ending at window boundary is found")
+    {
+        const std::string needle_str(60, 'a');
+        std::string haystack(4, ' ');
+        haystack += needle_str;
+        haystack.push_back(' ');
+        haystack.append(64, ' ');
+        const auto mem_file = std::make_shared<GenericMemReadOnlyFile>("", nullptr, haystack);
+        REQUIRE(mem_file->Open(VFSFlags::OF_Read));
+        FileWindow fw{mem_file, 64};
+
+        SearchInFile search{fw};
+        search.SetSearchOptions(SearchInFile::Options::FindWholePhrase);
+        const auto needle_cf = CFString(needle_str);
+        search.ToggleTextSearch(*needle_cf, Encoding::ENCODING_UTF8);
+
+        const auto res = search.Search();
+        REQUIRE(res.response == SearchInFile::Response::Found);
+        CHECK(res.location->offset == 4);
+        CHECK(res.location->bytes_len == 60);
+    }
+}
+
 static FileWindow MakeFileWindow(std::string_view _data)
 {
     assert(_data.data() != nullptr);

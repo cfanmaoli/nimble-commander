@@ -10,6 +10,7 @@
 #include "DiskUtility.h"
 #include "FirmlinksMappingParser.h"
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
 
@@ -55,24 +56,29 @@ private:
         uint64_t ticket = 0;
         UnmountCallback callback;
     };
+    struct VolumeState {
+        mutable std::mutex lock;
+        std::vector<std::shared_ptr<NativeFileSystemInfo>> volumes;
+        NativeFSManagerVolumeLookup volume_lookup;
+        bool alive = true;
+
+        void InsertNewVolume_Unlocked(const std::shared_ptr<NativeFileSystemInfo> &_volume);
+        Info VolumeFromMountPoint_Unlocked(std::string_view _mount_point) const noexcept;
+        Info VolumeFromBSDName_Unlocked(std::string_view _bsd_name) const noexcept;
+    };
     void OnDidMount(const std::string &_on_path);
     void OnWillUnmount(const std::string &_on_path);
     void OnDidUnmount(const std::string &_on_path);
     void OnDidRename(const std::string &_old_path, const std::string &_new_path);
-    void InsertNewVolume_Unlocked(const std::shared_ptr<NativeFileSystemInfo> &_volume);
-    Info VolumeFromMountPoint_Unlocked(std::string_view _mount_point) const noexcept;
-    Info VolumeFromBSDName_Unlocked(std::string_view _bsd_name) const noexcept;
     void PerformUnmounting(const Info &_volume);
     static void PerformGenericUnmounting(const Info &_volume);
-    static void PerformAPFSUnmounting(const Info &_volume);
+    void PerformAPFSUnmounting(const Info &_volume);
     void SubscribeToWorkspaceNotifications();
     void UnsubscribeFromWorkspaceNotifications();
-    void InjectRootFirmlinks(const APFSTree &_tree);
+    void InjectRootFirmlinks();
 
-    mutable std::mutex m_Lock;
-    std::vector<std::shared_ptr<NativeFileSystemInfo>> m_Volumes;
-    NativeFSManagerVolumeLookup m_VolumeLookup;
-    std::optional<APFSTree> m_StartupAPFSTree;
+    std::shared_ptr<std::atomic_bool> m_Alive = std::make_shared<std::atomic_bool>(true);
+    std::shared_ptr<VolumeState> m_State = std::make_shared<VolumeState>();
     std::vector<FirmlinksMappingParser::Firmlink> m_RootFirmlinks;
     NCUtilityNativeFSManagerNotificationsReceiver *m_NotificationsReceiver;
     mutable std::mutex m_UnmountObserversLock;

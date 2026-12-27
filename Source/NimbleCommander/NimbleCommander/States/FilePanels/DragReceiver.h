@@ -2,10 +2,17 @@
 #pragma once
 #include <VFS/VFS.h>
 #include <Cocoa/Cocoa.h>
+#include <functional>
 #include <optional>
+#include <string>
+#include <vector>
 
 @class PanelController;
 @class FilesDraggingSource;
+
+namespace nc::ops {
+class Operation;
+}
 
 namespace nc::vfs {
 class NativeHost;
@@ -35,6 +42,12 @@ public:
     static NSArray<NSString *> *AcceptedUTIs();
     [[nodiscard]] static bool ShouldShieldSubfolders(NSEventModifierFlags _modifiers) noexcept;
 
+    // Attaches item-status tracking to a move operation and invokes _callback on the main queue
+    // with the top-level native source paths verified both Processed and absent (ENOENT) on disk.
+    static void AttachVerifiedMoveCallback(nc::ops::Operation &_operation,
+                                           const std::vector<VFSListingItem> &_source_items,
+                                           std::function<void(std::vector<std::string>)> _callback);
+
 private:
     [[nodiscard]] std::pair<NSDragOperation, int> ValidateOperation() const;
     [[nodiscard]] vfs::VFSPath ComposeDestination() const;
@@ -45,6 +58,10 @@ private:
     [[nodiscard]] std::pair<NSDragOperation, int> ScanURLsPromiseSource(const vfs::VFSPath &_dest) const;
     [[nodiscard]] NSDragOperation BuildOperationForLocal(FilesDraggingSource *_source,
                                                          const vfs::VFSPath &_destination) const;
+    [[nodiscard]] static NSDragOperation ResolveLocalOperation(FilesDraggingSource *_source,
+                                                               const vfs::VFSPath &_destination,
+                                                               NSDragOperation _mask,
+                                                               nc::utility::NativeFSManager &_native_fs_manager);
     [[nodiscard]] NSDragOperation BuildOperationForURLs(NSArray<NSURL *> *_source,
                                                         const vfs::VFSPath &_destination) const;
     bool PerformWithLocalSource(FilesDraggingSource *_source, const vfs::VFSPath &_dest);

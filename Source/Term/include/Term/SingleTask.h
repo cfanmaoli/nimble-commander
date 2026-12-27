@@ -3,6 +3,7 @@
 
 #include "Task.h"
 #include <Base/DispatchGroup.h>
+#include <atomic>
 
 namespace nc::term {
 
@@ -28,12 +29,16 @@ public:
 private:
     void CleanUp();
     void ReadChildOutput();
+    void WakeReader() noexcept;
     std::function<void()> m_OnChildDied;
     int m_MasterFD = -1;
+    int m_WakeupPipe[2] = {-1, -1};
     int m_TaskPID = -1;
     int m_TermSX = 0;
     int m_TermSY = 0;
+    std::atomic_bool m_StopRequested{false};
     mutable std::mutex m_MasterLock;
+    std::string m_PendingWrite;
     std::string m_TaskBinaryName;
     base::DispatchGroup m_Reader;
 };

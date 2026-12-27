@@ -11,7 +11,7 @@ namespace nc::vfsicon {
 
 static dispatch_queue_t QLVFSTimeoutQueue()
 {
-    static dispatch_queue_t queue = dispatch_queue_create("nc.vfsicon.ql-timeout", DISPATCH_QUEUE_SERIAL);
+    static dispatch_queue_t queue = dispatch_queue_create("nc.vfsicon.ql-vfs-timeout", DISPATCH_QUEUE_SERIAL);
     return queue;
 }
 

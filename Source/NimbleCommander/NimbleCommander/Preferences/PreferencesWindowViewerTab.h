@@ -5,14 +5,23 @@
 #include <swiftToCxx/_SwiftCxxInteroperability.h>
 #include <NimbleCommanderCommon-Swift.h>
 
+namespace nc::config {
+class Config;
+}
+
 namespace nc::viewer {
 class History;
+}
+namespace nc::utility {
+class ActionsShortcutsManager;
 }
 
 @interface PreferencesWindowViewerTab : NSViewController <PreferencesViewControllerProtocol>
 
 - (id)init NS_UNAVAILABLE;
 - (id)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil NS_UNAVAILABLE;
-- (instancetype)initWithHistory:(nc::viewer::History &)_history;
+- (instancetype)initWithHistory:(nc::viewer::History &)_history
+                         config:(nc::config::Config &)_config
+                      shortcuts:(const nc::utility::ActionsShortcutsManager *)_shortcuts;
 
 @end

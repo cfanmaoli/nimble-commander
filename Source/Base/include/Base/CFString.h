@@ -32,13 +32,6 @@ private:
 
 std::string CFStringGetUTF8StdString(CFStringRef _str);
 CFStringRef CFStringCreateWithUTF8StdString(const std::string &_s) noexcept;
-CFStringRef CFStringCreateWithUTF8StringNoCopy(std::string_view _s) noexcept;
-CFStringRef CFStringCreateWithUTF8StdStringNoCopy(const std::string &_s) noexcept;
-CFStringRef CFStringCreateWithUTF8StringNoCopy(const char *_s) noexcept;
-CFStringRef CFStringCreateWithUTF8StringNoCopy(const char *_s, size_t _len) noexcept;
-CFStringRef CFStringCreateWithMacOSRomanStdStringNoCopy(const std::string &_s) noexcept;
-CFStringRef CFStringCreateWithMacOSRomanStringNoCopy(const char *_s) noexcept;
-CFStringRef CFStringCreateWithMacOSRomanStringNoCopy(const char *_s, size_t _len) noexcept;
 
 #ifdef __OBJC__
 inline NSString *CFString::ns() const noexcept

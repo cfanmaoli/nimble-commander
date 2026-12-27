@@ -14,23 +14,43 @@ namespace nc::panel {
 
 using namespace std::literals;
 
-static std::optional<NSInteger> g_WrittenGeneralChangeCount;
-static NSString *g_WrittenOtherPasteboardName = nil;
-static NSInteger g_WrittenOtherChangeCount = 0;
+namespace {
+
+struct WrittenPasteboardState {
+    std::mutex mutex;
+    std::optional<NSInteger> general_change_count;
+    std::vector<VFSListingItem> general_items;
+    NSString *other_name = nil;
+    NSInteger other_change_count = 0;
+    std::vector<VFSListingItem> other_items;
+};
+
+WrittenPasteboardState &WrittenState()
+{
+    static auto *const state = new WrittenPasteboardState;
+    return *state;
+}
+
+} // namespace
 
 bool PasteboardSupport::WriteURLSPBoard(const std::vector<VFSListingItem> &_items, NSPasteboard *_pasteboard)
 {
     if( !_pasteboard )
         return false;
 
+    std::vector<VFSListingItem> native_items;
+    native_items.reserve(_items.size());
     const auto urls = [[NSMutableArray alloc] initWithCapacity:_items.size()];
-    for( const auto &i : _items ) {
-        if( i.Host()->IsNativeFS() ) {
-            const std::string path = i.Path();
-            if( NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:path.c_str()
-                                                                  isDirectory:i.IsDir()
-                                                                relativeToURL:nil] ) {
-                [urls addObject:url];
+    @autoreleasepool {
+        for( const auto &i : _items ) {
+            if( i.Host()->IsNativeFS() ) {
+                const std::string path = i.Path();
+                if( NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:path.c_str()
+                                                                      isDirectory:i.IsDir()
+                                                                    relativeToURL:nil] ) {
+                    [urls addObject:url];
+                    native_items.push_back(i);
+                }
             }
         }
     }
@@ -42,12 +62,16 @@ bool PasteboardSupport::WriteURLSPBoard(const std::vector<VFSListingItem> &_item
     if( ![_pasteboard writeObjects:urls] )
         return false;
 
+    auto &state = WrittenState();
+    const std::lock_guard lock{state.mutex};
     if( [_pasteboard.name isEqualToString:NSPasteboardNameGeneral] ) {
-        g_WrittenGeneralChangeCount = _pasteboard.changeCount;
+        state.general_change_count = _pasteboard.changeCount;
+        state.general_items = std::move(native_items);
     }
     else {
-        g_WrittenOtherPasteboardName = _pasteboard.name;
-        g_WrittenOtherChangeCount = _pasteboard.changeCount;
+        state.other_name = _pasteboard.name;
+        state.other_change_count = _pasteboard.changeCount;
+        state.other_items = std::move(native_items);
     }
     return true;
 }
@@ -56,10 +80,46 @@ bool PasteboardSupport::HoldsWrittenURLs(NSPasteboard *_pasteboard)
 {
     if( !_pasteboard )
         return false;
-    if( [_pasteboard.name isEqualToString:NSPasteboardNameGeneral] )
-        return g_WrittenGeneralChangeCount.has_value() && _pasteboard.changeCount == *g_WrittenGeneralChangeCount;
-    return g_WrittenOtherPasteboardName != nil && [_pasteboard.name isEqualToString:g_WrittenOtherPasteboardName] &&
-           _pasteboard.changeCount == g_WrittenOtherChangeCount;
+    auto &state = WrittenState();
+    const std::lock_guard lock{state.mutex};
+    if( [_pasteboard.name isEqualToString:NSPasteboardNameGeneral] ) {
+        if( state.general_change_count.has_value() && _pasteboard.changeCount == *state.general_change_count )
+            return true;
+        state.general_change_count.reset();
+        state.general_items.clear();
+        return false;
+    }
+    if( state.other_name != nil && [_pasteboard.name isEqualToString:state.other_name] &&
+        _pasteboard.changeCount == state.other_change_count ) {
+        return true;
+    }
+    state.other_name = nil;
+    state.other_change_count = 0;
+    state.other_items.clear();
+    return false;
+}
+
+std::vector<VFSListingItem> PasteboardSupport::TakeWrittenItemsSnapshot(NSPasteboard *_pasteboard)
+{
+    if( !_pasteboard )
+        return {};
+    auto &state = WrittenState();
+    const std::lock_guard lock{state.mutex};
+    if( [_pasteboard.name isEqualToString:NSPasteboardNameGeneral] ) {
+        if( state.general_change_count.has_value() && _pasteboard.changeCount == *state.general_change_count )
+            return state.general_items;
+        state.general_change_count.reset();
+        state.general_items.clear();
+        return {};
+    }
+    if( state.other_name != nil && [_pasteboard.name isEqualToString:state.other_name] &&
+        _pasteboard.changeCount == state.other_change_count ) {
+        return state.other_items;
+    }
+    state.other_name = nil;
+    state.other_change_count = 0;
+    state.other_items.clear();
+    return {};
 }
 
 static bool IsCancellation(NSError *_error)
@@ -117,7 +177,8 @@ static bool WaitForCoordinatedReading(NSArray<NSURL *> *_urls, const VFSCancelCh
 
 static bool FindEmptyFiles(NSURL *_directory, NSMutableArray<NSURL *> *_found, const VFSCancelChecker &_cancel_checker)
 {
-    static NSArray<NSURLResourceKey> *const keys = @[NSURLIsRegularFileKey, NSURLFileSizeKey];
+    static NSArray<NSURLResourceKey> *const keys =
+        @[NSURLIsRegularFileKey, NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey, NSURLVolumeIsLocalKey];
     NSDirectoryEnumerator<NSURL *> *const enumerator = [NSFileManager.defaultManager enumeratorAtURL:_directory
                                                                           includingPropertiesForKeys:keys
                                                                                              options:0
@@ -127,6 +188,12 @@ static bool FindEmptyFiles(NSURL *_directory, NSMutableArray<NSURL *> *_found, c
             if( _cancel_checker != nullptr && _cancel_checker() )
                 return false;
             NSDictionary<NSURLResourceKey, id> *const values = [url resourceValuesForKeys:keys error:nil];
+            if( [values[NSURLIsSymbolicLinkKey] boolValue] )
+                continue;
+            if( [values[NSURLIsDirectoryKey] boolValue] && ![values[NSURLVolumeIsLocalKey] boolValue] ) {
+                [enumerator skipDescendants];
+                continue;
+            }
             if( [values[NSURLIsRegularFileKey] boolValue] && [values[NSURLFileSizeKey] unsignedLongLongValue] == 0 )
                 [_found addObject:url];
         }

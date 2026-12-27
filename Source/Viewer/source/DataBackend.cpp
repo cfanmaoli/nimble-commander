@@ -51,6 +51,49 @@ std::expected<void, Error> DataBackend::MoveWindowSync(uint64_t _pos)
     return {};
 }
 
+std::expected<DataBackend::PreparedWindow, Error>
+DataBackend::PrepareWindow(const VFSFilePtr &_file, size_t _window_size, uint64_t _pos, utility::Encoding _encoding)
+{
+    assert(utility::IsValidEncoding(_encoding));
+    auto raw = nc::vfs::FileWindow::PrepareWindowBuffer(_file, _window_size, static_cast<size_t>(_pos));
+    if( !raw )
+        return std::unexpected(raw.error());
+
+    PreparedWindow prepared;
+    prepared.encoding = _encoding;
+    prepared.decode_buffer = std::make_unique<UniChar[]>(raw->size);
+    prepared.decode_index = std::make_unique<uint32_t[]>(raw->size);
+
+    assert(utility::BytesForCodeUnit(_encoding) <= 2); // TODO: support for UTF-32 in the future
+    const bool odd = (utility::BytesForCodeUnit(_encoding) == 2) && ((raw->pos & 1) == 1);
+    utility::InterpretAsUnichar(_encoding,
+                                raw->data.get() + (odd ? 1 : 0),
+                                raw->size - (odd ? 1 : 0),
+                                prepared.decode_buffer.get(),
+                                prepared.decode_index.get(),
+                                &prepared.decode_size);
+    prepared.raw = std::move(*raw);
+    return prepared;
+}
+
+std::expected<DataBackend::PreparedWindow, Error> DataBackend::PrepareWindow(uint64_t _pos,
+                                                                             utility::Encoding _encoding) const
+{
+    return PrepareWindow(m_FileWindow->File(), m_FileWindow->WindowSize(), _pos, _encoding);
+}
+
+bool DataBackend::CommitPreparedWindow(PreparedWindow &&_prepared) noexcept
+{
+    if( _prepared.encoding != m_Encoding || _prepared.raw.data == nullptr ||
+        _prepared.raw.size != m_FileWindow->WindowSize() )
+        return false;
+    m_FileWindow->CommitPreparedWindow(std::move(_prepared.raw));
+    m_DecodeBuffer = std::move(_prepared.decode_buffer);
+    m_DecodeBufferIndx = std::move(_prepared.decode_index);
+    m_DecodedBufferSize = _prepared.decode_size;
+    return true;
+}
+
 std::filesystem::path DataBackend::FileName() const
 {
     if( !m_FileWindow->File() ) {

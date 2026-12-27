@@ -9,8 +9,8 @@ using namespace nc::panel;
 
 @interface SelectionWithMaskPopupViewController ()
 
-@property(nonatomic) IBOutlet NSSearchField *searchField;
-@property(nonatomic) IBOutlet NSTextField *titleLabel;
+@property(nonatomic) NSSearchField *searchField;
+@property(nonatomic) NSTextField *titleLabel;
 
 @end
 

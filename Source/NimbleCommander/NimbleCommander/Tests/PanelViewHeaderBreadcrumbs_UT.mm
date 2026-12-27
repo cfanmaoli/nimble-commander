@@ -2,6 +2,8 @@
 #include "Tests.h"
 
 #include <NimbleCommander/States/FilePanels/NCPanelPathBarPresentation.h>
+#include <NimbleCommander/States/FilePanels/PanelViewHeader.h>
+#include <NimbleCommander/States/FilePanels/PanelViewHeaderTheme.h>
 
 using nc::panel::BuildPanelHeaderBreadcrumbs;
 using nc::panel::NormalizePanelHeaderPOSIXPathForActions;
@@ -119,4 +121,41 @@ TEST_CASE(PREFIX "Non-current segment without navigate uses fallback or plain pa
     const auto pl = ResolvePanelBreadcrumbSegmentPOSIXForMenu(false, std::nullopt, std::nullopt, "/plain");
     REQUIRE(pl.has_value());
     CHECK(*pl == "/plain");
+}
+
+namespace {
+
+class StubHeaderTheme final : public nc::panel::HeaderTheme
+{
+public:
+    [[nodiscard]] NSFont *Font() const override { return [NSFont systemFontOfSize:12.]; }
+    [[nodiscard]] NSColor *TextColor() const override { return NSColor.labelColor; }
+    [[nodiscard]] NSColor *ActiveTextColor() const override { return NSColor.labelColor; }
+    [[nodiscard]] NSColor *ActiveBackgroundColor() const override { return NSColor.windowBackgroundColor; }
+    [[nodiscard]] NSColor *InactiveBackgroundColor() const override { return NSColor.windowBackgroundColor; }
+    [[nodiscard]] NSColor *SeparatorColor() const override { return NSColor.separatorColor; }
+    [[nodiscard]] NSColor *PathSeparatorColor() const override { return NSColor.secondaryLabelColor; }
+    [[nodiscard]] NSColor *PathAccentColor() const override { return NSColor.controlAccentColor; }
+    [[nodiscard]] double PathHoverPadX() const override { return 4.; }
+    [[nodiscard]] double PathHoverPadY() const override { return 2.; }
+    [[nodiscard]] unsigned PathHoverCornerRadius() const override { return 4; }
+    [[nodiscard]] double PathSeparatorVerticalNudgeCoefficient() const override { return 0.; }
+    void ObserveChanges(std::function<void()>) override {}
+};
+
+} // namespace
+
+TEST_CASE("NCPanelViewHeader cancelOperation forwards without throwing")
+{
+    [NSApplication sharedApplication];
+    NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 100)
+                                                         styleMask:NSWindowStyleMaskTitled
+                                                           backing:NSBackingStoreBuffered
+                                                             defer:true];
+    window.releasedWhenClosed = false;
+    NCPanelViewHeader *const header = [[NCPanelViewHeader alloc] initWithFrame:NSMakeRect(0, 0, 400, 24)
+                                                                         theme:std::make_unique<StubHeaderTheme>()];
+    [window.contentView addSubview:header];
+    CHECK_NOTHROW([header cancelOperation:nil]);
+    [window close];
 }

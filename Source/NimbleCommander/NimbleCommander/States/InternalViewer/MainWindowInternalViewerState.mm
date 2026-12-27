@@ -4,7 +4,6 @@
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include "../MainWindowController.h"
 #include <Viewer/ViewerViewController.h>
-#include <Viewer/Bundle.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include "MainWindowInternalViewerState.h"
 #include <Base/dispatch_cpp.h>
@@ -12,9 +11,7 @@
 
 @interface MainWindowInternalViewerState ()
 
-@property(nonatomic) IBOutlet NSToolbar *internalViewerToolbar;
-
-@property(nonatomic) IBOutlet NCViewerView *embeddedFileView;
+@property(nonatomic) NCViewerView *embeddedFileView;
 
 @end
 
@@ -24,7 +21,6 @@
     const nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
     nc::ThemesManager::ObservationTicket m_ThemeObservation;
 }
-@synthesize internalViewerToolbar;
 @synthesize embeddedFileView;
 
 - (id)initWithFrame:(NSRect)_frame_rect
@@ -55,13 +51,15 @@
         [self hookController];
 
         __weak MainWindowInternalViewerState *const weak_self = self;
-        m_ThemeObservation = NCAppDelegate.me.themesManager.ObserveChanges(
-            nc::ThemesManager::Notifications::Viewer | nc::ThemesManager::Notifications::Appearance, [weak_self] {
-                if( MainWindowInternalViewerState *const me = weak_self ) {
-                    me.window.backgroundColor = nc::CurrentTheme()->ViewerOverlayColor();
-                    [me setNeedsDisplay:true];
-                }
-            });
+        if( NCAppDelegate *const app = NCAppDelegate.me ) {
+            m_ThemeObservation = app.themesManager.ObserveChanges(
+                nc::ThemesManager::Notifications::Viewer | nc::ThemesManager::Notifications::Appearance, [weak_self] {
+                    if( MainWindowInternalViewerState *const me = weak_self ) {
+                        me.window.backgroundColor = nc::CurrentTheme()->ViewerOverlayColor();
+                        [me setNeedsDisplay:true];
+                    }
+                });
+        }
     }
     return self;
 }
@@ -73,6 +71,11 @@
     m_Controller.view = self.embeddedFileView;
 }
 
+- (BOOL)acceptsFirstResponder
+{
+    return true;
+}
+
 - (NSView *)windowStateContentView
 {
     return self;
@@ -80,7 +83,7 @@
 
 - (NSToolbar *)windowStateToolbar
 {
-    return self.internalViewerToolbar;
+    return nil;
 }
 
 - (bool)windowStateNeedsTitle
@@ -113,7 +116,8 @@
 
     [m_Controller show];
     self.window.title = m_Controller.verboseTitle;
-    [self.embeddedFileView.window makeFirstResponder:self.embeddedFileView.keyboardResponder];
+    if( ![self.embeddedFileView.window makeFirstResponder:self.embeddedFileView.keyboardResponder] )
+        [self.window makeFirstResponder:self];
 }
 
 - (void)windowStateDidResign
@@ -132,17 +136,31 @@
     }
 }
 
-- (void)cancelOperation:(id) [[maybe_unused]] _sender
+- (void)closeViewer
 {
     dispatch_assert_main_queue();
     [m_Controller saveFileState];
     [m_Controller clear];
-    [static_cast<NCMainWindowController *>(self.window.delegate) ResignAsWindowState:self];
+    if( id delegate = self.window.delegate; [delegate respondsToSelector:@selector(ResignAsWindowState:)] )
+        [static_cast<NCMainWindowController *>(delegate) ResignAsWindowState:self];
 }
 
-- (IBAction)OnFileInternalBigViewCommand:(id)sender
+- (void)cancelOperation:(id) [[maybe_unused]] _sender
 {
-    [self cancelOperation:sender];
+    dispatch_assert_main_queue();
+    if( [m_Controller dismissSearchViewIfVisible] )
+        return;
+    [self closeViewer];
+}
+
+- (IBAction)performClose:(id) [[maybe_unused]] _sender
+{
+    [self closeViewer];
+}
+
+- (IBAction)OnFileInternalBigViewCommand:(id) [[maybe_unused]] _sender
+{
+    [self closeViewer];
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item

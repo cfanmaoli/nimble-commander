@@ -21,6 +21,7 @@ public:
     static VFSMeta Meta();
 
     bool IsWritable() const override;
+    bool IsWritableAtPath(std::string_view _dir) const override;
     bool IsCaseSensitiveAtPath(std::string_view _directory) const override;
 
     std::expected<VFSStatFS, Error> StatFS(std::string_view _path,

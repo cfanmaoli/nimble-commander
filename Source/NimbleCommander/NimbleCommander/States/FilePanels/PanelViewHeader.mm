@@ -13,7 +13,7 @@ static void ChangeAttributedTitle(NSButton *_button, NSString *_new_text);
 static bool IsDark(NSColor *_color);
 
 @interface NCPanelViewHeader ()
-@property(nonatomic) IBOutlet NSMenu *sortMenuPopup;
+@property(nonatomic) NSMenu *sortMenuPopup;
 @end
 
 @implementation NCPanelViewHeader {
@@ -36,6 +36,7 @@ static bool IsDark(NSColor *_color);
     data::SortMode m_SortMode;
     std::function<void(data::SortMode)> m_SortModeChangeCallback;
     std::function<void(NSString *_Nullable)> m_SearchRequestChangeCallback;
+    uint64_t m_SearchDebounceGen;
     std::unique_ptr<nc::panel::HeaderTheme> m_Theme;
     bool m_Active;
 }
@@ -104,8 +105,6 @@ static bool IsDark(NSColor *_color);
         m_SearchTextField = [[NSTextField alloc] initWithFrame:NSRect()];
         m_SearchTextField.stringValue = @"";
         m_SearchTextField.translatesAutoresizingMaskIntoConstraints = false;
-        m_SearchTextField.target = self;
-        m_SearchTextField.action = @selector(onSearchFieldAction:);
         m_SearchTextField.bordered = false;
         m_SearchTextField.bezeled = false;
         m_SearchTextField.editable = true;
@@ -208,6 +207,13 @@ static bool IsDark(NSColor *_color);
     m_PathBarController.directoryContextProvider = std::move(context_source);
     m_PathBarController.navigateToVFSPathCallback = std::move(navigation_handler);
     m_PathBarController.contextMenuAction = std::move(context_menu_action);
+}
+
+- (void)wirePathBarEditWithContextSource:(std::function<std::optional<nc::panel::PathBarEditContext>()>)context_source
+                       navigationHandler:(nc::panel::NCPanelPathBarEditNavigationHandler)navigation_handler
+{
+    m_PathBarController.editContextProvider = std::move(context_source);
+    m_PathBarController.editNavigationHandler = std::move(navigation_handler);
 }
 
 - (void)setupAppearance
@@ -387,12 +393,16 @@ static bool IsDark(NSColor *_color);
 
 - (void)setSearchPrompt:(NSString *)searchPrompt
 {
+    ++m_SearchDebounceGen;
     if( (m_SearchPrompt == searchPrompt) || (!m_SearchPrompt && !searchPrompt.length) )
         return;
 
     [self willChangeValueForKey:@"searchPrompt"];
     m_SearchPrompt = searchPrompt.length ? searchPrompt : nil;
     [self didChangeValueForKey:@"searchPrompt"];
+
+    if( m_SearchPrompt != nil )
+        [m_PathBarController cancelPathEditingRestoreFocus:false];
 
     m_SearchTextField.stringValue = m_SearchPrompt ? m_SearchPrompt : @"";
     [m_SearchTextField invalidateIntrinsicContentSize];
@@ -411,6 +421,7 @@ static bool IsDark(NSColor *_color);
 
 - (void)onSearchFieldDiscardButton:(id) [[maybe_unused]] _sender
 {
+    ++m_SearchDebounceGen;
     self.searchPrompt = nil;
     [self.window makeFirstResponder:self.defaultResponder];
     if( m_SearchRequestChangeCallback )
@@ -420,18 +431,24 @@ static bool IsDark(NSColor *_color);
 - (void)controlTextDidChange:(NSNotification *)obj
 {
     if( obj.object == m_SearchTextField ) {
-        NSString *v = m_SearchTextField.stringValue;
+        NSString *const v = m_SearchTextField.stringValue;
+        const uint64_t gen = ++m_SearchDebounceGen;
         if( v.length > 0 ) {
-            if( m_SearchRequestChangeCallback )
-                m_SearchRequestChangeCallback(v);
+            if( m_SearchRequestChangeCallback ) {
+                __weak NCPanelViewHeader *const weak_self = self;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                  NCPanelViewHeader *const me = weak_self;
+                  if( me == nil || me->m_SearchDebounceGen != gen )
+                      return;
+                  if( me->m_SearchRequestChangeCallback )
+                      me->m_SearchRequestChangeCallback(v);
+                });
+            }
         }
-        else
+        else {
             [self onSearchFieldDiscardButton:m_SearchTextField];
+        }
     }
-}
-
-- (void)onSearchFieldAction:(id) [[maybe_unused]] _sender
-{
 }
 
 - (NSMenu *)buildSortMenuPopup
@@ -597,11 +614,16 @@ static bool IsDark(NSColor *_color);
         return;
     }
 
+    if( [m_PathBarController cancelPathEditingRestoreFocus:true] ) {
+        return;
+    }
+
     if( [m_PathBarController cancelFullPathSelectionIfActive] ) {
         return;
     }
 
-    [super cancelOperation:_sender];
+    if( NSResponder *const next = self.nextResponder )
+        [next doCommandBySelector:@selector(cancelOperation:)];
 }
 
 @end

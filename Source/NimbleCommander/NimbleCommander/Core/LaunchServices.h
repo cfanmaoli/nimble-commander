@@ -26,6 +26,10 @@ public:
     static std::vector<size_t> SelectRepresentativeItemIndices(std::span<const VFSListingItem> _items);
     static std::vector<size_t> SelectRepresentativePathIndices(std::span<const std::string> _paths);
 
+    // Queries only the default handler for an item, avoiding full URLsForApplicationsToOpenURL enumeration.
+    [[nodiscard]] static std::string
+    DefaultHandlerPathForItem(std::string_view _item_path, VFSHost &_host, const nc::utility::UTIDB &_uti_db);
+
     [[nodiscard]] const std::vector<std::string> &HandlersPaths() const noexcept;
     [[nodiscard]] const std::string &DefaultHandlerPath() const noexcept; // may be empty after merge
     [[nodiscard]] const std::string &CommonUTI() const noexcept;          // may be empty after merge

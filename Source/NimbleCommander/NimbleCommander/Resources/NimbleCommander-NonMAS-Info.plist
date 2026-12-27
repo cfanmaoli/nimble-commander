@@ -92,7 +92,6 @@ All rights reserved.</string>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.file-url</string>
-				<string>NSStringPboardType</string>
 			</array>
 		</dict>
 		<dict>

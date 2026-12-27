@@ -408,23 +408,6 @@
         }
       }
     },
-    "%@ (%@) · built-in": {
-      "comment": "Language preferences tab status",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%@ (%@) · built-in"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@（%@）· 内置"
-          }
-        }
-      }
-    },
     "%@ (%@) · language pack · %@ entries": {
       "comment": "Language preferences tab status",
       "localizations": {
@@ -1194,6 +1177,57 @@
         }
       }
     },
+    "Active in main windows and file panels.": {
+      "comment": "Hotkey scope badge tooltip",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active in main windows and file panels."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在主窗口和文件面板中生效。"
+          }
+        }
+      }
+    },
+    "Active only when keyboard focus is inside a Viewer.": {
+      "comment": "Hotkey scope badge tooltip",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active only when keyboard focus is inside a Viewer."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在键盘焦点位于查看器内时生效。"
+          }
+        }
+      }
+    },
+    "Active only while the Command Palette is open.": {
+      "comment": "Hotkey scope badge tooltip",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active only while the Command Palette is open."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在命令面板打开时生效。"
+          }
+        }
+      }
+    },
     "Active text color": {
       "comment": "Theme settings entry title",
       "localizations": {
@@ -1211,19 +1245,19 @@
         }
       }
     },
-    "Adjust listing appearance, file size formatting, and preview behavior.": {
+    "Adjust listing appearance, file size formatting, and folder change menu.": {
       "comment": "Panels presentation settings page description",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Adjust listing appearance, file size formatting, and preview behavior."
+            "value": "Adjust listing appearance, file size formatting, and folder change menu."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "调整文件列表外观、文件大小格式与预览行为。"
+            "value": "调整文件列表外观、文件大小格式与切换文件夹菜单。"
           }
         }
       }
@@ -1394,19 +1428,100 @@
         }
       }
     },
-    "Application:": {
-      "extractionState": "manual",
+    "Applies to full Internal Viewer (%@).": {
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Application:"
+            "state": "new",
+            "value": "Applies to full Internal Viewer (%@)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "应用程序："
+            "value": "适用于完整内置查看器（%@）。"
+          }
+        }
+      }
+    },
+    "Applies to full Internal Viewer.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Applies to full Internal Viewer."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适用于完整内置查看器。"
+          }
+        }
+      }
+    },
+    "Applies to quick preview (%@).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Applies to quick preview (%@)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适用于快速预览（%@）。"
+          }
+        }
+      }
+    },
+    "Applies to quick preview.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Applies to quick preview."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适用于快速预览。"
+          }
+        }
+      }
+    },
+    "Archive Contents": {
+      "comment": "Viewer preferences: archive contents mode",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive Contents"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩包内容"
+          }
+        }
+      }
+    },
+    "Archive default mode": {
+      "comment": "Viewer preferences: archive default mode",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive default mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩包默认视图"
           }
         }
       }
@@ -1418,7 +1533,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "确定要清除已存储的文件状态吗？"
+            "value": "确定要清除已保存的文件状态吗？"
           }
         }
       }
@@ -1543,23 +1658,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "返回"
-          }
-        }
-      }
-    },
-    "Back/Forward": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Back/Forward"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "后退/前进"
+            "value": "后退"
           }
         }
       }
@@ -1741,7 +1840,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "检查 com.apple.TextEncoding"
+            "value": "读取 com.apple.TextEncoding"
           }
         }
       }
@@ -1911,6 +2010,23 @@
         }
       }
     },
+    "Comma-separated extensions (e.g. md, html) or * to default to Quick Look.": {
+      "comment": "Viewer preferences: quick look extensions subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comma-separated extensions (e.g. md, html) or * to default to Quick Look."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以逗号分隔扩展名（如 md, html），或填 * 对所有文件默认使用系统 QuickLook。"
+          }
+        }
+      }
+    },
     "Command (complete path)": {
       "localizations": {
         "en": {
@@ -1923,6 +2039,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "命令（完整路径）"
+          }
+        }
+      }
+    },
+    "Command Palette": {
+      "comment": "Hotkey scope badge title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command Palette"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令面板"
           }
         }
       }
@@ -2029,6 +2162,23 @@
         }
       }
     },
+    "Configure preview display, default file modes, encodings, and viewer history.": {
+      "comment": "Viewer settings page description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure preview display, default file modes, encodings, and viewer history."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置快速预览方式、默认打开模式、文本编码与文件历史记录。"
+          }
+        }
+      }
+    },
     "Configure system integration, external folder opening, and settings migration.": {
       "comment": "General settings page description",
       "localizations": {
@@ -2076,6 +2226,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "冲突"
+          }
+        }
+      }
+    },
+    "Conflicts (%@)": {
+      "comment": "Hotkeys preferences: conflict count filter title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflicts (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冲突 (%@)"
           }
         }
       }
@@ -2696,7 +2863,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "清除已保存的位置、编码、所选内容和显示模式。"
+            "value": "清除已记住的浏览位置、编码、选区与显示模式。"
           }
         }
       }
@@ -2885,6 +3052,23 @@
         }
       }
     },
+    "File Modes & Quick Look": {
+      "comment": "Viewer preferences: file modes section title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File Modes & Quick Look"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开模式与 QuickLook"
+          }
+        }
+      }
+    },
     "File Operations": {
       "localizations": {
         "en": {
@@ -3011,7 +3195,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件窗口大小"
+            "value": "文件读取缓冲区大小"
           }
         }
       }
@@ -3412,6 +3596,23 @@
         }
       }
     },
+    "Global": {
+      "comment": "Hotkey scope badge title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全局"
+          }
+        }
+      }
+    },
     "Granted filesystem access": {
       "localizations": {
         "en": {
@@ -3542,6 +3743,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "表头文字颜色"
+          }
+        }
+      }
+    },
+    "Hex": {
+      "comment": "Viewer preferences: hex mode",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "十六进制"
           }
         }
       }
@@ -3740,23 +3958,6 @@
         }
       }
     },
-    "Import Settings:": {
-      "comment": "Label for the button importing the settings of the original Nimble Commander app",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Import Settings:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导入设置："
-          }
-        }
-      }
-    },
     "Import as a new theme:": {
       "extractionState": "manual",
       "localizations": {
@@ -3854,6 +4055,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "非活动背景"
+          }
+        }
+      }
+    },
+    "Initial view mode when opening archive files.": {
+      "comment": "Viewer preferences: archive default mode subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Initial view mode when opening archive files."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开压缩包文件时的默认显示模式。"
           }
         }
       }
@@ -4007,19 +4225,19 @@
         }
       }
     },
-    "Interface language:": {
-      "comment": "Language preferences tab label",
+    "Keep Both": {
+      "comment": "Button to keep conflicting shortcuts",
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "new",
-            "value": "Interface language:"
+            "state": "translated",
+            "value": "Keep Both"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "界面语言："
+            "value": "保留两者"
           }
         }
       }
@@ -4102,23 +4320,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "语言包"
-          }
-        }
-      }
-    },
-    "Language pack:": {
-      "comment": "Language preferences tab label",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Language pack:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语言包："
           }
         }
       }
@@ -4480,7 +4681,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新标签页"
+            "value": "新建标签页"
           }
         }
       }
@@ -4496,7 +4697,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新窗口"
+            "value": "新建窗口"
           }
         }
       }
@@ -4796,7 +4997,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "面板叠加"
+            "value": "对侧面板"
           }
         }
       }
@@ -4826,23 +5027,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "参数"
-          }
-        }
-      }
-    },
-    "Parameters:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Parameters:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "参数："
           }
         }
       }
@@ -4898,19 +5082,18 @@
         }
       }
     },
-    "Please note that command-line external tools are not supported in MacAppStore versions": {
-      "extractionState": "manual",
+    "Prefer the encoding recorded in the file extended attribute.": {
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Please note that command-line external tools are not supported in MacAppStore versions"
+            "state": "new",
+            "value": "Prefer the encoding recorded in the file extended attribute."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请注意，Mac App Store 版本不支持命令行外部工具"
+            "value": "优先采用文件扩展属性中记录的文本编码。"
           }
         }
       }
@@ -4931,22 +5114,6 @@
         }
       }
     },
-    "Preview": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Preview"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预览"
-          }
-        }
-      }
-    },
     "Primary": {
       "extractionState": "manual",
       "localizations": {
@@ -4960,6 +5127,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "主"
+          }
+        }
+      }
+    },
+    "Quick Look Preview": {
+      "comment": "Viewer preferences: quick look preview mode",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Look Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统 QuickLook 预览"
+          }
+        }
+      }
+    },
+    "Quick Look extensions": {
+      "comment": "Viewer preferences: quick look extensions",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Look extensions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优先使用系统 QuickLook 的扩展名"
           }
         }
       }
@@ -5024,7 +5225,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件在磁盘上发生变化时自动刷新查看器。"
+            "value": "磁盘上的文件内容变化时自动刷新。"
           }
         }
       }
@@ -5157,7 +5358,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自动重新载入"
+            "value": "自动刷新"
           }
         }
       }
@@ -5192,6 +5393,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "语言包“%@”已删除。"
+          }
+        }
+      }
+    },
+    "Replace": {
+      "comment": "Button to replace conflicting shortcut",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换"
           }
         }
       }
@@ -5258,23 +5476,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "立即重启"
-          }
-        }
-      }
-    },
-    "Restart Required": {
-      "comment": "Language preferences tab restart prompt",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Restart Required"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要重启"
           }
         }
       }
@@ -5490,7 +5691,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "同一窗口"
+            "value": "当前窗口"
           }
         }
       }
@@ -5506,7 +5707,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储编码"
+            "value": "记住文本编码"
           }
         }
       }
@@ -5522,7 +5723,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储语言"
+            "value": "记住语法语言"
           }
         }
       }
@@ -5538,7 +5739,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储位置"
+            "value": "记住浏览位置"
           }
         }
       }
@@ -5554,7 +5755,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储所选内容"
+            "value": "记住文本/字节选区"
           }
         }
       }
@@ -5570,7 +5771,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储显示模式"
+            "value": "记住显示模式"
           }
         }
       }
@@ -5586,7 +5787,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存储换行"
+            "value": "记住自动换行"
           }
         }
       }
@@ -5607,18 +5808,19 @@
         }
       }
     },
-    "Search": {
+    "Scope": {
+      "comment": "Hotkeys table Scope column header",
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "new",
-            "value": "Search"
+            "state": "translated",
+            "value": "Scope"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "搜索"
+            "value": "作用域"
           }
         }
       }
@@ -5802,7 +6004,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "所选内容"
+            "value": "选中项"
           }
         }
       }
@@ -5851,7 +6053,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "单独窗口"
+            "value": "独立窗口"
           }
         }
       }
@@ -5869,23 +6071,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "分隔线"
-          }
-        }
-      }
-    },
-    "Set default fonts, text encodings, and internal viewer history.": {
-      "comment": "Viewer settings page description",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set default fonts, text encodings, and internal viewer history."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置内置查看器的默认字体、文本编码与历史记录。"
           }
         }
       }
@@ -5954,6 +6139,23 @@
         }
       }
     },
+    "Shortcut Conflict": {
+      "comment": "Alert title when assigning a taken shortcut",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcut Conflict"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键冲突"
+          }
+        }
+      }
+    },
     "Show": {
       "localizations": {
         "en": {
@@ -5981,7 +6183,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将预览显示为"
+            "value": "快速预览显示方式"
           }
         }
       }
@@ -6077,7 +6279,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在以下位置显示查看器"
+            "value": "内置查看器打开位置"
           }
         }
       }
@@ -6214,6 +6416,22 @@
         }
       }
     },
+    "Sliding memory buffer size used for Text and Hex views.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Sliding memory buffer size used for Text and Hex views."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本与十六进制模式下分块读入内存的滑动缓冲区大小。"
+          }
+        }
+      }
+    },
     "Splitter color": {
       "comment": "Theme settings entry title",
       "localizations": {
@@ -6244,23 +6462,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "标准"
-          }
-        }
-      }
-    },
-    "Startup Mode:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Startup Mode:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动方式："
           }
         }
       }
@@ -6693,7 +6894,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文本编码与缓冲"
+            "value": "文本编码与缓冲区"
           }
         }
       }
@@ -6859,7 +7060,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这将清除已存储的位置、编码、选择等内容。"
+            "value": "这将清除所有文件已记住的浏览位置、编码、选区与显示模式。"
           }
         }
       }
@@ -6893,23 +7094,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "工具标题"
-          }
-        }
-      }
-    },
-    "Tool title:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tool title:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工具标题："
           }
         }
       }
@@ -7082,6 +7266,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看器与编辑器"
+          }
+        }
+      }
+    },
+    "Viewer Focus": {
+      "comment": "Hotkey scope badge title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viewer Focus"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看器焦点"
           }
         }
       }
@@ -7479,6 +7680,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法写入语言包"
+          }
+        }
+      }
+    },
+    "“%@” is already assigned to:\n%@\n\nDo you want to replace the existing assignment?": {
+      "comment": "Alert message listing actions using the conflicting shortcut",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is already assigned to:\n%@\n\nDo you want to replace the existing assignment?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” 已分配给：\n%@\n\n是否替换现有分配？"
           }
         }
       }

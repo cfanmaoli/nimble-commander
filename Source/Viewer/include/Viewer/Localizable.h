@@ -76,5 +76,8 @@ NSString *ArchiveNoticeEncryptedEntries();
 NSString *ArchiveSummaryCountsFormat();
 NSString *ArchiveSummaryCountsTruncatedFormat();
 NSString *ArchiveFilterMatchesFormat();
+NSString *PreviewTooLargeStatus();
+NSString *PreviewPreparingStatus();
+NSString *PreviewPrepareFailedStatus();
 
 } // namespace nc::viewer::localizable

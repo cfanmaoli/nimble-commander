@@ -67,8 +67,16 @@ TEST_CASE(PREFIX "Adaptive bytes per row and manual overrides")
     CHECK(view.bytesPerRowMode == HexBytesPerRowMode::Auto);
     CHECK(view.effectiveBytesPerRow == 8);
 
-    view.frame = NSMakeRect(0., 0., 760., 300.);
+    view.frame = NSMakeRect(0., 0., 520., 300.);
+    CHECK(view.effectiveBytesPerRow == 12);
+    RenderOffscreen(view);
+
+    view.frame = NSMakeRect(0., 0., 630., 300.);
     CHECK(view.effectiveBytesPerRow == 16);
+
+    view.frame = NSMakeRect(0., 0., 920., 300.);
+    CHECK(view.effectiveBytesPerRow == 24);
+    RenderOffscreen(view);
 
     view.frame = NSMakeRect(0., 0., 1400., 300.);
     CHECK(view.effectiveBytesPerRow == 32);

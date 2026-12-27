@@ -110,4 +110,28 @@ TEST_CASE(PREFIX "FilterArchiveTree matches case-insensitively and preserves anc
     CHECK(none.total_dirs == 0);
 }
 
+TEST_CASE(PREFIX "Handles very deep nesting iteratively without stack overflow")
+{
+    constexpr size_t kDepth = 2000;
+    std::string deep_path;
+    deep_path.reserve((kDepth * 3) + 16);
+    for( size_t i = 0; i < kDepth; ++i )
+        deep_path += "d/";
+    deep_path += "leaf.txt";
+
+    const std::vector<ArchiveInspectionEntry> entries{
+        {.path = deep_path, .uncompressed_size = 42},
+    };
+    auto tree = BuildArchiveTree(entries);
+    REQUIRE(tree.root != nullptr);
+    CHECK(tree.total_dirs == kDepth);
+    CHECK(tree.total_files == 1);
+    CHECK(tree.total_uncompressed_size == 42);
+
+    const auto filtered = FilterArchiveTree(tree, "leaf");
+    CHECK(filtered.total_dirs == kDepth);
+    CHECK(filtered.total_files == 1);
+    CHECK(filtered.total_uncompressed_size == 42);
+}
+
 #undef PREFIX

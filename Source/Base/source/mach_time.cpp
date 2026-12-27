@@ -1,6 +1,5 @@
 // Copyright (C) 2015-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Base/mach_time.h>
-#include <fmt/format.h>
 #include <mach/mach_time.h>
 #include <mutex>
 
@@ -31,40 +30,6 @@ static uint64_t InitGetTimeInNanoseconds()
 std::chrono::nanoseconds machtime() noexcept
 {
     return std::chrono::nanoseconds(GetTimeInNanoseconds());
-}
-
-MachTimeBenchmark::MachTimeBenchmark() noexcept : last(machtime()) {};
-
-std::chrono::nanoseconds MachTimeBenchmark::Delta() const
-{
-    return machtime() - last;
-}
-
-void MachTimeBenchmark::ResetNano(std::string_view _msg)
-{
-    const auto now = machtime();
-    fmt::println("{}{}{}ns", _msg, _msg.empty() ? "" : " ", (now - last).count());
-    last = now;
-}
-
-void MachTimeBenchmark::ResetMicro(std::string_view _msg)
-{
-    const auto now = machtime();
-    fmt::println("{}{}{}um",
-                 _msg,
-                 _msg.empty() ? "" : " ",
-                 std::chrono::duration_cast<std::chrono::microseconds>(now - last).count());
-    last = now;
-}
-
-void MachTimeBenchmark::ResetMilli(std::string_view _msg)
-{
-    const auto now = machtime();
-    fmt::println("{}{}{}ms",
-                 _msg,
-                 _msg.empty() ? "" : " ",
-                 std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count());
-    last = now;
 }
 
 } // namespace nc::base

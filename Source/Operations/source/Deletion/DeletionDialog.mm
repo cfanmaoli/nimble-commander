@@ -6,9 +6,9 @@
 
 @interface NCOpsDeletionDialog ()
 
-@property(strong, nonatomic) IBOutlet NSTextField *Label;
-@property(strong, nonatomic) IBOutlet NSButton *primaryActionButton;
-@property(strong, nonatomic) IBOutlet NSPopUpButton *auxiliaryActionPopup;
+@property(strong, nonatomic) NSTextField *Label;
+@property(strong, nonatomic) NSButton *primaryActionButton;
+@property(strong, nonatomic) NSPopUpButton *auxiliaryActionPopup;
 
 @end
 

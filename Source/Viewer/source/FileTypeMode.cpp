@@ -87,6 +87,58 @@ bool IsKnownArchiveExtension(std::string_view _ext) noexcept
     return std::ranges::binary_search(exts, _ext);
 }
 
+bool MatchesQuickLookPreferredExtensions(std::string_view _lower_ext, std::string_view _list) noexcept
+{
+    auto is_delim = [](char _ch) noexcept {
+        return _ch == ',' || _ch == ';' || _ch == ' ' || _ch == '\t' || _ch == '\r' || _ch == '\n';
+    };
+    auto to_lower = [](char _ch) noexcept {
+        return (_ch >= 'A' && _ch <= 'Z') ? static_cast<char>(_ch - 'A' + 'a') : _ch;
+    };
+
+    size_t pos = 0;
+    while( pos < _list.size() ) {
+        while( pos < _list.size() && is_delim(_list[pos]) )
+            ++pos;
+        if( pos >= _list.size() )
+            break;
+        const size_t start = pos;
+        while( pos < _list.size() && !is_delim(_list[pos]) )
+            ++pos;
+        std::string_view token = _list.substr(start, pos - start);
+        while( !token.empty() && token.front() == '.' )
+            token.remove_prefix(1);
+        if( token.empty() )
+            continue;
+        if( token == "*" )
+            return true;
+        if( token.size() != _lower_ext.size() )
+            continue;
+        bool match = true;
+        for( size_t i = 0; i < token.size(); ++i ) {
+            if( to_lower(token[i]) != _lower_ext[i] ) {
+                match = false;
+                break;
+            }
+        }
+        if( match )
+            return true;
+    }
+    return false;
+}
+
+ViewMode NormalizeArchiveDefaultMode(ViewMode _mode) noexcept
+{
+    switch( _mode ) {
+        case ViewMode::Archive:
+        case ViewMode::Hex:
+        case ViewMode::Preview:
+            return _mode;
+        default:
+            return ViewMode::Archive;
+    }
+}
+
 } // namespace
 
 FileTypeGroup ClassifyViewerFileType(std::string_view _path, bool _has_syntax_highlighting) noexcept
@@ -130,8 +182,20 @@ FileTypeGroup ClassifyViewerFileType(std::string_view _path, bool _has_syntax_hi
     }
 }
 
-std::optional<ViewMode> DefaultModeForFileType(std::string_view _path, bool _has_syntax_highlighting) noexcept
+std::optional<ViewMode> DefaultModeForFileType(std::string_view _path,
+                                               bool _has_syntax_highlighting,
+                                               const FileTypeModeOptions &_options) noexcept
 {
+    if( !_options.quicklook_preferred_extensions.empty() ) {
+        try {
+            const auto extension = FileTypeExtension(_path);
+            if( MatchesQuickLookPreferredExtensions(extension, _options.quicklook_preferred_extensions) )
+                return ViewMode::Preview;
+        } catch( ... ) {
+            // Fall through to standard classification on allocation failure.
+        }
+    }
+
     switch( ClassifyViewerFileType(_path, _has_syntax_highlighting) ) {
         case FileTypeGroup::Text:
             return ViewMode::Text;
@@ -139,7 +203,7 @@ std::optional<ViewMode> DefaultModeForFileType(std::string_view _path, bool _has
         case FileTypeGroup::DocumentAndMedia:
             return ViewMode::Preview;
         case FileTypeGroup::Archive:
-            return ViewMode::Archive;
+            return NormalizeArchiveDefaultMode(_options.archive_default_mode);
         case FileTypeGroup::Other:
             return std::nullopt;
     }

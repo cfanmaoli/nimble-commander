@@ -72,12 +72,30 @@ struct DuplicateSequentialRunner : std::enable_shared_from_this<DuplicateSequent
             return;
         }
 
+        const bool is_first = (next_index == 0);
         const auto entry = entries[next_index++];
         const auto options = MakeDefaultFileCopyOptions();
         const auto op = std::make_shared<ops::Copying>(std::vector<VFSListingItem>{entry.item},
                                                        entry.item.Directory() + entry.target_name,
                                                        entry.item.Host(),
                                                        options);
+
+        if( is_first ) {
+            __weak PanelController *weak_panel = target;
+            std::string first_name = entry.target_name;
+            op->ObserveUnticketed(ops::Operation::NotifyAboutCompletion,
+                                  [weak_panel, first_name = std::move(first_name)] {
+                                      dispatch_to_main_queue([weak_panel, first_name] {
+                                          if( PanelController *const p = weak_panel ) {
+                                              [p hintAboutFilesystemChange];
+                                              DelayedFocusing req;
+                                              req.filename = first_name;
+                                              req.timeout = std::chrono::seconds{1};
+                                              [p scheduleDelayedFocusing:req];
+                                          }
+                                      });
+                                  });
+        }
 
         if( add_deselector ) {
             const auto deselector = std::make_shared<const DeselectorViaOpNotification>(target);
@@ -128,7 +146,7 @@ static void CommonPerform(PanelController *_target, const std::vector<VFSListing
     if( !ConfirmDuplicatingManyItems(_items.size()) )
         return;
 
-    if( _items.size() > g_DuplicateSequentialThreshold ) {
+    if( _items.size() > g_DuplicateSequentialThreshold || _target.data.Listing().Count() > 5000 ) {
         // Compute target duplicate names off the main thread and chain Copying operations one at
         // a time so OperationPool is never flooded with tens of thousands of simultaneous ops.
         const auto listing = _target.data.ListingPtr();
@@ -266,6 +284,7 @@ static std::string FindFreeFilenameToDuplicateIn(const VFSListingItem &_item,
 static ankerl::unordered_dense::set<std::string> ExtractFilenames(const VFSListing &_listing)
 {
     ankerl::unordered_dense::set<std::string> filenames;
+    filenames.reserve(_listing.Count());
     for( int i = 0, e = _listing.Count(); i != e; ++i )
         filenames.emplace(ProduceFormCLowercase(_listing.Filename(i)));
     return filenames;
@@ -273,6 +292,22 @@ static ankerl::unordered_dense::set<std::string> ExtractFilenames(const VFSListi
 
 static std::string ProduceFormCLowercase(std::string_view _string)
 {
+    bool is_ascii = true;
+    for( const unsigned char ch : _string ) {
+        if( ch >= 0x80 ) {
+            is_ascii = false;
+            break;
+        }
+    }
+    if( is_ascii ) {
+        std::string out(_string);
+        for( char &ch : out ) {
+            if( ch >= 'A' && ch <= 'Z' )
+                ch = static_cast<char>(ch + ('a' - 'A'));
+        }
+        return out;
+    }
+
     const base::CFStackAllocator allocator;
 
     CFStringRef original = CFStringCreateWithBytesNoCopy(allocator,

@@ -1,6 +1,9 @@
 // Copyright (C) 2016-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "MainWindowFilePanelState.h"
+#include "Helpers/FileCollectorStorage.h"
 #include "StateActionsDispatcher.h"
+#include <Config/Config.h>
+#include <NimbleCommander/Bootstrap/Config.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include "MainWindowFilePanelsStateToolbarDelegate.h"
 #include <Operations/PoolViewController.h>
@@ -19,17 +22,75 @@ using nc::panel::ExternalTool;
 
 // do not change these strings, they are used for persistency in NSUserDefaults
 static auto g_ToolbarIdentifier = @"FilePanelsToolbar";
+static auto g_FileCollectorToolbarIdentifier = @"filepanels_file_collector_button";
+static constexpr auto g_ConfigToolbarCollectorMigrated = "filePanel.toolbar.collectorButtonInserted_v1";
 static std::string_view g_ExternalToolsIdentifiersPrefix = "external_tool_";
+
+static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missing_count)
+{
+    NSString *const symbol = _total_count > 0 ? @"tray.full" : @"tray";
+    NSImage *const base = [NSImage imageWithSystemSymbolName:symbol
+                                    accessibilityDescription:NSLocalizedString(@"File Collector", "")];
+    if( base == nil )
+        return nil;
+
+    if( _total_count == 0 ) {
+        [base setTemplate:true];
+        return base;
+    }
+
+    const NSSize canvas = NSMakeSize(26.0, 18.0);
+    NSImage *const img = [NSImage
+         imageWithSize:canvas
+               flipped:NO
+        drawingHandler:^BOOL(NSRect) {
+          NSImageSymbolConfiguration *const sym_cfg =
+              [[NSImageSymbolConfiguration configurationWithPointSize:14.0 weight:NSFontWeightRegular]
+                  configurationByApplyingConfiguration:[NSImageSymbolConfiguration
+                                                           configurationWithHierarchicalColor:NSColor.labelColor]];
+          NSImage *const tinted_base = [base imageWithSymbolConfiguration:sym_cfg] ?: base;
+          const NSRect icon_rect = NSMakeRect(0.0, 1.0, 18.0, 16.0);
+          [tinted_base drawInRect:icon_rect
+                         fromRect:NSZeroRect
+                        operation:NSCompositingOperationSourceOver
+                         fraction:1.0];
+
+          NSString *const badge_text = _total_count > 99 ? @"99+" : [NSString stringWithFormat:@"%zu", _total_count];
+          NSFont *const font = [NSFont monospacedDigitSystemFontOfSize:9.0 weight:NSFontWeightBold];
+          NSDictionary *const attrs = @{
+              NSFontAttributeName: font,
+              NSForegroundColorAttributeName: NSColor.whiteColor,
+          };
+          const NSSize ts = [badge_text sizeWithAttributes:attrs];
+          const CGFloat bw = std::max<CGFloat>(12.0, std::ceil(ts.width) + 5.0);
+          const CGFloat bh = 12.0;
+          const NSRect pill = NSMakeRect(canvas.width - bw, canvas.height - bh, bw, bh);
+          NSColor *const pill_color = _missing_count > 0 ? NSColor.systemRedColor : NSColor.controlAccentColor;
+          [pill_color setFill];
+          [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:bh / 2.0 yRadius:bh / 2.0] fill];
+          const NSRect text_rect =
+              NSMakeRect(NSMidX(pill) - (ts.width / 2.0), NSMidY(pill) - (ts.height / 2.0), ts.width, ts.height);
+          [badge_text drawInRect:text_rect withAttributes:attrs];
+          return YES;
+        }];
+    [img setTemplate:false];
+    return img;
+}
 
 @implementation MainWindowFilePanelsStateToolbarDelegate {
     NSToolbar *m_Toolbar;
 
     NCOpsPoolViewController *m_PoolViewController;
-    NSToolbarItem *m_PoolViewToolbarItem;
+    NSToolbarItem *m_LeftGoToToolbarItem;
+    NSToolbarItem *m_RightGoToToolbarItem;
+    NSToolbarItem *m_CollectorToolbarItem;
 
     NSArray *m_AllowedToolbarItemsIdentifiers;
     nc::panel::ExternalToolsStorage *m_Storage;
     nc::panel::ExternalToolsStorage::ObservationTicket m_ToolsChangesTicket;
+    std::shared_ptr<nc::panel::FileCollectorStorage> m_CollectorStorage;
+    nc::base::ObservableBase::ObservationTicket m_CollectorChangesTicket;
+    nc::utility::ActionsShortcutsManager::ObservationTicket m_ShortcutsChangesTicket;
     const nc::utility::ActionsShortcutsManager *m_ActionsShortcutsManager;
 
     id m_RepresentedObject;
@@ -40,15 +101,18 @@ static std::string_view g_ExternalToolsIdentifiersPrefix = "external_tool_";
 
 - (instancetype)initWithToolsStorage:(nc::panel::ExternalToolsStorage &)_storage
              actionsShortcutsManager:(const nc::utility::ActionsShortcutsManager &)_actions_shortcuts_manager
-                   andOperationsPool:(nc::ops::Pool &)_pool
+                      operationsPool:(nc::ops::Pool &)_pool
+                fileCollectorStorage:(std::shared_ptr<nc::panel::FileCollectorStorage>)_collector_storage
 {
     self = [super init];
     if( self ) {
         m_Storage = &_storage;
         m_ActionsShortcutsManager = &_actions_shortcuts_manager;
+        m_CollectorStorage = std::move(_collector_storage);
 
         [self buildToolbar];
         [self buildAllowedIdentifiers];
+        [self insertCollectorToolbarItemOnceIfNeeded];
 
         __weak MainWindowFilePanelsStateToolbarDelegate *weak_self = self;
         m_ToolsChangesTicket = m_Storage->ObserveChanges([=] {
@@ -56,10 +120,111 @@ static std::string_view g_ExternalToolsIdentifiersPrefix = "external_tool_";
                 [=] { [static_cast<MainWindowFilePanelsStateToolbarDelegate *>(weak_self) externalToolsChanged]; });
         });
 
+        if( m_CollectorStorage ) {
+            m_CollectorChangesTicket = m_CollectorStorage->ObserveChanges(
+                nc::panel::FileCollectorStorage::CollectionsChanged |
+                    nc::panel::FileCollectorStorage::ItemsStatusChanged,
+                [weak_self] {
+                    dispatch_to_main_queue([weak_self] {
+                        if( MainWindowFilePanelsStateToolbarDelegate *const me = weak_self )
+                            [me updateFileCollectorState];
+                    });
+                });
+        }
+
+        m_ShortcutsChangesTicket = m_ActionsShortcutsManager->ObserveChanges([weak_self] {
+            dispatch_to_main_queue([weak_self] {
+                if( MainWindowFilePanelsStateToolbarDelegate *const me = weak_self )
+                    [me updateShortcutTooltips];
+            });
+        });
+
         m_PoolViewController = [[NCOpsPoolViewController alloc] initWithPool:_pool];
         [m_PoolViewController loadView];
     }
     return self;
+}
+
+- (void)insertCollectorToolbarItemOnceIfNeeded
+{
+    if( StateConfig().GetBool(g_ConfigToolbarCollectorMigrated) )
+        return;
+    StateConfig().Set(g_ConfigToolbarCollectorMigrated, true);
+
+    for( NSToolbarItem *item in m_Toolbar.items ) {
+        if( [item.itemIdentifier isEqualToString:g_FileCollectorToolbarIdentifier] )
+            return;
+    }
+
+    NSInteger insert_idx = static_cast<NSInteger>(m_Toolbar.items.count);
+    for( NSInteger i = 0; i < static_cast<NSInteger>(m_Toolbar.items.count); ++i ) {
+        if( [m_Toolbar.items[static_cast<NSUInteger>(i)].itemIdentifier
+                isEqualToString:@"filepanels_right_goto_button"] ) {
+            insert_idx = i;
+            break;
+        }
+    }
+    [m_Toolbar insertItemWithItemIdentifier:g_FileCollectorToolbarIdentifier atIndex:insert_idx];
+}
+
+- (void)configureGoToItem:(NSToolbarItem *)_item action:(SEL)_action
+{
+    const bool is_left = (_action == @selector(onLeftPanelGoToButtonAction:));
+    NSString *const label = is_left ? NSLocalizedString(@"Left GoTo", "Toolbar palette")
+                                    : NSLocalizedString(@"Right GoTo", "Toolbar palette");
+    _item.label = label;
+    _item.paletteLabel = label;
+    _item.bordered = true;
+    _item.image = [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:label]
+                      ?: [NSImage imageNamed:NSImageNamePathTemplate];
+    _item.target = nil;
+    _item.action = _action;
+    const std::string_view shortcut_action = is_left ? "menu.go.left_panel" : "menu.go.right_panel";
+    if( const auto sc = m_ActionsShortcutsManager->ShortcutsFromAction(shortcut_action); sc && !sc->empty() )
+        _item.toolTip = sc->front().PrettyString();
+    else
+        _item.toolTip = @"";
+}
+
+- (void)configureFileCollectorItem:(NSToolbarItem *)_item
+{
+    NSString *const label = NSLocalizedString(@"Collector", "Short toolbar label for File Collector");
+    _item.label = label;
+    _item.paletteLabel = NSLocalizedString(@"File Collector", "Toolbar palette");
+    _item.bordered = true;
+    _item.target = nil;
+    _item.action = @selector(OnShowFileCollectorInOppositePanel:);
+
+    const size_t total = m_CollectorStorage ? m_CollectorStorage->TotalItemsCount() : 0;
+    const size_t missing = m_CollectorStorage ? m_CollectorStorage->TotalMissingCount() : 0;
+    _item.image = MakeFileCollectorToolbarImage(total, missing);
+
+    NSString *base_tip = NSLocalizedString(@"File Collector", "Toolbar palette");
+    if( const auto sc = m_ActionsShortcutsManager->ShortcutsFromAction("menu.view.show_file_collector");
+        sc && !sc->empty() )
+        base_tip = [NSString stringWithFormat:@"%@ (%@)", base_tip, sc->front().PrettyString()];
+
+    if( total > 0 && missing > 0 )
+        _item.toolTip = [NSString stringWithFormat:@"%@ — %zu / %zu", base_tip, total, missing];
+    else if( total > 0 )
+        _item.toolTip = [NSString stringWithFormat:@"%@ — %zu", base_tip, total];
+    else
+        _item.toolTip = base_tip;
+}
+
+- (void)updateShortcutTooltips
+{
+    if( m_LeftGoToToolbarItem != nil )
+        [self configureGoToItem:m_LeftGoToToolbarItem action:@selector(onLeftPanelGoToButtonAction:)];
+    if( m_RightGoToToolbarItem != nil )
+        [self configureGoToItem:m_RightGoToToolbarItem action:@selector(onRightPanelGoToButtonAction:)];
+    [self updateFileCollectorState];
+}
+
+- (void)updateFileCollectorState
+{
+    if( m_CollectorToolbarItem != nil )
+        [self configureFileCollectorItem:m_CollectorToolbarItem];
 }
 
 - (void)buildToolbar
@@ -144,34 +309,27 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
 
 - (NSToolbarItem *)toolbar:(NSToolbar *) [[maybe_unused]] _toolbar
         itemForItemIdentifier:(NSString *)itemIdentifier
-    willBeInsertedIntoToolbar:(BOOL) [[maybe_unused]] _flag
+    willBeInsertedIntoToolbar:(BOOL)_flag
 {
     if( [itemIdentifier isEqualToString:@"filepanels_left_goto_button"] ) {
         NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
-        NSString *const label = NSLocalizedString(@"Left GoTo", "Toolbar palette");
-        item.label = label;
-        item.paletteLabel = label;
-        item.bordered = true;
-        item.image = [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:label]
-                         ?: [NSImage imageNamed:NSImageNamePathTemplate];
-        item.target = nil;
-        item.action = @selector(onLeftPanelGoToButtonAction:);
-        auto shortcuts = m_ActionsShortcutsManager->ShortcutsFromAction("menu.go.left_panel").value();
-        item.toolTip = shortcuts.empty() ? @"" : shortcuts.front().PrettyString();
+        [self configureGoToItem:item action:@selector(onLeftPanelGoToButtonAction:)];
+        if( _flag )
+            m_LeftGoToToolbarItem = item;
         return item;
     }
     if( [itemIdentifier isEqualToString:@"filepanels_right_goto_button"] ) {
         NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
-        NSString *const label = NSLocalizedString(@"Right GoTo", "Toolbar palette");
-        item.label = label;
-        item.paletteLabel = label;
-        item.bordered = true;
-        item.image = [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:label]
-                         ?: [NSImage imageNamed:NSImageNamePathTemplate];
-        item.target = nil;
-        item.action = @selector(onRightPanelGoToButtonAction:);
-        auto shortcuts = m_ActionsShortcutsManager->ShortcutsFromAction("menu.go.right_panel").value();
-        item.toolTip = shortcuts.empty() ? @"" : shortcuts.front().PrettyString();
+        [self configureGoToItem:item action:@selector(onRightPanelGoToButtonAction:)];
+        if( _flag )
+            m_RightGoToToolbarItem = item;
+        return item;
+    }
+    if( [itemIdentifier isEqualToString:g_FileCollectorToolbarIdentifier] ) {
+        NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
+        [self configureFileCollectorItem:item];
+        if( _flag )
+            m_CollectorToolbarItem = item;
         return item;
     }
     if( [itemIdentifier isEqualToString:@"operations_pool"] ) {
@@ -179,7 +337,6 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
         item.view = m_PoolViewController.view;
         item.paletteLabel = item.label = NSLocalizedString(@"Operations", "Toolbar palette");
         item.bordered = false;
-        m_PoolViewToolbarItem = item;
         return item;
     }
     if( const auto tool = [self findToolWithIdentifier:itemIdentifier] ) {
@@ -213,6 +370,7 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
         NSToolbarFlexibleSpaceItemIdentifier,
         @"operations_pool",
         NSToolbarFlexibleSpaceItemIdentifier,
+        @"filepanels_file_collector_button",
         @"filepanels_right_goto_button"
     ];
 
@@ -230,6 +388,7 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
     // the same for them
     NSMutableArray *a = [[NSMutableArray alloc] init];
     [a addObject:@"filepanels_left_goto_button"];
+    [a addObject:@"filepanels_file_collector_button"];
     [a addObject:@"filepanels_right_goto_button"];
     [a addObject:@"operations_pool"];
 

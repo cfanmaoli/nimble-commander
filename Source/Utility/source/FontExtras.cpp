@@ -31,14 +31,6 @@ static double GetLineHeightForFont(CTFontRef iFont, CGFloat *_ascent, CGFloat *_
 
     const auto lineHeight = ascent + descent + leading;
 
-    // in case if not sure that font line is calculating ok -
-    // use the following block to compare, should be the same.
-    /*
-    NSFont *f = (__bridge NSFont*)iFont;
-    NSLayoutManager *lm = [NSLayoutManager new];
-    auto lm_lineheight = [lm defaultLineHeightForFont:f];
-    */
-
     if( _ascent )
         *_ascent = ascent;
     if( _descent )

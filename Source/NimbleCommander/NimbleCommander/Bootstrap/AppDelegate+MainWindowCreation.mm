@@ -284,6 +284,7 @@ static PanelController *PanelFactory()
 
     file_state.closedPanelsHistory = self.closedPanelsHistory;
     file_state.favoriteLocationsStorage = self.favoriteLocationsStorage;
+    file_state.fileCollectorStorage = self.fileCollectorStorage;
 
     window_controller.filePanelsState = file_state;
 

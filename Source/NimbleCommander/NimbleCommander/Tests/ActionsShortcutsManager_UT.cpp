@@ -381,3 +381,35 @@ TEST_CASE(PREFIX "SetShortcutsOverride")
         REQUIRE(manager.ShortcutsFromAction("menu.edit.copy") == ASs{AS("⌘j"), AS("⌘k")});
     }
 }
+
+TEST_CASE(PREFIX "ObserveChanges")
+{
+    ConfigImpl config{g_EmptyConfigJSON, std::make_shared<NonPersistentOverwritesStorage>("")};
+    ASM manager{g_Actions, g_Shortcuts, config};
+
+    int notifications = 0;
+    auto ticket = manager.ObserveChanges([&] { ++notifications; });
+
+    REQUIRE(manager.SetShortcutOverride("menu.edit.copy", AS("⌘j")));
+    CHECK(notifications == 1);
+    CHECK(manager.ActionTagsFromShortcut(AS("⌘j")) == ASM::ActionTags{12'000});
+
+    // No-op override does not notify
+    CHECK_FALSE(manager.SetShortcutOverride("menu.edit.copy", AS("⌘j")));
+    CHECK(notifications == 1);
+
+    // Reverting overrides notifies and rebuilds the reverse shortcut usage map
+    manager.RevertToDefaults();
+    CHECK(notifications == 2);
+    CHECK(manager.ActionTagsFromShortcut(AS("⌘j")) == std::nullopt);
+    CHECK(manager.ActionTagsFromShortcut(AS("⌘c")) == ASM::ActionTags{12'000});
+
+    // Reverting with no overrides does not notify
+    manager.RevertToDefaults();
+    CHECK(notifications == 2);
+
+    // Destroying the ticket unsubscribes
+    ticket = {};
+    REQUIRE(manager.SetShortcutOverride("menu.edit.copy", AS("⌘k")));
+    CHECK(notifications == 2);
+}

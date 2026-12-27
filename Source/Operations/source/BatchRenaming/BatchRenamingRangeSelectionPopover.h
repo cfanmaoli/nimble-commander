@@ -6,7 +6,7 @@
 
 @property(strong, nonatomic) void (^handler)(NSRange _range);
 @property(strong, nonatomic) NSString *string;
-@property(strong, nonatomic) IBOutlet NSTextField *textField;
+@property(strong, nonatomic) NSTextField *textField;
 
 @property(weak, nonatomic) NSPopover *enclosingPopover;
 - (IBAction)OnOK:(id)sender;

@@ -6,6 +6,7 @@
 #include "Actions/CopyFile.h"
 #include "Actions/RevealInOppositePanel.h"
 #include "Actions/ShowTerminal.h"
+#include "Actions/FileCollectorActions.h"
 #include "Actions/SyncPanels.h"
 #include "Actions/ExecuteExternalTool.h"
 #include "Actions/FocusPanel.h"
@@ -38,6 +39,7 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
     add(@selector(OnShowTabs:), new ShowTabs);
     add(@selector(OnShowTerminalInOppositePanel:), new ShowTerminalInOppositePanel);
     add(@selector(OnSyncTerminalInOppositePanelWithPanel:), new SyncTerminalInOppositePanelWithPanel);
+    add(@selector(OnShowFileCollectorInOppositePanel:), new ShowFileCollector);
     add(@selector(OnSyncPanels:), new SyncPanels);
     add(@selector(OnSwapPanels:), new SwapPanels);
     add(@selector(OnCompareFoldersInDetail:), new CompareFoldersInDetail);
@@ -52,7 +54,6 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
     add(@selector(onFocusRightPanel:), new FocusRightPanel);
     add(@selector(onShowCommandPalette:), new ShowCommandPalette{_shortcuts_manager, _file_opener, _net_mgr});
     add(@selector(onShowPanelFolderPalette:), new ShowCommandPalette{_shortcuts_manager, _file_opener, _net_mgr, true});
-    add(@selector(onShowGoToPalette:), new ShowCommandPalette{_shortcuts_manager, _file_opener, _net_mgr});
     return m;
 }
 

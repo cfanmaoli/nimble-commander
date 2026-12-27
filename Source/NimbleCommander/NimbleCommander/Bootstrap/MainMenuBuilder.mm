@@ -173,6 +173,15 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
         [menu_3 addItem:NSMenuItem.separatorItem];
         AddItem(menu_3, @"Duplicate", @selector(OnDuplicate:), nil, 11150, @"", 0, false, true);
         AddItem(menu_3, @"Add to Favorites", @selector(OnAddToFavorites:), nil, 11140, @"", 0, false, true);
+        AddItem(menu_3,
+                @"Add to File Collector",
+                @selector(OnAddToFileCollector:),
+                nil,
+                11141,
+                @"K",
+                NSEventModifierFlagCommand | NSEventModifierFlagShift,
+                false,
+                true);
         [menu_3 addItem:NSMenuItem.separatorItem];
         AddItem(menu_3,
                 @"Close Window",
@@ -321,8 +330,8 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
                 @selector(ToggleViewHiddenFiles:),
                 nil,
                 13140,
-                @"I",
-                NSEventModifierFlagCommand | NSEventModifierFlagOption,
+                @".",
+                NSEventModifierFlagCommand | NSEventModifierFlagShift,
                 false,
                 true);
         AddItem(menu_5,
@@ -353,6 +362,15 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
                 13196,
                 @"s",
                 NSEventModifierFlagCommand | NSEventModifierFlagOption,
+                false,
+                true);
+        AddItem(menu_5,
+                @"Show File Collector",
+                @selector(OnShowFileCollectorInOppositePanel:),
+                nil,
+                13197,
+                @"B",
+                NSEventModifierFlagCommand | NSEventModifierFlagShift,
                 false,
                 true);
         NSMenuItem *const item = AddItem(main_menu, @"View", nil, nil, 0, @"", 0, false, true);
@@ -499,7 +517,6 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
                 NSEventModifierFlagCommand,
                 false,
                 true);
-        AddItem(menu_8, @"Command Palette...", @selector(onShowGoToPalette:), nil, 14320, @"", 0, false, true);
         {
             NSMenu *const menu_13 = [[NSMenu alloc] initWithTitle:Loc(@"Connect To")];
             AddItem(menu_13, @"FTP Server...", @selector(OnGoToFTP:), nil, 14130, @"", 0, false, true);
@@ -616,14 +633,22 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
         AddItem(
             menu_14, @"Deselect by Extension", @selector(OnQuickDeselectByExtension:), nil, 15061, @"", 0, true, true);
         [menu_14 addItem:NSMenuItem.separatorItem];
-        AddItem(menu_14, @"Preview", @selector(OnFileViewCommand:), nil, 15070, @"\uf706", 0, false, true);
+        AddItem(menu_14,
+                @"Preview",
+                @selector(OnFileViewCommand:),
+                nil,
+                15070,
+                @"y",
+                NSEventModifierFlagCommand,
+                false,
+                true);
         AddItem(menu_14,
                 @"Internal Viewer",
                 @selector(OnFileInternalBigViewCommand:),
                 nil,
                 15080,
                 @"\uf706",
-                NSEventModifierFlagOption,
+                0,
                 false,
                 true);
         AddItem(menu_14, @"External Editor", @selector(OnOpenWithExternalEditor:), nil, 15081, @"", 0, false, true);

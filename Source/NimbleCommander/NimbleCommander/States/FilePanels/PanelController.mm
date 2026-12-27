@@ -647,7 +647,7 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
 
         // wire up config changing notifications
         auto add_co = [&](const char *_path, SEL _sel) {
-            m_ConfigObservers.emplace_back(GlobalConfig().Observe(_path, objc_callback(self, _sel)));
+            m_ConfigObservers.emplace_back(GlobalConfig().Observe(_path, objc_callback_to_main_queue(self, _sel)));
         };
         add_co(g_ConfigShowDotDotEntry, @selector(configVFSFetchFlagsChanged));
         add_co(g_ConfigShowLocalizedFilenames, @selector(configVFSFetchFlagsChanged));
@@ -1269,20 +1269,25 @@ namespace {
         const uint64_t expected_epoch = m_NavigationEpoch.load();
         if( !captured_listing )
             return;
+        auto snapshot = std::make_shared<data::Model::ReloadSnapshot>(m_Data.SnapshotForReload());
         m_DirectoryReLoadingQ.Run([=] {
             if( m_DirectoryReLoadingQ.IsStopped() )
                 return;
             const auto fetch_start_ticks = nc::base::machtime();
             const auto listing = VFSListing::ProduceUpdatedTemporaryPanelListing(
                 *captured_listing, [&] { return m_DirectoryReLoadingQ.IsStopped(); });
-            if( listing ) {
-                dispatch_to_main_queue([=] {
-                    if( m_NavigationEpoch.load() != expected_epoch || m_Data.ListingPtr() != captured_listing )
-                        return;
-                    m_LastFullReloadStartTicks = std::max(m_LastFullReloadStartTicks, fetch_start_ticks);
-                    [self reloadRefreshedListing:listing];
-                });
-            }
+            if( !listing || m_DirectoryReLoadingQ.IsStopped() )
+                return;
+            auto prepared =
+                std::make_shared<data::Model::PreparedLoad>(data::Model::PrepareReload(listing, std::move(*snapshot)));
+            if( m_DirectoryReLoadingQ.IsStopped() )
+                return;
+            dispatch_to_main_queue([=] {
+                if( m_NavigationEpoch.load() != expected_epoch || m_Data.ListingPtr() != captured_listing )
+                    return;
+                m_LastFullReloadStartTicks = std::max(m_LastFullReloadStartTicks, fetch_start_ticks);
+                [self installPreparedReload:std::move(*prepared)];
+            });
         });
     }
 }
@@ -1861,6 +1866,7 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                     [self scheduleDelayedFocusing:req];
                 }
                 const auto current_listing = m_Data.ListingPtr();
+                auto snapshot = std::make_shared<data::Model::ReloadSnapshot>(m_Data.SnapshotForReload());
                 m_DirectoryReLoadingQ.Run([=] {
                     if( m_DirectoryReLoadingQ.IsStopped() )
                         return;
@@ -1875,11 +1881,16 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                             }
                             return std::nullopt;
                         });
-                    if( updated )
-                        dispatch_to_main_queue([=] {
-                            if( !self.isUniform && !m_FlatView && m_Data.ListingPtr() == current_listing )
-                                [self reloadRefreshedListing:updated];
-                        });
+                    if( !updated || m_DirectoryReLoadingQ.IsStopped() )
+                        return;
+                    auto prepared = std::make_shared<data::Model::PreparedLoad>(
+                        data::Model::PrepareReload(updated, std::move(*snapshot)));
+                    if( m_DirectoryReLoadingQ.IsStopped() )
+                        return;
+                    dispatch_to_main_queue([=] {
+                        if( !self.isUniform && !m_FlatView && m_Data.ListingPtr() == current_listing )
+                            [self installPreparedReload:std::move(*prepared)];
+                    });
                 });
             });
         });

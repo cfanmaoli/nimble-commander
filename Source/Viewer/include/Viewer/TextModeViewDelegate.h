@@ -31,4 +31,9 @@
  */
 - (bool)textModeViewProvideLineWrapping:(NCViewerTextModeView *)_view;
 
+@optional
+- (void)textModeView:(NCViewerTextModeView *)_view
+    requestsAsyncBackendWindowMovementAt:(int64_t)_position
+                              completion:(void (^)(std::expected<void, nc::Error>))_completion;
+
 @end

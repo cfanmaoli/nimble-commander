@@ -81,21 +81,6 @@ SystemThemeDetector::SystemThemeDetector() : I(std::make_unique<Impl>())
 
 SystemThemeDetector::~SystemThemeDetector() = default;
 
-// if macOS_10.15
-//    if UserDefaults(AppleInterfaceStyleSwitchesAutomatically) == TRUE
-//        if UserDefaults(AppleInterfaceStyle) == NIL
-//            theme = dark // is nil, means it's dark and will switch in future to light
-//        else
-//            theme = light //means it's light and will switch in future to dark
-//        endif
-//    else
-//        if UserDefaults(AppleInterfaceStyle) == NIL
-//            theme = light
-//        else
-//            theme = dark
-//        endif
-//    endif
-
 ThemeAppearance SystemThemeDetector::SystemAppearance() const noexcept
 {
     return I->appearance;

@@ -25,6 +25,8 @@
 #include "PanelOverlay.h"
 #include "Views/BriefSystemOverview.h"
 #include "Views/FilePanelOverlappedTerminal.h"
+#include "Views/FileCollectorOverlay.h"
+#include "Helpers/FileCollectorStorage.h"
 #include <NimbleCommander/States/Terminal/SettingsAdaptor.h>
 #include <Term/Task.h>
 #include <Panel/PanelData.h>
@@ -32,7 +34,6 @@
 #include <Operations/Pool.h>
 #include <Operations/PoolViewController.h>
 #include "Views/QuickLookPanel.h"
-#include <Quartz/Quartz.h>
 #include "PanelAux.h"
 #include "PanelControllerPersistency.h"
 #include "Helpers/ClosedPanelsHistory.h"
@@ -83,8 +84,8 @@ static NSString *TitleForData(const data::Model *_data);
 @synthesize splitView = m_SplitView;
 @synthesize overlayHost = m_OverlayHost;
 @synthesize closedPanelsHistory = m_ClosedPanelsHistory;
+@synthesize fileCollectorStorage = m_FileCollectorStorage;
 @synthesize favoriteLocationsStorage = m_FavoriteLocationsStorage;
-@synthesize filePanelsToolsbar;
 
 - (instancetype)initBaseWithFrame:(NSRect)frameRect
                           andPool:(nc::ops::Pool &)_pool
@@ -100,6 +101,7 @@ static NSString *TitleForData(const data::Model *_data);
         m_ClosedPanelsHistory = nullptr;
         m_OperationsPool = _pool.shared_from_this();
         m_ShowTabs = GlobalConfig().GetBool(g_ConfigGeneralShowTabs);
+        m_ShuttingDownOperations = false;
         m_QLPanelAdaptor = _ql_panel_adaptor;
 
         m_LeftPanelControllers.emplace_back(m_PanelFactory());
@@ -251,20 +253,32 @@ static NSString *TitleForData(const data::Model *_data);
     left_panel_desired_paths.emplace_back(nc::base::CommonPaths::StartupCWD());
     right_panel_desired_paths.emplace_back(nc::base::CommonPaths::StartupCWD());
 
-    const auto try_to_load = [&](const std::vector<std::string> &_paths_to_try, PanelController *_panel) {
-        for( auto &p : _paths_to_try ) {
-            const auto request = std::make_shared<DirectoryChangeRequest>();
-            request->RequestedDirectory = p;
-            request->VFS = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
-            request->PerformAsynchronous = false;
-            const std::expected<void, Error> result = [_panel GoToDirWithContext:request];
-            if( result )
-                break;
-        }
-    };
+    static void (*const try_to_load)(std::shared_ptr<std::vector<std::string>>, __weak PanelController *, size_t) =
+        [](std::shared_ptr<std::vector<std::string>> _paths, __weak PanelController *_weak_panel, size_t _index) {
+            PanelController *const p = _weak_panel;
+            if( p == nil || !_paths || _index >= _paths->size() )
+                return;
+            auto req = std::make_shared<DirectoryChangeRequest>();
+            req->RequestedDirectory = (*_paths)[_index];
+            req->VFS = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
+            req->PerformAsynchronous = true;
+            auto expected_epoch = std::make_shared<uint64_t>(0);
+            req->LoadingResultEpoch = expected_epoch;
+            req->LoadingResultCallback = [_paths, _weak_panel, _index, expected_epoch](
+                                             const std::expected<void, Error> &_r) {
+                if( _r || _r.error() == Error{Error::POSIX, ECANCELED} || _index + 1 >= _paths->size() )
+                    return;
+                dispatch_to_main_queue([_paths, _weak_panel, _index, expected_epoch] {
+                    if( PanelController *const p2 = _weak_panel; p2 != nil && p2.navigationEpoch == *expected_epoch )
+                        try_to_load(_paths, _weak_panel, _index + 1);
+                });
+            };
+            if( const auto sync_rc = [p GoToDirWithContext:req]; !sync_rc )
+                try_to_load(_paths, _weak_panel, _index + 1);
+        };
 
-    try_to_load(left_panel_desired_paths, left_controller);
-    try_to_load(right_panel_desired_paths, right_controller);
+    try_to_load(std::make_shared<std::vector<std::string>>(std::move(left_panel_desired_paths)), left_controller, 0);
+    try_to_load(std::make_shared<std::vector<std::string>>(std::move(right_panel_desired_paths)), right_controller, 0);
 }
 
 - (void)CreateControls
@@ -287,7 +301,8 @@ static NSString *TitleForData(const data::Model *_data);
     m_ToolbarDelegate =
         [[MainWindowFilePanelsStateToolbarDelegate alloc] initWithToolsStorage:NCAppDelegate.me.externalTools
                                                        actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager
-                                                             andOperationsPool:self.operationsPool];
+                                                                operationsPool:self.operationsPool
+                                                          fileCollectorStorage:NCAppDelegate.me.fileCollectorStorage];
 
     auto views = NSDictionaryOfVariableBindings(m_SeparatorLine, m_SplitView);
     auto contraints = {@"V:|-(==0@250)-[m_SeparatorLine(==1)]-(==0)-[m_SplitView(>=150@500)]-(==0)-|",
@@ -485,6 +500,8 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
     [self updateTitle];
     m_LastFocusedPanelController = controller;
     [self synchronizeTerminalInOppositePanelWithPanel:controller];
+    if( m_QLPanelAdaptor.isVisible && m_QLPanelAdaptor.owner == self )
+        [controller updateAttachedQuickLook];
     [self markRestorableStateAsInvalid];
 }
 
@@ -712,7 +729,6 @@ static const std::string &SessionTag()
     if( _panel == self.activePanelController ) {
         [self updateTitle];
         [self synchronizeTerminalInOppositePanelWithPanel:_panel];
-        [m_OverlayHost notifyOwnerDidChangeDirectory:_panel];
     }
 
     [self updateTabNameForController:_panel];
@@ -736,6 +752,7 @@ static const std::string &SessionTag()
                                                  object:self.window];
     }
     else {
+        [m_QLPanelAdaptor closeIfOwnedBy:self];
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResizeNotification object:nil];
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
     }
@@ -755,6 +772,7 @@ static const std::string &SessionTag()
 
 - (void)windowStateWillClose
 {
+    [m_QLPanelAdaptor closeIfOwnedBy:self];
     [m_OverlayHost teardownAllOverlays];
 
     for( auto pc : m_LeftPanelControllers )
@@ -781,17 +799,33 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (bool)windowStateShouldClose:(NCMainWindowController *) [[maybe_unused]] _sender
 {
+    if( m_ShuttingDownOperations )
+        return false;
+
     const auto ops_pool_nonempty = !self.operationsPool.Empty();
     const auto term_busy = self.isAnythingRunningInTerminal;
     if( ops_pool_nonempty || term_busy ) {
-        auto ops_stop_callback = [=](NSModalResponse result) {
+        __weak MainWindowFilePanelState *const weak_self = self;
+        auto ops_stop_callback = [weak_self](NSModalResponse result) {
             if( result != NSAlertFirstButtonReturn )
                 return;
-            dispatch_to_main_queue([=] {
-                self.operationsPool.StopAndWaitForShutdown();
-                [self terminateTerminal];
-                // reroute request again to trigger consequent checks
-                [self.window performClose:nil];
+            MainWindowFilePanelState *const me = weak_self;
+            if( me == nil || me->m_ShuttingDownOperations )
+                return;
+            me->m_ShuttingDownOperations = true;
+            const auto pool = me->m_OperationsPool;
+            dispatch_to_background([pool, weak_self] {
+                if( pool )
+                    pool->StopAndWaitForShutdown();
+                dispatch_to_main_queue([weak_self] {
+                    MainWindowFilePanelState *const strong_self = weak_self;
+                    if( strong_self == nil )
+                        return;
+                    strong_self->m_ShuttingDownOperations = false;
+                    [strong_self terminateTerminal];
+                    // reroute request again to trigger consequent checks
+                    [strong_self.window performClose:nil];
+                });
             });
         };
         AskAboutStoppingRunningOperations(self.window, ops_stop_callback);
@@ -840,23 +874,20 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     if( const auto ql = [self quickLookOverlayForPanel:_panel make:false] )
         return ql;
 
+    if( m_QLPanelAdaptor.isVisible && m_QLPanelAdaptor.owner == self )
+        return _panel.isActive ? m_QLPanelAdaptor : nil;
+
+    if( !_make_if_absent )
+        return nil;
+
     if( ShowQuickLookAsFloatingPanel() ) {
         if( !_panel.isActive )
             return nil;
-
-        if( QLPreviewPanel.sharedPreviewPanelExists && QLPreviewPanel.sharedPreviewPanel.isVisible ) {
-            if( m_QLPanelAdaptor.owner == self )
-                return m_QLPanelAdaptor;
-        }
-
-        if( !_make_if_absent )
-            return nil;
-
-        [QLPreviewPanel.sharedPreviewPanel makeKeyAndOrderFront:nil];
-        return m_QLPanelAdaptor.owner == self ? m_QLPanelAdaptor : nil;
+        [m_QLPanelAdaptor showForOwner:self parentWindow:self.window];
+        return m_QLPanelAdaptor;
     }
     else {
-        return [self quickLookOverlayForPanel:_panel make:_make_if_absent];
+        return [self quickLookOverlayForPanel:_panel make:true];
     }
 }
 
@@ -1009,6 +1040,89 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         [terminal focusTerminal];
 }
 
+- (FileCollectorOverlay *)fileCollectorInOppositePanel
+{
+    return nc::objc_cast<FileCollectorOverlay>(
+        [m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierFileCollector]);
+}
+
+- (FileCollectorOverlay *)openOrReuseFileCollectorForPanel:(PanelController *)_panel
+{
+    if( _panel == nil )
+        return nil;
+    const bool is_left = [self isLeftController:_panel];
+    const bool is_right = !is_left && [self isRightController:_panel];
+    if( !is_left && !is_right )
+        return nil;
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+
+    if( !m_FileCollectorStorage )
+        m_FileCollectorStorage = NCAppDelegate.me.fileCollectorStorage;
+
+    FileCollectorOverlay *collector = nc::objc_cast<FileCollectorOverlay>(
+        [m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierFileCollector]);
+    if( collector == nil ) {
+        collector = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
+                                                        storage:m_FileCollectorStorage
+                                                     nativeHost:nc::bootstrap::NativeVFSHostInstance()
+                                                  themesManager:NCAppDelegate.me.themesManager
+                                                         config:GlobalConfig()];
+        [m_OverlayHost setCachedOverlay:collector forIdentifier:NCPanelOverlayIdentifierFileCollector];
+    }
+
+    if( ![m_OverlayHost showOverlay:collector onSide:side owner:_panel transient:false] )
+        return nil;
+    return collector;
+}
+
+- (void)toggleFileCollectorInOppositePanel
+{
+    if( self.fileCollectorInOppositePanel != nil ) {
+        PanelController *const owner = m_OverlayHost.ownerPanel;
+        [m_OverlayHost dismissOverlayIfIdentifier:NCPanelOverlayIdentifierFileCollector];
+        [m_ToolbarDelegate updateFileCollectorState];
+        if( owner != nil )
+            [self ActivatePanelByController:owner];
+        return;
+    }
+
+    if( [m_OverlayHost suspendedOverlayWithIdentifier:NCPanelOverlayIdentifierFileCollector] != nil ) {
+        [m_OverlayHost dismissActiveOverlay];
+        [m_ToolbarDelegate updateFileCollectorState];
+        if( FileCollectorOverlay *const restored = self.fileCollectorInOppositePanel )
+            [restored focusOverlay];
+        return;
+    }
+
+    PanelController *const panel = self.targetPanelController;
+    if( panel == nil ) {
+        NSBeep();
+        return;
+    }
+
+    FileCollectorOverlay *const collector = [self openOrReuseFileCollectorForPanel:panel];
+    [m_ToolbarDelegate updateFileCollectorState];
+    if( collector != nil )
+        [collector focusOverlay];
+}
+
+- (void)addItemsToFileCollector:(const std::vector<VFSListingItem> &)_items fromPanel:(PanelController *)_panel
+{
+    if( _items.empty() )
+        return;
+    PanelController *const owner = _panel ?: self.targetPanelController;
+    if( owner == nil )
+        return;
+
+    FileCollectorOverlay *collector = self.fileCollectorInOppositePanel;
+    if( collector == nil )
+        collector = [self openOrReuseFileCollectorForPanel:owner];
+    if( collector != nil ) {
+        [collector addListingItems:_items];
+        [m_ToolbarDelegate updateFileCollectorState];
+    }
+}
+
 // Tells the user how to move between the terminal and the panel, built from the currently assigned shortcuts.
 - (NSString *)hintForTerminalInOppositePanel
 {
@@ -1097,9 +1211,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 {
     [_panel cancelPreviewSizeCalculation];
     [m_OverlayHost dismissTransientOverlayForOwner:_panel];
-
-    if( QLPreviewPanel.sharedPreviewPanelExists && QLPreviewPanel.sharedPreviewPanel.isVisible )
-        [QLPreviewPanel.sharedPreviewPanel orderOut:nil];
+    [m_QLPanelAdaptor closeIfOwnedBy:self];
 }
 
 - (void)onShowTabsSettingChanged
@@ -1116,6 +1228,8 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 {
     m_SeparatorLine.borderColor = nc::CurrentTheme()->FilePanelsGeneralTopSeparatorColor();
     self.window.backgroundColor = nc::CurrentTheme()->FilePanelsGeneralOverlayColor();
+    if( m_QLPanelAdaptor.owner == self )
+        [m_QLPanelAdaptor applyTheme];
     [self setNeedsDisplay:true];
 }
 
@@ -1310,24 +1424,6 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     swap(m_LeftPanelControllers, m_RightPanelControllers);
     [m_SplitView swapViews];
     [self markRestorableStateAsInvalid];
-}
-
-- (BOOL)acceptsPreviewPanelControl:(QLPreviewPanel *) [[maybe_unused]] _panel
-{
-    return ShowQuickLookAsFloatingPanel();
-}
-
-- (void)beginPreviewPanelControl:(QLPreviewPanel *) [[maybe_unused]] _panel
-{
-    if( [m_QLPanelAdaptor registerExistingQLPreviewPanelFor:self] ) {
-        if( auto pc = self.activePanelController )
-            [pc updateAttachedQuickLook];
-    }
-}
-
-- (void)endPreviewPanelControl:(QLPreviewPanel *) [[maybe_unused]] _panel
-{
-    [m_QLPanelAdaptor unregisterExistingQLPreviewPanelFor:self];
 }
 
 - (void)attachPanel:(PanelController *)_pc

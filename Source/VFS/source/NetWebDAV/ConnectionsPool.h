@@ -4,6 +4,7 @@
 #include <functional>
 #include <vector>
 #include <memory>
+#include <mutex>
 #include <string_view>
 #include <span>
 #include <limits>
@@ -27,6 +28,8 @@ public:
     void Return(std::unique_ptr<Connection> _connection);
 
 private:
+    static constexpr size_t kMaxPooledConnections = 8;
+    std::mutex m_Mutex;
     std::vector<std::unique_ptr<Connection>> m_Connections;
     const HostConfiguration &m_Config;
 };

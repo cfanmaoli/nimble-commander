@@ -2,6 +2,10 @@
 #include "Tests.h"
 #include "TestEnv.h"
 #include <VFS/VFS.h>
+#include "../source/NetWebDAV/Cache.h"
+#include "../source/NetWebDAV/Internal.h"
+#include "../source/NetWebDAV/ReadBuffer.h"
+#include "../source/NetWebDAV/WriteBuffer.h"
 
 #define PREFIX "nc::vfs::Host "
 
@@ -97,6 +101,76 @@ TEST_CASE(PREFIX "Unsupported methods")
     REQUIRE(host->FetchUsers().error() == enotsup);
     REQUIRE(host->FetchGroups().error() == enotsup);
     // ...
+}
+
+TEST_CASE(PREFIX "WebDAV ReadBuffer and WriteBuffer handle empty reads, growth, and compaction")
+{
+    webdav::ReadBuffer rb;
+    CHECK(rb.Empty());
+    CHECK(rb.ReadAllAsString().empty());
+
+    std::string expected;
+    std::string chunk(4096, 'A');
+    for( int i = 0; i < 24; ++i ) {
+        std::ranges::fill(chunk, static_cast<char>('A' + (i % 26)));
+        CHECK(webdav::ReadBuffer::Write(chunk.data(), 1, chunk.size(), &rb) == chunk.size());
+        expected += chunk;
+        if( i % 2 == 1 ) {
+            std::string out(2048, '\0');
+            REQUIRE(rb.Read(out.data(), out.size()) == out.size());
+            CHECK(out == expected.substr(0, out.size()));
+            expected.erase(0, out.size());
+        }
+    }
+    CHECK(rb.ReadAllAsString() == expected);
+    CHECK(rb.Empty());
+
+    webdav::WriteBuffer wb;
+    CHECK(wb.Empty());
+    std::string wb_expected;
+    for( int i = 0; i < 24; ++i ) {
+        std::ranges::fill(chunk, static_cast<char>('a' + (i % 26)));
+        wb.Write(chunk.data(), chunk.size());
+        wb_expected += chunk;
+        if( i % 2 == 1 ) {
+            std::string out(3000, '\0');
+            REQUIRE(wb.Read(out.data(), out.size()) == out.size());
+            CHECK(out == wb_expected.substr(0, out.size()));
+            wb_expected.erase(0, out.size());
+        }
+    }
+    std::string rest(wb_expected.size(), '\0');
+    REQUIRE(wb.Read(rest.data(), rest.size()) == wb_expected.size());
+    CHECK(rest == wb_expected);
+    CHECK(wb.Empty());
+}
+
+TEST_CASE(PREFIX "WebDAV Cache CommitMove and re-entrant observer")
+{
+    webdav::Cache cache;
+    unsigned long ticket = 0;
+    bool observer_ran = false;
+    bool reentrant_ok = false;
+    ticket = cache.Observe("/old/", [&] {
+        observer_ran = true;
+        cache.StopObserving(ticket);
+        reentrant_ok = !cache.Listing("/new/").has_value(); // just verify no deadlock
+    });
+
+    webdav::PropFindResponse entry;
+    entry.filename = "doc.txt";
+    entry.size = 42;
+    cache.CommitListing("/old/", {entry});
+    REQUIRE(cache.Listing("/old/").has_value());
+
+    cache.CommitMove("/old/", "/new/");
+    CHECK_FALSE(cache.Listing("/old/").has_value());
+    const auto moved_listing = cache.Listing("/new/");
+    REQUIRE(moved_listing.has_value());
+    REQUIRE(moved_listing->size() == 1);
+    CHECK((*moved_listing)[0].filename == "doc.txt");
+    CHECK(observer_ran);
+    CHECK(reentrant_ok);
 }
 
 } // namespace HostTest

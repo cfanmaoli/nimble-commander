@@ -2,13 +2,14 @@
 #pragma once
 
 #include "OverwritesStorage.h"
-#include <string_view>
 #include <filesystem>
+#include <memory>
+#include <mutex>
+#include <string_view>
 #include <time.h>
 
 namespace nc::config {
 
-// NB! this class is not properly synchronized yet.
 class FileOverwritesStorage : public OverwritesStorage
 {
 public:
@@ -18,17 +19,31 @@ public:
 
     void operator=(const FileOverwritesStorage &) = delete;
 
-    std::optional<std::string> Read() const override;
+    [[nodiscard]] std::optional<std::string> Read() const override;
     void Write(std::string_view _overwrites_json) override;
     void SetExternalChangeCallback(std::function<void()> _callback) override;
 
 private:
-    void OverwritesDirChanged();
+    struct FileTimestamp {
+        time_t sec = 0;
+        long nsec = 0;
+        bool operator==(const FileTimestamp &_other) const noexcept = default;
+    };
 
-    std::filesystem::path m_Path;
-    mutable std::atomic<time_t> m_OverwritesTime = {0};
+    struct State {
+        explicit State(std::filesystem::path _file_path) : path(std::move(_file_path)) {}
+        void OverwritesDirChanged();
+
+        std::filesystem::path path;
+        mutable std::mutex write_mutex;
+        mutable FileTimestamp overwrites_time;
+        mutable std::mutex callback_mutex;
+        std::function<void()> on_change;
+        bool alive = true;
+    };
+
+    std::shared_ptr<State> m_State;
     uint64_t m_DirObservationTicket = {0};
-    std::function<void()> m_OnChange;
 };
 
 } // namespace nc::config

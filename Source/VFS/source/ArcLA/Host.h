@@ -122,8 +122,10 @@ public:
     void CommitState(std::unique_ptr<arc::State> _state);
 
     // use SeekCache or open a new file and seeks to requested item
-    std::expected<std::unique_ptr<arc::State>, Error> ArchiveStateForItem(const char *_filename);
-    std::expected<std::unique_ptr<arc::State>, Error> ArchiveStateForUID(uint32_t _requested_item);
+    std::expected<std::unique_ptr<arc::State>, Error> ArchiveStateForItem(const char *_filename,
+                                                                          const VFSCancelChecker &_cancel_checker = {});
+    std::expected<std::unique_ptr<arc::State>, Error> ArchiveStateForUID(uint32_t _requested_item,
+                                                                         const VFSCancelChecker &_cancel_checker = {});
 
     // Internal hooks used by arc::File for staged reads and writes.
     struct StagedReadResult {
@@ -192,10 +194,9 @@ private:
     struct Impl;
 
     std::expected<void, Error> DoInit(const VFSCancelChecker &_cancel_checker);
-    std::expected<void, Error> ReloadUnlocked(const VFSCancelChecker &_cancel_checker);
     const class VFSArchiveHostConfiguration &Config() const;
 
-    std::expected<void, Error> ReadArchiveListing();
+    std::expected<void, Error> ReadArchiveListing(const VFSCancelChecker &_cancel_checker = {});
     uint64_t UpdateDirectorySize(arc::Dir &_directory, const std::string &_path);
     arc::Dir *FindOrBuildDir(std::string_view _path_with_tr_sl);
 

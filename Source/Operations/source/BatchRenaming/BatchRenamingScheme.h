@@ -140,6 +140,7 @@ private:
     struct ReplaceOptions {
         NSString *search_for = @"";
         NSString *replace_with = @"";
+        NSRegularExpression *compiled_regex = nil;
         bool case_sensitive = false;
         bool only_first = false;
         bool search_in_ext = true;

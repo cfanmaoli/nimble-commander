@@ -68,18 +68,16 @@ IconBuilder::LookupResult IconBuilderImpl::LookupExistingIcon(const VFSListingIt
                 if( result.thumbnail )
                     return result;
             }
-            if( ShouldTryProducingQLThumbnailOnNativeFS(_item) ) {
-                result.thumbnail = m_VFSThumbnailsCache->ThumbnailIfHas(_item.Path(), *_item.Host(), _icon_px_size);
-                if( result.thumbnail )
-                    return result;
-            }
+            result.thumbnail = m_VFSThumbnailsCache->ThumbnailIfHas(_item.Path(), *_item.Host(), _icon_px_size);
+            if( result.thumbnail )
+                return result;
         }
     }
 
     if( _item.HasExtension() ) {
-        result.filetype = m_ExtensionIconsCache->IconForExtension(_item.Extension());
+        result.filetype = m_ExtensionIconsCache->CachedIconForExtension(_item.Extension());
         if( result.filetype ) {
-            Log::Debug("got a filetype icon for '{}'", _item.Filename());
+            Log::Debug("got a cached filetype icon for '{}'", _item.Filename());
             return result;
         }
     }
@@ -172,8 +170,14 @@ void IconBuilderImpl::BuildRealIconAsync(const VFSListingItem &_item,
         return;
     }
 
+    auto resolve_ext_icon = [this, &_item]() -> NSImage * {
+        return _item.HasExtension() ? m_ExtensionIconsCache->IconForExtension(_item.Extension()) : nil;
+    };
+
     if( !_item.Host()->ShouldProduceThumbnails() ) {
-        _callback({});
+        BuildResult result;
+        result.filetype = resolve_ext_icon();
+        _callback(result);
         return;
     }
 
@@ -190,18 +194,23 @@ void IconBuilderImpl::BuildRealIconAsync(const VFSListingItem &_item,
     }
 
     if( !ShouldTryProducingQLThumbnailOnVFS(_item) ) {
-        _callback({});
+        result.filetype = resolve_ext_icon();
+        _callback(result);
         return;
     }
 
+    NSImage *const fallback_filetype = resolve_ext_icon();
     m_VFSThumbnailsCache->ProduceThumbnailAsync(
-        path, *_item.Host(), _icon_px_size, [item = _item, _callback, _cancel_checker](NSImage *thumbnail) {
+        path, *_item.Host(), _icon_px_size, [fallback_filetype, _callback, _cancel_checker](NSImage *thumbnail) {
             if( _cancel_checker && _cancel_checker() ) {
                 _callback({});
                 return;
             }
             BuildResult result;
-            result.thumbnail = thumbnail;
+            if( thumbnail != nil )
+                result.thumbnail = thumbnail;
+            else
+                result.filetype = fallback_filetype;
             _callback(result);
         });
 }

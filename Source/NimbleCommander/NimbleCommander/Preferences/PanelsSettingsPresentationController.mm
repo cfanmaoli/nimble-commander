@@ -135,21 +135,6 @@ using namespace nc::prefs::panels;
                          card:goto_card
                        footer:nil];
 
-    // Section 4: Preview
-    NSPopUpButton *const quicklook_popup = MakePopUp(170.0);
-    AddTaggedItem(quicklook_popup, Loc(@"Panel Overlay", "Panels preferences: quicklook overlay"), 0);
-    AddTaggedItem(quicklook_popup, Loc(@"Floating Window", "Panels preferences: quicklook floating"), 1);
-    [m_Bindings bindPopUp:quicklook_popup
-             toBoolTagKey:"filePanel.presentation.showQuickLookAsFloatingPanel"
-                 inverted:false
-                 onChange:{}];
-
-    NCSettingsCard *const preview_card = [[NCSettingsCard alloc] initWithFrame:NSZeroRect];
-    [preview_card addRow:[NCSettingsRow rowWithTitle:Loc(@"Show Preview as a", "Panels preferences: quicklook mode")
-                                            subtitle:nil
-                                        trailingView:quicklook_popup]];
-    [form addSectionWithTitle:Loc(@"Preview", "Panels preferences: preview section") card:preview_card footer:nil];
-
     self.view = form;
 }
 

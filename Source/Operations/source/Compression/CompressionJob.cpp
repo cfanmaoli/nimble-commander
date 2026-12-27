@@ -1,6 +1,8 @@
 // Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "CompressionJob.h"
+#include <Base/UnorderedUtil.h>
 #include <Base/algo.h>
+#include <ankerl/unordered_dense.h>
 #include <algorithm>
 #include <libarchive/archive.h>
 #include <libarchive/archive_entry.h>
@@ -97,6 +99,8 @@ struct CompressionJob::Source {
     std::vector<ItemMeta> metas;
     std::vector<VFSHostPtr> base_hosts;
     std::vector<std::string> base_paths;
+    ankerl::unordered_dense::map<std::string, unsigned, UnorderedStringHashEqual, UnorderedStringHashEqual>
+        base_path_to_index;
 
     uint16_t FindOrInsertHost(const VFSHostPtr &_h)
     {
@@ -105,7 +109,12 @@ struct CompressionJob::Source {
 
     unsigned FindOrInsertBasePath(const std::string &_path)
     {
-        return static_cast<unsigned>(linear_find_or_insert(base_paths, _path));
+        if( const auto it = base_path_to_index.find(_path); it != base_path_to_index.end() )
+            return it->second;
+        const auto idx = static_cast<unsigned>(base_paths.size());
+        base_paths.push_back(_path);
+        base_path_to_index.emplace(base_paths.back(), idx);
+        return idx;
     }
 
     friend constexpr ItemFlags operator&(const ItemFlags &_lhs, const ItemFlags &_rhs)

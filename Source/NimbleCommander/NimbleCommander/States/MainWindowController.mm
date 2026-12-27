@@ -80,7 +80,7 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
                                                name:NSWindowDidBecomeKeyNotification
                                              object:self.window];
 
-    auto callback = objc_callback(self, @selector(onConfigShowToolbarChanged));
+    auto callback = objc_callback_to_main_queue(self, @selector(onConfigShowToolbarChanged));
     m_ConfigTickets.emplace_back(GlobalConfig().Observe(g_ConfigShowToolbar, std::move(callback)));
 
     [self invalidateRestorableState];
@@ -97,14 +97,6 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
 - (BOOL)isRestorable
 {
     return true;
-}
-
-+ (void)restoreWindowWithIdentifier:(NSString *) [[maybe_unused]] _identifier
-                              state:(NSCoder *) [[maybe_unused]] _state
-                  completionHandler:(void (^)(NSWindow *, NSError *))completionHandler
-{
-    // this is a legacy stub. it needs to be here for some time.
-    completionHandler(nil, nil);
 }
 
 - (void)encodeRestorableStateWithCoder:(NSCoder *)coder

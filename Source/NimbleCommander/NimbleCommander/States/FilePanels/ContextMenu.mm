@@ -9,6 +9,7 @@
 #include "Actions/ExecuteInTerminal.h"
 #include "Actions/OpenFile.h"
 #include "NCPanelOpenWithMenuDelegate.h"
+#include "MainWindowFilePanelState.h"
 #include "PanelController.h"
 #include "PanelAux.h"
 #include "FinderReveal.h"
@@ -196,6 +197,17 @@ static bool AllItemsAreNativeFS(const std::vector<VFSListingItem> &_items)
             reveal.enabled = can_reveal;
             if( can_reveal || items.size() > kMaxRevealInFinderItems )
                 [self addItem:reveal];
+
+            if( !is_parent ) {
+                NSMenuItem *const collect = [[NSMenuItem alloc]
+                    initWithTitle:NSLocalizedStringFromTable(@"Add to File Collector",
+                                                             @"FilePanelsContextMenu",
+                                                             "Menu item title to add selected items to File Collector")
+                           action:@selector(OnAddToFileCollector:)
+                    keyEquivalent:@""];
+                collect.target = self;
+                [self addItem:collect];
+            }
         }
 
         if( is_parent )
@@ -396,6 +408,8 @@ static bool AllItemsAreNativeFS(const std::vector<VFSListingItem> &_items)
 {
     if( item.action == @selector(OnRevealInFinder:) )
         return m_AllAreNative && m_Items->size() <= kMaxRevealInFinderItems && CanRevealInFinder(*m_Items);
+    if( item.action == @selector(OnAddToFileCollector:) )
+        return m_AllAreNative;
     if( item.action == @selector(OnShare:) )
         return m_AllAreNative && m_Items->size() <= g_MaxShareItems;
     if( item.action == @selector(OnCopyPaths:) )
@@ -434,6 +448,11 @@ static bool AllItemsAreNativeFS(const std::vector<VFSListingItem> &_items)
 - (void)OnRevealInFinder:(id) [[maybe_unused]] _sender
 {
     RevealInFinder(*m_Items);
+}
+
+- (void)OnAddToFileCollector:(id) [[maybe_unused]] _sender
+{
+    [m_Panel.state addItemsToFileCollector:*m_Items fromPanel:m_Panel];
 }
 
 - (void)OnMoveToTrash:(id)sender

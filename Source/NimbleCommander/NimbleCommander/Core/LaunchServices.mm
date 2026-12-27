@@ -9,6 +9,7 @@
 #include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <unordered_map>
 #include <ankerl/unordered_dense.h>
+#include <chrono>
 #include <mutex>
 
 namespace nc::core {
@@ -242,35 +243,90 @@ std::vector<size_t> LauchServicesHandlers::SelectRepresentativePathIndices(std::
         return indices;
     }
 
+    bool seen_extensionless_dir = false;
+    bool seen_extensionless_file = false;
     ankerl::unordered_dense::set<std::string, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual> seen;
     for( size_t i = 0; i < _paths.size(); ++i ) {
-        std::string key = AsciiLowercase(nc::utility::PathManip::Extension(_paths[i]));
+        const std::string_view path = _paths[i];
+        std::string key = AsciiLowercase(nc::utility::PathManip::Extension(path));
+        if( key == "app" ) {
+            indices.push_back(i);
+            continue;
+        }
+        if( key.empty() ) {
+            bool is_dir = path.ends_with('/');
+            if( !is_dir ) {
+                struct stat st{};
+                if( ::stat(_paths[i].c_str(), &st) == 0 )
+                    is_dir = S_ISDIR(st.st_mode);
+            }
+            bool &flag = is_dir ? seen_extensionless_dir : seen_extensionless_file;
+            if( !flag ) {
+                flag = true;
+                indices.push_back(i);
+            }
+            continue;
+        }
         if( seen.emplace(std::move(key)).second )
             indices.push_back(i);
     }
     return indices;
 }
 
+std::string LauchServicesHandlers::DefaultHandlerPathForItem(std::string_view _item_path,
+                                                             VFSHost &_host,
+                                                             const nc::utility::UTIDB &_uti_db)
+{
+    if( _host.IsNativeFS() )
+        return GetDefaultHandlerPathForNativeItem(_item_path);
+    const std::string_view extension = nc::utility::PathManip::Extension(_item_path);
+    if( extension.empty() )
+        return {};
+    return GetDefaultHandlerPathForUTI(_uti_db.UTIForExtension(extension));
+}
+
 struct CachedLaunchServiceHandler {
+    static constexpr auto kStatTTL = std::chrono::seconds{2};
+
     std::string path;
-    time_t mtime;
-    NSString *name;
-    NSImage *icon;
-    NSString *version;
-    NSString *identifier;
+    time_t mtime = 0;
+    std::chrono::steady_clock::time_point last_stat_check;
+    NSString *name = nil;
+    NSImage *icon = nil;
+    NSString *version = nil;
+    NSString *identifier = nil;
 
     static CachedLaunchServiceHandler GetLaunchHandlerInfo(const std::string &_handler_path)
     {
-        const std::lock_guard<std::mutex> lock{g_HandlersByPathLock};
-        if( const auto i = g_HandlersByPath.find(_handler_path);
-            i != end(g_HandlersByPath) && !IsOutdated(i->second.path, i->second.mtime) ) {
-            return i->second;
+        std::optional<CachedLaunchServiceHandler> cached;
+        const auto now = std::chrono::steady_clock::now();
+        {
+            const std::lock_guard<std::mutex> lock{g_HandlersByPathLock};
+            if( const auto i = g_HandlersByPath.find(_handler_path); i != end(g_HandlersByPath) ) {
+                if( now - i->second.last_stat_check < kStatTTL )
+                    return i->second;
+                cached = i->second;
+            }
         }
-        else {
-            auto h = BuildLaunchHandler(_handler_path);
+
+        if( cached && !IsOutdated(cached->path, cached->mtime) ) {
+            const auto checked_at = std::chrono::steady_clock::now();
+            const std::lock_guard<std::mutex> lock{g_HandlersByPathLock};
+            if( const auto i = g_HandlersByPath.find(_handler_path); i != end(g_HandlersByPath) ) {
+                if( i->second.mtime == cached->mtime )
+                    i->second.last_stat_check = checked_at;
+                return i->second;
+            }
+            return *cached;
+        }
+
+        auto h = BuildLaunchHandler(_handler_path);
+        h.last_stat_check = std::chrono::steady_clock::now();
+        {
+            const std::lock_guard<std::mutex> lock{g_HandlersByPathLock};
             g_HandlersByPath[_handler_path] = h;
-            return h;
         }
+        return h;
     }
 
 private:

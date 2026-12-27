@@ -620,7 +620,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				EXECUTABLE_PREFIX = "";
 				INFOPLIST_FILE = resources/UtilityResources.plist;
-				PRODUCT_BUNDLE_IDENTIFIER = com.magnumbytes.NimbleCommander.UtilityResources;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.cfanmaoli.NCFork.UtilityResources;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				WRAPPER_EXTENSION = bundle;
@@ -634,7 +634,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				EXECUTABLE_PREFIX = "";
 				INFOPLIST_FILE = resources/UtilityResources.plist;
-				PRODUCT_BUNDLE_IDENTIFIER = com.magnumbytes.NimbleCommander.UtilityResources;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.cfanmaoli.NCFork.UtilityResources;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				WRAPPER_EXTENSION = bundle;

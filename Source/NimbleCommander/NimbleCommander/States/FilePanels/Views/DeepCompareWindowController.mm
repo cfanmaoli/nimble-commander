@@ -500,6 +500,7 @@ std::pair<NSColor *, NSColor *> ActionBadgeColors(const dc::Entry &_entry, dc::S
     NSTextField *m_StatusRight;
     NSDateFormatter *m_DateFormatter;
     NSByteCountFormatter *m_SizeFormatter;
+    NSNumberFormatter *m_DecimalNumberFormatter;
 
     NCFolderSyncConfirmSheet *m_ConfirmSheet;
 }
@@ -549,6 +550,8 @@ std::pair<NSColor *, NSColor *> ActionBadgeColors(const dc::Entry &_entry, dc::S
     m_DateFormatter.dateFormat = @"yy/MM/dd HH:mm:ss";
     m_SizeFormatter = [[NSByteCountFormatter alloc] init];
     m_SizeFormatter.countStyle = NSByteCountFormatterCountStyleFile;
+    m_DecimalNumberFormatter = [[NSNumberFormatter alloc] init];
+    m_DecimalNumberFormatter.numberStyle = NSNumberFormatterDecimalStyle;
 
     [self buildInterface];
     [self loadPersistedOptions];
@@ -1722,14 +1725,6 @@ std::pair<NSColor *, NSColor *> ActionBadgeColors(const dc::Entry &_entry, dc::S
     return nil;
 }
 
-- (CGFloat)tableView:(NSTableView *) [[maybe_unused]] _table_view heightOfRow:(NSInteger)_row
-{
-    if( _row >= 0 && static_cast<size_t>(_row) < m_DisplayRows.size() &&
-        m_DisplayRows[static_cast<size_t>(_row)].is_group_header )
-        return 26;
-    return 25;
-}
-
 - (NSString *)formatSizeForSide:(const std::optional<dc::Side> &)_side
 {
     if( !_side )
@@ -1743,8 +1738,7 @@ std::pair<NSColor *, NSColor *> ActionBadgeColors(const dc::Entry &_entry, dc::S
             return NSLocalizedString(@"<SPEC>", "Synchronize Folders: special file marker");
         case dc::Kind::RegularFile:
             if( _side->size )
-                return [NSNumberFormatter localizedStringFromNumber:@(*_side->size)
-                                                        numberStyle:NSNumberFormatterDecimalStyle];
+                return [m_DecimalNumberFormatter stringFromNumber:@(*_side->size)] ?: @"";
             return @"";
     }
     return @"";
@@ -1958,21 +1952,53 @@ std::pair<NSColor *, NSColor *> ActionBadgeColors(const dc::Entry &_entry, dc::S
 
 #pragma mark - Table Interaction & Context Menu
 
+- (void)reloadModifiedEntriesInPlace:(const std::vector<size_t> &)_indices
+{
+    const dc::DisplayFilter filter = [self currentDisplayFilter];
+    const bool needs_full_rebuild =
+        (m_SortColumn == dc::DisplaySortColumn::Action) || std::ranges::any_of(_indices, [&](const size_t _idx) {
+            return _idx < m_Entries.size() && !dc::MatchesDisplayFilter(m_Entries[_idx], m_Actions[_idx], filter);
+        });
+    if( needs_full_rebuild ) {
+        NSIndexSet *const prev_sel = m_Table.selectedRowIndexes;
+        [self rebuildDisplayRows];
+        if( prev_sel.count > 0 )
+            [m_Table selectRowIndexes:prev_sel byExtendingSelection:false];
+        return;
+    }
+
+    NSMutableIndexSet *const rows = [NSMutableIndexSet indexSet];
+    std::unordered_set<size_t> wanted(_indices.begin(), _indices.end());
+    for( size_t r = 0; r < m_DisplayRows.size(); ++r ) {
+        if( !m_DisplayRows[r].is_group_header && wanted.contains(m_DisplayRows[r].entry_index) )
+            [rows addIndex:r];
+    }
+    if( rows.count > 0 ) {
+        [m_Table
+            reloadDataForRowIndexes:rows
+                      columnIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, m_Table.numberOfColumns)]];
+    }
+}
+
 - (void)applyAction:(dc::SyncAction)_action toEntryIndices:(const std::vector<size_t> &)_indices
 {
     if( self.busy || _indices.empty() )
         return;
+    std::vector<size_t> modified;
+    modified.reserve(_indices.size());
     for( const size_t idx : _indices ) {
         if( idx >= m_Entries.size() )
             continue;
-        if( dc::IsActionAllowed(m_Entries[idx], _action, m_LeftWritable, m_RightWritable) )
+        if( dc::IsActionAllowed(m_Entries[idx], _action, m_LeftWritable, m_RightWritable) &&
+            m_Actions[idx] != _action ) {
             m_Actions[idx] = _action;
+            modified.push_back(idx);
+        }
     }
-    NSIndexSet *const prev_sel = m_Table.selectedRowIndexes;
-    [self rebuildDisplayRows];
-    if( prev_sel.count > 0 )
-        [m_Table selectRowIndexes:prev_sel byExtendingSelection:false];
-    [self updateStatusAndControls];
+    if( !modified.empty() ) {
+        [self reloadModifiedEntriesInPlace:modified];
+        [self updateStatusAndControls];
+    }
 }
 
 - (void)cycleActionsForRows:(NSIndexSet *)_rows
@@ -1980,7 +2006,7 @@ std::pair<NSColor *, NSColor *> ActionBadgeColors(const dc::Entry &_entry, dc::S
     if( self.busy || _rows.count == 0 )
         return;
     const bool asymmetric = m_AsymmetricCheck.state == NSControlStateValueOn;
-    bool changed = false;
+    std::vector<size_t> modified;
     for( NSUInteger r = _rows.firstIndex; r != NSNotFound; r = [_rows indexGreaterThanIndex:r] ) {
         if( r >= m_DisplayRows.size() || m_DisplayRows[r].is_group_header )
             continue;
@@ -1989,13 +2015,11 @@ std::pair<NSColor *, NSColor *> ActionBadgeColors(const dc::Entry &_entry, dc::S
             dc::NextSyncAction(m_Entries[idx], m_Actions[idx], asymmetric, m_LeftWritable, m_RightWritable);
         if( next != m_Actions[idx] ) {
             m_Actions[idx] = next;
-            changed = true;
+            modified.push_back(idx);
         }
     }
-    if( changed ) {
-        NSIndexSet *const prev_sel = m_Table.selectedRowIndexes;
-        [self rebuildDisplayRows];
-        [m_Table selectRowIndexes:prev_sel byExtendingSelection:false];
+    if( !modified.empty() ) {
+        [self reloadModifiedEntriesInPlace:modified];
         [self updateStatusAndControls];
     }
 }
@@ -2196,14 +2220,20 @@ std::pair<NSColor *, NSColor *> ActionBadgeColors(const dc::Entry &_entry, dc::S
     if( self.busy )
         return;
     const bool asymmetric = m_AsymmetricCheck.state == NSControlStateValueOn;
+    std::vector<size_t> modified;
     for( const size_t idx : [self activeContextIndices] ) {
-        if( idx < m_Entries.size() )
-            m_Actions[idx] = dc::DefaultSyncAction(m_Entries[idx], asymmetric, m_LeftWritable, m_RightWritable);
+        if( idx < m_Entries.size() ) {
+            const auto def = dc::DefaultSyncAction(m_Entries[idx], asymmetric, m_LeftWritable, m_RightWritable);
+            if( m_Actions[idx] != def ) {
+                m_Actions[idx] = def;
+                modified.push_back(idx);
+            }
+        }
     }
-    NSIndexSet *const prev_sel = m_Table.selectedRowIndexes;
-    [self rebuildDisplayRows];
-    [m_Table selectRowIndexes:prev_sel byExtendingSelection:false];
-    [self updateStatusAndControls];
+    if( !modified.empty() ) {
+        [self reloadModifiedEntriesInPlace:modified];
+        [self updateStatusAndControls];
+    }
 }
 
 - (void)onCtxViewLeft:(id) [[maybe_unused]] _sender

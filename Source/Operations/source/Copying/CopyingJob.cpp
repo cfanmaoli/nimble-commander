@@ -10,6 +10,7 @@
 #include <RoutedIO/RoutedIO.h>
 #include <Utility/PathManip.h>
 #include <Utility/StringExtras.h>
+#include <VFS/ArcLA.h>
 #include <VFS/Native.h>
 #include <VFS/VFSEasyOps.h>
 #include <algorithm>
@@ -135,7 +136,57 @@ void CopyingJob::ProcessItems()
     const int items_amount = m_SourceItems.ItemsAmount();
     std::vector<SubtreeState> subtree_state(static_cast<size_t>(std::max(items_amount, 0)), SubtreeState::Normal);
 
-    for( int index = 0; index != items_amount; ++index ) {
+    // For archive extraction (not same-host move), process directories first in original scan order
+    // (preserving parent-before-child subtree_state and reverse deletion), then non-dirs stably
+    // sorted by (host, ItemUID) so libarchive reads sequentially instead of O(N^2) re-scanning.
+    std::vector<int> execution_order;
+    execution_order.reserve(static_cast<size_t>(std::max(items_amount, 0)));
+    bool has_archive_extraction = false;
+    for( int index = 0; index < items_amount; ++index ) {
+        auto &src_host = m_SourceItems.ItemHost(index);
+        if( (m_Options.docopy || &src_host != m_DestinationHost.get()) &&
+            dynamic_cast<vfs::ArchiveHost *>(&src_host) != nullptr ) {
+            has_archive_extraction = true;
+            break;
+        }
+    }
+    if( has_archive_extraction ) {
+        struct NonDirEntry {
+            int index = 0;
+            uintptr_t host_ptr = 0;
+            uint32_t uid = 0;
+        };
+        std::vector<NonDirEntry> non_dirs;
+        non_dirs.reserve(static_cast<size_t>(std::max(items_amount, 0)));
+        for( int index = 0; index < items_amount; ++index ) {
+            if( S_ISDIR(m_SourceItems.ItemMode(index)) ) {
+                execution_order.push_back(index);
+            }
+            else {
+                auto &src_host = m_SourceItems.ItemHost(index);
+                uint32_t uid = 0;
+                if( auto *const arc_host = dynamic_cast<vfs::ArchiveHost *>(&src_host) ) {
+                    const std::string path = m_SourceItems.ComposeFullPath(index);
+                    uid = arc_host->ItemUID(path.c_str());
+                }
+                non_dirs.push_back(
+                    NonDirEntry{.index = index, .host_ptr = reinterpret_cast<uintptr_t>(&src_host), .uid = uid});
+            }
+        }
+        std::ranges::stable_sort(non_dirs, [](const NonDirEntry &_a, const NonDirEntry &_b) {
+            if( _a.host_ptr != _b.host_ptr )
+                return _a.host_ptr < _b.host_ptr;
+            return _a.uid < _b.uid;
+        });
+        for( const auto &entry : non_dirs )
+            execution_order.push_back(entry.index);
+    }
+    else {
+        for( int index = 0; index < items_amount; ++index )
+            execution_order.push_back(index);
+    }
+
+    for( const int index : execution_order ) {
         const int parent_index = m_SourceItems.ItemParentIndex(index);
         if( parent_index >= 0 && subtree_state[static_cast<size_t>(parent_index)] != SubtreeState::Normal ) {
             const SubtreeState inherited = subtree_state[static_cast<size_t>(parent_index)];

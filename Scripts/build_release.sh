@@ -85,14 +85,26 @@ if [ "${VERSION}" != "${TAG_VERSION}" ]; then
     exit 1
 fi
 
-# The archived app must be signed by the expected team; an export that silently falls back to an
-# unsigned app must not be published.
+# The archived app and its nested code must be signed by the expected team; an export that silently
+# falls back to an unsigned or ad-hoc component must not be published.
 codesign --verify --deep --strict "${APP_PATH}"
-ACTUAL_TEAM=$(codesign -dv --verbose=4 "${APP_PATH}" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -n 1 || true)
-if [ "${ACTUAL_TEAM}" != "${EXPECTED_TEAM}" ]; then
-    echo "Unexpected signing team: '${ACTUAL_TEAM}' (expected '${EXPECTED_TEAM}')." >&2
-    exit 1
-fi
+verify_team() {
+    local target="$1"
+    local actual
+    actual=$(codesign -dv --verbose=4 "${target}" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -n 1 || true)
+    if [ "${actual}" != "${EXPECTED_TEAM}" ]; then
+        echo "Unexpected signing team for '${target}': '${actual}' (expected '${EXPECTED_TEAM}')." >&2
+        exit 1
+    fi
+}
+verify_team "${APP_PATH}"
+verify_team "${APP_PATH}/Contents/XPCServices/Highlighter.xpc"
+verify_team "${APP_PATH}/Contents/Library/LaunchServices/io.github.cfanmaoli.NCFork.PrivilegedIOHelper"
+SPARKLE_VER="${APP_PATH}/Contents/Frameworks/Sparkle.framework/Versions/B"
+verify_team "${SPARKLE_VER}/XPCServices/Installer.xpc"
+verify_team "${SPARKLE_VER}/XPCServices/Downloader.xpc"
+verify_team "${SPARKLE_VER}/Updater.app"
+verify_team "${SPARKLE_VER}/Autoupdate"
 
 DMG_NAME="nimble-commander-fork-${VERSION}(${BUILD}).dmg"
 

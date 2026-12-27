@@ -12,10 +12,10 @@
 static const std::chrono::milliseconds g_PoolViewAppearTimeout = std::chrono::milliseconds{100};
 
 @interface NCOpsPoolViewController ()
-@property(strong, nonatomic) IBOutlet NSView *idleViewHolder;
-@property(strong, nonatomic) IBOutlet NSView *briefViewHolder;
-@property(strong, nonatomic) IBOutlet NSButton *upButton;
-@property(strong, nonatomic) IBOutlet NSButton *downButton;
+@property(strong, nonatomic) NSView *idleViewHolder;
+@property(strong, nonatomic) NSView *briefViewHolder;
+@property(strong, nonatomic) NSButton *upButton;
+@property(strong, nonatomic) NSButton *downButton;
 
 @end
 

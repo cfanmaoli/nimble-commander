@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
+#include "../source/NetFTP/Cache.h"
 #include "../source/NetFTP/Internals.h"
 #include <arpa/inet.h>
 #include <atomic>
@@ -154,6 +155,124 @@ TEST_CASE(PREFIX "ReadBuffer and WriteBuffer handle partial reads, discards, and
     CHECK(WriteBuffer::Read(rest, 1, 10, &wb) == 6);
     CHECK(std::memcmp(rest, "456789", 6) == 0);
     CHECK(wb.Exhausted());
+}
+
+TEST_CASE(PREFIX "Cache handles indexed lookup, directory rename, dirty normalization, and re-entrant callback")
+{
+    Cache cache;
+    std::string last_notified;
+    bool callback_verified = false;
+    cache.SetChangesCallback([&](const std::string &_at_dir) {
+        last_notified = _at_dir;
+        // Must not deadlock when re-entering cache queries from the callback.
+        callback_verified = (cache.FindDirectory(_at_dir) != nullptr);
+    });
+
+    auto root = std::make_shared<Directory>();
+    root->entries.emplace_back("file.txt");
+    root->entries.back().size = 123;
+    root->entries.back().mode = S_IFREG | 0644;
+    root->entries.emplace_back("dirA");
+    root->entries.back().mode = S_IFDIR | 0755;
+    cache.InsertLISTDirectory("/", root);
+
+    auto dir_a = std::make_shared<Directory>();
+    dir_a->entries.emplace_back("inner.txt");
+    dir_a->entries.back().size = 7;
+    dir_a->entries.back().mode = S_IFREG | 0644;
+    cache.InsertLISTDirectory("/dirA", dir_a);
+
+    auto found_root = cache.FindDirectory("/");
+    REQUIRE(found_root != nullptr);
+    REQUIRE(found_root->EntryByName("file.txt") != nullptr);
+    CHECK(found_root->EntryByName("file.txt")->size == 123);
+
+    // Same-dir file rename
+    cache.CommitRename("/file.txt", "/renamed.txt");
+    found_root = cache.FindDirectory("/");
+    REQUIRE(found_root != nullptr);
+    CHECK(found_root->EntryByName("file.txt") == nullptr);
+    REQUIRE(found_root->EntryByName("renamed.txt") != nullptr);
+    CHECK(found_root->EntryByName("renamed.txt")->size == 123);
+
+    // Same-dir file rename overwriting an existing entry must leave no duplicate and keep index consistent.
+    auto dir_same = std::make_shared<Directory>();
+    dir_same->entries.emplace_back("src.txt");
+    dir_same->entries.back().size = 456;
+    dir_same->entries.back().mode = S_IFREG | 0644;
+    dir_same->entries.emplace_back("dst.txt");
+    dir_same->entries.back().size = 12;
+    dir_same->entries.back().mode = S_IFREG | 0644;
+    cache.InsertLISTDirectory("/sameDir", dir_same);
+    cache.CommitRename("/sameDir/src.txt", "/sameDir/dst.txt");
+    const auto found_same = cache.FindDirectory("/sameDir/");
+    REQUIRE(found_same != nullptr);
+    CHECK(found_same->entries.size() == 1);
+    CHECK(found_same->entries.size() == found_same->name_to_index.size());
+    CHECK(found_same->EntryByName("src.txt") == nullptr);
+    REQUIRE(found_same->EntryByName("dst.txt") != nullptr);
+    CHECK(found_same->EntryByName("dst.txt")->size == 456);
+
+    // Cross-dir file move
+    cache.CommitRename("/renamed.txt", "/dirA/moved.txt");
+    auto found_a = cache.FindDirectory("/dirA/");
+    REQUIRE(found_a != nullptr);
+    REQUIRE(found_a->EntryByName("moved.txt") != nullptr);
+    CHECK(found_a->EntryByName("moved.txt")->size == 123);
+
+    // Directory rename must re-key "/dirA/" -> "/dirB/" instead of clobbering "/"
+    const auto orig_dir_a = cache.FindDirectory("/dirA/");
+    REQUIRE(orig_dir_a != nullptr);
+    cache.CommitRename("/dirA", "/dirB");
+    CHECK(orig_dir_a->path == "/dirA/");
+    CHECK(cache.FindDirectory("/dirA/") == nullptr);
+    auto found_b = cache.FindDirectory("/dirB/");
+    REQUIRE(found_b != nullptr);
+    CHECK(found_b->path == "/dirB/");
+    CHECK(found_b->EntryByName("inner.txt") != nullptr);
+    CHECK(cache.FindDirectory("/") != nullptr);
+
+    // Cross-dir file move overwriting an existing destination entry must not leave duplicates.
+    auto dir_c = std::make_shared<Directory>();
+    dir_c->entries.emplace_back("dup.txt");
+    dir_c->entries.back().size = 1;
+    dir_c->entries.back().mode = S_IFREG | 0644;
+    cache.InsertLISTDirectory("/dirC", dir_c);
+    auto dir_d = std::make_shared<Directory>();
+    dir_d->entries.emplace_back("dup.txt");
+    dir_d->entries.back().size = 99;
+    dir_d->entries.back().mode = S_IFREG | 0644;
+    cache.InsertLISTDirectory("/dirD", dir_d);
+    cache.CommitRename("/dirD/dup.txt", "/dirC/dup.txt");
+    const auto found_c = cache.FindDirectory("/dirC/");
+    REQUIRE(found_c != nullptr);
+    int dup_count = 0;
+    uint64_t dup_size = 0;
+    for( const auto &e : found_c->entries ) {
+        if( e.name == "dup.txt" ) {
+            ++dup_count;
+            dup_size = e.size;
+        }
+    }
+    CHECK(dup_count == 1);
+    CHECK(dup_size == 99);
+
+    // Directory rename over an existing cached destination directory replaces it cleanly.
+    cache.CommitRename("/dirB", "/dirC");
+    CHECK(cache.FindDirectory("/dirB/") == nullptr);
+    const auto replaced_c = cache.FindDirectory("/dirC/");
+    REQUIRE(replaced_c != nullptr);
+    CHECK(replaced_c->path == "/dirC/");
+    CHECK(replaced_c->EntryByName("inner.txt") != nullptr);
+
+    // MarkDirectoryDirty normalizes missing trailing slash
+    cache.MarkDirectoryDirty("/dirC");
+    CHECK(cache.FindDirectory("/dirC/")->IsOutdated());
+
+    // Re-entrant callback check
+    cache.CommitNewFile("/newfile.txt");
+    CHECK(last_notified == "/");
+    CHECK(callback_verified);
 }
 
 } // namespace NetFTPTests

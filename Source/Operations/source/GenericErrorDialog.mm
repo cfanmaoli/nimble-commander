@@ -12,14 +12,14 @@
 @end
 
 @interface NCOpsGenericErrorDialog ()
-@property(strong, nonatomic) IBOutlet NSTextField *pathLabel;
-@property(strong, nonatomic) IBOutlet NSTextField *pathLabelPrompt;
-@property(strong, nonatomic) IBOutlet NSTextField *errorLabel;
-@property(strong, nonatomic) IBOutlet NSTextField *errorLabelPrompt;
-@property(strong, nonatomic) IBOutlet NSTextField *messageLabel;
-@property(strong, nonatomic) IBOutlet NSImageView *appIcon;
-@property(strong, nonatomic) IBOutlet NSImageView *dialogIcon;
-@property(strong, nonatomic) IBOutlet NSButton *applyToAllCheckBox;
+@property(strong, nonatomic) NSTextField *pathLabel;
+@property(strong, nonatomic) NSTextField *pathLabelPrompt;
+@property(strong, nonatomic) NSTextField *errorLabel;
+@property(strong, nonatomic) NSTextField *errorLabelPrompt;
+@property(strong, nonatomic) NSTextField *messageLabel;
+@property(strong, nonatomic) NSImageView *appIcon;
+@property(strong, nonatomic) NSImageView *dialogIcon;
+@property(strong, nonatomic) NSButton *applyToAllCheckBox;
 
 @end
 
@@ -30,7 +30,6 @@
     NSString *m_Path;
     NSString *m_ErrorMessage;
     NSString *m_ErrorTooltip;
-    std::optional<nc::Error> m_Error;
     bool m_ShowApplyToAll;
     std::vector<std::pair<NSString *, NSModalResponse>> m_Buttons;
     std::shared_ptr<nc::ops::AsyncDialogResponse> m_Context;

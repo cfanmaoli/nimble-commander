@@ -20,6 +20,7 @@
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <dirent.h>
 
 namespace nc::panel::actions {
 
@@ -183,24 +184,20 @@ static ankerl::unordered_dense::set<std::string> ExtractDirectories(const std::v
 static bool TryTrash(const std::vector<VFSListingItem> &_c, utility::NativeFSManager &_fsman)
 {
     const auto directories = ExtractDirectories(_c);
-
-    const bool all_have_trash = std::ranges::all_of(directories, [&](const std::string &dir) {
-        if( const auto vol = _fsman.VolumeFromPath(dir); vol && vol->interfaces.has_trash )
-            return true;
-        return false;
-    });
-
-    // if we already know that each volume have a trash folder - just say yes
-    if( all_have_trash )
-        return true;
-
-    // otherwise, speculate a bit and try doing trash on locally-mounted volumes as well
-    const bool all_are_local = std::ranges::all_of(directories, [&](const std::string &dir) {
-        if( const auto vol = _fsman.VolumeFromPath(dir); vol && vol->mount_flags.local )
-            return true;
-        return false;
-    });
-    return all_are_local;
+    bool all_have_trash = true;
+    bool all_are_local = true;
+    for( const std::string &dir : directories ) {
+        auto vol = _fsman.VolumeFromPathFast(dir);
+        if( !vol )
+            vol = _fsman.VolumeFromPath(dir);
+        if( !vol || !vol->interfaces.has_trash )
+            all_have_trash = false;
+        if( !vol || !vol->mount_flags.local )
+            all_are_local = false;
+        if( !all_have_trash && !all_are_local )
+            return false;
+    }
+    return all_have_trash || all_are_local;
 }
 
 static void AddPanelRefreshEpilog(PanelController *_target, nc::ops::Operation &_operation)
@@ -255,10 +252,12 @@ void ShowTrashAccessDeniedAlert(PanelController *_target)
 
 bool EnsureTrashIsAccessible(PanelController *_target, const std::string &_directory)
 {
-    int error = 0;
-    nc::routedio::ListTrashDirectory(_directory, error);
-    if( error == 0 )
+    // Probe with opendir/closedir (O(1)) instead of reading every entry in Trash on the main thread.
+    if( DIR *const dir = opendir(_directory.c_str()) ) {
+        closedir(dir);
         return true;
+    }
+    const int error = errno;
     if( error == EPERM || error == EACCES )
         ShowTrashAccessDeniedAlert(_target);
     else

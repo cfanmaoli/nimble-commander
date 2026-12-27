@@ -93,6 +93,8 @@ jobs:
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@v5
+    - name: Check Xcode test registration
+      run: python3 Scripts/check_test_registration.py
     - name: Install clang-format ${{ env.LLVM_VERSION }}
       run: |
         python3 -m pip install --user --break-system-packages --quiet "clang-format==${LLVM_VERSION}.*"

@@ -65,10 +65,10 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
 }
 
 @interface ConnectToServer ()
-@property(nonatomic) IBOutlet NSTableView *connectionsTable;
-@property(nonatomic) IBOutlet NSSegmentedControl *controlButtons;
-@property(nonatomic) IBOutlet NSMenu *addNewConnectionMenu;
-@property(nonatomic) IBOutlet NSButton *connectButton;
+@property(nonatomic) NSTableView *connectionsTable;
+@property(nonatomic) NSSegmentedControl *controlButtons;
+@property(nonatomic) NSMenu *addNewConnectionMenu;
+@property(nonatomic) NSButton *connectButton;
 
 @property(nonatomic, readonly) bool LANSharesEnabled;
 
@@ -78,7 +78,6 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
     nc::panel::NetworkConnectionsManager *m_Manager;
     std::vector<nc::panel::NetworkConnectionsManager::Connection> m_Connections;
     std::optional<nc::panel::NetworkConnectionsManager::Connection> m_OutputConnection;
-    bool m_Shown;
 }
 
 @synthesize connection = m_OutputConnection;
@@ -91,7 +90,6 @@ static void PeformClickIfEnabled(NSSegmentedControl *_control, int _segment)
 {
     self = [super init];
     if( self ) {
-        m_Shown = false;
         m_Manager = &_manager;
     }
     return self;

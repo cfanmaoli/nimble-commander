@@ -14,13 +14,9 @@
 #include <Viewer/ViewerView.h>
 #include <Viewer/ViewerViewController.h>
 #include <Quartz/Quartz.h>
-#include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <Utility/NativeFSManager.h>
-#include <Utility/SystemInformation.h>
 #include <Base/dispatch_cpp.h>
 #include <Utility/StringExtras.h>
-#include <Utility/ExtensionLowercaseComparison.h>
-#include <Utility/PathManip.h>
 #include <Utility/ObjCpp.h>
 #include "QuickLookVFSBridge.h"
 #include <atomic>
@@ -36,19 +32,6 @@ static const std::chrono::nanoseconds g_RapidNativeScrubWindow = std::chrono::mi
 static const std::chrono::nanoseconds g_FolderContentsDebounceDelay = std::chrono::milliseconds{50};
 static const std::chrono::nanoseconds g_ViewerLoadingLabelDelay = std::chrono::milliseconds{100};
 static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookHazardousExtensionsList";
-
-static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
-{
-    if( !_item || !_item.IsDir() || _item.IsDotDot() || !_item.HasExtension() )
-        return false;
-    NSString *const ext = [NSString stringWithUTF8StdString:std::string{_item.Extension()}];
-    if( ext.length == 0 )
-        return false;
-    UTType *const ut_type = [UTType typeWithFilenameExtension:ext];
-    if( ut_type == nil )
-        return false;
-    return [ut_type conformsToType:UTTypePackage] || [ut_type conformsToType:UTTypeBundle];
-}
 
 @interface NCPanelQLOverlayWrapper : QLPreviewView
 
@@ -149,6 +132,10 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
         return;
     }
 
+    // Owned copy required: ObjC++ blocks capture C++ references by address, which dangles asynchronously.
+    // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
+    const std::string path_str = _path.native();
+    const bool is_native_fs = _host->IsNativeFS();
     __weak NCPanelQLOverlayWrapper *const weak_self = self;
     [m_Coordinator
         resolvePreviewForPath:_path
@@ -174,14 +161,14 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
                          case NCQuickLookPreviewOutcome::ReadyVFSURL:
                              main_me.previewItem = _url;
                              if( _url != nil )
-                                 [main_me->m_Coordinator markPreviewCommittedAtPath:_path.native()];
+                                 [main_me->m_Coordinator markPreviewCommittedAtPath:path_str];
                              if( _status_callback )
                                  _status_callback(nil);
                              break;
                          case NCQuickLookPreviewOutcome::Unavailable:
                              main_me.previewItem = nil;
                              if( _status_callback )
-                                 _status_callback(_host->IsNativeFS()
+                                 _status_callback(is_native_fs
                                                       ? nil
                                                       : NSLocalizedString(@"Preview unavailable for this remote or "
                                                                           @"archive item.",
@@ -194,13 +181,11 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 
 @end
 
-@interface NCPanelQLOverlay () <NSMenuItemValidation>
-@end
-
 @implementation NCPanelQLOverlay {
     NCPanelQLOverlayWrapper *m_QL;
     NCFolderBriefInfoView *m_FolderView;
     NCViewerViewController *m_Viewer;
+    __weak NSWindow *m_ViewerResponderWindow;
     NSTextField *m_StatusLabel;
     nc::panel::QuickLookVFSBridge *m_Bridge;
     nc::config::Config *m_Config;
@@ -220,7 +205,12 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     std::chrono::steady_clock::time_point m_LastPreviewActivityTime;
     std::shared_ptr<std::atomic_ullong> m_FolderTicket;
     std::shared_ptr<std::atomic_bool> m_Closed;
+    void (^m_OnCloseRequested)();
+    void (^m_OnReturnFocusRequested)();
 }
+
+@synthesize onCloseRequested = m_OnCloseRequested;
+@synthesize onReturnFocusRequested = m_OnReturnFocusRequested;
 
 - (instancetype)initWithFrame:(NSRect)frameRect
                        bridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge
@@ -271,6 +261,11 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     dispatch_assert_main_queue();
     if( m_Viewer == nil )
         return;
+    if( NSWindow *const w = m_ViewerResponderWindow; w != nil && w.nextResponder == m_Viewer ) {
+        w.nextResponder = m_Viewer.nextResponder;
+        m_Viewer.nextResponder = nil;
+    }
+    m_ViewerResponderWindow = nil;
     [m_Viewer saveFileState];
     [m_Viewer clear];
     [m_Viewer.view removeFromSuperview];
@@ -355,6 +350,8 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 {
     m_OwnerPanel = nil;
     [self shutdownPreviewResources];
+    m_OnCloseRequested = nil;
+    m_OnReturnFocusRequested = nil;
 }
 
 - (void)ensureQLView
@@ -636,6 +633,8 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     [self clearViewer];
     m_Viewer = _viewer;
     NCViewerView *const view = [NCAppDelegate.me makeViewerWithFrame:self.bounds];
+    if( m_Bridge != nullptr )
+        view.previewCache = m_Bridge->SharedCache();
     view.translatesAutoresizingMaskIntoConstraints = false;
     [self addSubview:view];
     [NSLayoutConstraint activateConstraints:@[
@@ -645,6 +644,15 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
         [view.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
     ]];
     m_Viewer.view = view;
+    if( m_OnCloseRequested != nil ) {
+        if( NSWindow *const w = self.window ) {
+            // Dedicated floating preview window: let ViewerViewController recognize window first responder in Preview
+            // mode when QLPreviewView declines focus, matching dedicated viewer hosts.
+            m_ViewerResponderWindow = w;
+            m_Viewer.nextResponder = w.nextResponder;
+            w.nextResponder = m_Viewer;
+        }
+    }
     [self setStatusMessage:nil];
     [m_Viewer show];
 }
@@ -736,7 +744,7 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
             has_flags = true;
             if( item.IsDir() ) {
                 if( !item.IsDotDot() ) {
-                    const bool is_package = IsDirectoryPackageFast(item);
+                    const bool is_package = nc::panel::QuickLookVFSBridge::IsDirectoryPackage(item);
                     if( nc::panel::ShouldShowFolderBriefInfo(item, is_package) ) {
                         [self showFolderBriefInfoForItem:item panel:_panel rapidNavigation:rapid_navigation];
                         return;
@@ -794,14 +802,20 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
 
 - (void)drawRect:(NSRect)dirtyRect
 {
-    [nc::CurrentTheme()->ViewerBackgroundColor() set];
-    NSRectFill(dirtyRect);
+    if( const auto theme = nc::CurrentTheme() ) {
+        [theme->ViewerBackgroundColor() set];
+        NSRectFill(dirtyRect);
+    }
 }
 
 - (void)keyDown:(NSEvent *)_event
 {
     if( _event.keyCode == 48 && (_event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) == 0 ) {
-        // Tab returns focus to the owner file panel when focus is inside the opposite-panel Viewer.
+        // Tab returns focus to the owner file panel when focus is inside the Viewer.
+        if( m_OnReturnFocusRequested != nil ) {
+            m_OnReturnFocusRequested();
+            return;
+        }
         if( PanelController *const owner = m_OwnerPanel ) {
             [owner.state switchFocusBetweenOppositeOverlayAndPanel];
             return;
@@ -814,11 +828,10 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     [super keyDown:_event];
 }
 
-- (void)cancelOperation:(id) [[maybe_unused]] _sender
+- (void)closePreview
 {
-    if( m_Viewer != nil && m_Viewer.view != nil && !m_Viewer.view.searchView.hidden ) {
-        m_Viewer.view.searchView.hidden = true;
-        [self.window makeFirstResponder:m_Viewer.view.keyboardResponder];
+    if( m_OnCloseRequested != nil ) {
+        m_OnCloseRequested();
         return;
     }
     if( PanelController *const owner = m_OwnerPanel ) {
@@ -828,21 +841,33 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     }
 }
 
+- (void)cancelOperation:(id) [[maybe_unused]] _sender
+{
+    if( m_Viewer != nil && [m_Viewer dismissSearchViewIfVisible] )
+        return;
+    [self closePreview];
+}
+
+- (IBAction)OnFileViewCommand:(id) [[maybe_unused]] _sender
+{
+    [self closePreview];
+}
+
 - (IBAction)onMainMenuPerformFindAction:(id)_sender
 {
-    if( m_Viewer != nil )
+    if( m_Viewer != nil && m_Viewer.view != nil && m_Viewer.view.mode != nc::viewer::ViewMode::Preview )
         [m_Viewer onMainMenuPerformFindAction:_sender];
 }
 
 - (IBAction)onMainMenuPerformFindNextAction:(id)_sender
 {
-    if( m_Viewer != nil )
+    if( m_Viewer != nil && m_Viewer.view != nil && m_Viewer.view.mode != nc::viewer::ViewMode::Preview )
         [m_Viewer onMainMenuPerformFindNextAction:_sender];
 }
 
 - (IBAction)onMainMenuPerformFindPreviousAction:(id)_sender
 {
-    if( m_Viewer != nil )
+    if( m_Viewer != nil && m_Viewer.view != nil && m_Viewer.view.mode != nc::viewer::ViewMode::Preview )
         [m_Viewer onMainMenuPerformFindPreviousAction:_sender];
 }
 
@@ -851,30 +876,13 @@ static bool IsDirectoryPackageFast(const VFSListingItem &_item) noexcept
     if( _item.action == @selector(onMainMenuPerformFindAction:) ||
         _item.action == @selector(onMainMenuPerformFindNextAction:) ||
         _item.action == @selector(onMainMenuPerformFindPreviousAction:) ) {
-        return m_Viewer != nil && m_Viewer.isOpened;
+        return m_Viewer != nil && m_Viewer.isOpened && m_Viewer.view != nil &&
+               m_Viewer.view.mode != nc::viewer::ViewMode::Preview;
+    }
+    if( _item.action == @selector(OnFileViewCommand:) ) {
+        return true;
     }
     return true;
-}
-
-- (void)viewWillMoveToWindow:(NSWindow *)_wnd
-{
-    [super viewWillMoveToWindow:_wnd];
-
-    if( !_wnd )
-        return;
-    [NSNotificationCenter.defaultCenter addObserver:self
-                                           selector:@selector(windowKeyChanged)
-                                               name:NSWindowDidBecomeKeyNotification
-                                             object:_wnd];
-    [NSNotificationCenter.defaultCenter addObserver:self
-                                           selector:@selector(windowKeyChanged)
-                                               name:NSWindowDidResignKeyNotification
-                                             object:_wnd];
-}
-
-- (void)windowKeyChanged
-{
-    self.needsDisplay = true;
 }
 
 - (NSString *)overlayIdentifier

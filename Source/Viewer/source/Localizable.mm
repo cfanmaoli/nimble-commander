@@ -95,12 +95,12 @@ NSString *ViewControllerRegexSearchMenuTitle()
 
 NSString *ViewControllerFindPreviousTooltip()
 {
-    return NSLocalizedString(@"Find Previous (⇧⌘G)", "Tooltip for previous match button in internal viewer search");
+    return NSLocalizedString(@"Find Previous", "Tooltip for previous match button in internal viewer search");
 }
 
 NSString *ViewControllerFindNextTooltip()
 {
-    return NSLocalizedString(@"Find Next (⌘G)", "Tooltip for next match button in internal viewer search");
+    return NSLocalizedString(@"Find Next", "Tooltip for next match button in internal viewer search");
 }
 
 NSString *ViewControllerRegexTooltip()
@@ -368,6 +368,24 @@ NSString *ArchiveSummaryCountsTruncatedFormat()
 NSString *ArchiveFilterMatchesFormat()
 {
     return NSLocalizedString(@"%zu items", "Archive viewer filter match count");
+}
+
+NSString *PreviewTooLargeStatus()
+{
+    return NSLocalizedString(@"Preview is unavailable for remote or archive files larger than 64 MB.",
+                             "Status message when remote or archive file exceeds 64 MB Quick Look preview limit");
+}
+
+NSString *PreviewPreparingStatus()
+{
+    return NSLocalizedString(@"Preparing Quick Look preview…",
+                             "Status message while extracting a remote or archive file for Quick Look preview");
+}
+
+NSString *PreviewPrepareFailedStatus()
+{
+    return NSLocalizedString(@"Unable to prepare Quick Look preview for this file.",
+                             "Status message when extracting a remote or archive file for Quick Look preview fails");
 }
 
 } // namespace nc::viewer::localizable

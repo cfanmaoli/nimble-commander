@@ -146,6 +146,55 @@ std::expected<void, Error> FileWindow::MoveWindow(size_t _offset)
     return std::unexpected(Error{Error::POSIX, EINVAL});
 }
 
+std::expected<FileWindow::PreparedWindow, Error>
+FileWindow::PrepareWindowBuffer(const VFSFilePtr &_file, size_t _window_size, size_t _offset)
+{
+    if( !_file || !_file->IsOpened() || _window_size == std::numeric_limits<size_t>::max() )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+    if( _file->GetReadParadigm() != VFSFile::ReadParadigm::Random )
+        return std::unexpected(Error{Error::POSIX, EOPNOTSUPP});
+
+    const std::expected<uint64_t, Error> file_size = _file->Size();
+    if( !file_size )
+        return std::unexpected(file_size.error());
+
+    if( _offset > *file_size || _window_size > *file_size - _offset )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+
+    PreparedWindow prepared;
+    prepared.size = _window_size;
+    prepared.pos = _offset;
+    prepared.data = std::make_unique<uint8_t[]>(_window_size);
+
+    size_t done = 0;
+    while( done < _window_size ) {
+        const std::expected<size_t, Error> readret = _file->ReadAt(
+            static_cast<off_t>(_offset) + static_cast<off_t>(done), prepared.data.get() + done, _window_size - done);
+        if( !readret )
+            return std::unexpected(readret.error());
+        if( *readret == 0 )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        done += *readret;
+    }
+    return prepared;
+}
+
+std::expected<FileWindow::PreparedWindow, Error> FileWindow::PrepareWindowBuffer(size_t _offset) const
+{
+    if( !FileOpened() )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+    return PrepareWindowBuffer(m_File, m_WindowSize, _offset);
+}
+
+void FileWindow::CommitPreparedWindow(PreparedWindow &&_prepared) noexcept
+{
+    if( _prepared.data == nullptr )
+        return;
+    m_Window = std::move(_prepared.data);
+    m_WindowSize = _prepared.size;
+    m_WindowPos = _prepared.pos;
+}
+
 std::expected<void, Error> FileWindow::DoMoveWindowRandom(size_t _offset)
 {
     // Validate the incoming disk read into temporary storage BEFORE mutating m_Window or m_WindowPos,

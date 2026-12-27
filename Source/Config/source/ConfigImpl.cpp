@@ -40,12 +40,20 @@ ConfigImpl::ConfigImpl(std::string_view _default_document,
         }
     }
 
-    m_OverwritesStorage->SetExternalChangeCallback([this] { OverwritesDidChange(); });
+    m_OverwritesStorage->SetExternalChangeCallback([this, gate = m_LifetimeGate] {
+        if( !gate->TryEnter() )
+            return;
+        const auto leave = at_scope_end([gate] { gate->Leave(); });
+        OverwritesDidChange();
+    });
 }
 
 ConfigImpl::~ConfigImpl()
 {
     m_OverwritesStorage->SetExternalChangeCallback(nullptr);
+    std::unique_lock lock{m_LifetimeGate->mutex};
+    m_LifetimeGate->alive = false;
+    m_LifetimeGate->cv.wait(lock, [&] { return m_LifetimeGate->active == 0; });
 }
 
 bool ConfigImpl::Has(std::string_view _path) const
@@ -77,11 +85,8 @@ Value ConfigImpl::Get(std::string_view _path) const
 
 Value ConfigImpl::GetDefault(std::string_view _path) const
 {
-    {
-        const auto lock = std::lock_guard{m_DocumentLock};
-        if( const auto *const value = FindInDefaults_Unlocked(_path) )
-            return *value;
-    }
+    if( const auto *const value = FindInDefaults_Unlocked(_path) )
+        return *value;
     Log::Error("Couldn't find config path: {}", _path);
     return Value{kNullType};
 }
@@ -344,40 +349,40 @@ void ConfigImpl::DropToken(unsigned long _number)
     if( _number == 0 )
         return;
 
-    const auto lock = std::lock_guard{m_ObserversLock};
-    for( auto observers_it = m_Observers.begin(), observers_end = m_Observers.end(); observers_it != observers_end;
-         ++observers_it ) {
-        auto &path = *observers_it;
-        auto &observers = path.second->observers;
+    ObserverPtr observer;
+    {
+        const auto lock = std::lock_guard{m_ObserversLock};
+        for( auto observers_it = m_Observers.begin(), observers_end = m_Observers.end(); observers_it != observers_end;
+             ++observers_it ) {
+            auto &path = *observers_it;
+            auto &observers = path.second->observers;
 
-        const auto to_drop_it =
-            std::ranges::find_if(observers, [_number](auto &observer) { return observer->token == _number; });
-        if( to_drop_it != end(observers) ) {
-            const auto observer = *to_drop_it; // NOLINT - holding by a *strong* shared pointer
+            const auto to_drop_it =
+                std::ranges::find_if(observers, [_number](auto &obs) { return obs->token == _number; });
+            if( to_drop_it != end(observers) ) {
+                observer = *to_drop_it; // hold strong ref across lock release
 
-            // We need to guarantee that the callback will not be called after the token is
-            // destroyed. To achieve this, the callback calls are guared by a *recursive* mutex
-            // and its removal from the list is guarded by the same mutex.
-            // Once the observer was marked as 'removed', the FireObservers method will not
-            // fire it even if it still has a version of observers list with this observer.
-            // The mutex is recursive becase the callback might want to delete its own
-            // observation token and we don't want to deadlock in this case.
-            const auto observer_guard = std::lock_guard{observer->lock};
-            observer->was_removed = true;
-
-            if( observers.size() > 1 ) {
-                auto new_observers = base::intrusive_ptr{new Observers};
-                new_observers->observers.reserve(observers.size() - 1);
-                std::copy(observers.begin(), to_drop_it, std::back_inserter(new_observers->observers));
-                std::copy(std::next(to_drop_it), observers.end(), std::back_inserter(new_observers->observers));
-                path.second = std::move(new_observers);
+                if( observers.size() > 1 ) {
+                    auto new_observers = base::intrusive_ptr{new Observers};
+                    new_observers->observers.reserve(observers.size() - 1);
+                    std::copy(observers.begin(), to_drop_it, std::back_inserter(new_observers->observers));
+                    std::copy(std::next(to_drop_it), observers.end(), std::back_inserter(new_observers->observers));
+                    path.second = std::move(new_observers);
+                }
+                else {
+                    m_Observers.erase(observers_it);
+                }
+                break;
             }
-            else {
-                m_Observers.erase(observers_it);
-            }
-
-            break;
         }
+    }
+
+    if( observer ) {
+        // Release m_ObserversLock before acquiring observer->lock to prevent AB-BA deadlocks with
+        // callbacks that register or drop other observers while keeping post-DropToken silence
+        // and re-entrant self-removal intact.
+        const auto observer_guard = std::lock_guard{observer->lock};
+        observer->was_removed = true;
     }
 }
 
@@ -404,23 +409,39 @@ base::intrusive_ptr<const ConfigImpl::Observers> ConfigImpl::FindObservers(std::
 
 void ConfigImpl::MarkDirty()
 {
-    if( !m_WriteScheduled.test_and_set() ) {
-        m_OverwritesDumpExecutor->Execute([this] { WriteOverwrites(); });
+    m_Dirty.store(true, std::memory_order_seq_cst);
+    bool expected = false;
+    if( m_WriteScheduled.compare_exchange_strong(expected, true, std::memory_order_seq_cst) ) {
+        m_OverwritesDumpExecutor->Execute([this, gate = m_LifetimeGate] {
+            if( !gate->TryEnter() )
+                return;
+            const auto leave = at_scope_end([gate] { gate->Leave(); });
+            WriteOverwrites();
+        });
     }
 }
 
 void ConfigImpl::WriteOverwrites()
 {
-    const auto clear_write_flag = at_scope_end([this] { m_WriteScheduled.clear(); });
+    const auto write_lock = std::lock_guard{m_WriteMutex};
+    for( ;; ) {
+        if( !m_Dirty.exchange(false, std::memory_order_seq_cst) ) {
+            m_WriteScheduled.store(false, std::memory_order_seq_cst);
+            if( !m_Dirty.load(std::memory_order_seq_cst) )
+                break;
+            continue;
+        }
 
-    Value overwrites_document;
-    {
-        const auto lock = std::lock_guard{m_DocumentLock};
-        overwrites_document = BuildOverwrites(m_Defaults, m_Document);
+        Value doc_snapshot;
+        {
+            const auto lock = std::lock_guard{m_DocumentLock};
+            doc_snapshot = m_Document;
+        }
+
+        const Value overwrites_document = BuildOverwrites(m_Defaults, doc_snapshot);
+        const auto overwrites_json = Serialize(overwrites_document);
+        m_OverwritesStorage->Write(overwrites_json);
     }
-
-    const auto overwrites_json = Serialize(overwrites_document);
-    m_OverwritesStorage->Write(overwrites_json);
 }
 
 void ConfigImpl::ResetToDefaults()
@@ -434,6 +455,7 @@ void ConfigImpl::ResetToDefaults()
     if( diffs.empty() )
         return;
 
+    m_Dirty.store(true, std::memory_order_seq_cst);
     WriteOverwrites();
 
     FireObservers(begin(diffs), end(diffs));
@@ -441,15 +463,20 @@ void ConfigImpl::ResetToDefaults()
 
 void ConfigImpl::Commit()
 {
-    if( m_WriteScheduled.test_and_set() ) {
-        WriteOverwrites();
-    }
+    // Always acquire m_WriteMutex inside WriteOverwrites() so Commit() never returns early while
+    // another thread is mid-write with both m_Dirty and m_WriteScheduled temporarily false.
+    WriteOverwrites();
 }
 
 void ConfigImpl::OverwritesDidChange()
 {
     if( !m_ReadScheduled.test_and_set() ) {
-        m_OverwritesReloadExecutor->Execute([this] { ReloadOverwrites(); });
+        m_OverwritesReloadExecutor->Execute([this, gate = m_LifetimeGate] {
+            if( !gate->TryEnter() )
+                return;
+            const auto leave = at_scope_end([gate] { gate->Leave(); });
+            ReloadOverwrites();
+        });
     }
 }
 

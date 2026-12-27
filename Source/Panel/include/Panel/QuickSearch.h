@@ -3,6 +3,7 @@
 
 #include <Config/Config.h>
 #include <Panel/PanelViewKeystrokeSink.h>
+#include <chrono>
 
 namespace nc::panel {
 namespace data {
@@ -24,6 +25,19 @@ constexpr auto g_ConfigIsSoftFiltering = "filePanel.quickSearch.softFiltering";
 constexpr auto g_ConfigTypingView = "filePanel.quickSearch.typingView";
 constexpr auto g_ConfigKeyOption = "filePanel.quickSearch.keyOption";
 constexpr auto g_ConfigIgnoreCharacters = "filePanel.quickSearch.ignoreCharacters";
+
+inline constexpr std::chrono::nanoseconds g_SoftFilteringTimeout = std::chrono::seconds{4};
+inline constexpr std::chrono::nanoseconds g_BackspaceAfterDiscardGuard = std::chrono::milliseconds{250};
+
+[[nodiscard]] KeyModif KeyModifFromInt(int _k) noexcept;
+[[nodiscard]] bool IsQuickSearchModifier(NSUInteger _modif, KeyModif _mode) noexcept;
+[[nodiscard]] bool IsQuickSearchStringCharacter(NSString *_s);
+[[nodiscard]] bool IsBackspace(NSString *_s) noexcept;
+[[nodiscard]] bool IsLeft(NSString *_s) noexcept;
+[[nodiscard]] bool IsRight(NSString *_s) noexcept;
+[[nodiscard]] bool IsUp(NSString *_s) noexcept;
+[[nodiscard]] bool IsDown(NSString *_s) noexcept;
+[[nodiscard]] NSString *ModifyStringByKeyDownString(NSString *_str, NSString *_key);
 
 } // namespace QuickSearch
 } // namespace nc::panel

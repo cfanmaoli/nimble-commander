@@ -33,6 +33,7 @@ using StateActionsMap = ankerl::unordered_dense::map<SEL, std::unique_ptr<const 
 - (IBAction)onFocusRightPanel:(id)sender;
 - (IBAction)OnShowTerminalInOppositePanel:(id)sender;
 - (IBAction)OnSyncTerminalInOppositePanelWithPanel:(id)sender;
+- (IBAction)OnShowFileCollectorInOppositePanel:(id)sender;
 - (IBAction)performClose:(id)sender;
 - (IBAction)OnFileCloseWindow:(id)sender;
 - (IBAction)onFileCloseOtherTabs:(id)sender;
@@ -51,6 +52,5 @@ using StateActionsMap = ankerl::unordered_dense::map<SEL, std::unique_ptr<const 
 - (IBAction)onExecuteExternalTool:(id)sender;
 - (IBAction)onShowCommandPalette:(id)sender;
 - (IBAction)onShowPanelFolderPalette:(id)sender;
-- (IBAction)onShowGoToPalette:(id)sender;
 
 @end

@@ -151,6 +151,18 @@ static const auto g_MixedOwnageTitle = @"[???]";
 
 - (instancetype)initWithItems:(std::vector<VFSListingItem>)_items
 {
+    if( _items.empty() )
+        throw std::invalid_argument("NCOpsAttrsChangingDialog: input array can't be empty");
+    const auto &host = _items.front().Host();
+    auto users = host->FetchUsers().value_or(std::vector<VFSUser>{});
+    auto groups = host->FetchGroups().value_or(std::vector<VFSGroup>{});
+    return [self initWithItems:std::move(_items) users:std::move(users) groups:std::move(groups)];
+}
+
+- (instancetype)initWithItems:(std::vector<VFSListingItem>)_items
+                        users:(std::vector<VFSUser>)_users
+                       groups:(std::vector<VFSGroup>)_groups
+{
     using namespace nc::ops;
     using namespace nc::ops::attr;
     if( _items.empty() )
@@ -170,8 +182,8 @@ static const auto g_MixedOwnageTitle = @"[???]";
     m_CommonItemsTimes = ExtractCommonTimes(m_Items);
     m_VFS = m_Items.front().Host();
     m_ProcessSubfolders = false;
-    m_Users = m_Items.front().Host()->FetchUsers().value_or(std::vector<VFSUser>{});
-    m_Groups = m_Items.front().Host()->FetchGroups().value_or(std::vector<VFSGroup>{});
+    m_Users = std::move(_users);
+    m_Groups = std::move(_groups);
 
     const auto vfs_features = m_VFS->Features();
     m_AccessRightsBlockShown = vfs_features & nc::vfs::HostFeatures::SetPermissions;
@@ -974,17 +986,20 @@ static const auto g_MixedOwnageTitle = @"[???]";
     const auto popup = self.userPopup;
     const auto previous_selection = popup.tag > 0 ? std::optional<long>{popup.selectedTag} : std::optional<long>{};
     [popup removeAllItems];
+    NSMenu *const menu = popup.menu;
+    NSImage *const icon = UserIcon();
     for( const auto &i : m_Users ) {
-        const auto entry = UserToString(i);
-        [popup addItemWithTitle:entry];
-        popup.lastItem.tag = i.uid;
-        popup.lastItem.image = UserIcon();
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:UserToString(i) action:nil keyEquivalent:@""];
+        item.tag = i.uid;
+        item.image = icon;
+        [menu addItem:item];
     }
 
     if( !_o.uid || m_ProcessSubfolders ) {
-        [popup addItemWithTitle:g_MixedOwnageTitle];
-        popup.lastItem.tag = -1;
-        popup.lastItem.image = UserIcon();
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:g_MixedOwnageTitle action:nil keyEquivalent:@""];
+        item.tag = -1;
+        item.image = icon;
+        [menu addItem:item];
     }
 
     if( !previous_selection || ![popup selectItemWithTag:*previous_selection] )
@@ -999,17 +1014,20 @@ static const auto g_MixedOwnageTitle = @"[???]";
         popup.tag > 0 ? std::optional<long>{self.groupPopup.selectedTag} : std::optional<long>{};
 
     [popup removeAllItems];
+    NSMenu *const menu = popup.menu;
+    NSImage *const icon = GroupIcon();
     for( const auto &i : m_Groups ) {
-        const auto entry = GroupToString(i);
-        [popup addItemWithTitle:entry];
-        popup.lastItem.tag = i.gid;
-        popup.lastItem.image = GroupIcon();
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:GroupToString(i) action:nil keyEquivalent:@""];
+        item.tag = i.gid;
+        item.image = icon;
+        [menu addItem:item];
     }
 
     if( !_o.gid || m_ProcessSubfolders ) {
-        [popup addItemWithTitle:g_MixedOwnageTitle];
-        popup.lastItem.tag = -1;
-        popup.lastItem.image = GroupIcon();
+        NSMenuItem *const item = [[NSMenuItem alloc] initWithTitle:g_MixedOwnageTitle action:nil keyEquivalent:@""];
+        item.tag = -1;
+        item.image = icon;
+        [menu addItem:item];
     }
     if( !previous_selection || ![popup selectItemWithTag:*previous_selection] )
         [self makeDefaultGroupSelection:_o];

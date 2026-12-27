@@ -8,6 +8,7 @@
 #include <Panel/PanelData.h>
 #include "MainWindowFilePanelState.h"
 #include "Helpers/Pasteboard.h"
+#include "Views/QuickLookVFSBridge.h"
 #include "Actions/GoToFolder.h"
 #include "Actions/OpenFile.h"
 #include "Actions/Enter.h"
@@ -100,16 +101,16 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
     }
 
     if( event_action_tag == tags.show_preview ) {
-        // Space toggles the unified opposite-panel Internal Viewer (which auto-selects Text/Hex/QuickLook).
-        // For an ordinary folder, Space also calculates its size and displays brief folder info.
+        // Space toggles the unified preview (opposite-panel overlay or floating window per config), which routes
+        // through Internal Viewer (Text/Hex/Archive/QuickLook) and shows brief info for ordinary folders.
         if( [self showPreviewShouldCalculateFolderSize] ) {
             if( _handle ) {
                 if( m_PC.data.Stats().selected_entries_amount > 0 ) {
                     [self OnCalculateSizes:self];
-                    if( [m_PC.state quickLookOverlayForPanel:m_PC make:true] )
+                    if( [m_PC.state quickLookForPanel:m_PC make:true] )
                         [m_PC updateAttachedQuickLook];
                 }
-                else if( [m_PC.state quickLookOverlayForPanel:m_PC make:true] ) {
+                else if( [m_PC.state quickLookForPanel:m_PC make:true] ) {
                     [m_PC calculateSizeForPreviewedItem:m_PC.view.item debounce:false force:true];
                     [m_PC updateAttachedQuickLook];
                 }
@@ -122,10 +123,10 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
         if( !m_PC.view.item )
             return view::BiddingPriority::Skip;
         if( _handle ) {
-            if( [m_PC.state quickLookOverlayForPanel:m_PC make:false] != nil ) {
+            if( [m_PC.state quickLookForPanel:m_PC make:false] != nil ) {
                 [m_PC.state closeAttachedUI:m_PC];
             }
-            else if( [m_PC.state quickLookOverlayForPanel:m_PC make:true] != nil ) {
+            else if( [m_PC.state quickLookForPanel:m_PC make:true] != nil ) {
                 [m_PC updateAttachedQuickLook];
             }
         }
@@ -480,6 +481,10 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
 {
     PERFORM;
 }
+- (IBAction)OnAddToFileCollector:(id)sender
+{
+    PERFORM;
+}
 - (IBAction)OnSpotlightSearch:(id)sender
 {
     PERFORM;
@@ -514,13 +519,12 @@ static void Perform(SEL _sel, const PanelActionsMap &_map, PanelController *_tar
     const auto item = m_PC.view.item;
     if( !item || !item.IsDir() || item.IsDotDot() )
         return false;
-    if( [m_PC.state quickLookOverlayForPanel:m_PC make:false] != nil )
+    if( [m_PC.state quickLookForPanel:m_PC make:false] != nil )
         return false;
-    if( item.Host()->IsNativeFS() ) {
-        NSString *const path = [NSString stringWithUTF8StdString:item.Path()];
-        if( path == nil || [NSWorkspace.sharedWorkspace isFilePackageAtPath:path] )
-            return false;
-    }
+    if( item.Host()->IsNativeFS() && [NSString stringWithUTF8StdString:item.Path()] == nil )
+        return false;
+    if( nc::panel::QuickLookVFSBridge::IsDirectoryPackage(item) )
+        return false;
     return [self validateActionBySelector:@selector(OnCalculateSizes:)];
 }
 - (IBAction)OnCalculateAllSizes:(id)sender

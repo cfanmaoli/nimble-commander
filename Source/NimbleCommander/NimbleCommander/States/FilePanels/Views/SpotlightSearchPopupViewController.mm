@@ -6,7 +6,7 @@ static const auto g_ConfigHistoryPath = "filePanel.findWithSpotlightPopup.querie
 
 @interface SpotlightSearchPopupViewController ()
 
-@property(nonatomic) IBOutlet NSComboBox *queryComboBox;
+@property(nonatomic) NSComboBox *queryComboBox;
 
 @end
 

@@ -16,7 +16,6 @@
 		CF3989752B4162A5006103C1 /* PosixFilesystem.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989502B4162A5006103C1 /* PosixFilesystem.h */; };
 		CF3989762B4162A5006103C1 /* LRUCache.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989512B4162A5006103C1 /* LRUCache.h */; };
 		CF3989772B4162A5006103C1 /* chained_strings.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989522B4162A5006103C1 /* chained_strings.h */; };
-		CF3989792B4162A5006103C1 /* CFDefaultsCPP.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989542B4162A5006103C1 /* CFDefaultsCPP.h */; };
 		CF39897A2B4162A5006103C1 /* SpdlogFacade.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989552B4162A5006103C1 /* SpdlogFacade.h */; };
 		CF39897B2B4162A5006103C1 /* SysLocale.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989562B4162A5006103C1 /* SysLocale.h */; };
 		CF39897C2B4162A5006103C1 /* UnorderedUtil.h in Headers */ = {isa = PBXBuildFile; fileRef = CF3989572B4162A5006103C1 /* UnorderedUtil.h */; };
@@ -86,7 +85,6 @@
 		CF3989502B4162A5006103C1 /* PosixFilesystem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PosixFilesystem.h; path = include/Base/PosixFilesystem.h; sourceTree = "<group>"; };
 		CF3989512B4162A5006103C1 /* LRUCache.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = LRUCache.h; path = include/Base/LRUCache.h; sourceTree = "<group>"; };
 		CF3989522B4162A5006103C1 /* chained_strings.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = chained_strings.h; path = include/Base/chained_strings.h; sourceTree = "<group>"; };
-		CF3989542B4162A5006103C1 /* CFDefaultsCPP.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = CFDefaultsCPP.h; path = include/Base/CFDefaultsCPP.h; sourceTree = "<group>"; };
 		CF3989552B4162A5006103C1 /* SpdlogFacade.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SpdlogFacade.h; path = include/Base/SpdlogFacade.h; sourceTree = "<group>"; };
 		CF3989562B4162A5006103C1 /* SysLocale.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SysLocale.h; path = include/Base/SysLocale.h; sourceTree = "<group>"; };
 		CF3989572B4162A5006103C1 /* UnorderedUtil.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = UnorderedUtil.h; path = include/Base/UnorderedUtil.h; sourceTree = "<group>"; };
@@ -126,7 +124,6 @@
 		CF6D1DC02C94C85B0010FBFF /* StackAllocator.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = StackAllocator.h; path = include/Base/StackAllocator.h; sourceTree = "<group>"; };
 		CF8D0D161D98EA4300ADFF14 /* CFStackAllocator.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = CFStackAllocator.cpp; path = source/CFStackAllocator.cpp; sourceTree = "<group>"; };
 		CF90C0C11EC1B35E0056E3B8 /* spinlock.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = spinlock.cpp; path = source/spinlock.cpp; sourceTree = "<group>"; };
-		CF9A9F161CACDD490094D6F7 /* CFDefaultsCPP.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = CFDefaultsCPP.cpp; path = source/CFDefaultsCPP.cpp; sourceTree = "<group>"; };
 		CFA99A012650661300F72E93 /* SpdlogFacade.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = SpdlogFacade.cpp; path = source/SpdlogFacade.cpp; sourceTree = "<group>"; };
 		CFA99A0F26512D4400F72E93 /* WriteAtomically.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = WriteAtomically.cpp; path = source/WriteAtomically.cpp; sourceTree = "<group>"; };
 		CFD22CD52012DDF800608DFE /* LRUCache_Tests.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LRUCache_Tests.cpp; sourceTree = "<group>"; };
@@ -241,7 +238,6 @@
 			isa = PBXGroup;
 			children = (
 				CF3989662B4162A5006103C1 /* algo.h */,
-				CF3989542B4162A5006103C1 /* CFDefaultsCPP.h */,
 				CF3989602B4162A5006103C1 /* CFPtr.h */,
 				CF39895F2B4162A5006103C1 /* CFRange.h */,
 				CF39895D2B4162A5006103C1 /* CFStackAllocator.h */,
@@ -288,7 +284,6 @@
 				CF4C98072EDA011C001E6496 /* _Base.cpp */,
 				CF4C98082EDA011C001E6496 /* _Base.mm */,
 				CFD2312E2AEDC3B80000C7CF /* algo.cpp */,
-				CF9A9F161CACDD490094D6F7 /* CFDefaultsCPP.cpp */,
 				CF8D0D161D98EA4300ADFF14 /* CFStackAllocator.cpp */,
 				CFD62BA01C99C2AE0021EE7F /* CFString.cpp */,
 				CFD62BBD1C99C7480021EE7F /* chained_strings.cpp */,
@@ -351,7 +346,6 @@
 				CF3989712B4162A5006103C1 /* Observable.h in Headers */,
 				CF3989722B4162A5006103C1 /* tribool.h in Headers */,
 				CF3989772B4162A5006103C1 /* chained_strings.h in Headers */,
-				CF3989792B4162A5006103C1 /* CFDefaultsCPP.h in Headers */,
 				CF3989862B4162A5006103C1 /* debug.h in Headers */,
 				CF3989762B4162A5006103C1 /* LRUCache.h in Headers */,
 				CF39897C2B4162A5006103C1 /* UnorderedUtil.h in Headers */,

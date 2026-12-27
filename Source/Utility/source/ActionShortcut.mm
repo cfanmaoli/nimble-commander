@@ -61,8 +61,12 @@ ActionShortcut::ActionShortcut(std::string_view _from) noexcept : ActionShortcut
                 unicode = '\r';
             else if( v == u"\\t" )
                 unicode = '\t';
-            else
-                unicode = static_cast<uint16_t>(std::towlower(v.front()));
+            else {
+                const uint16_t ch = static_cast<uint16_t>(std::towlower(v.front()));
+                // Normalize legacy persisted NSBackspaceCharacter (0x08) to NSDeleteCharacter (0x7F)
+                // so saved configs match recorded ⌘⌫ shortcuts.
+                unicode = (ch == NSBackspaceCharacter) ? NSDeleteCharacter : ch;
+            }
             break;
         }
         v.remove_prefix(1);

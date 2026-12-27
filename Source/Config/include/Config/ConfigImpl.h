@@ -3,11 +3,13 @@
 
 #include "Config.h"
 #include "Json.h"
-#include <Base/spinlock.h>
 #include <Base/intrusive_ptr.h>
 #include <Base/UnorderedUtil.h>
-#include <vector>
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <vector>
 #include "OverwritesStorage.h"
 #include "Executor.h"
 
@@ -97,16 +99,42 @@ private:
     Value m_Defaults;
 
     Value m_Document;
-    mutable spinlock m_DocumentLock;
+    mutable std::mutex m_DocumentLock;
 
     using ObserversStorage =
         ankerl::unordered_dense::map<std::string, ObserversPtr, UnorderedStringHashEqual, UnorderedStringHashEqual>;
     ObserversStorage m_Observers;
-    mutable spinlock m_ObserversLock;
+    mutable std::mutex m_ObserversLock;
 
+    struct LifetimeGate {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool alive = true;
+        size_t active = 0;
+
+        bool TryEnter() noexcept
+        {
+            const std::lock_guard lock{mutex};
+            if( !alive )
+                return false;
+            ++active;
+            return true;
+        }
+
+        void Leave() noexcept
+        {
+            const std::lock_guard lock{mutex};
+            if( --active == 0 && !alive )
+                cv.notify_all();
+        }
+    };
+
+    mutable std::mutex m_WriteMutex;
     std::atomic_ullong m_ObservationToken{1};
-    std::atomic_flag m_WriteScheduled{false};
+    std::atomic_bool m_Dirty{false};
+    std::atomic_bool m_WriteScheduled{false};
     std::atomic_flag m_ReadScheduled{false};
+    std::shared_ptr<LifetimeGate> m_LifetimeGate = std::make_shared<LifetimeGate>();
 
     std::shared_ptr<OverwritesStorage> m_OverwritesStorage;
     std::shared_ptr<Executor> m_OverwritesDumpExecutor;

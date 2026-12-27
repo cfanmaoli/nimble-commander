@@ -22,7 +22,6 @@
 #include <spdlog/sinks/stdout_sinks.h>
 
 #include <Base/CommonPaths.h>
-#include <Base/CFDefaultsCPP.h>
 #include <Base/algo.h>
 #include <Base/debug.h>
 
@@ -67,6 +66,7 @@
 #include <NimbleCommander/States/FilePanels/FavoritesMenuDelegate.h>
 #include <NimbleCommander/States/FilePanels/ToolsMenuDelegate.h>
 #include <NimbleCommander/States/FilePanels/Helpers/ClosedPanelsHistoryImpl.h>
+#include <NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.h>
 #include <NimbleCommander/States/FilePanels/Helpers/RecentlyClosedMenuDelegate.h>
 #include <NimbleCommander/Preferences/Preferences.h>
 
@@ -206,8 +206,11 @@ static NSString *ExtractFilePathFromDescriptor(NSAppleEventDescriptor *_desc)
     if( url_str.length == 0 )
         return nil;
     NSURL *const url = [NSURL URLWithString:url_str];
-    if( url == nil || !url.isFileURL || url.path.length == 0 )
+    if( url == nil || !url.isFileURL ||
+        (url.host.length != 0 && [url.host caseInsensitiveCompare:@"localhost"] != NSOrderedSame) ||
+        !url.path.isAbsolutePath ) {
         return nil;
+    }
     return url.path;
 }
 
@@ -255,7 +258,6 @@ static NCAppDelegate *g_Me = nil;
     std::filesystem::path m_SupportDirectory;
     std::filesystem::path m_ConfigDirectory;
     std::filesystem::path m_StateDirectory;
-    std::vector<nc::config::Token> m_ConfigObservationTickets;
     upward_flag m_FinishedLaunching;
     std::shared_ptr<nc::panel::FavoriteLocationsStorageImpl> m_Favorites;
     NSMutableArray<NSString *> *m_FilesToOpen;
@@ -619,6 +621,7 @@ static NCAppDelegate *g_Me = nil;
     // last cleanup before shutting down here:
     if( m_Favorites )
         m_Favorites->StoreData(StateConfig(), "filePanel.favorites");
+    [self fileCollectorStorage]->FlushPersistence();
     [self purgeQLVFSBridgeIfAllocated];
 
     return NSTerminateNow;
@@ -921,6 +924,23 @@ static NCAppDelegate *g_Me = nil;
     [[clang::no_destroy]] static const auto impl = std::make_shared<nc::panel::ClosedPanelsHistoryImpl>();
     [[clang::no_destroy]] static const std::shared_ptr<nc::panel::ClosedPanelsHistory> history = impl;
     return history;
+}
+
+- (const std::shared_ptr<nc::panel::FileCollectorStorage> &)fileCollectorStorage
+{
+    [[clang::no_destroy]] static const std::shared_ptr<nc::panel::FileCollectorStorage> storage = [&] {
+        const std::filesystem::path path = self.supportDirectory / "file_collector.json";
+        NSString *const default_title = NSLocalizedString(@"Default", "Default File Collector tab title");
+        auto s = std::make_shared<nc::panel::FileCollectorStorage>(path, default_title.UTF8String ?: "Default");
+        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification
+                                                        object:nil
+                                                         queue:nil
+                                                    usingBlock:^([[maybe_unused]] NSNotification *note) {
+                                                      s->FlushPersistence();
+                                                    }];
+        return s;
+    }();
+    return storage;
 }
 
 - (nc::core::ServicesHandler &)servicesHandler

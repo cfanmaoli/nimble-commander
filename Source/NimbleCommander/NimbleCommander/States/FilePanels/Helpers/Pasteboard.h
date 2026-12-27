@@ -13,6 +13,10 @@ struct PasteboardSupport {
     // Tells whether the pasteboard still holds the URLs put there by WriteURLSPBoard.
     static bool HoldsWrittenURLs(NSPasteboard *_pasteboard);
 
+    // Returns the in-process listing snapshot written by WriteURLSPBoard if `_pasteboard` still
+    // matches the recorded change count, otherwise an empty vector.
+    static std::vector<VFSListingItem> TakeWrittenItemsSnapshot(NSPasteboard *_pasteboard);
+
     // Waits for the apps presenting the files to provide their actual contents, e.g. RDP clients put empty
     // placeholders onto the pasteboard and fill them only once asked for a coordinated read.
     // Blocks the calling thread, returns false if cancelled.

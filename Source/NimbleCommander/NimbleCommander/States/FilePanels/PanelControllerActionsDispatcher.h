@@ -84,6 +84,7 @@ using PanelActionsMap = ankerl::unordered_dense::map<SEL, std::unique_ptr<const 
 - (IBAction)OnBatchRename:(id)sender;
 - (IBAction)OnOpenExtendedAttributes:(id)sender;
 - (IBAction)OnAddToFavorites:(id)sender;
+- (IBAction)OnAddToFileCollector:(id)sender;
 - (IBAction)OnSpotlightSearch:(id)sender;
 - (IBAction)OnEjectVolume:(id)sender;
 - (IBAction)OnCopyCurrentFileName:(id)sender;

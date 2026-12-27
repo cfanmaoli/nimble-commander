@@ -16,12 +16,12 @@ static const double g_BriefOperationViewRapidUpdateFreq = 30.0;
 static const double g_BriefOperationViewSlowUpdateFreq = 1.0;
 
 @interface NCOpsBriefOperationViewController ()
-@property(strong, nonatomic) IBOutlet NSTextField *titleLabel;
-@property(strong, nonatomic) IBOutlet NSTextField *ETA;
-@property(strong, nonatomic) IBOutlet NSProgressIndicator *progressBar;
-@property(strong, nonatomic) IBOutlet NSButton *pauseButton;
-@property(strong, nonatomic) IBOutlet NSButton *resumeButton;
-@property(strong, nonatomic) IBOutlet NSButton *stopButton;
+@property(strong, nonatomic) NSTextField *titleLabel;
+@property(strong, nonatomic) NSTextField *ETA;
+@property(strong, nonatomic) NSProgressIndicator *progressBar;
+@property(strong, nonatomic) NSButton *pauseButton;
+@property(strong, nonatomic) NSButton *resumeButton;
+@property(strong, nonatomic) NSButton *stopButton;
 @property(nonatomic) bool isPaused;
 @property(nonatomic) bool isCold;
 @end
@@ -30,7 +30,6 @@ static const double g_BriefOperationViewSlowUpdateFreq = 1.0;
     std::shared_ptr<nc::ops::Operation> m_Operation;
     NSTimer *m_RapidTimer;
     NSTimer *m_SlowTimer;
-    NSString *m_ETA;
     bool m_ShouldDelayAppearance;
     bool m_Stopped;
     bool m_ObservingMouseOver;

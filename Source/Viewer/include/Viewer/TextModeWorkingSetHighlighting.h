@@ -62,6 +62,9 @@ public:
     void Highlight(std::chrono::milliseconds _sync_timeout,
                    std::function<void(std::shared_ptr<const TextModeWorkingSetHighlighting> me)> _on_highlighted);
 
+    // Cancels any pending highlighting work, wakes any synchronous waiter, and drops the completion callback.
+    void Cancel() noexcept;
+
 private:
     void Commit(std::expected<std::vector<hl::Style>, std::string> _result);
     void ApplyPendingStylesOnMainThread() noexcept;
@@ -76,8 +79,8 @@ private:
     std::vector<hl::Style> m_Styles;
     std::vector<hl::Style> m_PendingStyles;
     std::function<void(std::shared_ptr<const TextModeWorkingSetHighlighting> me)> m_Callback;
-    dispatch_queue_t m_AsyncQueue;
     std::atomic<enum Status> m_Status{Status::Inactive};
+    std::atomic_bool m_Cancelled{false};
     bool m_Completed = false;
     std::condition_variable m_StatusCV;
     std::mutex m_StatusMut;

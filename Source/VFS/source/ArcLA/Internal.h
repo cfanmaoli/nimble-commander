@@ -1,10 +1,12 @@
 // Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include <Base/UnorderedUtil.h>
+#include <VFS/VFSFile.h>
+#include <ankerl/unordered_dense.h>
+#include <deque>
 #include <libarchive/archive.h>
 #include <libarchive/archive_entry.h>
-#include <VFS/VFSFile.h>
-#include <deque>
 
 namespace nc::vfs::arc {
 
@@ -32,6 +34,8 @@ struct State {
     struct ::archive *Archive() { return m_Archive; }
     struct ::archive_entry *Entry() { return m_Entry; }
     uint32_t UID() { return m_UID; }
+    [[nodiscard]] uint64_t Generation() const noexcept { return m_Generation; }
+    void SetGeneration(uint64_t _generation) noexcept { m_Generation = _generation; }
     bool Consumed() { return m_Consumed; }
 
     // assumes that this call is in  archive_read_next_header cycle. sets consumed flag to false
@@ -55,6 +59,7 @@ private:
     struct ::archive *m_Archive = nullptr;
     struct ::archive_entry *m_Entry = nullptr; // entry for current archive state
     uint32_t m_UID = 0;
+    uint64_t m_Generation = 0;
     bool m_Consumed = false;
     char m_Buf[BufferSize];
 };
@@ -70,6 +75,8 @@ struct Dir {
     std::string name_in_parent; // can be "" only for root directory, full_path will be "/"
     uint64_t content_size = 0;
     std::vector<DirEntry> entries;
+    ankerl::unordered_dense::map<std::string, uint32_t, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
+        name_to_index;
 };
 
 } // namespace nc::vfs::arc

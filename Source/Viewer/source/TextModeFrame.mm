@@ -28,8 +28,40 @@ std::pair<int, int> TextModeFrame::WordRangeForPosition(CGPoint _position) const
         };
 
     const auto string = (__bridge NSString *)m_WorkingSet->String();
+    const int length = m_WorkingSet->Length();
+    constexpr int kMaxWordScanRadius = 1024;
+    int scan_start = std::max(0, base_index - kMaxWordScanRadius);
+    int scan_end = std::min(length, base_index + kMaxWordScanRadius);
+    const char16_t *const chars = m_WorkingSet->Characters();
+    for( int i = base_index; i > scan_start; --i ) {
+        const char16_t ch = chars[i - 1];
+        if( ch == u'\n' || ch == u'\r' ) {
+            scan_start = i;
+            break;
+        }
+    }
+    for( int i = base_index; i < scan_end; ++i ) {
+        const char16_t ch = chars[i];
+        if( ch == u'\n' || ch == u'\r' ) {
+            scan_end = i;
+            break;
+        }
+    }
+    // Keep UTF-16 surrogate pairs intact at the clamped scan window edges.
+    if( scan_start > 0 && chars[scan_start] >= 0xDC00 && chars[scan_start] <= 0xDFFF &&
+        chars[scan_start - 1] >= 0xD800 && chars[scan_start - 1] <= 0xDBFF ) {
+        --scan_start;
+    }
+    if( scan_end > scan_start && scan_end < length && chars[scan_end - 1] >= 0xD800 && chars[scan_end - 1] <= 0xDBFF &&
+        chars[scan_end] >= 0xDC00 && chars[scan_end] <= 0xDFFF ) {
+        ++scan_end;
+    }
+
     const auto options = NSStringEnumerationByWords | NSStringEnumerationSubstringNotRequired;
-    [string enumerateSubstringsInRange:NSMakeRange(0, m_WorkingSet->Length()) options:options usingBlock:block];
+    [string enumerateSubstringsInRange:NSMakeRange(static_cast<NSUInteger>(scan_start),
+                                                   static_cast<NSUInteger>(std::max(0, scan_end - scan_start)))
+                               options:options
+                            usingBlock:block];
 
     if( sel_start == sel_end ) { // selects a single character
         sel_start = base_index;

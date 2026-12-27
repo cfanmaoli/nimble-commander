@@ -482,9 +482,12 @@ const RarHelperHost::Impl::EntryRec *RarHelperHost::Impl::FindEntry(const std::s
     if( dir == path_to_dir.end() )
         return nullptr;
 
-    for( const EntryRec &entry : dir->second.entries )
-        if( entry.name == filename )
-            return &entry;
+    const std::string_view lookup =
+        (_path.size() > 1 && _path.back() == '/') ? _path.substr(0, _path.size() - 1) : _path;
+    if( const auto idx_it = entry_index_by_path.find(lookup);
+        idx_it != entry_index_by_path.end() && idx_it->second < dir->second.entries.size() ) {
+        return &dir->second.entries[idx_it->second];
+    }
     return nullptr;
 }
 
@@ -499,14 +502,17 @@ RarHelperHost::Impl::EntryRec *RarHelperHost::Impl::FindEntryInDir(const std::st
     if( _parent.empty() || _parent[0] != '/' || _name.empty() )
         return nullptr;
 
-    const std::string key = _parent == "/" ? std::string{"/"} : std::string{_parent} + "/";
-    const auto dir = path_to_dir.find(key);
+    const std::string dir_key = _parent == "/" ? std::string{"/"} : std::string{_parent} + "/";
+    const auto dir = path_to_dir.find(dir_key);
     if( dir == path_to_dir.end() )
         return nullptr;
 
-    for( EntryRec &entry : dir->second.entries )
-        if( entry.name == _name )
-            return &entry;
+    std::string full_path = dir_key;
+    full_path += _name;
+    if( const auto idx_it = entry_index_by_path.find(full_path);
+        idx_it != entry_index_by_path.end() && idx_it->second < dir->second.entries.size() ) {
+        return &dir->second.entries[idx_it->second];
+    }
     return nullptr;
 }
 

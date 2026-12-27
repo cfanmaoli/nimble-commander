@@ -377,26 +377,89 @@ private final class SettingsWindow: NSWindow {
     var onFocusSearch: (() -> Void)?
     var onNavigateBack: (() -> Void)?
     var onNavigateForward: (() -> Void)?
+    var onResolveShortcutAction: ((NSEvent) -> Int?)?
+
+    private static let relevantModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+
+    private static func findMenuItem(in menu: NSMenu, tag: Int) -> NSMenuItem? {
+        for item in menu.items {
+            if item.tag == tag {
+                return item
+            }
+            if let submenu = item.submenu, let found = findMenuItem(in: submenu, tag: tag) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private func dispatchAction(_ action: Int) -> Bool {
+        switch action {
+        case 1:
+            onFocusSearch?()
+            return true
+        case 2:
+            onNavigateBack?()
+            return true
+        case 3:
+            onNavigateForward?()
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func menuItemMatches(event: NSEvent, item: NSMenuItem) -> Bool {
+        guard !item.keyEquivalent.isEmpty else { return false }
+        let eventFlags = event.modifierFlags.intersection(relevantModifiers)
+        let itemFlags = item.keyEquivalentModifierMask.intersection(relevantModifiers)
+        guard eventFlags == itemFlags else { return false }
+        let target = item.keyEquivalent.lowercased()
+        if event.charactersIgnoringModifiers?.lowercased() == target {
+            return true
+        }
+        if eventFlags.contains(.shift),
+           event.characters(byApplyingModifiers: [])?.lowercased() == target
+        {
+            return true
+        }
+        return false
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // Let active responders (e.g. NCShortcutRecorderView recording shortcuts) handle key equivalents first.
         if super.performKeyEquivalent(with: event) {
             return true
         }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command {
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "f":
-                onFocusSearch?()
-                return true
-            case "[":
-                onNavigateBack?()
-                return true
-            case "]":
-                onNavigateForward?()
-                return true
-            default:
-                break
+        if let resolver = onResolveShortcutAction {
+            if let action = resolver(event) {
+                return dispatchAction(action)
+            }
+            return false
+        }
+        let bindings: [(tag: Int, action: Int, fallbackKey: String)] = [
+            (11050, 1, "f"), // menu.file.find
+            (14000, 2, "["), // menu.go.back
+            (14010, 3, "]"), // menu.go.forward
+        ]
+        if let mainMenu = NSApp.mainMenu {
+            var foundAnyMenuItem = false
+            for binding in bindings {
+                if let item = Self.findMenuItem(in: mainMenu, tag: binding.tag) {
+                    foundAnyMenuItem = true
+                    if Self.menuItemMatches(event: event, item: item) {
+                        return dispatchAction(binding.action)
+                    }
+                }
+            }
+            if foundAnyMenuItem {
+                return false
+            }
+        }
+        let flags = event.modifierFlags.intersection(Self.relevantModifiers)
+        if flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
+            for binding in bindings where key == binding.fallbackKey {
+                return dispatchAction(binding.action)
             }
         }
         return false
@@ -473,6 +536,18 @@ private final class SettingsWindow: NSWindow {
         }
         window.onNavigateForward = { [weak self] in
             self?.navigateForward()
+        }
+        let shortcutSelector = NSSelectorFromString("settingsNavigationActionForKeyEquivalent:")
+        if let resolverController = controllers.first(where: { $0.responds(to: shortcutSelector) }) {
+            window.onResolveShortcutAction = { [weak resolverController] event in
+                guard let resolverController,
+                      let number = resolverController.perform(shortcutSelector, with: event)?
+                          .takeUnretainedValue() as? NSNumber
+                else {
+                    return nil
+                }
+                return number.intValue
+            }
         }
         detailVC.onNavigateBack = { [weak self] in
             self?.navigateBack()

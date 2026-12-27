@@ -403,7 +403,7 @@ static NSTextField *HintLabel(NSString *_text, NSString *_tool_tip)
     const ActionShortcut::EventData event_data{_event};
     const ActionShortcut shortcut{event_data};
     ActionShortcut menu_shortcut = shortcut;
-    // The Settings recorder uses menu equivalents for the two delete keys.
+    // Match legacy persisted delete equivalents (0x08 is normalized in ActionShortcut(string_view)).
     if( shortcut.unicode == NSDeleteCharacter ) {
         menu_shortcut.unicode = NSBackspaceCharacter;
     }
@@ -438,7 +438,7 @@ static NSTextField *HintLabel(NSString *_text, NSString *_tool_tip)
             [self switchTarget];
         return true;
     }
-    if( matches("menu.command.command_palette") || matches("menu.go.go_to_palette") ) {
+    if( matches("menu.command.command_palette") ) {
         if( !_event.isARepeat )
             [self close];
         return true;
@@ -865,8 +865,7 @@ void ShowCommandPalette::Perform(MainWindowFilePanelState *_target, id _sender) 
     for( const std::string_view action : std::initializer_list<std::string_view>{"menu.file.open_with_submenu",
                                                                                  "menu.file.always_open_with_submenu",
                                                                                  "menu.command.command_palette",
-                                                                                 g_PanelFolderAction,
-                                                                                 "menu.go.go_to_palette"} )
+                                                                                 g_PanelFolderAction} )
         if( const auto tag = m_ShortcutsManager.TagFromAction(action) )
             exclude_tag(*tag);
     exclude_tag(g_DebugSubmenuTag);

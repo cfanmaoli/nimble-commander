@@ -50,6 +50,7 @@ tmp_list="$(mktemp)"
 trap 'rm -f "${tmp_list}"' EXIT
 
 cd "${ROOT_DIR}"
+python3 "${SCRIPTS_DIR}/check_test_registration.py"
 if [ -n "${base_ref}" ]; then
     git diff --name-only --diff-filter=ACMR "${base_ref}" -- Source
 else
