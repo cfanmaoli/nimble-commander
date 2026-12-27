@@ -36,6 +36,8 @@ VFSInstancePromise::VFSInstancePromise(const VFSInstancePromise &_rhs) : inst_id
 
 VFSInstancePromise &VFSInstancePromise::operator=(const VFSInstancePromise &_rhs)
 {
+    if( this == &_rhs )
+        return *this;
     if( manager )
         manager->DecPromiseCount(inst_id);
     inst_id = _rhs.inst_id;
@@ -47,6 +49,8 @@ VFSInstancePromise &VFSInstancePromise::operator=(const VFSInstancePromise &_rhs
 
 VFSInstancePromise &VFSInstancePromise::operator=(VFSInstancePromise &&_rhs) noexcept
 {
+    if( this == &_rhs )
+        return *this;
     if( manager )
         manager->DecPromiseCount(inst_id);
     inst_id = _rhs.inst_id;

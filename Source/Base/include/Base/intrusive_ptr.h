@@ -63,6 +63,8 @@ public:
 
     intrusive_ptr &operator=(const intrusive_ptr &_rhs) noexcept
     {
+        if( this == &_rhs )
+            return *this;
         intrusive_ptr(_rhs).swap(*this);
         return *this;
     }
