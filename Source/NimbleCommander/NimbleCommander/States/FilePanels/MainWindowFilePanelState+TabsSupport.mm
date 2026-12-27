@@ -136,11 +136,58 @@ static std::string TabNameForController(PanelController *_controller)
     return nil;
 }
 
+static std::string StripTrailingSlashUnlessRoot(std::string _path)
+{
+    while( _path.size() > 1 && _path.back() == '/' )
+        _path.pop_back();
+    return _path;
+}
+
+static std::string TabFullPathForController(PanelController *_controller)
+{
+    if( !_controller.data.IsLoaded() && _controller.pendingInitialLocation )
+        return StripTrailingSlashUnlessRoot(_controller.pendingInitialLocation->path);
+    std::string verbose = _controller.data.VerboseDirectoryFullPath();
+    if( !verbose.empty() )
+        return StripTrailingSlashUnlessRoot(std::move(verbose));
+    return StripTrailingSlashUnlessRoot(_controller.currentDirectoryPath);
+}
+
+static NSString *CompactParentPathForOverflowMenu(NSString *_full_path)
+{
+    if( _full_path.length == 0 )
+        return @"";
+    const std::string full = _full_path.UTF8String != nullptr ? _full_path.UTF8String : "";
+    if( full.empty() || full == "/" )
+        return @"";
+    const std::filesystem::path parent = std::filesystem::path(full).parent_path();
+    std::string parent_str = parent.native();
+    if( parent_str.empty() || parent_str == "." )
+        return @"";
+
+    std::string home = StripTrailingSlashUnlessRoot(nc::base::CommonPaths::Home());
+    if( !home.empty() && home != "/" ) {
+        if( parent_str == home ) {
+            parent_str = "~";
+        }
+        else if( parent_str.size() > home.size() && parent_str.starts_with(home) && parent_str[home.size()] == '/' ) {
+            parent_str = "~" + parent_str.substr(home.size());
+        }
+    }
+
+    NSString *const parent_ns = [NSString stringWithUTF8StdString:parent_str];
+    static const auto text_font = [NSFont menuFontOfSize:13];
+    static const auto text_attributes = @{NSFontAttributeName: text_font};
+    return StringByTruncatingToWidth(parent_ns, 260, kTruncateAtMiddle, text_attributes);
+}
+
 - (void)updateTabNameForController:(PanelController *)_controller
 {
     if( const auto tab_item = [self tabViewItemForPanelController:_controller] ) {
         const auto name = TabNameForController(_controller);
         tab_item.label = [NSString stringWithUTF8StdString:name];
+        const auto full_path = TabFullPathForController(_controller);
+        tab_item.toolTip = [NSString stringWithUTF8StdString:full_path];
     }
 }
 
@@ -306,8 +353,8 @@ static NSString *ShrinkTitleForRecentlyClosedMenu(NSString *_title)
 
 - (void)closeTabForController:(PanelController *)_controller
 {
-    NSTabViewItem *it;
-    NCPanelTabBarView *bar;
+    NSTabViewItem *it = nil;
+    NCPanelTabBarView *bar = nil;
 
     if( [self isLeftController:_controller] ) {
         it = [m_SplitView.leftTabbedHolder tabViewItemForController:_controller];
@@ -319,13 +366,12 @@ static NSString *ShrinkTitleForRecentlyClosedMenu(NSString *_title)
     }
 
     if( it && bar )
-        if( NSButton *const button = [bar closeButtonOfTabViewItem:it] )
-            dispatch_to_main_queue([=] { [button sendAction:button.action to:button.target]; });
+        [bar closeTabViewItem:it];
 }
 
 - (void)closeOtherTabsForController:(PanelController *)_controller
 {
-    NCPanelTabBarView *bar;
+    NCPanelTabBarView *bar = nil;
     if( [self isLeftController:_controller] )
         bar = m_SplitView.leftTabbedHolder.tabBar;
     else if( [self isRightController:_controller] )
@@ -334,21 +380,15 @@ static NSString *ShrinkTitleForRecentlyClosedMenu(NSString *_title)
     if( !bar )
         return;
 
-    std::vector<NSTabViewItem *> items;
+    NSMutableArray<NSTabViewItem *> *const items = [NSMutableArray array];
     for( NSTabViewItem *it in bar.tabView.tabViewItems )
         if( it.view != _controller.view )
-            items.emplace_back(it);
+            [items addObject:it];
 
-    if( items.empty() )
+    if( items.count == 0 )
         return;
 
-    dispatch_to_background([=] {
-        for( NSTabViewItem *it : items )
-            dispatch_to_main_queue([=] {
-                if( NSButton *const button = [bar closeButtonOfTabViewItem:it] )
-                    [button sendAction:button.action to:button.target];
-            });
-    });
+    [bar closeTabViewItems:items];
 }
 
 - (unsigned)currentSideTabsCount
@@ -431,6 +471,52 @@ static NSString *ShrinkTitleForRecentlyClosedMenu(NSString *_title)
             return [[NCPanelTabContextMenu alloc] initWithPanel:pc ofState:self];
 
     return nil;
+}
+
+- (nullable NSMenu *)tabView:(NSTabView *)aTabView overflowMenuForTabBarView:(NCPanelTabBarView *)tabBarView
+{
+    if( aTabView == nil || tabBarView == nil )
+        return nil;
+
+    NSArray<NSTabViewItem *> *const items = aTabView.tabViewItems;
+    NSMutableDictionary<NSString *, NSNumber *> *const label_counts = [NSMutableDictionary dictionary];
+    for( NSTabViewItem *it in items ) {
+        NSString *const key = it.label ?: @"";
+        label_counts[key] = @(label_counts[key].unsignedIntegerValue + 1);
+    }
+
+    NSMenu *const menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = false;
+    NSTabViewItem *const selected = aTabView.selectedTabViewItem;
+    for( NSTabViewItem *it in items ) {
+        NSString *const label = it.label ?: @"";
+        NSString *title = label;
+        if( label_counts[label].unsignedIntegerValue > 1 ) {
+            NSString *const parent = CompactParentPathForOverflowMenu(it.toolTip);
+            if( parent.length > 0 )
+                title = [NSString stringWithFormat:@"%@ — %@", label, parent];
+        }
+        NSMenuItem *const menu_item = [[NSMenuItem alloc] initWithTitle:title
+                                                                 action:@selector(selectTabFromOverflowMenuItem:)
+                                                          keyEquivalent:@""];
+        menu_item.target = self;
+        menu_item.representedObject = @[tabBarView, it];
+        menu_item.toolTip = it.toolTip.length > 0 ? it.toolTip : label;
+        menu_item.state = (it == selected) ? NSControlStateValueOn : NSControlStateValueOff;
+        [menu addItem:menu_item];
+    }
+    return menu;
+}
+
+- (void)selectTabFromOverflowMenuItem:(NSMenuItem *)sender
+{
+    NSArray *const pair = nc::objc_cast<NSArray>(sender.representedObject);
+    if( pair.count != 2 )
+        return;
+    NCPanelTabBarView *const bar = nc::objc_cast<NCPanelTabBarView>(pair[0]);
+    NSTabViewItem *const item = nc::objc_cast<NSTabViewItem>(pair[1]);
+    if( bar != nil && item != nil )
+        [bar selectTabViewItem:item];
 }
 
 @end

@@ -1,5 +1,16 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
 import Cocoa
+import QuartzCore
+
+private let kMinTabWidth: CGFloat = 120.0
+private let kTabHeight: CGFloat = 23.0
+private let kTabEdgeFadeWidth: CGFloat = 18.0
+private let kTabWheelLineStepPt: CGFloat = 28.0
+private let kTabAutoScrollEdgeWidth: CGFloat = 24.0
+private let kTabAutoScrollStepPt: CGFloat = 8.0
+private let kTabScrollIntoViewPadding: CGFloat = 18.0
+private let kTrailingAddChromeWidth: CGFloat = 24.0
+private let kOverflowButtonWidth: CGFloat = 23.0
 
 let NCPanelTabBarDraggingUTI = NSPasteboard.PasteboardType("com.magnumbytes.nimblecommander.NCPanelTabBarDraggingUTI")
 
@@ -8,6 +19,7 @@ public protocol NCPanelTabBarViewDelegate: NSTabViewDelegate {
     @objc optional func tabView(_ tabView: NSTabView, didCloseTabViewItem tabViewItem: NSTabViewItem)
     @objc optional func tabView(_ tabView: NSTabView, didDropTabViewItem tabViewItem: NSTabViewItem, inTabBarView tabBarView: NCPanelTabBarView)
     @objc optional func tabView(_ tabView: NSTabView, menuForTabViewItem tabViewItem: NSTabViewItem) -> NSMenu?
+    @objc optional func tabView(_ tabView: NSTabView, overflowMenuForTabBarView tabBarView: NCPanelTabBarView) -> NSMenu?
     @objc optional func addNewTabToTabView(_ view: NSTabView)
     @objc optional func showAddTabMenuForTabView(_ view: NSTabView)
 }
@@ -241,19 +253,23 @@ private class TabBarItem: NSCollectionViewItem {
     @objc public weak var tabBarView: NCPanelTabBarView?
     
     private var labelObservation: NSKeyValueObservation?
+    private var toolTipObservation: NSKeyValueObservation?
         
     @objc public weak var tabViewItem: NSTabViewItem? {
         didSet {
             // Stop observing old
             labelObservation?.invalidate()
             labelObservation = nil
+            toolTipObservation?.invalidate()
+            toolTipObservation = nil
             
-            // Update current title immediately
+            // Update current title and tooltip immediately
             if let title = tabViewItem?.label {
                 titleField.stringValue = title
             }
+            updateToolTip()
             
-            // Observe label changes on the new item
+            // Observe label and tooltip changes on the new item
             if let item = tabViewItem {
                 labelObservation = item.observe(\NSTabViewItem.label, options: [.initial, .new]) {
                     [weak self] _, change in
@@ -261,10 +277,27 @@ private class TabBarItem: NSCollectionViewItem {
                     if let newTitle = change.newValue {
                         Task { @MainActor in
                             self.titleField.stringValue = newTitle
+                            self.updateToolTip()
                         }
                     }
                 }
+                toolTipObservation = item.observe(\NSTabViewItem.toolTip, options: [.initial, .new]) {
+                    [weak self] _, _ in
+                    guard let self = self else { return }
+                    Task { @MainActor in
+                        self.updateToolTip()
+                    }
+                }
             }
+        }
+    }
+
+    private func updateToolTip() {
+        if let tip = tabViewItem?.toolTip, !tip.isEmpty {
+            view.toolTip = tip
+        }
+        else {
+            view.toolTip = tabViewItem?.label
         }
     }
     
@@ -296,8 +329,8 @@ private class TabBarItem: NSCollectionViewItem {
             closeButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 16),
             closeButton.heightAnchor.constraint(equalToConstant: 16),
-            titleField.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 4),
-            titleField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            titleField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
+            titleField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -22),
             titleField.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
     }
@@ -409,8 +442,11 @@ private class TabBarItem: NSCollectionViewItem {
         super.prepareForReuse()
         labelObservation?.invalidate()
         labelObservation = nil
+        toolTipObservation?.invalidate()
+        toolTipObservation = nil
         tabViewItem = nil
         titleField.stringValue = ""
+        view.toolTip = nil
         isHovered = false
         isActive = false
         updateColors()
@@ -597,46 +633,241 @@ private class CloseTabButton: NSButton {
 }
 
 @MainActor
-private class AddTabButton: NSButton {
-    
+private class TabBarScrollView: NSScrollView {
+    private var fadeMaskLayer: CAGradientLayer?
+    private var dragScrollTimer: Timer?
+    private var dragScrollVelocity: CGFloat = 0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        drawsBackground = false
+        scrollerStyle = .overlay
+        horizontalScroller = HiddenScroller()
+        hasHorizontalScroller = true
+        hasVerticalScroller = false
+        horizontalScrollElasticity = .automatic
+        verticalScrollElasticity = .none
+        borderType = .noBorder
+        contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(contentViewBoundsDidChange(_:)),
+            name: NSView.boundsDidChangeNotification,
+            object: contentView
+        )
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            stopAutoScroll()
+        }
+    }
+
+    var canScrollLeft: Bool {
+        return contentView.bounds.origin.x > 0.5
+    }
+
+    var canScrollRight: Bool {
+        let docWidth = documentView?.bounds.width ?? 0
+        let visWidth = contentView.bounds.width
+        let maxX = max(0, docWidth - visWidth)
+        return contentView.bounds.origin.x < maxX - 0.5
+    }
+
+    @objc private func contentViewBoundsDidChange(_ note: Notification) {
+        updateEdgeFadeMask()
+    }
+
+    override func layout() {
+        super.layout()
+        updateEdgeFadeMask()
+    }
+
+    func scrollToHorizontalOffset(_ offset: CGFloat) {
+        let docWidth = documentView?.bounds.width ?? 0
+        let visWidth = contentView.bounds.width
+        let maxX = max(0, docWidth - visWidth)
+        let clamped = max(0, min(offset, maxX))
+        if abs(contentView.bounds.origin.x - clamped) > 0.1 {
+            contentView.scroll(to: NSPoint(x: clamped, y: 0))
+            reflectScrolledClipView(contentView)
+        }
+        updateEdgeFadeMask()
+    }
+
+    func scrollRectToVisibleHorizontally(_ rect: NSRect, padding: CGFloat) {
+        let visX = contentView.bounds.origin.x
+        let visWidth = contentView.bounds.width
+        guard visWidth > 0 else { return }
+        let effectivePadding = min(padding, max(0, (visWidth - rect.width) * 0.5))
+        let visMax = visX + visWidth
+        if rect.minX < visX + effectivePadding {
+            scrollToHorizontalOffset(rect.minX - effectivePadding)
+        }
+        else if rect.maxX > visMax - effectivePadding {
+            scrollToHorizontalOffset(rect.maxX + effectivePadding - visWidth)
+        }
+        else {
+            updateEdgeFadeMask()
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let docWidth = documentView?.bounds.width ?? 0
+        let visWidth = contentView.bounds.width
+        let maxX = max(0, docWidth - visWidth)
+        guard maxX > 0.5 else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let deltaX = event.scrollingDeltaX
+        let deltaY = event.scrollingDeltaY
+        let raw = abs(deltaX) >= abs(deltaY) ? deltaX : deltaY
+        guard abs(raw) >= 0.01 else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let dx = event.hasPreciseScrollingDeltas ? -raw : (-raw * kTabWheelLineStepPt)
+        scrollToHorizontalOffset(contentView.bounds.origin.x + dx)
+    }
+
+    func updateEdgeFadeMask() {
+        guard let layer = self.layer else { return }
+        let width = bounds.width
+        let fadeLeft = canScrollLeft
+        let fadeRight = canScrollRight
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        guard (fadeLeft || fadeRight), width > 1.0 else {
+            layer.mask = nil
+            return
+        }
+        let maskLayer: CAGradientLayer
+        if let existing = fadeMaskLayer {
+            maskLayer = existing
+        }
+        else {
+            maskLayer = CAGradientLayer()
+            maskLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
+            maskLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
+            fadeMaskLayer = maskLayer
+        }
+        maskLayer.frame = bounds
+        let fadeFrac = min(kTabEdgeFadeWidth, width * 0.25) / width
+        let clearColor = NSColor.clear.cgColor
+        let opaqueColor = NSColor.black.cgColor
+        if fadeLeft && fadeRight {
+            maskLayer.colors = [clearColor, opaqueColor, opaqueColor, clearColor]
+            maskLayer.locations = [0.0, NSNumber(value: fadeFrac), NSNumber(value: 1.0 - fadeFrac), 1.0]
+        }
+        else if fadeLeft {
+            maskLayer.colors = [clearColor, opaqueColor, opaqueColor]
+            maskLayer.locations = [0.0, NSNumber(value: fadeFrac), 1.0]
+        }
+        else {
+            maskLayer.colors = [opaqueColor, opaqueColor, clearColor]
+            maskLayer.locations = [0.0, NSNumber(value: 1.0 - fadeFrac), 1.0]
+        }
+        if layer.mask !== maskLayer {
+            layer.mask = maskLayer
+        }
+    }
+
+    func updateAutoScroll(forDragLocationInWindow locationInWindow: NSPoint) {
+        let pt = convert(locationInWindow, from: nil)
+        let sz = bounds.size
+        if pt.y < -8.0 || pt.y > sz.height + 8.0 || pt.x < -8.0 || pt.x > sz.width + 8.0 {
+            stopAutoScroll()
+            return
+        }
+        var velocity: CGFloat = 0
+        if pt.x < kTabAutoScrollEdgeWidth && canScrollLeft {
+            velocity = -kTabAutoScrollStepPt
+        }
+        else if pt.x > sz.width - kTabAutoScrollEdgeWidth && canScrollRight {
+            velocity = kTabAutoScrollStepPt
+        }
+        guard velocity != 0 else {
+            stopAutoScroll()
+            return
+        }
+        dragScrollVelocity = velocity
+        if dragScrollTimer == nil {
+            let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+                guard let self else {
+                    timer.invalidate()
+                    return
+                }
+                MainActor.assumeIsolated {
+                    let docWidth = self.documentView?.bounds.width ?? 0
+                    let visWidth = self.contentView.bounds.width
+                    let maxX = max(0, docWidth - visWidth)
+                    let curX = self.contentView.bounds.origin.x
+                    let nextX = max(0, min(curX + self.dragScrollVelocity, maxX))
+                    if abs(nextX - curX) <= 0.01 {
+                        self.stopAutoScroll()
+                        return
+                    }
+                    self.scrollToHorizontalOffset(nextX)
+                }
+            }
+            dragScrollTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+    }
+
+    func stopAutoScroll() {
+        dragScrollTimer?.invalidate()
+        dragScrollTimer = nil
+        dragScrollVelocity = 0
+    }
+}
+
+@MainActor
+private class TabBarActionButton: NSButton {
     var trackingArea: NSTrackingArea?
-    
+
     var backgroundColor = NSColor.clear {
         didSet {
             (self.cell as? NSButtonCell)?.backgroundColor = backgroundColor
             needsDisplay = true
         }
     }
-    
+
     var hoverColor = NSColor.separatorColor.withAlphaComponent(0.2) {
         didSet { needsDisplay = true }
     }
-    
-    var longPressAction: Selector?
-    
-    var longPressDelay: TimeInterval = 0.33
-    
-    var longPressScheduled: Bool = false
-    
-    var longPressFired: Bool = false
-    
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+
+    init(symbolName: String, pointSize: CGFloat, weight: NSFont.Weight) {
+        super.init(frame: .zero)
         (self.cell as? NSButtonCell)?.backgroundColor = backgroundColor
         self.controlSize = .mini
         self.bezelStyle = .smallSquare
         self.isBordered = false
-        self.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "")?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular))
+        self.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight))
         self.imagePosition = .imageOnly
         self.imageScaling = .scaleNone
         self.setButtonType(.momentaryChange)
     }
-    
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
-    
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         (self.cell as? NSButtonCell)?.backgroundColor = backgroundColor
@@ -648,7 +879,7 @@ private class AddTabButton: NSButton {
         // which causes the frame of NSButton to be taller than we need (23x26.5 instead of 23x23)
         return NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
     }
-    
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
 
@@ -662,14 +893,42 @@ private class AddTabButton: NSButton {
         trackingArea = NSTrackingArea(rect: self.bounds, options: options, owner: self, userInfo: nil)
         self.addTrackingArea(trackingArea!)
     }
-    
+
+    override func mouseEntered(with event: NSEvent) {
+        (self.cell as? NSButtonCell)?.backgroundColor = hoverColor
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        (self.cell as? NSButtonCell)?.backgroundColor = backgroundColor
+    }
+
+    override var acceptsFirstResponder: Bool {
+        return false
+    }
+}
+
+@MainActor
+private class AddTabButton: TabBarActionButton {
+    var longPressAction: Selector?
+    var longPressDelay: TimeInterval = 0.33
+    var longPressScheduled: Bool = false
+    var longPressFired: Bool = false
+
+    init() {
+        super.init(symbolName: "plus", pointSize: 13, weight: .regular)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
     @objc func fireLongPress() {
         guard let action = longPressAction, let target = self.target, longPressScheduled else { return }
         longPressScheduled = false
         longPressFired = true
         _ = self.sendAction(action, to: target)
     }
-    
+
     override func mouseDown(with event: NSEvent) {
         if self.longPressAction != nil {
             longPressScheduled = true
@@ -678,12 +937,12 @@ private class AddTabButton: NSButton {
         }
         super.mouseDown(with: event)
     }
-    
+
     override func rightMouseDown(with event: NSEvent) {
         guard let action = longPressAction, let target = self.target else { return }
         _ = self.sendAction(action, to: target)
     }
-    
+
     override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
         if action == self.action && longPressFired {
             longPressFired = false
@@ -692,19 +951,11 @@ private class AddTabButton: NSButton {
         longPressScheduled = false
         return super.sendAction(action, to: target)
     }
-    
-    override func mouseEntered(with event: NSEvent) {
-        (self.cell as? NSButtonCell)?.backgroundColor = hoverColor
-    }
-    
+
     override func mouseExited(with event: NSEvent) {
-        (self.cell as? NSButtonCell)?.backgroundColor = backgroundColor
+        super.mouseExited(with: event)
         longPressScheduled = false
         longPressFired = false
-    }
-    
-    override var acceptsFirstResponder: Bool {
-        return false
     }
 }
 
@@ -762,19 +1013,25 @@ public class NCPanelTabBarView: NSView,
     @objc public weak var delegate: NCPanelTabBarViewDelegate?
     
     private let collectionView: CollectionView = CollectionView()
-    private let scrollView: NSScrollView = NSScrollView()
+    private let scrollView: TabBarScrollView = TabBarScrollView()
     private let flowLayout: SeparatorFlowLayout = SeparatorFlowLayout()
     private var dataSource: NSCollectionViewDiffableDataSource<Int, NSTabViewItem>!
     
     /// When true, tabViewDidChangeNumberOfTabViewItems won't trigger a reload.
     private var suppressCollectionViewReload = false
+    private var isUpdatingOverflowChrome = false
     
+    private var overflowTabsSeparator: ColorSeparatorLine!
+    private var overflowTabsButtonView: TabBarActionButton!
+    private var overflowSeparatorWidthConstraint: NSLayoutConstraint!
+    private var overflowButtonWidthConstraint: NSLayoutConstraint!
     private var addTabPlusButton: AddTabButton!
     
     private var addTabPlusSeparator: ColorSeparatorLine!
     private var bottomSeparatorLine: ColorSeparatorLine!
     
     private var firstResponderObservation: NSKeyValueObservation?
+    private weak var observedWindow: NSWindow?
     
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -785,6 +1042,27 @@ public class NCPanelTabBarView: NSView,
         super.init(coder: coder)
         setupViews()
     }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        if let themeProvider {
+            let isKey = window?.isKeyWindow ?? false
+            let bg = isKey ? themeProvider.regularKeyWndBackgroundColor : themeProvider.regularNotKeyWndBackgroundColor
+            bg.set()
+            if bg.alphaComponent == 1.0 {
+                bounds.fill()
+            }
+            else {
+                bounds.fill(using: .sourceOver)
+            }
+        }
+        else {
+            super.draw(dirtyRect)
+        }
+    }
     
     private func setupViews() {
         wantsLayer = true
@@ -792,7 +1070,7 @@ public class NCPanelTabBarView: NSView,
         flowLayout.scrollDirection = .horizontal
         flowLayout.minimumInteritemSpacing = 0
         flowLayout.minimumLineSpacing = 0
-        flowLayout.itemSize = NSSize(width: 120, height: 23)
+        flowLayout.itemSize = NSSize(width: kMinTabWidth, height: kTabHeight)
         flowLayout.sectionInset = .init(top: 0, left: 0, bottom: 0, right: 0)
         
         collectionView.collectionViewLayout = flowLayout
@@ -824,17 +1102,23 @@ public class NCPanelTabBarView: NSView,
             return cell
         }
         
-        // Embed in scroll view
-        scrollView.drawsBackground = false
-        scrollView.scrollerStyle = .overlay
-        scrollView.horizontalScroller = HiddenScroller()
-        scrollView.hasHorizontalScroller = true
-        scrollView.hasVerticalScroller = false
-        scrollView.horizontalScrollElasticity = .automatic
-        scrollView.borderType = .noBorder
+        // Embed in custom horizontal scroll view (edge fade mask, wheel -> horizontal, drag auto-scroll)
         scrollView.documentView = collectionView
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scrollView)
+
+        overflowTabsSeparator = ColorSeparatorLine()
+        overflowTabsSeparator.borderColor = NSColor.separatorColor
+        overflowTabsSeparator.translatesAutoresizingMaskIntoConstraints = false
+        overflowTabsSeparator.isHidden = true
+        addSubview(overflowTabsSeparator)
+
+        overflowTabsButtonView = TabBarActionButton(symbolName: "chevron.down", pointSize: 11, weight: .semibold)
+        overflowTabsButtonView.action = #selector(overflowTabsButtonPressed)
+        overflowTabsButtonView.target = self
+        overflowTabsButtonView.translatesAutoresizingMaskIntoConstraints = false
+        overflowTabsButtonView.isHidden = true
+        addSubview(overflowTabsButtonView)
         
         addTabPlusSeparator = ColorSeparatorLine()
         addTabPlusSeparator.borderColor = NSColor.systemOrange
@@ -846,12 +1130,15 @@ public class NCPanelTabBarView: NSView,
         bottomSeparatorLine.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bottomSeparatorLine)
         
-        addTabPlusButton = AddTabButton(frame: .zero)
+        addTabPlusButton = AddTabButton()
         addTabPlusButton.action = #selector(addTabButtonPressed)
         addTabPlusButton.longPressAction = #selector(addTabButtonLongPressed)
         addTabPlusButton.target = self
         addTabPlusButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(addTabPlusButton)
+
+        overflowSeparatorWidthConstraint = overflowTabsSeparator.widthAnchor.constraint(equalToConstant: 0.0)
+        overflowButtonWidthConstraint = overflowTabsButtonView.widthAnchor.constraint(equalToConstant: 0.0)
         
         NSLayoutConstraint.activate([
             bottomSeparatorLine.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -860,9 +1147,19 @@ public class NCPanelTabBarView: NSView,
             bottomSeparatorLine.heightAnchor.constraint(equalToConstant: 1.0),
             
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: addTabPlusSeparator.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: overflowTabsSeparator.leadingAnchor),
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomSeparatorLine.topAnchor),
+
+            overflowTabsSeparator.topAnchor.constraint(equalTo: topAnchor),
+            overflowTabsSeparator.trailingAnchor.constraint(equalTo: overflowTabsButtonView.leadingAnchor),
+            overflowTabsSeparator.bottomAnchor.constraint(equalTo: bottomSeparatorLine.topAnchor),
+            overflowSeparatorWidthConstraint,
+
+            overflowTabsButtonView.topAnchor.constraint(equalTo: topAnchor),
+            overflowTabsButtonView.trailingAnchor.constraint(equalTo: addTabPlusSeparator.leadingAnchor),
+            overflowTabsButtonView.bottomAnchor.constraint(equalTo: bottomSeparatorLine.topAnchor),
+            overflowButtonWidthConstraint,
             
             addTabPlusSeparator.topAnchor.constraint(equalTo: topAnchor),
             addTabPlusSeparator.trailingAnchor.constraint(equalTo: addTabPlusButton.leadingAnchor),
@@ -877,7 +1174,26 @@ public class NCPanelTabBarView: NSView,
     }
     
     public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let prev = observedWindow {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: prev)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: prev)
+            observedWindow = nil
+        }
         if let window = self.window {
+            observedWindow = window
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(windowKeyStateChanged(_:)),
+                name: NSWindow.didBecomeKeyNotification,
+                object: window
+            )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(windowKeyStateChanged(_:)),
+                name: NSWindow.didResignKeyNotification,
+                object: window
+            )
             firstResponderObservation = window.observe(\.firstResponder) { window, change in
                 MainActor.assumeIsolated {
                     self.updateActiveFlags()
@@ -888,6 +1204,54 @@ public class NCPanelTabBarView: NSView,
             firstResponderObservation?.invalidate()
             firstResponderObservation = nil
         }
+        needsDisplay = true
+    }
+
+    @objc private func windowKeyStateChanged(_ note: Notification) {
+        needsDisplay = true
+    }
+
+    private var tabItemCount: Int {
+        guard collectionView.numberOfSections > 0 else { return 0 }
+        return collectionView.numberOfItems(inSection: 0)
+    }
+
+    public override func layout() {
+        updateOverflowChrome(commitLayout: false)
+        super.layout()
+        scrollView.updateEdgeFadeMask()
+    }
+
+    private func updateOverflowChrome(commitLayout: Bool) {
+        guard !isUpdatingOverflowChrome else { return }
+        isUpdatingOverflowChrome = true
+        defer { isUpdatingOverflowChrome = false }
+
+        let itemCount = tabItemCount
+        let fullStripWidth = max(0, bounds.width - kTrailingAddChromeWidth)
+        let overflowing = itemCount > 1 && (CGFloat(itemCount) * kMinTabWidth > fullStripWidth + 0.5)
+        let sepWidth: CGFloat = overflowing ? 1.0 : 0.0
+        let btnWidth: CGFloat = overflowing ? kOverflowButtonWidth : 0.0
+
+        var changed = false
+        if abs(overflowSeparatorWidthConstraint.constant - sepWidth) > 0.1 {
+            overflowSeparatorWidthConstraint.constant = sepWidth
+            changed = true
+        }
+        if abs(overflowButtonWidthConstraint.constant - btnWidth) > 0.1 {
+            overflowButtonWidthConstraint.constant = btnWidth
+            changed = true
+        }
+        if overflowTabsSeparator.isHidden == overflowing {
+            overflowTabsSeparator.isHidden = !overflowing
+        }
+        if overflowTabsButtonView.isHidden == overflowing {
+            overflowTabsButtonView.isHidden = !overflowing
+        }
+        if changed && commitLayout {
+            layoutSubtreeIfNeeded()
+        }
+        scrollView.updateEdgeFadeMask()
     }
     
     // Returns either the selected tab if it's the first responder or it's ancestor, or nil otherwise
@@ -918,6 +1282,7 @@ public class NCPanelTabBarView: NSView,
     /// Reload when tabView changes
     @objc public func reloadTabs() {
         rebuildCollectionViewFromTabView()
+        updateOverflowChrome(commitLayout: true)
         collectionView.collectionViewLayout?.invalidateLayout()
         syncSelectionToCollectionView()
         updateActiveFlags()
@@ -937,7 +1302,21 @@ public class NCPanelTabBarView: NSView,
               let selected = tabView.selectedTabViewItem,
               let indexPath = dataSource.indexPath(for: selected) else { return }
         collectionView.selectionIndexPaths = [indexPath]
-        collectionView.scrollToItems(at: [indexPath], scrollPosition: .nearestVerticalEdge)
+        updateOverflowChrome(commitLayout: true)
+        collectionView.layoutSubtreeIfNeeded()
+        let itemRect: NSRect
+        if let attrs = flowLayout.layoutAttributesForItem(at: indexPath) {
+            itemRect = attrs.frame
+        }
+        else {
+            itemRect = NSRect(
+                x: CGFloat(indexPath.item) * kMinTabWidth,
+                y: 0,
+                width: kMinTabWidth,
+                height: kTabHeight
+            )
+        }
+        scrollView.scrollRectToVisibleHorizontally(itemRect, padding: kTabScrollIntoViewPadding)
     }
     
     @objc public func numberOfTabViewItems() -> Int {
@@ -963,6 +1342,45 @@ public class NCPanelTabBarView: NSView,
         guard let tabView else { return }
         tabView.removeTabViewItem(item)
         self.tabViewDidChangeNumberOfTabViewItems(tabView)
+    }
+
+    @objc public func closeTabViewItem(_ item: NSTabViewItem) {
+        closeTabViewItems([item])
+    }
+
+    @objc public func closeTabViewItems(_ items: [NSTabViewItem]) {
+        guard let tabView, !items.isEmpty else { return }
+        let existing = tabView.tabViewItems
+        guard existing.count > 1 else { return }
+
+        var seen = Set<ObjectIdentifier>()
+        var toRemove: [NSTabViewItem] = []
+        let maxRemovable = existing.count - 1
+        for item in items {
+            let oid = ObjectIdentifier(item)
+            if seen.contains(oid) { continue }
+            guard tabView.indexOfTabViewItem(item) != NSNotFound else { continue }
+            seen.insert(oid)
+            toRemove.append(item)
+            if toRemove.count >= maxRemovable {
+                break
+            }
+        }
+        guard !toRemove.isEmpty else { return }
+
+        suppressCollectionViewReload = true
+        for item in toRemove {
+            tabView.removeTabViewItem(item)
+        }
+        suppressCollectionViewReload = false
+
+        tabViewDidChangeNumberOfTabViewItems(tabView)
+        if let delegate,
+           delegate.responds(to: #selector(NCPanelTabBarViewDelegate.tabView(_:didCloseTabViewItem:))) {
+            for item in toRemove {
+                delegate.tabView?(tabView, didCloseTabViewItem: item)
+            }
+        }
     }
     
     public func tabView(_ tabView: NSTabView, shouldSelect tabViewItem: NSTabViewItem?) -> Bool {
@@ -1010,8 +1428,9 @@ public class NCPanelTabBarView: NSView,
         layout collectionViewLayout: NSCollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> NSSize {
+        let items: Int = tabItemCount
+        guard items > 0 else { return flowLayout.itemSize }
         let boundsWidth = scrollView.bounds.width
-        let items: Int = collectionView.numberOfItems(inSection: 0)
         let available: Int = Int(boundsWidth.rounded())
         let integerWidth : Int = available
         let baseWidth : Int = integerWidth / items
@@ -1028,7 +1447,7 @@ public class NCPanelTabBarView: NSView,
     
     public func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool {
         // Only allow dragging if there's more than one tab, since we can't leave the panel empty
-        return collectionView.numberOfItems(inSection: 0) > 1
+        return tabItemCount > 1
     }
     
     public func collectionView(_ collectionView: NSCollectionView,
@@ -1043,6 +1462,7 @@ public class NCPanelTabBarView: NSView,
                                proposedIndexPath proposedDropIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
                                dropOperation proposedDropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
         guard let pasteboardItem: DraggingItem = draggingItem(from: draggingInfo.draggingPasteboard) else { return [] }
+        scrollView.updateAutoScroll(forDragLocationInWindow: draggingInfo.draggingLocation)
         let draggedItem: NSTabViewItem = pasteboardItem.tabViewItem
         
         // By default, if the dragged tab is not leaving the original and is only dragged inside it,
@@ -1137,6 +1557,8 @@ public class NCPanelTabBarView: NSView,
             suppressCollectionViewReload = false
         }
         
+        scrollView.stopAutoScroll()
+        updateOverflowChrome(commitLayout: true)
         syncSelectionToCollectionView()
         
         if let delegate,
@@ -1158,13 +1580,16 @@ public class NCPanelTabBarView: NSView,
                                draggingSession session: NSDraggingSession,
                                endedAt screenPoint: NSPoint,
                                dragOperation operation: NSDragOperation) {
+        scrollView.stopAutoScroll()
         // Successful drops are fully committed in acceptDrop; only cancellations need cleanup.
         guard operation == [] else { return }
         rebuildCollectionViewFromTabView()
+        updateOverflowChrome(commitLayout: true)
     }
     
     fileprivate func collectionView(_ collectionView: NSCollectionView,
                                     draggingExited session: (any NSDraggingInfo)?) {
+        scrollView.stopAutoScroll()
         // Whenever a drag leaves this collection view, we need to remove the temporary placed item from it
         guard let session = session,
               let draggedItem = self.draggingItem(from: session.draggingPasteboard) else { return }
@@ -1173,6 +1598,7 @@ public class NCPanelTabBarView: NSView,
         guard snapshot.itemIdentifiers(inSection: 0).contains(draggedTabView) else { return }
         snapshot.deleteItems([draggedTabView])
         dataSource.apply(snapshot, animatingDifferences: true)
+        updateOverflowChrome(commitLayout: true)
     }
     
     /// Retrieves the live NCPanelTabBarDraggingItem from a pasteboard (local drags preserve identity).
@@ -1187,7 +1613,7 @@ public class NCPanelTabBarView: NSView,
     private func computeTargetSlot(for draggingInfo: NSDraggingInfo, slotCount: Int) -> Int {
         // TODO: optimize this
         let inView : NSPoint = collectionView.convert(draggingInfo.draggingLocation, from: nil)
-        let itemCount : Int = collectionView.numberOfItems(inSection: 0)
+        let itemCount : Int = tabItemCount
         // Walk visible layout attributes to find which item the cursor is over.
         if let layout : NSCollectionViewLayout = collectionView.collectionViewLayout {
             for i in 0..<itemCount {
@@ -1203,24 +1629,17 @@ public class NCPanelTabBarView: NSView,
         }
         
         // Cursor is outside all items — clamp to nearest end.
-        let itemWidth = collectionView.bounds.width / CGFloat(max(itemCount, 1))
+        let contentWidth = collectionView.collectionViewLayout?.collectionViewContentSize.width ?? collectionView.bounds.width
+        let itemWidth = contentWidth / CGFloat(max(itemCount, 1))
         return max(0, min(Int((inView.x / max(itemWidth, 1)).rounded()), slotCount))
     }
     
     fileprivate func tabBarItemCloseButtonClicked(_ tabViewItem: NSTabViewItem) {
-        guard let tabView else { return }
-        
-        // TODO: add shouldClose / willClose?
-        
-        removeTabViewItem(tabViewItem)
-        
-        if let delegate = delegate, delegate.responds(to: #selector(NCPanelTabBarViewDelegate.tabView(_:didCloseTabViewItem:))) {
-            delegate.tabView?(tabView, didCloseTabViewItem: tabViewItem)
-        }
+        closeTabViewItem(tabViewItem)
     }
     
     fileprivate func tabBarItemShouldShowCloseButton(_ tabViewItem: NSTabViewItem) -> Bool {
-        return collectionView.numberOfItems(inSection: 0) > 1
+        return tabItemCount > 1
     }
     
     @objc public func closeButtonOfTabViewItem(_ item: NSTabViewItem) -> NSButton? {
@@ -1229,6 +1648,10 @@ public class NCPanelTabBarView: NSView,
             return nil
         }
         return tabBarItem.closeButton
+    }
+    
+    @objc public func overflowTabsButton() -> NSButton? {
+        return overflowTabsButtonView
     }
     
     @objc public func addTabButton() -> NSButton? {
@@ -1254,6 +1677,46 @@ public class NCPanelTabBarView: NSView,
         return super.menu(for: event)
     }
     
+    @objc private func buildDefaultOverflowMenu(for tabView: NSTabView) -> NSMenu {
+        let menu = NSMenu(title: "")
+        menu.autoenablesItems = false
+        let selected = tabView.selectedTabViewItem
+        for item in tabView.tabViewItems {
+            let menuItem = NSMenuItem(
+                title: item.label,
+                action: #selector(selectTabFromOverflowMenu(_:)),
+                keyEquivalent: ""
+            )
+            menuItem.target = self
+            menuItem.representedObject = item
+            menuItem.toolTip = (item.toolTip?.isEmpty == false) ? item.toolTip : item.label
+            menuItem.state = (item === selected) ? .on : .off
+            menu.addItem(menuItem)
+        }
+        return menu
+    }
+
+    @objc private func overflowTabsButtonPressed() {
+        guard let tabView else { return }
+        let menu: NSMenu
+        if let delegate,
+           delegate.responds(to: #selector(NCPanelTabBarViewDelegate.tabView(_:overflowMenuForTabBarView:))),
+           let provided = delegate.tabView?(tabView, overflowMenuForTabBarView: self) {
+            menu = provided
+        }
+        else {
+            menu = buildDefaultOverflowMenu(for: tabView)
+        }
+        menu.popUp(positioning: nil,
+                   at: NSPoint(x: 0, y: overflowTabsButtonView.bounds.maxY + 2),
+                   in: overflowTabsButtonView)
+    }
+
+    @objc private func selectTabFromOverflowMenu(_ sender: NSMenuItem) {
+        guard let item = sender.representedObject as? NSTabViewItem else { return }
+        selectTabViewItem(item)
+    }
+
     @objc public func addTabButtonPressed() {
         guard let tabView else { return }
         if let delegate = delegate, delegate.responds(to: #selector(NCPanelTabBarViewDelegate.addNewTabToTabView(_:) )) {
@@ -1285,6 +1748,12 @@ public class NCPanelTabBarView: NSView,
 
     private func updateFromTheme() {
         guard let themeProvider else { return }
+        overflowTabsSeparator.borderColor = themeProvider.separatorColor
+        overflowTabsSeparator.needsDisplay = true
+        overflowTabsButtonView.contentTintColor = themeProvider.pictogramColor
+        overflowTabsButtonView.backgroundColor = themeProvider.selectedKeyWndInactiveBackgroundColor
+        overflowTabsButtonView.hoverColor = themeProvider.regularKeyWndHoverBackgroundColor
+        overflowTabsButtonView.needsDisplay = true
         addTabPlusSeparator.borderColor = themeProvider.separatorColor
         addTabPlusSeparator.needsDisplay = true
         bottomSeparatorLine.borderColor = themeProvider.separatorColor
@@ -1293,6 +1762,7 @@ public class NCPanelTabBarView: NSView,
         addTabPlusButton.backgroundColor = themeProvider.selectedKeyWndInactiveBackgroundColor
         addTabPlusButton.hoverColor = themeProvider.regularKeyWndHoverBackgroundColor
         addTabPlusButton.needsDisplay = true
+        needsDisplay = true
         
         for item in collectionView.visibleItems() {
             if let tabBarItem = item as? TabBarItem {

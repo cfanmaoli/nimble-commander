@@ -6,4 +6,5 @@
 #include "PanelData_UT.mm"
 #include "PanelDataFilter_UT.mm"
 #include "QuickSearch_UT.mm"
+#include "UI/PanelTabBarView_UT.mm"
 #include "UI/TagsPresentation_UT.mm"
