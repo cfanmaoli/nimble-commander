@@ -677,7 +677,7 @@
 				INFOPLIST_FILE = resources/Highlighter.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "NC Fork Highlighter";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2024 Michael G. Kazakov. All rights reserved.";
-				OTHER_LDFLAGS = "-lfmt -ltree-sitter-pack -lyyjson";
+				OTHER_LDFLAGS = "-lfmt -ltree-sitter-pack -lyyjson -lnc_ripgrep";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.cfanmaoli.NCFork.Highlighter;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -696,7 +696,7 @@
 				INFOPLIST_FILE = resources/Highlighter.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "NC Fork Highlighter";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2024 Michael G. Kazakov. All rights reserved.";
-				OTHER_LDFLAGS = "-lfmt -ltree-sitter-pack -lyyjson";
+				OTHER_LDFLAGS = "-lfmt -ltree-sitter-pack -lyyjson -lnc_ripgrep";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.cfanmaoli.NCFork.Highlighter;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
