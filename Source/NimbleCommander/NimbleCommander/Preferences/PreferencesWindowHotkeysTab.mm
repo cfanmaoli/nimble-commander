@@ -1,6 +1,7 @@
 // Copyright (C) 2014-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include "PreferencesWindowHotkeysTab.h"
+#include "HotkeyScopes.h"
 #include "SettingsModernUI.h"
 #include <Base/KeyCodes.h>
 #include <Base/debug.h>
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <any>
 #include <array>
+#include <charconv>
 #include <functional>
 #include <numeric>
 #include <ranges>
@@ -458,10 +460,12 @@ struct ActionShortcutNode {
     ActionsShortcutsManager::Shortcuts default_shortcuts;
     NSString *label = @"";
     std::string pinyin_initials;
+    nc::preferences::HotkeyScope scope = nc::preferences::HotkeyScope::Global;
+    NSString *scope_label = @"";
+    std::string scope_pinyin;
     bool is_menu_action = false;
     bool has_submenu = false;
     bool is_customized = false;
-    bool participates_in_conflicts = true;
     bool is_conflicted = false;
     NSString *conflict_tooltip = nil;
 };
@@ -470,11 +474,36 @@ struct ToolShortcutNode {
     std::shared_ptr<const ExternalTool> tool;
     NSString *label;
     std::string pinyin_initials;
+    nc::preferences::HotkeyScope scope = nc::preferences::HotkeyScope::Global;
+    NSString *scope_label = @"";
+    std::string scope_pinyin;
     int tool_index;
     bool is_customized;
     bool is_conflicted;
     NSString *conflict_tooltip = nil;
 };
+
+NSString *LocalizedScopeName(const nc::preferences::HotkeyScope _scope)
+{
+    const auto key = nc::preferences::ScopeDisplayKey(_scope);
+    NSString *const ns_key = [NSString stringWithUTF8String:std::string{key}.c_str()];
+    return NSLocalizedStringFromTable(ns_key, @"Preferences", "Hotkey scope badge title");
+}
+
+NSString *LocalizedScopeDescription(const nc::preferences::HotkeyScope _scope)
+{
+    const auto key = nc::preferences::ScopeDescriptionKey(_scope);
+    NSString *const ns_key = [NSString stringWithUTF8String:std::string{key}.c_str()];
+    return NSLocalizedStringFromTable(ns_key, @"Preferences", "Hotkey scope badge tooltip");
+}
+
+std::string UTF8StringOrEmpty(NSString *_str)
+{
+    if( _str == nil )
+        return {};
+    const char *const raw = _str.UTF8String;
+    return raw != nullptr ? std::string{raw} : std::string{};
+}
 
 enum class SourceType : uint8_t {
     All,
@@ -511,6 +540,69 @@ NSAttributedString *AttributedBreadcrumbTitle(NSString *_label)
 }
 
 } // namespace
+
+@interface NCScopeBadgeView : NSView
+- (instancetype)initWithTitle:(NSString *)_title tooltip:(NSString *)_tooltip;
+@end
+
+@implementation NCScopeBadgeView {
+    NSView *m_Pill;
+    NSTextField *m_Label;
+}
+
+- (instancetype)initWithTitle:(NSString *)_title tooltip:(NSString *)_tooltip
+{
+    self = [super initWithFrame:NSZeroRect];
+    if( self ) {
+        m_Pill = [[NSView alloc] initWithFrame:NSZeroRect];
+        m_Pill.translatesAutoresizingMaskIntoConstraints = false;
+        m_Pill.wantsLayer = true;
+        m_Pill.layer.cornerRadius = 5.0;
+        m_Pill.layer.borderWidth = 1.0;
+
+        m_Label = [NSTextField labelWithString:_title ?: @""];
+        m_Label.translatesAutoresizingMaskIntoConstraints = false;
+        m_Label.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
+        m_Label.lineBreakMode = NSLineBreakByTruncatingTail;
+        m_Label.alignment = NSTextAlignmentCenter;
+
+        [m_Pill addSubview:m_Label];
+        [self addSubview:m_Pill];
+        self.toolTip = _tooltip;
+        m_Pill.toolTip = _tooltip;
+        m_Label.toolTip = _tooltip;
+
+        [NSLayoutConstraint activateConstraints:@[
+            [m_Pill.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:2.],
+            [m_Pill.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-2.],
+            [m_Pill.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [m_Pill.heightAnchor constraintEqualToConstant:19.],
+
+            [m_Label.leadingAnchor constraintEqualToAnchor:m_Pill.leadingAnchor constant:7.],
+            [m_Label.trailingAnchor constraintEqualToAnchor:m_Pill.trailingAnchor constant:-7.],
+            [m_Label.centerYAnchor constraintEqualToAnchor:m_Pill.centerYAnchor],
+        ]];
+        [self updateColors];
+    }
+    return self;
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self updateColors];
+}
+
+- (void)updateColors
+{
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      m_Pill.layer.backgroundColor = NCSettingsPalette.badgeBackground.CGColor;
+      m_Pill.layer.borderColor = NCSettingsPalette.cardBorder.CGColor;
+      m_Label.textColor = NCSettingsPalette.secondaryText;
+    }];
+}
+
+@end
 
 @interface PreferencesWindowHotkeysTab () <NSMenuItemValidation, NSSearchFieldDelegate>
 
@@ -610,25 +702,37 @@ NSAttributedString *AttributedBreadcrumbTitle(NSString *_label)
     [self reloadTableAndEmptyState];
 }
 
-// At this moment Viewer's hotkey mechanism completely bypasses the normal Cocoa menu-driven
-// hotkeys system and does manual hotkeys processing. This allows having the same hotkeys as
-// used for many Panel actions, but legally speaking these actions are unaccessible (grayed) and
-// should beep instead.
-static bool ParticipatesInConflicts(const std::string &_action_name)
+- (std::vector<nc::preferences::HotkeyEntry>)buildHotkeyEntries
 {
-    // The command palette handles its own hotkeys while it's open, before the menu.
-    if( _action_name.starts_with("palette.") )
-        return false;
-    // Only actions starting with "viewer." should not participate in global conflicts resolution.
-    return !_action_name.starts_with("viewer.");
+    std::vector<nc::preferences::HotkeyEntry> entries;
+    entries.reserve(m_AllNodes.size());
+    for( const auto &v : m_AllNodes ) {
+        if( const auto *const node = std::any_cast<ActionShortcutNode>(&v) ) {
+            entries.push_back(nc::preferences::HotkeyEntry{
+                .id = node->tag.first,
+                .label = UTF8StringOrEmpty(node->label),
+                .scope = node->scope,
+                .shortcuts = {node->current_shortcuts.begin(), node->current_shortcuts.end()},
+            });
+        }
+        else if( const auto *const tool_node = std::any_cast<ToolShortcutNode>(&v) ) {
+            std::vector<ActionShortcut> scs;
+            if( tool_node->tool->m_Shorcut )
+                scs.push_back(tool_node->tool->m_Shorcut);
+            entries.push_back(nc::preferences::HotkeyEntry{
+                .id = "tool:" + std::to_string(tool_node->tool_index),
+                .label = UTF8StringOrEmpty(tool_node->label),
+                .scope = tool_node->scope,
+                .shortcuts = std::move(scs),
+            });
+        }
+    }
+    return entries;
 }
 
 - (void)buildData
 {
     m_AllNodes.clear();
-    ankerl::unordered_dense::map<ActionShortcut, std::vector<NSString *>> global_owners;
-    ankerl::unordered_dense::map<ActionShortcut, std::vector<NSString *>> viewer_owners;
-    ankerl::unordered_dense::map<ActionShortcut, std::vector<NSString *>> palette_owners;
     int customized_amount = 0;
 
     for( auto &v : m_Shortcuts ) {
@@ -642,6 +746,9 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         shortcut.tag = v;
         shortcut.label = LabelTitleForAction(v.first, menu_item);
         shortcut.pinyin_initials = nc::utility::PinyinInitialsForText(shortcut.label);
+        shortcut.scope = nc::preferences::ScopeForAction(v.first);
+        shortcut.scope_label = LocalizedScopeName(shortcut.scope);
+        shortcut.scope_pinyin = nc::utility::PinyinInitialsForText(shortcut.scope_label);
         shortcut.current_shortcuts = m_ActionsShortcutsManager->ShortcutsFromTag(v.second).value();
         shortcut.default_shortcuts = m_ActionsShortcutsManager->DefaultShortcutsFromTag(v.second).value();
         shortcut.is_menu_action = v.first.starts_with("menu.");
@@ -649,26 +756,12 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         if( shortcut.is_customized )
             ++customized_amount;
         shortcut.has_submenu = menu_item != nil && menu_item.hasSubmenu;
-        shortcut.participates_in_conflicts = ParticipatesInConflicts(v.first);
-        if( shortcut.participates_in_conflicts ) {
-            for( const auto &sc : shortcut.current_shortcuts )
-                if( sc )
-                    global_owners[sc].push_back(shortcut.label);
-        }
-        if( v.first.starts_with("viewer.") ) {
-            for( const auto &sc : shortcut.current_shortcuts )
-                if( sc )
-                    viewer_owners[sc].push_back(shortcut.label);
-        }
-        if( nc::panel::command_palette::IsPaletteHotkey(v.first) ) {
-            for( const auto &sc : shortcut.current_shortcuts )
-                if( sc )
-                    palette_owners[sc].push_back(shortcut.label);
-        }
 
         m_AllNodes.emplace_back(std::move(shortcut));
     }
 
+    NSString *const global_scope_label = LocalizedScopeName(nc::preferences::HotkeyScope::Global);
+    const std::string global_scope_pinyin = nc::utility::PinyinInitialsForText(global_scope_label);
     for( int i = 0, e = static_cast<int>(m_Tools.size()); i != e; ++i ) {
         const auto &v = m_Tools[i];
         ToolShortcutNode shortcut;
@@ -676,29 +769,29 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
         shortcut.tool_index = i;
         shortcut.label = ComposeExternalToolTitle(*v, i);
         shortcut.pinyin_initials = nc::utility::PinyinInitialsForText(shortcut.label);
+        shortcut.scope = nc::preferences::HotkeyScope::Global;
+        shortcut.scope_label = global_scope_label;
+        shortcut.scope_pinyin = global_scope_pinyin;
         shortcut.is_customized = static_cast<bool>(v->m_Shorcut);
         if( shortcut.is_customized )
             ++customized_amount;
-        if( v->m_Shorcut )
-            global_owners[v->m_Shorcut].push_back(shortcut.label);
         m_AllNodes.emplace_back(std::move(shortcut));
     }
 
-    auto format_conflicts =
-        [](NSString *_self_label,
-           const std::vector<ActionShortcut> &_shortcuts,
-           const ankerl::unordered_dense::map<ActionShortcut, std::vector<NSString *>> &_owners) -> NSString * {
+    const auto entries = [self buildHotkeyEntries];
+    auto format_conflicts = [](const nc::preferences::HotkeyScope _self_scope,
+                               const std::vector<nc::preferences::HotkeyConflict> &_conflicts) -> NSString * {
+        if( _conflicts.empty() )
+            return nil;
         NSMutableArray<NSString *> *const peers = [NSMutableArray array];
-        for( const auto &sc : _shortcuts ) {
-            if( !sc )
-                continue;
-            const auto it = _owners.find(sc);
-            if( it == _owners.end() || it->second.size() <= 1 )
-                continue;
-            for( NSString *const &owner : it->second ) {
-                if( ![owner isEqualToString:_self_label] && ![peers containsObject:owner] )
-                    [peers addObject:owner];
-            }
+        for( const auto &conflict : _conflicts ) {
+            NSString *const peer_label = [NSString stringWithUTF8StdString:conflict.label];
+            NSString *const entry =
+                (conflict.scope == _self_scope)
+                    ? peer_label
+                    : [NSString stringWithFormat:@"%@ (%@)", peer_label, LocalizedScopeName(conflict.scope)];
+            if( ![peers containsObject:entry] )
+                [peers addObject:entry];
         }
         if( peers.count == 0 )
             return nil;
@@ -708,39 +801,20 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
     };
 
     int conflicts_amount = 0;
-    for( auto &v : m_AllNodes ) {
-        if( auto *const node = std::any_cast<ActionShortcutNode>(&v) ) {
-            const bool is_palette = nc::panel::command_palette::IsPaletteHotkey(node->tag.first);
-            const bool is_viewer = node->tag.first.starts_with("viewer.");
-            const bool palette_conflict =
-                is_palette && std::ranges::any_of(node->current_shortcuts, [&](const ActionShortcut &_sc) {
-                    const auto it = palette_owners.find(_sc);
-                    return _sc && it != palette_owners.end() && it->second.size() > 1;
-                });
-            const bool viewer_conflict =
-                is_viewer && std::ranges::any_of(node->current_shortcuts, [&](const ActionShortcut &_sc) {
-                    const auto it = viewer_owners.find(_sc);
-                    return _sc && it != viewer_owners.end() && it->second.size() > 1;
-                });
-            const bool global_conflict = node->participates_in_conflicts &&
-                                         std::ranges::any_of(node->current_shortcuts, [&](const ActionShortcut &_sc) {
-                                             const auto it = global_owners.find(_sc);
-                                             return _sc && it != global_owners.end() && it->second.size() > 1;
-                                         });
-            node->is_conflicted = palette_conflict || viewer_conflict || global_conflict;
+    for( size_t idx = 0; idx < m_AllNodes.size(); ++idx ) {
+        const auto conflicts = nc::preferences::FindAllConflictsForEntry(entries, entries[idx]);
+        if( auto *const node = std::any_cast<ActionShortcutNode>(&m_AllNodes[idx]) ) {
+            node->is_conflicted = !conflicts.empty();
             if( node->is_conflicted ) {
                 ++conflicts_amount;
-                const auto &owners =
-                    palette_conflict ? palette_owners : (viewer_conflict ? viewer_owners : global_owners);
-                node->conflict_tooltip = format_conflicts(node->label, node->current_shortcuts, owners);
+                node->conflict_tooltip = format_conflicts(node->scope, conflicts);
             }
         }
-        if( auto *const node = std::any_cast<ToolShortcutNode>(&v) ) {
-            const auto it = global_owners.find(node->tool->m_Shorcut);
-            node->is_conflicted = node->tool->m_Shorcut && it != global_owners.end() && it->second.size() > 1;
-            if( node->is_conflicted ) {
+        else if( auto *const tool_node = std::any_cast<ToolShortcutNode>(&m_AllNodes[idx]) ) {
+            tool_node->is_conflicted = !conflicts.empty();
+            if( tool_node->is_conflicted ) {
                 ++conflicts_amount;
-                node->conflict_tooltip = format_conflicts(node->label, {node->tool->m_Shorcut}, global_owners);
+                tool_node->conflict_tooltip = format_conflicts(tool_node->scope, conflicts);
             }
         }
     }
@@ -910,11 +984,19 @@ static bool ParticipatesInConflicts(const std::string &_action_name)
 
     NSTableColumn *const action_col = [[NSTableColumn alloc] initWithIdentifier:@"action"];
     action_col.title = NSLocalizedStringFromTable(@"Action", @"Preferences", "");
-    action_col.width = 360.;
-    action_col.minWidth = 200.;
+    action_col.width = 290.;
+    action_col.minWidth = 180.;
     action_col.maxWidth = 10000.;
     action_col.resizingMask = NSTableColumnAutoresizingMask;
     [tbl addTableColumn:action_col];
+
+    NSTableColumn *const scope_col = [[NSTableColumn alloc] initWithIdentifier:@"scope"];
+    scope_col.title = NSLocalizedStringFromTable(@"Scope", @"Preferences", "Hotkeys table Scope column header");
+    scope_col.width = 104.;
+    scope_col.minWidth = 88.;
+    scope_col.maxWidth = 132.;
+    scope_col.resizingMask = NSTableColumnNoResizing;
+    [tbl addTableColumn:scope_col];
 
     auto make_shortcut_col = [&](NSString *_ident, NSString *_title_key, bool _hidden) {
         NSTableColumn *const col = [[NSTableColumn alloc] initWithIdentifier:_ident];
@@ -1130,6 +1212,10 @@ static NSView *SpawnConflictBadge(NSString *_tooltip)
         if( [_table_column.identifier isEqualToString:@"action"] ) {
             return SpawnActionLabelCell(node->label, [NSString stringWithUTF8StdString:node->tag.first]);
         }
+        if( [_table_column.identifier isEqualToString:@"scope"] ) {
+            return [[NCScopeBadgeView alloc] initWithTitle:node->scope_label
+                                                   tooltip:LocalizedScopeDescription(node->scope)];
+        }
 
         const std::array columns{
             self.firstShortcutColumn, self.secondShortcutColumn, self.thirdShortcutColumn, self.fourthShortcutColumn};
@@ -1168,6 +1254,10 @@ static NSView *SpawnConflictBadge(NSString *_tooltip)
         if( [_table_column.identifier isEqualToString:@"action"] ) {
             return SpawnActionLabelCell(node->label, [NSString stringWithUTF8StdString:node->tool->m_ExecutablePath]);
         }
+        if( [_table_column.identifier isEqualToString:@"scope"] ) {
+            return [[NCScopeBadgeView alloc] initWithTitle:node->scope_label
+                                                   tooltip:LocalizedScopeDescription(node->scope)];
+        }
         if( [_table_column.identifier isEqualToString:@"first"] ) {
             const auto &tool = *node->tool;
             NCShortcutRecorderView *const recorder = [[NCShortcutRecorderView alloc] initWithFrame:NSZeroRect];
@@ -1194,12 +1284,87 @@ static NSView *SpawnConflictBadge(NSString *_tooltip)
     return nil;
 }
 
+- (bool)resolveConflictsBeforeAssigning:(ActionShortcut)_shortcut
+                            candidateId:(std::string_view)_candidate_id
+                                  scope:(nc::preferences::HotkeyScope)_scope
+{
+    if( !_shortcut || self.view.window == nil )
+        return true;
+
+    const auto entries = [self buildHotkeyEntries];
+    const auto conflicts = nc::preferences::FindConflictingEntries(entries, _candidate_id, _scope, _shortcut);
+    if( conflicts.empty() )
+        return true;
+
+    NSMutableArray<NSString *> *const peer_lines = [NSMutableArray array];
+    for( const auto &conflict : conflicts ) {
+        NSString *const name = [NSString stringWithUTF8StdString:conflict.label];
+        NSString *const line = (conflict.scope == _scope)
+                                   ? name
+                                   : [NSString stringWithFormat:@"%@ (%@)", name, LocalizedScopeName(conflict.scope)];
+        if( ![peer_lines containsObject:line] )
+            [peer_lines addObject:line];
+    }
+
+    NSAlert *const alert = [[NSAlert alloc] init];
+    alert.alertStyle = NSAlertStyleInformational;
+    alert.messageText =
+        NSLocalizedStringFromTable(@"Shortcut Conflict", @"Preferences", "Alert title when assigning a taken shortcut");
+    NSString *const fmt = NSLocalizedStringFromTable(
+        @"“%@” is already assigned to:\n%@\n\nDo you want to replace the existing assignment?",
+        @"Preferences",
+        "Alert message listing actions using the conflicting shortcut");
+    alert.informativeText =
+        [NSString stringWithFormat:fmt, _shortcut.PrettyString(), [peer_lines componentsJoinedByString:@"\n"]];
+    [alert addButtonWithTitle:NSLocalizedStringFromTable(
+                                  @"Replace", @"Preferences", "Button to replace conflicting shortcut")];
+    [alert addButtonWithTitle:NSLocalizedStringFromTable(
+                                  @"Keep Both", @"Preferences", "Button to keep conflicting shortcuts")];
+    [alert addButtonWithTitle:NSLocalizedStringFromTable(@"Cancel", @"Preferences", "")];
+
+    const NSModalResponse response = [alert runModal];
+    if( response == NSAlertThirdButtonReturn )
+        return false;
+    if( response == NSAlertFirstButtonReturn ) {
+        bool modified_actions = false;
+        for( const auto &conflict : conflicts ) {
+            if( conflict.id.starts_with("tool:") ) {
+                int tool_idx = -1;
+                const auto sv = std::string_view{conflict.id}.substr(5);
+                const auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), tool_idx);
+                if( ec == std::errc{} && ptr == sv.data() + sv.size() && tool_idx >= 0 &&
+                    tool_idx < static_cast<int>(m_Tools.size()) && m_Tools[tool_idx]->m_Shorcut == _shortcut ) {
+                    ExternalTool changed_tool = *m_Tools[tool_idx];
+                    changed_tool.m_Shorcut = ActionShortcut{};
+                    m_ToolsStorage().ReplaceTool(changed_tool, tool_idx);
+                }
+            }
+            else if( const auto peer_sc = m_ActionsShortcutsManager->ShortcutsFromAction(conflict.id) ) {
+                std::vector<ActionShortcut> stripped(peer_sc->begin(), peer_sc->end());
+                if( nc::preferences::RemoveShortcut(stripped, _shortcut) &&
+                    m_ActionsShortcutsManager->SetShortcutsOverride(conflict.id, stripped) ) {
+                    modified_actions = true;
+                }
+            }
+        }
+        if( modified_actions )
+            [NSApp.mainMenu nc_setMenuItemShortcutsWithActionsShortcutsManager:*m_ActionsShortcutsManager];
+    }
+    return true;
+}
+
 - (void)applyToolShortcut:(ActionShortcut)_shortcut forIndex:(int)_tool_index
 {
     if( _tool_index < 0 || _tool_index >= static_cast<int>(m_Tools.size()) )
         return;
     const auto &tool = m_Tools[_tool_index];
     if( _shortcut != tool->m_Shorcut ) {
+        if( ![self resolveConflictsBeforeAssigning:_shortcut
+                                       candidateId:"tool:" + std::to_string(_tool_index)
+                                             scope:nc::preferences::HotkeyScope::Global] ) {
+            [self rebuildAll];
+            return;
+        }
         ExternalTool changed_tool = *tool;
         changed_tool.m_Shorcut = _shortcut;
         m_ToolsStorage().ReplaceTool(changed_tool, _tool_index);
@@ -1211,9 +1376,17 @@ static NSView *SpawnConflictBadge(NSString *_tooltip)
     const std::optional<std::string_view> action = m_ActionsShortcutsManager->ActionFromTag(_tag);
     if( !action )
         return;
-    if( !nc::panel::command_palette::CanAssignShortcut(*action, _updated_shortcut) ) {
+    if( !nc::panel::command_palette::CanAssignShortcut(*action, _updated_shortcut) ||
+        nc::preferences::IsReservedInSettingsWindow(*action, _updated_shortcut) ) {
         NSBeep();
         [self rebuildAll]; // restores the previous shortcut visually
+        return;
+    }
+
+    if( ![self resolveConflictsBeforeAssigning:_updated_shortcut
+                                   candidateId:*action
+                                         scope:nc::preferences::ScopeForAction(*action)] ) {
+        [self rebuildAll];
         return;
     }
 
@@ -1297,6 +1470,10 @@ static bool ValidateNodeForToken(const std::any &_node, NSString *_token, std::s
         if( MatchesPinyin(node->pinyin_initials, _lower_ascii_token) )
             return true;
 
+        if( [node->scope_label rangeOfString:_token options:NSCaseInsensitiveSearch].length != 0 ||
+            MatchesPinyin(node->scope_pinyin, _lower_ascii_token) )
+            return true;
+
         const auto scid = [NSString stringWithUTF8StdString:node->tag.first];
         if( [scid rangeOfString:_token options:NSCaseInsensitiveSearch].length != 0 )
             return true;
@@ -1311,6 +1488,10 @@ static bool ValidateNodeForToken(const std::any &_node, NSString *_token, std::s
             return true;
 
         if( MatchesPinyin(node->pinyin_initials, _lower_ascii_token) )
+            return true;
+
+        if( [node->scope_label rangeOfString:_token options:NSCaseInsensitiveSearch].length != 0 ||
+            MatchesPinyin(node->scope_pinyin, _lower_ascii_token) )
             return true;
 
         const auto pretty_hotkey = node->tool->m_Shorcut.PrettyString();
@@ -1402,6 +1583,10 @@ static bool ValidateNodeForToken(const std::any &_node, NSString *_token, std::s
         "menu.go.forward",
     };
     for( size_t i = 0; i < actions.size(); ++i ) {
+        if( nc::preferences::IsReservedInSettingsWindow(actions[i], shortcut) ||
+            nc::preferences::IsReservedInSettingsWindow(actions[i], unshifted_shortcut) ) {
+            continue;
+        }
         const auto shortcuts = m_ActionsShortcutsManager->ShortcutsFromAction(actions[i]);
         if( shortcuts && std::ranges::any_of(*shortcuts, [&](const ActionShortcut &_sc) {
                 return _sc == shortcut || _sc == unshifted_shortcut;

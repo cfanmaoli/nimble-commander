@@ -953,6 +953,10 @@ NSEvent *KeyEvent(NSString *_chars, unsigned short _key_code, NSEventModifierFla
 
 } // namespace
 
+@interface PreferencesWindowHotkeysTab (SettingsNavigationTesting)
+- (nullable NSNumber *)settingsNavigationActionForKeyEquivalent:(NSEvent *)_event;
+@end
+
 TEST_CASE(PREFIX "HotkeysTab uses starts_with, detects viewer intra-domain conflicts, and keeps hidden close_window")
 {
     EnsureNSApp();
@@ -975,6 +979,7 @@ TEST_CASE(PREFIX "HotkeysTab uses starts_with, detects viewer intra-domain confl
 
     static constexpr std::pair<const char *, int> test_tags[] = {
         {"menu.file.close_window", 11'041},
+        {"menu.file.find", 11'050},
         {"menu.go.quick_lists.parent_folders", 14'160},
         {"mock.non_menu", 200'001},
         {"vmock.global_clash", 200'002},
@@ -983,6 +988,7 @@ TEST_CASE(PREFIX "HotkeysTab uses starts_with, detects viewer intra-domain confl
     };
     static constexpr std::pair<const char *, const char *> test_defaults[] = {
         {"menu.file.close_window", "⇧⌘w"},
+        {"menu.file.find", "⌘f"},
         {"menu.go.quick_lists.parent_folders", "⌘1"},
         {"mock.non_menu", "⌥⌘9"},
         {"vmock.global_clash", "⌘1"},
@@ -1009,11 +1015,21 @@ TEST_CASE(PREFIX "HotkeysTab uses starts_with, detects viewer intra-domain confl
         };
 
         // "All": menu.file.close_window stays visible even when hidden; "mock.non_menu" is not dropped by menu.
-        // prefix.
+        // prefix; "scope" column is present and renders localized scope badge.
+        CHECK([table tableColumnWithIdentifier:@"scope"] != nil);
         const auto all_ids = CollectHotkeyActionIds(tab, table);
         CHECK(contains(all_ids, "menu.file.close_window"));
         CHECK(contains(all_ids, "mock.non_menu"));
         CHECK(contains(all_ids, "vmock.global_clash"));
+        NSView *const scope_cell = [tab tableView:table
+                               viewForTableColumn:[table tableColumnWithIdentifier:@"scope"]
+                                              row:0];
+        CHECK(scope_cell != nil);
+
+        // Cmd+W is reserved to close Settings even if persisted on a navigation action.
+        REQUIRE(shortcuts.SetShortcutOverride("menu.file.find", nc::utility::ActionShortcut{"⌘w"}));
+        CHECK([tab settingsNavigationActionForKeyEquivalent:KeyEvent(@"w", 13, NSEventModifierFlagCommand)] == nil);
+        REQUIRE(shortcuts.SetShortcutOverride("menu.file.find", nc::utility::ActionShortcut{"⌘f"}));
 
         // "Conflicts": "vmock.global_clash" clashes globally with "menu.go.quick_lists.parent_folders",
         // while viewer.toggle_text (⌘1) does NOT clash with global ⌘1.

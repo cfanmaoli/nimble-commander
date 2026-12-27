@@ -1177,6 +1177,57 @@
         }
       }
     },
+    "Active in main windows and file panels.": {
+      "comment": "Hotkey scope badge tooltip",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active in main windows and file panels."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在主窗口和文件面板中生效。"
+          }
+        }
+      }
+    },
+    "Active only when keyboard focus is inside a Viewer.": {
+      "comment": "Hotkey scope badge tooltip",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active only when keyboard focus is inside a Viewer."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在键盘焦点位于查看器内时生效。"
+          }
+        }
+      }
+    },
+    "Active only while the Command Palette is open.": {
+      "comment": "Hotkey scope badge tooltip",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active only while the Command Palette is open."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在命令面板打开时生效。"
+          }
+        }
+      }
+    },
     "Active text color": {
       "comment": "Theme settings entry title",
       "localizations": {
@@ -1988,6 +2039,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "命令（完整路径）"
+          }
+        }
+      }
+    },
+    "Command Palette": {
+      "comment": "Hotkey scope badge title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command Palette"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令面板"
           }
         }
       }
@@ -3528,6 +3596,23 @@
         }
       }
     },
+    "Global": {
+      "comment": "Hotkey scope badge title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全局"
+          }
+        }
+      }
+    },
     "Granted filesystem access": {
       "localizations": {
         "en": {
@@ -4136,6 +4221,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "界面语言"
+          }
+        }
+      }
+    },
+    "Keep Both": {
+      "comment": "Button to keep conflicting shortcuts",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Both"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留两者"
           }
         }
       }
@@ -5295,6 +5397,23 @@
         }
       }
     },
+    "Replace": {
+      "comment": "Button to replace conflicting shortcut",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换"
+          }
+        }
+      }
+    },
     "Reset": {
       "localizations": {
         "en": {
@@ -5689,6 +5808,23 @@
         }
       }
     },
+    "Scope": {
+      "comment": "Hotkeys table Scope column header",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scope"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作用域"
+          }
+        }
+      }
+    },
     "Search and customize keyboard shortcuts across NC Fork.": {
       "comment": "Hotkeys pane header subtitle",
       "localizations": {
@@ -5999,6 +6135,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Shell"
+          }
+        }
+      }
+    },
+    "Shortcut Conflict": {
+      "comment": "Alert title when assigning a taken shortcut",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcut Conflict"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键冲突"
           }
         }
       }
@@ -7117,6 +7270,23 @@
         }
       }
     },
+    "Viewer Focus": {
+      "comment": "Hotkey scope badge title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viewer Focus"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看器焦点"
+          }
+        }
+      }
+    },
     "When choosing an editor to start, editors are checked in order of appearance in this list.": {
       "extractionState": "manual",
       "localizations": {
@@ -7510,6 +7680,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法写入语言包"
+          }
+        }
+      }
+    },
+    "“%@” is already assigned to:\n%@\n\nDo you want to replace the existing assignment?": {
+      "comment": "Alert message listing actions using the conflicting shortcut",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is already assigned to:\n%@\n\nDo you want to replace the existing assignment?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” 已分配给：\n%@\n\n是否替换现有分配？"
           }
         }
       }

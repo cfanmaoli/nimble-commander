@@ -24,6 +24,8 @@
 		C0DE20261222000100000008 /* FileCollectorOverlay.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261222000100000007 /* FileCollectorOverlay.mm */; };
 		C0DE2026122200010000000B /* FileCollectorActions.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE2026122200010000000A /* FileCollectorActions.mm */; };
 		C0DE2026122200010000000E /* FileCollector_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE2026122200010000000D /* FileCollector_UT.mm */; };
+		DA5C20261227000100000003 /* HotkeyScopes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = DA5C20261227000100000002 /* HotkeyScopes.cpp */; };
+		DA5C20261227000100000005 /* HotkeyScopes_UT.cpp in Sources */ = {isa = PBXBuildFile; fileRef = DA5C20261227000100000004 /* HotkeyScopes_UT.cpp */; };
 		C0DE20261117000100000001 /* LanguagePackFormat_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261117000100000002 /* LanguagePackFormat_UT.mm */; };
 		A1B2C3D40000000000000051 /* UtilityResources.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* UtilityResources.bundle */; };
 		A1B2C3D40000000000000052 /* UtilityResources.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* UtilityResources.bundle */; };
@@ -870,6 +872,9 @@
 		C0DE20261221000100000001 /* PasteboardSupport_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PasteboardSupport_UT.mm; path = NimbleCommander/Tests/PasteboardSupport_UT.mm; sourceTree = SOURCE_ROOT; };
 		C0DE20261222000100000000 /* FileCollectorStorage.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FileCollectorStorage.h; path = NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.h; sourceTree = SOURCE_ROOT; };
 		C0DE20261222000100000001 /* FileCollectorStorage.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = FileCollectorStorage.cpp; path = NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.cpp; sourceTree = SOURCE_ROOT; };
+		DA5C20261227000100000001 /* HotkeyScopes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = HotkeyScopes.h; path = NimbleCommander/Preferences/HotkeyScopes.h; sourceTree = SOURCE_ROOT; };
+		DA5C20261227000100000002 /* HotkeyScopes.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = HotkeyScopes.cpp; path = NimbleCommander/Preferences/HotkeyScopes.cpp; sourceTree = SOURCE_ROOT; };
+		DA5C20261227000100000004 /* HotkeyScopes_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = HotkeyScopes_UT.cpp; path = NimbleCommander/Tests/HotkeyScopes_UT.cpp; sourceTree = SOURCE_ROOT; };
 		C0DE20261222000100000003 /* FileCollectorWatcher.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FileCollectorWatcher.h; path = NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.h; sourceTree = SOURCE_ROOT; };
 		C0DE20261222000100000004 /* FileCollectorWatcher.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FileCollectorWatcher.mm; path = NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.mm; sourceTree = SOURCE_ROOT; };
 		C0DE20261222000100000006 /* FileCollectorOverlay.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FileCollectorOverlay.h; path = NimbleCommander/States/FilePanels/Views/FileCollectorOverlay.h; sourceTree = SOURCE_ROOT; };
@@ -1538,6 +1543,8 @@
 				CF4E56331D5064FE00452912 /* PreferencesWindowGeneralTab.mm */,
 				CF4E56341D5064FE00452912 /* PreferencesWindowHotkeysTab.h */,
 				CF4E56351D5064FE00452912 /* PreferencesWindowHotkeysTab.mm */,
+				DA5C20261227000100000001 /* HotkeyScopes.h */,
+				DA5C20261227000100000002 /* HotkeyScopes.cpp */,
 				CF4E56361D5064FE00452912 /* PreferencesWindowPanelsTab.h */,
 				CF4E56371D5064FE00452912 /* PreferencesWindowPanelsTab.mm */,
 				DA5C0002000000000000A106 /* PreferencesWindowPanelsTabInternal.h */,
@@ -1764,6 +1771,7 @@
 				CF764D4E258785CC00D7ED17 /* PanelBriefViewFixedNumberLayoutEngine_UT.mm */,
 				CF764D562587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm */,
 				CF764D582587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm */,
+				DA5C20261227000100000004 /* HotkeyScopes_UT.cpp */,
 				DA5C0B1E0000000000000007 /* CommandPalette_UT.mm */,
 				DA5C0B2E0000000000000007 /* GoToPalette_UT.mm */,
 				DA5C0B2E0000000000000009 /* CommandPopoverInput_UT.mm */,
@@ -3104,6 +3112,7 @@
 				CF0A482A2BDDA0AA00833160 /* AddToFavorites.mm in Sources */,
 				CF0A48302BDDA13600833160 /* CopyFile.mm in Sources */,
 				CF0A48062BDD9F6800833160 /* PreferencesWindowHotkeysTab.mm in Sources */,
+				DA5C20261227000100000003 /* HotkeyScopes.cpp in Sources */,
 				CF0A47582BDD8FB100833160 /* Pasteboard.mm in Sources */,
 				CF0A488B2BDDA59C00833160 /* RecentlyClosedMenuDelegate.mm in Sources */,
 				CF1257552CA96CAD003906C6 /* PanelListViewTableHeaderCell.swift in Sources */,
@@ -3291,6 +3300,7 @@
 				AB12CD34EF5600000000002B /* ParallelContentSearch_UT.mm in Sources */,
 				CF764D572587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm in Sources */,
 				CF764D592587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm in Sources */,
+				DA5C20261227000100000005 /* HotkeyScopes_UT.cpp in Sources */,
 				CF371DAA2D18472E0034EB3F /* ActionsShortcutsManager_UT.cpp in Sources */,
 				CF764D4F258785CC00D7ED17 /* PanelBriefViewFixedNumberLayoutEngine_UT.mm in Sources */,
 				CF0A48912BDDA64A00833160 /* SparkleShim.m in Sources */,
