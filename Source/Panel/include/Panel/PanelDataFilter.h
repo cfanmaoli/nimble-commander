@@ -7,9 +7,12 @@
 #include "PanelDataItemVolatileData.h"
 
 #include <compare>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+
+struct nc_rg_regex;
 
 namespace nc::panel::data {
 
@@ -68,7 +71,7 @@ struct PreparedTextualFilter {
     size_t needle_len = 0;
     bool has_ascii_needle = false;
     bool query_is_ascii_letters = false;
-    NSRegularExpression *compiled_regex = nil;
+    std::shared_ptr<const nc_rg_regex> compiled_regex;
 };
 
 std::optional<QuickSearchHighlight> FuzzySearch(NSString *_filename, NSString *_text) noexcept;
@@ -89,10 +92,10 @@ PinyinInitialsSearch(NSString *_name, NSString *_text, TextualFilter::Where _typ
 std::string PinyinInitialsForName(NSString *_name) noexcept;
 
 /**
- * Matches a name against an ICU regular expression, case-insensitively unless the pattern overrides
- * it with an inline flag such as (?-i). Returns the matched ranges, or nullopt when the pattern is
- * not a valid expression yet - which happens on every other keystroke while the user is still
- * typing it.
+ * Matches a name against a linear-time Rust regular expression (nc-ripgrep), case-insensitively
+ * unless the pattern overrides it with an inline flag such as (?-i). Returns the matched UTF-16
+ * highlight ranges, or nullopt when the pattern is not a valid expression yet - which happens on
+ * every other keystroke while the user is still typing it.
  */
 std::optional<QuickSearchHighlight> RegexSearch(NSString *_name, NSString *_text) noexcept;
 

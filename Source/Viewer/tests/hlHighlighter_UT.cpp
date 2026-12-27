@@ -119,6 +119,38 @@ TEST_CASE(PREFIX "Rejects unknown grammar names")
     CHECK_THROWS_AS(Highlighter(set), std::invalid_argument);
 }
 
+TEST_CASE(PREFIX "Evaluates #match?, #not-match?, and #lua-match? predicates via nc-ripgrep")
+{
+    // Built-in Rust query matches uppercase identifiers via #match? @constructor "^[A-Z]" (mapped to Style::Type),
+    // while leaving lowercase identifiers as Style::Default.
+    // (Note: upstream rust/highlights.scm has a stray quote in @constant "^[A-Z][A-Z\\d_]+$'", so @constructor wins.)
+    LexerSettings rust_set;
+    rust_set.name = "rust";
+    const Highlighter rust_hl(rust_set);
+    const std::string rust_src = "const MAX_VAL: usize = 1; /// doc\nlet normal_val = MAX_VAL;\n";
+    const auto rust_styles = rust_hl.Highlight(rust_src);
+    REQUIRE(rust_styles.size() == rust_src.size());
+    CHECK(rust_styles[rust_src.find("MAX_VAL")] == Style::Type);
+    CHECK(rust_styles[rust_src.find("/// doc")] == Style::Comment);
+    CHECK(rust_styles[rust_src.find("normal_val")] == Style::Default);
+
+    // Custom query exercising #match?, #not-match?, and #lua-match? directly.
+    LexerSettings custom_set;
+    custom_set.name = "rust";
+    custom_set.query = R"scm(
+        ((identifier) @constant (#match? @constant "^[A-Z][A-Z0-9_]*$"))
+        ((identifier) @function (#not-match? @function "^[A-Z]"))
+        ((identifier) @attribute (#lua-match? @attribute "^__%u[%u%d_]+$"))
+    )scm";
+    const Highlighter custom_hl(custom_set);
+    const std::string custom_src = "let lower_id = UPPER_ID + __TAG1;\n";
+    const auto custom_styles = custom_hl.Highlight(custom_src);
+    REQUIRE(custom_styles.size() == custom_src.size());
+    CHECK(custom_styles[custom_src.find("UPPER_ID")] == Style::Constant);
+    CHECK(custom_styles[custom_src.find("lower_id")] == Style::Function);
+    CHECK(custom_styles[custom_src.find("__TAG1")] == Style::Attribute);
+}
+
 } // namespace HLHighlighterTests
 
 #undef PREFIX

@@ -382,6 +382,23 @@
         }
       }
     },
+    "All Tabs": {
+      "comment": "Tooltip for overflow tab menu button in file panel tab bar",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Tabs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有标签页"
+          }
+        }
+      }
+    },
     "Allocation clump:": {
       "extractionState": "manual",
       "localizations": {

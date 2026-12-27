@@ -984,6 +984,37 @@ pub extern "C" fn nc_rg_regex_compile_full(pattern: *const c_char, pattern_len: 
 }
 
 #[no_mangle]
+pub extern "C" fn nc_rg_regex_compile(
+    pattern: *const c_char,
+    pattern_len: usize,
+    case_sensitive: bool,
+) -> *mut NcRgRegex {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if pattern.is_null() && pattern_len != 0 {
+            return std::ptr::null_mut();
+        }
+        let pat_bytes = if pattern_len == 0 {
+            &[][..]
+        } else {
+            unsafe { slice::from_raw_parts(pattern as *const u8, pattern_len) }
+        };
+        let Ok(pat_str) = std::str::from_utf8(pat_bytes) else {
+            return std::ptr::null_mut();
+        };
+        let Ok(matcher) = RegexMatcherBuilder::new()
+            .case_insensitive(!case_sensitive)
+            .multi_line(false)
+            .dot_matches_new_line(false)
+            .build(pat_str)
+        else {
+            return std::ptr::null_mut();
+        };
+        Box::into_raw(Box::new(NcRgRegex { matcher }))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
 pub extern "C" fn nc_rg_regex_is_match(re: *const NcRgRegex, text: *const c_char, text_len: usize) -> bool {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if re.is_null() || (text.is_null() && text_len != 0) {
@@ -998,6 +1029,42 @@ pub extern "C" fn nc_rg_regex_is_match(re: *const NcRgRegex, text: *const c_char
         compiled.matcher.is_match(bytes).unwrap_or(false)
     }))
     .unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn nc_rg_regex_find_all(
+    re: *const NcRgRegex,
+    text: *const c_char,
+    text_len: usize,
+    out_matches: *mut NcRgMatch,
+    max_matches: usize,
+) -> usize {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if re.is_null() || out_matches.is_null() || max_matches == 0 || (text.is_null() && text_len != 0) {
+            return 0;
+        }
+        let compiled = unsafe { &*re };
+        let bytes = if text_len == 0 {
+            &[][..]
+        } else {
+            unsafe { slice::from_raw_parts(text as *const u8, text_len) }
+        };
+        let mut written = 0usize;
+        let _ = compiled.matcher.find_iter(bytes, |m| {
+            if m.end() > m.start() {
+                unsafe {
+                    *out_matches.add(written) = NcRgMatch {
+                        offset: m.start() as u64,
+                        len: (m.end() - m.start()) as u64,
+                    };
+                }
+                written += 1;
+            }
+            written < max_matches
+        });
+        written
+    }))
+    .unwrap_or(0)
 }
 
 #[no_mangle]
@@ -1222,5 +1289,71 @@ mod tests {
         write_error(msg, buf.as_mut_ptr(), buf.len());
         let cstr = unsafe { CStr::from_ptr(buf.as_ptr()) };
         assert_eq!(cstr.to_str().unwrap(), "ab");
+    }
+
+    #[test]
+    fn unanchored_regex_compile_and_find_all() {
+        // Case-sensitive compile
+        let pat_cs = b"^[A-Z]+$";
+        let re_cs = nc_rg_regex_compile(pat_cs.as_ptr() as *const c_char, pat_cs.len(), true);
+        assert!(!re_cs.is_null());
+        assert!(nc_rg_regex_is_match(re_cs, b"MAX".as_ptr() as *const c_char, 3));
+        assert!(!nc_rg_regex_is_match(re_cs, b"max".as_ptr() as *const c_char, 3));
+        nc_rg_regex_free(re_cs);
+
+        // Case-insensitive compile with inline (?-i) override
+        let pat_ci = b"^abc";
+        let re_ci = nc_rg_regex_compile(pat_ci.as_ptr() as *const c_char, pat_ci.len(), false);
+        assert!(!re_ci.is_null());
+        assert!(nc_rg_regex_is_match(re_ci, b"ABC.txt".as_ptr() as *const c_char, 7));
+        nc_rg_regex_free(re_ci);
+
+        let pat_override = b"(?-i)^abc";
+        let re_ov = nc_rg_regex_compile(pat_override.as_ptr() as *const c_char, pat_override.len(), false);
+        assert!(!re_ov.is_null());
+        assert!(!nc_rg_regex_is_match(re_ov, b"ABC.txt".as_ptr() as *const c_char, 7));
+        assert!(nc_rg_regex_is_match(re_ov, b"abc.txt".as_ptr() as *const c_char, 7));
+        nc_rg_regex_free(re_ov);
+
+        // Invalid syntax returns NULL
+        let bad = b"[";
+        assert!(nc_rg_regex_compile(bad.as_ptr() as *const c_char, bad.len(), false).is_null());
+
+        // Multiple non-overlapping matches & max_matches cap
+        let pat_dig = b"[0-9]";
+        let re_dig = nc_rg_regex_compile(pat_dig.as_ptr() as *const c_char, pat_dig.len(), false);
+        assert!(!re_dig.is_null());
+        let mut out = [NcRgMatch { offset: 0, len: 0 }; 2];
+        let hay = b"a1b2c3";
+        let n = nc_rg_regex_find_all(re_dig, hay.as_ptr() as *const c_char, hay.len(), out.as_mut_ptr(), out.len());
+        assert_eq!(n, 2);
+        assert_eq!((out[0].offset, out[0].len), (1, 1));
+        assert_eq!((out[1].offset, out[1].len), (3, 1));
+        nc_rg_regex_free(re_dig);
+
+        // Skips zero-length matches
+        let pat_star = b"a*";
+        let re_star = nc_rg_regex_compile(pat_star.as_ptr() as *const c_char, pat_star.len(), false);
+        assert!(!re_star.is_null());
+        let mut star_out = [NcRgMatch { offset: 0, len: 0 }; 4];
+        let hay_star = b"bbbbbbbbba";
+        let sn = nc_rg_regex_find_all(
+            re_star,
+            hay_star.as_ptr() as *const c_char,
+            hay_star.len(),
+            star_out.as_mut_ptr(),
+            star_out.len(),
+        );
+        assert_eq!(sn, 1);
+        assert_eq!((star_out[0].offset, star_out[0].len), (9, 1));
+        nc_rg_regex_free(re_star);
+
+        // Linear-time ReDoS safety
+        let pat_redos = b"(a+)+b";
+        let re_redos = nc_rg_regex_compile(pat_redos.as_ptr() as *const c_char, pat_redos.len(), false);
+        assert!(!re_redos.is_null());
+        let hay_redos = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac";
+        assert!(!nc_rg_regex_is_match(re_redos, hay_redos.as_ptr() as *const c_char, hay_redos.len()));
+        nc_rg_regex_free(re_redos);
     }
 }

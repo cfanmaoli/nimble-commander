@@ -37,9 +37,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSTabViewItem *)selectedTabViewItem;
 - (void)selectTabViewItem:(NSTabViewItem *)_item;
 - (void)removeTabViewItem:(NSTabViewItem *)_item;
+- (void)closeTabViewItem:(NSTabViewItem *)_item;
+- (void)closeTabViewItems:(NSArray<NSTabViewItem *> *)_items;
 
 - (NSButton *)closeButtonOfTabViewItem:(NSTabViewItem *)_item;
 
+- (NSButton *)overflowTabsButton;
 - (NSButton *)addTabButton;
 
 @end
@@ -52,6 +55,7 @@ NS_ASSUME_NONNULL_BEGIN
     didDropTabViewItem:(NSTabViewItem *)_item
           inTabBarView:(NCPanelTabBarView *)_tabBarView;
 - (NSMenu *)tabView:(NSTabView *)_view menuForTabViewItem:(NSTabViewItem *)_item;
+- (nullable NSMenu *)tabView:(NSTabView *)_view overflowMenuForTabBarView:(NCPanelTabBarView *)_tabBarView;
 - (void)addNewTabToTabView:(NSTabView *)_view;
 - (void)showAddTabMenuForTabView:(NSTabView *)_view;
 @end

@@ -6,8 +6,10 @@
 #include <Utility/StringExtras.h>
 #include <VFS/VFS.h>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <memory_resource>
+#include <nc_ripgrep.h>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -247,7 +249,7 @@ PinyinInitialsSearch(NSString *_name, NSString *_text, TextualFilter::Where _typ
 namespace {
 
 struct CompiledRegex {
-    NSRegularExpression *expression = nil; // nil when the pattern doesn't compile (yet)
+    std::shared_ptr<const nc_rg_regex> expression; // null when the pattern doesn't compile (yet)
 };
 
 // Patterns would be recompiled on every keystroke otherwise - and the filter walks the whole listing.
@@ -261,11 +263,11 @@ CompiledRegex &CachedRegex(NSString *_pattern) noexcept
     if( cache.size() >= 2048 )
         cache.clear();
     CompiledRegex value;
-    NSError *error = nil;
-    value.expression = [NSRegularExpression regularExpressionWithPattern:_pattern
-                                                                 options:NSRegularExpressionCaseInsensitive
-                                                                   error:&error];
-    return cache.emplace(std::move(key), value).first->second;
+    if( nc_rg_regex_t *const raw = nc_rg_regex_compile(key.data(), key.size(), false) ) {
+        value.expression = std::shared_ptr<const nc_rg_regex>{
+            raw, [](const nc_rg_regex *_re) noexcept { nc_rg_regex_free(const_cast<nc_rg_regex_t *>(_re)); }};
+    }
+    return cache.emplace(std::move(key), std::move(value)).first->second;
 }
 
 bool IsPureAscii(std::string_view _sv) noexcept
@@ -395,26 +397,68 @@ std::optional<QuickSearchHighlight> AsciiFuzzySearch(std::string_view _hay, std:
 
 } // namespace
 
-static std::optional<QuickSearchHighlight> RegexSearchWithCompiled(NSString *_name,
-                                                                   NSRegularExpression *_expression) noexcept
+static std::optional<QuickSearchHighlight> RegexSearchUtf8WithCompiled(std::string_view _utf8,
+                                                                       const nc_rg_regex *_expression) noexcept
 {
-    if( _expression == nil )
-        return std::nullopt;
-    NSArray<NSTextCheckingResult *> *const matches = [_expression matchesInString:_name
-                                                                          options:0
-                                                                            range:NSMakeRange(0, _name.length)];
-    if( matches.count == 0 )
+    if( _expression == nullptr )
         return std::nullopt;
 
-    std::array<QuickSearchHighlight::Range, QuickSearchHighlight::max_len> ranges;
+    std::array<nc_rg_match_t, QuickSearchHighlight::max_len> raw{};
+    const size_t match_count = nc_rg_regex_find_all(_expression, _utf8.data(), _utf8.size(), raw.data(), raw.size());
+    if( match_count == 0 )
+        return std::nullopt;
+
+    std::array<QuickSearchHighlight::Range, QuickSearchHighlight::max_len> ranges{};
     size_t count = 0;
-    for( NSTextCheckingResult *const match in matches ) {
-        if( count >= ranges.size() )
-            break;
-        if( match.range.length == 0 )
-            continue;
-        ranges[count++] = {.offset = match.range.location, .length = match.range.length};
+
+    if( IsPureAscii(_utf8) ) {
+        for( size_t i = 0; i < match_count; ++i ) {
+            if( raw[i].len == 0 )
+                continue;
+            ranges[count++] = {.offset = static_cast<size_t>(raw[i].offset), .length = static_cast<size_t>(raw[i].len)};
+        }
     }
+    else {
+        size_t byte_pos = 0;
+        size_t utf16_pos = 0;
+        auto advance_to = [&](size_t _target_byte) noexcept {
+            const size_t limit = std::min(_target_byte, _utf8.size());
+            while( byte_pos < limit ) {
+                const auto b = static_cast<unsigned char>(_utf8[byte_pos]);
+                if( b < 0x80U ) {
+                    ++byte_pos;
+                    ++utf16_pos;
+                }
+                else if( (b & 0xE0U) == 0xC0U ) {
+                    byte_pos += std::min<size_t>(2, limit - byte_pos);
+                    ++utf16_pos;
+                }
+                else if( (b & 0xF0U) == 0xE0U ) {
+                    byte_pos += std::min<size_t>(3, limit - byte_pos);
+                    ++utf16_pos;
+                }
+                else if( (b & 0xF8U) == 0xF0U ) {
+                    const size_t avail = _utf8.size() - byte_pos;
+                    byte_pos += std::min<size_t>(4, limit - byte_pos);
+                    utf16_pos += (avail >= 4) ? 2 : 1;
+                }
+                else {
+                    ++byte_pos;
+                }
+            }
+        };
+
+        for( size_t i = 0; i < match_count; ++i ) {
+            if( raw[i].len == 0 )
+                continue;
+            advance_to(static_cast<size_t>(raw[i].offset));
+            const size_t start16 = utf16_pos;
+            advance_to(static_cast<size_t>(raw[i].offset + raw[i].len));
+            if( utf16_pos > start16 )
+                ranges[count++] = {.offset = start16, .length = utf16_pos - start16};
+        }
+    }
+
     if( count == 0 )
         return std::nullopt;
     return QuickSearchHighlight({ranges.data(), count});
@@ -424,8 +468,13 @@ std::optional<QuickSearchHighlight> RegexSearch(NSString *_name, NSString *_text
 {
     if( _text.length == 0 )
         return QuickSearchHighlight{}; // an empty expression matches everything
+    if( _name == nil )
+        return std::nullopt;
+    const char *const utf8 = _name.UTF8String;
+    if( utf8 == nullptr )
+        return std::nullopt;
 
-    return RegexSearchWithCompiled(_name, CachedRegex(_text).expression);
+    return RegexSearchUtf8WithCompiled(std::string_view{utf8}, CachedRegex(_text).expression.get());
 }
 
 PreparedTextualFilter::PreparedTextualFilter(const TextualFilter &_filter) noexcept : filter(_filter)
@@ -456,6 +505,16 @@ static bool MatchPreparedTextualFilter(const PreparedTextualFilter &_prepared,
     const auto textlen = filter.text.length;
     if( textlen == 0 )
         return true; // will return true on any item with @"" filter
+
+    // A regular expression is matched directly against UTF-8 bytes without allocating NSString:
+    // the length pre-check and the pinyin shortcut are both meaningless for it.
+    if( filter.type == TextualFilter::Regex ) {
+        if( auto res = RegexSearchUtf8WithCompiled(_raw_disp, _prepared.compiled_regex.get()) ) {
+            _found_range = *res;
+            return true;
+        }
+        return false;
+    }
 
     // Fast path for pure-ASCII filenames & queries (Anywhere / Beginning / Ending / BeginningOrEnding / Fuzzy):
     // uses the pre-extracted lowercase needle directly on the UTF-8 string_view.
@@ -522,17 +581,6 @@ static bool MatchPreparedTextualFilter(const PreparedTextualFilter &_prepared,
         return false;
     NSString *const text = filter.text;
     const auto type = filter.type;
-
-    // A regular expression is matched against the name as it is: the length pre-check and the
-    // pinyin shortcut are both meaningless for it - "a.*b" doesn't have to be shorter than the
-    // name it matches, and the name must not be matched through its transliteration instead.
-    if( type == TextualFilter::Regex ) {
-        if( auto res = RegexSearchWithCompiled(name, _prepared.compiled_regex) ) {
-            _found_range = *res;
-            return true;
-        }
-        return false;
-    }
 
     const auto namelen = name.length;
 

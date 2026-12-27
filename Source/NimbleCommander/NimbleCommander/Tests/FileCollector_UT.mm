@@ -21,6 +21,7 @@
 #include <VFS/VFSListingInput.h>
 #include <Cocoa/Cocoa.h>
 #include <chrono>
+#include <cstddef>
 #include <fstream>
 #include <numeric>
 #include <objc/message.h>
@@ -33,6 +34,15 @@
 using namespace nc::panel;
 
 namespace {
+
+template <typename T>
+T &CppIvarRef(id _obj, const char *_ivar_name)
+{
+    const Ivar ivar = class_getInstanceVariable(object_getClass(_obj), _ivar_name);
+    REQUIRE(ivar != nullptr);
+    void *const raw = (__bridge void *)_obj;
+    return *reinterpret_cast<T *>(static_cast<std::byte *>(raw) + ivar_getOffset(ivar));
+}
 
 std::filesystem::path TouchFile(const std::filesystem::path &_path, const std::string &_content = "hello")
 {
@@ -286,7 +296,7 @@ TEST_CASE(PREFIX "FileCollectorStorage JSON persistence roundtrip and observer i
     CHECK(s2.ActiveCollectionId() == second_id);
     CHECK(s2.TotalItemsCount() == 2);
 
-    const auto default_col = summaries.front();
+    const auto &default_col = summaries.front();
     const auto probe = FileCollectorStorage::ProbePathStatus(f1.string());
     CHECK(probe.status == CollectedItemStatus::Missing);
     const std::vector<PathProbeResult> updates{probe};
@@ -1789,18 +1799,10 @@ TEST_CASE(PREFIX "tab pill menu disables autoenablesItems, new tab enters rename
         FilesDraggingSource *const src = [[FilesDraggingSource alloc] initWithSourceController:nil];
         [src setItems:{(*listing)->Item(0)} allowExternalDrop:true];
         [overlay setValue:src forKey:@"m_ActiveDragSource"];
-        auto *const drag_col_id = reinterpret_cast<std::string *>(
-            reinterpret_cast<char *>((__bridge void *)overlay) +
-            ivar_getOffset(class_getInstanceVariable(object_getClass(overlay), "m_ActiveDragCollectionId")));
-        *drag_col_id = tab_a;
+        CppIvarRef<std::string>(overlay, "m_ActiveDragCollectionId") = tab_a;
 
         storage->SetActiveCollection(tab_b);
-        REQUIRE(pump_until([&] {
-            const auto *active_id = reinterpret_cast<const std::string *>(
-                reinterpret_cast<const char *>((__bridge void *)overlay) +
-                ivar_getOffset(class_getInstanceVariable(object_getClass(overlay), "m_ActiveId")));
-            return *active_id == tab_b;
-        }));
+        REQUIRE(pump_until([&] { return CppIvarRef<std::string>(overlay, "m_ActiveId") == tab_b; }));
 
         NSPasteboard *const pb = [NSPasteboard pasteboardWithUniqueName];
         [pb clearContents];
@@ -1923,12 +1925,7 @@ TEST_CASE(PREFIX "tab bar scrolls horizontally on overflow, shows edge fade mask
 
         // 4. Switching active tab back to Default auto-scrolls origin.x back to 0.
         storage->SetActiveCollection(default_id);
-        REQUIRE(pump_until([&] {
-            const auto *active_id = reinterpret_cast<const std::string *>(
-                reinterpret_cast<const char *>((__bridge void *)overlay) +
-                ivar_getOffset(class_getInstanceVariable(object_getClass(overlay), "m_ActiveId")));
-            return *active_id == default_id;
-        }));
+        REQUIRE(pump_until([&] { return CppIvarRef<std::string>(overlay, "m_ActiveId") == default_id; }));
         [window.contentView layoutSubtreeIfNeeded];
         CHECK(tab_scroll.contentView.bounds.origin.x == Catch::Approx(0.0).margin(0.5));
 

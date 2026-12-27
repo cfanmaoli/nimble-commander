@@ -149,6 +149,15 @@ TEST_CASE(PREFIX "Regex search")
         // an expression that doesn't compile yet is simply not a match
         {.name = @"abc", .text = @"[", .expected = std::nullopt},
         {.name = @"abc", .text = @"x", .expected = std::nullopt},
+        // 4-byte emoji (UTF-16 surrogate pair) offsets stay aligned with NSString indices
+        {.name = @"🔥report2026.pdf",
+         .text = @"[0-9]{4}",
+         .expected = QuickSearchHighlight{RIL{{.offset = 8, .length = 4}}}},
+        // zero-length matches are skipped
+        {.name = @"abc", .text = @"^", .expected = std::nullopt},
+        {.name = @"bbbbbbbbba", .text = @"a*", .expected = QuickSearchHighlight{RIL{{.offset = 9, .length = 1}}}},
+        // linear-time engine handles pathological backtracking patterns cleanly
+        {.name = @"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", .text = @"(a+)+b", .expected = std::nullopt},
     };
 
     for( const auto &tc : test_cases ) {

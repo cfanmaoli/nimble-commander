@@ -153,6 +153,37 @@ TEST_CASE(PREFIX "concurrent restorations of the same host yield a single instan
     CHECK(mgr.RetrieveVFS(promise) == a);
 }
 
+static void SelfMoveAssign(nc::core::VFSInstanceManager::Promise &_dst, nc::core::VFSInstanceManager::Promise &_src)
+{
+    _dst = std::move(_src);
+}
+
+TEST_CASE(PREFIX "promise self-assignment preserves the tracked instance")
+{
+    RegisterBlockingVFS();
+    ResetGate();
+    auto &mgr = Manager();
+
+    nc::core::VFSInstanceManager::Promise promise;
+    {
+        const auto host = std::make_shared<BlockingHost>(BlockingConfig{"self-assign"});
+        promise = mgr.TameVFS(host);
+    }
+    REQUIRE(promise);
+    const uint64_t id = promise.id();
+
+    auto &alias = promise;
+    promise = alias;
+    REQUIRE(promise);
+    CHECK(promise.id() == id);
+    CHECK(mgr.GetVerboseVFSTitle(promise) == "self-assign");
+
+    SelfMoveAssign(promise, alias);
+    REQUIRE(promise);
+    CHECK(promise.id() == id);
+    CHECK(mgr.GetVerboseVFSTitle(promise) == "self-assign");
+}
+
 } // namespace VFSInstanceManagerImplTests
 
 #undef PREFIX

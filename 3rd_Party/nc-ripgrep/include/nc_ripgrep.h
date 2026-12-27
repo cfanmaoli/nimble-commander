@@ -120,11 +120,25 @@ typedef struct nc_rg_regex nc_rg_regex_t;
 // Returns NULL if the pattern is invalid UTF-8 or invalid regex syntax.
 nc_rg_regex_t *nc_rg_regex_compile_full(const char *pattern, size_t pattern_len);
 
-// Returns true iff the compiled regex matches the entire input byte slice.
+// Compiles an unanchored linear-time regex matcher (ReDoS-safe).
+// Returns NULL if the pattern is invalid UTF-8 or invalid regex syntax.
+nc_rg_regex_t *nc_rg_regex_compile(const char *pattern, size_t pattern_len, bool case_sensitive);
+
+// Returns true iff the compiled regex matches the input byte slice.
 // Thread-safe for concurrent calls on the same nc_rg_regex_t handle.
 bool nc_rg_regex_is_match(const nc_rg_regex_t *re, const char *text, size_t text_len);
 
-// Frees a compiled regex handle returned by nc_rg_regex_compile_full. Safe to call with NULL.
+// Finds up to max_matches non-overlapping non-empty byte-offset matches in text,
+// stopping early once max_matches entries are written.
+// Thread-safe for concurrent calls on the same nc_rg_regex_t handle.
+size_t nc_rg_regex_find_all(const nc_rg_regex_t *re,
+                            const char *text,
+                            size_t text_len,
+                            nc_rg_match_t *out_matches,
+                            size_t max_matches);
+
+// Frees a compiled regex handle returned by nc_rg_regex_compile_full or nc_rg_regex_compile.
+// Safe to call with NULL.
 void nc_rg_regex_free(nc_rg_regex_t *re);
 
 #ifdef __cplusplus

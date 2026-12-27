@@ -51,6 +51,8 @@
         m_TabBar.translatesAutoresizingMaskIntoConstraints = NO;
         m_TabBar.tabView = m_TabView;
         m_TabBar.themeProvider = [[NCPanelTabBarThemeProviderImpl alloc] initWithThemesManager:_themes_manager];
+        m_TabBar.overflowTabsButton.toolTip =
+            NSLocalizedString(@"All Tabs", "Tooltip for overflow tab menu button in file panel tab bar");
         [m_TabBar addConstraint:[NSLayoutConstraint constraintWithItem:m_TabBar
                                                              attribute:NSLayoutAttributeWidth
                                                              relatedBy:NSLayoutRelationGreaterThanOrEqual

@@ -312,7 +312,7 @@ VFSPreviewCache::FetchItem(const std::string &_path, VFSHost &_host, const std::
         if( auto cached = LookupCached(host_ptr, _path, false, st->size, st->mtime.tv_sec, st->mtime.tv_nsec) )
             return cached;
 
-        const std::optional<std::filesystem::path> copied_path =
+        std::optional<std::filesystem::path> copied_path =
             nc::vfs::easy::CopyFileToTempStorage(_path, _host, m_TempStorage, _cancel_checker, m_MaxSize);
         if( !copied_path )
             return std::nullopt;
@@ -330,7 +330,7 @@ VFSPreviewCache::FetchItem(const std::string &_path, VFSHost &_host, const std::
         if( auto cached = LookupCached(host_ptr, _path, true, st->size, st->mtime.tv_sec, st->mtime.tv_nsec) )
             return cached;
 
-        const std::optional<std::filesystem::path> copied_path =
+        std::optional<std::filesystem::path> copied_path =
             nc::vfs::easy::CopyDirectoryToTempStorage(_path, _host, m_MaxSize, m_TempStorage, _cancel_checker);
         if( !copied_path )
             return std::nullopt;

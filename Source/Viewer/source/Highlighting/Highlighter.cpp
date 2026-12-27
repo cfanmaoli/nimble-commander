@@ -5,7 +5,8 @@
 #include <chrono>
 #include <cstring>
 #include <fmt/format.h>
-#include <regex>
+#include <memory>
+#include <nc_ripgrep.h>
 #include <stdexcept>
 #include <tree_sitter/nc_ts_pack.h>
 
@@ -26,11 +27,15 @@ enum class PredicateKind : uint8_t {
     NotMatch,
 };
 
+struct RegexDeleter {
+    void operator()(nc_rg_regex_t *_re) const noexcept { nc_rg_regex_free(_re); }
+};
+
 struct CompiledPredicate {
     PredicateKind kind = PredicateKind::Eq;
     uint32_t capture_id = 0;
     std::vector<std::string> literals;
-    std::optional<std::regex> regex;
+    std::unique_ptr<nc_rg_regex_t, RegexDeleter> regex;
 };
 
 std::string TranslateLuaPatternToRegex(std::string_view _lua)
@@ -200,11 +205,11 @@ bool MatchSatisfiesPredicates(const TSQueryMatch &_match,
                 break;
             }
             case PredicateKind::Match:
-                if( !pred.regex || !std::regex_search(captured.begin(), captured.end(), *pred.regex) )
+                if( !pred.regex || !nc_rg_regex_is_match(pred.regex.get(), captured.data(), captured.size()) )
                     return false;
                 break;
             case PredicateKind::NotMatch:
-                if( pred.regex && std::regex_search(captured.begin(), captured.end(), *pred.regex) )
+                if( pred.regex && nc_rg_regex_is_match(pred.regex.get(), captured.data(), captured.size()) )
                     return false;
                 break;
         }
@@ -324,12 +329,8 @@ Highlighter::Highlighter(LexerSettings _settings) : m_Impl(std::make_unique<Impl
                     std::string pat{pptr, plen};
                     if( op == "lua-match?" )
                         pat = TranslateLuaPatternToRegex(pat);
-                    try {
-                        pred.regex.emplace(pat, std::regex_constants::ECMAScript);
-                        keep = true;
-                    } catch( const std::regex_error & ) {
-                        keep = false;
-                    }
+                    pred.regex.reset(nc_rg_regex_compile(pat.data(), pat.size(), true));
+                    keep = (pred.regex != nullptr);
                 }
                 if( keep )
                     m_Impl->pattern_predicates[p].push_back(std::move(pred));

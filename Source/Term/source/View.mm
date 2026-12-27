@@ -97,6 +97,23 @@ struct CellRenderInfo {
     bool has_text = false;
 };
 
+bool SameStyleColor(const GhosttyStyleColor &_a, const GhosttyStyleColor &_b) noexcept
+{
+    if( _a.tag != _b.tag )
+        return false;
+    switch( _a.tag ) {
+        case GHOSTTY_STYLE_COLOR_NONE:
+            return true;
+        case GHOSTTY_STYLE_COLOR_PALETTE:
+            return _a.value.palette == _b.value.palette;
+        case GHOSTTY_STYLE_COLOR_RGB:
+            return _a.value.rgb.r == _b.value.rgb.r && _a.value.rgb.g == _b.value.rgb.g &&
+                   _a.value.rgb.b == _b.value.rgb.b;
+        default:
+            return false;
+    }
+}
+
 bool SameRunStyle(const CellRenderInfo &_a, const CellRenderInfo &_b) noexcept
 {
     if( _a.has_fg != _b.has_fg )
@@ -107,7 +124,9 @@ bool SameRunStyle(const CellRenderInfo &_a, const CellRenderInfo &_b) noexcept
         return false;
     if( _a.has_bg && (_a.bg_rgb.r != _b.bg_rgb.r || _a.bg_rgb.g != _b.bg_rgb.g || _a.bg_rgb.b != _b.bg_rgb.b) )
         return false;
-    return std::memcmp(&_a.style, &_b.style, sizeof(GhosttyStyle)) == 0;
+    return _a.style.flags == _b.style.flags && SameStyleColor(_a.style.fg_color, _b.style.fg_color) &&
+           SameStyleColor(_a.style.bg_color, _b.style.bg_color) &&
+           SameStyleColor(_a.style.underline_color, _b.style.underline_color);
 }
 
 void DrawUnderline(CGContextRef _ctx,
