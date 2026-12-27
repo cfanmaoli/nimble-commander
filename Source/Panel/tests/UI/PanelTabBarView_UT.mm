@@ -358,4 +358,135 @@ TEST_CASE(PREFIX "propagates toolTip, builds pure default overflow menu, and tea
     CHECK(weak_bar == nil);
 }
 
+TEST_CASE(PREFIX "hover close button survives shrinking from overflow back to fitting and cell reuse")
+{
+    auto send_mouse = [](NSScrollView *_sv, NSWindow *_win, NSEventType _type, NSPoint _pt_in_window) {
+        NSEvent *ev = nil;
+        if( _type == NSEventTypeMouseEntered || _type == NSEventTypeMouseExited ) {
+            ev = [NSEvent enterExitEventWithType:_type
+                                        location:_pt_in_window
+                                   modifierFlags:0
+                                       timestamp:0
+                                    windowNumber:_win.windowNumber
+                                         context:nil
+                                     eventNumber:0
+                                  trackingNumber:0
+                                        userData:nullptr];
+        }
+        else {
+            ev = [NSEvent mouseEventWithType:_type
+                                    location:_pt_in_window
+                               modifierFlags:0
+                                   timestamp:0
+                                windowNumber:_win.windowNumber
+                                     context:nil
+                                 eventNumber:0
+                                  clickCount:0
+                                    pressure:0.0f];
+        }
+        REQUIRE(ev != nil);
+        if( _type == NSEventTypeMouseEntered )
+            [_sv mouseEntered:ev];
+        else if( _type == NSEventTypeMouseMoved )
+            [_sv mouseMoved:ev];
+        else if( _type == NSEventTypeMouseExited )
+            [_sv mouseExited:ev];
+    };
+
+    auto center_in_window = [](NSView *_view) {
+        const NSRect b = _view.bounds;
+        return [_view convertPoint:NSMakePoint(NSMidX(b), NSMidY(b)) toView:nil];
+    };
+
+    @autoreleasepool {
+        TabBarFixture fx(624.0); // 600pt strip -> 5 tabs fit at 120pt; 7 tabs overflow
+        NSScrollView *const sv = FindFirstScrollView(fx.bar);
+        NSCollectionView *const cv = FindFirstCollectionView(fx.bar);
+        REQUIRE(sv != nil);
+        REQUIRE(cv != nil);
+
+        NSMutableArray<NSTabViewItem *> *const items = [NSMutableArray array];
+        for( int i = 0; i < 7; ++i )
+            [items addObject:fx.AddTab([NSString stringWithFormat:@"T%d", i])];
+        [fx.bar reloadTabs];
+        [fx.bar selectTabViewItem:items[6]];
+        FlushLayout(fx.window, fx.bar);
+        REQUIRE(fx.bar.overflowTabsButton.hidden == NO);
+
+        NSButton *const btn6 = [fx.bar closeButtonOfTabViewItem:items[6]];
+        REQUIRE(btn6 != nil);
+        NSView *const cell6_view = btn6.superview;
+        REQUIRE(cell6_view != nil);
+        const NSPoint hover_pt = center_in_window(cell6_view);
+
+        send_mouse(sv, fx.window, NSEventTypeMouseEntered, hover_pt);
+        send_mouse(sv, fx.window, NSEventTypeMouseMoved, hover_pt);
+        CHECK(btn6.hidden == NO);
+        for( int i = 0; i < 6; ++i ) {
+            if( NSButton *const b = [fx.bar closeButtonOfTabViewItem:items[i]] )
+                CHECK(b.hidden == YES);
+        }
+
+        // Close T6, T5, T4 one by one while keeping the pointer stationary at hover_pt (7 -> 6 -> 5 -> 4).
+        for( int closing = 6; closing >= 4; --closing ) {
+            [fx.bar closeTabViewItem:items[closing]];
+            FlushLayout(fx.window, fx.bar);
+            const NSPoint pt_in_cv = [cv convertPoint:hover_pt fromView:nil];
+            NSIndexPath *const hit_ip = [cv indexPathForItemAtPoint:pt_in_cv];
+            REQUIRE(hit_ip != nil);
+            NSTabViewItem *const hit_tab = fx.tab_view.tabViewItems[hit_ip.item];
+            NSButton *const hit_btn = [fx.bar closeButtonOfTabViewItem:hit_tab];
+            REQUIRE(hit_btn != nil);
+            CHECK(hit_btn.hidden == NO);
+        }
+
+        // Overflow collapsed and scroll offset clamped back to 0.
+        CHECK(fx.bar.overflowTabsButton.hidden == YES);
+        CHECK(sv.contentView.bounds.origin.x == Catch::Approx(0.0).margin(0.5));
+
+        // Sweep across all 4 remaining tabs (including previously off-screen T0 and rightmost T3).
+        for( int i = 0; i < 4; ++i ) {
+            NSButton *const btn = [fx.bar closeButtonOfTabViewItem:items[i]];
+            REQUIRE(btn != nil);
+            const NSPoint pt = center_in_window(btn.superview);
+            send_mouse(sv, fx.window, NSEventTypeMouseMoved, pt);
+            for( int j = 0; j < 4; ++j ) {
+                NSButton *const other = [fx.bar closeButtonOfTabViewItem:items[j]];
+                REQUIRE(other != nil);
+                CHECK(other.hidden == (j != i));
+            }
+        }
+
+        // Hover directly over close button to trigger hover icon, then exit scroll view to reset.
+        NSButton *const btn2 = [fx.bar closeButtonOfTabViewItem:items[2]];
+        REQUIRE(btn2 != nil);
+        NSImage *const default_img = btn2.image;
+        send_mouse(sv, fx.window, NSEventTypeMouseMoved, center_in_window(btn2.superview));
+        CHECK(btn2.hidden == NO);
+        send_mouse(sv, fx.window, NSEventTypeMouseMoved, center_in_window(btn2));
+        CHECK(btn2.image != default_img);
+        send_mouse(sv, fx.window, NSEventTypeMouseExited, NSMakePoint(-10, -10));
+        for( int j = 0; j < 4; ++j )
+            CHECK([fx.bar closeButtonOfTabViewItem:items[j]].hidden == YES);
+        CHECK(btn2.image == default_img);
+
+        // Close down to 1 tab while hovering T0 -> close button hides; add a 2nd tab -> close button reappears.
+        NSButton *const btn0 = [fx.bar closeButtonOfTabViewItem:items[0]];
+        REQUIRE(btn0 != nil);
+        const NSPoint t0_pt = center_in_window(btn0.superview);
+        send_mouse(sv, fx.window, NSEventTypeMouseEntered, t0_pt);
+        send_mouse(sv, fx.window, NSEventTypeMouseMoved, t0_pt);
+        CHECK(btn0.hidden == NO);
+        [fx.bar closeTabViewItems:@[items[1], items[2], items[3]]];
+        FlushLayout(fx.window, fx.bar);
+        REQUIRE(fx.bar.numberOfTabViewItems == 1);
+        CHECK([fx.bar closeButtonOfTabViewItem:items[0]].hidden == YES);
+
+        fx.AddTab(@"T_new");
+        [fx.bar reloadTabs];
+        FlushLayout(fx.window, fx.bar);
+        CHECK([fx.bar closeButtonOfTabViewItem:items[0]].hidden == NO);
+    }
+}
+
 #undef PREFIX
