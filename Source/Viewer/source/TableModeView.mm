@@ -442,6 +442,24 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     [self clampScrollAndSyncScrollbars];
 }
 
+- (void)layout
+{
+    [super layout];
+    [self clampScrollAndSyncScrollbars];
+}
+
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    if( self.window != nil ) {
+        [self clampScrollAndSyncScrollbars];
+        if( !m_VerticalScroller.isHidden )
+            [m_VerticalScroller flashScroller];
+        if( !m_HorizontalScroller.isHidden )
+            [m_HorizontalScroller flashScroller];
+    }
+}
+
 - (void)rebuildFontsAndTheme
 {
     const nc::viewer::Theme *const theme = m_Owner.viewerTheme;
@@ -618,14 +636,24 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     const double max_y = [self maxScrollY];
     const double v_prop = (total_h > 0.5) ? std::clamp(vis_h / total_h, 0.0, 1.0) : 1.0;
     const double v_frac = (max_y > 0.5) ? std::clamp([self currentScrollY] / max_y, 0.0, 1.0) : 0.0;
+    const bool v_was_hidden = m_VerticalScroller.isHidden;
+    const bool v_hidden = (vis_h <= 0.5) || (v_prop >= 1.0 - 1e-4);
+    m_VerticalScroller.hidden = v_hidden;
     [m_VerticalScroller updateProportion:static_cast<CGFloat>(v_prop) fraction:static_cast<CGFloat>(v_frac)];
+    if( v_was_hidden && !v_hidden && self.window != nil )
+        [m_VerticalScroller flashScroller];
 
     const double total_w = [self scrollableTotalWidth];
     const double vis_w = [self scrollableViewportWidth];
     const double max_x = [self maxScrollX];
     const double h_prop = (total_w > 0.5) ? std::clamp(vis_w / total_w, 0.0, 1.0) : 1.0;
     const double h_frac = (max_x > 0.5) ? std::clamp(m_ScrollX / max_x, 0.0, 1.0) : 0.0;
+    const bool h_was_hidden = m_HorizontalScroller.isHidden;
+    const bool h_hidden = (vis_w <= 0.5) || (h_prop >= 1.0 - 1e-4);
+    m_HorizontalScroller.hidden = h_hidden;
     [m_HorizontalScroller updateProportion:static_cast<CGFloat>(h_prop) fraction:static_cast<CGFloat>(h_frac)];
+    if( h_was_hidden && !h_hidden && self.window != nil )
+        [m_HorizontalScroller flashScroller];
 }
 
 - (void)scrollToVerticalFraction:(double)_fraction
@@ -897,13 +925,14 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 
     if( changed ) {
         [self clampScrollAndSyncScrollbars];
-        if( std::abs(dy) > 0.01 )
-            [m_VerticalScroller flashScroller];
-        if( std::abs(dx) > 0.01 )
-            [m_HorizontalScroller flashScroller];
         [m_Owner canvasDidScroll];
         [self setNeedsDisplay:true];
     }
+
+    if( std::abs(dy) > 0.01 && !m_VerticalScroller.isHidden )
+        [m_VerticalScroller flashScroller];
+    if( std::abs(dx) > 0.01 && !m_HorizontalScroller.isHidden )
+        [m_HorizontalScroller flashScroller];
 }
 
 - (void)mouseMoved:(NSEvent *)_event

@@ -10,6 +10,7 @@
 #include "Highlighting/SettingsStorage.h"
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
+#include <CUI/OverlayScrollView.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include <Utility/TemporaryFileStorageImpl.h>
 #include <VFS/FileWindow.h>
@@ -365,6 +366,81 @@ TEST_CASE(PREFIX "NCViewerView auto-opens CSV in Table mode, wires Cmd+F search 
     CHECK(viewer_view.mode == ViewMode::Table);
 
     [viewer_view detachFromFile];
+}
+
+TEST_CASE(PREFIX "Unhides vertical and horizontal floating scrollbars when table overflows viewport")
+{
+    auto find_scrollers = [](NSView *_canvas) -> std::pair<NCFloatingScrollbar *, NCFloatingScrollbar *> {
+        NCFloatingScrollbar *vbar = nil;
+        NCFloatingScrollbar *hbar = nil;
+        for( NSView *sub in _canvas.subviews ) {
+            if( [sub isKindOfClass:NCFloatingScrollbar.class] ) {
+                auto *bar = static_cast<NCFloatingScrollbar *>(sub);
+                if( bar.isHorizontal )
+                    hbar = bar;
+                else
+                    vbar = bar;
+            }
+        }
+        return {vbar, hbar};
+    };
+
+    // Small table fits entirely within 640x420 -> both scrollbars stay hidden.
+    {
+        const std::string small_csv = "a,b\n1,2\n3,4\n";
+        auto *const view = [[NCViewerTableModeView alloc] initWithFrame:NSMakeRect(0., 0., 640., 420.)
+                                                                   file:MakeWindow("/sample/small.csv", small_csv)
+                                                                  theme:g_TableTheme];
+        [view layoutSubtreeIfNeeded];
+        const auto [vbar, hbar] = find_scrollers(view.gridCanvas);
+        REQUIRE(vbar != nil);
+        REQUIRE(hbar != nil);
+        CHECK(vbar.isHidden);
+        CHECK(hbar.isHidden);
+        [view cancelBackgroundWork];
+    }
+
+    // Large table (200 rows x 20 columns) overflows both axes -> both scrollbars become visible & interactive.
+    {
+        std::string large_csv;
+        for( int c = 0; c < 20; ++c ) {
+            if( c > 0 )
+                large_csv.push_back(',');
+            large_csv += "column_" + std::to_string(c);
+        }
+        large_csv.push_back('\n');
+        for( int r = 0; r < 200; ++r ) {
+            for( int c = 0; c < 20; ++c ) {
+                if( c > 0 )
+                    large_csv.push_back(',');
+                large_csv += "val_" + std::to_string(r) + "_" + std::to_string(c);
+            }
+            large_csv.push_back('\n');
+        }
+        auto *const view = [[NCViewerTableModeView alloc] initWithFrame:NSMakeRect(0., 0., 480., 300.)
+                                                                   file:MakeWindow("/sample/large.csv", large_csv)
+                                                                  theme:g_TableTheme];
+        [view layoutSubtreeIfNeeded];
+        const auto [vbar, hbar] = find_scrollers(view.gridCanvas);
+        REQUIRE(vbar != nil);
+        REQUIRE(hbar != nil);
+        CHECK_FALSE(vbar.isHidden);
+        CHECK_FALSE(hbar.isHidden);
+        CHECK(vbar.proportion < 0.5);
+        CHECK(hbar.proportion < 0.5);
+
+        // Dragging vertical scrollbar updates table scroll fraction.
+        REQUIRE(vbar.onScrollToFraction != nil);
+        vbar.onScrollToFraction(0.5);
+        CHECK(vbar.fraction == Catch::Approx(0.5).margin(0.05));
+
+        // Dragging horizontal scrollbar updates horizontal scroll fraction.
+        REQUIRE(hbar.onScrollToFraction != nil);
+        hbar.onScrollToFraction(0.5);
+        CHECK(hbar.fraction == Catch::Approx(0.5).margin(0.05));
+
+        [view cancelBackgroundWork];
+    }
 }
 
 #undef PREFIX
