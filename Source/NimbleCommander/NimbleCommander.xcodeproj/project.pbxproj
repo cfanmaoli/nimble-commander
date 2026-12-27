@@ -26,6 +26,8 @@
 		C0DE2026122200010000000E /* FileCollector_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE2026122200010000000D /* FileCollector_UT.mm */; };
 		DA5C20261227000100000003 /* HotkeyScopes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = DA5C20261227000100000002 /* HotkeyScopes.cpp */; };
 		DA5C20261227000100000005 /* HotkeyScopes_UT.cpp in Sources */ = {isa = PBXBuildFile; fileRef = DA5C20261227000100000004 /* HotkeyScopes_UT.cpp */; };
+		DA5C20261227000100000008 /* PathBarEditing.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C20261227000100000007 /* PathBarEditing.mm */; };
+		DA5C2026122700010000000A /* PathBarEditing_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C20261227000100000009 /* PathBarEditing_UT.mm */; };
 		C0DE20261117000100000001 /* LanguagePackFormat_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0DE20261117000100000002 /* LanguagePackFormat_UT.mm */; };
 		A1B2C3D40000000000000051 /* UtilityResources.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* UtilityResources.bundle */; };
 		A1B2C3D40000000000000052 /* UtilityResources.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* UtilityResources.bundle */; };
@@ -875,6 +877,9 @@
 		DA5C20261227000100000001 /* HotkeyScopes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = HotkeyScopes.h; path = NimbleCommander/Preferences/HotkeyScopes.h; sourceTree = SOURCE_ROOT; };
 		DA5C20261227000100000002 /* HotkeyScopes.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = HotkeyScopes.cpp; path = NimbleCommander/Preferences/HotkeyScopes.cpp; sourceTree = SOURCE_ROOT; };
 		DA5C20261227000100000004 /* HotkeyScopes_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = HotkeyScopes_UT.cpp; path = NimbleCommander/Tests/HotkeyScopes_UT.cpp; sourceTree = SOURCE_ROOT; };
+		DA5C20261227000100000006 /* PathBarEditing.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PathBarEditing.h; path = NimbleCommander/States/FilePanels/Helpers/PathBarEditing.h; sourceTree = SOURCE_ROOT; };
+		DA5C20261227000100000007 /* PathBarEditing.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PathBarEditing.mm; path = NimbleCommander/States/FilePanels/Helpers/PathBarEditing.mm; sourceTree = SOURCE_ROOT; };
+		DA5C20261227000100000009 /* PathBarEditing_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PathBarEditing_UT.mm; path = NimbleCommander/Tests/PathBarEditing_UT.mm; sourceTree = SOURCE_ROOT; };
 		C0DE20261222000100000003 /* FileCollectorWatcher.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FileCollectorWatcher.h; path = NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.h; sourceTree = SOURCE_ROOT; };
 		C0DE20261222000100000004 /* FileCollectorWatcher.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = FileCollectorWatcher.mm; path = NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.mm; sourceTree = SOURCE_ROOT; };
 		C0DE20261222000100000006 /* FileCollectorOverlay.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FileCollectorOverlay.h; path = NimbleCommander/States/FilePanels/Views/FileCollectorOverlay.h; sourceTree = SOURCE_ROOT; };
@@ -1772,6 +1777,7 @@
 				CF764D562587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm */,
 				CF764D582587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm */,
 				DA5C20261227000100000004 /* HotkeyScopes_UT.cpp */,
+				DA5C20261227000100000009 /* PathBarEditing_UT.mm */,
 				DA5C0B1E0000000000000007 /* CommandPalette_UT.mm */,
 				DA5C0B2E0000000000000007 /* GoToPalette_UT.mm */,
 				DA5C0B2E0000000000000009 /* CommandPopoverInput_UT.mm */,
@@ -2030,6 +2036,8 @@
 				C0DE20261203000100000002 /* FolderBriefInfo.cpp */,
 				C0DE20261222000100000000 /* FileCollectorStorage.h */,
 				C0DE20261222000100000001 /* FileCollectorStorage.cpp */,
+				DA5C20261227000100000006 /* PathBarEditing.h */,
+				DA5C20261227000100000007 /* PathBarEditing.mm */,
 				C0DE20261222000100000003 /* FileCollectorWatcher.h */,
 				C0DE20261222000100000004 /* FileCollectorWatcher.mm */,
 				CFB9F108201AEDB800FC65D8 /* ClosedPanelsHistoryImpl.h */,
@@ -3201,6 +3209,7 @@
 				DA5C0B2E0000000000000006 /* ShowGoToPalette.mm in Sources */,
 				C0DE20261205000100000003 /* PanelOverlay.mm in Sources */,
 				C0DE20261222000100000002 /* FileCollectorStorage.cpp in Sources */,
+				DA5C20261227000100000008 /* PathBarEditing.mm in Sources */,
 				C0DE20261222000100000005 /* FileCollectorWatcher.mm in Sources */,
 				C0DE20261222000100000008 /* FileCollectorOverlay.mm in Sources */,
 				C0DE2026122200010000000B /* FileCollectorActions.mm in Sources */,
@@ -3301,6 +3310,7 @@
 				CF764D572587875E00D7ED17 /* PanelBriefViewFixedWidthLayoutEngine_UT.mm in Sources */,
 				CF764D592587876000D7ED17 /* PanelViewHeaderBreadcrumbs_UT.mm in Sources */,
 				DA5C20261227000100000005 /* HotkeyScopes_UT.cpp in Sources */,
+				DA5C2026122700010000000A /* PathBarEditing_UT.mm in Sources */,
 				CF371DAA2D18472E0034EB3F /* ActionsShortcutsManager_UT.cpp in Sources */,
 				CF764D4F258785CC00D7ED17 /* PanelBriefViewFixedNumberLayoutEngine_UT.mm in Sources */,
 				CF0A48912BDDA64A00833160 /* SparkleShim.m in Sources */,

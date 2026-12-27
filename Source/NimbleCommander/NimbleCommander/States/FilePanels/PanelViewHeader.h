@@ -5,6 +5,7 @@
 #include <optional>
 
 #include <Panel/PanelDataSortMode.h>
+#include "Helpers/PathBarEditing.h"
 #include "NCPanelPathBarTypes.h"
 #include "PanelViewHeaderTheme.h"
 
@@ -23,6 +24,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)wirePathBarWithContextSource:(std::function<std::optional<nc::panel::PanelPathContext>()>)context_source
                    navigationHandler:(std::function<void(const std::string &)>)navigation_handler
                    contextMenuAction:(nc::panel::NCPanelPathBarContextMenuAction)context_menu_action;
+
+- (void)wirePathBarEditWithContextSource:(std::function<std::optional<nc::panel::PathBarEditContext>()>)context_source
+                       navigationHandler:(nc::panel::NCPanelPathBarEditNavigationHandler)navigation_handler;
 
 // Marks the displayed listing as incomplete (for example, when a streaming load failed after the
 // first screenful was installed).

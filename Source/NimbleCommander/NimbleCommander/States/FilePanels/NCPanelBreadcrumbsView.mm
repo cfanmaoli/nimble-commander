@@ -671,8 +671,13 @@ static CGFloat NCBreadcrumbCenterContainerYForVisualRect(CGFloat stripH, NSRect 
     }
     const NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     const NSInteger idx = [self segmentIndexAtPoint:p];
-    if( idx < 0 )
+    if( idx < 0 ) {
+        if( event.clickCount == 1 &&
+            [self.crumbDelegate respondsToSelector:@selector(breadcrumbsViewDidClickEmptySpace:)] ) {
+            [self.crumbDelegate breadcrumbsViewDidClickEmptySpace:self];
+        }
         return;
+    }
     const auto &segment = m_Breadcrumbs[static_cast<size_t>(idx)];
     if( segment.is_current_directory ) {
         if( [self.crumbDelegate respondsToSelector:@selector(breadcrumbsViewDidActivateCurrentSegment:)] )

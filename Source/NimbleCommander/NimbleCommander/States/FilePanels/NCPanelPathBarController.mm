@@ -2,6 +2,7 @@
 
 #import "NCPanelPathBarView.h"
 #include "NCPanelPathBarPresentation.h"
+#include <Base/dispatch_cpp.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
 
@@ -53,13 +54,21 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
     double m_HoverPadY;
     unsigned m_HoverCornerRadius;
     double m_SeparatorVerticalNudgeCoefficient;
+    uint64_t m_EditSession;
 }
 
 @synthesize defaultResponder;
 @synthesize directoryContextProvider = _directoryContextProvider;
 @synthesize navigateToVFSPathCallback = _navigateToVFSPathCallback;
 @synthesize contextMenuAction = _contextMenuAction;
+@synthesize editContextProvider = _editContextProvider;
+@synthesize editNavigationHandler = _editNavigationHandler;
 @synthesize fullPathSelectionActive = _fullPathSelectionActive;
+
+- (bool)pathEditingActive
+{
+    return m_View.pathEditingActive;
+}
 
 - (instancetype)init
 {
@@ -83,6 +92,14 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
           NCPanelPathBarController *const controller = weak_self;
           if( controller && controller.fullPathSelectionActive )
               [controller endFullPathSelectionUI];
+        };
+        m_View.onCommitPathEdit = ^(NSString *rawInput) {
+          if( NCPanelPathBarController *const controller = weak_self )
+              [controller commitPathEditInput:rawInput];
+        };
+        m_View.onCancelPathEdit = ^(bool restoreFocus) {
+          if( NCPanelPathBarController *const controller = weak_self )
+              [controller cancelPathEditingRestoreFocus:restoreFocus];
         };
 
         __weak NCPanelBreadcrumbsView *weak_breadcrumbs = m_View.breadcrumbsView;
@@ -123,7 +140,10 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
     m_SeparatorVerticalNudgeCoefficient = theme.PathSeparatorVerticalNudgeCoefficient();
 
     m_View.pathTextView.font = m_Font;
-    if( self.fullPathSelectionActive ) {
+    if( self.pathEditingActive ) {
+        [m_View applyEditThemeFont:m_Font textColor:m_TextColor];
+    }
+    else if( self.fullPathSelectionActive ) {
         m_View.pathTextView.textColor = m_TextColor;
         [m_View syncPathTextViewVerticalAlignmentWithFont:m_Font];
     }
@@ -144,10 +164,18 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
     [self setPlainDisplayPath:displayPath];
 }
 
-// Leaves the full-path selection because the displayed path is about to change. The panel gets the keyboard
-// focus back if the selection had it; the caller rebuilds the bar.
+// Leaves full-path selection or inline editing because the displayed path is about to change.
 - (void)leaveFullPathSelectionForNewPath
 {
+    if( self.pathEditingActive ) {
+        ++m_EditSession;
+        [self removeOutsideClickMonitorIfNeeded];
+        NSResponder *const fr = m_View.window.firstResponder;
+        const bool had_focus = (fr == m_View.editTextField || fr == m_View.editTextField.currentEditor);
+        if( had_focus && self.defaultResponder != nil )
+            [m_View.window makeFirstResponder:self.defaultResponder];
+        [m_View exitPathEditing];
+    }
     if( !self.fullPathSelectionActive )
         return;
     [self removeOutsideClickMonitorIfNeeded];
@@ -186,6 +214,123 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
     [self refreshPathBarContent];
 }
 
+- (void)installOutsideClickMonitor
+{
+    [self removeOutsideClickMonitorIfNeeded];
+    __weak NCPanelPathBarController *weak_self = self;
+    m_OutsideClickMonitor = [NSEvent
+        addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+                                     handler:^NSEvent *(NSEvent *event) {
+                                       NCPanelPathBarController *const controller = weak_self;
+                                       if( controller != nil &&
+                                           (controller.fullPathSelectionActive || controller.pathEditingActive) ) {
+                                           [controller handleOutsideMouseDownWhileFullPathSelection:event];
+                                       }
+                                       return event;
+                                     }];
+}
+
+- (void)beginPathEditing
+{
+    if( m_Breadcrumbs.empty() || !self.editContextProvider || !self.editNavigationHandler )
+        return;
+    const auto ctx = self.editContextProvider();
+    if( !ctx.has_value() )
+        return;
+    if( self.fullPathSelectionActive ) {
+        _fullPathSelectionActive = false;
+        [m_View exitFullPathSelection];
+    }
+    ++m_EditSession;
+    m_View.breadcrumbsView.hoveredSegmentIndex = -1;
+    NSString *initial = nil;
+    if( !ctx->cwd.empty() ) {
+        initial = NCPathDisplayStringForSelection([NSString stringWithUTF8StdString:ctx->cwd]);
+    }
+    else if( m_POSIXPathForActions.length > 0 ) {
+        initial = m_POSIXPathForActions;
+    }
+    else {
+        initial = m_FullPathForSelection ?: @"";
+    }
+    [m_View enterPathEditingWithString:initial
+                                  font:(m_Font ?: [NSFont systemFontOfSize:13.])textColor
+                                      :(m_TextColor ?: NSColor.textColor)];
+    [self installOutsideClickMonitor];
+}
+
+- (bool)cancelPathEditingRestoreFocus:(bool)restoreFocus
+{
+    if( !self.pathEditingActive )
+        return false;
+    ++m_EditSession;
+    [self removeOutsideClickMonitorIfNeeded];
+    [m_View exitPathEditing];
+    if( restoreFocus && m_View.window != nil && self.defaultResponder != nil )
+        [m_View.window makeFirstResponder:self.defaultResponder];
+    [self refreshPathBarContent];
+    return true;
+}
+
+- (void)commitPathEditInput:(NSString *)rawInput
+{
+    if( !self.pathEditingActive || !self.editContextProvider || !self.editNavigationHandler )
+        return;
+    const auto ctx = self.editContextProvider();
+    if( !ctx.has_value() ) {
+        [self cancelPathEditingRestoreFocus:true];
+        return;
+    }
+
+    const char *const utf8 = (rawInput ?: @"").UTF8String;
+    const std::string_view raw_sv = utf8 != nullptr ? std::string_view{utf8} : std::string_view{};
+    const auto resolved = ResolvePathBarEditInput(raw_sv, *ctx);
+    if( !resolved.valid ) {
+        if( resolved.error == PathBarEditError::Empty ) {
+            [self cancelPathEditingRestoreFocus:true];
+            return;
+        }
+        [m_View showPathEditError:NSLocalizedString(@"Invalid path", "Inline path bar error")];
+        NSBeep();
+        return;
+    }
+
+    const auto validated = ValidatePathBarTarget(resolved.resolved_path, ctx->is_native_fs);
+    if( !validated.valid ) {
+        NSString *const msg = (validated.error == PathBarEditError::NotDirectory)
+                                  ? NSLocalizedString(@"Not a folder", "Inline path bar error")
+                                  : (validated.error == PathBarEditError::InvalidPath
+                                         ? NSLocalizedString(@"Invalid path", "Inline path bar error")
+                                         : NSLocalizedString(@"Folder not found", "Inline path bar error"));
+        [m_View showPathEditError:msg];
+        NSBeep();
+        return;
+    }
+
+    [m_View clearPathEditError];
+    const uint64_t session = ++m_EditSession;
+    __weak NCPanelPathBarController *weak_self = self;
+    self.editNavigationHandler(
+        validated.resolved_path, [weak_self, session](const std::expected<void, nc::Error> &_res) {
+            dispatch_to_main_queue([weak_self, session, _res] {
+                NCPanelPathBarController *const me = weak_self;
+                if( me == nil || me->m_EditSession != session || !me.pathEditingActive )
+                    return;
+                if( _res.has_value() ) {
+                    [me cancelPathEditingRestoreFocus:true];
+                    return;
+                }
+                if( nc::IsCancellation(_res.error()) )
+                    return;
+                const std::string reason = _res.error().LocalizedFailureReason();
+                NSString *const msg = reason.empty() ? NSLocalizedString(@"Folder not found", "Inline path bar error")
+                                                     : [NSString stringWithUTF8StdString:reason];
+                [me->m_View showPathEditError:msg];
+                NSBeep();
+            });
+        });
+}
+
 - (bool)cancelFullPathSelectionIfActive
 {
     if( !self.fullPathSelectionActive )
@@ -198,12 +343,13 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
 
 - (void)invalidate
 {
+    ++m_EditSession;
     [self removeOutsideClickMonitorIfNeeded];
 }
 
 - (void)refreshPathBarContent
 {
-    if( self.fullPathSelectionActive )
+    if( self.fullPathSelectionActive || self.pathEditingActive )
         return;
 
     NCPanelBreadcrumbsView *const breadcrumbs_view = m_View.breadcrumbsView;
@@ -239,14 +385,17 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
 
 - (void)handleOutsideMouseDownWhileFullPathSelection:(NSEvent *)event
 {
-    if( !self.fullPathSelectionActive )
+    if( !self.fullPathSelectionActive && !self.pathEditingActive )
         return;
 
     NSWindow *const event_window = event.window;
     if( event_window == nil )
         return;
     if( event_window != m_View.window ) {
-        [self cancelFullPathSelectionIfActive];
+        if( self.pathEditingActive )
+            [self cancelPathEditingRestoreFocus:false];
+        else
+            [self cancelFullPathSelectionIfActive];
         return;
     }
 
@@ -255,7 +404,10 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
     if( NSPointInRect(point, bar_in_window) )
         return;
 
-    [self cancelFullPathSelectionIfActive];
+    if( self.pathEditingActive )
+        [self cancelPathEditingRestoreFocus:false];
+    else
+        [self cancelFullPathSelectionIfActive];
 }
 
 - (void)beginFullPathSelection
@@ -271,15 +423,7 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
                                         font:(m_Font ?: [NSFont systemFontOfSize:13.])textColor
                                             :(m_TextColor ?: NSColor.textColor)];
 
-    __weak NCPanelPathBarController *weak_self = self;
-    m_OutsideClickMonitor =
-        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
-                                              handler:^NSEvent *(NSEvent *event) {
-                                                NCPanelPathBarController *const controller = weak_self;
-                                                if( controller != nil && controller.fullPathSelectionActive )
-                                                    [controller handleOutsideMouseDownWhileFullPathSelection:event];
-                                                return event;
-                                              }];
+    [self installOutsideClickMonitor];
 }
 
 - (void)endFullPathSelectionUI
@@ -291,7 +435,7 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
 
 - (nullable NSString *)posixPathForContextMenuAtPoint:(NSPoint)pointInBreadcrumbsCoords
 {
-    if( self.fullPathSelectionActive )
+    if( self.fullPathSelectionActive || self.pathEditingActive )
         return nil;
 
     NCPanelBreadcrumbsView *const breadcrumbs_view = m_View.breadcrumbsView;
@@ -321,15 +465,25 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
     [menu addItem:[NSMenuItem separatorItem]];
     add(NSLocalizedString(@"Copy Path", @"Path bar context: copy POSIX path"),
         nc::panel::NCPanelPathBarContextCommand::CopyPath);
+    if( self.editContextProvider && self.editNavigationHandler ) {
+        [menu addItem:[NSMenuItem separatorItem]];
+        add(NSLocalizedString(@"Edit Path…", @"Path bar context: edit path inline"),
+            nc::panel::NCPanelPathBarContextCommand::EditPath);
+    }
     return menu;
 }
 
 - (void)handleContextMenuItem:(NSMenuItem *)item
 {
+    const auto cmd = static_cast<nc::panel::NCPanelPathBarContextCommand>(item.tag);
+    if( cmd == nc::panel::NCPanelPathBarContextCommand::EditPath ) {
+        [self beginPathEditing];
+        return;
+    }
     NSString *const path = nc::objc_cast<NSString>(item.representedObject);
     if( path.length == 0 || !self.contextMenuAction )
         return;
-    self.contextMenuAction(path, static_cast<nc::panel::NCPanelPathBarContextCommand>(item.tag));
+    self.contextMenuAction(path, cmd);
 }
 
 - (void)activateOwningPanelIfNeeded
@@ -362,6 +516,11 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
 - (void)breadcrumbsViewDidRequestFullPathSelection:(NCPanelBreadcrumbsView *) [[maybe_unused]] view
 {
     [self beginFullPathSelection];
+}
+
+- (void)breadcrumbsViewDidClickEmptySpace:(NCPanelBreadcrumbsView *) [[maybe_unused]] view
+{
+    [self beginPathEditing];
 }
 
 @end

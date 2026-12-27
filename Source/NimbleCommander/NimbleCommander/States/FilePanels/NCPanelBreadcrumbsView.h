@@ -13,6 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)breadcrumbsView:(NCPanelBreadcrumbsView *)v didActivatePOSIXPath:(NSString *)path;
 - (void)breadcrumbsViewDidActivateCurrentSegment:(NCPanelBreadcrumbsView *)v;
 - (void)breadcrumbsViewDidRequestFullPathSelection:(NCPanelBreadcrumbsView *)v;
+@optional
+- (void)breadcrumbsViewDidClickEmptySpace:(NCPanelBreadcrumbsView *)v;
 @end
 
 /// Manual draw: layout and vertical centering are precomputed in rebuildLayout (see NCBreadcrumbTextLayout);

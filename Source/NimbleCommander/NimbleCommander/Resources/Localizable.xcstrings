@@ -2236,6 +2236,23 @@
         }
       }
     },
+    "Edit Path…": {
+      "comment": "Path bar context: edit path inline",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Path…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑路径…"
+          }
+        }
+      }
+    },
     "Empty directories": {
       "comment": "Synchronize Folders: option",
       "localizations": {
@@ -3033,6 +3050,23 @@
         }
       }
     },
+    "Folder not found": {
+      "comment": "Inline path bar error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder not found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到该文件夹"
+          }
+        }
+      }
+    },
     "Folders": {
       "extractionState": "manual",
       "localizations": {
@@ -3452,6 +3486,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无效的文件夹路径"
+          }
+        }
+      }
+    },
+    "Invalid path": {
+      "comment": "Inline path bar error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无效路径"
           }
         }
       }
@@ -4385,6 +4436,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "不包含"
+          }
+        }
+      }
+    },
+    "Not a folder": {
+      "comment": "Inline path bar error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not a folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不是文件夹"
           }
         }
       }

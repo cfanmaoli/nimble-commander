@@ -209,6 +209,13 @@ static bool IsDark(NSColor *_color);
     m_PathBarController.contextMenuAction = std::move(context_menu_action);
 }
 
+- (void)wirePathBarEditWithContextSource:(std::function<std::optional<nc::panel::PathBarEditContext>()>)context_source
+                       navigationHandler:(nc::panel::NCPanelPathBarEditNavigationHandler)navigation_handler
+{
+    m_PathBarController.editContextProvider = std::move(context_source);
+    m_PathBarController.editNavigationHandler = std::move(navigation_handler);
+}
+
 - (void)setupAppearance
 {
     NSFont *const font = m_Theme->Font();
@@ -393,6 +400,9 @@ static bool IsDark(NSColor *_color);
     [self willChangeValueForKey:@"searchPrompt"];
     m_SearchPrompt = searchPrompt.length ? searchPrompt : nil;
     [self didChangeValueForKey:@"searchPrompt"];
+
+    if( m_SearchPrompt != nil )
+        [m_PathBarController cancelPathEditingRestoreFocus:false];
 
     m_SearchTextField.stringValue = m_SearchPrompt ? m_SearchPrompt : @"";
     [m_SearchTextField invalidateIntrinsicContentSize];
@@ -601,6 +611,10 @@ static bool IsDark(NSColor *_color);
 {
     if( m_SearchPrompt != nil ) {
         [self onSearchFieldDiscardButton:m_SearchTextField];
+        return;
+    }
+
+    if( [m_PathBarController cancelPathEditingRestoreFocus:true] ) {
         return;
     }
 

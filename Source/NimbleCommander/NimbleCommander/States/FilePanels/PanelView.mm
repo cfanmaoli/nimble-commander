@@ -5,7 +5,11 @@
 #include <Utility/MIMResponder.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
+#include <Base/CommonPaths.h>
 #include <Base/UnorderedUtil.h>
+#include <Base/dispatch_cpp.h>
+#include <NimbleCommander/Bootstrap/NativeVFSHostInstance.h>
+#include "Helpers/PathBarEditing.h"
 #include "PanelViewLayoutSupport.h"
 #include <Panel/PanelData.h>
 #include <Panel/Log.h>
@@ -1736,6 +1740,41 @@ static __weak PanelView *&ActiveShieldPanelView() noexcept
         contextMenuAction:[weak_self](NSString *path, nc::panel::NCPanelPathBarContextCommand cmd) {
             if( PanelView *const s = weak_self )
                 [s handlePathBarContextMenuCommand:cmd forPath:path];
+        }];
+    [m_HeaderView wirePathBarEditWithContextSource:[weak_self]() -> std::optional<nc::panel::PathBarEditContext> {
+        PanelView *const s = weak_self;
+        if( s == nil )
+            return std::nullopt;
+        PanelController *const pc = s.controller;
+        if( pc == nil || !pc.isUniform )
+            return std::nullopt;
+        const auto host = pc.vfs;
+        if( !host )
+            return std::nullopt;
+        return nc::panel::PathBarEditContext{
+            .home = nc::base::CommonPaths::Home(),
+            .cwd = pc.currentDirectoryPath,
+            .is_native_fs = host->IsNativeFS(),
+            .dot_segment_policy = nc::panel::PathBarDotSegmentPolicyForHost(host.get()),
+        };
+    }
+        navigationHandler:[weak_self](const std::string &path,
+                                      std::function<void(const std::expected<void, nc::Error> &)> completion) {
+            PanelView *const s = weak_self;
+            PanelController *const pc = s ? s.controller : nil;
+            if( pc == nil ) {
+                if( completion )
+                    completion(std::unexpected(nc::Error{nc::Error::POSIX, ENOENT}));
+                return;
+            }
+            auto req = std::make_shared<nc::panel::DirectoryChangeRequest>();
+            req->RequestedDirectory = path;
+            req->VFS = pc.isUniform ? pc.vfs : nc::bootstrap::NativeVFSHostInstance().SharedPtr();
+            req->PerformAsynchronous = true;
+            req->InitiatedByUser = true;
+            if( completion )
+                req->LoadingResultCallback = std::move(completion);
+            [pc GoToDirWithContext:req];
         }];
 }
 

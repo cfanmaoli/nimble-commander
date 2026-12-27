@@ -72,6 +72,13 @@ static const CGFloat kNCPathScrollFallbackLinePixels = 16.;
     NCPanelBreadcrumbsView *m_Breadcrumbs;
     NCPathScrollView *m_PathScrollView;
     NSTextView *m_PathTextView;
+    NSView *m_EditContainer;
+    NSTextField *m_EditTextField;
+    NSTextField *m_EditErrorLabel;
+    NSButton *m_EditCancelButton;
+    NSString *m_LastEditErrorMessage;
+    bool m_PathEditingActive;
+    uint64_t m_EditViewSession;
     NSDictionary<NSAttributedStringKey, id> *m_DefaultSelectedTextAttributes;
     uint64_t m_SelectionSession; // bumped on every entry into the full-path selection
     NSColor *m_DefaultInsertionPointColor;
@@ -79,9 +86,16 @@ static const CGFloat kNCPathScrollFallbackLinePixels = 16.;
 
 @synthesize breadcrumbsView = m_Breadcrumbs;
 @synthesize pathTextView = m_PathTextView;
+@synthesize editTextField = m_EditTextField;
+@synthesize editCancelButton = m_EditCancelButton;
+@synthesize editErrorLabel = m_EditErrorLabel;
 @synthesize fullPathSelectionActive = _fullPathSelectionActive;
+@synthesize pathEditingActive = m_PathEditingActive;
+@synthesize lastEditErrorMessage = m_LastEditErrorMessage;
 @synthesize onCancelFullPathSelection = _onCancelFullPathSelection;
 @synthesize onFullPathTextResigned = _onFullPathTextResigned;
+@synthesize onCommitPathEdit = _onCommitPathEdit;
+@synthesize onCancelPathEdit = _onCancelPathEdit;
 @synthesize selectionSession = m_SelectionSession;
 
 - (instancetype)initWithFrame:(NSRect)frameRect
@@ -141,7 +155,62 @@ static const CGFloat kNCPathScrollFallbackLinePixels = 16.;
         m_PathScrollView.horizontalLineScroll =
             [m_PathTextView.layoutManager defaultLineHeightForFont:[NSFont systemFontOfSize:13.]];
 
+        m_EditContainer = [[NSView alloc] initWithFrame:NSZeroRect];
+        m_EditContainer.translatesAutoresizingMaskIntoConstraints = NO;
+        m_EditContainer.wantsLayer = YES;
+        m_EditContainer.layer.cornerRadius = 4.0;
+        m_EditContainer.layer.borderWidth = 1.0;
+        m_EditContainer.hidden = YES;
+
+        m_EditTextField = [[NSTextField alloc] initWithFrame:NSZeroRect];
+        m_EditTextField.translatesAutoresizingMaskIntoConstraints = NO;
+        m_EditTextField.bordered = NO;
+        m_EditTextField.bezeled = NO;
+        m_EditTextField.drawsBackground = NO;
+        m_EditTextField.editable = YES;
+        m_EditTextField.selectable = YES;
+        m_EditTextField.focusRingType = NSFocusRingTypeNone;
+        m_EditTextField.alignment = NSTextAlignmentLeft;
+        m_EditTextField.maximumNumberOfLines = 1;
+        m_EditTextField.lineBreakMode = NSLineBreakByTruncatingHead;
+        m_EditTextField.cell.wraps = NO;
+        m_EditTextField.cell.scrollable = YES;
+        m_EditTextField.delegate = self;
+        [m_EditTextField setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [m_EditTextField setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+        m_EditErrorLabel = [NSTextField labelWithString:@""];
+        m_EditErrorLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        m_EditErrorLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
+        m_EditErrorLabel.textColor = NSColor.systemRedColor;
+        m_EditErrorLabel.maximumNumberOfLines = 1;
+        m_EditErrorLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        m_EditErrorLabel.hidden = YES;
+        [m_EditErrorLabel setContentHuggingPriority:NSLayoutPriorityRequired
+                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [m_EditErrorLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh
+                                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+        m_EditCancelButton = [[NSButton alloc] initWithFrame:NSZeroRect];
+        m_EditCancelButton.translatesAutoresizingMaskIntoConstraints = NO;
+        m_EditCancelButton.image = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill"
+                                             accessibilityDescription:NSLocalizedString(@"Cancel", "")];
+        m_EditCancelButton.imageScaling = NSImageScaleProportionallyDown;
+        m_EditCancelButton.bordered = NO;
+        m_EditCancelButton.refusesFirstResponder = YES;
+        m_EditCancelButton.toolTip = NSLocalizedString(@"Cancel", "");
+        m_EditCancelButton.target = self;
+        m_EditCancelButton.action = @selector(onEditCancelClicked:);
+
+        [m_EditContainer addSubview:m_EditTextField];
+        [m_EditContainer addSubview:m_EditErrorLabel];
+        [m_EditContainer addSubview:m_EditCancelButton];
+        [self addSubview:m_EditContainer];
+
         self.fullPathSelectionActive = false;
+        m_PathEditingActive = false;
 
         [NSLayoutConstraint activateConstraints:@[
             [m_Breadcrumbs.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
@@ -152,7 +221,26 @@ static const CGFloat kNCPathScrollFallbackLinePixels = 16.;
             [m_PathScrollView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
             [m_PathScrollView.topAnchor constraintEqualToAnchor:self.topAnchor],
             [m_PathScrollView.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+
+            [m_EditContainer.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:2.0],
+            [m_EditContainer.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-2.0],
+            [m_EditContainer.topAnchor constraintEqualToAnchor:self.topAnchor constant:1.0],
+            [m_EditContainer.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-1.0],
+
+            [m_EditTextField.leadingAnchor constraintEqualToAnchor:m_EditContainer.leadingAnchor constant:6.0],
+            [m_EditTextField.centerYAnchor constraintEqualToAnchor:m_EditContainer.centerYAnchor],
+
+            [m_EditErrorLabel.leadingAnchor constraintEqualToAnchor:m_EditTextField.trailingAnchor constant:6.0],
+            [m_EditErrorLabel.centerYAnchor constraintEqualToAnchor:m_EditContainer.centerYAnchor],
+            [m_EditErrorLabel.widthAnchor constraintLessThanOrEqualToConstant:160.0],
+
+            [m_EditCancelButton.leadingAnchor constraintEqualToAnchor:m_EditErrorLabel.trailingAnchor constant:4.0],
+            [m_EditCancelButton.trailingAnchor constraintEqualToAnchor:m_EditContainer.trailingAnchor constant:-4.0],
+            [m_EditCancelButton.centerYAnchor constraintEqualToAnchor:m_EditContainer.centerYAnchor],
+            [m_EditCancelButton.widthAnchor constraintEqualToConstant:15.0],
+            [m_EditCancelButton.heightAnchor constraintEqualToConstant:15.0],
         ]];
+        [self updateEditBorderColors];
     }
     return self;
 }
@@ -270,8 +358,127 @@ static const CGFloat kNCPathScrollFallbackLinePixels = 16.;
 {
     // Cleared first, so that the resign caused by hiding the text view is not reported as a focus loss.
     self.fullPathSelectionActive = false;
-    m_Breadcrumbs.hidden = NO;
     m_PathScrollView.hidden = YES;
+    if( !m_PathEditingActive )
+        m_Breadcrumbs.hidden = NO;
+}
+
+- (void)updateEditBorderColors
+{
+    const bool has_error = m_LastEditErrorMessage.length > 0;
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      m_EditContainer.layer.backgroundColor = [NSColor.textBackgroundColor colorWithAlphaComponent:0.92].CGColor;
+      NSColor *const border =
+          has_error ? NSColor.systemRedColor : [NSColor.controlAccentColor colorWithAlphaComponent:0.75];
+      m_EditContainer.layer.borderColor = border.CGColor;
+    }];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self updateEditBorderColors];
+}
+
+- (void)applyEditThemeFont:(NSFont *)font textColor:(NSColor *) [[maybe_unused]] textColor
+{
+    m_EditTextField.font = font ?: [NSFont systemFontOfSize:13.];
+    m_EditTextField.textColor = NSColor.textColor;
+    m_EditCancelButton.contentTintColor = NSColor.secondaryLabelColor;
+    [self updateEditBorderColors];
+}
+
+- (void)enterPathEditingWithString:(NSString *)path font:(NSFont *)font textColor:(NSColor *)textColor
+{
+    ++m_EditViewSession;
+    m_PathEditingActive = true;
+    self.fullPathSelectionActive = false;
+    m_Breadcrumbs.hidden = YES;
+    m_PathScrollView.hidden = YES;
+    m_EditContainer.hidden = NO;
+    [self clearPathEditError];
+    m_EditTextField.stringValue = path ?: @"";
+    [self applyEditThemeFont:font textColor:textColor];
+
+    if( [self.window makeFirstResponder:m_EditTextField] ) {
+        if( NSText *const editor = m_EditTextField.currentEditor )
+            [editor selectAll:nil];
+    }
+}
+
+- (void)exitPathEditing
+{
+    ++m_EditViewSession;
+    m_PathEditingActive = false;
+    [self clearPathEditError];
+    m_EditContainer.hidden = YES;
+    if( !self.fullPathSelectionActive )
+        m_Breadcrumbs.hidden = NO;
+}
+
+- (void)showPathEditError:(NSString *)message
+{
+    m_LastEditErrorMessage = [message copy];
+    m_EditErrorLabel.stringValue = m_LastEditErrorMessage ?: @"";
+    m_EditErrorLabel.hidden = (m_LastEditErrorMessage.length == 0);
+    [self updateEditBorderColors];
+}
+
+- (void)clearPathEditError
+{
+    m_LastEditErrorMessage = nil;
+    m_EditErrorLabel.stringValue = @"";
+    m_EditErrorLabel.hidden = YES;
+    [self updateEditBorderColors];
+}
+
+- (void)onEditCancelClicked:(id) [[maybe_unused]] _sender
+{
+    if( self.onCancelPathEdit )
+        self.onCancelPathEdit(true);
+}
+
+- (void)controlTextDidChange:(NSNotification *)_obj
+{
+    if( _obj.object == m_EditTextField && m_LastEditErrorMessage.length > 0 )
+        [self clearPathEditError];
+}
+
+- (void)controlTextDidEndEditing:(NSNotification *)_obj
+{
+    if( _obj.object != m_EditTextField || !m_PathEditingActive )
+        return;
+    const uint64_t session = m_EditViewSession;
+    __weak NCPanelPathBarView *weak_self = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NCPanelPathBarView *const me = weak_self;
+      if( me == nil || !me->m_PathEditingActive || me->m_EditViewSession != session )
+          return;
+      NSResponder *const fr = me.window.firstResponder;
+      if( fr == me->m_EditTextField || fr == me->m_EditTextField.currentEditor )
+          return;
+      if( me.onCancelPathEdit )
+          me.onCancelPathEdit(false);
+    });
+}
+
+- (BOOL)control:(NSControl *)_control textView:(NSTextView *)_textView doCommandBySelector:(SEL)_commandSelector
+{
+    if( _control != m_EditTextField )
+        return NO;
+    if( [_textView hasMarkedText] )
+        return NO;
+    if( _commandSelector == @selector(insertNewline:) ) {
+        if( self.onCommitPathEdit )
+            self.onCommitPathEdit(m_EditTextField.stringValue ?: @"");
+        return YES;
+    }
+    if( _commandSelector == @selector(cancelOperation:) ) {
+        if( self.onCancelPathEdit )
+            self.onCancelPathEdit(true);
+        return YES;
+    }
+    return NO;
 }
 
 - (BOOL)textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector

@@ -3,6 +3,7 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include "Helpers/PathBarEditing.h"
 #include "NCPanelPathBarTypes.h"
 #include "PanelViewHeaderTheme.h"
 #import "NCPanelBreadcrumbsView.h"
@@ -16,11 +17,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) std::function<std::optional<nc::panel::PanelPathContext>()> directoryContextProvider;
 @property(nonatomic) std::function<void(const std::string &)> navigateToVFSPathCallback;
 @property(nonatomic) nc::panel::NCPanelPathBarContextMenuAction contextMenuAction;
+@property(nonatomic) std::function<std::optional<nc::panel::PathBarEditContext>()> editContextProvider;
+@property(nonatomic) nc::panel::NCPanelPathBarEditNavigationHandler editNavigationHandler;
 @property(nonatomic, readonly) bool fullPathSelectionActive;
+@property(nonatomic, readonly) bool pathEditingActive;
 
 - (instancetype)init;
 - (void)applyTheme:(const nc::panel::HeaderTheme &)theme active:(bool)active;
 - (void)setDisplayPath:(NSString *)displayPath;
+- (void)beginPathEditing;
+- (bool)cancelPathEditingRestoreFocus:(bool)restoreFocus;
 - (bool)cancelFullPathSelectionIfActive;
 - (void)invalidate;
 
