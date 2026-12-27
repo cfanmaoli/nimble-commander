@@ -248,14 +248,16 @@ private class TabBarItem: NSCollectionViewItem {
         super.viewDidLoad()
         view.wantsLayer = true
         view.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.target = self
-        installCloseButton()
         view.addSubview(titleField)
+        closeButton.target = self
         NSLayoutConstraint.activate([
+            closeButton.widthAnchor.constraint(equalToConstant: 16),
+            closeButton.heightAnchor.constraint(equalToConstant: 16),
             titleField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
             titleField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -22),
             titleField.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
+        installCloseButton()
     }
     
     public override var isSelected: Bool {
@@ -367,8 +369,6 @@ private class TabBarItem: NSCollectionViewItem {
         NSLayoutConstraint.activate([
             closeButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
             closeButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 16),
-            closeButton.heightAnchor.constraint(equalToConstant: 16),
         ])
     }
 
@@ -663,28 +663,30 @@ private class TabBarScrollView: NSScrollView {
         return contentView.bounds.origin.x < maxX - 0.5
     }
 
-    private func reconcileDocumentLayoutForVisibleRect() {
-        guard !isReconcilingScrollLayout, let doc = documentView else { return }
+    private func reconcileAfterScroll() {
+        guard !isReconcilingScrollLayout else { return }
         isReconcilingScrollLayout = true
         defer { isReconcilingScrollLayout = false }
-        let vis = doc.visibleRect
-        if !vis.isEmpty {
-            doc.prepareContent(in: vis)
+        updateEdgeFadeMask()
+        if let doc = documentView {
+            let vis = doc.visibleRect
+            if !vis.isEmpty {
+                doc.prepareContent(in: vis)
+            }
+            doc.layoutSubtreeIfNeeded()
         }
-        doc.layoutSubtreeIfNeeded()
+        onScrollBoundsChanged?()
     }
 
     override func reflectScrolledClipView(_ cView: NSClipView) {
         super.reflectScrolledClipView(cView)
         if cView === contentView {
-            reconcileDocumentLayoutForVisibleRect()
+            reconcileAfterScroll()
         }
     }
 
     @objc private func contentViewBoundsDidChange(_ note: Notification) {
         updateEdgeFadeMask()
-        reconcileDocumentLayoutForVisibleRect()
-        onScrollBoundsChanged?()
     }
 
     override func layout() {
@@ -704,7 +706,6 @@ private class TabBarScrollView: NSScrollView {
         if abs(contentView.bounds.origin.x - clamped) > 0.1 {
             contentView.scroll(to: NSPoint(x: clamped, y: 0))
             reflectScrolledClipView(contentView)
-            reconcileDocumentLayoutForVisibleRect()
         }
         updateEdgeFadeMask()
     }

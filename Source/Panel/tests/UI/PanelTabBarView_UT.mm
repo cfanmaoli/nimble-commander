@@ -590,30 +590,45 @@ TEST_CASE(PREFIX "rapid consecutive close clicks on overflowing tabs keep close 
         }
     };
 
-    // 1. 15 overflowing tabs, rightmost T14 selected, 9 rapid clicks (clickCount 1..9) at T14's close button.
+    // 1. 40 overflowing tabs, rightmost T39 selected, 30 rapid clicks (clickCount 1..30) across repeated cell reuse:
+    //    must close all 30 tabs without accumulating Auto Layout constraints or gesture recognizers.
     @autoreleasepool {
         TabBarFixture fx(624.0);
         order_silently(fx.window);
         NSScrollView *const sv = FindFirstScrollView(fx.bar);
+        NSCollectionView *const cv = FindFirstCollectionView(fx.bar);
         REQUIRE(sv != nil);
-        NSMutableArray<NSTabViewItem *> *const items = reset_tabs(fx, 15, 14);
+        REQUIRE(cv != nil);
+        NSMutableArray<NSTabViewItem *> *const items = reset_tabs(fx, 40, 39);
         REQUIRE(fx.bar.overflowTabsButton.hidden == NO);
-        NSButton *const btn14 = [fx.bar closeButtonOfTabViewItem:items[14]];
-        REQUIRE(btn14 != nil);
-        const NSPoint pt = center_in_window(btn14);
+        NSButton *const btn39 = [fx.bar closeButtonOfTabViewItem:items[39]];
+        REQUIRE(btn39 != nil);
+        REQUIRE(btn39.superview != nil);
+        const NSUInteger initial_btn_constraints = btn39.constraints.count;
+        const NSUInteger initial_cell_constraints = btn39.superview.constraints.count;
+        const NSPoint pt = center_in_window(btn39);
         send_enter_moved(sv, fx.window, pt);
-        REQUIRE(btn14.hidden == NO);
-        CHECK(btn14.frame.size.width == Catch::Approx(16.0).margin(0.1));
-        CHECK(btn14.frame.size.height == Catch::Approx(16.0).margin(0.1));
+        REQUIRE(btn39.hidden == NO);
+        CHECK(btn39.frame.size.width == Catch::Approx(16.0).margin(0.1));
+        CHECK(btn39.frame.size.height == Catch::Approx(16.0).margin(0.1));
         NSTimeInterval ts = NSProcessInfo.processInfo.systemUptime;
         NSInteger ev_num = 1;
-        click_rapidly(fx, pt, 9, 1, ts, ev_num);
-        CHECK(fx.bar.numberOfTabViewItems == 6);
-        CHECK(fx.bar.selectedTabViewItem == items[5]);
-        NSButton *const btn5 = [fx.bar closeButtonOfTabViewItem:items[5]];
-        REQUIRE(btn5 != nil);
-        CHECK(btn5.frame.size.width == Catch::Approx(16.0).margin(0.1));
-        CHECK(btn5.frame.size.height == Catch::Approx(16.0).margin(0.1));
+        click_rapidly(fx, pt, 30, 1, ts, ev_num);
+        CHECK(fx.bar.numberOfTabViewItems == 10);
+        CHECK(fx.bar.selectedTabViewItem == items[9]);
+        NSButton *const btn9 = [fx.bar closeButtonOfTabViewItem:items[9]];
+        REQUIRE(btn9 != nil);
+        CHECK(btn9.frame.size.width == Catch::Approx(16.0).margin(0.1));
+        CHECK(btn9.frame.size.height == Catch::Approx(16.0).margin(0.1));
+        for( NSCollectionViewItem *vis in cv.visibleItems ) {
+            CHECK(vis.view.constraints.count == initial_cell_constraints);
+            for( NSView *sub in vis.view.subviews ) {
+                if( [sub isKindOfClass:NSButton.class] ) {
+                    CHECK(sub.constraints.count == initial_btn_constraints);
+                    CHECK(sub.gestureRecognizers.count <= 1);
+                }
+            }
+        }
     }
 
     // 2. Left-edge T3 with T5 selected (scrolled to 360pt): no 18pt jump, rapid 4 clicks (clickCount 1..4) close
@@ -770,6 +785,41 @@ TEST_CASE(PREFIX "rapid consecutive close clicks on overflowing tabs keep close 
         send_window_events(fx.window, @[body_down, body_up]);
         CHECK(fx.bar.selectedTabViewItem == items[7]);
         CHECK(fx.bar.numberOfTabViewItems == 9);
+    }
+
+    // 6. Wheel scrolling on an ordered window materializes newly scrolled-in tabs and immediately reconciles hover.
+    @autoreleasepool {
+        TabBarFixture fx(624.0);
+        order_silently(fx.window);
+        NSScrollView *const sv = FindFirstScrollView(fx.bar);
+        NSCollectionView *const cv = FindFirstCollectionView(fx.bar);
+        REQUIRE(sv != nil);
+        REQUIRE(cv != nil);
+        NSMutableArray<NSTabViewItem *> *const items = reset_tabs(fx, 15, 0);
+        NSButton *const btn2 = [fx.bar closeButtonOfTabViewItem:items[2]];
+        REQUIRE(btn2 != nil);
+        REQUIRE(btn2.superview != nil);
+        const NSPoint hover_pt = center_in_window(btn2.superview);
+        send_enter_moved(sv, fx.window, hover_pt);
+        REQUIRE(btn2.hidden == NO);
+
+        const CGEventRef cg_wheel = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitLine, 1, -22);
+        REQUIRE(cg_wheel != nullptr);
+        NSEvent *const wheel_ev = [NSEvent eventWithCGEvent:cg_wheel];
+        CFRelease(cg_wheel);
+        REQUIRE(wheel_ev != nil);
+        [sv scrollWheel:wheel_ev];
+
+        CHECK(sv.contentView.bounds.origin.x > 400.0);
+        const NSPoint pt_in_cv = [cv convertPoint:hover_pt fromView:nil];
+        NSIndexPath *const hit_ip = [cv indexPathForItemAtPoint:pt_in_cv];
+        REQUIRE(hit_ip != nil);
+        REQUIRE(hit_ip.item >= 5);
+        for( NSIndexPath *vis_ip in cv.indexPathsForVisibleItems ) {
+            NSButton *const b = [fx.bar closeButtonOfTabViewItem:items[vis_ip.item]];
+            REQUIRE(b != nil);
+            CHECK(b.hidden == (vis_ip.item != hit_ip.item));
+        }
     }
 }
 
