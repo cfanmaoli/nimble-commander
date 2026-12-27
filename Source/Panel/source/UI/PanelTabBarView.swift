@@ -248,14 +248,10 @@ private class TabBarItem: NSCollectionViewItem {
         super.viewDidLoad()
         view.wantsLayer = true
         view.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(closeButton)
         closeButton.target = self
+        installCloseButton()
         view.addSubview(titleField)
         NSLayoutConstraint.activate([
-            closeButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
-            closeButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 16),
-            closeButton.heightAnchor.constraint(equalToConstant: 16),
             titleField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
             titleField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -22),
             titleField.centerYAnchor.constraint(equalTo: view.centerYAnchor),
@@ -366,8 +362,25 @@ private class TabBarItem: NSCollectionViewItem {
         titleField.stringValue = title
     }
     
+    private func installCloseButton() {
+        view.addSubview(closeButton)
+        NSLayoutConstraint.activate([
+            closeButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
+            closeButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 16),
+            closeButton.heightAnchor.constraint(equalToConstant: 16),
+        ])
+    }
+
     @objc private func closeTapped() {
         guard let tabViewItem = tabViewItem, let tabBarView = tabBarView else { return }
+        // Detach and reattach closeButton so AppKit's NSView._setWindow(nil) clears
+        // NSWindow's cached multi-click target (_lastLeftHit). Without this, rapid
+        // consecutive clicks (clickCount >= 2) at the same pixel after this cell is
+        // recycled or shifted by NSCollectionView are still routed to this button
+        // instead of hit-testing the next tab's close button under the cursor.
+        closeButton.removeFromSuperview()
+        installCloseButton()
         tabBarView.tabBarItemCloseButtonClicked(tabViewItem)
     }
     
@@ -546,6 +559,10 @@ private class CloseTabButton: NSButton {
         needsDisplay = true
     }
 
+    override var alignmentRectInsets: NSEdgeInsets {
+        return NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+    }
+
     override var acceptsFirstResponder: Bool {
         return false
     }
@@ -646,13 +663,27 @@ private class TabBarScrollView: NSScrollView {
         return contentView.bounds.origin.x < maxX - 0.5
     }
 
+    private func reconcileDocumentLayoutForVisibleRect() {
+        guard !isReconcilingScrollLayout, let doc = documentView else { return }
+        isReconcilingScrollLayout = true
+        defer { isReconcilingScrollLayout = false }
+        let vis = doc.visibleRect
+        if !vis.isEmpty {
+            doc.prepareContent(in: vis)
+        }
+        doc.layoutSubtreeIfNeeded()
+    }
+
+    override func reflectScrolledClipView(_ cView: NSClipView) {
+        super.reflectScrolledClipView(cView)
+        if cView === contentView {
+            reconcileDocumentLayoutForVisibleRect()
+        }
+    }
+
     @objc private func contentViewBoundsDidChange(_ note: Notification) {
         updateEdgeFadeMask()
-        if !isReconcilingScrollLayout {
-            isReconcilingScrollLayout = true
-            documentView?.layoutSubtreeIfNeeded()
-            isReconcilingScrollLayout = false
-        }
+        reconcileDocumentLayoutForVisibleRect()
         onScrollBoundsChanged?()
     }
 
@@ -673,11 +704,7 @@ private class TabBarScrollView: NSScrollView {
         if abs(contentView.bounds.origin.x - clamped) > 0.1 {
             contentView.scroll(to: NSPoint(x: clamped, y: 0))
             reflectScrolledClipView(contentView)
-            if !isReconcilingScrollLayout {
-                isReconcilingScrollLayout = true
-                documentView?.layoutSubtreeIfNeeded()
-                isReconcilingScrollLayout = false
-            }
+            reconcileDocumentLayoutForVisibleRect()
         }
         updateEdgeFadeMask()
     }
@@ -1322,6 +1349,10 @@ public class NCPanelTabBarView: NSView,
         }
         else {
             scrollView.clampHorizontalScrollOffset()
+        }
+        let vis = collectionView.visibleRect
+        if !vis.isEmpty {
+            collectionView.prepareContent(in: vis)
         }
         collectionView.layoutSubtreeIfNeeded()
     }

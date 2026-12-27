@@ -521,9 +521,29 @@ TEST_CASE(PREFIX "rapid consecutive close clicks on overflowing tabs keep close 
         return [_view convertPoint:NSMakePoint(NSMidX(b), NSMidY(b)) toView:nil];
     };
 
-    auto reset_10_tabs = [](TabBarFixture &_fx, int _selected_idx) {
+    auto order_silently = [](NSWindow *_win) {
+        _win.alphaValue = 0.0;
+        [_win orderBack:nil];
+    };
+
+    auto send_window_events = [](NSWindow *_win, NSArray<NSEvent *> *_events) {
+        REQUIRE(_events.count > 0);
+        for( NSUInteger i = _events.count; i > 1; --i ) {
+            [NSApp postEvent:_events[i - 1] atStart:YES];
+        }
+        [_win sendEvent:_events[0]];
+        const NSEventMask mask = NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
+        while( NSEvent *const remaining = [NSApp nextEventMatchingMask:mask
+                                                             untilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]
+                                                                inMode:NSDefaultRunLoopMode
+                                                               dequeue:YES] ) {
+            [_win sendEvent:remaining];
+        }
+    };
+
+    auto reset_tabs = [](TabBarFixture &_fx, int _count, int _selected_idx) {
         NSMutableArray<NSTabViewItem *> *const items = [NSMutableArray array];
-        for( int i = 0; i < 10; ++i )
+        for( int i = 0; i < _count; ++i )
             [items addObject:_fx.AddTab([NSString stringWithFormat:@"T%d", i])];
         [_fx.bar reloadTabs];
         [_fx.bar selectTabViewItem:items[_selected_idx]];
@@ -531,40 +551,79 @@ TEST_CASE(PREFIX "rapid consecutive close clicks on overflowing tabs keep close 
         return items;
     };
 
-    auto click_rapidly = [](TabBarFixture &_fx, NSPoint _pt, int _clicks) {
+    auto click_rapidly = [&send_window_events](TabBarFixture &_fx,
+                                               NSPoint _pt,
+                                               int _clicks,
+                                               int _start_click_count,
+                                               NSTimeInterval &_timestamp,
+                                               NSInteger &_event_number) {
         for( int c = 0; c < _clicks; ++c ) {
             NSView *const hit = [_fx.window.contentView hitTest:_pt];
             REQUIRE(hit != nil);
             REQUIRE([hit isKindOfClass:NSButton.class]);
             REQUIRE(hit.hidden == NO);
-            auto *const btn = static_cast<NSButton *>(hit);
-            [btn performClick:nil];
+            const NSInteger click_count = _start_click_count + c;
+            const NSTimeInterval down_ts = _timestamp;
+            const NSTimeInterval up_ts = _timestamp + 0.01;
+            _timestamp += 0.05;
+            NSEvent *const down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                                     location:_pt
+                                                modifierFlags:0
+                                                    timestamp:down_ts
+                                                 windowNumber:_fx.window.windowNumber
+                                                      context:nil
+                                                  eventNumber:_event_number++
+                                                   clickCount:click_count
+                                                     pressure:1.0f];
+            NSEvent *const up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                                   location:_pt
+                                              modifierFlags:0
+                                                  timestamp:up_ts
+                                               windowNumber:_fx.window.windowNumber
+                                                    context:nil
+                                                eventNumber:_event_number++
+                                                 clickCount:click_count
+                                                   pressure:0.0f];
+            REQUIRE(down != nil);
+            REQUIRE(up != nil);
+            send_window_events(_fx.window, @[down, up]);
         }
     };
 
-    // 1. Rightmost T9 selected, rapid 4 clicks at T9's close button.
+    // 1. 15 overflowing tabs, rightmost T14 selected, 9 rapid clicks (clickCount 1..9) at T14's close button.
     @autoreleasepool {
         TabBarFixture fx(624.0);
+        order_silently(fx.window);
         NSScrollView *const sv = FindFirstScrollView(fx.bar);
         REQUIRE(sv != nil);
-        NSMutableArray<NSTabViewItem *> *const items = reset_10_tabs(fx, 9);
+        NSMutableArray<NSTabViewItem *> *const items = reset_tabs(fx, 15, 14);
         REQUIRE(fx.bar.overflowTabsButton.hidden == NO);
-        NSButton *const btn9 = [fx.bar closeButtonOfTabViewItem:items[9]];
-        REQUIRE(btn9 != nil);
-        const NSPoint pt = center_in_window(btn9);
+        NSButton *const btn14 = [fx.bar closeButtonOfTabViewItem:items[14]];
+        REQUIRE(btn14 != nil);
+        const NSPoint pt = center_in_window(btn14);
         send_enter_moved(sv, fx.window, pt);
-        REQUIRE(btn9.hidden == NO);
-        click_rapidly(fx, pt, 4);
+        REQUIRE(btn14.hidden == NO);
+        CHECK(btn14.frame.size.width == Catch::Approx(16.0).margin(0.1));
+        CHECK(btn14.frame.size.height == Catch::Approx(16.0).margin(0.1));
+        NSTimeInterval ts = NSProcessInfo.processInfo.systemUptime;
+        NSInteger ev_num = 1;
+        click_rapidly(fx, pt, 9, 1, ts, ev_num);
         CHECK(fx.bar.numberOfTabViewItems == 6);
         CHECK(fx.bar.selectedTabViewItem == items[5]);
+        NSButton *const btn5 = [fx.bar closeButtonOfTabViewItem:items[5]];
+        REQUIRE(btn5 != nil);
+        CHECK(btn5.frame.size.width == Catch::Approx(16.0).margin(0.1));
+        CHECK(btn5.frame.size.height == Catch::Approx(16.0).margin(0.1));
     }
 
-    // 2. Left-edge T3 with T5 selected (scrolled to 360pt): no 18pt jump, rapid 4 clicks close T3..T6.
+    // 2. Left-edge T3 with T5 selected (scrolled to 360pt): no 18pt jump, rapid 4 clicks (clickCount 1..4) close
+    // T3..T6.
     @autoreleasepool {
         TabBarFixture fx(624.0);
+        order_silently(fx.window);
         NSScrollView *const sv = FindFirstScrollView(fx.bar);
         REQUIRE(sv != nil);
-        NSMutableArray<NSTabViewItem *> *const items = reset_10_tabs(fx, 5);
+        NSMutableArray<NSTabViewItem *> *const items = reset_tabs(fx, 10, 5);
         [sv.contentView scrollToPoint:NSMakePoint(360.0, 0.0)];
         [sv reflectScrolledClipView:sv.contentView];
         FlushLayout(fx.window, fx.bar);
@@ -574,11 +633,13 @@ TEST_CASE(PREFIX "rapid consecutive close clicks on overflowing tabs keep close 
         const NSPoint pt = center_in_window(btn3);
         send_enter_moved(sv, fx.window, pt);
         REQUIRE(btn3.hidden == NO);
-        click_rapidly(fx, pt, 2);
+        NSTimeInterval ts = NSProcessInfo.processInfo.systemUptime;
+        NSInteger ev_num = 100;
+        click_rapidly(fx, pt, 2, 1, ts, ev_num);
         CHECK(sv.contentView.bounds.origin.x == Catch::Approx(360.0).margin(0.5));
-        click_rapidly(fx, pt, 1);
+        click_rapidly(fx, pt, 1, 3, ts, ev_num);
         CHECK(sv.contentView.bounds.origin.x == Catch::Approx(240.0).margin(0.5));
-        click_rapidly(fx, pt, 1);
+        click_rapidly(fx, pt, 1, 4, ts, ev_num);
         CHECK(fx.bar.numberOfTabViewItems == 6);
         CHECK(fx.bar.selectedTabViewItem == items[1]);
         CHECK(sv.contentView.bounds.origin.x == Catch::Approx(120.0).margin(0.5));
@@ -587,9 +648,10 @@ TEST_CASE(PREFIX "rapid consecutive close clicks on overflowing tabs keep close 
     // 3. Non-selected T9 with T0 selected while scrolled right: T0 stays selected, no jump to 0.
     @autoreleasepool {
         TabBarFixture fx(624.0);
+        order_silently(fx.window);
         NSScrollView *const sv = FindFirstScrollView(fx.bar);
         REQUIRE(sv != nil);
-        NSMutableArray<NSTabViewItem *> *const items = reset_10_tabs(fx, 0);
+        NSMutableArray<NSTabViewItem *> *const items = reset_tabs(fx, 10, 0);
         const CGFloat max_x = 1200.0 - sv.contentView.bounds.size.width;
         [sv.contentView scrollToPoint:NSMakePoint(max_x, 0.0)];
         [sv reflectScrolledClipView:sv.contentView];
@@ -599,27 +661,115 @@ TEST_CASE(PREFIX "rapid consecutive close clicks on overflowing tabs keep close 
         const NSPoint pt = center_in_window(btn9);
         send_enter_moved(sv, fx.window, pt);
         REQUIRE(btn9.hidden == NO);
-        click_rapidly(fx, pt, 4);
+        NSTimeInterval ts = NSProcessInfo.processInfo.systemUptime;
+        NSInteger ev_num = 200;
+        click_rapidly(fx, pt, 4, 1, ts, ev_num);
         CHECK(fx.bar.numberOfTabViewItems == 6);
         CHECK(fx.bar.selectedTabViewItem == items[0]);
         CHECK(sv.contentView.bounds.origin.x > 100.0);
     }
 
-    // 4. First T0 selected (visX = 0), rapid 4 clicks at T0's close button.
+    // 4. First T0 selected (visX = 0), rapid 4 clicks (clickCount 1..4) at T0's close button.
     @autoreleasepool {
         TabBarFixture fx(624.0);
+        order_silently(fx.window);
         NSScrollView *const sv = FindFirstScrollView(fx.bar);
         REQUIRE(sv != nil);
-        NSMutableArray<NSTabViewItem *> *const items = reset_10_tabs(fx, 0);
+        NSMutableArray<NSTabViewItem *> *const items = reset_tabs(fx, 10, 0);
         REQUIRE(sv.contentView.bounds.origin.x == Catch::Approx(0.0).margin(0.5));
         NSButton *const btn0 = [fx.bar closeButtonOfTabViewItem:items[0]];
         REQUIRE(btn0 != nil);
         const NSPoint pt = center_in_window(btn0);
         send_enter_moved(sv, fx.window, pt);
         REQUIRE(btn0.hidden == NO);
-        click_rapidly(fx, pt, 4);
+        NSTimeInterval ts = NSProcessInfo.processInfo.systemUptime;
+        NSInteger ev_num = 300;
+        click_rapidly(fx, pt, 4, 1, ts, ev_num);
         CHECK(fx.bar.numberOfTabViewItems == 6);
         CHECK(fx.bar.selectedTabViewItem == items[4]);
+    }
+
+    // 5. Press on close button (cc=1) and drag out cancels; immediate cc=2 closes; body click selects tab.
+    @autoreleasepool {
+        TabBarFixture fx(624.0);
+        order_silently(fx.window);
+        NSScrollView *const sv = FindFirstScrollView(fx.bar);
+        REQUIRE(sv != nil);
+        NSMutableArray<NSTabViewItem *> *const items = reset_tabs(fx, 10, 9);
+        NSButton *const btn9 = [fx.bar closeButtonOfTabViewItem:items[9]];
+        REQUIRE(btn9 != nil);
+        const NSPoint pt = center_in_window(btn9);
+        const NSPoint pt_out = NSMakePoint(pt.x + 50.0, pt.y);
+        send_enter_moved(sv, fx.window, pt);
+        REQUIRE(btn9.hidden == NO);
+
+        NSTimeInterval ts = NSProcessInfo.processInfo.systemUptime;
+        NSInteger ev_num = 400;
+        NSEvent *const drag_down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                                      location:pt
+                                                 modifierFlags:0
+                                                     timestamp:ts
+                                                  windowNumber:fx.window.windowNumber
+                                                       context:nil
+                                                   eventNumber:ev_num++
+                                                    clickCount:1
+                                                      pressure:1.0f];
+        NSEvent *const drag_move = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                                                      location:pt_out
+                                                 modifierFlags:0
+                                                     timestamp:ts + 0.01
+                                                  windowNumber:fx.window.windowNumber
+                                                       context:nil
+                                                   eventNumber:ev_num++
+                                                    clickCount:1
+                                                      pressure:1.0f];
+        NSEvent *const drag_up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                                    location:pt_out
+                                               modifierFlags:0
+                                                   timestamp:ts + 0.02
+                                                windowNumber:fx.window.windowNumber
+                                                     context:nil
+                                                 eventNumber:ev_num++
+                                                  clickCount:1
+                                                    pressure:0.0f];
+        REQUIRE(drag_down != nil);
+        REQUIRE(drag_move != nil);
+        REQUIRE(drag_up != nil);
+        send_window_events(fx.window, @[drag_down, drag_move, drag_up]);
+        CHECK(fx.bar.numberOfTabViewItems == 10);
+
+        ts += 0.06;
+        click_rapidly(fx, pt, 1, 2, ts, ev_num);
+        CHECK(fx.bar.numberOfTabViewItems == 9);
+
+        NSButton *const btn7 = [fx.bar closeButtonOfTabViewItem:items[7]];
+        REQUIRE(btn7 != nil);
+        REQUIRE(btn7.superview != nil);
+        const NSPoint body_pt = center_in_window(btn7.superview);
+        send_enter_moved(sv, fx.window, body_pt);
+        NSEvent *const body_down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                                      location:body_pt
+                                                 modifierFlags:0
+                                                     timestamp:ts + 0.05
+                                                  windowNumber:fx.window.windowNumber
+                                                       context:nil
+                                                   eventNumber:ev_num++
+                                                    clickCount:1
+                                                      pressure:1.0f];
+        NSEvent *const body_up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                                    location:body_pt
+                                               modifierFlags:0
+                                                   timestamp:ts + 0.06
+                                                windowNumber:fx.window.windowNumber
+                                                     context:nil
+                                                 eventNumber:ev_num++
+                                                  clickCount:1
+                                                    pressure:0.0f];
+        REQUIRE(body_down != nil);
+        REQUIRE(body_up != nil);
+        send_window_events(fx.window, @[body_down, body_up]);
+        CHECK(fx.bar.selectedTabViewItem == items[7]);
+        CHECK(fx.bar.numberOfTabViewItems == 9);
     }
 }
 
