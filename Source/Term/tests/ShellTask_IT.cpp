@@ -1788,3 +1788,46 @@ TEST_CASE(PREFIX "drains remaining PTY output before reporting shell death")
     shell.SetOnStateChange({});
     shell.SetOnPwdPrompt({});
 }
+
+TEST_CASE(PREFIX "SetOnStateChange callback is invoked unlocked and ChDir waits for target cwd before Shell state")
+{
+    const TempTestDir dir;
+    const auto sub = std::filesystem::canonical(dir.directory) / "sub";
+    std::filesystem::create_directory(sub);
+
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    shell.SetShellPath("/bin/bash");
+    shell.AddCustomShellArgument("bash");
+    shell.AddCustomShellArgument("--norc");
+
+    std::atomic_bool chdir_started{false};
+    std::atomic_bool saw_shell_after_chdir{false};
+    std::atomic_bool saw_target_cwd_on_shell_state{false};
+    std::atomic_bool saw_inactive_reentrant_ok{false};
+    shell.SetOnStateChange([&](TaskState _state) {
+        // Re-entering lock-acquiring ShellTask methods from on_state_changed must never deadlock.
+        const std::string cwd = shell.CWD();
+        [[maybe_unused]] const bool idle = shell.IsAtIdlePrompt();
+        if( _state == TaskState::Shell && chdir_started.load(std::memory_order_acquire) ) {
+            saw_target_cwd_on_shell_state.store(shell.IsCurrentWD(sub.native()) && !cwd.empty(),
+                                                std::memory_order_release);
+            saw_shell_after_chdir.store(true, std::memory_order_release);
+        }
+        if( _state == TaskState::Inactive ) {
+            shell.ResizeWindow(100, 30);
+            saw_inactive_reentrant_ok.store(true, std::memory_order_release);
+        }
+    });
+
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+
+    chdir_started.store(true, std::memory_order_release);
+    REQUIRE(shell.ChDir(sub));
+    REQUIRE(WaitFor([&] { return saw_shell_after_chdir.load(std::memory_order_acquire); }, 5s));
+    CHECK(saw_target_cwd_on_shell_state.load(std::memory_order_acquire));
+
+    shell.Terminate();
+    CHECK(saw_inactive_reentrant_ok.load(std::memory_order_acquire));
+}

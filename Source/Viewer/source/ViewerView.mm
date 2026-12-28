@@ -489,6 +489,11 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
 - (void)setMode:(nc::viewer::ViewMode)_mode
 {
     using namespace nc::viewer;
+    if( !m_Data || !m_File ) {
+        if( m_Footer.mode != self.mode )
+            m_Footer.mode = self.mode;
+        return;
+    }
     if( _mode == ViewMode::Text && [m_View isKindOfClass:NCViewerTextModeView.class] )
         return;
     if( _mode == ViewMode::Hex && [m_View isKindOfClass:NCViewerHexModeView.class] )

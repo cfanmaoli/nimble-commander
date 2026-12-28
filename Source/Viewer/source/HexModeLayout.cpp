@@ -398,7 +398,7 @@ HexModeLayout::HitPart HexModeLayout::HitTest(double _x) const
 
 int HexModeLayout::RowIndexFromYCoordinate(const double _y) const
 {
-    if( _y < RowOriginY() )
+    if( _y < m_HeaderHeight )
         return -1;
     if( _y >= CGRectGetMaxY(BodyRect()) )
         return m_Frame->NumberOfRows();
@@ -422,8 +422,7 @@ std::pair<int, int> HexModeLayout::VisibleRows() const noexcept
         return static_cast<int>(
             std::clamp(static_cast<double>(m_ScrollOffset.row) + relative, 0., static_cast<double>(count)));
     };
-    const double first_y = std::max(CGRectGetMinY(body), RowOriginY());
-    const auto first = clamp_row(std::floor(relative_row(first_y)));
+    const auto first = clamp_row(std::floor(relative_row(CGRectGetMinY(body))));
     const auto end = CGRectIsEmpty(body) ? first : clamp_row(std::ceil(relative_row(CGRectGetMaxY(body))));
     return {first, end};
 }
@@ -433,7 +432,7 @@ std::optional<int> HexModeLayout::VisibleBoundaryRowForY(double _y) const noexce
     const auto body = BodyRect();
     // A drag above or below the body goes to the first or past-the-last
     // visible row boundary, independent of x. Inside the body, use the actual hit.
-    if( _y < RowOriginY() )
+    if( _y < CGRectGetMinY(body) )
         return VisibleRows().first;
     if( _y >= CGRectGetMaxY(body) )
         return VisibleRows().second;

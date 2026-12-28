@@ -221,15 +221,22 @@ static const auto g_CloseWindowTitle = NSLocalizedString(@"Close Window", "Menu 
                     // performActionForItemAtIndex:.
                     if( NSMenu *const parent = item.menu ) {
                         [parent update];
-                        if( const long idx = [parent indexOfItem:item]; idx >= 0 ) {
-                            if( item.isEnabled ) {
-                                // Finally, perform the action.
-                                [parent performActionForItemAtIndex:idx];
-                            }
-                            else {
-                                NSBeep();
-                            }
+                        NSMenuItem *resolved_item = item;
+                        NSInteger idx = [parent indexOfItem:resolved_item];
+                        if( idx < 0 ) {
+                            resolved_item = [parent itemWithTag:action_tag];
+                            idx = resolved_item != nil ? [parent indexOfItem:resolved_item] : -1;
                         }
+                        if( idx >= 0 && !resolved_item.isHiddenOrHasHiddenAncestor && resolved_item.isEnabled ) {
+                            // Finally, perform the action.
+                            [parent performActionForItemAtIndex:idx];
+                        }
+                        else {
+                            NSBeep();
+                        }
+                    }
+                    else {
+                        NSBeep();
                     }
 
                     return true; // We've handled the event.

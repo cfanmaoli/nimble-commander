@@ -1,14 +1,20 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
+#include <Base/dispatch_cpp.h>
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
 #include <Config/Json.h>
 #include <NimbleCommander/Core/ConfigBackedNetworkConnectionsManager.h>
+#include <NimbleCommander/Core/VFSInstanceManagerImpl.h>
+#include <NimbleCommander/States/FilePanels/PanelController.h>
+#include <NimbleCommander/States/FilePanels/PanelControllerPersistency.h>
 #include <NimbleCommander/States/FilePanels/PanelDataPersistency.h>
+#include <Panel/PanelData.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
 #include <Utility/NativeFSManagerImpl.h>
 #include <VFS/Native.h>
 #include <VFS/PS.h>
+#include <chrono>
 
 #define PREFIX "nc::panel::PanelDataPersistency "
 
@@ -163,4 +169,148 @@ TEST_CASE(PREFIX "encodes PSFS host info")
     const auto decoded = f.persistency.JSONToLocation(json);
     REQUIRE(decoded.has_value());
     CHECK(f.persistency.MakeFootprintString(*decoded) == f.persistency.MakeFootprintString(*loc));
+}
+
+@interface NCPersistencyCancelTestPanel : NSObject
+@property(nonatomic) uint64_t navigationEpoch;
+@property(nonatomic) int goToDirCalls;
+@property(nonatomic) std::function<void(const std::function<bool()> &)> capturedTask;
+@property(nonatomic) std::function<void()> deferredLoader;
+- (void)setPendingInitialLocation:(const nc::panel::PersistentLocation &)_location;
+- (void)setDeferredInitialLoad:(std::function<void()>)_loader location:(const nc::panel::PersistentLocation &)_location;
+- (void)commitCancelableLoadingTask:(std::function<void(const std::function<bool()> &_is_cancelled)>)_task;
+- (std::expected<void, nc::Error>)GoToDirWithContext:(std::shared_ptr<nc::panel::DirectoryChangeRequest>)_context;
+- (const nc::panel::data::Model &)data;
+@end
+
+@implementation NCPersistencyCancelTestPanel {
+    nc::panel::data::Model m_Data;
+}
+@synthesize navigationEpoch = _navigationEpoch;
+@synthesize goToDirCalls = _goToDirCalls;
+@synthesize capturedTask = _capturedTask;
+@synthesize deferredLoader = _deferredLoader;
+
+- (void)setPendingInitialLocation:(const nc::panel::PersistentLocation &) [[maybe_unused]] _location
+{
+}
+
+- (void)setDeferredInitialLoad:(std::function<void()>)_loader
+                      location:(const nc::panel::PersistentLocation &) [[maybe_unused]] _location
+{
+    self.deferredLoader = std::move(_loader);
+}
+
+- (void)commitCancelableLoadingTask:(std::function<void(const std::function<bool()> &_is_cancelled)>)_task
+{
+    self.capturedTask = std::move(_task);
+}
+
+- (std::expected<void, nc::Error>)GoToDirWithContext:(std::shared_ptr<nc::panel::DirectoryChangeRequest>)_context
+{
+    if( _context != nullptr && _context->LoadingResultEpoch )
+        *_context->LoadingResultEpoch = ++self.navigationEpoch;
+    else
+        ++self.navigationEpoch;
+    ++self.goToDirCalls;
+    return {};
+}
+
+- (const nc::panel::data::Model &)data
+{
+    return m_Data;
+}
+
+@end
+
+namespace {
+
+void DrainMainQueueForPersistencyTests()
+{
+    bool flushed = false;
+    dispatch_to_main_queue([&] { flushed = true; });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while( !flushed && std::chrono::steady_clock::now() < deadline )
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+}
+
+} // namespace
+
+TEST_CASE("nc::panel::ControllerStateJSONDecoder respects cancellation and navigationEpoch during async recovery")
+{
+    Fixture f;
+    nc::core::VFSInstanceManagerImpl vfs_mgr;
+    nc::panel::ControllerStateJSONDecoder decoder{f.fs_man, vfs_mgr, f.persistency};
+
+    const auto state = ParseJSON(R"({
+        "data": {
+            "hosts_v1": [ { "type": "psfs" } ],
+            "path": "/"
+        }
+    })");
+
+    SECTION("Active async recovery aborts when cancelled before or after VFS creation")
+    {
+        NCPersistencyCancelTestPanel *const panel = [[NCPersistencyCancelTestPanel alloc] init];
+        panel.navigationEpoch = 10;
+        decoder.Decode(state, static_cast<PanelController *>(static_cast<id>(panel)), true);
+        REQUIRE(panel.capturedTask != nullptr);
+
+        // Cancelled before CreateVFSFromLocation.
+        panel.capturedTask([] { return true; });
+        DrainMainQueueForPersistencyTests();
+        CHECK(panel.goToDirCalls == 0);
+
+        // Cancelled after CreateVFSFromLocation completes.
+        int checks = 0;
+        panel.capturedTask([&checks] { return ++checks >= 2; });
+        DrainMainQueueForPersistencyTests();
+        CHECK(panel.goToDirCalls == 0);
+    }
+
+    SECTION("Active async recovery ignores commit when navigationEpoch advanced before main-queue delivery")
+    {
+        NCPersistencyCancelTestPanel *const panel = [[NCPersistencyCancelTestPanel alloc] init];
+        panel.navigationEpoch = 20;
+        decoder.Decode(state, static_cast<PanelController *>(static_cast<id>(panel)), true);
+        REQUIRE(panel.capturedTask != nullptr);
+
+        // Recovery finishes and enqueues main-queue delivery, then an external open advances navigationEpoch.
+        panel.capturedTask([] { return false; });
+        panel.navigationEpoch = 21;
+        DrainMainQueueForPersistencyTests();
+        CHECK(panel.goToDirCalls == 0);
+    }
+
+    SECTION("Active async recovery commits when uncancelled and navigationEpoch unchanged")
+    {
+        NCPersistencyCancelTestPanel *const panel = [[NCPersistencyCancelTestPanel alloc] init];
+        panel.navigationEpoch = 30;
+        decoder.Decode(state, static_cast<PanelController *>(static_cast<id>(panel)), true);
+        REQUIRE(panel.capturedTask != nullptr);
+
+        panel.capturedTask([] { return false; });
+        DrainMainQueueForPersistencyTests();
+        CHECK(panel.goToDirCalls == 1);
+    }
+
+    SECTION("Deferred inactive tab recovery respects cancellation and navigationEpoch")
+    {
+        NCPersistencyCancelTestPanel *const panel = [[NCPersistencyCancelTestPanel alloc] init];
+        panel.navigationEpoch = 40;
+        decoder.Decode(state, static_cast<PanelController *>(static_cast<id>(panel)), false);
+        REQUIRE(panel.deferredLoader != nullptr);
+
+        panel.deferredLoader();
+        REQUIRE(panel.capturedTask != nullptr);
+
+        panel.capturedTask([] { return true; });
+        DrainMainQueueForPersistencyTests();
+        CHECK(panel.goToDirCalls == 0);
+
+        panel.capturedTask([] { return false; });
+        panel.navigationEpoch = 41;
+        DrainMainQueueForPersistencyTests();
+        CHECK(panel.goToDirCalls == 0);
+    }
 }

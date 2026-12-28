@@ -356,6 +356,14 @@ std::expected<std::optional<int>, Error> ChildProcess::WaitFor(const std::chrono
     }
 }
 
+void ChildProcess::CloseStdout() noexcept
+{
+    if( m_Fd >= 0 ) {
+        ::close(m_Fd);
+        m_Fd = -1;
+    }
+}
+
 void ChildProcess::Terminate() noexcept
 {
     Reset();
@@ -473,8 +481,10 @@ ReadLinesStatus ReadChildLines(ChildProcess &_process,
 
         const std::expected<size_t, Error> got = _process.Read(chunk.get(), kChunkSize, remaining);
         if( !got ) {
-            if( got.error() == nc::Error{nc::Error::POSIX, ETIMEDOUT} )
+            if( got.error() == nc::Error{nc::Error::POSIX, ETIMEDOUT} ) {
+                _process.Terminate();
                 return ReadLinesStatus::TimedOut;
+            }
             return ReadLinesStatus::Error;
         }
         if( *got == 0 )

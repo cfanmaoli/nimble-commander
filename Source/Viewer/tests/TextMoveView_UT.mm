@@ -7,6 +7,7 @@
 #include "TextModeWorkingSet.h"
 #include "ViewerView.h"
 #include "ViewerViewController.h"
+#include "ViewerFooter.h"
 #include "ViewerSearchView.h"
 #include "PreviewModeView.h"
 #include "History.h"
@@ -694,6 +695,47 @@ TEST_CASE("NCViewerViewController disables Find in Preview mode, hides search ba
     CHECK(!view.searchView.hidden);
     view.mode = ViewMode::Preview;
     CHECK(view.searchView.hidden);
+}
+
+TEST_CASE("NCViewerView and NCViewerViewController safely ignore mode switches when no file is attached")
+{
+    ViewerTestEnv env;
+    NCViewerView *const view = env.MakeView();
+    NCViewerViewController *const ctrl = env.MakeController();
+    ctrl.view = view;
+
+    // Direct setMode: on an unopened view must not instantiate backend views or crash.
+    for( const ViewMode m : {ViewMode::Text, ViewMode::Hex, ViewMode::Preview, ViewMode::Archive, ViewMode::Table} ) {
+        view.mode = m;
+        CHECK(view.keyboardResponder == nil);
+        CHECK(view.footer.mode == view.mode);
+    }
+
+    // Footer popup selection (KVO -> selectViewerMode:) and mode-switch callback while closed must resync safely.
+    view.footer.mode = ViewMode::Hex;
+    CHECK(view.keyboardResponder == nil);
+    CHECK(view.footer.mode == view.mode);
+    REQUIRE(view.onRequestModeSwitch != nil);
+    view.onRequestModeSwitch(ViewMode::Hex);
+    CHECK(view.keyboardResponder == nil);
+    CHECK(view.footer.mode == view.mode);
+
+    // Same invariant holds after opening a file and clearing the controller.
+    [view setKnownFile:MakeMemFileWindow("hello world")
+              encoding:nc::utility::Encoding::ENCODING_UTF8
+                  mode:ViewMode::Hex
+              language:std::nullopt];
+    REQUIRE(view.keyboardResponder != nil);
+    [ctrl clear];
+    CHECK(view.keyboardResponder == nil);
+
+    view.mode = ViewMode::Hex;
+    CHECK(view.keyboardResponder == nil);
+    CHECK(view.footer.mode == view.mode);
+
+    view.footer.mode = ViewMode::Archive;
+    CHECK(view.keyboardResponder == nil);
+    CHECK(view.footer.mode == view.mode);
 }
 
 TEST_CASE("NCViewerPreviewModeView resets QLPreviewView when leaving hazardous extension")

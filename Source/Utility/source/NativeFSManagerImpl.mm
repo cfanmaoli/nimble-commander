@@ -722,13 +722,44 @@ static std::optional<std::string> CopyDiskVolumeUUID(DADiskRef _disk)
     return uuid;
 }
 
+static std::optional<std::string> CopyDiskVolumePath(DADiskRef _disk)
+{
+    if( _disk == nullptr )
+        return std::nullopt;
+    const auto desc = base::CFPtr<CFDictionaryRef>::adopt(DADiskCopyDescription(_disk));
+    if( !desc )
+        return std::nullopt;
+    const auto *raw_url = CFDictionaryGetValue(desc.get(), kDADiskDescriptionVolumePathKey);
+    if( raw_url == nullptr || CFGetTypeID(raw_url) != CFURLGetTypeID() )
+        return std::nullopt;
+    const auto cf_path =
+        base::CFPtr<CFStringRef>::adopt(CFURLCopyFileSystemPath(static_cast<CFURLRef>(raw_url), kCFURLPOSIXPathStyle));
+    if( !cf_path )
+        return std::nullopt;
+    std::string path = base::CFStringGetUTF8StdString(cf_path.get());
+    if( path.empty() )
+        return std::nullopt;
+    return path;
+}
+
+static bool VolumePathsMatch(std::string_view _a, std::string_view _b) noexcept
+{
+    const auto trim = [](std::string_view _p) noexcept {
+        while( _p.size() > 1 && _p.back() == '/' )
+            _p.remove_suffix(1);
+        return _p;
+    };
+    return trim(_a) == trim(_b);
+}
+
 bool NativeFSManagerImpl::MatchesDiskIdentity(std::optional<std::string_view> _expected_bsd,
                                               std::string_view _actual_bsd,
                                               std::optional<std::string_view> _expected_uuid,
                                               std::optional<std::string_view> _actual_uuid,
                                               bool _require_uuid) noexcept
 {
-    const bool bsd_ok = !_actual_bsd.empty() && (!_expected_bsd || *_expected_bsd == _actual_bsd);
+    const bool bsd_ok =
+        _expected_bsd.has_value() ? (!_actual_bsd.empty() && *_expected_bsd == _actual_bsd) : _actual_bsd.empty();
     const bool uuid_ok =
         _require_uuid ? (_expected_uuid.has_value() && !_expected_uuid->empty() && _actual_uuid.has_value() &&
                          !_actual_uuid->empty() && *_expected_uuid == *_actual_uuid)
@@ -851,6 +882,13 @@ void NativeFSManagerImpl::PerformGenericUnmounting(const Info &_volume,
     if( !MatchesDiskIdentity(expected_bsd, actual_bsd, std::nullopt, std::nullopt) )
         return;
 
+    if( !expected_bsd ) {
+        if( const auto disk_volume_path = CopyDiskVolumePath(disk.get()) ) {
+            if( !VolumePathsMatch(*disk_volume_path, _volume->mounted_at_path) )
+                return;
+        }
+    }
+
     NotifyWillUnmountImpl(_unmount_state, _volume->mounted_at_path);
 
     if( _volume->mount_flags.ejectable ) {
@@ -923,6 +961,8 @@ void NativeFSManagerImpl::PerformAPFSUnmounting(const Info &_volume,
         return;
 
     const auto expected_bsd = GetBSDName(*_volume);
+    if( !expected_bsd )
+        return;
     const char *const initial_bsd_cstr = DADiskGetBSDName(disk.get());
     const std::string_view initial_bsd = initial_bsd_cstr != nullptr ? initial_bsd_cstr : "";
     if( !MatchesDiskIdentity(expected_bsd, initial_bsd, std::nullopt, std::nullopt) )

@@ -756,9 +756,15 @@ struct BackgroundFileOpener {
                     ? info->encoding
                     : (xattr_hint != nc::utility::Encoding::ENCODING_INVALID ? xattr_hint
                                                                              : nc::utility::Encoding::ENCODING_UTF8);
+            const std::optional<uint64_t> initial_position =
+                options.position ? std::optional{info->position} : std::nullopt;
+            const std::optional<CFRange> initial_selection =
+                options.selection ? std::optional{info->selection} : std::nullopt;
             [m_View setKnownFile:m_ViewerFileWindow encoding:enc mode:ViewMode::Archive language:language];
             [self syncSearchUIForCurrentMode];
-            [self materializeDeferredRemoteAndSelectMode:target_mode];
+            [self materializeDeferredRemoteAndSelectMode:target_mode
+                                         initialPosition:initial_position
+                                        initialSelection:initial_selection];
         }
         else {
             if( options.encoding && options.mode ) {
@@ -2001,6 +2007,13 @@ struct BackgroundFileOpener {
 
 - (void)materializeDeferredRemoteAndSelectMode:(nc::viewer::ViewMode)_mode
 {
+    [self materializeDeferredRemoteAndSelectMode:_mode initialPosition:std::nullopt initialSelection:std::nullopt];
+}
+
+- (void)materializeDeferredRemoteAndSelectMode:(nc::viewer::ViewMode)_mode
+                               initialPosition:(std::optional<uint64_t>)_initial_position
+                              initialSelection:(std::optional<CFRange>)_initial_selection
+{
     using namespace nc::viewer;
     dispatch_assert_main_queue();
     if( !m_VFS || m_Path.empty() )
@@ -2018,7 +2031,16 @@ struct BackgroundFileOpener {
     const uint64_t expected_refresh_gen = ++m_RefreshGeneration;
 
     __weak NCViewerViewController *const weak_self = self;
-    dispatch_to_background([weak_self, vfs, path, win_sz, lifecycle_gen, expected_gen, expected_refresh_gen, _mode] {
+    dispatch_to_background([weak_self,
+                            vfs,
+                            path,
+                            win_sz,
+                            lifecycle_gen,
+                            expected_gen,
+                            expected_refresh_gen,
+                            _mode,
+                            _initial_position,
+                            _initial_selection] {
         if( !vfs || path.empty() || lifecycle_gen->load(std::memory_order_acquire) != expected_gen )
             return;
 
@@ -2031,17 +2053,27 @@ struct BackgroundFileOpener {
         if( lifecycle_gen->load(std::memory_order_acquire) != expected_gen )
             return;
 
-        dispatch_to_main_queue(
-            [weak_self, opener = std::move(opener), lifecycle_gen, expected_gen, expected_refresh_gen, _mode] {
-                NCViewerViewController *const strong_self = weak_self;
-                if( !strong_self || lifecycle_gen->load(std::memory_order_acquire) != expected_gen ||
-                    strong_self->m_RefreshGeneration != expected_refresh_gen ) {
-                    return;
-                }
-                [strong_self commitRefresh:*opener];
-                strong_self->m_View.mode = _mode;
-                [strong_self syncSearchUIForCurrentMode];
-            });
+        dispatch_to_main_queue([weak_self,
+                                opener = std::move(opener),
+                                lifecycle_gen,
+                                expected_gen,
+                                expected_refresh_gen,
+                                _mode,
+                                _initial_position,
+                                _initial_selection] {
+            NCViewerViewController *const strong_self = weak_self;
+            if( !strong_self || lifecycle_gen->load(std::memory_order_acquire) != expected_gen ||
+                strong_self->m_RefreshGeneration != expected_refresh_gen ) {
+                return;
+            }
+            [strong_self commitRefresh:*opener];
+            strong_self->m_View.mode = _mode;
+            [strong_self syncSearchUIForCurrentMode];
+            if( _initial_position )
+                strong_self->m_View.verticalPositionInBytes = *_initial_position;
+            if( _initial_selection )
+                strong_self->m_View.selectionInFile = *_initial_selection;
+        });
     });
 }
 
@@ -2050,6 +2082,14 @@ struct BackgroundFileOpener {
     dispatch_assert_main_queue();
     if( m_View == nil )
         return;
+    // Reject mode switches when no file is attached to m_View (unopened/cleared controller or
+    // between performBackgroundOpening and -show), while preserving direct setKnownFile: callers
+    // where m_View already has an active mode subview.
+    if( m_View.keyboardResponder == nil ) {
+        if( m_View.footer.mode != m_View.mode )
+            m_View.footer.mode = m_View.mode;
+        return;
+    }
     // Invalidate any in-flight refresh or deferred-remote materialization targeting an earlier mode.
     ++m_RefreshGeneration;
     if( self.isOpened && m_DeferredRemoteArchive && _mode != nc::viewer::ViewMode::Archive ) {

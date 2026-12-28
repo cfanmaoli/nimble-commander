@@ -35,6 +35,8 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 
 @interface NCPanelQLOverlayWrapper : QLPreviewView
 
+@property(nonatomic, copy, nullable) void (^onAllUnmountClear)();
+
 - (void)previewItem:(const std::filesystem::path &)_path
                  at:(const VFSHostPtr &)_host
           unixFlags:(uint32_t)_unix_flags
@@ -49,7 +51,10 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 @implementation NCPanelQLOverlayWrapper {
     NCQuickLookPreviewCoordinator *m_Coordinator;
     bool m_Closed;
+    void (^m_OnAllUnmountClear)();
 }
+
+@synthesize onAllUnmountClear = m_OnAllUnmountClear;
 
 - (id)initWithFrame:(NSRect)frameRect
              bridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge
@@ -63,9 +68,12 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         m_Coordinator = [[NCQuickLookPreviewCoordinator alloc] initWithBridge:_vfs_bridge
                                                       hazardousExtensionsList:hazard_list];
         __weak NCPanelQLOverlayWrapper *const weak_self = self;
-        m_Coordinator.onUnmountClear = ^{
-          if( NCPanelQLOverlayWrapper *const main_me = weak_self; main_me != nil && !main_me->m_Closed )
+        m_Coordinator.onUnmountClear = ^(NCQuickLookMountRelease _release) {
+          if( NCPanelQLOverlayWrapper *const main_me = weak_self; main_me != nil && !main_me->m_Closed ) {
               main_me.previewItem = nil;
+              if( _release == NCQuickLookMountRelease::All && main_me->m_OnAllUnmountClear )
+                  main_me->m_OnAllUnmountClear();
+          }
         };
     }
     return self;
@@ -81,6 +89,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     if( m_Closed )
         return;
     m_Closed = true;
+    m_OnAllUnmountClear = nil;
     self.previewItem = nil;
     [m_Coordinator close];
     [super close];
@@ -97,15 +106,17 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 - (void)releaseIfUnderMount:(std::string_view)_mount_path
 {
     dispatch_assert_main_queue();
-    // The item still on screen can differ from the latest (debounced, still pending) request.
-    if( NSURL *const shown = nc::objc_cast<NSURL>(self.previewItem); shown != nil && shown.isFileURL ) {
-        if( const char *const shown_path = shown.fileSystemRepresentation;
-            shown_path != nullptr && nc::panel::QuickLookVFSBridge::IsPathUnderMount(shown_path, _mount_path) ) {
-            self.previewItem = nil;
-            [m_Coordinator consumeHazardousResetNeeded];
+    const auto release = [m_Coordinator releaseIfUnderMount:_mount_path];
+    if( release == NCQuickLookMountRelease::None ) {
+        // Fallback check in case self.previewItem still holds a URL under _mount_path without coordinator tracking.
+        if( NSURL *const shown = nc::objc_cast<NSURL>(self.previewItem); shown != nil && shown.isFileURL ) {
+            if( const char *const shown_path = shown.fileSystemRepresentation;
+                shown_path != nullptr && nc::panel::QuickLookVFSBridge::IsPathUnderMount(shown_path, _mount_path) ) {
+                self.previewItem = nil;
+                [m_Coordinator consumeHazardousResetNeeded];
+            }
         }
     }
-    [m_Coordinator releaseIfUnderMount:_mount_path];
 }
 
 - (void)viewDidMoveToSuperview
@@ -361,6 +372,11 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 
     auto ql = [[NCPanelQLOverlayWrapper alloc] initWithFrame:self.bounds bridge:*m_Bridge config:*m_Config];
     ql.translatesAutoresizingMaskIntoConstraints = false;
+    __weak NCPanelQLOverlay *const weak_self = self;
+    ql.onAllUnmountClear = ^{
+      if( NCPanelQLOverlay *const overlay = weak_self )
+          [overlay setStatusMessage:nil];
+    };
     [self addSubview:ql positioned:NSWindowBelow relativeTo:m_StatusLabel];
 
     NSDictionary *views = NSDictionaryOfVariableBindings(ql);

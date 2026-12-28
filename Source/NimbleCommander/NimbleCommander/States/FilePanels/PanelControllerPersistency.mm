@@ -89,12 +89,18 @@ static void EnsureNonEmptyStateAsync(PanelController *_panel)
 static void RecoverSavedPathAtVFSAsync(const VFSHostPtr &_host, const std::string &_path, PanelController *_panel)
 {
     const auto shared_request = std::make_shared<DirectoryChangeRequest>();
+    const auto req_epoch = std::make_shared<uint64_t>(0);
     auto &ctx = *shared_request;
     ctx.VFS = _host;
     ctx.PerformAsynchronous = true;
     ctx.RequestedDirectory = _path;
-    ctx.LoadingResultCallback = [=](const std::expected<void, Error> &_result) {
-        if( !_result && !nc::IsCancellation(_result.error()) && !_panel.data.IsLoaded() ) {
+    ctx.LoadingResultEpoch = req_epoch;
+    __weak PanelController *const weak_panel = _panel;
+    ctx.LoadingResultCallback = [_host, _path, weak_panel, req_epoch](const std::expected<void, Error> &_result) {
+        PanelController *const panel = weak_panel;
+        if( panel == nil || [panel navigationEpoch] != *req_epoch )
+            return;
+        if( !_result && !nc::IsCancellation(_result.error()) && !panel.data.IsLoaded() ) {
             // failed to load a listing on this VFS on specified path
             // will try upper directories on this VFS up to the root,
             // in case if everyone fails we will fallback to Home Directory on native
@@ -102,10 +108,20 @@ static void RecoverSavedPathAtVFSAsync(const VFSHostPtr &_host, const std::strin
             const auto fs_path = std::filesystem::path{EnsureNoTrailingSlash(_path)};
             if( fs_path.has_parent_path() ) {
                 const auto upper_dir = fs_path.parent_path().native();
-                dispatch_to_main_queue([=] { RecoverSavedPathAtVFSAsync(_host, upper_dir, _panel); });
+                dispatch_to_main_queue([_host, upper_dir, weak_panel, req_epoch] {
+                    PanelController *const pc = weak_panel;
+                    if( pc == nil || [pc navigationEpoch] != *req_epoch )
+                        return;
+                    RecoverSavedPathAtVFSAsync(_host, upper_dir, pc);
+                });
             }
             else {
-                dispatch_to_main_queue([=] { LoadHomeDirectory(_panel); });
+                dispatch_to_main_queue([weak_panel, req_epoch] {
+                    PanelController *const pc = weak_panel;
+                    if( pc == nil || [pc navigationEpoch] != *req_epoch )
+                        return;
+                    LoadHomeDirectory(pc);
+                });
             }
         }
     };
@@ -167,24 +183,49 @@ void ControllerStateJSONDecoder::RecoverSavedContentSync(const PersistentLocatio
     [_panel GoToDirWithContext:request];
 }
 
+static void CommitSavedContentRecoveryAsync(PersistentLocation _location,
+                                            PanelController *_panel,
+                                            PanelDataPersistency &_persistency,
+                                            nc::core::VFSInstanceManager &_vfs_mgr)
+{
+    assert(dispatch_is_main_queue());
+    const uint64_t expected_epoch = [_panel navigationEpoch];
+    __weak PanelController *const weak_panel = _panel;
+    auto *const persistency = &_persistency;
+    auto *const vfs_mgr = &_vfs_mgr;
+    auto workload = [weak_panel, persistency, vfs_mgr, expected_epoch, location = std::move(_location)](
+                        const std::function<bool()> &_cancel_checker) {
+        if( _cancel_checker && _cancel_checker() )
+            return;
+        const std::expected<VFSHostPtr, Error> exp_host = persistency->CreateVFSFromLocation(location, *vfs_mgr);
+        if( _cancel_checker && _cancel_checker() )
+            return;
+        if( exp_host && *exp_host != nullptr ) {
+            // the VFS was recovered, lets go inside it.
+            const VFSHostPtr &host = *exp_host;
+            const auto path = location.path;
+            dispatch_to_main_queue([weak_panel, host, path, expected_epoch] {
+                PanelController *const panel = weak_panel;
+                if( panel == nil || [panel navigationEpoch] != expected_epoch )
+                    return;
+                RecoverSavedPathAtVFSAsync(host, path, panel);
+            });
+        }
+        else {
+            dispatch_to_main_queue([weak_panel, expected_epoch] {
+                PanelController *const panel = weak_panel;
+                if( panel == nil || [panel navigationEpoch] != expected_epoch )
+                    return;
+                EnsureNonEmptyStateAsync(panel);
+            });
+        }
+    };
+    [_panel commitCancelableLoadingTask:std::move(workload)];
+}
+
 void ControllerStateJSONDecoder::RecoverSavedContentAsync(PersistentLocation _location, PanelController *_panel)
 {
-    auto workload =
-        [this, _panel, location = std::move(_location)]([[maybe_unused]] const std::function<bool()> &_cancel_checker) {
-            const std::expected<VFSHostPtr, Error> exp_host =
-                m_Persistency.CreateVFSFromLocation(location, m_VFSInstanceManager);
-            if( exp_host && *exp_host != nullptr ) {
-                // the VFS was recovered, lets go inside it.
-                const VFSHostPtr &host = *exp_host;
-                const auto path = location.path;
-                dispatch_to_main_queue([=] { RecoverSavedPathAtVFSAsync(host, path, _panel); });
-            }
-            else {
-                EnsureNonEmptyStateAsync(_panel);
-                return;
-            }
-        };
-    [_panel commitCancelableLoadingTask:std::move(workload)];
+    CommitSavedContentRecoveryAsync(std::move(_location), _panel, m_Persistency, m_VFSInstanceManager);
 }
 
 void ControllerStateJSONDecoder::RecoverSavedContent(const config::Value &_saved_state,
@@ -207,20 +248,7 @@ void ControllerStateJSONDecoder::RecoverSavedContent(const config::Value &_saved
             PanelController *const pc = weak_panel;
             if( pc == nil )
                 return;
-            auto workload = [pc, vfs_mgr, persistency, location = std::move(loc)](
-                                [[maybe_unused]] const std::function<bool()> &_cancel_checker) {
-                const std::expected<VFSHostPtr, Error> exp_host =
-                    persistency->CreateVFSFromLocation(location, *vfs_mgr);
-                if( exp_host && *exp_host != nullptr ) {
-                    const VFSHostPtr &host = *exp_host;
-                    const auto path = location.path;
-                    dispatch_to_main_queue([=] { RecoverSavedPathAtVFSAsync(host, path, pc); });
-                }
-                else {
-                    EnsureNonEmptyStateAsync(pc);
-                }
-            };
-            [pc commitCancelableLoadingTask:std::move(workload)];
+            CommitSavedContentRecoveryAsync(std::move(loc), pc, *persistency, *vfs_mgr);
         }
                               location:loc_copy];
         return;

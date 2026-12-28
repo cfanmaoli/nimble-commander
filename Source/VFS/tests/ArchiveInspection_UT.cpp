@@ -417,6 +417,66 @@ TEST_CASE(PREFIX "Meters outer decompression bombs and supports concatenated GZI
         CHECK(res.entries[0].path == "first.txt");
         CHECK(res.entries[1].path == "second.txt");
     }
+
+    SECTION("Valid single-frame and concatenated ZSTD/LZ4 succeed while truncated trailing frames fail")
+    {
+        // Valid single-frame ZSTD ("hello", 18 bytes) and LZ4 ("hello", 24 bytes).
+        const std::vector<uint8_t> valid_zst{
+            0x28, 0xb5, 0x2f, 0xfd, 0x24, 0x05, 0x29, 0x00, 0x00, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0xa3, 0x6d, 0x9f, 0x88};
+        const std::vector<uint8_t> valid_lz4{0x04, 0x22, 0x4d, 0x18, 0x64, 0x40, 0xa7, 0x05, 0x00, 0x00, 0x80, 0x68,
+                                             0x65, 0x6c, 0x6c, 0x6f, 0x00, 0x00, 0x00, 0x00, 0xf9, 0x77, 0x00, 0xfb};
+
+        {
+            const auto file = MakeMemFile("/test/hello.txt.zst", valid_zst);
+            const auto res = InspectArchiveFile(file, "/test/hello.txt.zst");
+            CHECK(res.status == ArchiveInspectionStatus::Ok);
+            CHECK(res.format_name == "ZSTD");
+            REQUIRE(res.entries.size() == 1);
+            CHECK(res.entries[0].path == "hello.txt");
+        }
+        {
+            const auto file = MakeMemFile("/test/hello.txt.lz4", valid_lz4);
+            const auto res = InspectArchiveFile(file, "/test/hello.txt.lz4");
+            CHECK(res.status == ArchiveInspectionStatus::Ok);
+            CHECK(res.format_name == "LZ4");
+            REQUIRE(res.entries.size() == 1);
+            CHECK(res.entries[0].path == "hello.txt");
+        }
+        {
+            std::vector<uint8_t> concat_zst = valid_zst;
+            concat_zst.insert(concat_zst.end(), valid_zst.begin(), valid_zst.end());
+            const auto file = MakeMemFile("/test/concat.txt.zst", concat_zst);
+            const auto res = InspectArchiveFile(file, "/test/concat.txt.zst");
+            CHECK(res.status == ArchiveInspectionStatus::Ok);
+            CHECK(res.format_name == "ZSTD");
+        }
+        {
+            std::vector<uint8_t> concat_lz4 = valid_lz4;
+            concat_lz4.insert(concat_lz4.end(), valid_lz4.begin(), valid_lz4.end());
+            const auto file = MakeMemFile("/test/concat.txt.lz4", concat_lz4);
+            const auto res = InspectArchiveFile(file, "/test/concat.txt.lz4");
+            CHECK(res.status == ArchiveInspectionStatus::Ok);
+            CHECK(res.format_name == "LZ4");
+        }
+        {
+            // Valid frame 1 + truncated 4-byte frame 2 header inside one 16 KiB read chunk.
+            std::vector<uint8_t> trunc_zst = valid_zst;
+            trunc_zst.insert(trunc_zst.end(), {0x28, 0xb5, 0x2f, 0xfd});
+            const auto file = MakeMemFile("/test/trunc.txt.zst", trunc_zst);
+            const auto res = InspectArchiveFile(file, "/test/trunc.txt.zst");
+            CHECK(res.status != ArchiveInspectionStatus::Ok);
+            CHECK(res.status == ArchiveInspectionStatus::NotAnArchive);
+        }
+        {
+            // Valid frame 1 + truncated 4-byte frame 2 header inside one 16 KiB read chunk.
+            std::vector<uint8_t> trunc_lz4 = valid_lz4;
+            trunc_lz4.insert(trunc_lz4.end(), {0x04, 0x22, 0x4d, 0x18});
+            const auto file = MakeMemFile("/test/trunc.txt.lz4", trunc_lz4);
+            const auto res = InspectArchiveFile(file, "/test/trunc.txt.lz4");
+            CHECK(res.status != ArchiveInspectionStatus::Ok);
+            CHECK(res.status == ArchiveInspectionStatus::NotAnArchive);
+        }
+    }
 }
 
 TEST_CASE(PREFIX "Prevalidates XAR zlib TOC and 7-Zip kEncodedHeader fail-closed")
@@ -571,6 +631,28 @@ TEST_CASE(PREFIX "Streams RAR helper output and terminates producer early at lim
         REQUIRE(res.has_value());
         CHECK(res->status == ArchiveInspectionStatus::EncryptedHeaders);
         CHECK(res->has_encrypted_entries);
+    }
+
+    SECTION("Closes stdout and returns promptly when a broken helper spews invalid output past the pipe buffer")
+    {
+        const std::string script = "exec /usr/bin/awk 'BEGIN { for (i = 0; i < 4000; ++i) "
+                                   "print \"not json garbage line 0123456789abcdef0123456789abcdef\" }'";
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto res = detail::InspectRarHelperCommand("/bin/sh", {"-c", script}, {});
+        const auto elapsed = std::chrono::steady_clock::now() - t0;
+
+        CHECK_FALSE(res.has_value());
+        CHECK(elapsed < std::chrono::seconds{2});
+    }
+
+    SECTION("Does not stall for 5 seconds when a helper prints invalid output and hangs")
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto res = detail::InspectRarHelperCommand("/bin/sh", {"-c", "printf 'not json\\n'; exec sleep 30"}, {});
+        const auto elapsed = std::chrono::steady_clock::now() - t0;
+
+        CHECK_FALSE(res.has_value());
+        CHECK(elapsed < std::chrono::seconds{2});
     }
 }
 

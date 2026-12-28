@@ -17,6 +17,7 @@
 #include <Utility/ActionsShortcutsManager.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
 #include <Utility/NativeFSManagerImpl.h>
+#include <Utility/ObjCpp.h>
 #include <Utility/TemporaryFileStorageImpl.h>
 #include <Utility/UTIImpl.h>
 #include <VFS/Native.h>
@@ -29,6 +30,7 @@
 #include <Viewer/ViewerView.h>
 #include <Viewer/ViewerViewController.h>
 #include <Quartz/Quartz.h>
+#include <chrono>
 #include <dirent.h>
 #include <filesystem>
 #include <fstream>
@@ -144,22 +146,60 @@ TEST_CASE(PREFIX "Rapid scrub detection and ticket invalidation")
                              }]);
 }
 
-TEST_CASE(PREFIX "Unmount callback fires only when active native path is under mount")
+TEST_CASE(PREFIX "Unmount callback splits All vs DisplayedOnly and preserves unrelated pending requests")
 {
     Fixture f;
     NCQuickLookPreviewCoordinator *const coord = [[NCQuickLookPreviewCoordinator alloc] initWithBridge:f.bridge
-                                                                               hazardousExtensionsList:""];
+                                                                               hazardousExtensionsList:"pdf"];
     __block int cleared_count = 0;
-    coord.onUnmountClear = ^{
+    __block NCQuickLookMountRelease last_release = NCQuickLookMountRelease::None;
+    coord.onUnmountClear = ^(NCQuickLookMountRelease _release) {
       ++cleared_count;
+      last_release = _release;
     };
 
     [coord beginExternalRequestForPath:"/Volumes/USB/photo.jpg" host:f.native_host];
-    [coord releaseIfUnderMount:"/Volumes/USB2"];
+    CHECK([coord releaseIfUnderMount:"/Volumes/USB2"] == NCQuickLookMountRelease::None);
     CHECK(cleared_count == 0);
 
-    [coord releaseIfUnderMount:"/Volumes/USB"];
+    const uint64_t t_usb = coord.currentTicket;
+    CHECK([coord releaseIfUnderMount:"/Volumes/USB"] == NCQuickLookMountRelease::All);
     CHECK(cleared_count == 1);
+    CHECK(last_release == NCQuickLookMountRelease::All);
+    CHECK(coord.currentTicket > t_usb);
+
+    // Commit a displayed native preview on /Volumes/USB, then start an unrelated pending request on /tmp.
+    __block bool resolved = false;
+    REQUIRE([coord resolvePreviewForPath:"/Volumes/USB/doc.pdf"
+                                    host:f.native_host
+                               unixFlags:0
+                                hasFlags:true
+                                debounce:false
+                              completion:^(NCQuickLookPreviewOutcome _out, NSURL *_url) {
+                                resolved = (_out == NCQuickLookPreviewOutcome::ReadyNativeURL && _url != nil);
+                              }]);
+    REQUIRE(resolved);
+    [coord markPreviewCommittedAtPath:"/Volumes/USB/doc.pdf"];
+    REQUIRE(coord.currentPreviewIsHazardous);
+
+    const uint64_t unrelated_ticket = [coord beginExternalRequestForPath:"/tmp/local.txt" host:f.native_host];
+
+    // Unmounting /Volumes/USB must release only the displayed preview and leave the unrelated pending ticket intact.
+    CHECK([coord releaseIfUnderMount:"/Volumes/USB"] == NCQuickLookMountRelease::DisplayedOnly);
+    CHECK(cleared_count == 2);
+    CHECK(last_release == NCQuickLookMountRelease::DisplayedOnly);
+    CHECK(coord.currentTicket == unrelated_ticket);
+    CHECK_FALSE(coord.currentPreviewIsHazardous);
+
+    // A second unmount notification for /Volumes/USB is now a no-op.
+    CHECK([coord releaseIfUnderMount:"/Volumes/USB"] == NCQuickLookMountRelease::None);
+    CHECK(cleared_count == 2);
+
+    // Unmounting /tmp cancels the pending request via All.
+    CHECK([coord releaseIfUnderMount:"/tmp"] == NCQuickLookMountRelease::All);
+    CHECK(cleared_count == 3);
+    CHECK(last_release == NCQuickLookMountRelease::All);
+    CHECK(coord.currentTicket > unrelated_ticket);
 }
 
 @interface NCPanelQLOverlay (FloatingPreviewTestAccess)
@@ -953,5 +993,139 @@ TEST_CASE("NCPanelGalleryCentralView hides QL and fallback views on volume unmou
         CHECK(fallback.image == nil);
         CHECK(fallback.hidden);
         CHECK(status.hidden);
+    }
+}
+
+TEST_CASE("NCPanelGalleryCentralView DisplayedOnly unmount hides old QL preview without cancelling pending local item")
+{
+    Fixture f;
+    const auto vol_dir = f.tmp.directory / "vol";
+    const auto local_dir = f.tmp.directory / "local";
+    std::filesystem::create_directories(vol_dir);
+    std::filesystem::create_directories(local_dir);
+
+    const auto ext_path = vol_dir / "ext.txt";
+    const auto local_path = local_dir / "local.txt";
+    {
+        std::ofstream(ext_path) << "external";
+        std::ofstream(local_path) << "local";
+    }
+    const auto ext_listing = f.native_host->FetchSingleItemListing(ext_path.native(), 0);
+    const auto local_listing = f.native_host->FetchSingleItemListing(local_path.native(), 0);
+    REQUIRE(ext_listing.has_value());
+    REQUIRE(local_listing.has_value());
+
+    nc::utility::UTIDBImpl utidb;
+    @autoreleasepool {
+        NCPanelGalleryCentralView *const view =
+            [[NCPanelGalleryCentralView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)
+                                                       UTIDB:utidb
+                                   QLHazardousExtensionsList:""
+                                                 QLVFSBridge:f.bridge];
+        REQUIRE(view != nil);
+
+        QLPreviewView *const ql_view = [view valueForKey:@"m_QLView"];
+        NCQuickLookPreviewCoordinator *const coord = [view valueForKey:@"m_Coordinator"];
+        REQUIRE(ql_view != nil);
+        REQUIRE(coord != nil);
+
+        [view showVFSItem:(*ext_listing)->Item(0)];
+        REQUIRE(!ql_view.hidden);
+        REQUIRE(ql_view.previewItem != nil);
+
+        // Prime rapid-scrub timing so the switch to local_path is debounced (pending) while ext_path stays displayed.
+        [coord notePreviewSwitchAndCheckRapidScrub];
+        [view showVFSItem:(*local_listing)->Item(0)];
+        REQUIRE(ql_view.previewItem != nil);
+
+        NSString *const unmount_notif =
+            [[NSString alloc] initWithBytes:nc::utility::NativeFSManager::VolumeWillUnmountNotification.data()
+                                     length:nc::utility::NativeFSManager::VolumeWillUnmountNotification.size()
+                                   encoding:NSUTF8StringEncoding];
+        NSString *const vol_ns = [NSString stringWithUTF8String:vol_dir.c_str()];
+        REQUIRE(vol_ns != nil);
+        [NSNotificationCenter.defaultCenter postNotificationName:unmount_notif object:nil userInfo:@{@"path": vol_ns}];
+
+        // Displayed preview from the unmounting volume must be cleared and hidden immediately.
+        CHECK(ql_view.previewItem == nil);
+        CHECK(ql_view.hidden);
+
+        // The unrelated pending local preview must still resolve and display.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( ql_view.previewItem == nil && std::chrono::steady_clock::now() < deadline )
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+
+        REQUIRE(ql_view.previewItem != nil);
+        CHECK_FALSE(ql_view.hidden);
+        NSURL *const shown_url = nc::objc_cast<NSURL>(ql_view.previewItem);
+        REQUIRE(shown_url != nil);
+        CHECK(std::filesystem::weakly_canonical(shown_url.fileSystemRepresentation) ==
+              std::filesystem::weakly_canonical(local_path));
+    }
+}
+
+TEST_CASE("NCPanelGalleryCentralView switching from external QL preview to local fallback clears displayed native path")
+{
+    Fixture f;
+    const auto vol_dir = f.tmp.directory / "vol";
+    const auto local_dir = f.tmp.directory / "local";
+    const auto local_folder = local_dir / "MyFolder";
+    std::filesystem::create_directories(vol_dir);
+    std::filesystem::create_directories(local_folder);
+
+    const auto ext_path = vol_dir / "ext.txt";
+    {
+        std::ofstream(ext_path) << "external";
+    }
+    const auto ext_listing = f.native_host->FetchSingleItemListing(ext_path.native(), 0);
+    const auto folder_listing = f.native_host->FetchSingleItemListing(local_folder.native(), 0);
+    REQUIRE(ext_listing.has_value());
+    REQUIRE(folder_listing.has_value());
+
+    nc::utility::UTIDBImpl utidb;
+    @autoreleasepool {
+        NCPanelGalleryCentralView *const view =
+            [[NCPanelGalleryCentralView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)
+                                                       UTIDB:utidb
+                                   QLHazardousExtensionsList:""
+                                                 QLVFSBridge:f.bridge];
+        REQUIRE(view != nil);
+
+        QLPreviewView *const ql_view = [view valueForKey:@"m_QLView"];
+        NSImageView *const fallback = [view valueForKey:@"m_FallbackImageView"];
+        NCQuickLookPreviewCoordinator *const coord = [view valueForKey:@"m_Coordinator"];
+        REQUIRE(ql_view != nil);
+        REQUIRE(fallback != nil);
+        REQUIRE(coord != nil);
+
+        // First preview an external-volume file via QuickLook.
+        [view showVFSItem:(*ext_listing)->Item(0)];
+        REQUIRE(!ql_view.hidden);
+        REQUIRE(ql_view.previewItem != nil);
+
+        // Switch to a local directory (non-QL fallback icon path).
+        [view showVFSItem:(*folder_listing)->Item(0)];
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( (fallback.hidden || fallback.image == nil) && std::chrono::steady_clock::now() < deadline )
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+
+        REQUIRE_FALSE(fallback.hidden);
+        REQUIRE(fallback.image != nil);
+        CHECK(ql_view.hidden);
+        CHECK(ql_view.previewItem == nil);
+
+        // Ejecting the previously previewed external volume must not touch the active local fallback view.
+        CHECK([coord releaseIfUnderMount:vol_dir.native()] == NCQuickLookMountRelease::None);
+
+        NSString *const unmount_notif =
+            [[NSString alloc] initWithBytes:nc::utility::NativeFSManager::VolumeWillUnmountNotification.data()
+                                     length:nc::utility::NativeFSManager::VolumeWillUnmountNotification.size()
+                                   encoding:NSUTF8StringEncoding];
+        NSString *const vol_ns = [NSString stringWithUTF8String:vol_dir.c_str()];
+        REQUIRE(vol_ns != nil);
+        [NSNotificationCenter.defaultCenter postNotificationName:unmount_notif object:nil userInfo:@{@"path": vol_ns}];
+
+        CHECK_FALSE(fallback.hidden);
+        CHECK(fallback.image != nil);
     }
 }

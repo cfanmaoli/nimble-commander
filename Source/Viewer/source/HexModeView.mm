@@ -744,15 +744,23 @@ enum class HexSelectionOrigin : uint8_t {
 - (void)syncVerticalScrollerPosition
 {
     const auto scroll_pos = m_Layout->CalcScrollerPosition();
+    const bool was_hidden = m_VerticalScroller.isHidden;
+    const bool now_hidden = !m_Layout->HasVerticalScroller();
+    m_VerticalScroller.hidden = now_hidden;
     [m_VerticalScroller updateProportion:scroll_pos.proportion fraction:scroll_pos.position];
-    m_VerticalScroller.hidden = !m_Layout->HasVerticalScroller();
+    if( was_hidden && !now_hidden && self.window != nil )
+        [m_VerticalScroller flashScroller];
 }
 
 - (void)syncHorizontalScrollerPosition
 {
     const auto h_pos = m_Layout->CalcHorizontalScrollerPosition();
+    const bool was_hidden = m_HorizontalScroller.isHidden;
+    const bool now_hidden = !m_Layout->HasHorizontalScroller();
+    m_HorizontalScroller.hidden = now_hidden;
     [m_HorizontalScroller updateProportion:h_pos.proportion fraction:h_pos.position];
-    m_HorizontalScroller.hidden = !m_Layout->HasHorizontalScroller();
+    if( was_hidden && !now_hidden && self.window != nil )
+        [m_HorizontalScroller flashScroller];
 }
 
 - (void)updateInspector
@@ -1499,6 +1507,8 @@ enum class HexSelectionOrigin : uint8_t {
         _event.hasPreciseScrollingDeltas ? _event.scrollingDeltaY : _event.scrollingDeltaY * m_FontInfo.LineHeight();
     const auto delta_x = _event.hasPreciseScrollingDeltas ? _event.scrollingDeltaX
                                                           : _event.scrollingDeltaX * m_FontInfo.MonospaceWidth() * 3.;
+    if( delta_y == 0. && delta_x == 0. )
+        return;
 
     m_HoverHit.reset();
     if( std::abs(delta_y) >= std::abs(delta_x) ) {

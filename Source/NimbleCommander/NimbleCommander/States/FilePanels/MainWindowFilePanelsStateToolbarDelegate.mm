@@ -6,6 +6,7 @@
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include "MainWindowFilePanelsStateToolbarDelegate.h"
+#include <Operations/PoolView.h>
 #include <Operations/PoolViewController.h>
 #include "Actions/ExecuteExternalTool.h"
 #include <NimbleCommander/Core/AnyHolder.h>
@@ -107,6 +108,9 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
         m_ActionsShortcutsManager = &_actions_shortcuts_manager;
         m_CollectorStorage = std::move(_collector_storage);
 
+        m_PoolViewController = [[NCOpsPoolViewController alloc] initWithPool:_pool];
+        [m_PoolViewController loadView];
+
         [self buildToolbar];
         [self buildAllowedIdentifiers];
         [self insertCollectorToolbarItemOnceIfNeeded];
@@ -135,9 +139,6 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
                     [me updateShortcutTooltips];
             });
         });
-
-        m_PoolViewController = [[NCOpsPoolViewController alloc] initWithPool:_pool];
-        [m_PoolViewController loadView];
     }
     return self;
 }
@@ -314,9 +315,35 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
     }();
 }
 
+static NSView *MakeOperationsPoolPalettePreviewView()
+{
+    NCOpsPoolView *const preview = [[NCOpsPoolView alloc] initWithFrame:NSMakeRect(0., 0., 180., 38.)];
+    preview.translatesAutoresizingMaskIntoConstraints = false;
+    preview.active = true;
+
+    NSProgressIndicator *const bar = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    bar.translatesAutoresizingMaskIntoConstraints = false;
+    bar.style = NSProgressIndicatorStyleBar;
+    bar.indeterminate = false;
+    bar.minValue = 0.;
+    bar.maxValue = 1.;
+    bar.doubleValue = 0.45;
+    bar.controlSize = NSControlSizeSmall;
+    [preview addSubview:bar];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [preview.widthAnchor constraintEqualToConstant:180.],
+        [preview.heightAnchor constraintEqualToConstant:38.],
+        [bar.leadingAnchor constraintEqualToAnchor:preview.leadingAnchor constant:12.],
+        [bar.trailingAnchor constraintEqualToAnchor:preview.trailingAnchor constant:-12.],
+        [bar.centerYAnchor constraintEqualToAnchor:preview.centerYAnchor],
+    ]];
+    return preview;
+}
+
 - (NSToolbarItem *)toolbar:(NSToolbar *) [[maybe_unused]] _toolbar
         itemForItemIdentifier:(NSString *)itemIdentifier
-    willBeInsertedIntoToolbar:(BOOL) [[maybe_unused]] _flag
+    willBeInsertedIntoToolbar:(BOOL)_flag
 {
     if( [itemIdentifier isEqualToString:@"filepanels_left_goto_button"] ) {
         NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
@@ -334,8 +361,8 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
         return item;
     }
     if( [itemIdentifier isEqualToString:@"operations_pool"] ) {
-        NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
-        item.view = m_PoolViewController.view;
+        NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
+        item.view = _flag ? m_PoolViewController.view : MakeOperationsPoolPalettePreviewView();
         item.paletteLabel = item.label = NSLocalizedString(@"Operations", "Toolbar palette");
         item.bordered = false;
         return item;

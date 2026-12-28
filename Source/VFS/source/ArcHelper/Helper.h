@@ -76,6 +76,9 @@ public:
     // still running by then. The child is not killed on timeout.
     [[nodiscard]] std::expected<std::optional<int>, Error> WaitFor(std::chrono::milliseconds _timeout);
 
+    // Closes the stdout pipe read end without killing the child. Idempotent.
+    void CloseStdout() noexcept;
+
     // Closes the pipe, kills the child if it is still running and reaps it. Idempotent.
     void Terminate() noexcept;
 

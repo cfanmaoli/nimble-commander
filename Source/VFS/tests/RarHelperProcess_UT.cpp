@@ -155,6 +155,19 @@ TEST_CASE(PREFIX "a listing that takes too long is abandoned")
     CHECK(output.error().Code() == ETIMEDOUT);
 }
 
+TEST_CASE(PREFIX "streaming line reads terminate the child process on timeout")
+{
+    std::expected<nc::vfs::rar::ChildProcess, nc::Error> process =
+        nc::vfs::rar::ChildProcess::Spawn("/bin/sh", {"-c", "exec sleep 30"}, std::nullopt);
+    REQUIRE(process);
+    const auto terminate = at_scope_end([&] { process->Terminate(); });
+
+    const nc::vfs::rar::ReadLinesStatus status =
+        nc::vfs::rar::ReadChildLines(*process, {}, 1024, 4096, std::chrono::milliseconds{100}, {});
+    CHECK(status == nc::vfs::rar::ReadLinesStatus::TimedOut);
+    CHECK_FALSE(process->IsValid());
+}
+
 TEST_CASE(PREFIX "only a helper that speaks the known protocol is used")
 {
     const std::filesystem::path home_helper = std::filesystem::path(nc::base::CommonPaths::Home()) /

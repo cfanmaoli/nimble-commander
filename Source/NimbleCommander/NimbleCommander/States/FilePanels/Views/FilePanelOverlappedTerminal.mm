@@ -82,7 +82,7 @@ public:
         m_PendingChDirOwnerId = 0;
     }
 
-    void RecordUserInput(std::string_view _bytes, bool _shell_state) noexcept
+    void RecordUserInput(std::string_view _bytes, bool _shell_state, bool _idle_prompt) noexcept
     {
         if( _bytes.empty() )
             return;
@@ -95,7 +95,7 @@ public:
         if( _bytes == "\x03" && _shell_state ) {
             if( m_PromptSeq == 0 )
                 return;
-            m_HasUserInputSincePrompt = false;
+            m_HasUserInputSincePrompt = !_idle_prompt;
             m_SubmittedPromptLine = false;
             return;
         }
@@ -137,6 +137,8 @@ public:
             }
             return {};
         }
+        if( m_HasUserInputSincePrompt )
+            return {};
         m_PendingChDir.clear();
         m_PendingChDirCancelSeq = 0;
         m_PendingChDirOwnerId = 0;
@@ -307,8 +309,11 @@ private:
             if( me == nil || !me->m_Task )
                 return;
             const std::string_view input{reinterpret_cast<const char *>(_bytes.data()), _bytes.size()};
-            if( !input.empty() )
-                me->m_PromptSync.RecordUserInput(input, me->m_Task->State() == ShellTask::TaskState::Shell);
+            if( !input.empty() ) {
+                const bool in_shell = me->m_Task->State() == ShellTask::TaskState::Shell;
+                const bool idle_prompt = (input == "\x03" && in_shell) && me->m_Task->IsAtIdlePrompt();
+                me->m_PromptSync.RecordUserInput(input, in_shell, idle_prompt);
+            }
             me->m_Task->WriteChildInput(input);
         });
 
@@ -594,7 +599,7 @@ private:
     auto esc = Task::EscapeShellFeed(_input);
     if( !esc.empty() ) {
         esc += ' ';
-        m_PromptSync.RecordUserInput(esc, true);
+        m_PromptSync.RecordUserInput(esc, true, false);
         m_Task->WriteChildInput(esc);
     }
 }

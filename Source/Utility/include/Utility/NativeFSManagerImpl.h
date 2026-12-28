@@ -52,6 +52,8 @@ public:
     void NotifyWillUnmount(const std::string &_on_path);
 
     // Checks whether a resolved DiskArbitration disk matches the originally captured volume identity.
+    // When _expected_bsd has a value (local BSD disk), _actual_bsd must be non-empty and match.
+    // When _expected_bsd is std::nullopt (non-BSD/network mount), _actual_bsd must be empty.
     // When _require_uuid is true, both expected and actual UUIDs must be non-empty and match.
     [[nodiscard]] static bool MatchesDiskIdentity(std::optional<std::string_view> _expected_bsd,
                                                   std::string_view _actual_bsd,

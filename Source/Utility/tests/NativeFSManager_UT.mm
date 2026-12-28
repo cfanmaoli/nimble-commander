@@ -106,11 +106,17 @@ TEST_CASE(PREFIX "NotifyWillUnmount dispatches C++ observers and Cocoa notificat
 
 TEST_CASE(PREFIX "MatchesDiskIdentity enforces BSD name and volume UUID validation")
 {
+    // Local BSD mounts require an exact non-empty BSD device match.
     CHECK(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", std::nullopt, std::nullopt));
-    CHECK(NativeFSManagerImpl::MatchesDiskIdentity(std::nullopt, "disk4s1", std::nullopt, std::nullopt));
     CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "", std::nullopt, std::nullopt));
-    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity(std::nullopt, "", std::nullopt, std::nullopt));
     CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk5s1", std::nullopt, std::nullopt));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("", "", std::nullopt, std::nullopt));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("", "disk4s1", std::nullopt, std::nullopt));
+
+    // Non-BSD mounts (e.g. SMB/NFS/WebDAV/AFP/macFUSE) have no expected BSD name and must match an
+    // empty actual BSD name, while still rejecting a local /dev/disk* later mounted at the same path.
+    CHECK(NativeFSManagerImpl::MatchesDiskIdentity(std::nullopt, "", std::nullopt, std::nullopt));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity(std::nullopt, "disk5s1", std::nullopt, std::nullopt));
 
     CHECK(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "UUID-1", "UUID-1", false));
     CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "UUID-1", "UUID-2", false));
@@ -124,6 +130,7 @@ TEST_CASE(PREFIX "MatchesDiskIdentity enforces BSD name and volume UUID validati
     CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", std::nullopt, "UUID-1", true));
     CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "", "", true));
     CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "UUID-1", "UUID-2", true));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity(std::nullopt, "", std::nullopt, std::nullopt, true));
 }
 
 TEST_CASE(PREFIX "EjectVolumeContainingPath is safe when NativeFSManagerImpl is destroyed immediately")

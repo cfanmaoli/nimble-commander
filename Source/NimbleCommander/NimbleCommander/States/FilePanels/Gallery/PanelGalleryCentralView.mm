@@ -57,15 +57,17 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     m_Coordinator = [[NCQuickLookPreviewCoordinator alloc] initWithBridge:_ql_vfs_bridge
                                                   hazardousExtensionsList:_ql_hazard_list];
     __weak NCPanelGalleryCentralView *const weak_self = self;
-    m_Coordinator.onUnmountClear = ^{
+    m_Coordinator.onUnmountClear = ^(NCQuickLookMountRelease _release) {
       if( NCPanelGalleryCentralView *const strong_self = weak_self ) {
-          strong_self->m_CurrentPath.clear();
-          strong_self->m_CurrentHost.reset();
           strong_self->m_QLView.previewItem = nil;
           strong_self->m_QLView.hidden = true;
-          strong_self->m_FallbackImageView.image = nil;
-          strong_self->m_FallbackImageView.hidden = true;
-          strong_self->m_StatusLabel.hidden = true;
+          if( _release == NCQuickLookMountRelease::All ) {
+              strong_self->m_CurrentPath.clear();
+              strong_self->m_CurrentHost.reset();
+              strong_self->m_FallbackImageView.image = nil;
+              strong_self->m_FallbackImageView.hidden = true;
+              strong_self->m_StatusLabel.hidden = true;
+          }
       }
     };
 
@@ -340,6 +342,8 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
         m_QLView.hidden = true;
     if( m_QLView.previewItem != nil )
         m_QLView.previewItem = nil; // NB! Without resetting the preview to nil, it somehow manages to completely freeze
+    [m_Coordinator clearDisplayedNativePath];
+    [m_Coordinator consumeHazardousResetNeeded];
     [m_Coordinator unpinVFSURL];
     if( m_FallbackImageView.hidden )
         m_FallbackImageView.hidden = false;

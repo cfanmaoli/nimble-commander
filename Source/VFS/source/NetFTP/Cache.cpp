@@ -326,6 +326,8 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
                 e.time = old_entry->time;
                 e.mode = old_entry->mode;
                 e.dirty = old_entry->dirty;
+                if( e.dirty )
+                    copy->has_dirty_items = true;
                 copy->entries.push_back(std::move(e));
             }
             else {

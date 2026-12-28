@@ -492,8 +492,10 @@ static NCAppDelegate *g_Me = nil;
                                                  name:NSWindowWillCloseNotification
                                                object:nil];
 
-    if( m_FilesToOpen.count > 0 || m_FilesToReveal.count > 0 )
+    if( m_FilesToOpen.count > 0 )
         dispatch_to_main_queue_after(250ms, [] { [g_Me drainFilesToOpen]; });
+    if( m_FilesToReveal.count > 0 )
+        dispatch_to_main_queue_after(250ms, [] { [g_Me drainFilesToReveal]; });
 }
 
 - (void)setupConfigs
@@ -647,18 +649,20 @@ static NCAppDelegate *g_Me = nil;
 
 - (void)drainFilesToOpen
 {
-    if( !m_FinishedLaunching )
+    if( !m_FinishedLaunching || m_FilesToOpen.count == 0 )
         return;
-    if( m_FilesToOpen.count > 0 ) {
-        NSArray<NSString *> *const to_open = [m_FilesToOpen copy];
-        [m_FilesToOpen removeAllObjects];
-        self.servicesHandler.OpenFiles(to_open);
-    }
-    if( m_FilesToReveal.count > 0 ) {
-        NSArray<NSString *> *const to_reveal = [m_FilesToReveal copy];
-        [m_FilesToReveal removeAllObjects];
-        self.servicesHandler.RevealFiles(to_reveal);
-    }
+    NSArray<NSString *> *const to_open = [m_FilesToOpen copy];
+    [m_FilesToOpen removeAllObjects];
+    self.servicesHandler.OpenFiles(to_open);
+}
+
+- (void)drainFilesToReveal
+{
+    if( !m_FinishedLaunching || m_FilesToReveal.count == 0 )
+        return;
+    NSArray<NSString *> *const to_reveal = [m_FilesToReveal copy];
+    [m_FilesToReveal removeAllObjects];
+    self.servicesHandler.RevealFiles(to_reveal);
 }
 
 - (void)handleRevealAppleEvent:(NSAppleEventDescriptor *)_event
@@ -669,7 +673,7 @@ static NCAppDelegate *g_Me = nil;
         return;
     [m_FilesToReveal addObjectsFromArray:paths];
     if( m_FinishedLaunching )
-        dispatch_to_main_queue_after(50ms, [] { [g_Me drainFilesToOpen]; });
+        dispatch_to_main_queue_after(50ms, [] { [g_Me drainFilesToReveal]; });
 }
 
 - (BOOL)application:(NSApplication *) [[maybe_unused]] _sender openFile:(NSString *)filename

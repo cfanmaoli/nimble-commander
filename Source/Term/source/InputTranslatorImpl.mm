@@ -740,19 +740,25 @@ void InputTranslatorImpl::Impl::ProcessKeyEvent(NSEvent *_event,
     }
 
     std::string encoded;
-    if( _terminal )
-        encoded = TerminalBackendAccess::EncodeKeyEvent(*_terminal, key_event, GHOSTTY_OPTION_AS_ALT_FALSE);
-    else
+    // Fail closed if an attached terminal cannot report its Kitty keyboard flags; standalone
+    // translation (no attached terminal) operates in legacy mode.
+    bool kitty_disabled = true;
+    if( _terminal ) {
+        auto result =
+            TerminalBackendAccess::EncodeKeyEventWithFlags(*_terminal, key_event, GHOSTTY_OPTION_AS_ALT_FALSE);
+        encoded = std::move(result.bytes);
+        kitty_disabled = result.kitty_flags.has_value() && *result.kitty_flags == GHOSTTY_KITTY_KEY_DISABLED;
+    }
+    else {
         encoded = EncodeStandaloneKey(key_encoder, key_event);
+    }
 
     ghostty_key_event_free(key_event);
 
     // libghostty-vt emits fixterms CSI-u sequences for Ctrl+[, Ctrl+I, Ctrl+M, and Ctrl+@ even when
     // Kitty keyboard protocol is disabled. Map those back to traditional C0 control bytes in legacy
     // mode so bash/zsh/vim/ssh work as expected while modern Kitty-protocol apps still receive CSI-u.
-    const bool kitty_active =
-        _terminal && TerminalBackendAccess::KittyKeyboardFlags(*_terminal) != GHOSTTY_KITTY_KEY_DISABLED;
-    if( !kitty_active && (_action == GHOSTTY_KEY_ACTION_PRESS || _action == GHOSTTY_KEY_ACTION_REPEAT) ) {
+    if( kitty_disabled && (_action == GHOSTTY_KEY_ACTION_PRESS || _action == GHOSTTY_KEY_ACTION_REPEAT) ) {
         if( encoded == "\x1B[91;5u" )
             encoded = "\x1B";
         else if( encoded == "\x1B[105;5u" )

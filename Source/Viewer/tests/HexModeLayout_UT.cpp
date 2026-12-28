@@ -300,12 +300,66 @@ TEST_CASE(PREFIX "Partial last row scrolling, window seeking, and drag boundary 
         HexModeLayout layout{src};
 
         const auto [vis_first, vis_end] = layout.VisibleRows();
-        CHECK(vis_first == 10);
+        CHECK(vis_first == 9);
         CHECK(vis_end == 14);
-        CHECK(layout.ByteOffsetFromColumnHit({.x = 200., .y = 5.}) == 10 * 16);
+        CHECK(layout.ByteOffsetFromColumnHit({.x = 200., .y = 5.}) == 9 * 16);
         CHECK(layout.ByteOffsetFromColumnHit({.x = 200., .y = 999.}) == 14 * 16);
-        CHECK(layout.CharOffsetFromSnippetHit({.x = 600., .y = 5.}) == 10 * 16);
+        CHECK(layout.CharOffsetFromSnippetHit({.x = 600., .y = 5.}) == 9 * 16);
         CHECK(layout.CharOffsetFromSnippetHit({.x = 600., .y = 999.}) == 14 * 16);
+    }
+
+    SECTION("Top 2px inset maps smooth-scrolled rows and 1px body height stays non-empty")
+    {
+        const std::string data(1600, 'E'); // 100 rows
+        const auto ws = ProduceWorkingSet(data.data(), static_cast<int>(data.size()));
+        const auto frame = ProduceFrame(ws, data.data(), static_cast<int>(data.size()));
+        const double lh = frame->FontInfo().LineHeight();
+
+        // At row=0, smooth=0, y inside [header_height, RowOriginY()) still returns -1 via floor.
+        {
+            HexModeLayout::Source src;
+            src.frame = frame;
+            src.file_size = 1600;
+            src.header_height = 20.;
+            src.view_size = CGSizeMake(900., 22. + (4. * lh));
+            src.scroll_offset = {.row = 0, .smooth = 0.};
+            HexModeLayout layout{src};
+            CHECK(layout.RowIndexFromYCoordinate(21.5) == -1);
+        }
+
+        // At row=10, smooth=+1.0, row 10 starts at y=21.0 (inside the 2px top inset).
+        // y=21.5 must hit row 10 and respect X rather than clamping to the top boundary row.
+        {
+            HexModeLayout::Source src;
+            src.frame = frame;
+            src.file_size = 1600;
+            src.header_height = 20.;
+            src.view_size = CGSizeMake(900., 22. + (4. * lh));
+            src.scroll_offset = {.row = 10, .smooth = 1.0};
+            HexModeLayout layout{src};
+
+            const auto offsets = layout.CalcHorizontalOffsets();
+            const double symb_w = frame->FontInfo().PreciseMonospaceWidth();
+            CHECK(layout.RowIndexFromYCoordinate(21.5) == 10);
+            CHECK(layout.ByteOffsetFromColumnHit({.x = offsets.columns.front() + (3. * symb_w * 3.) + 1., .y = 21.5}) ==
+                  (10 * 16) + 3);
+            CHECK(layout.CharOffsetFromSnippetHit({.x = offsets.snippet + (3.2 * symb_w), .y = 21.5}) == (10 * 16) + 3);
+        }
+
+        // 1px body height [20, 21) with row=10, smooth=+0.5 intersects row 9 -> {9, 10}.
+        {
+            HexModeLayout::Source src;
+            src.frame = frame;
+            src.file_size = 1600;
+            src.header_height = 20.;
+            src.view_size = CGSizeMake(900., 21.);
+            src.scroll_offset = {.row = 10, .smooth = 0.5};
+            HexModeLayout layout{src};
+
+            const auto [first, end] = layout.VisibleRows();
+            CHECK(first == 9);
+            CHECK(end == 10);
+        }
     }
 
     SECTION("CharOffsetFromSnippetHit handles zero-character continuation row safely")

@@ -344,6 +344,43 @@ TEST_CASE(PREFIX "Cache CommitRename with missing source marks stale directory d
     }
 }
 
+TEST_CASE(PREFIX "Cache cross-directory CommitRename propagates dirty flag to destination directory")
+{
+    Cache cache;
+
+    auto src_dir = std::make_shared<Directory>();
+    src_dir->entries.emplace_back("dirty.txt");
+    src_dir->entries.back().size = 100;
+    src_dir->entries.back().mode = S_IFREG | 0644;
+    src_dir->entries.emplace_back("clean.txt");
+    src_dir->entries.back().size = 200;
+    src_dir->entries.back().mode = S_IFREG | 0644;
+    cache.InsertLISTDirectory("/src", src_dir);
+    cache.MakeEntryDirty("/src/dirty.txt");
+
+    auto dst_dirty = std::make_shared<Directory>();
+    cache.InsertLISTDirectory("/dst_dirty", dst_dirty);
+
+    auto dst_clean = std::make_shared<Directory>();
+    cache.InsertLISTDirectory("/dst_clean", dst_clean);
+
+    cache.CommitRename("/src/dirty.txt", "/dst_dirty/moved_dirty.txt");
+    const auto updated_dirty = cache.FindDirectory("/dst_dirty/");
+    REQUIRE(updated_dirty != nullptr);
+    CHECK(updated_dirty->has_dirty_items);
+    const auto *moved_dirty = updated_dirty->EntryByName("moved_dirty.txt");
+    REQUIRE(moved_dirty != nullptr);
+    CHECK(moved_dirty->dirty);
+
+    cache.CommitRename("/src/clean.txt", "/dst_clean/moved_clean.txt");
+    const auto updated_clean = cache.FindDirectory("/dst_clean/");
+    REQUIRE(updated_clean != nullptr);
+    CHECK_FALSE(updated_clean->has_dirty_items);
+    const auto *moved_clean = updated_clean->EntryByName("moved_clean.txt");
+    REQUIRE(moved_clean != nullptr);
+    CHECK_FALSE(moved_clean->dirty);
+}
+
 } // namespace NetFTPTests
 
 #undef PREFIX

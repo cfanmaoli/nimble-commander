@@ -745,11 +745,9 @@ private:
                     m_DecodeError = true;
                     return false;
                 }
-                if( rc == 0 ) {
-                    m_FrameBoundary = true;
-                    if( m_InPos == m_InLen && m_InputEof )
-                        m_Eof = true;
-                }
+                m_FrameBoundary = (rc == 0);
+                if( rc == 0 && m_InPos == m_InLen && m_InputEof )
+                    m_Eof = true;
                 return true;
             }
             case ARCHIVE_FILTER_LZ4: {
@@ -764,11 +762,9 @@ private:
                     m_DecodeError = true;
                     return false;
                 }
-                if( rc == 0 ) {
-                    m_FrameBoundary = true;
-                    if( m_InPos == m_InLen && m_InputEof )
-                        m_Eof = true;
-                }
+                m_FrameBoundary = (rc == 0);
+                if( rc == 0 && m_InPos == m_InLen && m_InputEof )
+                    m_Eof = true;
                 return true;
             }
             default:
@@ -1516,12 +1512,17 @@ std::optional<ArchiveInspectionResult> StreamInspectRarHelperCommand(const std::
                 result.status = ArchiveInspectionStatus::Ok;
                 return result;
             }
+            // Stopped early (e.g. malformed output): close stdout so a noisy child writing past
+            // the pipe buffer receives SIGPIPE/EPIPE instead of stalling WaitFor().
+            process->CloseStdout();
             break;
         case rar::ReadLinesStatus::Completed:
             break;
     }
 
-    const std::expected<std::optional<int>, Error> exit_code = process->WaitFor(rar::kHelperExitTimeout);
+    constexpr std::chrono::milliseconds kParseFailExitTimeout{250};
+    const std::chrono::milliseconds exit_timeout = parse_failed ? kParseFailExitTimeout : rar::kHelperExitTimeout;
+    const std::expected<std::optional<int>, Error> exit_code = process->WaitFor(exit_timeout);
     if( !exit_code || !exit_code->has_value() ) {
         process->Terminate();
         return std::nullopt;
