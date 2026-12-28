@@ -1,5 +1,24 @@
 # What's New in NC Fork
 
+## Version 2.1.2 (28 Dec 2026)
+
+### Features
+- **Native CSV/TSV Table Viewer (`ViewMode::Table`, `⌘5`)**: Added a streaming C++23 + ARM64 NEON CSV/TSV parser and 64-row sparse checkpoint indexer paired with a native AppKit CoreText 2D virtualized grid and dual floating scrollbars. Automatically opens `.csv`, `.tsv`, and `.tab` in Table mode (respecting `viewer.quickLookPreferredExtensions`), auto-detects delimiters (`,`, `\t`, `;`, `|`), headers, and encodings (UTF-8 / BOM, GB18030/GBK, native 2-byte UTF-16LE/BE, Windows-1252, Shift-JIS, ISO-8859-1), and supports frozen header/gutter, optional Freeze Col 1, numeric-aware column sorting, column resize & double-click auto-fit, cell/range selection & TSV/CSV copy, an auto-shown bottom detail bar for truncated/multiline cells, live row filtering, `⌘F` cell search with in-cell match highlights, and `⌘L` GoTo Row/Percentage.
+- **Multi-Tab File Collector Overlay**: Added an opposite-panel File Collector shelf supporting multiple named tabs, horizontal tab scrolling with edge fades and overflow menu, panel quick-filter integration, drag-out copy/move (`⌘`-drag), cross-tab dragging, undo support, and non-blocking 20k+ item performance.
+- **Inline Editable Path Bar & Overflowing Tab Bar**: Click the panel path bar to edit and jump to paths inline; upgraded the panel tab bar with horizontal scrolling, edge fades, an overflow menu, centralized hover tracking, and reliable rapid tab closing when tabs overflow.
+- **Dedicated Viewer Settings & Unified Floating Preview**: Consolidated preview and mode-routing options into a dedicated *Settings → Viewer* page with improved buffer/xattr hints and polished Simplified Chinese copy; unified floating preview windows with `NCPanelQLOverlay`.
+- **Scoped Hotkey Conflict Detection**: Added scope-aware hotkey conflict detection (Global, Viewer-focused, Command Palette), reserved `⌘W` in Settings, and aligned displayed shortcuts with live bindings.
+
+### Performance & Architecture
+- **4-Wave Performance & Concurrency Hardening**: Eliminated main-thread stalls, lock contention, and teardown races across drag/drop, batch rename, find, Pinyin search, icons, archives, viewer, network VFS, and Launch Services.
+- **Unified `nc-ripgrep` Engine & Codebase Hygiene**: Consolidated `Highlighter` and `PanelDataFilter` onto `nc-ripgrep` (with ARM64 NEON Teddy/memchr prefilters), removed dead modules and unused assets/outlets, unified VFS preview staging and package detection, slimmed `clang-tidy` to bug/safety/perf checks, and resolved all full-scan warnings.
+
+### Fixes & Packaging
+- **External Drag-and-Drop & Finder Integration**: Published 1-to-1 file URL `NSDraggingItems` for external apps such as Movist, fixed Finder drags, read-only/promised drops, remote URL guards, and bypassed `NSFileViewer` redirection for in-app "Reveal in Finder".
+- **Viewer, Preview & AppKit Stability**: Restored Space folder brief preview, hardened `Highlighter.xpc` and Sparkle nested signing/sandbox isolation, improved Hex auto column layout, fixed `cancelOperation:` crash, toolbar palette overwrite, viewer focus/race, async sort wedge, FTP rename, and achieved 100% Simplified Chinese localization coverage across all 1,640 strings.
+
+This build is signed with an Apple Development certificate (team 359W39ZS37) and is not notarised. On the first launch allow it in System Settings → Privacy & Security ("Open Anyway"), or remove the quarantine attribute (`xattr -dr com.apple.quarantine "/Applications/NC Fork.app"`) after verifying the published SHA256. Administrator Mode works: the privileged helper is signed with the same certificate.
+
 ## Version 2.1.1a (21 Dec 2026)
 
 A follow-up patch release to 2.1.1 with coordinated pasteboard/drop reads, sandboxed external reveal fixes, and a terminal PTY drain race fix.
