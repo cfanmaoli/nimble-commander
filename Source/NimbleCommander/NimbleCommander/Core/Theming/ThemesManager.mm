@@ -155,9 +155,10 @@ static std::optional<std::string> ExtractThemeNameAppearance(const nc::config::V
 
 ThemesManager::ThemesManager(config::Config &_config,
                              std::string_view _current_theme_path,
-                             std::string_view _themes_storage_path)
+                             std::string_view _themes_storage_path,
+                             bool _publish_global)
     : m_Config(_config), m_CurrentThemePath(_current_theme_path), m_ThemesStoragePath(_themes_storage_path),
-      m_ThemesArrayPath(std::string(_themes_storage_path) + ".themes_v1")
+      m_ThemesArrayPath(std::string(_themes_storage_path) + ".themes_v1"), m_PublishGlobal(_publish_global)
 {
     LoadDefaultThemes();
     LoadThemes();
@@ -322,7 +323,7 @@ void ThemesManager::UpdateCurrentTheme()
         const std::lock_guard lock{m_CurrentThemeLock};
         old_instance = std::exchange(m_CurrentTheme, new_theme);
     }
-    {
+    if( m_PublishGlobal ) {
         const std::lock_guard lock{g_CurrentThemeLock};
         old_global = std::exchange(g_CurrentTheme, new_theme);
     }

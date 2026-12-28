@@ -988,6 +988,14 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         [m_OverlayHost setCachedOverlay:terminal forIdentifier:NCPanelOverlayIdentifierTerminal];
         __weak MainWindowFilePanelState *weak_self = self;
         __weak FilePanelOverlappedTerminal *weak_terminal = terminal;
+        terminal.onShellFirstPrompt = [weak_self, weak_terminal] {
+            MainWindowFilePanelState *const me = weak_self;
+            FilePanelOverlappedTerminal *const active_terminal = weak_terminal;
+            if( me == nil || active_terminal == nil || me.terminalInOppositePanel != active_terminal )
+                return;
+            if( PanelController *const owner = me.panelOwningTerminalInOppositePanel )
+                [me synchronizeTerminalInOppositePanelWithPanel:owner];
+        };
         terminal.onShellDied = [weak_self, weak_terminal] {
             // The user has ended the shell, e.g. with "exit" - forget the session and bring the panel back.
             MainWindowFilePanelState *const me = weak_self;
@@ -1203,7 +1211,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         return;
     if( !GlobalConfig().GetBool(g_ConfigOppositePanelTerminalFollowsFolder) )
         return;
-    if( _pc.isUniform && _pc.vfs->IsNativeFS() && terminal.isShellVirgin )
+    if( _pc.isUniform && _pc.vfs->IsNativeFS() && (terminal.isShellVirgin || terminal.isChDirInProgress) )
         [terminal changeWorkingDirectory:_pc.currentDirectoryPath];
 }
 

@@ -9,7 +9,7 @@
 
 #include <Cocoa/Cocoa.h>
 
-@interface NCViewerHexModeView : NSView <NCViewerImplementationProtocol>
+@interface NCViewerHexModeView : NSView <NCViewerImplementationProtocol, NSUserInterfaceValidations>
 
 - (instancetype)initWithFrame:(NSRect)_frame NS_UNAVAILABLE;
 - (instancetype)initWithFrame:(NSRect)_frame
@@ -21,5 +21,7 @@
 @property(nonatomic) bool inspectorVisible;
 @property(nonatomic, readonly) int effectiveBytesPerRow;
 @property(nonatomic) bool inspectorBigEndian;
+
+- (void)copy:(id)_sender;
 
 @end

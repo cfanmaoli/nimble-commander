@@ -235,6 +235,24 @@
         }
       }
     },
+    "Cannot copy: the entire selection is not loaded": {
+      "comment": "Hex viewer copy restriction",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot copy: the entire selection is not loaded"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法复制：完整选区尚未加载"
+          }
+        }
+      }
+    },
     "Case-sensitive search": {
       "comment": "Menu item option in internal viewer search",
       "extractionState": "manual",
@@ -374,6 +392,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制单元格"
+          }
+        }
+      }
+    },
+    "Copy Clicked Byte": {
+      "comment": "Hex viewer context menu submenu title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Clicked Byte"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制点击的字节"
           }
         }
       }
@@ -1012,6 +1048,24 @@
         }
       }
     },
+    "Listing truncated": {
+      "comment": "Archive viewer all-omitted truncated state title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listing truncated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "列表已截断"
+          }
+        }
+      }
+    },
     "Modified": {
       "comment": "Archive viewer column header",
       "extractionState": "manual",
@@ -1048,6 +1102,24 @@
         }
       }
     },
+    "No entries could be shown within inspection safety limits.": {
+      "comment": "Archive viewer all-omitted truncated state detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No entries could be shown within inspection safety limits."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在安全检查限制内无法显示任何条目。"
+          }
+        }
+      }
+    },
     "Not found": {
       "comment": "Status text in internal viewer search when no match is found",
       "extractionState": "manual",
@@ -1062,6 +1134,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "未找到"
+          }
+        }
+      }
+    },
+    "Not in listed items": {
+      "comment": "Archive viewer filter zero matches on truncated listing",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not in listed items"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前已列出条目中未找到"
           }
         }
       }

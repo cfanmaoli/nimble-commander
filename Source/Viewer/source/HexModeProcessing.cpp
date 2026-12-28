@@ -18,39 +18,27 @@ std::vector<HexModeSplitter::Line> HexModeSplitter::Split(const Source &_source)
 
     std::vector<HexModeSplitter::Line> result_lines;
 
-    int char_index = 0;       // for string breaking
-    int char_extra_bytes = 0; // for string breaking, to handle large (more than 1 byte) characters
-    int byte_index = 0;       // for hex rows
-    for( ; char_index < window_chars_size; ) {
+    int char_index = 0;
+    for( int byte_index = 0; byte_index < window_bytes_size; ) {
         Line line;
-        line.chars_start = char_index;
-        line.string_bytes_start = working_set.ToLocalByteOffset(line.chars_start);
         line.row_bytes_start = byte_index;
-        line.chars_num = 1;
+        const int row_capacity =
+            byte_index == 0 ? bytes_per_row - int(window_bytes_pos % bytes_per_row) : bytes_per_row;
+        line.row_bytes_num = std::min(row_capacity, window_bytes_size - byte_index);
+        const int row_end = byte_index + line.row_bytes_num;
 
-        // upper bound in bytes for this row. the actual number of bytes in this row can be
-        // less than this number, but not more.
-        const int bytes_for_current_row =
-            char_index != 0 ? bytes_per_row : (bytes_per_row - int(window_bytes_pos % bytes_per_row));
-        const int bytes_for_current_string = bytes_for_current_row - char_extra_bytes;
-
-        for( int i = char_index + 1; i < window_chars_size; ++i ) {
-            const auto bytes_dist = working_set.ToLocalByteOffset(i) - line.string_bytes_start;
-            if( bytes_dist >= bytes_for_current_string )
-                break;
-            line.chars_num++;
-        }
-
+        // A character belongs to the row containing its start. Its bytes may continue into the
+        // next row, and UTF-16 surrogate halves with the same start must stay together.
+        line.chars_start = char_index;
+        while( char_index < window_chars_size && working_set.ToLocalByteOffset(char_index) < row_end )
+            ++char_index;
+        line.chars_num = char_index - line.chars_start;
+        line.string_bytes_start = line.chars_num > 0 ? working_set.ToLocalByteOffset(line.chars_start) : byte_index;
         line.string_bytes_num =
-            working_set.ToLocalByteOffset(line.chars_start + line.chars_num) - line.string_bytes_start;
-        char_extra_bytes = std::max(line.string_bytes_num - bytes_for_current_string, 0);
-
-        line.row_bytes_num = std::min(bytes_for_current_row, window_bytes_size - line.row_bytes_start);
+            line.chars_num > 0 ? working_set.ToLocalByteOffset(char_index) - line.string_bytes_start : 0;
 
         result_lines.push_back(line);
-
-        char_index += line.chars_num;
-        byte_index += line.row_bytes_num;
+        byte_index = row_end;
     }
 
     return result_lines;

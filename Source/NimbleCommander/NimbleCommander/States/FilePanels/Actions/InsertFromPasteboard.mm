@@ -78,22 +78,25 @@ static void PasteOrMove(PanelController *_target, bool _paste, vfs::NativeHost &
     if( urls.count == 0 )
         return;
 
-    auto guard = std::make_shared<nc::utility::URLSecurityScopedResourceGuard>(urls);
+    NSMutableArray<NSURL *> *const candidate_urls_mut = [[NSMutableArray alloc] initWithCapacity:urls.count];
     std::vector<std::string> paths;
     paths.reserve(urls.count);
     for( NSURL *const url : urls ) {
         if( !url.isFileURL )
             continue;
-        const char *const path = url.path.fileSystemRepresentation;
-        if( path != nullptr )
+        const char *const path = url.fileSystemRepresentation;
+        if( path != nullptr && path[0] != '\0' ) {
             paths.emplace_back(path);
+            [candidate_urls_mut addObject:url];
+        }
     }
     if( paths.empty() )
         return;
 
+    NSArray<NSURL *> *const candidate_urls = [candidate_urls_mut copy];
+    auto guard = std::make_shared<nc::utility::URLSecurityScopedResourceGuard>(candidate_urls);
     const auto host = _native_host.SharedPtr();
     __weak PanelController *wpc = _target;
-    NSArray<NSURL *> *const urls_copy = [urls copy];
 
     dispatch_to_background([paths = std::move(paths),
                             host,
@@ -101,7 +104,7 @@ static void PasteOrMove(PanelController *_target, bool _paste, vfs::NativeHost &
                             dest_dir,
                             dest_vfs,
                             _paste,
-                            urls_copy,
+                            candidate_urls,
                             guard = std::move(guard)]() mutable {
         const size_t n = paths.size();
         std::vector<VFSListingPtr> listings(n);
@@ -122,18 +125,23 @@ static void PasteOrMove(PanelController *_target, bool _paste, vfs::NativeHost &
 
         std::vector<VFSListingItem> items;
         items.reserve(n);
-        for( const auto &listing : listings ) {
-            if( listing && listing->Count() == 1 )
-                items.emplace_back(listing->Item(0));
+        NSMutableArray<NSURL *> *const accepted_urls_mut = [[NSMutableArray alloc] initWithCapacity:n];
+        for( size_t i = 0; i < n; ++i ) {
+            if( listings[i] && listings[i]->Count() == 1 ) {
+                items.emplace_back(listings[i]->Item(0));
+                [accepted_urls_mut addObject:candidate_urls[i]];
+            }
         }
         if( items.empty() )
             return;
 
-        dispatch_to_main_queue([wpc, dest_dir, dest_vfs, _paste, items = std::move(items), urls_copy, guard]() mutable {
-            if( PanelController *const pc = wpc )
-                EnqueuePasteOrMove(
-                    pc, dest_dir, dest_vfs, _paste, std::move(items), urls_copy, false, std::move(guard));
-        });
+        NSArray<NSURL *> *const accepted_urls = [accepted_urls_mut copy];
+        dispatch_to_main_queue(
+            [wpc, dest_dir, dest_vfs, _paste, items = std::move(items), accepted_urls, guard]() mutable {
+                if( PanelController *const pc = wpc )
+                    EnqueuePasteOrMove(
+                        pc, dest_dir, dest_vfs, _paste, std::move(items), accepted_urls, false, std::move(guard));
+            });
     });
 }
 

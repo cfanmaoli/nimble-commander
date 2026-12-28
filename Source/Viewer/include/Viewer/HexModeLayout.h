@@ -22,7 +22,7 @@ public:
     };
     struct Source {
         std::shared_ptr<const HexModeFrame> frame;
-        CGSize view_size;
+        CGSize view_size; // full width and height above the inspector
         ScrollOffset scroll_offset;
         long file_size;
         double header_height = 0.;
@@ -76,6 +76,11 @@ public:
     [[nodiscard]] double HeaderHeight() const noexcept;
     void SetHeaderHeight(double _header_height);
 
+    [[nodiscard]] CGRect BodyRect() const noexcept;
+    [[nodiscard]] double RowOriginY() const noexcept;
+    [[nodiscard]] bool HasVerticalScroller() const noexcept;
+    [[nodiscard]] bool HasHorizontalScroller() const noexcept;
+
     [[nodiscard]] double HorizontalOffset() const noexcept;
     void SetHorizontalOffset(double _offset);
 
@@ -95,16 +100,21 @@ public:
 
     /** Number of rows that can theoretically fit in the view without being clipped */
     [[nodiscard]] int RowsInView() const noexcept;
-    /** Number of bytes that can theoretically be presented in the view without being clipped */
-    [[nodiscard]] int BytesInView() const noexcept;
+    [[nodiscard]] int MaxTopRow() const noexcept;
+    void ClampVerticalOffset() noexcept;
 
     void SetFileSize(int64_t _file_size);
 
     void SetFrame(std::shared_ptr<const HexModeFrame> _new_frame);
 
     void SetViewSize(CGSize _new_view_size);
+    void SetViewport(std::shared_ptr<const HexModeFrame> _frame, CGSize _size, double _header_height);
 
     [[nodiscard]] std::optional<int> FindRowToScrollWithGlobalOffset(int64_t _global_offset) const noexcept;
+    [[nodiscard]] int64_t WindowPositionForGlobalOffset(int64_t _global_offset) const noexcept;
+
+    /** Frame row indices [first, end) intersecting the clipped body, including partially visible rows. */
+    [[nodiscard]] std::pair<int, int> VisibleRows() const noexcept;
 
     void SetGaps(Gaps _gaps);
     [[nodiscard]] Gaps GetGaps() const noexcept;
@@ -169,10 +179,15 @@ public:
                                               int _current_mouse_hit_index) noexcept;
 
 private:
+    [[nodiscard]] int64_t LastScrollGlobalOffset() const noexcept;
+    [[nodiscard]] int64_t RequiredPageEnd(int64_t _top) const noexcept;
+    [[nodiscard]] std::optional<int> VisibleBoundaryRowForY(double _y) const noexcept;
+    void ClampHorizontalOffset() noexcept;
+
     std::shared_ptr<const HexModeFrame> m_Frame;
     CGSize m_ViewSize;
     ScrollOffset m_ScrollOffset;
-    long m_FileSize = 0;
+    int64_t m_FileSize = 0;
     double m_HeaderHeight = 0.;
     double m_HorizontalOffset = 0.;
     Gaps m_Gaps;

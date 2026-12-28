@@ -2,3 +2,4 @@
 EXECUTABLE_PREFIX = lib
 PRODUCT_NAME = $(TARGET_NAME)
 HEADER_SEARCH_PATHS = $(inherited) $(PROJECT_DIR)/include $(PROJECT_DIR)/include/VFS $(LIBS)/Base/include $(LIBS)/Utility/include $(LIBS)/RoutedIO/include
+SYSTEM_HEADER_SEARCH_PATHS = $(inherited) $(THRDPTY)/z/include $(THRDPTY)/bz2/include $(THRDPTY)/lzma/include $(THRDPTY)/zstd/include $(THRDPTY)/lz4/include

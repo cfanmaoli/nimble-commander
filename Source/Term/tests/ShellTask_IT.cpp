@@ -1539,11 +1539,109 @@ TEST_CASE(PREFIX "SingleTask::Terminate drains reader while child awaits input")
         [&](const void *_data, size_t _size) { term.Feed({static_cast<const std::byte *>(_data), _size}); });
     task.SetOnChildDied([&] { child_died.store(true, std::memory_order_release); });
 
-    task.Launch("/bin/sh", script_path.c_str(), 80, 24);
+    REQUIRE(task.Launch("/bin/sh", script_path.c_str(), 80, 24));
     REQUIRE(WaitFor([&] { return term.DumpActiveScreenAsASCII().contains("READY"); }, 5s));
 
     task.Terminate();
     CHECK_FALSE(child_died.load(std::memory_order_acquire));
+}
+
+TEST_CASE(PREFIX "SingleTask::Launch rejects empty binary path and supports ENOEXEC /bin/sh fallback")
+{
+    SingleTask invalid_task;
+    CHECK_FALSE(invalid_task.Launch(nullptr, "", 80, 24));
+    CHECK_FALSE(invalid_task.Launch("", "", 80, 24));
+
+    // Executable script without a `#!` shebang triggers ENOEXEC from execve(), exercising /bin/sh fallback.
+    const TempTestDir dir;
+    const auto script_path = dir.directory / "no_shebang.sh";
+    {
+        std::ofstream out(script_path);
+        out << "printf 'ENOEXEC_OK:%s\\n' \"$1\"\n";
+    }
+    REQUIRE(chmod(script_path.c_str(), 0755) == 0);
+
+    SingleTask task;
+    Terminal term(80, 24);
+    std::atomic_bool died{false};
+    task.SetOnChildOutput(
+        [&](const void *_data, size_t _size) { term.Feed({static_cast<const std::byte *>(_data), _size}); });
+    task.SetOnChildDied([&] { died.store(true, std::memory_order_release); });
+
+    REQUIRE(task.Launch(script_path.c_str(), "arg42", 80, 24));
+    REQUIRE(WaitFor([&] { return term.DumpActiveScreenAsASCII().contains("ENOEXEC_OK:arg42"); }, 5s));
+    REQUIRE(WaitFor([&] { return died.load(std::memory_order_acquire); }, 5s));
+}
+
+TEST_CASE(PREFIX "Terminate kills a shell that ignores SIGTERM")
+{
+    const TempTestDir dir;
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    shell.SetShellPath("/bin/bash");
+    shell.AddCustomShellArgument("bash");
+    shell.AddCustomShellArgument("--norc");
+
+    std::atomic_int prompts = 0;
+    shell.SetOnPwdPrompt([&](std::string_view, bool) { ++prompts; });
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitFor([&] { return prompts >= 1; }, 5s));
+
+    const int pid = shell.ShellPID();
+    REQUIRE(pid > 0);
+
+    const int before_trap = prompts.load();
+    shell.WriteChildInput("trap '' TERM\n");
+    REQUIRE(WaitFor([&] { return prompts > before_trap; }, 5s));
+
+    // Terminate() must fall back to SIGKILL when SIGTERM is ignored and reap the process.
+    shell.Terminate();
+    CHECK(WaitUntilProcessDies(pid, 5s, 10ms));
+}
+
+TEST_CASE(PREFIX "ChDir returns true when accepted and false on no-op or invalid path")
+{
+    const TempTestDir dir;
+    const auto sub = std::filesystem::canonical(dir.directory) / "sub";
+    std::filesystem::create_directory(sub);
+
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    shell.SetShellPath("/bin/bash");
+    shell.AddCustomShellArgument("bash");
+    shell.AddCustomShellArgument("--norc");
+
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+
+    // Same directory is a no-op -> returns false.
+    CHECK_FALSE(shell.ChDir(dir.directory));
+    // Non-existent directory -> returns false.
+    CHECK_FALSE(shell.ChDir(dir.directory / "does_not_exist_12345"));
+    // Unsafe control characters -> returns false.
+    CHECK_FALSE(shell.ChDir(dir.directory / "bad\nname"));
+
+    // Valid new directory -> returns true and marks task busy until prompt returns.
+    // Pause the shell briefly so the in-flight second ChDir check is deterministic rather than racing a fast shell.
+    const int pid = shell.ShellPID();
+    REQUIRE(pid > 0);
+    REQUIRE(kill(pid, SIGSTOP) == 0);
+    {
+        const auto resume = at_scope_end([pid] { kill(pid, SIGCONT); });
+        REQUIRE(WaitFor(
+            [pid] {
+                proc_bsdinfo info{};
+                constexpr int size = static_cast<int>(sizeof(info));
+                return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_status == SSTOP;
+            },
+            5s));
+        CHECK(shell.ChDir(sub));
+        // A second ChDir while the first is in flight must be rejected.
+        CHECK_FALSE(shell.ChDir(dir.directory));
+    }
+    REQUIRE(WaitFor([&] { return shell.IsCurrentWD(sub.native()); }, 5s));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+    shell.Terminate();
 }
 
 TEST_CASE(PREFIX "drains remaining PTY output before reporting shell death")

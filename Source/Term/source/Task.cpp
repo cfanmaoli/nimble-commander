@@ -16,6 +16,8 @@
 #include <termios.h>
 #include <unistd.h>
 
+extern char **environ;
+
 namespace nc::term {
 
 Task::Task() = default;
@@ -157,6 +159,80 @@ void Task::SetEnv(std::span<const std::pair<std::string, std::string>> _env)
 {
     for( auto &i : _env )
         setenv(i.first.c_str(), i.second.c_str(), 1);
+}
+
+std::vector<std::string> Task::BuildChildEnvEntries(std::span<const std::pair<std::string, std::string>> _base_env,
+                                                    std::span<const std::pair<std::string, std::string>> _custom_env,
+                                                    bool _add_bash_hist_control)
+{
+    std::vector<std::string> entries;
+    auto set_entry = [&entries](std::string_view _key, std::string_view _value) {
+        if( _key.empty() || _key.contains('=') )
+            return;
+        std::string entry;
+        entry.reserve(_key.size() + 1 + _value.size());
+        entry.append(_key);
+        entry.push_back('=');
+        entry.append(_value);
+        for( auto &existing : entries ) {
+            if( existing.size() > _key.size() && existing[_key.size()] == '=' &&
+                std::string_view{existing}.starts_with(_key) ) {
+                existing = std::move(entry);
+                return;
+            }
+        }
+        entries.push_back(std::move(entry));
+    };
+
+    if( environ != nullptr ) {
+        for( char *const *p = environ; *p != nullptr; ++p ) {
+            const std::string_view raw{*p};
+            if( const auto eq = raw.find('='); eq != std::string_view::npos )
+                set_entry(raw.substr(0, eq), raw.substr(eq + 1));
+            else
+                entries.emplace_back(raw);
+        }
+    }
+    for( const auto &[key, value] : _base_env )
+        set_entry(key, value);
+    for( const auto &[key, value] : _custom_env )
+        set_entry(key, value);
+    if( _add_bash_hist_control )
+        set_entry("HISTCONTROL", "ignorespace");
+    return entries;
+}
+
+Task::WriteQueueResult
+Task::WriteOrQueueAll(int _fd, std::string &_pending, std::string_view _data, size_t _max_pending_bytes)
+{
+    if( _data.empty() )
+        return {.accepted = true, .written_now = 0, .hard_error = false};
+    if( _fd < 0 )
+        return {.accepted = false, .written_now = 0, .hard_error = true};
+    if( _pending.size() >= _max_pending_bytes || _data.size() > _max_pending_bytes - _pending.size() )
+        return {.accepted = false, .written_now = 0, .hard_error = false};
+
+    size_t written = 0;
+    if( _pending.empty() ) {
+        while( written < _data.size() ) {
+            const ssize_t rc = write(_fd, _data.data() + written, _data.size() - written);
+            if( rc > 0 ) {
+                written += static_cast<size_t>(rc);
+            }
+            else if( rc < 0 && errno == EINTR ) {
+                continue;
+            }
+            else if( rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ) {
+                break;
+            }
+            else {
+                return {.accepted = false, .written_now = written, .hard_error = true};
+            }
+        }
+    }
+    if( written < _data.size() )
+        _pending.append(_data.data() + written, _data.size() - written);
+    return {.accepted = true, .written_now = written, .hard_error = false};
 }
 
 unsigned Task::ReadInputAsMuchAsAvailable(int _fd, void *_buf, unsigned _buf_sz, int _usec_wait)

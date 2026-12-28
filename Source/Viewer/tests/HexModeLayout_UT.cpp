@@ -147,10 +147,12 @@ TEST_CASE(PREFIX "Adaptive columns, header height, and horizontal scroll")
     const double lh = fi.LineHeight();
 
     layout->SetHeaderHeight(24.);
-    CHECK(layout->RowsInView() == static_cast<int>(std::floor((1000. - 24.) / lh)));
+    CHECK(layout->RowOriginY() == Approx(26.));
+    CHECK(layout->RowsInView() == static_cast<int>(std::floor((1000. - layout->RowOriginY()) / lh)));
     CHECK(layout->RowIndexFromYCoordinate(10.) == -1);
-    CHECK(layout->RowIndexFromYCoordinate(25.) == 0);
-    CHECK(layout->RowIndexFromYCoordinate(24. + lh + 1.) == 1);
+    CHECK(layout->RowIndexFromYCoordinate(25.) == -1);
+    CHECK(layout->RowIndexFromYCoordinate(layout->RowOriginY()) == 0);
+    CHECK(layout->RowIndexFromYCoordinate(layout->RowOriginY() + lh + 1.) == 1);
 
     const auto unshifted = layout->CalcHorizontalOffsets();
     const double content_w = layout->ContentWidth();
@@ -214,6 +216,113 @@ TEST_CASE(PREFIX "HitTestByte maps hex columns, snippet, and multi-byte UTF-8")
     // Beyond row content returns nullopt
     CHECK_FALSE(layout->HitTestByte({.x = offsets.columns.front() + (7 * symb_w * 3.), .y = y_row0}));
     CHECK_FALSE(layout->HitTestByte({.x = offsets.snippet + 200., .y = y_row0}));
+}
+
+TEST_CASE(PREFIX "Partial last row scrolling, window seeking, and drag boundary clamping")
+{
+    SECTION("Partial last row and RowsInView() == 0")
+    {
+        const std::string data(100, 'B'); // 7 rows at 16 B/row (last row has 4 bytes)
+        const auto ws = ProduceWorkingSet(data.data(), static_cast<int>(data.size()));
+        const auto frame = ProduceFrame(ws, data.data(), static_cast<int>(data.size()));
+        const double lh = frame->FontInfo().LineHeight();
+
+        HexModeLayout::Source src;
+        src.frame = frame;
+        src.file_size = 100;
+        src.header_height = 20.;
+        // Height allows exactly 3 rows: header(20) + top_inset(2) + 3 * lh
+        src.view_size = CGSizeMake(900., 22. + (3. * lh) + 0.5);
+        HexModeLayout layout{src};
+
+        CHECK(layout.RowsInView() == 3);
+        CHECK(layout.MaxTopRow() == 4);
+        CHECK(layout.HasVerticalScroller());
+        CHECK(layout.FindRowToScrollWithGlobalOffset(100) == 4);
+        CHECK(layout.CalcGlobalOffsetForScrollerPosition({.position = 1., .proportion = 0.5}) == 64);
+
+        layout.SetOffset({.row = 4, .smooth = 0.});
+        CHECK(layout.CalcScrollerPosition().position == Approx(1.));
+
+        // Clamping out-of-range row and bounce smooth offset at EOF
+        layout.SetOffset({.row = 99, .smooth = 5.});
+        layout.ClampVerticalOffset();
+        CHECK(layout.GetOffset().row == 4);
+        CHECK(layout.GetOffset().smooth == Approx(0.));
+
+        // Tiny viewport with RowsInView() == 0 still scrolls safely to final row
+        layout.SetViewSize(CGSizeMake(900., 24.));
+        CHECK(layout.RowsInView() == 0);
+        CHECK(layout.MaxTopRow() == 6);
+        CHECK(layout.HasVerticalScroller());
+        CHECK(layout.FindRowToScrollWithGlobalOffset(100) == 6);
+    }
+
+    SECTION("Multi-window seeking uses WindowPositionForGlobalOffset and rejects partial trailing pages")
+    {
+        const std::string win_data(1024, 'C');
+        const auto ws = ProduceWorkingSet(win_data.data(), static_cast<int>(win_data.size()), 0);
+        const auto frame = ProduceFrame(ws, win_data.data(), static_cast<int>(win_data.size()));
+        const double lh = frame->FontInfo().LineHeight();
+
+        HexModeLayout::Source src;
+        src.frame = frame;
+        src.file_size = 10000;
+        src.header_height = 20.;
+        src.view_size = CGSizeMake(900., 22. + (10. * lh) + 0.5);
+        HexModeLayout layout{src};
+
+        REQUIRE(layout.RowsInView() == 10);
+        // Offset 960 starts row 60, needing 160 bytes (960..1120) which exceeds window end 1024
+        CHECK_FALSE(layout.FindRowToScrollWithGlobalOffset(960).has_value());
+        const int64_t new_win = layout.WindowPositionForGlobalOffset(960);
+        CHECK(new_win <= 960);
+        CHECK(new_win + 1024 >= 960 + 160);
+
+        // Seeking EOF when window doesn't reach EOF requests EOF window
+        CHECK_FALSE(layout.FindRowToScrollWithGlobalOffset(10000).has_value());
+        CHECK(layout.WindowPositionForGlobalOffset(10000) == 10000 - 1024);
+    }
+
+    SECTION("Drag above or below body clamps to visible rows instead of BOF/EOF")
+    {
+        const std::string data(1600, 'D'); // 100 rows
+        const auto ws = ProduceWorkingSet(data.data(), static_cast<int>(data.size()));
+        const auto frame = ProduceFrame(ws, data.data(), static_cast<int>(data.size()));
+        const double lh = frame->FontInfo().LineHeight();
+
+        HexModeLayout::Source src;
+        src.frame = frame;
+        src.file_size = 1600;
+        src.header_height = 20.;
+        src.view_size = CGSizeMake(900., 22. + (4. * lh));
+        src.scroll_offset = {.row = 10, .smooth = 0.};
+        HexModeLayout layout{src};
+
+        const auto [vis_first, vis_end] = layout.VisibleRows();
+        CHECK(vis_first == 10);
+        CHECK(vis_end == 14);
+        CHECK(layout.ByteOffsetFromColumnHit({.x = 200., .y = 5.}) == 10 * 16);
+        CHECK(layout.ByteOffsetFromColumnHit({.x = 200., .y = 999.}) == 14 * 16);
+        CHECK(layout.CharOffsetFromSnippetHit({.x = 600., .y = 5.}) == 10 * 16);
+        CHECK(layout.CharOffsetFromSnippetHit({.x = 600., .y = 999.}) == 14 * 16);
+    }
+
+    SECTION("CharOffsetFromSnippetHit handles zero-character continuation row safely")
+    {
+        const std::string data = std::string(15, 'A') + std::string{reinterpret_cast<const char *>(u8"\U0001F600")};
+        const auto ws = ProduceWorkingSet(data.data(), static_cast<int>(data.size()));
+        const auto frame = ProduceFrame(ws, data.data(), static_cast<int>(data.size()));
+        REQUIRE(frame->NumberOfRows() == 2);
+        REQUIRE(frame->RowAtIndex(1).CharsNum() == 0);
+
+        const auto layout = ProduceLayout(frame);
+        const double lh = frame->FontInfo().LineHeight();
+        const auto offsets = layout->CalcHorizontalOffsets();
+        const int hit =
+            layout->CharOffsetFromSnippetHit({.x = offsets.snippet + 20., .y = layout->RowOriginY() + lh + 2.});
+        CHECK(hit == frame->RowAtIndex(1).CharsStart());
+    }
 }
 
 static std::shared_ptr<const TextModeWorkingSet>

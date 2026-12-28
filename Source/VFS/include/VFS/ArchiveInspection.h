@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,8 +50,12 @@ struct ArchiveInspectionResult {
 
 struct ArchiveInspectionOptions {
     size_t max_entries = 10'000;
+    size_t max_path_bytes = 4'096;
+    size_t max_path_depth = 64;
     uint64_t streaming_auto_scan_limit = 50ULL * 1024ULL * 1024ULL;
     uint64_t remote_auto_scan_limit = 16ULL * 1024ULL * 1024ULL;
+    uint64_t max_decompressed_bytes = 256ULL * 1024ULL * 1024ULL;
+    uint64_t max_read_bytes = 256ULL * 1024ULL * 1024ULL;
     bool force_scan = false;
 };
 
@@ -73,5 +78,20 @@ struct ArchiveInspectionOptions {
                                                          std::string_view _path_hint,
                                                          const ArchiveInspectionOptions &_options = {},
                                                          const VFSCancelChecker &_cancel_checker = {});
+
+namespace detail {
+
+// Streams and caps a RAR helper-protocol executable ("list" JSON-lines stdout) using the same
+// per-record, total-byte, header, and entry bounds as InspectArchive(). Exposed for deterministic
+// unit testing of producer termination at limits.
+[[nodiscard]] std::optional<ArchiveInspectionResult>
+InspectRarHelperCommand(const std::string &_executable,
+                        const std::vector<std::string> &_args,
+                        const ArchiveInspectionOptions &_options,
+                        const VFSCancelChecker &_cancel_checker = {},
+                        uint64_t _compressed_size = 0,
+                        time_t _archive_mtime = 0);
+
+} // namespace detail
 
 } // namespace nc::vfs

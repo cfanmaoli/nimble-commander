@@ -5,7 +5,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
-#include <Base/CloseFrom.h>
+#include <Base/algo.h>
 #include <Base/dispatch_cpp.h>
 #include <cerrno>
 #include <csignal>
@@ -15,7 +15,9 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <iostream>
+#include <libproc.h>
 #include <poll.h>
+#include <sys/proc_info.h>
 #include <sys/wait.h>
 #include <syslog.h>
 #include <termios.h>
@@ -150,79 +152,164 @@ void SingleTask::Terminate()
     m_PendingWrite.clear();
 }
 
-void SingleTask::Launch(const char *_full_binary_path, const char *_params, int _sx, int _sy)
+bool SingleTask::Launch(const char *_full_binary_path, const char *_params, int _sx, int _sy)
 {
+    if( _full_binary_path == nullptr || _full_binary_path[0] == '\0' ) {
+        std::cerr << "SingleTask::Launch called with an empty binary path\n";
+        return false;
+    }
+
     m_TermSX = _sx;
     m_TermSY = _sy;
     m_StopRequested.store(false, std::memory_order_release);
 
     // user's home dir to set as cwd
-    struct passwd const *pw = getpwuid(getuid());
+    std::string work_dir;
+    if( const struct passwd *pw = getpwuid(getuid()); pw != nullptr && pw->pw_dir != nullptr )
+        work_dir = pw->pw_dir;
 
     // find out binary name to put as argv[0]
     const char *img_name = ImgNameFromPath(_full_binary_path);
     m_TaskBinaryName = img_name;
 
-    // remember current locale and stuff
+    // Pre-build argv, /bin/sh ENOEXEC fallback argv, envp, and FD-list buffer before fork() so the child
+    // performs only async-signal-safe calls.
     const auto env = BuildEnv();
+    auto child_env_entries = BuildChildEnvEntries(env, {}, false);
+    std::vector<char *> child_envp;
+    child_envp.reserve(child_env_entries.size() + 1);
+    for( auto &entry : child_env_entries )
+        child_envp.push_back(entry.data());
+    child_envp.push_back(nullptr);
 
-    if( pipe(m_WakeupPipe) == 0 ) {
-        for( const int pfd : m_WakeupPipe ) {
+    std::vector<std::string> args = SplitArgs(_params != nullptr ? _params : "");
+    std::string argv0{img_name};
+    std::vector<char *> argvs;
+    argvs.reserve(args.size() + 2);
+    argvs.push_back(argv0.data());
+    for( auto &arg : args )
+        argvs.push_back(arg.data());
+    argvs.push_back(nullptr);
+
+    std::string sh_argv0{"/bin/sh"};
+    std::string sh_script_path{_full_binary_path};
+    std::vector<char *> sh_argvs;
+    sh_argvs.reserve(args.size() + 3);
+    sh_argvs.push_back(sh_argv0.data());
+    sh_argvs.push_back(sh_script_path.data());
+    for( auto &arg : args )
+        sh_argvs.push_back(arg.data());
+    sh_argvs.push_back(nullptr);
+
+    const long raw_max_fd = sysconf(_SC_OPEN_MAX);
+    const long fallback_max_fd = raw_max_fd > 0 ? raw_max_fd : 1024;
+    const int fd_list_bytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, nullptr, 0);
+    const size_t fd_buf_count =
+        fd_list_bytes > 0 ? (static_cast<size_t>(fd_list_bytes) / sizeof(proc_fdinfo)) + 64 : 256;
+    std::vector<proc_fdinfo> child_fd_buf(fd_buf_count);
+
+    int wakeup_pipe[2] = {-1, -1};
+    int master_fd = -1;
+    int slave_fd = -1;
+    bool committed = false;
+    const auto close_fd = [](int &_fd) noexcept {
+        if( _fd >= 0 ) {
+            close(_fd);
+            _fd = -1;
+        }
+    };
+    const auto cleanup_locals = at_scope_end([&] {
+        if( committed )
+            return;
+        close_fd(slave_fd);
+        close_fd(master_fd);
+        close_fd(wakeup_pipe[0]);
+        close_fd(wakeup_pipe[1]);
+    });
+
+    if( pipe(wakeup_pipe) == 0 ) {
+        for( const int pfd : wakeup_pipe ) {
             if( const int fl = fcntl(pfd, F_GETFL); fl >= 0 )
                 fcntl(pfd, F_SETFL, fl | O_NONBLOCK);
             fcntl(pfd, F_SETFD, FD_CLOEXEC);
         }
     }
 
-    m_MasterFD = posix_openpt(O_RDWR);
-    assert(m_MasterFD >= 0);
-    if( const int fl = fcntl(m_MasterFD, F_GETFL); fl >= 0 )
-        fcntl(m_MasterFD, F_SETFL, fl | O_NONBLOCK);
-    fcntl(m_MasterFD, F_SETFD, FD_CLOEXEC);
+    master_fd = posix_openpt(O_RDWR);
+    if( master_fd < 0 )
+        return false;
+    if( const int fl = fcntl(master_fd, F_GETFL); fl >= 0 )
+        fcntl(master_fd, F_SETFL, fl | O_NONBLOCK);
+    fcntl(master_fd, F_SETFD, FD_CLOEXEC);
 
-    grantpt(m_MasterFD);
-    unlockpt(m_MasterFD);
+    if( grantpt(master_fd) != 0 || unlockpt(master_fd) != 0 )
+        return false;
+    const char *const slave_path = ptsname(master_fd);
+    if( slave_path == nullptr )
+        return false;
+    slave_fd = open(slave_path, O_RDWR);
+    if( slave_fd < 0 )
+        return false;
 
-    const int slave_fd = open(ptsname(m_MasterFD), O_RDWR);
+    const bool has_work_dir = !work_dir.empty();
+    const char *const work_dir_cstr = work_dir.c_str();
+    const auto child_term_sx = static_cast<unsigned short>(_sx);
+    const auto child_term_sy = static_cast<unsigned short>(_sy);
 
     // Create the child process
-    const int rc = fork();
-    if( rc ) { // master
-        m_TaskPID = rc;
-        close(slave_fd);
+    const pid_t rc = fork();
+    if( rc < 0 ) {
+        std::cerr << "SingleTask fork() failed with errno " << errno << '\n';
+        return false;
+    }
+    if( rc > 0 ) { // master
+        committed = true;
+        {
+            const std::lock_guard lock{m_MasterLock};
+            m_WakeupPipe[0] = wakeup_pipe[0];
+            m_WakeupPipe[1] = wakeup_pipe[1];
+            m_MasterFD = master_fd;
+            m_TaskPID = rc;
+        }
+        close_fd(slave_fd);
 
         // TODO: consider using single shared thread here, not a queue (mind maximum running queues
         // issue)
         m_Reader.Run([this] { ReadChildOutput(); });
+        return true;
     }
-    else { // slave/child
+    else { // slave/child - async-signal-safe calls only (no allocations, libc locks, or exit()).
         SetupTermios(slave_fd);
-        SetTermWindow(slave_fd, static_cast<unsigned short>(_sx), static_cast<unsigned short>(_sy));
+        SetTermWindow(slave_fd, child_term_sx, child_term_sy);
         SetupHandlesAndSID(slave_fd);
 
         // where should CWD be? let it be in home dir
-        if( pw )
-            chdir(pw->pw_dir);
+        if( has_work_dir )
+            chdir(work_dir_cstr);
 
-        // put basic environment stuff
-        SetEnv(env);
+        // close all file descriptors except [0], [1], [2]
+        const int buf_bytes = static_cast<int>(child_fd_buf.size() * sizeof(proc_fdinfo));
+        const int list_rc = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, child_fd_buf.data(), buf_bytes);
+        if( list_rc > 0 && list_rc < buf_bytes && (static_cast<size_t>(list_rc) % sizeof(proc_fdinfo)) == 0 ) {
+            const size_t count = static_cast<size_t>(list_rc) / sizeof(proc_fdinfo);
+            for( size_t i = 0; i < count; ++i ) {
+                const int fd = child_fd_buf[i].proc_fd;
+                if( fd >= 3 )
+                    close(fd);
+            }
+        }
+        else {
+            for( long fd = 3; fd < fallback_max_fd; ++fd )
+                close(static_cast<int>(fd));
+        }
 
-        // closing any used file descriptors
-        nc::base::CloseFrom(3);
-
-        // split _params into an array of argv[1], argv[2] etc
-        std::vector<std::string> args = SplitArgs(_params);
-        char **argvs = static_cast<char **>(std::malloc(sizeof(char *) * (args.size() + 2)));
-        argvs[0] = strdup(img_name);
-        for( size_t i = 0; i < args.size(); ++i )
-            argvs[i + 1] = strdup(args[i].c_str());
-        argvs[args.size() + 1] = nullptr;
-
-        // execution of the program
-        execvp(_full_binary_path, argvs);
+        // execution of the program (with POSIX execvp-compatible /bin/sh fallback on ENOEXEC)
+        execve(_full_binary_path, argvs.data(), child_envp.data());
+        if( errno == ENOEXEC )
+            execve(sh_argv0.c_str(), sh_argvs.data(), child_envp.data());
 
         // we never get here in normal condition
-        exit(1);
+        _exit(1);
     }
 }
 
@@ -230,36 +317,22 @@ void SingleTask::WriteChildInput(const void *_d, size_t _sz)
 {
     if( _d == nullptr || _sz == 0 )
         return;
-    constexpr size_t kMaxPending = 256uz * 1024;
-    const std::lock_guard lock(m_MasterLock);
-    if( m_MasterFD < 0 || m_TaskPID < 0 )
-        return;
-    const char *const data = static_cast<const char *>(_d);
-    size_t written = 0;
-    bool hard_error = false;
-    if( m_PendingWrite.empty() ) {
-        while( written < _sz ) {
-            const ssize_t rc = write(m_MasterFD, data + written, _sz - written);
-            if( rc > 0 ) {
-                written += static_cast<size_t>(rc);
-            }
-            else if( rc < 0 && errno == EINTR ) {
-                continue;
-            }
-            else {
-                if( rc < 0 && errno != EAGAIN && errno != EWOULDBLOCK )
-                    hard_error = true;
-                break;
-            }
-        }
-    }
-    if( !hard_error && written < _sz ) {
-        const size_t space = m_PendingWrite.size() < kMaxPending ? (kMaxPending - m_PendingWrite.size()) : 0;
-        const size_t to_queue = std::min(_sz - written, space);
-        if( to_queue > 0 ) {
-            m_PendingWrite.append(data + written, to_queue);
+    constexpr size_t kMaxPending = 16uz * 1024 * 1024;
+    const std::string_view data{static_cast<const char *>(_d), _sz};
+    WriteQueueResult res;
+    size_t pending_size = 0;
+    {
+        const std::lock_guard lock(m_MasterLock);
+        if( m_MasterFD < 0 || m_TaskPID < 0 )
+            return;
+        res = WriteOrQueueAll(m_MasterFD, m_PendingWrite, data, kMaxPending);
+        pending_size = m_PendingWrite.size();
+        if( res.accepted && !m_PendingWrite.empty() )
             WakeReader();
-        }
+    }
+    if( !res.accepted && !res.hard_error ) {
+        std::cerr << "SingleTask rejecting oversized PTY input write of " << _sz << " bytes (pending: " << pending_size
+                  << ", cap: " << kMaxPending << ")\n";
     }
 }
 

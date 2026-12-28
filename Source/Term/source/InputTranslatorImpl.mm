@@ -752,7 +752,7 @@ void InputTranslatorImpl::Impl::ProcessKeyEvent(NSEvent *_event,
     // mode so bash/zsh/vim/ssh work as expected while modern Kitty-protocol apps still receive CSI-u.
     const bool kitty_active =
         _terminal && TerminalBackendAccess::KittyKeyboardFlags(*_terminal) != GHOSTTY_KITTY_KEY_DISABLED;
-    if( !kitty_active && _action != GHOSTTY_KEY_ACTION_RELEASE ) {
+    if( !kitty_active && (_action == GHOSTTY_KEY_ACTION_PRESS || _action == GHOSTTY_KEY_ACTION_REPEAT) ) {
         if( encoded == "\x1B[91;5u" )
             encoded = "\x1B";
         else if( encoded == "\x1B[105;5u" )
@@ -761,6 +761,21 @@ void InputTranslatorImpl::Impl::ProcessKeyEvent(NSEvent *_event,
             encoded = "\x0D";
         else if( encoded == "\x1B[64;5u" )
             encoded.assign(1, '\0');
+
+        // Default zsh binds ESC b / ESC f (not ESC[1;3D / ESC[1;3C) to word movement. Match macOS
+        // Terminal.app when Option is the sole modifier on Left/Right arrow press or repeat outside
+        // Kitty keyboard protocol.
+        constexpr NSEventModifierFlags kWordMoveMask = NSEventModifierFlagOption | NSEventModifierFlagControl |
+                                                       NSEventModifierFlagCommand | NSEventModifierFlagShift;
+        const bool option_only = (flags & kWordMoveMask) == NSEventModifierFlagOption;
+        if( option_only ) {
+            if( (_event.keyCode == kVK_LeftArrow || key == GHOSTTY_KEY_ARROW_LEFT) &&
+                (encoded == "\x1B[1;3D" || encoded == "\x1B[D" || encoded == "\x1BOD") )
+                encoded = "\033b";
+            else if( (_event.keyCode == kVK_RightArrow || key == GHOSTTY_KEY_ARROW_RIGHT) &&
+                     (encoded == "\x1B[1;3C" || encoded == "\x1B[C" || encoded == "\x1BOC") )
+                encoded = "\033f";
+        }
     }
 
     _emit(encoded);

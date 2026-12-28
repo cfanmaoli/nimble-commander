@@ -72,6 +72,13 @@ TEST_CASE(PREFIX "Routes archive formats to Archive mode while keeping Office ZI
     CHECK(DefaultModeForFileType("/tmp/slides.pptx") == ViewMode::Preview);
     CHECK(DefaultModeForFileType("/tmp/book.epub") == ViewMode::Preview);
     CHECK(DefaultModeForFileType("/tmp/doc.pages") == ViewMode::Preview);
+
+    // Unmetered legacy compression/package extensions must not route to Archive inspection mode.
+    CHECK(ClassifyViewerFileType("/tmp/old.lz") != FileTypeGroup::Archive);
+    CHECK(ClassifyViewerFileType("/tmp/old.tlz") != FileTypeGroup::Archive);
+    CHECK(ClassifyViewerFileType("/tmp/old.lzo") != FileTypeGroup::Archive);
+    CHECK(ClassifyViewerFileType("/tmp/pkg.rpm") != FileTypeGroup::Archive);
+    CHECK(ClassifyViewerFileType("/tmp/old.z") != FileTypeGroup::Archive);
 }
 
 TEST_CASE(PREFIX "Leaves unknown and binary extensions to content analysis")

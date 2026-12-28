@@ -81,9 +81,6 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
     NSToolbar *m_Toolbar;
 
     NCOpsPoolViewController *m_PoolViewController;
-    NSToolbarItem *m_LeftGoToToolbarItem;
-    NSToolbarItem *m_RightGoToToolbarItem;
-    NSToolbarItem *m_CollectorToolbarItem;
 
     NSArray *m_AllowedToolbarItemsIdentifiers;
     nc::panel::ExternalToolsStorage *m_Storage;
@@ -167,6 +164,13 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
     [m_Toolbar insertItemWithItemIdentifier:g_FileCollectorToolbarIdentifier atIndex:insert_idx];
 }
 
+- (NSString *)shortcutTooltipForAction:(std::string_view)_action
+{
+    if( const auto sc = m_ActionsShortcutsManager->ShortcutsFromAction(_action); sc && !sc->empty() )
+        return sc->front().PrettyString();
+    return @"";
+}
+
 - (void)configureGoToItem:(NSToolbarItem *)_item action:(SEL)_action
 {
     const bool is_left = (_action == @selector(onLeftPanelGoToButtonAction:));
@@ -179,11 +183,7 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
                       ?: [NSImage imageNamed:NSImageNamePathTemplate];
     _item.target = nil;
     _item.action = _action;
-    const std::string_view shortcut_action = is_left ? "menu.go.left_panel" : "menu.go.right_panel";
-    if( const auto sc = m_ActionsShortcutsManager->ShortcutsFromAction(shortcut_action); sc && !sc->empty() )
-        _item.toolTip = sc->front().PrettyString();
-    else
-        _item.toolTip = @"";
+    _item.toolTip = [self shortcutTooltipForAction:is_left ? "menu.go.left_panel" : "menu.go.right_panel"];
 }
 
 - (void)configureFileCollectorItem:(NSToolbarItem *)_item
@@ -214,17 +214,24 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
 
 - (void)updateShortcutTooltips
 {
-    if( m_LeftGoToToolbarItem != nil )
-        [self configureGoToItem:m_LeftGoToToolbarItem action:@selector(onLeftPanelGoToButtonAction:)];
-    if( m_RightGoToToolbarItem != nil )
-        [self configureGoToItem:m_RightGoToToolbarItem action:@selector(onRightPanelGoToButtonAction:)];
-    [self updateFileCollectorState];
+    dispatch_assert_main_queue();
+    for( NSToolbarItem *const item in m_Toolbar.items ) {
+        if( [item.itemIdentifier isEqualToString:@"filepanels_left_goto_button"] )
+            item.toolTip = [self shortcutTooltipForAction:"menu.go.left_panel"];
+        else if( [item.itemIdentifier isEqualToString:@"filepanels_right_goto_button"] )
+            item.toolTip = [self shortcutTooltipForAction:"menu.go.right_panel"];
+        else if( [item.itemIdentifier isEqualToString:g_FileCollectorToolbarIdentifier] )
+            [self configureFileCollectorItem:item];
+    }
 }
 
 - (void)updateFileCollectorState
 {
-    if( m_CollectorToolbarItem != nil )
-        [self configureFileCollectorItem:m_CollectorToolbarItem];
+    dispatch_assert_main_queue();
+    for( NSToolbarItem *const item in m_Toolbar.items ) {
+        if( [item.itemIdentifier isEqualToString:g_FileCollectorToolbarIdentifier] )
+            [self configureFileCollectorItem:item];
+    }
 }
 
 - (void)buildToolbar
@@ -309,27 +316,21 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
 
 - (NSToolbarItem *)toolbar:(NSToolbar *) [[maybe_unused]] _toolbar
         itemForItemIdentifier:(NSString *)itemIdentifier
-    willBeInsertedIntoToolbar:(BOOL)_flag
+    willBeInsertedIntoToolbar:(BOOL) [[maybe_unused]] _flag
 {
     if( [itemIdentifier isEqualToString:@"filepanels_left_goto_button"] ) {
         NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
         [self configureGoToItem:item action:@selector(onLeftPanelGoToButtonAction:)];
-        if( _flag )
-            m_LeftGoToToolbarItem = item;
         return item;
     }
     if( [itemIdentifier isEqualToString:@"filepanels_right_goto_button"] ) {
         NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
         [self configureGoToItem:item action:@selector(onRightPanelGoToButtonAction:)];
-        if( _flag )
-            m_RightGoToToolbarItem = item;
         return item;
     }
     if( [itemIdentifier isEqualToString:g_FileCollectorToolbarIdentifier] ) {
         NSToolbarItem *const item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
         [self configureFileCollectorItem:item];
-        if( _flag )
-            m_CollectorToolbarItem = item;
         return item;
     }
     if( [itemIdentifier isEqualToString:@"operations_pool"] ) {

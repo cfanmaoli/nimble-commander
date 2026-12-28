@@ -104,6 +104,40 @@ TEST_CASE(PREFIX "NotifyWillUnmount dispatches C++ observers and Cocoa notificat
     fsm.RemoveWillUnmountObserver(t1);
 }
 
+TEST_CASE(PREFIX "MatchesDiskIdentity enforces BSD name and volume UUID validation")
+{
+    CHECK(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", std::nullopt, std::nullopt));
+    CHECK(NativeFSManagerImpl::MatchesDiskIdentity(std::nullopt, "disk4s1", std::nullopt, std::nullopt));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "", std::nullopt, std::nullopt));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity(std::nullopt, "", std::nullopt, std::nullopt));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk5s1", std::nullopt, std::nullopt));
+
+    CHECK(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "UUID-1", "UUID-1", false));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "UUID-1", "UUID-2", false));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "UUID-1", std::nullopt, false));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "", "UUID-1", false));
+
+    // When _require_uuid is true (APFS async re-check), both UUIDs must be present, non-empty, and identical.
+    CHECK(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "UUID-1", "UUID-1", true));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", std::nullopt, std::nullopt, true));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "UUID-1", std::nullopt, true));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", std::nullopt, "UUID-1", true));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "", "", true));
+    CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "UUID-1", "UUID-2", true));
+}
+
+TEST_CASE(PREFIX "EjectVolumeContainingPath is safe when NativeFSManagerImpl is destroyed immediately")
+{
+    {
+        NativeFSManagerImpl fsm;
+        CHECK_FALSE(fsm.IsVolumeContainingPathEjectable("/"));
+        CHECK_FALSE(fsm.IsVolumeContainingPathEjectable("/nonexistent_volume_path_12345"));
+        fsm.EjectVolumeContainingPath("/");
+        fsm.EjectVolumeContainingPath("/nonexistent_volume_path_12345");
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+}
+
 TEST_CASE(PREFIX "Can detect filesystem mounts and unmounts")
 {
     using namespace std::chrono_literals;

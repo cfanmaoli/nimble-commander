@@ -91,8 +91,10 @@ std::vector<std::string> SplitComponents(std::string_view _name)
     return components;
 }
 
-std::optional<Entry> ParseEntry(yyjson_val *_obj)
+std::optional<Entry>
+ParseEntry(yyjson_val *_obj, const size_t _max_raw_name_bytes, const bool _split_components, bool &_oversized_name)
 {
+    _oversized_name = false;
     const std::optional<uint64_t> index = ReadUint(_obj, "index");
     if( !index || *index > std::numeric_limits<uint32_t>::max() )
         return std::nullopt;
@@ -101,10 +103,16 @@ std::optional<Entry> ParseEntry(yyjson_val *_obj)
     if( !name || name->empty() )
         return std::nullopt;
 
+    if( _max_raw_name_bytes > 0 && name->size() > _max_raw_name_bytes ) {
+        _oversized_name = true;
+        return std::nullopt;
+    }
+
     Entry entry;
     entry.index = static_cast<uint32_t>(*index);
     entry.name = NormalizeName(*name);
-    entry.components = SplitComponents(entry.name);
+    if( _split_components )
+        entry.components = SplitComponents(entry.name);
     entry.dir = ReadBool(_obj, "dir").value_or(false);
     entry.encrypted = ReadBool(_obj, "encrypted").value_or(false);
     entry.solid = ReadBool(_obj, "solid").value_or(false);
@@ -131,6 +139,36 @@ std::optional<Entry> ParseEntry(yyjson_val *_obj)
 
 } // namespace
 
+ParsedListingLine
+ParseListingLine(const std::string_view _line, const size_t _max_raw_name_bytes, const bool _split_components)
+{
+    if( _line.empty() || _line == "\r" )
+        return ParsedListingLine{.status = ListingLineStatus::Empty};
+
+    const YYDocPtr doc = ParseObject(_line);
+    if( !doc )
+        return ParsedListingLine{.status = ListingLineStatus::Invalid};
+    yyjson_val *const root = yyjson_doc_get_root(doc.get());
+
+    if( const std::optional<bool> done = ReadBool(root, "done"); done && *done ) {
+        return ParsedListingLine{
+            .status = ListingLineStatus::Done,
+            .reported_entries = ReadUint(root, "entries").value_or(0),
+        };
+    }
+
+    bool oversized_name = false;
+    std::optional<Entry> entry = ParseEntry(root, _max_raw_name_bytes, _split_components, oversized_name);
+    if( oversized_name )
+        return ParsedListingLine{.status = ListingLineStatus::OversizedName};
+    if( !entry )
+        return ParsedListingLine{.status = ListingLineStatus::Invalid};
+    return ParsedListingLine{
+        .status = ListingLineStatus::Entry,
+        .entry = std::move(*entry),
+    };
+}
+
 std::optional<Listing> ParseListing(const std::string_view _json_lines)
 {
     Listing listing;
@@ -141,24 +179,21 @@ std::optional<Listing> ParseListing(const std::string_view _json_lines)
         const std::string_view line = _json_lines.substr(pos, line_end - pos);
         pos = eol == std::string_view::npos ? _json_lines.size() : eol + 1;
 
-        if( line.empty() || line == "\r" )
-            continue;
-
-        const YYDocPtr doc = ParseObject(line);
-        if( !doc )
-            return std::nullopt;
-        yyjson_val *const root = yyjson_doc_get_root(doc.get());
-
-        if( const std::optional<bool> done = ReadBool(root, "done"); done && *done ) {
-            listing.done = true;
-            listing.reported_entries = ReadUint(root, "entries").value_or(0);
-            continue;
+        ParsedListingLine parsed = ParseListingLine(line);
+        switch( parsed.status ) {
+            case ListingLineStatus::Empty:
+                continue;
+            case ListingLineStatus::Done:
+                listing.done = true;
+                listing.reported_entries = parsed.reported_entries;
+                continue;
+            case ListingLineStatus::Entry:
+                listing.entries.emplace_back(std::move(*parsed.entry));
+                continue;
+            case ListingLineStatus::OversizedName:
+            case ListingLineStatus::Invalid:
+                return std::nullopt;
         }
-
-        std::optional<Entry> entry = ParseEntry(root);
-        if( !entry )
-            return std::nullopt;
-        listing.entries.emplace_back(std::move(*entry));
     }
 
     return listing;

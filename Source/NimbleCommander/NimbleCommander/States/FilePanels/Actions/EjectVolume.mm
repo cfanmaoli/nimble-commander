@@ -18,8 +18,7 @@ bool EjectVolume::Predicate(PanelController *_target) const
 void EjectVolume::Perform(PanelController *_target, [[maybe_unused]] id _sender) const
 {
     if( _target.vfs->IsNativeFS() )
-        if( m_NativeFSManager.IsVolumeContainingPathEjectable(_target.currentDirectoryPath) )
-            m_NativeFSManager.EjectVolumeContainingPath(_target.currentDirectoryPath);
+        m_NativeFSManager.EjectVolumeContainingPath(_target.currentDirectoryPath);
 }
 
 }; // namespace nc::panel::actions

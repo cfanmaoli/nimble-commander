@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <thread>
 #include "Tests.h"
 
 using namespace nc::vfsicon;
@@ -686,6 +687,104 @@ TEST_CASE("IconRepositoryImpl Unregister wakes waiter and destructor does not bl
     }
     for( auto &cb : late )
         cb(CookSomeBuildResult());
+}
+
+TEST_CASE(
+    "IconRepositoryImpl synchronizes client_executor teardown, allows re-entrant destruction, and releases executor")
+{
+    SECTION("re-entrant destruction inside update callback does not deadlock")
+    {
+        const auto icon_builder = std::make_shared<FakeIconBuilder>();
+        const auto executor = std::make_shared<FakeExecutor>();
+        auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+        queue->on_execute = [](const std::function<void()> &f) { f(); };
+        executor->on_execute = [](const std::function<void()> &f) { f(); };
+
+        const auto br = CookSomeBuildResult();
+        icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
+
+        auto repo = std::make_unique<IconRepositoryImpl>(icon_builder, std::move(queue), executor);
+        bool destroyed_in_callback = false;
+        repo->SetUpdateCallback([&](IconRepository::SlotKey, NSImage *) {
+            repo.reset();
+            destroyed_in_callback = true;
+        });
+
+        const auto item = CookListingItem();
+        const auto key = repo->Register(item);
+        repo->ScheduleIconProduction(key, item);
+        CHECK(destroyed_in_callback);
+        CHECK(repo == nullptr);
+    }
+
+    SECTION("client_executor is released on destruction even while a stalled async builder retains state")
+    {
+        struct HoldingIconBuilder final : IconBuilder {
+            LookupResult LookupExistingIcon(const VFSListingItem &, int) override { return {}; }
+            void
+            BuildRealIconAsync(const VFSListingItem &, int, BuildCallback _callback, const CancelChecker &) override
+            {
+                const std::lock_guard lock{mu};
+                held_callback = std::move(_callback);
+                cv.notify_all();
+            }
+            std::mutex mu;
+            std::condition_variable cv;
+            BuildCallback held_callback;
+        };
+
+        const auto builder = std::make_shared<HoldingIconBuilder>();
+        std::weak_ptr<FakeExecutor> weak_executor;
+        {
+            auto executor = std::make_shared<FakeExecutor>();
+            weak_executor = executor;
+            auto repo = std::make_unique<IconRepositoryImpl>(
+                builder, std::make_unique<base::GCDLimitedConcurrentQueue>(1), std::move(executor));
+            const auto item = CookListingItem();
+            const auto key = repo->Register(item);
+            repo->ScheduleIconProduction(key, item);
+            {
+                std::unique_lock lock{builder->mu};
+                REQUIRE(builder->cv.wait_for(
+                    lock, std::chrono::seconds{5}, [&] { return static_cast<bool>(builder->held_callback); }));
+            }
+            repo.reset();
+        }
+        CHECK(weak_executor.expired());
+
+        // Firing the late builder callback after teardown must remain safe with a cleared executor.
+        IconBuilder::BuildCallback cb;
+        {
+            std::lock_guard lock{builder->mu};
+            cb = std::move(builder->held_callback);
+        }
+        REQUIRE(cb != nullptr);
+        cb(CookSomeBuildResult());
+    }
+
+    SECTION("concurrent client_executor commit racing with destructor does not UAF")
+    {
+        const auto icon_builder = std::make_shared<FakeIconBuilder>();
+        const auto br = CookSomeBuildResult();
+        icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
+
+        auto executor = std::make_shared<FakeExecutor>();
+        std::vector<std::function<void()>> queued;
+        executor->on_execute = [&](std::function<void()> f) { queued.push_back(std::move(f)); };
+
+        auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+        queue->on_execute = [](const std::function<void()> &f) { f(); };
+
+        auto repo = std::make_unique<IconRepositoryImpl>(icon_builder, std::move(queue), executor);
+        const auto item = CookListingItem();
+        const auto key = repo->Register(item);
+        repo->ScheduleIconProduction(key, item);
+        REQUIRE(queued.size() == 1);
+
+        std::thread runner([block = std::move(queued.front())] { block(); });
+        repo.reset();
+        runner.join();
+    }
 }
 
 static IconBuilder::BuildResult CookSomeBuildResult()

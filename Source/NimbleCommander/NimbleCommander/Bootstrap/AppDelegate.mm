@@ -335,7 +335,7 @@ static NCAppDelegate *g_Me = nil;
     RegisterAvailableVFS();
 
     // Init themes manager
-    m_ThemesManager = std::make_unique<nc::ThemesManager>(GlobalConfig(), g_ConfigSelectedTheme, g_ConfigThemes);
+    m_ThemesManager = std::make_unique<nc::ThemesManager>(GlobalConfig(), g_ConfigSelectedTheme, g_ConfigThemes, true);
     // also hook up the appearance change notification with the global application appearance
     auto update_tm_appearance = [self] {
         m_ThemesManager->NotifyAboutSystemAppearanceChange(m_SystemThemeDetector->SystemAppearance());
@@ -493,7 +493,7 @@ static NCAppDelegate *g_Me = nil;
                                                object:nil];
 
     if( m_FilesToOpen.count > 0 || m_FilesToReveal.count > 0 )
-        dispatch_to_main_queue_after(50ms, [] { [g_Me drainFilesToOpen]; });
+        dispatch_to_main_queue_after(250ms, [] { [g_Me drainFilesToOpen]; });
 }
 
 - (void)setupConfigs

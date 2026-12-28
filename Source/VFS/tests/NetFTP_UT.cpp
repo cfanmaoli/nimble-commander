@@ -275,6 +275,75 @@ TEST_CASE(PREFIX "Cache handles indexed lookup, directory rename, dirty normaliz
     CHECK(callback_verified);
 }
 
+TEST_CASE(PREFIX "Cache CommitRename with missing source marks stale directory dirty and drops overwritten target")
+{
+    Cache cache;
+
+    SECTION("same-directory rename when source is absent from cached listing")
+    {
+        auto dir = std::make_shared<Directory>();
+        dir->entries.emplace_back("target.txt");
+        dir->entries.back().size = 50;
+        dir->entries.back().mode = S_IFREG | 0644;
+        dir->entries.emplace_back("keep.txt");
+        dir->entries.back().size = 10;
+        dir->entries.back().mode = S_IFREG | 0644;
+        cache.InsertLISTDirectory("/work", dir);
+
+        cache.CommitRename("/work/uncached_src.txt", "/work/target.txt");
+        const auto updated = cache.FindDirectory("/work/");
+        REQUIRE(updated != nullptr);
+        CHECK(updated->dirty_structure);
+        CHECK(updated->IsOutdated());
+        CHECK(updated->EntryByName("target.txt") == nullptr);
+        REQUIRE(updated->EntryByName("keep.txt") != nullptr);
+        CHECK(updated->EntryByName("keep.txt")->size == 10);
+    }
+
+    SECTION("cross-directory rename when source is absent from cached source directory")
+    {
+        auto src_dir = std::make_shared<Directory>();
+        src_dir->entries.emplace_back("other.txt");
+        src_dir->entries.back().size = 5;
+        src_dir->entries.back().mode = S_IFREG | 0644;
+        cache.InsertLISTDirectory("/src", src_dir);
+
+        auto dst_dir = std::make_shared<Directory>();
+        dst_dir->entries.emplace_back("target.txt");
+        dst_dir->entries.back().size = 77;
+        dst_dir->entries.back().mode = S_IFREG | 0644;
+        dst_dir->entries.emplace_back("stay.txt");
+        dst_dir->entries.back().size = 33;
+        dst_dir->entries.back().mode = S_IFREG | 0644;
+        cache.InsertLISTDirectory("/dst", dst_dir);
+
+        cache.CommitRename("/src/missing_src.txt", "/dst/target.txt");
+        const auto updated_dst = cache.FindDirectory("/dst/");
+        REQUIRE(updated_dst != nullptr);
+        CHECK(updated_dst->dirty_structure);
+        CHECK(updated_dst->IsOutdated());
+        CHECK(updated_dst->EntryByName("target.txt") == nullptr);
+        REQUIRE(updated_dst->EntryByName("stay.txt") != nullptr);
+        CHECK(updated_dst->EntryByName("stay.txt")->size == 33);
+    }
+
+    SECTION("cross-directory rename when source directory is not cached at all")
+    {
+        auto dst_dir = std::make_shared<Directory>();
+        dst_dir->entries.emplace_back("target.txt");
+        dst_dir->entries.back().size = 88;
+        dst_dir->entries.back().mode = S_IFREG | 0644;
+        cache.InsertLISTDirectory("/dst2", dst_dir);
+
+        cache.CommitRename("/uncached_dir/src.txt", "/dst2/target.txt");
+        const auto updated_dst = cache.FindDirectory("/dst2/");
+        REQUIRE(updated_dst != nullptr);
+        CHECK(updated_dst->dirty_structure);
+        CHECK(updated_dst->IsOutdated());
+        CHECK(updated_dst->EntryByName("target.txt") == nullptr);
+    }
+}
+
 } // namespace NetFTPTests
 
 #undef PREFIX

@@ -25,6 +25,17 @@ public:
 
     static std::string EscapeShellFeed(std::string_view _feed);
 
+    struct WriteQueueResult {
+        bool accepted = false;
+        size_t written_now = 0;
+        bool hard_error = false;
+    };
+
+    // Writes _data non-blockingly to _fd when _pending is empty and queues any remainder in _pending, all-or-nothing.
+    // If adding _data would exceed _max_pending_bytes, returns accepted=false with 0 bytes written or queued.
+    [[nodiscard]] static WriteQueueResult
+    WriteOrQueueAll(int _fd, std::string &_pending, std::string_view _data, size_t _max_pending_bytes);
+
     // TODO: pwd
     // _process_path is a full path to the executable
     // Returns a pid of a new process or -1 and errno indicates an error
@@ -44,6 +55,10 @@ protected:
     static void SetupHandlesAndSID(int _slave_fd);
 
     static std::span<const std::pair<std::string, std::string>> BuildEnv();
+    static std::vector<std::string>
+    BuildChildEnvEntries(std::span<const std::pair<std::string, std::string>> _base_env,
+                         std::span<const std::pair<std::string, std::string>> _custom_env,
+                         bool _add_bash_hist_control);
     static void SetEnv(std::span<const std::pair<std::string, std::string>> _env);
 
     // assumes that some data is available already (call only after select()'ing)

@@ -1,6 +1,7 @@
 // Copyright (C) 2014-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "FindFilesSheetController.h"
 #include <Base/DispatchGroup.h>
+#include <Base/KeyCodes.h>
 #include <Base/dispatch_cpp.h>
 #include <Config/Json.h>
 #include <CUI/OverlayScrollView.h>
@@ -297,6 +298,34 @@ struct FindFilesSearchState {
 
 @end
 
+@interface NCFindFilesSheetWindow : NCSheetWithHotkeys
+@end
+
+@implementation NCFindFilesSheetWindow
+
+- (void)cancelOperation:(id)_sender
+{
+    if( auto *const ctrl = nc::objc_cast<FindFilesSheetController>(self.windowController) ) {
+        [ctrl cancelOperation:_sender];
+        return;
+    }
+    [super cancelOperation:_sender];
+}
+
+- (void)keyDown:(NSEvent *)_event
+{
+    constexpr NSEventModifierFlags kRelevantModifiers =
+        NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagShift | NSEventModifierFlagControl;
+    if( _event.type == NSEventTypeKeyDown && _event.keyCode == nc::base::keycodes::kVK_Escape &&
+        (_event.modifierFlags & kRelevantModifiers) == 0 ) {
+        [self cancelOperation:nil];
+        return;
+    }
+    [super keyDown:_event];
+}
+
+@end
+
 @implementation FindFilesSheetController {
     std::shared_ptr<VFSHost> m_Host;
     std::string m_Path;
@@ -561,10 +590,11 @@ struct FindFilesSearchState {
 {
     const auto style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
                        NSWindowStyleMaskResizable;
-    NCSheetWithHotkeys *const win = [[NCSheetWithHotkeys alloc] initWithContentRect:NSMakeRect(0., 0., 622., 696.)
-                                                                          styleMask:style
-                                                                            backing:NSBackingStoreBuffered
-                                                                              defer:true];
+    NCFindFilesSheetWindow *const win =
+        [[NCFindFilesSheetWindow alloc] initWithContentRect:NSMakeRect(0., 0., 622., 696.)
+                                                  styleMask:style
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:true];
     win.minSize = NSMakeSize(480., 400.);
     win.releasedWhenClosed = false;
     win.allowsToolTipsWhenApplicationIsInactive = false;
@@ -876,7 +906,7 @@ struct FindFilesSearchState {
     NSButton *const view_btn = make_btn(NSLocalizedString(@"View", ""), @selector(OnFileView:), @"^V", nil);
     NSButton *const goto_btn = make_btn(NSLocalizedString(@"Go To", ""), @selector(OnGoToFile:), @"^G", nil);
     NSButton *const search_btn = make_btn(NSLocalizedString(@"Search", ""), @selector(OnSearch:), nil, @"\r");
-    NSButton *const close_btn = make_btn(NSLocalizedString(@"Close", ""), @selector(OnClose:), @"\u238B", @"\x1b");
+    NSButton *const close_btn = make_btn(NSLocalizedString(@"Close", ""), @selector(OnClose:), @"\u238B", nil);
 
     self.PanelButton = panel_btn;
     self.ViewButton = view_btn;
@@ -1231,16 +1261,17 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
     return true;
 }
 
+- (void)cancelOperation:(id)_sender
+{
+    if( [self searchIsRunning] ) {
+        [self stopSearch];
+        return;
+    }
+    [self OnClose:_sender];
+}
+
 - (IBAction)OnClose:(id) [[maybe_unused]] _sender
 {
-    if( NSEvent *ev = NSApp.currentEvent )
-        if( ev.type == NSEventTypeKeyDown && [self searchIsRunning] ) {
-            // Close was triggered by Esc hotkey. just stop current search and don't close the
-            // dialog
-            [self stopSearch];
-            return;
-        }
-
     m_SearchState->search_generation.fetch_add(1, std::memory_order_acq_rel);
     m_SortGeneration.fetch_add(1, std::memory_order_acq_rel);
     m_PendingSortCompletion = nil;
@@ -2252,13 +2283,17 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
                                 inView:self.textSearchField];
         return true;
     }
-    if( _sel == @selector(cancelOperation:) &&
-        (_control == self.maskSearchField || _control == self.textSearchField) ) {
-        if( _control.stringValue.length > 0 ) {
-            _control.stringValue = @"";
-            return true;
+    if( _sel == @selector(cancelOperation:) ) {
+        if( _control == self.maskSearchField || _control == self.textSearchField ) {
+            if( _text_view.string.length > 0 || _control.stringValue.length > 0 ) {
+                _control.stringValue = @"";
+                if( _text_view.string.length > 0 )
+                    _text_view.string = @"";
+                [self onSearchSettingsUIChanged:_control];
+                return true;
+            }
         }
-        [self OnClose:self];
+        [self cancelOperation:self];
         return true;
     }
     return false;

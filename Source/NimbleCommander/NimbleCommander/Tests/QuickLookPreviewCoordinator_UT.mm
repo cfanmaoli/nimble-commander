@@ -6,6 +6,7 @@
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/States/FilePanels/Actions/DefaultAction.h>
+#include <NimbleCommander/States/FilePanels/Gallery/PanelGalleryCentralView.h>
 #include <NimbleCommander/States/FilePanels/PanelControllerActionsDispatcher.h>
 #include <NimbleCommander/States/FilePanels/Views/QuickLookOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/QuickLookPanel.h>
@@ -17,6 +18,7 @@
 #include <Utility/FSEventsFileUpdateImpl.h>
 #include <Utility/NativeFSManagerImpl.h>
 #include <Utility/TemporaryFileStorageImpl.h>
+#include <Utility/UTIImpl.h>
 #include <VFS/Native.h>
 #include <VFS/VFSGenericMemReadOnlyFile.h>
 #include <VFS/VFSListingInput.h>
@@ -26,8 +28,10 @@
 #include <Viewer/ViewerSearchView.h>
 #include <Viewer/ViewerView.h>
 #include <Viewer/ViewerViewController.h>
+#include <Quartz/Quartz.h>
 #include <dirent.h>
 #include <filesystem>
+#include <fstream>
 #include <sys/stat.h>
 
 #define PREFIX "NCQuickLookPreviewCoordinator "
@@ -49,7 +53,7 @@ struct Fixture {
                 R"({"current":"Light","themes":{"themes_v1":[{"themeName":"Light","themeAppearance":"light"}]}})";
             [[clang::no_destroy]] static nc::config::ConfigImpl cfg{
                 kJson, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
-            [[clang::no_destroy]] static nc::ThemesManager mgr{cfg, "current", "themes"};
+            [[clang::no_destroy]] static nc::ThemesManager mgr{cfg, "current", "themes", true};
             (void)mgr;
             return true;
         }();
@@ -895,5 +899,59 @@ TEST_CASE("spaceCalculatesFolderSize opens folder preview and calculates size")
         CHECK(state.makeFalseCalls == 0);
         CHECK(panel.calcPreviewSizeCalls == 0);
         CHECK(panel.updateQLCalls == 0);
+    }
+}
+
+TEST_CASE("NCPanelGalleryCentralView hides QL and fallback views on volume unmount")
+{
+    Fixture f;
+    const auto sample_path = f.tmp.directory / "sample.txt";
+    {
+        std::ofstream ofs(sample_path);
+        ofs << "hello";
+    }
+    const auto listing = f.native_host->FetchSingleItemListing(sample_path.native(), 0);
+    REQUIRE(listing.has_value());
+    REQUIRE((*listing)->Count() == 1);
+
+    nc::utility::UTIDBImpl utidb;
+    @autoreleasepool {
+        NCPanelGalleryCentralView *const view =
+            [[NCPanelGalleryCentralView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)
+                                                       UTIDB:utidb
+                                   QLHazardousExtensionsList:""
+                                                 QLVFSBridge:f.bridge];
+        REQUIRE(view != nil);
+
+        [view showVFSItem:(*listing)->Item(0)];
+
+        QLPreviewView *const ql_view = [view valueForKey:@"m_QLView"];
+        NSImageView *const fallback = [view valueForKey:@"m_FallbackImageView"];
+        NSTextField *const status = [view valueForKey:@"m_StatusLabel"];
+        REQUIRE(ql_view != nil);
+        REQUIRE(fallback != nil);
+        REQUIRE(status != nil);
+        REQUIRE(!ql_view.hidden);
+        REQUIRE(ql_view.previewItem != nil);
+
+        // Also populate fallback image so unmount clearing of both preview paths is verified.
+        fallback.image = [NSImage imageNamed:NSImageNameFolder];
+        fallback.hidden = false;
+
+        NSString *const unmount_notif =
+            [[NSString alloc] initWithBytes:nc::utility::NativeFSManager::VolumeWillUnmountNotification.data()
+                                     length:nc::utility::NativeFSManager::VolumeWillUnmountNotification.size()
+                                   encoding:NSUTF8StringEncoding];
+        NSString *const mount_ns = [NSString stringWithUTF8String:f.tmp.directory.c_str()];
+        REQUIRE(mount_ns != nil);
+        [NSNotificationCenter.defaultCenter postNotificationName:unmount_notif
+                                                          object:nil
+                                                        userInfo:@{@"path": mount_ns}];
+
+        CHECK(ql_view.previewItem == nil);
+        CHECK(ql_view.hidden);
+        CHECK(fallback.image == nil);
+        CHECK(fallback.hidden);
+        CHECK(status.hidden);
     }
 }

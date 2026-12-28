@@ -53,7 +53,8 @@ static NSString *URLs_UTI();
 static std::expected<std::vector<VFSListingItem>, Error> FetchListingItems(NSArray<NSURL *> *_input, VFSHost &_host);
 static std::expected<std::vector<VFSListingItem>, Error> FetchListingItems(const std::vector<std::string> &_paths,
                                                                            VFSHost &_host);
-static std::vector<std::string> ExtractFileSystemPaths(NSArray<NSURL *> *_urls);
+static std::vector<std::string> ExtractFileSystemPaths(NSArray<NSURL *> *_urls,
+                                                       NSMutableArray<NSURL *> *_accepted_urls = nil);
 
 static void AddPanelRefreshIfNecessary(PanelController *_target, ops::Operation &_operation);
 static void AddPanelRefreshIfNecessary(PanelController *_target, PanelController *_source, ops::Operation &_operation);
@@ -217,23 +218,27 @@ std::pair<NSDragOperation, int> DragReceiver::ScanURLsSource(NSArray<NSURL *> *_
     if( !_urls )
         return {NSDragOperationNone, 0};
 
-    const auto valid_items = static_cast<int>(_urls.count);
-    NSDragOperation operation = BuildOperationForURLs(_urls, _destination);
-
-    if( operation != NSDragOperationNone && _destination.Host()->IsNativeFS() ) {
-        const auto &dest_path = _destination.Path();
-        for( NSURL *url in _urls ) {
-            const char *const fs_path = url.fileSystemRepresentation;
-            if( fs_path == nullptr )
-                continue;
+    int valid_items = 0;
+    const bool check_same_dir = _destination && _destination.Host()->IsNativeFS();
+    const std::string_view dest_path = check_same_dir ? std::string_view{_destination.Path()} : std::string_view{};
+    bool drops_onto_self = false;
+    for( NSURL *const url in _urls ) {
+        if( !url.isFileURL )
+            continue;
+        const char *const fs_path = url.fileSystemRepresentation;
+        if( fs_path == nullptr || fs_path[0] == '\0' )
+            continue;
+        ++valid_items;
+        if( check_same_dir ) {
             const std::string_view sv{fs_path};
-            if( dest_path.size() == sv.size() + 1 && dest_path.back() == '/' && dest_path.starts_with(sv) ) {
-                operation = NSDragOperationNone;
-                break;
-            }
+            if( dest_path.size() == sv.size() + 1 && dest_path.back() == '/' && dest_path.starts_with(sv) )
+                drops_onto_self = true;
         }
     }
+    if( valid_items == 0 || drops_onto_self )
+        return {NSDragOperationNone, 0};
 
+    const NSDragOperation operation = BuildOperationForURLs(_urls, _destination);
     return {operation, valid_items};
 }
 
@@ -438,9 +443,20 @@ NSDragOperation DragReceiver::BuildOperationForURLs(NSArray<NSURL *> *_source, c
     if( _source.count == 0 || !_destination )
         return NSDragOperationNone;
 
+    const char *first_src_path = nullptr;
+    for( NSURL *const url in _source ) {
+        if( !url.isFileURL )
+            continue;
+        if( const char *const fs_path = url.fileSystemRepresentation; fs_path != nullptr && fs_path[0] != '\0' ) {
+            first_src_path = fs_path;
+            break;
+        }
+    }
+    if( first_src_path == nullptr )
+        return NSDragOperationNone;
+
     const bool dest_native = _destination.Host()->IsNativeFS();
-    const char *const first_src_path = _source.firstObject.fileSystemRepresentation;
-    const auto v2 = first_src_path != nullptr ? m_NativeFSManager.VolumeFromPath(first_src_path) : nullptr;
+    const auto v2 = m_NativeFSManager.VolumeFromPath(first_src_path);
     const bool source_ro = (v2 != nullptr && v2->mount_flags.read_only);
     bool same_native_fs = false;
     if( dest_native ) {
@@ -509,74 +525,83 @@ bool DragReceiver::PerformWithURLsSource(NSArray<NSURL *> *_source, const vfs::V
     if( !_source || _source.count == 0 )
         return false;
 
-    // Start accessing the security-scoped resources identified by the URLs if there are any.
-    // This guard must be kept alive until background fetching and all enqueued operations finish.
-    const auto urls_access_guard = std::make_shared<utility::URLSecurityScopedResourceGuard>(_source);
-    const auto operation = BuildOperationForURLs(_source, _destination);
-    if( operation != NSDragOperationCopy && operation != NSDragOperationMove && operation != NSDragOperationLink )
+    NSMutableArray<NSURL *> *const accepted_urls_mut = [[NSMutableArray alloc] initWithCapacity:_source.count];
+    auto paths = ExtractFileSystemPaths(_source, accepted_urls_mut);
+    if( paths.empty() )
         return false;
 
-    auto paths = ExtractFileSystemPaths(_source);
-    if( paths.empty() )
+    NSArray<NSURL *> *const accepted_urls = [accepted_urls_mut copy];
+
+    // Start accessing the security-scoped resources identified by the URLs if there are any.
+    // This guard must be kept alive until background fetching and all enqueued operations finish.
+    const auto urls_access_guard = std::make_shared<utility::URLSecurityScopedResourceGuard>(accepted_urls);
+    const auto operation = BuildOperationForURLs(accepted_urls, _destination);
+    if( operation != NSDragOperationCopy && operation != NSDragOperationMove && operation != NSDragOperationLink )
         return false;
 
     const auto host = m_NativeHost.SharedPtr();
     __weak PanelController *const weak_target = m_Target;
-    NSArray<NSURL *> *const urls_copy = [_source copy];
     const auto &destination = _destination;
 
-    dispatch_to_background(
-        [paths = std::move(paths), host, urls_copy, urls_access_guard, operation, destination, weak_target]() mutable {
-            auto source_items = FetchListingItems(paths, *host);
-            if( !source_items.has_value() ) {
-                const Error &error = source_items.error();
-                dispatch_to_main_queue([error] {
-                    NCAlert *const alert = [[NCAlert alloc] init];
-                    alert.messageText = NSLocalizedString(@"Failed to access the dragged item:",
-                                                          "Showing error when failed to access the dragged items");
-                    alert.informativeText = [NSString stringWithUTF8StdString:error.LocalizedFailureReason()];
-                    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
-                    [alert runModal];
-                });
-                return;
-            }
-
-            const auto coordinate_reading = [urls_copy](const VFSCancelChecker &_cancel_checker) {
-                return PasteboardSupport::CoordinateReading(urls_copy, _cancel_checker);
-            };
-
-            dispatch_to_main_queue([source_items = std::move(*source_items),
-                                    urls_access_guard,
-                                    coordinate_reading,
-                                    operation,
-                                    destination,
-                                    weak_target]() mutable {
-                PanelController *const target = weak_target;
-                if( target == nil )
-                    return;
-                if( operation == NSDragOperationCopy ) {
-                    const auto opts = MakeDefaultFileCopyOptions();
-                    const auto op = std::make_shared<nc::ops::Copying>(
-                        std::move(source_items), destination.Path(), destination.Host(), opts);
-                    op->SetPreflight(coordinate_reading);
-                    op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [urls_access_guard] {});
-                    AddPanelRefreshIfNecessary(target, *op);
-                    [target.mainWindowController enqueueOperation:op];
-                }
-                else if( operation == NSDragOperationMove ) {
-                    const auto opts = MakeDefaultFileMoveOptions();
-                    const auto op = std::make_shared<nc::ops::Copying>(
-                        std::move(source_items), destination.Path(), destination.Host(), opts);
-                    op->SetPreflight(coordinate_reading);
-                    op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [urls_access_guard] {});
-                    AddPanelRefreshIfNecessary(target, *op);
-                    [target.mainWindowController enqueueOperation:op];
-                }
-                else if( operation == NSDragOperationLink ) {
-                    EnqueueSymlinkOperations(target, source_items, destination, urls_access_guard);
-                }
+    dispatch_to_background([paths = std::move(paths),
+                            host,
+                            accepted_urls,
+                            urls_access_guard,
+                            operation,
+                            destination,
+                            weak_target]() mutable {
+        auto source_items = FetchListingItems(paths, *host);
+        if( !source_items.has_value() ) {
+            const Error &error = source_items.error();
+            dispatch_to_main_queue([error] {
+                NCAlert *const alert = [[NCAlert alloc] init];
+                alert.messageText = NSLocalizedString(@"Failed to access the dragged item:",
+                                                      "Showing error when failed to access the dragged items");
+                alert.informativeText = [NSString stringWithUTF8StdString:error.LocalizedFailureReason()];
+                [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
+                [alert runModal];
             });
+            return;
+        }
+        if( source_items->empty() )
+            return;
+
+        const auto coordinate_reading = [accepted_urls](const VFSCancelChecker &_cancel_checker) {
+            return PasteboardSupport::CoordinateReading(accepted_urls, _cancel_checker);
+        };
+
+        dispatch_to_main_queue([source_items = std::move(*source_items),
+                                urls_access_guard,
+                                coordinate_reading,
+                                operation,
+                                destination,
+                                weak_target]() mutable {
+            PanelController *const target = weak_target;
+            if( target == nil )
+                return;
+            if( operation == NSDragOperationCopy ) {
+                const auto opts = MakeDefaultFileCopyOptions();
+                const auto op = std::make_shared<nc::ops::Copying>(
+                    std::move(source_items), destination.Path(), destination.Host(), opts);
+                op->SetPreflight(coordinate_reading);
+                op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [urls_access_guard] {});
+                AddPanelRefreshIfNecessary(target, *op);
+                [target.mainWindowController enqueueOperation:op];
+            }
+            else if( operation == NSDragOperationMove ) {
+                const auto opts = MakeDefaultFileMoveOptions();
+                const auto op = std::make_shared<nc::ops::Copying>(
+                    std::move(source_items), destination.Path(), destination.Host(), opts);
+                op->SetPreflight(coordinate_reading);
+                op->ObserveUnticketed(ops::Operation::NotifyAboutFinish, [urls_access_guard] {});
+                AddPanelRefreshIfNecessary(target, *op);
+                [target.mainWindowController enqueueOperation:op];
+            }
+            else if( operation == NSDragOperationLink ) {
+                EnqueueSymlinkOperations(target, source_items, destination, urls_access_guard);
+            }
         });
+    });
     return true;
 }
 
@@ -735,13 +760,18 @@ static NSArray<NSURL *> *ExtractURLsCached(id<NSDraggingInfo> _dragging)
     return cached_urls;
 }
 
-static std::vector<std::string> ExtractFileSystemPaths(NSArray<NSURL *> *_urls)
+static std::vector<std::string> ExtractFileSystemPaths(NSArray<NSURL *> *_urls, NSMutableArray<NSURL *> *_accepted_urls)
 {
     std::vector<std::string> paths;
     paths.reserve(_urls.count);
-    for( NSURL *url : _urls ) {
-        if( const char *const fs_path = url.fileSystemRepresentation )
+    for( NSURL *const url : _urls ) {
+        if( !url.isFileURL )
+            continue;
+        if( const char *const fs_path = url.fileSystemRepresentation; fs_path != nullptr && fs_path[0] != '\0' ) {
             paths.emplace_back(fs_path);
+            if( _accepted_urls != nil )
+                [_accepted_urls addObject:url];
+        }
     }
     return paths;
 }

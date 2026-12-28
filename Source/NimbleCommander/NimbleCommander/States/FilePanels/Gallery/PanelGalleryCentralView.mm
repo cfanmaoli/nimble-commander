@@ -62,6 +62,9 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
           strong_self->m_CurrentPath.clear();
           strong_self->m_CurrentHost.reset();
           strong_self->m_QLView.previewItem = nil;
+          strong_self->m_QLView.hidden = true;
+          strong_self->m_FallbackImageView.image = nil;
+          strong_self->m_FallbackImageView.hidden = true;
           strong_self->m_StatusLabel.hidden = true;
       }
     };

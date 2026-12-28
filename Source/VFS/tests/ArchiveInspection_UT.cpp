@@ -7,6 +7,9 @@
 #include <VFS/VFSGenericMemReadOnlyFile.h>
 #include <libarchive/archive.h>
 #include <libarchive/archive_entry.h>
+#include <zlib.h>
+#include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
@@ -308,9 +311,267 @@ TEST_CASE(PREFIX "Helper predicates classify streaming paths and labels")
     CHECK_FALSE(IsStreamingArchivePath("/a/b.zip"));
     CHECK_FALSE(IsStreamingArchivePath("/a/b.7z"));
     CHECK_FALSE(IsStreamingArchivePath("/a/b.tar"));
+    CHECK_FALSE(IsStreamingArchivePath("/a/b.lz"));
+    CHECK_FALSE(IsStreamingArchivePath("/a/b.tlz"));
+    CHECK_FALSE(IsStreamingArchivePath("/a/b.lzo"));
+    CHECK_FALSE(IsStreamingArchivePath("/a/b.z"));
     CHECK(GuessArchiveFormatLabel("/a/b.tar.gz") == "TAR · GZIP");
     CHECK(GuessArchiveFormatLabel("/a/b.7z") == "7-Zip");
     CHECK(GuessArchiveFormatLabel("/a/b.zip") == "ZIP");
+}
+
+static void AppendBE16(std::vector<uint8_t> &_out, const uint16_t _v)
+{
+    _out.push_back(static_cast<uint8_t>((_v >> 8U) & 0xFFU));
+    _out.push_back(static_cast<uint8_t>(_v & 0xFFU));
+}
+
+static void AppendBE64(std::vector<uint8_t> &_out, const uint64_t _v)
+{
+    for( int shift = 56; shift >= 0; shift -= 8 )
+        _out.push_back(static_cast<uint8_t>((_v >> static_cast<unsigned>(shift)) & 0xFFU));
+}
+
+static void AppendLE64(std::vector<uint8_t> &_out, const uint64_t _v)
+{
+    for( int shift = 0; shift < 64; shift += 8 )
+        _out.push_back(static_cast<uint8_t>((_v >> static_cast<unsigned>(shift)) & 0xFFU));
+}
+
+static std::vector<uint8_t> ZlibCompressBytes(const std::vector<uint8_t> &_plain)
+{
+    uLongf dest_len = compressBound(static_cast<uLong>(_plain.size()));
+    std::vector<uint8_t> out(dest_len);
+    REQUIRE(compress2(out.data(), &dest_len, _plain.data(), static_cast<uLong>(_plain.size()), Z_BEST_COMPRESSION) ==
+            Z_OK);
+    out.resize(dest_len);
+    return out;
+}
+
+TEST_CASE(PREFIX "Meters outer decompression bombs and supports concatenated GZIP streams")
+{
+    SECTION("Blocks raw gzip decompression bomb exceeding max_decompressed_bytes during probe")
+    {
+        const std::string bomb_payload(2ULL * 1024ULL * 1024ULL, 'A');
+        const auto gz_bytes = BuildRawGzipBytes(bomb_payload);
+        REQUIRE(gz_bytes.size() < 64ULL * 1024ULL);
+        const auto file = MakeMemFile("/test/bomb.bin.gz", gz_bytes);
+
+        ArchiveInspectionOptions opts;
+        opts.max_decompressed_bytes = 4ULL * 1024ULL;
+        const auto res = InspectArchiveFile(file, "/test/bomb.bin.gz", opts);
+        CHECK(res.status == ArchiveInspectionStatus::Error);
+    }
+
+    SECTION("Blocks compressed tar bomb exceeding max_decompressed_bytes")
+    {
+        const auto tar_gz = BuildArchiveBytes({{.path = "huge.bin", .content = std::string(1024ULL * 1024ULL, '0')}},
+                                              /*_as_tar_gz=*/true);
+        const auto file = MakeMemFile("/test/bomb.tar.gz", tar_gz);
+
+        ArchiveInspectionOptions opts;
+        opts.max_decompressed_bytes = 32ULL * 1024ULL;
+        const auto res = InspectArchiveFile(file, "/test/bomb.tar.gz", opts);
+        CHECK((res.status == ArchiveInspectionStatus::Error ||
+               (res.status == ArchiveInspectionStatus::Ok && res.truncated)));
+    }
+
+    SECTION("Decodes concatenated gzip members transparently")
+    {
+        // Build an uncompressed tar, split it into two halves, gzip each half, concatenate.
+        std::vector<uint8_t> tar_bytes;
+        struct archive *arc = archive_write_new();
+        REQUIRE(arc != nullptr);
+        REQUIRE(archive_write_set_format_pax_restricted(arc) == ARCHIVE_OK);
+        const auto write_cb = [](struct archive *, void *_client, const void *_buf, size_t _len) -> la_ssize_t {
+            auto *out = static_cast<std::vector<uint8_t> *>(_client);
+            const auto *src = static_cast<const uint8_t *>(_buf);
+            out->insert(out->end(), src, src + _len);
+            return static_cast<la_ssize_t>(_len);
+        };
+        REQUIRE(archive_write_open(arc, &tar_bytes, nullptr, write_cb, nullptr) == ARCHIVE_OK);
+        for( const char *name : {"first.txt", "second.txt"} ) {
+            struct archive_entry *e = archive_entry_new();
+            archive_entry_set_pathname(e, name);
+            archive_entry_set_filetype(e, AE_IFREG);
+            archive_entry_set_perm(e, 0644);
+            archive_entry_set_size(e, 4);
+            REQUIRE(archive_write_header(arc, e) == ARCHIVE_OK);
+            REQUIRE(archive_write_data(arc, "data", 4) == 4);
+            archive_entry_free(e);
+        }
+        REQUIRE(archive_write_close(arc) == ARCHIVE_OK);
+        REQUIRE(archive_write_free(arc) == ARCHIVE_OK);
+
+        const size_t split = tar_bytes.size() / 2;
+        auto part1 = BuildRawGzipBytes(std::string_view{reinterpret_cast<const char *>(tar_bytes.data()), split});
+        const auto part2 = BuildRawGzipBytes(
+            std::string_view{reinterpret_cast<const char *>(tar_bytes.data() + split), tar_bytes.size() - split});
+        part1.insert(part1.end(), part2.begin(), part2.end());
+
+        const auto file = MakeMemFile("/test/concat.tar.gz", part1);
+        const auto res = InspectArchiveFile(file, "/test/concat.tar.gz");
+        CHECK(res.status == ArchiveInspectionStatus::Ok);
+        CHECK(res.format_name == "TAR · GZIP");
+        REQUIRE(res.entries.size() == 2);
+        CHECK(res.entries[0].path == "first.txt");
+        CHECK(res.entries[1].path == "second.txt");
+    }
+}
+
+TEST_CASE(PREFIX "Prevalidates XAR zlib TOC and 7-Zip kEncodedHeader fail-closed")
+{
+    SECTION("Rejects XAR declaring oversized toc_uncomp")
+    {
+        std::vector<uint8_t> xar{'x', 'a', 'r', '!'};
+        AppendBE16(xar, 28);
+        AppendBE16(xar, 1);
+        AppendBE64(xar, 32);                         // toc_comp
+        AppendBE64(xar, 128ULL * 1024ULL * 1024ULL); // toc_uncomp
+        xar.resize(60, 0);
+
+        const auto file = MakeMemFile("/test/big_toc.xar", xar);
+        ArchiveInspectionOptions opts;
+        opts.max_decompressed_bytes = 64ULL * 1024ULL;
+        const auto res = InspectArchiveFile(file, "/test/big_toc.xar", opts);
+        CHECK(res.status == ArchiveInspectionStatus::Error);
+    }
+
+    SECTION("Rejects XAR whose zlib TOC inflates beyond budget despite small declared toc_uncomp")
+    {
+        const std::vector<uint8_t> toc_plain(256ULL * 1024ULL, ' ');
+        const std::vector<uint8_t> toc_z = ZlibCompressBytes(toc_plain);
+        std::vector<uint8_t> xar{'x', 'a', 'r', '!'};
+        AppendBE16(xar, 28);
+        AppendBE16(xar, 1);
+        AppendBE64(xar, toc_z.size());
+        AppendBE64(xar, 1024); // lying small declared uncompressed length
+        xar.resize(28, 0);
+        xar.insert(xar.end(), toc_z.begin(), toc_z.end());
+
+        const auto file = MakeMemFile("/test/lying_toc.xar", xar);
+        ArchiveInspectionOptions opts;
+        opts.max_decompressed_bytes = 32ULL * 1024ULL;
+        const auto res = InspectArchiveFile(file, "/test/lying_toc.xar", opts);
+        CHECK(res.status == ArchiveInspectionStatus::Error);
+    }
+
+    SECTION("Rejects malformed truncated XAR header")
+    {
+        std::vector<uint8_t> xar{'x', 'a', 'r', '!'};
+        AppendBE16(xar, 28);
+        AppendBE16(xar, 1);
+        AppendBE64(xar, 100);
+        AppendBE64(xar, 100);
+        xar.resize(32, 0xFF); // corrupt/truncated TOC
+
+        const auto file = MakeMemFile("/test/bad.xar", xar);
+        const auto res = InspectArchiveFile(file, "/test/bad.xar");
+        CHECK(res.status == ArchiveInspectionStatus::NotAnArchive);
+    }
+
+    SECTION("Rejects 7-Zip kEncodedHeader with oversized LZMA2 dictionary or unpack size")
+    {
+        // Build a synthetic 7-Zip signature header pointing to a kEncodedHeader with LZMA2 dict prop=40 (4 GiB)
+        std::vector<uint8_t> encoded_hdr{
+            0x17, // kEncodedHeader
+            0x07, // kUnpackInfo
+            0x0B, // kFolder
+            0x01, // numFolders = 1
+            0x00, // external = 0
+            0x01, // numCoders = 1
+            0x21, // flags: id_size=1, has_props=0x20
+            0x21, // coder id = LZMA2
+            0x01, // props_sz = 1
+            40,   // dict prop = 40 (0xFFFFFFFF bytes > 64 MiB limit)
+            0x0C, // kCodersUnpackSize
+            0x10, // unpack_size = 16
+            0x00, // kEnd (UnpackInfo)
+            0x00, // kEnd (EncodedHeader)
+        };
+        std::vector<uint8_t> sevenz{0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00};
+        AppendLE64(sevenz, 0);                  // next_hdr_off = 0 (starts right at byte 32)
+        AppendLE64(sevenz, encoded_hdr.size()); // next_hdr_size
+        sevenz.resize(32, 0);
+        sevenz.insert(sevenz.end(), encoded_hdr.begin(), encoded_hdr.end());
+
+        const auto file = MakeMemFile("/test/huge_dict.7z", sevenz);
+        const auto res = InspectArchiveFile(file, "/test/huge_dict.7z");
+        CHECK(res.status == ArchiveInspectionStatus::Error);
+    }
+
+    SECTION("Fails closed on malformed 7-Zip kEncodedHeader")
+    {
+        std::vector<uint8_t> bad_hdr{0x17, 0xFF}; // unsupported property inside kEncodedHeader
+        std::vector<uint8_t> sevenz{0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00};
+        AppendLE64(sevenz, 0);
+        AppendLE64(sevenz, bad_hdr.size());
+        sevenz.resize(32, 0);
+        sevenz.insert(sevenz.end(), bad_hdr.begin(), bad_hdr.end());
+
+        const auto file = MakeMemFile("/test/bad_hdr.7z", sevenz);
+        const auto res = InspectArchiveFile(file, "/test/bad_hdr.7z");
+        CHECK(res.status == ArchiveInspectionStatus::NotAnArchive);
+    }
+}
+
+TEST_CASE(PREFIX "Enforces path length/depth limits and supports unlimited max_entries == 0")
+{
+    const auto bytes = BuildArchiveBytes({
+        {.path = "ok/a.txt", .content = "1"},
+        {.path = "a/b/c/d/e/deep.txt", .content = "2"},
+        {.path = "very_long_file_name_exceeding_cap.txt", .content = "3"},
+    });
+    const auto file = MakeMemFile("/test/limits.zip", bytes);
+
+    ArchiveInspectionOptions strict;
+    strict.max_path_depth = 3;
+    strict.max_path_bytes = 16;
+    const auto bounded = InspectArchiveFile(file, "/test/limits.zip", strict);
+    CHECK(bounded.status == ArchiveInspectionStatus::Ok);
+    CHECK(bounded.truncated);
+    REQUIRE(bounded.entries.size() == 1);
+    CHECK(bounded.entries[0].path == "ok/a.txt");
+
+    ArchiveInspectionOptions unlimited;
+    unlimited.max_entries = 0;
+    const auto all = InspectArchiveFile(file, "/test/limits.zip", unlimited);
+    CHECK(all.status == ArchiveInspectionStatus::Ok);
+    CHECK_FALSE(all.truncated);
+    CHECK(all.entries.size() == 3);
+}
+
+TEST_CASE(PREFIX "Streams RAR helper output and terminates producer early at limits")
+{
+    SECTION("Terminates streaming producer immediately when max_entries is exceeded")
+    {
+        // Emit 50000 JSON lines; with max_entries=3 inspection must terminate the child quickly.
+        const std::string script =
+            "i=0; while [ $i -lt 50000 ]; do printf '{\"index\":%d,\"name\":\"f%d.txt\",\"size\":10}\\n' $i $i; "
+            "i=$((i+1)); done";
+        ArchiveInspectionOptions opts;
+        opts.max_entries = 3;
+
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto res = detail::InspectRarHelperCommand("/bin/sh", {"-c", script}, opts);
+        const auto elapsed = std::chrono::steady_clock::now() - t0;
+
+        REQUIRE(res.has_value());
+        CHECK(res->status == ArchiveInspectionStatus::Ok);
+        CHECK(res->truncated);
+        REQUIRE(res->entries.size() == 3);
+        CHECK(res->entries[0].path == "f0.txt");
+        CHECK(res->entries[2].path == "f2.txt");
+        CHECK(elapsed < std::chrono::seconds{5});
+    }
+
+    SECTION("Maps helper exit code 5 to EncryptedHeaders even without valid JSON output")
+    {
+        const auto res = detail::InspectRarHelperCommand("/bin/sh", {"-c", "echo 'encrypted'; exit 5"}, {});
+        REQUIRE(res.has_value());
+        CHECK(res->status == ArchiveInspectionStatus::EncryptedHeaders);
+        CHECK(res->has_encrypted_entries);
+    }
 }
 
 } // namespace ArchiveInspectionTest

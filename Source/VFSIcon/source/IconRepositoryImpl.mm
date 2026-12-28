@@ -25,11 +25,17 @@ IconRepositoryImpl::IconRepositoryImpl(const std::shared_ptr<IconBuilder> &_icon
         auto msg = "IconRepositoryImpl: invalid max production queue length";
         throw std::invalid_argument(msg);
     }
+    m_State->repo = this;
 }
 
 IconRepositoryImpl::~IconRepositoryImpl()
 {
+    std::shared_ptr<Executor> dropped_executor;
     if( m_State ) {
+        const std::lock_guard repo_guard{m_State->repo_lock};
+        m_State->repo_alive = false;
+        m_State->repo = nullptr;
+        dropped_executor = std::move(m_State->client_executor);
         const std::lock_guard lock{m_State->in_flight_lock};
         m_State->alive.store(false, std::memory_order_release);
         for( const auto &slot : m_Slots ) {
@@ -146,9 +152,8 @@ void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingIt
     slot.state = SlotState::Production;
 
     struct EvictionResetGuard {
-        IconRepositoryImpl *repo;
         std::shared_ptr<SharedState> state;
-        int slot_index;
+        int slot_index = 0;
         base::intrusive_ptr<WorkerContext> context;
         std::atomic_bool started{false};
 
@@ -157,33 +162,41 @@ void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingIt
             if( started.load(std::memory_order_acquire) || !state->alive.load(std::memory_order_acquire) )
                 return;
             context->must_stop.store(true, std::memory_order_release);
+            std::shared_ptr<Executor> executor;
+            {
+                const std::lock_guard lock{state->repo_lock};
+                if( state->repo_alive )
+                    executor = state->client_executor;
+            }
+            if( !executor )
+                return;
             // Reset the evicted slot back to Initial on the client executor so scrolling back to it can reschedule.
-            state->client_executor->Execute(
-                [repo = this->repo, state = this->state, slot_index = this->slot_index, context = this->context] {
-                    if( !state->alive.load(std::memory_order_acquire) )
-                        return;
-                    if( !repo->IsValidSlot(FromIndex(slot_index)) )
-                        return;
-                    auto &s = repo->m_Slots[slot_index];
-                    if( s.production.get() == context.get() ) {
-                        s.production.reset();
-                        s.state = SlotState::Initial;
-                    }
-                });
+            executor->Execute([state = this->state, slot_index = this->slot_index, context = this->context] {
+                const std::lock_guard lock{state->repo_lock};
+                if( !state->repo_alive || state->repo == nullptr )
+                    return;
+                IconRepositoryImpl *const repo = state->repo;
+                if( !repo->IsValidSlot(FromIndex(slot_index)) )
+                    return;
+                auto &s = repo->m_Slots[slot_index];
+                if( s.production.get() == context.get() ) {
+                    s.production.reset();
+                    s.state = SlotState::Initial;
+                }
+            });
         }
     };
     auto guard = std::make_shared<EvictionResetGuard>();
-    guard->repo = this;
     guard->state = m_State;
     guard->slot_index = slot_index;
     guard->context = context;
 
-    auto work_block = [this, state = m_State, slot_index, context, guard = std::move(guard)] {
+    auto work_block = [state = m_State, slot_index, context, guard = std::move(guard)] {
         guard->started.store(true, std::memory_order_release);
         if( !state->alive.load(std::memory_order_acquire) || context->must_stop )
             return;
 
-        StartRealIconProduction(this, state, slot_index, context);
+        StartRealIconProduction(state, slot_index, context);
     };
     if( !m_ProductionQueue->ExecuteBounded(std::move(work_block), m_MaxQueueLength) ) {
         slot.production.reset();
@@ -191,8 +204,7 @@ void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingIt
     }
 }
 
-void IconRepositoryImpl::StartRealIconProduction(IconRepositoryImpl *_repo,
-                                                 const std::shared_ptr<SharedState> &_state,
+void IconRepositoryImpl::StartRealIconProduction(const std::shared_ptr<SharedState> &_state,
                                                  int _slot_index,
                                                  const base::intrusive_ptr<WorkerContext> &_context)
 {
@@ -214,16 +226,30 @@ void IconRepositoryImpl::StartRealIconProduction(IconRepositoryImpl *_repo,
     _state->icon_builder->BuildRealIconAsync(
         _context->item,
         px_size,
-        [_repo, _state, _slot_index, _context](IconBuilder::BuildResult result) {
+        [_state, _slot_index, _context](IconBuilder::BuildResult result) {
             if( _state->alive.load(std::memory_order_acquire) && !_context->must_stop ) {
                 _context->result_filetype = result.filetype;
                 _context->result_thumbnail = result.thumbnail;
-                _state->client_executor->Execute([_repo, _state, _slot_index, _context] {
-                    if( !_state->alive.load(std::memory_order_acquire) || _context->must_stop )
-                        return;
-                    if( _repo->IsValidSlot(FromIndex(_slot_index)) )
-                        _repo->CommitProductionResult(_slot_index, *_context);
-                });
+                std::shared_ptr<Executor> executor;
+                {
+                    const std::lock_guard lock{_state->repo_lock};
+                    if( _state->repo_alive && !_context->must_stop )
+                        executor = _state->client_executor;
+                }
+                if( executor ) {
+                    executor->Execute([_state, _slot_index, _context] {
+                        CommitNotification notify;
+                        {
+                            const std::lock_guard lock{_state->repo_lock};
+                            if( !_state->repo_alive || _state->repo == nullptr || _context->must_stop )
+                                return;
+                            if( _state->repo->IsValidSlot(FromIndex(_slot_index)) )
+                                notify = _state->repo->CommitProductionResultLocked(_slot_index, *_context);
+                        }
+                        if( notify.updated && notify.callback && *notify.callback )
+                            (*notify.callback)(notify.key, notify.icon);
+                    });
+                }
             }
             _context->ReleaseWait();
         },
@@ -234,24 +260,28 @@ void IconRepositoryImpl::StartRealIconProduction(IconRepositoryImpl *_repo,
         Log::Error("Icon production timed out for '{}'", _context->item.Path());
 }
 
-void IconRepositoryImpl::CommitProductionResult(int _slot_index, WorkerContext &_ctx)
+IconRepositoryImpl::CommitNotification IconRepositoryImpl::CommitProductionResultLocked(int _slot_index,
+                                                                                        WorkerContext &_ctx)
 {
     if( _ctx.must_stop )
-        return;
+        return {};
 
     auto &slot = m_Slots[_slot_index];
     // A timed-out or superseded callback may arrive after a newer production has taken the slot.
     if( slot.production.get() != &_ctx )
-        return;
+        return {};
 
     slot.production.reset();
     const bool updated = RefreshImages(slot, _ctx);
+    if( !updated )
+        return {};
 
-    if( updated ) {
-        const auto callback = m_IconUpdatedCallback;
-        if( callback && *callback )
-            (*callback)(FromIndex(_slot_index), slot.icon);
-    }
+    return CommitNotification{
+        .updated = true,
+        .key = FromIndex(_slot_index),
+        .icon = slot.icon,
+        .callback = m_IconUpdatedCallback,
+    };
 }
 
 void IconRepositoryImpl::SetUpdateCallback(std::function<void(SlotKey, NSImage *)> _on_icon_updated)

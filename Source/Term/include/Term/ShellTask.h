@@ -93,9 +93,10 @@ public:
      * Asks shell to change current working directory.
      * TaskState should be Shell, otherwise will do nothing.
      * Does sync I/O on access checking, thus may cause blocking.
+     * Returns true if the chdir command was accepted and written/queued to the shell.
      * Thread-safe.
      */
-    void ChDir(const std::filesystem::path &_new_cwd);
+    bool ChDir(const std::filesystem::path &_new_cwd);
 
     /**
      * executes a binary file in a directory using ./filename.
@@ -204,7 +205,6 @@ public:
     [[nodiscard]] ShellType GetShellType() const;
 
 private:
-    [[nodiscard]] char **BuildShellArgs() const;
     [[nodiscard]] std::string ComposePromptCommand() const;
     struct Impl;
     std::unique_ptr<Impl> I;

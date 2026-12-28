@@ -436,4 +436,87 @@ std::expected<std::string, Error> ReadChildOutput(ChildProcess &_process,
     return output;
 }
 
+ReadLinesStatus ReadChildLines(ChildProcess &_process,
+                               const VFSCancelChecker &_cancel_checker,
+                               const size_t _max_line_bytes,
+                               const size_t _max_total_bytes,
+                               const std::chrono::milliseconds _timeout,
+                               const std::function<bool(std::string_view)> &_on_line)
+{
+    constexpr size_t kChunkSize = 16384;
+    const auto chunk = std::make_unique<char[]>(kChunkSize);
+    std::string line_buf;
+    size_t total_bytes = 0;
+    const auto deadline = std::chrono::steady_clock::now() + _timeout;
+
+    while( true ) {
+        if( _cancel_checker && _cancel_checker() )
+            return ReadLinesStatus::Cancelled;
+        const auto now = std::chrono::steady_clock::now();
+        if( now >= deadline ) {
+            _process.Terminate();
+            return ReadLinesStatus::TimedOut;
+        }
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+
+        pollfd pfd{};
+        pfd.fd = _process.StdoutFD();
+        pfd.events = POLLIN;
+        const int poll_rc = ::poll(&pfd, 1, static_cast<int>(std::min<int64_t>(remaining.count(), 100)));
+        if( poll_rc < 0 ) {
+            if( errno == EINTR )
+                continue;
+            return ReadLinesStatus::Error;
+        }
+        if( poll_rc == 0 )
+            continue;
+
+        const std::expected<size_t, Error> got = _process.Read(chunk.get(), kChunkSize, remaining);
+        if( !got ) {
+            if( got.error() == nc::Error{nc::Error::POSIX, ETIMEDOUT} )
+                return ReadLinesStatus::TimedOut;
+            return ReadLinesStatus::Error;
+        }
+        if( *got == 0 )
+            break;
+
+        if( _max_total_bytes > 0 && (*got > _max_total_bytes || total_bytes > (_max_total_bytes - *got)) )
+            return ReadLinesStatus::OutputTooLarge;
+        total_bytes += *got;
+
+        const std::string_view incoming{chunk.get(), *got};
+        size_t pos = 0;
+        while( pos < incoming.size() ) {
+            const size_t nl = incoming.find('\n', pos);
+            const size_t seg_end = (nl == std::string_view::npos) ? incoming.size() : nl;
+            const size_t seg_len = seg_end - pos;
+
+            if( _max_line_bytes > 0 && (seg_len > _max_line_bytes || line_buf.size() > (_max_line_bytes - seg_len)) )
+                return ReadLinesStatus::LineTooLong;
+            line_buf.append(incoming.data() + pos, seg_len);
+
+            if( nl != std::string_view::npos ) {
+                if( !line_buf.empty() && line_buf.back() == '\r' )
+                    line_buf.pop_back();
+                if( _on_line && !_on_line(line_buf) )
+                    return ReadLinesStatus::StoppedByCallback;
+                line_buf.clear();
+                pos = nl + 1;
+            }
+            else {
+                pos = incoming.size();
+            }
+        }
+    }
+
+    if( !line_buf.empty() ) {
+        if( line_buf.back() == '\r' )
+            line_buf.pop_back();
+        if( _on_line && !_on_line(line_buf) )
+            return ReadLinesStatus::StoppedByCallback;
+    }
+
+    return ReadLinesStatus::Completed;
+}
+
 } // namespace nc::vfs::rar

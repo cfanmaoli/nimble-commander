@@ -462,8 +462,11 @@ bool Terminal::AlternateScrollEnabled() const noexcept
 GhosttyKittyKeyFlags TerminalBackendAccess::KittyKeyboardFlags(const Terminal &_term) noexcept
 {
     const std::lock_guard lock{_term.m_Lock};
-    uint8_t flags = 0;
-    ghostty_terminal_get(_term.m_Impl->terminal, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags);
+    GhosttyKittyKeyFlags flags = GHOSTTY_KITTY_KEY_DISABLED;
+    if( ghostty_terminal_get(_term.m_Impl->terminal, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags) !=
+        GHOSTTY_SUCCESS ) {
+        return GHOSTTY_KITTY_KEY_DISABLED;
+    }
     return flags;
 }
 

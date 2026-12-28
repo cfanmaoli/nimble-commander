@@ -5,7 +5,9 @@
 #include <VFS/RarHelper.h>
 #include <VFS/VFSDeclarations.h>
 #include <chrono>
+#include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -91,5 +93,25 @@ private:
 ReadChildOutput(ChildProcess &_process,
                 const VFSCancelChecker &_cancel_checker,
                 std::chrono::milliseconds _timeout = kHelperOperationTimeout);
+
+enum class ReadLinesStatus : uint8_t {
+    Completed = 0,
+    StoppedByCallback,
+    LineTooLong,
+    OutputTooLarge,
+    Cancelled,
+    TimedOut,
+    Error,
+};
+
+// Streams stdout from _process line-by-line (stripping trailing '\r') while enforcing per-line,
+// total-byte, cancellation, and overall timeout bounds. Invokes _on_line for each complete line;
+// returning false from _on_line stops reading immediately and returns StoppedByCallback.
+[[nodiscard]] ReadLinesStatus ReadChildLines(ChildProcess &_process,
+                                             const VFSCancelChecker &_cancel_checker,
+                                             size_t _max_line_bytes,
+                                             size_t _max_total_bytes,
+                                             std::chrono::milliseconds _timeout,
+                                             const std::function<bool(std::string_view)> &_on_line);
 
 } // namespace nc::vfs::rar

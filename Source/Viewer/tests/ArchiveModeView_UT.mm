@@ -36,7 +36,7 @@ struct DummyArchiveTheme : Theme {
 
 [[clang::no_destroy]] DummyArchiveTheme g_ArchiveTheme;
 
-std::vector<uint8_t> BuildSampleZip()
+std::vector<uint8_t> BuildZipWithEntries(const std::vector<std::pair<std::string, std::string>> &_files)
 {
     std::vector<uint8_t> out;
     struct archive *arc = archive_write_new();
@@ -50,23 +50,28 @@ std::vector<uint8_t> BuildSampleZip()
     };
     REQUIRE(archive_write_open(arc, &out, nullptr, write_cb, nullptr) == ARCHIVE_OK);
 
-    const std::vector<std::pair<std::string, std::string>> files{
-        {"my-project/README.md", "# Hello\n"},
-        {"my-project/src/app.cpp", "int main() { return 0; }\n"},
-    };
-    for( const auto &[path, content] : files ) {
+    for( const auto &[path, content] : _files ) {
         struct archive_entry *e = archive_entry_new();
         archive_entry_set_pathname(e, path.c_str());
         archive_entry_set_filetype(e, AE_IFREG);
         archive_entry_set_perm(e, 0644);
         archive_entry_set_size(e, static_cast<la_int64_t>(content.size()));
         REQUIRE(archive_write_header(arc, e) == ARCHIVE_OK);
-        REQUIRE(archive_write_data(arc, content.data(), content.size()) == static_cast<la_ssize_t>(content.size()));
+        if( !content.empty() )
+            REQUIRE(archive_write_data(arc, content.data(), content.size()) == static_cast<la_ssize_t>(content.size()));
         archive_entry_free(e);
     }
     REQUIRE(archive_write_close(arc) == ARCHIVE_OK);
     REQUIRE(archive_write_free(arc) == ARCHIVE_OK);
     return out;
+}
+
+std::vector<uint8_t> BuildSampleZip()
+{
+    return BuildZipWithEntries({
+        {"my-project/README.md", "# Hello\n"},
+        {"my-project/src/app.cpp", "int main() { return 0; }\n"},
+    });
 }
 
 std::shared_ptr<nc::vfs::FileWindow> MakeWindow(const char *_path, const std::vector<uint8_t> &_bytes)
@@ -81,13 +86,22 @@ bool WaitUntilInspected(NCViewerArchiveModeView *_view, const nc::vfs::ArchiveIn
 {
     NSDate *const deadline = [NSDate dateWithTimeIntervalSinceNow:5.0];
     while( [deadline timeIntervalSinceNow] > 0 ) {
-        if( _view.status == _expected && !_view.scrollView.hidden )
-            return true;
-        if( _view.status == _expected && _expected != nc::vfs::ArchiveInspectionStatus::Ok )
+        if( !_view.isLoading && _view.status == _expected )
             return true;
         [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     }
-    return _view.status == _expected;
+    return !_view.isLoading && _view.status == _expected;
+}
+
+bool WaitUntilFiltered(NCViewerArchiveModeView *_view)
+{
+    NSDate *const deadline = [NSDate dateWithTimeIntervalSinceNow:5.0];
+    while( [deadline timeIntervalSinceNow] > 0 ) {
+        if( !_view.isLoading && !_view.isFiltering )
+            return true;
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    return !_view.isLoading && !_view.isFiltering;
 }
 
 void RenderArchiveOffscreen(NCViewerArchiveModeView *_view)
@@ -100,16 +114,22 @@ void RenderArchiveOffscreen(NCViewerArchiveModeView *_view)
 
 } // namespace
 
-TEST_CASE(PREFIX "Loads ZIP asynchronously, auto-expands single root, filters, and adapts columns")
+TEST_CASE(PREFIX "Loads ZIP asynchronously, auto-expands single root, filters asynchronously, and preserves filter")
 {
     const auto zip_bytes = BuildSampleZip();
     const auto window = MakeWindow("/sample/my-project.zip", zip_bytes);
 
+    __block int state_changes = 0;
     auto *const view = [[NCViewerArchiveModeView alloc] initWithFrame:NSMakeRect(0., 0., 560., 400.)
                                                                  file:window
                                                                 theme:g_ArchiveTheme];
+    view.onInspectionStateChanged = ^{
+      ++state_changes;
+    };
     REQUIRE(WaitUntilInspected(view, nc::vfs::ArchiveInspectionStatus::Ok));
     CHECK(view.entryCount == 2);
+    CHECK(state_changes >= 1);
+    CHECK_FALSE(view.isTruncated);
 
     // Single root folder "my-project" should auto-expand so its children ("src", "README.md") are visible.
     CHECK(view.outlineView.numberOfRows >= 3);
@@ -120,13 +140,63 @@ TEST_CASE(PREFIX "Loads ZIP asynchronously, auto-expands single root, filters, a
     [view layoutSubtreeIfNeeded];
     CHECK(view.outlineView.tableColumns[2].hidden);
 
-    // Live substring filter narrows the tree and clearing restores it.
+    // Async substring filter narrows the tree and clearing restores it.
     [view setFilterQuery:@"app.cpp"];
+    REQUIRE(WaitUntilFiltered(view));
     CHECK(view.filteredMatchCount == 3); // my-project, src, app.cpp
+
+    // Refresh via attachToNewFile preserves the active filter query.
+    const auto window2 = MakeWindow("/sample/my-project.zip", zip_bytes);
+    [view attachToNewFile:window2];
+    REQUIRE(WaitUntilInspected(view, nc::vfs::ArchiveInspectionStatus::Ok));
+    REQUIRE(WaitUntilFiltered(view));
+    CHECK(view.filteredMatchCount == 3);
+
     [view setFilterQuery:@""];
+    REQUIRE(WaitUntilFiltered(view));
     CHECK(view.filteredMatchCount == 4); // my-project, src, README.md, app.cpp
 
     RenderArchiveOffscreen(view);
+}
+
+TEST_CASE(PREFIX "Materializes outline nodes lazily and shows truncation state when all entries exceed limits")
+{
+    SECTION("Lazy outline node materialization")
+    {
+        std::vector<std::pair<std::string, std::string>> files;
+        for( int d = 0; d < 10; ++d ) {
+            for( int f = 0; f < 10; ++f )
+                files.emplace_back("dir_" + std::to_string(d) + "/sub_" + std::to_string(f) + "/file.txt", "x");
+        }
+        const auto zip_bytes = BuildZipWithEntries(files);
+        const auto window = MakeWindow("/sample/nested.zip", zip_bytes);
+        auto *const view = [[NCViewerArchiveModeView alloc] initWithFrame:NSMakeRect(0., 0., 560., 400.)
+                                                                     file:window
+                                                                    theme:g_ArchiveTheme];
+        REQUIRE(WaitUntilInspected(view, nc::vfs::ArchiveInspectionStatus::Ok));
+        CHECK(view.entryCount == 100);
+        // Only root + top-level dirs should be materialized while collapsed (well below 210 total tree nodes).
+        CHECK(view.materializedOutlineNodeCount < 50);
+    }
+
+    SECTION("All-omitted oversized entries display truncation card instead of Empty archive")
+    {
+        std::string too_deep;
+        for( int i = 0; i < 80; ++i )
+            too_deep += "d/";
+        too_deep += "leaf.txt";
+        const auto zip_bytes = BuildZipWithEntries({{too_deep, "payload"}});
+        const auto window = MakeWindow("/sample/deep.zip", zip_bytes);
+        auto *const view = [[NCViewerArchiveModeView alloc] initWithFrame:NSMakeRect(0., 0., 560., 400.)
+                                                                     file:window
+                                                                    theme:g_ArchiveTheme];
+        REQUIRE(WaitUntilInspected(view, nc::vfs::ArchiveInspectionStatus::Ok));
+        CHECK(view.isTruncated);
+        CHECK(view.entryCount == 0);
+        CHECK(view.scrollView.hidden);
+        CHECK([view.stateCardTitle isEqualToString:@"Listing truncated"]);
+        CHECK_FALSE([view.summaryText containsString:@"→"]);
+    }
 }
 
 TEST_CASE(PREFIX "Shows state card and triggers mode switch callback on invalid archive")

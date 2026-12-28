@@ -214,12 +214,21 @@ static const auto g_CloseWindowTitle = NSLocalizedString(@"Close Window", "Menu 
                         }
                     }
 
-                    // Find the parent of the menu item to ask it peform the action.
+                    // Find the parent of the menu item to ask it perform the action.
                     // We need to go via this route so that the menu will blink as expected upon this keypress.
+                    // Update the menu first so stale item.enabled == NO from an earlier context (e.g. overlapped
+                    // terminal or dotdot entry) does not silently swallow the action inside
+                    // performActionForItemAtIndex:.
                     if( NSMenu *const parent = item.menu ) {
+                        [parent update];
                         if( const long idx = [parent indexOfItem:item]; idx >= 0 ) {
-                            // Finally, perform the action.
-                            [parent performActionForItemAtIndex:idx];
+                            if( item.isEnabled ) {
+                                // Finally, perform the action.
+                                [parent performActionForItemAtIndex:idx];
+                            }
+                            else {
+                                NSBeep();
+                            }
                         }
                     }
 

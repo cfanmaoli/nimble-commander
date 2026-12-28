@@ -193,6 +193,86 @@ TEST_CASE(PREFIX "OnVolumeWillUnmount tears down watches on matching mount prefi
     CHECK_FALSE(fired_a);
 }
 
+TEST_CASE(PREFIX "MatchesWatchStream and EvaluateWatchUpdate reject stale and replaced watch updates")
+{
+    int dummy_stream_a = 0;
+    int dummy_stream_b = 0;
+    const auto stream_a = reinterpret_cast<ConstFSEventStreamRef>(&dummy_stream_a);
+    const auto stream_b = reinterpret_cast<ConstFSEventStreamRef>(&dummy_stream_b);
+
+    CHECK(FSEventsFileUpdateImpl::MatchesWatchStream(1, 1, stream_a, stream_a));
+    CHECK_FALSE(FSEventsFileUpdateImpl::MatchesWatchStream(0, 0, stream_a, stream_a));
+    CHECK_FALSE(FSEventsFileUpdateImpl::MatchesWatchStream(1, 2, stream_a, stream_a));
+    CHECK_FALSE(FSEventsFileUpdateImpl::MatchesWatchStream(1, 1, stream_a, stream_b));
+    CHECK_FALSE(FSEventsFileUpdateImpl::MatchesWatchStream(1, 1, nullptr, nullptr));
+
+    // Replaced watch (mismatched watch_id) or zero watch_id must neither update snapshot nor notify.
+    {
+        const auto d = FSEventsFileUpdateImpl::EvaluateWatchUpdate(1, 2, 5, 0, 0, true, true);
+        CHECK_FALSE(d.advance_snapshot);
+        CHECK_FALSE(d.notify);
+    }
+    {
+        const auto d = FSEventsFileUpdateImpl::EvaluateWatchUpdate(0, 0, 5, 0, 0, true, true);
+        CHECK_FALSE(d.advance_snapshot);
+        CHECK_FALSE(d.notify);
+    }
+
+    // Newer event advances snapshot and notifies.
+    {
+        const auto d = FSEventsFileUpdateImpl::EvaluateWatchUpdate(7, 7, 2, 1, 1, false, true);
+        CHECK(d.advance_snapshot);
+        CHECK(d.notify);
+    }
+
+    // Out-of-order stale stat completion must not regress snapshot or emit duplicate notification.
+    {
+        const auto d = FSEventsFileUpdateImpl::EvaluateWatchUpdate(7, 7, 1, 2, 2, true, true);
+        CHECK_FALSE(d.advance_snapshot);
+        CHECK_FALSE(d.notify);
+    }
+
+    // Poll scan with unchanged stat advances snapshot generation without notifying.
+    {
+        const auto d = FSEventsFileUpdateImpl::EvaluateWatchUpdate(7, 7, 3, 2, 2, false, false);
+        CHECK(d.advance_snapshot);
+        CHECK_FALSE(d.notify);
+    }
+
+    // Earlier FSEvent arriving after a newer unchanged poll scan must not regress snapshot, but still notifies once.
+    {
+        const auto d = FSEventsFileUpdateImpl::EvaluateWatchUpdate(7, 7, 2, 3, 1, false, true);
+        CHECK_FALSE(d.advance_snapshot);
+        CHECK(d.notify);
+    }
+
+    // Poll scan with changed stat advances snapshot and notifies.
+    {
+        const auto d = FSEventsFileUpdateImpl::EvaluateWatchUpdate(7, 7, 4, 3, 2, true, false);
+        CHECK(d.advance_snapshot);
+        CHECK(d.notify);
+    }
+}
+
+TEST_CASE(PREFIX "Destroying watcher during active file writes does not crash or UAF")
+{
+    const TempTestDir tmp_dir;
+    const auto path = tmp_dir.directory / "teardown_race.txt";
+    const int fd = open(path.c_str(), O_CREAT | O_RDWR, S_IRWXU);
+    REQUIRE(fd >= 0);
+
+    for( int iter = 0; iter < 5; ++iter ) {
+        auto file_update = std::make_unique<FSEventsFileUpdateImpl>();
+        const auto token = file_update->AddWatchPath(path, [] {});
+        REQUIRE(token != FSEventsFileUpdateImpl::empty_token);
+        const char payload[] = "churn";
+        REQUIRE(write(fd, payload, sizeof(payload) - 1) == static_cast<ssize_t>(sizeof(payload) - 1));
+        file_update.reset();
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+    }
+    close(fd);
+}
+
 bool run_until_timeout_or_predicate(std::chrono::nanoseconds _timeout,
                                     std::chrono::nanoseconds _slice,
                                     std::function<bool()> _done)

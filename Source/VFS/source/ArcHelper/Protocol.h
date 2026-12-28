@@ -48,6 +48,26 @@ struct Listing {
     uint64_t reported_entries = 0; // the entry count from the terminator, 0 when it wasn't reported
 };
 
+enum class ListingLineStatus : uint8_t {
+    Empty = 0,
+    Entry,
+    Done,
+    OversizedName,
+    Invalid,
+};
+
+struct ParsedListingLine {
+    ListingLineStatus status = ListingLineStatus::Invalid;
+    std::optional<Entry> entry;
+    uint64_t reported_entries = 0; // populated when status == Done
+};
+
+// Parses a single JSON line from the helper's "list" command.
+// When _max_raw_name_bytes > 0 and the raw entry name exceeds that bound, returns
+// ListingLineStatus::OversizedName without copying or splitting the name.
+[[nodiscard]] ParsedListingLine
+ParseListingLine(std::string_view _line, size_t _max_raw_name_bytes = 0, bool _split_components = true);
+
 // Parses the JSON-lines output of the helper's "list" command. Returns nullopt when the text isn't
 // a well-formed listing. Empty lines are ignored, unknown fields are ignored.
 [[nodiscard]] std::optional<Listing> ParseListing(std::string_view _json_lines);

@@ -84,10 +84,10 @@ bool IsKnownDocumentOrMediaExtension(std::string_view _ext) noexcept
 
 bool IsKnownArchiveExtension(std::string_view _ext) noexcept
 {
-    static constexpr std::array<std::string_view, 38> exts{
-        "7z",   "apk", "ar",  "bz2", "bzip2", "cab",  "cpgz", "cpio",  "deb", "ear", "gz",  "gzip", "ipa",
-        "iso",  "jar", "lha", "lz",  "lz4",   "lzma", "lzo",  "mtree", "pax", "rar", "rpm", "tar",  "tbz",
-        "tbz2", "tgz", "tlz", "txz", "tzst",  "war",  "whl",  "xar",   "xz",  "z",   "zip", "zst",
+    static constexpr std::array<std::string_view, 33> exts{
+        "7z",   "apk",  "ar",  "bz2", "bzip2", "cab", "cpgz", "cpio",  "deb", "ear", "gz",
+        "gzip", "ipa",  "iso", "jar", "lha",   "lz4", "lzma", "mtree", "pax", "rar", "tar",
+        "tbz",  "tbz2", "tgz", "txz", "tzst",  "war", "whl",  "xar",   "xz",  "zip", "zst",
     };
     static_assert(std::ranges::is_sorted(exts));
     return std::ranges::binary_search(exts, _ext);

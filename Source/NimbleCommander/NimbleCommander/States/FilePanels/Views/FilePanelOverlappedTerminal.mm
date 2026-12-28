@@ -12,7 +12,10 @@
 #include <Utility/StringExtras.h>
 #include <Utility/ObjCpp.h>
 #include <atomic>
+#include <cstdint>
 #include <mutex>
+#include <optional>
+#include <utility>
 #include <vector>
 
 using namespace nc;
@@ -22,6 +25,239 @@ using namespace std::literals;
 static const auto g_BashPromptInputDelay = 10ms;
 static const auto g_HintBarHeight = 20.;
 
+namespace {
+
+// Synchronizes first-prompt readiness, user-input cancellation, and programmatic `cd` tracking/replay
+// between the main queue (UI folder changes, keystrokes, commands) and the shell prompt callback
+// on a background queue.
+class PromptChDirState
+{
+public:
+    struct ChDirRequest {
+        bool start_now = false;
+        uint64_t chdir_id = 0;
+    };
+
+    struct PromptEvent {
+        uint64_t launch_gen = 0;
+        bool is_first_prompt = false;
+        bool had_input = false;
+        uint64_t cancel_seq = 0;
+        uint64_t completed_chdir_id = 0;
+    };
+
+    struct ReplayAction {
+        std::optional<std::string> replay_dir;
+        bool notify_first_prompt = false;
+    };
+
+    void ResetForLaunch() noexcept
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        ++m_LaunchGen;
+        m_PromptSeq = 0;
+        ++m_CancelSeq;
+        m_LaunchCancelSeq = m_CancelSeq;
+        m_HasUserInputSincePrompt = false;
+        m_SubmittedPromptLine = false;
+        m_ActiveChDirId = 0;
+        m_ActiveChDirCancelSeq = 0;
+        m_LaunchChDirIdBase = m_NextChDirId;
+        m_PendingChDir.clear();
+        m_PendingChDirCancelSeq = 0;
+        m_PendingChDirOwnerId = 0;
+    }
+
+    void Terminate() noexcept
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        ++m_LaunchGen;
+        ++m_CancelSeq;
+        m_HasUserInputSincePrompt = false;
+        m_SubmittedPromptLine = false;
+        m_ActiveChDirId = 0;
+        m_ActiveChDirCancelSeq = 0;
+        m_PendingChDir.clear();
+        m_PendingChDirCancelSeq = 0;
+        m_PendingChDirOwnerId = 0;
+    }
+
+    void RecordUserInput(std::string_view _bytes, bool _shell_state) noexcept
+    {
+        if( _bytes.empty() )
+            return;
+        const auto lock = std::lock_guard{m_Lock};
+        ++m_CancelSeq;
+        m_PendingChDir.clear();
+        m_PendingChDirCancelSeq = 0;
+        m_PendingChDirOwnerId = 0;
+
+        if( _bytes == "\x03" && _shell_state ) {
+            if( m_PromptSeq == 0 )
+                return;
+            m_HasUserInputSincePrompt = false;
+            m_SubmittedPromptLine = false;
+            return;
+        }
+        m_HasUserInputSincePrompt = true;
+        // Input typed into a foreground program (not an in-flight programmatic cd) is consumed by that
+        // program, so the next shell prompt re-enables snapshot capture and folder following. Unsubmitted
+        // text typed before the first prompt or during an in-flight cd stays buffered for the shell.
+        const bool in_foreground_program = !_shell_state && m_ActiveChDirId == 0;
+        m_SubmittedPromptLine = in_foreground_program || (_bytes.back() == '\r' || _bytes.back() == '\n');
+    }
+
+    void RecordCommandSent() noexcept
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        ++m_CancelSeq;
+        m_PendingChDir.clear();
+        m_PendingChDirCancelSeq = 0;
+        m_PendingChDirOwnerId = 0;
+    }
+
+    [[nodiscard]] ChDirRequest RequestChDir(std::string_view _dir, bool _shell_state)
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        if( m_ActiveChDirId != 0 ) {
+            if( !m_HasUserInputSincePrompt ) {
+                m_PendingChDir.assign(_dir);
+                m_PendingChDirCancelSeq = m_CancelSeq;
+                m_PendingChDirOwnerId = m_ActiveChDirId;
+            }
+            return {};
+        }
+        if( !_shell_state )
+            return {};
+        if( m_PromptSeq == 0 ) {
+            if( !m_HasUserInputSincePrompt ) {
+                m_PendingChDir.assign(_dir);
+                m_PendingChDirCancelSeq = m_CancelSeq;
+                m_PendingChDirOwnerId = 0;
+            }
+            return {};
+        }
+        m_PendingChDir.clear();
+        m_PendingChDirCancelSeq = 0;
+        m_PendingChDirOwnerId = 0;
+        const uint64_t chdir_id = m_NextChDirId++;
+        m_ActiveChDirId = chdir_id;
+        m_ActiveChDirCancelSeq = m_CancelSeq;
+        return {.start_now = true, .chdir_id = chdir_id};
+    }
+
+    void CancelChDirStart(uint64_t _chdir_id) noexcept
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        if( m_ActiveChDirId == _chdir_id ) {
+            m_ActiveChDirId = 0;
+            m_ActiveChDirCancelSeq = 0;
+        }
+    }
+
+    [[nodiscard]] PromptEvent OnPrompt() noexcept
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        PromptEvent ev;
+        ev.launch_gen = m_LaunchGen;
+        ev.is_first_prompt = (m_PromptSeq == 0);
+        ++m_PromptSeq;
+        ev.had_input = m_HasUserInputSincePrompt;
+        ev.cancel_seq = m_CancelSeq;
+        if( !ev.is_first_prompt ) {
+            ev.completed_chdir_id = m_ActiveChDirId;
+            const bool chdir_untouched = (ev.completed_chdir_id != 0 && m_CancelSeq == m_ActiveChDirCancelSeq);
+            m_ActiveChDirId = 0;
+            m_ActiveChDirCancelSeq = 0;
+            if( chdir_untouched ) {
+                ev.had_input = false;
+                m_HasUserInputSincePrompt = false;
+                m_SubmittedPromptLine = false;
+            }
+            else if( m_SubmittedPromptLine ) {
+                m_HasUserInputSincePrompt = false;
+                m_SubmittedPromptLine = false;
+            }
+        }
+        return ev;
+    }
+
+    [[nodiscard]] ReplayAction ConsumePromptReplay(const PromptEvent &_event, bool _is_shell_virgin)
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        ReplayAction action;
+        if( _event.launch_gen != m_LaunchGen )
+            return action;
+        if( _event.is_first_prompt ) {
+            bool replayed = false;
+            if( !m_PendingChDir.empty() && m_PendingChDirOwnerId == 0 ) {
+                std::string next = std::exchange(m_PendingChDir, {});
+                const uint64_t pending_seq = m_PendingChDirCancelSeq;
+                m_PendingChDirCancelSeq = 0;
+                m_PendingChDirOwnerId = 0;
+                if( !_event.had_input && pending_seq == _event.cancel_seq && m_CancelSeq == pending_seq &&
+                    _is_shell_virgin ) {
+                    action.replay_dir = std::move(next);
+                    replayed = true;
+                }
+            }
+            if( !replayed && !_event.had_input && m_NextChDirId == m_LaunchChDirIdBase &&
+                m_CancelSeq == m_LaunchCancelSeq && m_CancelSeq == _event.cancel_seq ) {
+                action.notify_first_prompt = true;
+            }
+            return action;
+        }
+        if( _event.completed_chdir_id != 0 && !m_PendingChDir.empty() &&
+            m_PendingChDirOwnerId == _event.completed_chdir_id ) {
+            std::string next = std::exchange(m_PendingChDir, {});
+            const uint64_t pending_seq = m_PendingChDirCancelSeq;
+            m_PendingChDirCancelSeq = 0;
+            m_PendingChDirOwnerId = 0;
+            if( !_event.had_input && pending_seq == _event.cancel_seq && m_CancelSeq == pending_seq &&
+                _is_shell_virgin ) {
+                action.replay_dir = std::move(next);
+            }
+        }
+        return action;
+    }
+
+    [[nodiscard]] bool HasSeenFirstPrompt() const noexcept
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        return m_PromptSeq != 0;
+    }
+
+    [[nodiscard]] bool IsChDirInProgress() const noexcept
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        return m_ActiveChDirId != 0;
+    }
+
+    [[nodiscard]] bool HasUserInputSincePrompt() const noexcept
+    {
+        const auto lock = std::lock_guard{m_Lock};
+        return m_HasUserInputSincePrompt;
+    }
+
+private:
+    mutable std::mutex m_Lock;
+    uint64_t m_LaunchGen = 0;
+    uint64_t m_PromptSeq = 0;
+    uint64_t m_CancelSeq = 0;
+    uint64_t m_LaunchCancelSeq = 0;
+    uint64_t m_NextChDirId = 1;
+    uint64_t m_LaunchChDirIdBase = 1;
+    uint64_t m_ActiveChDirId = 0;
+    uint64_t m_ActiveChDirCancelSeq = 0;
+    bool m_HasUserInputSincePrompt = false;
+    bool m_SubmittedPromptLine = false;
+    std::string m_PendingChDir;
+    uint64_t m_PendingChDirCancelSeq = 0;
+    uint64_t m_PendingChDirOwnerId = 0;
+};
+
+} // namespace
+
 @implementation FilePanelOverlappedTerminal {
     NCTermScrollView *m_TermScrollView;
     NSLayoutConstraint *m_TermScrollViewBottom;
@@ -30,26 +266,22 @@ static const auto g_HintBarHeight = 20.;
     std::unique_ptr<ShellTask> m_Task;
     std::unique_ptr<InputTranslator> m_InputTranslator;
     std::string m_InitalWD;
+    std::function<void()> m_OnShellFirstPrompt;
     std::function<void()> m_OnShellDied;
     std::mutex m_PromptSnapshotLock;
     Terminal::PromptLineSnapshot m_PromptSnapshot;
-    std::string m_PendingChDir;
-    std::atomic_bool m_HasUserInputSincePrompt;
-    std::atomic_bool m_ExpectingChDirPrompt;
+    PromptChDirState m_PromptSync;
     std::atomic_bool m_PendingOutputRefresh;
-    std::atomic_uint64_t m_PromptSeq;
 }
 
+@synthesize onShellFirstPrompt = m_OnShellFirstPrompt;
 @synthesize onShellDied = m_OnShellDied;
 
 - (id)initWithFrame:(NSRect)frameRect
 {
     self = [super initWithFrame:frameRect];
     if( self ) {
-        m_HasUserInputSincePrompt = false;
-        m_ExpectingChDirPrompt = false;
         m_PendingOutputRefresh = false;
-        m_PromptSeq = 0;
         m_InitalWD = nc::base::CommonPaths::Home();
         __weak FilePanelOverlappedTerminal *weak_self = self;
 
@@ -74,16 +306,10 @@ static const auto g_HintBarHeight = 20.;
             FilePanelOverlappedTerminal *const me = weak_self;
             if( me == nil || !me->m_Task )
                 return;
-            if( !_bytes.empty() ) {
-                if( _bytes.size() == 1 && _bytes[0] == std::byte{0x03} &&
-                    me->m_Task->State() == ShellTask::TaskState::Shell ) {
-                    me->m_HasUserInputSincePrompt.store(false, std::memory_order_release);
-                }
-                else {
-                    me->m_HasUserInputSincePrompt.store(true, std::memory_order_release);
-                }
-            }
-            me->m_Task->WriteChildInput(std::string_view(reinterpret_cast<const char *>(_bytes.data()), _bytes.size()));
+            const std::string_view input{reinterpret_cast<const char *>(_bytes.data()), _bytes.size()};
+            if( !input.empty() )
+                me->m_PromptSync.RecordUserInput(input, me->m_Task->State() == ShellTask::TaskState::Shell);
+            me->m_Task->WriteChildInput(input);
         });
 
         auto &terminal = m_TermScrollView.terminal;
@@ -156,7 +382,9 @@ static const auto g_HintBarHeight = 20.;
         terminal.SetOnBell({});
         terminal.SetOnRenderHoldChanged({});
     }
+    m_OnShellFirstPrompt = {};
     m_OnShellDied = {};
+    m_PromptSync.Terminate();
 }
 
 - (NSString *)hint
@@ -214,7 +442,7 @@ static const auto g_HintBarHeight = 20.;
 
     auto &term = m_TermScrollView.terminal;
     term.Feed(_data);
-    if( !m_HasUserInputSincePrompt.load(std::memory_order_acquire) && m_Task->State() == ShellTask::TaskState::Shell ) {
+    if( !m_PromptSync.HasUserInputSincePrompt() && m_Task->State() == ShellTask::TaskState::Shell ) {
         auto snap = term.CapturePromptLineTail();
         const std::lock_guard lock{m_PromptSnapshotLock};
         m_PromptSnapshot = std::move(snap);
@@ -235,25 +463,24 @@ static const auto g_HintBarHeight = 20.;
 - (void)onBashPrompt:(std::string_view) [[maybe_unused]] _cwd cwdChanged:(bool) [[maybe_unused]] _changed
 {
     dispatch_assert_background_queue();
-    m_PromptSeq.fetch_add(1, std::memory_order_acq_rel);
-    m_HasUserInputSincePrompt.store(false, std::memory_order_release);
-    const bool was_chdir = m_ExpectingChDirPrompt.exchange(false, std::memory_order_acq_rel);
+    const auto ev = m_PromptSync.OnPrompt();
 
     __weak FilePanelOverlappedTerminal *weak_self = self;
     dispatch_to_main_queue_after(g_BashPromptInputDelay, [weak_self] {
         if( FilePanelOverlappedTerminal *const me = weak_self )
-            if( !me->m_HasUserInputSincePrompt.load(std::memory_order_acquire) )
+            if( !me->m_PromptSync.HasUserInputSincePrompt() )
                 [me guessWhereCommandLineIs];
     });
 
-    if( was_chdir ) {
-        dispatch_to_main_queue([weak_self] {
+    if( ev.is_first_prompt || ev.completed_chdir_id != 0 ) {
+        dispatch_to_main_queue([weak_self, ev] {
             if( FilePanelOverlappedTerminal *const me = weak_self ) {
-                if( !me->m_PendingChDir.empty() && me.isShellVirgin ) {
-                    auto next = std::move(me->m_PendingChDir);
-                    me->m_PendingChDir.clear();
-                    [me changeWorkingDirectory:next];
-                }
+                const bool is_virgin = me.isShellVirgin;
+                const auto action = me->m_PromptSync.ConsumePromptReplay(ev, is_virgin);
+                if( action.replay_dir )
+                    [me changeWorkingDirectory:*action.replay_dir];
+                else if( action.notify_first_prompt && me->m_OnShellFirstPrompt )
+                    me->m_OnShellFirstPrompt();
             }
         });
     }
@@ -291,8 +518,8 @@ static const auto g_HintBarHeight = 20.;
 
 - (bool)isReadyForCommandExecution
 {
-    return self.state == ShellTask::TaskState::Shell && !self.isChDirInProgress &&
-           !m_HasUserInputSincePrompt.load(std::memory_order_acquire) && m_Task->IsAtIdlePrompt();
+    return self.state == ShellTask::TaskState::Shell && m_PromptSync.HasSeenFirstPrompt() && !self.isChDirInProgress &&
+           !m_PromptSync.HasUserInputSincePrompt() && m_Task->IsAtIdlePrompt();
 }
 
 - (NCTermView *)termView
@@ -312,6 +539,7 @@ static const auto g_HintBarHeight = 20.;
 
     const auto s = m_Task->State();
     if( s == ShellTask::TaskState::Inactive || s == ShellTask::TaskState::Dead ) {
+        m_PromptSync.ResetForLaunch();
         ConfigureTerminalShell(*m_Task);
         m_Task->ResizeWindow(m_TermScrollView.terminal.Width(), m_TermScrollView.terminal.Height());
         return m_Task->Launch(m_InitalWD.c_str());
@@ -326,22 +554,21 @@ static const auto g_HintBarHeight = 20.;
 
 - (void)changeWorkingDirectory:(const std::string &)_new_dir
 {
-    if( m_Task->State() == ShellTask::TaskState::Shell ) {
-        m_PendingChDir.clear();
-        const auto seq = m_PromptSeq.load(std::memory_order_acquire);
-        m_ExpectingChDirPrompt.store(true, std::memory_order_release);
-        m_Task->ChDir(_new_dir.c_str());
-        if( m_Task->State() == ShellTask::TaskState::Shell && m_PromptSeq.load(std::memory_order_acquire) == seq )
-            m_ExpectingChDirPrompt.store(false, std::memory_order_release);
-    }
-    else if( m_ExpectingChDirPrompt.load(std::memory_order_acquire) ) {
-        m_PendingChDir = _new_dir;
-    }
+    const auto req = m_PromptSync.RequestChDir(_new_dir, m_Task->State() == ShellTask::TaskState::Shell);
+    if( !req.start_now )
+        return;
+    if( !m_Task->ChDir(_new_dir.c_str()) )
+        m_PromptSync.CancelChDirStart(req.chdir_id);
+}
+
+- (bool)hasSeenFirstPrompt
+{
+    return m_PromptSync.HasSeenFirstPrompt();
 }
 
 - (bool)isChDirInProgress
 {
-    return m_ExpectingChDirPrompt.load(std::memory_order_acquire);
+    return m_PromptSync.IsChDirInProgress();
 }
 
 - (void)focusTerminal
@@ -367,13 +594,14 @@ static const auto g_HintBarHeight = 20.;
     auto esc = Task::EscapeShellFeed(_input);
     if( !esc.empty() ) {
         esc += ' ';
-        m_HasUserInputSincePrompt.store(true, std::memory_order_release);
+        m_PromptSync.RecordUserInput(esc, true);
         m_Task->WriteChildInput(esc);
     }
 }
 
 - (void)execute:(const char *)_binary_name at:(const char *)_binary_dir parameters:(const char *)_params
 {
+    m_PromptSync.RecordCommandSent();
     m_Task->Execute(_binary_name, _binary_dir, _params);
 }
 
@@ -381,6 +609,7 @@ static const auto g_HintBarHeight = 20.;
                andArguments:(std::span<const std::string>)_params
                          at:(const std::filesystem::path &)_cwd
 {
+    m_PromptSync.RecordCommandSent();
     m_Task->ExecuteWithFullPath(_binary_path, _params, _cwd);
 }
 
@@ -389,7 +618,7 @@ static const auto g_HintBarHeight = 20.;
     if( self.state != ShellTask::TaskState::Shell )
         return false;
 
-    if( !m_HasUserInputSincePrompt.load(std::memory_order_acquire) )
+    if( !m_PromptSync.HasUserInputSincePrompt() )
         return true;
 
     Terminal::PromptLineSnapshot snapshot;

@@ -3,9 +3,14 @@
 #include <InputTranslatorImpl.h>
 #include <ScrollView.h>
 #include <Settings.h>
+#include <Task.h>
 #include <Terminal.h>
 #include <View.h>
 #include <Base/KeyCodes.h>
+#include <Base/algo.h>
+#include <algorithm>
+#include <fcntl.h>
+#include <unistd.h>
 #include "Tests.h"
 
 #define PREFIX "nc::term::InputTranslatorImpl "
@@ -565,6 +570,49 @@ TEST_CASE(PREFIX "Keyboard encoding via NSEvent")
         it.ProcessKeyDown(ctrl_right);
         CHECK(output == "\x1B[1;5C");
     }
+    SECTION("Option+Left and Option+Right emit ESC b / ESC f outside Kitty keyboard protocol")
+    {
+        const NSEventModifierFlags mac_arrow_opt =
+            NSEventModifierFlagOption | NSEventModifierFlagNumericPad | NSEventModifierFlagFunction;
+
+        // Press and repeat map to ESC b / ESC f (matches macOS Terminal.app and default zsh word movement).
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_LeftArrow, @"\uF702", @"\uF702", mac_arrow_opt, NO));
+        CHECK(output == "\033b");
+
+        output.clear();
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_LeftArrow, @"\uF702", @"\uF702", mac_arrow_opt, YES));
+        CHECK(output == "\033b");
+
+        output.clear();
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_RightArrow, @"\uF703", @"\uF703", mac_arrow_opt, NO));
+        CHECK(output == "\033f");
+
+        output.clear();
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_RightArrow, @"\uF703", @"\uF703", mac_arrow_opt, YES));
+        CHECK(output == "\033f");
+
+        // Also works when DECCKM (application cursor keys) is enabled.
+        it.SetApplicationCursorKeys(true);
+        output.clear();
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_LeftArrow, @"\uF702", @"\uF702", mac_arrow_opt, NO));
+        CHECK(output == "\033b");
+        output.clear();
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_RightArrow, @"\uF703", @"\uF703", mac_arrow_opt, NO));
+        CHECK(output == "\033f");
+        it.SetApplicationCursorKeys(false);
+
+        // Additional modifiers (e.g. Option+Shift+Left) must NOT be rewritten to ESC b.
+        output.clear();
+        it.ProcessKeyDown(MakeKeyEvent(
+            NSEventTypeKeyDown, kVK_LeftArrow, @"\uF702", @"\uF702", mac_arrow_opt | NSEventModifierFlagShift, NO));
+        CHECK(output != "\033b");
+        CHECK(output == "\x1B[1;4D");
+
+        // KeyUp must not emit ESC b.
+        output = "sentinel";
+        it.ProcessKeyUp(MakeKeyEvent(NSEventTypeKeyUp, kVK_LeftArrow, @"\uF702", @"\uF702", mac_arrow_opt, NO));
+        CHECK(output == "sentinel");
+    }
     SECTION("Tab and Shift+Tab")
     {
         it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_Tab, @"\t", @"\t"));
@@ -642,6 +690,28 @@ TEST_CASE(PREFIX "Terminal-attached modes: Kitty keyboard, wheel, SGR-Pixels, fo
 
         it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_ANSI_I, @"\t", @"i", NSEventModifierFlagControl));
         CHECK(output == "\x1B[105;5u");
+
+        // In Kitty mode, Option+Left/Right must NOT be rewritten to ESC b / ESC f.
+        const NSEventModifierFlags opt_only =
+            NSEventModifierFlagOption | NSEventModifierFlagNumericPad | NSEventModifierFlagFunction;
+        output.clear();
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_LeftArrow, @"\uF702", @"\uF702", opt_only));
+        CHECK(output != "\033b");
+        output.clear();
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_RightArrow, @"\uF703", @"\uF703", opt_only));
+        CHECK(output != "\033f");
+    }
+    SECTION("Option+Left and Option+Right on attached terminal outside Kitty mode")
+    {
+        const NSEventModifierFlags opt_only =
+            NSEventModifierFlagOption | NSEventModifierFlagNumericPad | NSEventModifierFlagFunction;
+        output.clear();
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_LeftArrow, @"\uF702", @"\uF702", opt_only));
+        CHECK(output == "\033b");
+
+        output.clear();
+        it.ProcessKeyDown(MakeKeyEvent(NSEventTypeKeyDown, kVK_RightArrow, @"\uF703", @"\uF703", opt_only));
+        CHECK(output == "\033f");
     }
     SECTION("Mouse wheel in SGR mode")
     {
@@ -962,6 +1032,107 @@ TEST_CASE("nc::term::NCTermScrollView aligns terminal grid with tiled clipView a
         CHECK(sv.contentView.bounds.size.height == Catch::Approx(expected_large_rows * large_h));
         CHECK(sv.view.frame.size.height == Catch::Approx(expected_large_rows * large_h));
         CHECK(sv.contentView.bounds.origin.y == Catch::Approx(0.0));
+    }
+}
+
+namespace {
+
+struct TestTaskAccessor : Task {
+    using Task::BuildChildEnvEntries;
+};
+
+} // namespace
+
+TEST_CASE("nc::term::Task WriteOrQueueAll and BuildChildEnvEntries")
+{
+    SECTION("WriteOrQueueAll enforces all-or-nothing cap and queues EAGAIN remainders in order")
+    {
+        int fds[2] = {-1, -1};
+        REQUIRE(pipe(fds) == 0);
+        const auto close_fds = at_scope_end([&] {
+            if( fds[0] >= 0 )
+                close(fds[0]);
+            if( fds[1] >= 0 )
+                close(fds[1]);
+        });
+        const int fl = fcntl(fds[1], F_GETFL);
+        REQUIRE(fl >= 0);
+        REQUIRE(fcntl(fds[1], F_SETFL, fl | O_NONBLOCK) == 0);
+
+        std::string pending;
+        // Empty write succeeds trivially.
+        {
+            const auto res = Task::WriteOrQueueAll(fds[1], pending, "", 16);
+            CHECK(res.accepted);
+            CHECK(res.written_now == 0);
+            CHECK_FALSE(res.hard_error);
+            CHECK(pending.empty());
+        }
+
+        // Oversized write is rejected all-or-nothing (0 bytes written to pipe, pending untouched).
+        {
+            const std::string too_big(32, 'x');
+            const auto res = Task::WriteOrQueueAll(fds[1], pending, too_big, 16);
+            CHECK_FALSE(res.accepted);
+            CHECK(res.written_now == 0);
+            CHECK_FALSE(res.hard_error);
+            CHECK(pending.empty());
+        }
+
+        // Fill the pipe until EAGAIN, then verify WriteOrQueueAll queues the remainder and preserves FIFO ordering.
+        const std::string fill(4096, 'A');
+        while( write(fds[1], fill.data(), fill.size()) > 0 ) {
+        }
+        {
+            const auto res = Task::WriteOrQueueAll(fds[1], pending, "first-", 16);
+            CHECK(res.accepted);
+            CHECK(res.written_now == 0);
+            CHECK_FALSE(res.hard_error);
+            CHECK(pending == "first-");
+        }
+        {
+            const auto res = Task::WriteOrQueueAll(fds[1], pending, "second", 16);
+            CHECK(res.accepted);
+            CHECK(res.written_now == 0);
+            CHECK(pending == "first-second");
+        }
+        // Adding 5 more bytes would exceed cap 16 (12 + 5 = 17 > 16): rejected cleanly without partial append.
+        {
+            const auto res = Task::WriteOrQueueAll(fds[1], pending, "12345", 16);
+            CHECK_FALSE(res.accepted);
+            CHECK_FALSE(res.hard_error);
+            CHECK(pending == "first-second");
+        }
+
+        // Invalid fd returns hard_error.
+        {
+            const auto res = Task::WriteOrQueueAll(-1, pending, "a", 1024);
+            CHECK_FALSE(res.accepted);
+            CHECK(res.hard_error);
+        }
+    }
+
+    SECTION("BuildChildEnvEntries merges base/custom overrides, skips invalid keys, and sets HISTCONTROL")
+    {
+        const std::vector<std::pair<std::string, std::string>> base_env = {
+            {"NC_TEST_KEY", "base_val"},
+            {"NC_BASE_ONLY", "1"},
+        };
+        const std::vector<std::pair<std::string, std::string>> custom_env = {
+            {"NC_TEST_KEY", "custom_val"},
+            {"", "ignored_empty"},
+            {"BAD=KEY", "ignored_eq"},
+        };
+
+        const auto entries_bash = TestTaskAccessor::BuildChildEnvEntries(base_env, custom_env, true);
+        CHECK(std::ranges::find(entries_bash, "NC_TEST_KEY=custom_val") != entries_bash.end());
+        CHECK(std::ranges::find(entries_bash, "NC_TEST_KEY=base_val") == entries_bash.end());
+        CHECK(std::ranges::find(entries_bash, "NC_BASE_ONLY=1") != entries_bash.end());
+        CHECK(std::ranges::find(entries_bash, "HISTCONTROL=ignorespace") != entries_bash.end());
+        CHECK(std::ranges::find(entries_bash, "BAD=KEY=ignored_eq") == entries_bash.end());
+
+        const auto entries_non_bash = TestTaskAccessor::BuildChildEnvEntries(base_env, custom_env, false);
+        CHECK(std::ranges::find(entries_non_bash, "NC_TEST_KEY=custom_val") != entries_non_bash.end());
     }
 }
 

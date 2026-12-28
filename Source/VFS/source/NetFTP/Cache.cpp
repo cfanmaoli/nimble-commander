@@ -276,13 +276,14 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
 
         const std::string old_name = old_path.filename().native();
         const std::string target_name = new_path.filename().native();
-        for( const auto &i : dir->entries )
+        bool source_found = false;
+        for( const auto &i : dir->entries ) {
             if( i.name != old_name ) {
-                if( same_dir && i.name == target_name )
-                    continue;
-                copy->entries.emplace_back(i);
+                if( !same_dir || i.name != target_name )
+                    copy->entries.emplace_back(i);
             }
             else if( same_dir ) {
+                source_found = true;
                 Entry e(target_name);
                 e.size = i.size;
                 e.time = i.time;
@@ -291,14 +292,22 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
                 copy->entries.push_back(std::move(e));
             }
             else {
+                source_found = true;
                 old_entry = i;
             }
+        }
+
+        if( same_dir && !source_found ) {
+            // Source was missing from a stale cached listing; mark dirty so the next stat/list refreshes
+            // from the server instead of reporting the overwritten target as ENOENT.
+            copy->dirty_structure = true;
+        }
 
         copy->RebuildNameIndex();
         m_Directories.find(old_par_path.native())->second = copy;
     }
 
-    if( !same_dir && old_entry ) {
+    if( !same_dir ) {
         dir = FindDirectoryInt(new_par_path.native());
         if( dir ) {
             const auto copy = std::make_shared<Directory>();
@@ -311,12 +320,19 @@ void Cache::CommitRename(const std::string &_old_path, const std::string &_new_p
                     copy->entries.emplace_back(i);
             }
 
-            Entry e(target_name);
-            e.size = old_entry->size;
-            e.time = old_entry->time;
-            e.mode = old_entry->mode;
-            e.dirty = old_entry->dirty;
-            copy->entries.push_back(std::move(e));
+            if( old_entry ) {
+                Entry e(target_name);
+                e.size = old_entry->size;
+                e.time = old_entry->time;
+                e.mode = old_entry->mode;
+                e.dirty = old_entry->dirty;
+                copy->entries.push_back(std::move(e));
+            }
+            else {
+                // Source entry wasn't cached; drop the overwritten target and mark destination dirty
+                // so the next stat/list fetches the real entry from the server.
+                copy->dirty_structure = true;
+            }
             copy->RebuildNameIndex();
 
             m_Directories.find(new_par_path.native())->second = copy;

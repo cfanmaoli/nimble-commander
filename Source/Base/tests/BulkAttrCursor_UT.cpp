@@ -172,6 +172,59 @@ TEST_CASE(PREFIX "rejects truncated header, oversized length, and out-of-bounds 
         CHECK(entry.ReadStringRef(&cstr).empty());
         CHECK(cstr == nullptr);
     }
+
+    SECTION("attr_length exceeding entry bounds is rejected instead of clamped")
+    {
+        auto e = MakeValidEntry("abc", VREG, 1);
+        const size_t ref_pos = sizeof(uint32_t) + sizeof(attribute_set_t);
+        attrreference_t ref{};
+        std::memcpy(&ref, e.data() + ref_pos, sizeof(ref));
+        ref.attr_length = 4096;
+        std::memcpy(e.data() + ref_pos, &ref, sizeof(ref));
+
+        nc::base::BulkAttrBatch batch{e.data(), e.size(), 1};
+        nc::base::BulkAttrEntry entry;
+        REQUIRE(batch.Next(entry));
+        const char *cstr = nullptr;
+        CHECK(entry.ReadStringRef(&cstr).empty());
+        CHECK(cstr == nullptr);
+    }
+
+    SECTION("non-NUL-terminated attrreference_t string is rejected")
+    {
+        auto e = MakeValidEntry("abc", VREG, 1);
+        const size_t ref_pos = sizeof(uint32_t) + sizeof(attribute_set_t);
+        attrreference_t ref{};
+        std::memcpy(&ref, e.data() + ref_pos, sizeof(ref));
+
+        // Length excludes trailing NUL byte.
+        auto short_len = e;
+        attrreference_t no_nul_ref = ref;
+        no_nul_ref.attr_length = 3;
+        std::memcpy(short_len.data() + ref_pos, &no_nul_ref, sizeof(no_nul_ref));
+        nc::base::BulkAttrBatch b1{short_len.data(), short_len.size(), 1};
+        nc::base::BulkAttrEntry entry;
+        REQUIRE(b1.Next(entry));
+        const char *cstr = nullptr;
+        CHECK(entry.ReadStringRef(&cstr).empty());
+        CHECK(cstr == nullptr);
+
+        // Overwrite trailing NUL byte within attr_length.
+        auto missing_nul = e;
+        missing_nul[ref_pos + static_cast<size_t>(ref.attr_dataoffset) + 3] = 'Z';
+        nc::base::BulkAttrBatch b2{missing_nul.data(), missing_nul.size(), 1};
+        REQUIRE(b2.Next(entry));
+        CHECK(entry.ReadStringRef(&cstr).empty());
+        CHECK(cstr == nullptr);
+
+        // NUL at offset 0 (empty string) is also rejected.
+        auto empty_str = e;
+        empty_str[ref_pos + static_cast<size_t>(ref.attr_dataoffset)] = '\0';
+        nc::base::BulkAttrBatch b3{empty_str.data(), empty_str.size(), 1};
+        REQUIRE(b3.Next(entry));
+        CHECK(entry.ReadStringRef(&cstr).empty());
+        CHECK(cstr == nullptr);
+    }
 }
 
 #undef PREFIX

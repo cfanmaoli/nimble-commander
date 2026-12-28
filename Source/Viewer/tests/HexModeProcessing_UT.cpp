@@ -243,6 +243,63 @@ TEST_CASE(PREFIX "Verify a layout of a utf8 encoded string with mixed lengths")
     }
 }
 
+TEST_CASE(PREFIX "Preserves rows with zero decoded characters and keeps UTF-16 surrogates together")
+{
+    SECTION("1-byte file with zero decoded UTF-16 characters")
+    {
+        char16_t dummy_char = 0;
+        int dummy_mapping = 0;
+        TextModeWorkingSet::Source ws_src;
+        ws_src.unprocessed_characters = &dummy_char;
+        ws_src.mapping_to_byte_offsets = &dummy_mapping;
+        ws_src.characters_number = 0;
+        ws_src.bytes_offset = 0;
+        ws_src.bytes_length = 1;
+        const auto ws = std::make_shared<TextModeWorkingSet>(ws_src);
+
+        HexModeSplitter::Source source;
+        source.working_set = ws.get();
+        source.bytes_per_row = 16;
+        const auto lines = HexModeSplitter::Split(source);
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0].row_bytes_start == 0);
+        CHECK(lines[0].row_bytes_num == 1);
+        CHECK(lines[0].chars_start == 0);
+        CHECK(lines[0].chars_num == 0);
+        CHECK(lines[0].string_bytes_start == 0);
+        CHECK(lines[0].string_bytes_num == 0);
+    }
+
+    SECTION("4-byte UTF-8 emoji starting on last byte of row keeps surrogate pair together and preserves trailing row")
+    {
+        // 15 ASCII bytes + 4-byte UTF-8 U+1F600 (😀 -> UTF-16 surrogate pair) = 19 bytes total.
+        const std::string data = std::string(15, 'A') + std::string{reinterpret_cast<const char *>(u8"\U0001F600")};
+        REQUIRE(data.size() == 19);
+        const auto ws = ProduceWorkingSet(data.data(), static_cast<int>(data.size()));
+        REQUIRE(ws->Length() == 17); // 15 ASCII + 2 UTF-16 surrogate halves
+
+        HexModeSplitter::Source source;
+        source.working_set = ws.get();
+        source.bytes_per_row = 16;
+        const auto lines = HexModeSplitter::Split(source);
+        REQUIRE(lines.size() == 2);
+
+        CHECK(lines[0].row_bytes_start == 0);
+        CHECK(lines[0].row_bytes_num == 16);
+        CHECK(lines[0].chars_start == 0);
+        CHECK(lines[0].chars_num == 17);
+        CHECK(lines[0].string_bytes_start == 0);
+        CHECK(lines[0].string_bytes_num == 19);
+
+        CHECK(lines[1].row_bytes_start == 16);
+        CHECK(lines[1].row_bytes_num == 3);
+        CHECK(lines[1].chars_start == 17);
+        CHECK(lines[1].chars_num == 0);
+        CHECK(lines[1].string_bytes_start == 16);
+        CHECK(lines[1].string_bytes_num == 0);
+    }
+}
+
 TEST_CASE(PREFIX "Check address conversion: no offsets")
 {
     const int row_bytes_start = 0;

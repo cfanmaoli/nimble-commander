@@ -78,12 +78,18 @@ public:
             return {};
 
         const char *const str_ptr = ref_base + offset;
-        const size_t max_len = static_cast<size_t>(m_EntryEnd - str_ptr);
-        const size_t bounded_len = std::min<size_t>(ref.attr_length, max_len);
-        const size_t str_len = ::strnlen(str_ptr, bounded_len);
+        const auto attr_len = static_cast<size_t>(ref.attr_length);
+        const size_t avail_from_str = avail_from_base - offset;
+        if( attr_len > avail_from_str )
+            return {};
+
+        const void *const nul = std::memchr(str_ptr, '\0', attr_len);
+        if( nul == nullptr )
+            return {};
+        const auto str_len = static_cast<size_t>(static_cast<const char *>(nul) - str_ptr);
         if( str_len == 0 )
             return {};
-        if( _cstr_out != nullptr && str_len < bounded_len )
+        if( _cstr_out != nullptr )
             *_cstr_out = str_ptr;
         return std::string_view{str_ptr, str_len};
     }
