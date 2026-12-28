@@ -24,6 +24,7 @@
 #include <NimbleCommander/Core/Alert.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
+#include <NimbleCommander/GeneralUI/AskForPasswordWindowController.h>
 #include <NimbleCommander/States/MainWindowController.h>
 #include <Operations/Copying.h>
 #include <Panel/PanelDataFilter.h>
@@ -31,10 +32,12 @@
 #include <Utility/ActionShortcut.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include <Utility/ByteCountFormatter.h>
+#include <Utility/ExtensionLowercaseComparison.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/Pinyin.h>
 #include <Utility/StringExtras.h>
 #include <VFS/Native.h>
+#include <VFS/VFSArchiveProxy.h>
 #include <VFS/VFSListingInput.h>
 #include <VFS/VFSPath.h>
 #include <QuartzCore/QuartzCore.h>
@@ -130,10 +133,32 @@ bool MatchesActionShortcut(nc::utility::ActionShortcut _event_sc,
     });
 }
 
-bool HasFilenameExtension(std::string_view _filename) noexcept
+std::string_view FilenameExtension(std::string_view _filename) noexcept
 {
     const size_t dot = _filename.rfind('.');
-    return dot != std::string_view::npos && dot > 0 && dot + 1 < _filename.size();
+    if( dot == std::string_view::npos || dot == 0 || dot + 1 >= _filename.size() )
+        return {};
+    return _filename.substr(dot + 1);
+}
+
+bool HasFilenameExtension(std::string_view _filename) noexcept
+{
+    return !FilenameExtension(_filename).empty();
+}
+
+bool IsArchiveItem(const CollectedItem &_item, const nc::config::Config *_config) noexcept
+{
+    if( _item.is_dir )
+        return false;
+    const auto ext = FilenameExtension(_item.filename);
+    if( ext.empty() )
+        return false;
+    if( _config != nullptr && _config->Has("filePanel.general.archivesExtensionsWhitelist") ) {
+        const nc::utility::ExtensionsLowercaseList archive_extensions(
+            _config->GetString("filePanel.general.archivesExtensionsWhitelist"));
+        return archive_extensions.contains(ext);
+    }
+    return nc::panel::IsExtensionInArchivesWhitelist(ext);
 }
 
 bool IsRegularDirectoryItem(const CollectedItem &_item)
@@ -4005,8 +4030,44 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     request->VFS = m_NativeHost->SharedPtr();
     request->RequestedDirectory = _item.path;
     request->PerformAsynchronous = true;
+    request->InitiatedByUser = true;
     [owner GoToDirWithContext:request];
     [owner.state ActivatePanelByController:owner];
+}
+
+- (void)openArchiveInOwnerPanel:(const CollectedItem &)_item
+{
+    PanelController *const owner = m_OwnerPanel;
+    if( owner == nil )
+        return;
+
+    const std::string path = _item.path;
+    const std::string filename = _item.filename;
+    const VFSHostPtr host = m_NativeHost->SharedPtr();
+    __weak PanelController *const weak_owner = owner;
+    auto task = [path, filename, host, weak_owner](const std::function<bool()> &_cancelled) {
+        const auto pwd_ask = [filename] {
+            std::string p;
+            return RunAskForPasswordModalWindow(filename, p) ? p : "";
+        };
+
+        const auto arhost = nc::vfs::VFSArchiveProxy::OpenFileAsArchive(path, host, pwd_ask, _cancelled);
+        if( arhost ) {
+            const auto request = std::make_shared<DirectoryChangeRequest>();
+            request->RequestedDirectory = "/";
+            request->VFS = arhost;
+            request->PerformAsynchronous = true;
+            request->InitiatedByUser = true;
+            dispatch_to_main_queue([request, weak_owner] {
+                if( PanelController *const strong_owner = weak_owner ) {
+                    [strong_owner GoToDirWithContext:request];
+                    [strong_owner.state ActivatePanelByController:strong_owner];
+                }
+            });
+        }
+    };
+
+    [owner commitCancelableLoadingTask:std::move(task)];
 }
 
 - (void)openURLsWithWorkspace:(NSArray<NSURL *> *)_urls
@@ -4062,9 +4123,15 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         return;
     }
 
-    if( valid_items.size() == 1 && IsRegularDirectoryItem(*valid_items.front()) && m_OwnerPanel != nil ) {
-        [self openDirectoryInOwnerPanel:*valid_items.front()];
-        return;
+    if( valid_items.size() == 1 && m_OwnerPanel != nil ) {
+        if( IsRegularDirectoryItem(*valid_items.front()) ) {
+            [self openDirectoryInOwnerPanel:*valid_items.front()];
+            return;
+        }
+        if( IsArchiveItem(*valid_items.front(), m_Config) ) {
+            [self openArchiveInOwnerPanel:*valid_items.front()];
+            return;
+        }
     }
 
     NSMutableArray<NSURL *> *const urls = [NSMutableArray arrayWithCapacity:valid_items.size()];

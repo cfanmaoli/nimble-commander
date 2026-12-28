@@ -10,6 +10,7 @@
 #include <NimbleCommander/States/FilePanels/FilesDraggingSource.h>
 #include <NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.h>
 #include <NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.h>
+#include <NimbleCommander/States/FilePanels/PanelController.h>
 #include <NimbleCommander/States/FilePanels/PanelOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/FileCollectorOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/FilePanelMainSplitView.h>
@@ -81,6 +82,9 @@ constexpr auto g_ConfigJSON = R"({
         ]
     },
     "filePanel": {
+        "general": {
+            "archivesExtensionsWhitelist": "zip, tar, gz, 7z, rar, zst"
+        },
         "quickSearch": {
             "typingView": true,
             "softFiltering": false,
@@ -2211,6 +2215,131 @@ TEST_CASE(PREFIX "FileCollectorOverlay Spacebar toggles floating preview, tracks
         CHECK(adaptor.isVisible);
 
         [adaptor close];
+        [window close];
+    }
+}
+
+@interface NCCollectorMockOwnerPanel : NSObject
+@property(nonatomic) std::shared_ptr<DirectoryChangeRequest> lastRequest;
+@property(nonatomic) int loadingTaskCount;
+- (id)state;
+- (std::expected<void, nc::Error>)GoToDirWithContext:(std::shared_ptr<DirectoryChangeRequest>)_request;
+- (void)commitCancelableLoadingTask:(std::function<void(const std::function<bool()> &_is_cancelled)>)_task;
+@end
+
+@implementation NCCollectorMockOwnerPanel
+@synthesize lastRequest;
+@synthesize loadingTaskCount;
+
+- (id)state
+{
+    return nil;
+}
+
+- (std::expected<void, nc::Error>)GoToDirWithContext:(std::shared_ptr<DirectoryChangeRequest>)_request
+{
+    self.lastRequest = std::move(_request);
+    return {};
+}
+
+- (void)commitCancelableLoadingTask:(std::function<void(const std::function<bool()> &_is_cancelled)>)_task
+{
+    ++self.loadingTaskCount;
+    if( _task )
+        _task([] { return false; });
+}
+
+@end
+
+TEST_CASE(PREFIX "FileCollectorOverlay opens archives as VFS and folders in opposite panel, while Shift+Return reveals")
+{
+    const TempTestDir tmp;
+    const auto folder_path = tmp.directory / "SubFolder";
+    std::filesystem::create_directories(folder_path);
+
+    // Minimal valid 22-byte empty ZIP (End of Central Directory record).
+    const auto zip_path = tmp.directory / "sample.ZIP";
+    {
+        static constexpr unsigned char kEmptyZip[22] = {0x50, 0x4b, 0x05, 0x06};
+        std::ofstream ofs(zip_path, std::ios::binary);
+        ofs.write(reinterpret_cast<const char *>(kEmptyZip), sizeof(kEmptyZip));
+    }
+
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "archive_open_test.json", "Default", false);
+    const std::vector<CollectedItemInput> seed_items = {
+        {.path = zip_path.string(), .is_dir = false, .size = 22, .status = CollectedItemStatus::Valid},
+        {.path = folder_path.string(), .is_dir = true, .size = 0, .status = CollectedItemStatus::Valid},
+    };
+    storage->AddItems(storage->ActiveCollectionId(), seed_items);
+
+    CollectorSplitViewFixture fixture;
+    auto make_key = [](NSWindow *win, NSString *chars, unsigned short code, NSEventModifierFlags mods) {
+        return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                location:NSZeroPoint
+                           modifierFlags:mods
+                               timestamp:0
+                            windowNumber:win.windowNumber
+                                 context:nil
+                              characters:chars
+             charactersIgnoringModifiers:chars
+                               isARepeat:NO
+                                 keyCode:code];
+    };
+
+    @autoreleasepool {
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 320)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 500, 320)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        NCCollectorMockOwnerPanel *const mock_owner = [[NCCollectorMockOwnerPanel alloc] init];
+        [overlay overlayDidAttachToOwner:reinterpret_cast<PanelController *>(mock_owner)
+                                  onSide:NCPanelOverlaySideRight];
+        [window.contentView addSubview:overlay];
+        [overlay reloadAll];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        REQUIRE(table != nil);
+        REQUIRE(table.numberOfRows == 2);
+        REQUIRE([window makeFirstResponder:table]);
+
+        // 1. Plain Return on a .ZIP archive mounts it as a VFS in the opposite panel (does not launch system app).
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        [table keyDown:make_key(window, @"\r", 36, 0)];
+        CHECK(mock_owner.loadingTaskCount == 1);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( mock_owner.lastRequest == nullptr && std::chrono::steady_clock::now() < deadline )
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+        REQUIRE(mock_owner.lastRequest != nullptr);
+        CHECK(mock_owner.lastRequest->RequestedDirectory == "/");
+        REQUIRE(mock_owner.lastRequest->VFS != nullptr);
+        CHECK_FALSE(mock_owner.lastRequest->VFS->IsNativeFS());
+
+        // 2. Plain Return on a regular folder enters that folder in the opposite panel.
+        mock_owner.lastRequest = nullptr;
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:false];
+        [table keyDown:make_key(window, @"\r", 36, 0)];
+        REQUIRE(mock_owner.lastRequest != nullptr);
+        CHECK(mock_owner.lastRequest->RequestedDirectory == folder_path.string());
+        REQUIRE(mock_owner.lastRequest->VFS != nullptr);
+        CHECK(mock_owner.lastRequest->VFS->IsNativeFS());
+
+        // 3. Shift+Return on the archive reveals it in its parent directory in the opposite panel.
+        mock_owner.lastRequest = nullptr;
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        [table keyDown:make_key(window, @"\r", 36, NSEventModifierFlagShift)];
+        REQUIRE(mock_owner.lastRequest != nullptr);
+        CHECK(mock_owner.lastRequest->RequestedDirectory == tmp.directory.string());
+        CHECK(mock_owner.lastRequest->RequestFocusedEntry == "sample.ZIP");
+        CHECK(mock_owner.loadingTaskCount == 1);
+
+        [overlay teardownOverlay];
         [window close];
     }
 }
