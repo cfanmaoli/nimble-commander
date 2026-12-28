@@ -753,6 +753,8 @@ static const std::string &SessionTag()
     }
     else {
         [m_QLPanelAdaptor closeIfOwnedBy:self];
+        if( FileCollectorOverlay *const collector = self.fileCollectorInOppositePanel )
+            [m_QLPanelAdaptor closeIfOwnedBy:collector];
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResizeNotification object:nil];
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
     }
@@ -1077,6 +1079,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
                                                          config:GlobalConfig()];
         [m_OverlayHost setCachedOverlay:collector forIdentifier:NCPanelOverlayIdentifierFileCollector];
     }
+    collector.previewAdaptor = m_QLPanelAdaptor;
 
     if( ![m_OverlayHost showOverlay:collector onSide:side owner:_panel transient:false] )
         return nil;

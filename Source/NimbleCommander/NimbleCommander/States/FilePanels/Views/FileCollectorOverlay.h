@@ -24,7 +24,13 @@ namespace nc::vfs {
 class NativeHost;
 }
 
+@class NCPanelQLPanelAdaptor;
+
+NS_ASSUME_NONNULL_BEGIN
+
 @interface FileCollectorOverlay : NSView <NCPanelOverlay, NSMenuItemValidation>
+
+@property(nonatomic, weak, nullable) NCPanelQLPanelAdaptor *previewAdaptor;
 
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initWithFrame:(NSRect)_frame NS_UNAVAILABLE;
@@ -44,3 +50,5 @@ class NativeHost;
 - (void)applyTheme;
 
 @end
+
+NS_ASSUME_NONNULL_END

@@ -17,7 +17,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithBridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge config:(nc::config::Config &)_config;
 
 - (void)showForOwner:(id)_owner parentWindow:(nullable NSWindow *)_parent_window;
+- (void)showForOwner:(id)_owner
+        parentWindow:(nullable NSWindow *)_parent_window
+      onRestoreFocus:(nullable void (^)())_on_restore_focus;
+- (void)showStatusMessage:(nullable NSString *)_message title:(nullable NSString *)_title;
 - (void)close;
+- (void)closeAndRestoreFocus;
 - (void)closeIfOwnedBy:(id)_owner;
 - (void)applyTheme;
 

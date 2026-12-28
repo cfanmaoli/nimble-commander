@@ -3524,6 +3524,17 @@
         }
       }
     },
+    "Item is missing from disk.": {
+      "comment": "Preview status in File Collector when the selected item no longer exists on disk",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件已不存在于磁盘上。"
+          }
+        }
+      }
+    },
     "Items": {
       "comment": "Folder brief info preview items section header",
       "localizations": {
@@ -5675,6 +5686,17 @@
         }
       }
     },
+    "Selected item is missing or unmounted.": {
+      "comment": "Notice in File Collector when opening or previewing a missing or unmounted item",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选条目已缺失或所在宗卷已卸载。"
+          }
+        }
+      }
+    },
     "Selected %@ in %@ files": {
       "comment": "Informative text for a bottom information bar in panels, showing size of selection",
       "localizations": {
@@ -7327,6 +7349,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看器 ▶ 切换文本"
+          }
+        }
+      }
+    },
+    "Volume is unmounted.": {
+      "comment": "Preview status in File Collector when the selected item's volume is unmounted",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所在宗卷已卸载。"
           }
         }
       }

@@ -1129,3 +1129,97 @@ TEST_CASE("NCPanelGalleryCentralView switching from external QL preview to local
         CHECK(fallback.image != nil);
     }
 }
+
+TEST_CASE("NCPanelQLPanelAdaptor supports standalone folder brief info, package QuickLook, status messages, and "
+          "custom focus restoration")
+{
+    Fixture f;
+    const auto sub_dir = f.tmp.directory / "SubDir";
+    std::filesystem::create_directories(sub_dir);
+    {
+        std::ofstream(sub_dir / "child.txt") << "hello";
+    }
+    const auto app_dir = f.tmp.directory / "FakeApp.app";
+    std::filesystem::create_directories(app_dir / "Contents");
+    {
+        std::ofstream(app_dir / "Contents" / "Info.plist")
+            << "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict/></plist>";
+    }
+
+    nc::config::ConfigImpl config("{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>(""));
+    @autoreleasepool {
+        NSWindow *const parent = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 320)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        parent.releasedWhenClosed = NO;
+
+        NCPanelQLPanelAdaptor *const adaptor = [[NCPanelQLPanelAdaptor alloc] initWithBridge:f.bridge config:config];
+        NSObject *const owner1 = [[NSObject alloc] init];
+        NSObject *const owner2 = [[NSObject alloc] init];
+
+        __block int restore_count = 0;
+        [adaptor showForOwner:owner1
+                 parentWindow:parent
+               onRestoreFocus:^{
+                 ++restore_count;
+               }];
+        REQUIRE(adaptor.isVisible);
+        REQUIRE(adaptor.owner == owner1);
+
+        NSPanel *const panel = [adaptor valueForKey:@"m_Panel"];
+        NCPanelQLOverlay *const overlay = [adaptor valueForKey:@"m_Overlay"];
+        REQUIRE(panel != nil);
+        REQUIRE(overlay != nil);
+
+        // 1. Standalone folder (forPanel:nil) renders folder brief info instead of failing in Viewer.
+        [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, sub_dir.native()} forPanel:nil];
+        CHECK([panel.title isEqualToString:@"SubDir"]);
+        NSView *const folder_view = [overlay valueForKey:@"m_FolderView"];
+        REQUIRE(folder_view != nil);
+        CHECK_FALSE(folder_view.hidden);
+        CHECK([overlay valueForKey:@"m_Viewer"] == nil);
+
+        // 2. Standalone .app package routes directly to system QuickLook (not FolderBriefInfo, not Viewer).
+        [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, app_dir.native()} forPanel:nil];
+        CHECK([panel.title isEqualToString:@"FakeApp.app"]);
+        NSView *const ql_view = [overlay valueForKey:@"m_QL"];
+        REQUIRE(ql_view != nil);
+        CHECK_FALSE(ql_view.hidden);
+        CHECK(folder_view.hidden);
+        CHECK([overlay valueForKey:@"m_Viewer"] == nil);
+
+        // 3. Explicit status message clears active preview views and displays the message + title.
+        [adaptor showStatusMessage:@"Item is missing from disk." title:@"gone.txt"];
+        CHECK([panel.title isEqualToString:@"gone.txt"]);
+        NSTextField *const status_label = [overlay valueForKey:@"m_StatusLabel"];
+        REQUIRE(status_label != nil);
+        CHECK_FALSE(status_label.hidden);
+        CHECK([status_label.stringValue isEqualToString:@"Item is missing from disk."]);
+        CHECK(folder_view.hidden);
+        CHECK(ql_view.hidden);
+
+        // 4. Tab (return focus) and closeAndRestoreFocus both invoke custom onRestoreFocus callback.
+        REQUIRE(overlay.onReturnFocusRequested != nil);
+        overlay.onReturnFocusRequested();
+        CHECK(restore_count == 1);
+        CHECK(adaptor.isVisible);
+
+        [adaptor closeAndRestoreFocus];
+        CHECK_FALSE(adaptor.isVisible);
+        CHECK(restore_count == 2);
+
+        // 5. Taking ownership with another owner (no custom focus callback) clears previous callback.
+        [adaptor showForOwner:owner1
+                 parentWindow:parent
+               onRestoreFocus:^{
+                 ++restore_count;
+               }];
+        [adaptor showForOwner:owner2 parentWindow:parent];
+        CHECK(adaptor.owner == owner2);
+        [adaptor closeAndRestoreFocus];
+        CHECK(restore_count == 2);
+
+        [parent close];
+    }
+}

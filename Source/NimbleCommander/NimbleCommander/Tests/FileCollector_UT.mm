@@ -13,9 +13,13 @@
 #include <NimbleCommander/States/FilePanels/PanelOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/FileCollectorOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/FilePanelMainSplitView.h>
+#include <NimbleCommander/States/FilePanels/Views/QuickLookOverlay.h>
+#include <NimbleCommander/States/FilePanels/Views/QuickLookPanel.h>
+#include <NimbleCommander/States/FilePanels/Views/QuickLookVFSBridge.h>
 #include <Utility/FSEventsDirUpdateImpl.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
 #include <Utility/NativeFSManagerImpl.h>
+#include <Utility/TemporaryFileStorageImpl.h>
 #include <Panel/PanelData.h>
 #include <VFS/Native.h>
 #include <VFS/VFSListingInput.h>
@@ -1969,4 +1973,244 @@ TEST_CASE(PREFIX "tab bar scrolls horizontally on overflow, shows edge fade mask
     }
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
     CHECK(weak_overlay == nil);
+}
+
+TEST_CASE(PREFIX
+          "FileCollectorOverlay context menu puts Open first, validates missing items, and guards empty double-click")
+{
+    const TempTestDir tmp;
+    const auto f_valid = TouchFile(tmp.directory / "doc.txt", "hello");
+    const auto d_folder = tmp.directory / "NormalFolder";
+    std::filesystem::create_directories(d_folder);
+    const auto f_missing = tmp.directory / "missing.txt";
+
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "open_menu_test.json", "Default", false);
+    const std::vector<CollectedItemInput> seed_items = {
+        {.path = f_valid.string(), .is_dir = false, .size = 5, .status = CollectedItemStatus::Valid},
+        {.path = d_folder.string(), .is_dir = true, .size = 0, .status = CollectedItemStatus::Valid},
+        {.path = f_missing.string(), .is_dir = false, .size = 0, .status = CollectedItemStatus::Missing},
+    };
+    storage->AddItems(storage->ActiveCollectionId(), seed_items);
+
+    CollectorSplitViewFixture fixture;
+    @autoreleasepool {
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 320)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 500, 320)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        [window.contentView addSubview:overlay];
+        [overlay reloadAll];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        NSView *const notice_bar = [overlay valueForKey:@"m_NoticeBar"];
+        NSTextField *const notice_label = [overlay valueForKey:@"m_NoticeLabel"];
+        REQUIRE(table != nil);
+        REQUIRE(notice_bar != nil);
+        REQUIRE(notice_label != nil);
+        REQUIRE(table.menu != nil);
+        REQUIRE(table.menu.itemArray.count >= 2);
+
+        // 1. Primary context menu item is Open, followed by Reveal in Opposite Panel.
+        CHECK(table.menu.itemArray[0].action == NSSelectorFromString(@"onContextOpen:"));
+        CHECK(table.menu.itemArray[1].action == NSSelectorFromString(@"onContextReveal:"));
+
+        // 2. Menu validation disables Open on Missing items while keeping Reveal enabled.
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:false];
+        CHECK_FALSE([overlay validateMenuItem:table.menu.itemArray[0]]);
+        CHECK([overlay validateMenuItem:table.menu.itemArray[1]]);
+
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        CHECK([overlay validateMenuItem:table.menu.itemArray[0]]);
+        CHECK([overlay validateMenuItem:table.menu.itemArray[1]]);
+
+        // 3. Double-clicking empty space below rows (clickedRow == -1 with sender == table) does not trigger Open.
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:false];
+        CHECK(notice_bar.hidden);
+        reinterpret_cast<void (*)(id, SEL, id)>(objc_msgSend)(
+            overlay, NSSelectorFromString(@"onRowDoubleClick:"), table);
+        CHECK(notice_bar.hidden);
+
+        // 4. Plain Return routes to Open (not Reveal), showing a missing-item notice on the missing row.
+        REQUIRE([window makeFirstResponder:table]);
+        NSEvent *const ret_ev = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                 location:NSZeroPoint
+                                            modifierFlags:0
+                                                timestamp:0
+                                             windowNumber:window.windowNumber
+                                                  context:nil
+                                               characters:@"\r"
+                              charactersIgnoringModifiers:@"\r"
+                                                isARepeat:NO
+                                                  keyCode:36];
+        [table keyDown:ret_ev];
+        CHECK_FALSE(notice_bar.hidden);
+        CHECK(notice_label.stringValue.length > 0);
+
+        [overlay teardownOverlay];
+        [window close];
+    }
+}
+
+TEST_CASE(PREFIX "FileCollectorOverlay Spacebar toggles floating preview, tracks selection/folders/missing, and "
+                 "closes on detach")
+{
+    const TempTestDir tmp;
+    const auto f_note = TouchFile(tmp.directory / "note.txt", "hello collector");
+    const auto d_folder = tmp.directory / "FolderA";
+    TouchFile(d_folder / "inside.txt", "child");
+    const auto f_missing = tmp.directory / "missing.txt";
+    const auto f_unmounted = tmp.directory / "unmounted.txt";
+
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "preview_test.json", "Default", false);
+    const std::vector<CollectedItemInput> seed_items = {
+        {.path = f_note.string(), .is_dir = false, .size = 15, .status = CollectedItemStatus::Valid},
+        {.path = d_folder.string(), .is_dir = true, .size = 0, .status = CollectedItemStatus::Valid},
+        {.path = f_missing.string(), .is_dir = false, .size = 0, .status = CollectedItemStatus::Missing},
+        {.path = f_unmounted.string(), .is_dir = false, .size = 0, .status = CollectedItemStatus::Unmounted},
+    };
+    storage->AddItems(storage->ActiveCollectionId(), seed_items);
+
+    nc::utility::TemporaryFileStorageImpl temp_storage(tmp.directory.native(), "collector_ql_ut");
+    nc::panel::QuickLookVFSBridge ql_bridge(temp_storage);
+    CollectorSplitViewFixture fixture;
+
+    auto make_key = [](NSWindow *win, NSString *chars, unsigned short code, NSEventModifierFlags mods) {
+        return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                location:NSZeroPoint
+                           modifierFlags:mods
+                               timestamp:0
+                            windowNumber:win.windowNumber
+                                 context:nil
+                              characters:chars
+             charactersIgnoringModifiers:chars
+                               isARepeat:NO
+                                 keyCode:code];
+    };
+
+    @autoreleasepool {
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 560, 360)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+
+        NCPanelQLPanelAdaptor *const adaptor = [[NCPanelQLPanelAdaptor alloc] initWithBridge:ql_bridge
+                                                                                      config:fixture.config];
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 560, 360)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        overlay.previewAdaptor = adaptor;
+        [window.contentView addSubview:overlay];
+        [overlay reloadAll];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        NSView *const notice_bar = [overlay valueForKey:@"m_NoticeBar"];
+        REQUIRE(table != nil);
+        REQUIRE(table.numberOfRows == 4);
+        REQUIRE([window makeFirstResponder:table]);
+
+        // 1. Space on a missing item while preview is closed does not open the preview and shows notice.
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:false];
+        [table keyDown:make_key(window, @" ", 49, 0)];
+        CHECK_FALSE(adaptor.isVisible);
+        CHECK_FALSE(notice_bar.hidden);
+
+        // 2. Space on a valid file opens floating preview owned by overlay.
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        [table keyDown:make_key(window, @" ", 49, 0)];
+        REQUIRE(adaptor.isVisible);
+        CHECK(adaptor.owner == overlay);
+
+        NSPanel *const floating_panel = [adaptor valueForKey:@"m_Panel"];
+        NCPanelQLOverlay *const ql_overlay = [adaptor valueForKey:@"m_Overlay"];
+        REQUIRE(floating_panel != nil);
+        REQUIRE(ql_overlay != nil);
+        CHECK([floating_panel.title isEqualToString:@"note.txt"]);
+
+        // 3. Moving selection to a folder updates the floating preview to FolderBriefInfoView.
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:false];
+        CHECK([floating_panel.title isEqualToString:@"FolderA"]);
+        NSView *const folder_view = [ql_overlay valueForKey:@"m_FolderView"];
+        REQUIRE(folder_view != nil);
+        CHECK_FALSE(folder_view.hidden);
+
+        // 4. Moving selection to Missing / Unmounted updates the open preview to show a status message.
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:false];
+        CHECK([floating_panel.title isEqualToString:@"missing.txt"]);
+        NSTextField *const status_label = [ql_overlay valueForKey:@"m_StatusLabel"];
+        REQUIRE(status_label != nil);
+        CHECK_FALSE(status_label.hidden);
+        CHECK(folder_view.hidden);
+
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:false];
+        CHECK([floating_panel.title isEqualToString:@"unmounted.txt"]);
+        CHECK_FALSE(status_label.hidden);
+
+        // 5. Esc dismisses an active quick filter first without closing the floating preview; second Esc closes it.
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        [table keyDown:make_key(window, @"n", 45, 0)];
+        [table keyDown:make_key(window, @"o", 31, 0)];
+        [table keyDown:make_key(window, @"t", 17, 0)];
+        [table keyDown:make_key(window, @"e", 14, 0)];
+        CHECK(table.numberOfRows == 1);
+        [table keyDown:make_key(window, @"\x1b", 53, 0)];
+        CHECK(table.numberOfRows == 4);
+        CHECK(adaptor.isVisible);
+
+        [table keyDown:make_key(window, @"\x1b", 53, 0)];
+        CHECK_FALSE(adaptor.isVisible);
+        CHECK(window.firstResponder == table);
+
+        // 6. Custom Command-based panel.show_preview override works via performKeyEquivalent: on the table,
+        //    and Space in explicit quick-filter field does not hijack preview toggling.
+        {
+            nc::config::Value overrides{nc::config::kObjectType};
+            overrides.AddMember("panel.show_preview", nc::config::Value("⌘y"));
+            fixture.config.Set("hotkeyOverrides_v1", overrides);
+        }
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        CHECK([overlay performKeyEquivalent:make_key(window, @"y", 16, NSEventModifierFlagCommand)]);
+        CHECK(adaptor.isVisible);
+        CHECK([overlay performKeyEquivalent:make_key(window, @"y", 16, NSEventModifierFlagCommand)]);
+        CHECK_FALSE(adaptor.isVisible);
+
+        // Reset to default Space and verify quick-filter text field focus does not trigger preview.
+        {
+            nc::config::Value overrides{nc::config::kObjectType};
+            fixture.config.Set("hotkeyOverrides_v1", overrides);
+        }
+        reinterpret_cast<void (*)(id, SEL)>(objc_msgSend)(overlay, NSSelectorFromString(@"activateQuickFilterInput"));
+        CHECK_FALSE([overlay performKeyEquivalent:make_key(window, @" ", 49, 0)]);
+        CHECK_FALSE(adaptor.isVisible);
+        reinterpret_cast<void (*)(id, SEL, bool)>(objc_msgSend)(
+            overlay, NSSelectorFromString(@"clearQuickFilterRestoreFocus:"), true);
+
+        // 7. Detaching the collector closes an owned preview, but leaves previews owned by others untouched.
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        [table keyDown:make_key(window, @" ", 49, 0)];
+        REQUIRE(adaptor.isVisible);
+        [overlay overlayDidDetach];
+        CHECK_FALSE(adaptor.isVisible);
+
+        NSObject *const other_owner = [[NSObject alloc] init];
+        [adaptor showForOwner:other_owner parentWindow:window];
+        REQUIRE(adaptor.isVisible);
+        [overlay overlayDidDetach];
+        CHECK(adaptor.isVisible);
+        CHECK(adaptor.owner == other_owner);
+        [overlay teardownOverlay];
+        CHECK(adaptor.isVisible);
+
+        [adaptor close];
+        [window close];
+    }
 }

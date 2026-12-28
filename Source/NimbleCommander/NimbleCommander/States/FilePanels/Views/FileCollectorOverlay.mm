@@ -1,5 +1,6 @@
 // Copyright (C) 2026 NC Fork contributors. Subject to GNU General Public License version 3.
 #include "FileCollectorOverlay.h"
+#include "QuickLookPanel.h"
 #include "../DragReceiver.h"
 #include "../DragSender.h"
 #include "../FilesDraggingSource.h"
@@ -35,6 +36,7 @@
 #include <Utility/StringExtras.h>
 #include <VFS/Native.h>
 #include <VFS/VFSListingInput.h>
+#include <VFS/VFSPath.h>
 #include <QuartzCore/QuartzCore.h>
 #include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <algorithm>
@@ -132,6 +134,14 @@ bool HasFilenameExtension(std::string_view _filename) noexcept
 {
     const size_t dot = _filename.rfind('.');
     return dot != std::string_view::npos && dot > 0 && dot + 1 < _filename.size();
+}
+
+bool IsRegularDirectoryItem(const CollectedItem &_item)
+{
+    if( !_item.is_dir || _item.path.empty() )
+        return false;
+    NSString *const ns_path = [NSString stringWithUTF8StdString:_item.path];
+    return ns_path != nil && ![NSWorkspace.sharedWorkspace isFilePackageAtPath:ns_path];
 }
 
 NSString *Loc(NSString *_key)
@@ -2221,6 +2231,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     nc::config::Config *m_Config;
     std::unique_ptr<FileCollectorWatcher> m_Watcher;
     __weak PanelController *m_OwnerPanel;
+    __weak NCPanelQLPanelAdaptor *m_PreviewAdaptor;
 
     // Subscriptions
     nc::base::ObservableBase::ObservationTicket m_StorageCollectionsTicket;
@@ -2302,6 +2313,8 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     NSButton *m_MoveButton;
     NSButton *m_ClearButton;
 }
+
+@synthesize previewAdaptor = m_PreviewAdaptor;
 
 - (instancetype)initWithFrame:(NSRect)_frame
                       storage:(std::shared_ptr<FileCollectorStorage>)_storage
@@ -2445,8 +2458,16 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     m_OwnerPanel = _new_owner;
 }
 
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    if( self.window == nil )
+        [m_PreviewAdaptor closeIfOwnedBy:self];
+}
+
 - (void)overlayDidDetach
 {
+    [m_PreviewAdaptor closeIfOwnedBy:self];
     [m_TabScrollView stopAutoScroll];
     [m_TableView clearHoveredRow];
     [NCPanelFilenameHoverController.shared hideImmediately];
@@ -2460,6 +2481,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
 
 - (void)teardownOverlay
 {
+    [m_PreviewAdaptor closeIfOwnedBy:self];
     [m_TabScrollView stopAutoScroll];
     [m_TableView clearHoveredRow];
     ++m_SoftTimeoutGen;
@@ -2868,8 +2890,8 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         item.target = self;
         [menu addItem:item];
     };
-    add(Loc(@"Reveal in Opposite Panel"), @selector(onContextReveal:));
     add(Loc(@"Open"), @selector(onContextOpen:));
+    add(Loc(@"Reveal in Opposite Panel"), @selector(onContextReveal:));
     [menu addItem:NSMenuItem.separatorItem];
     add(Loc(@"Copy to Opposite Panel"), @selector(onCopyToOpposite:));
     add(Loc(@"Move to Opposite Panel"), @selector(onMoveToOpposite:));
@@ -2934,6 +2956,8 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     }
 
     [m_EmptyView applyTheme:*theme];
+    if( m_PreviewAdaptor != nil && m_PreviewAdaptor.owner == self )
+        [m_PreviewAdaptor applyTheme];
     if( !m_VisibleIndices.empty() )
         [m_TableView reloadData];
 }
@@ -3071,6 +3095,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         [self updateSummaryAndEmptyState];
         [m_TableView reloadData];
         [self selectRowForPath:prev_path];
+        [self updateOwnedPreviewIfVisible];
     }
 
     if( _restore_focus )
@@ -3103,6 +3128,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     [self rebuildVisibleIndices];
     [self updateSummaryAndEmptyState];
     [m_TableView reloadData];
+    [self updateOwnedPreviewIfVisible];
 }
 
 - (void)updateTabBarOverflowLayoutPreservingOffset:(std::optional<CGFloat>)_preserve_offset
@@ -3419,6 +3445,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
             else if( !me->m_VisibleIndices.empty() && me->m_TableView.selectedRowIndexes.count == 0 ) {
                 [me->m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
             }
+            [me updateOwnedPreviewIfVisible];
         });
     });
 }
@@ -3850,6 +3877,92 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     }
 }
 
+- (bool)isPreviewOwnedAndVisible
+{
+    return m_PreviewAdaptor != nil && m_PreviewAdaptor.isVisible && m_PreviewAdaptor.owner == self;
+}
+
+- (std::optional<CollectedItem>)focusedCollectedItem
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab )
+        return std::nullopt;
+    NSInteger row = m_TableView.selectedRow;
+    if( row < 0 && m_TableView.selectedRowIndexes.count > 0 )
+        row = static_cast<NSInteger>(m_TableView.selectedRowIndexes.firstIndex);
+    if( row < 0 || static_cast<size_t>(row) >= m_VisibleIndices.size() )
+        return std::nullopt;
+    const size_t idx = m_VisibleIndices[static_cast<size_t>(row)];
+    if( idx >= tab->items.size() )
+        return std::nullopt;
+    return tab->items[idx];
+}
+
+- (void)updateOwnedPreviewIfVisible
+{
+    if( ![self isPreviewOwnedAndVisible] )
+        return;
+    const auto focused = [self focusedCollectedItem];
+    if( !focused ) {
+        [m_PreviewAdaptor previewVFSItem:{} forPanel:nil];
+        return;
+    }
+    if( focused->status == CollectedItemStatus::Missing ) {
+        [m_PreviewAdaptor showStatusMessage:Loc(@"Item is missing from disk.")
+                                      title:[NSString stringWithUTF8StdString:focused->filename]];
+        return;
+    }
+    if( focused->status == CollectedItemStatus::Unmounted ) {
+        [m_PreviewAdaptor showStatusMessage:Loc(@"Volume is unmounted.")
+                                      title:[NSString stringWithUTF8StdString:focused->filename]];
+        return;
+    }
+    const nc::vfs::VFSPath vfs_path{m_NativeHost->SharedPtr(), focused->path};
+    [m_PreviewAdaptor previewVFSItem:vfs_path forPanel:nil];
+}
+
+- (void)toggleQuickLookPreview
+{
+    if( m_PreviewAdaptor == nil ) {
+        NSBeep();
+        return;
+    }
+    if( [self isPreviewOwnedAndVisible] ) {
+        [m_PreviewAdaptor closeAndRestoreFocus];
+        return;
+    }
+    const auto focused = [self focusedCollectedItem];
+    if( !focused )
+        return;
+    if( focused->status == CollectedItemStatus::Missing || focused->status == CollectedItemStatus::Unmounted ) {
+        [self showNotice:Loc(@"Selected item is missing or unmounted.")];
+        NSBeep();
+        return;
+    }
+
+    __weak FileCollectorOverlay *const weak_self = self;
+    [m_PreviewAdaptor
+          showForOwner:self
+          parentWindow:self.window
+        onRestoreFocus:^{
+          if( FileCollectorOverlay *const me = weak_self; me != nil && me.window != nil && me.superview != nil ) {
+              [me.window makeFirstResponder:me->m_TableView];
+          }
+        }];
+    const nc::vfs::VFSPath vfs_path{m_NativeHost->SharedPtr(), focused->path};
+    [m_PreviewAdaptor previewVFSItem:vfs_path forPanel:nil];
+}
+
+- (std::vector<size_t>)contextActionModelIndices
+{
+    const NSInteger clicked = m_TableView.clickedRow;
+    if( clicked >= 0 && static_cast<size_t>(clicked) < m_VisibleIndices.size() &&
+        ![m_TableView isRowSelected:clicked] ) {
+        return {m_VisibleIndices[static_cast<size_t>(clicked)]};
+    }
+    return [self selectedOrAllModelIndices:false];
+}
+
 - (void)revealItemInOwnerPanel:(const CollectedItem &)_item
 {
     PanelController *const owner = m_OwnerPanel;
@@ -3870,7 +3983,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     [owner.state ActivatePanelByController:owner];
 }
 
-- (void)onRowDoubleClick:(id) [[maybe_unused]] _sender
+- (void)revealFocusedItemInOwnerPanel
 {
     const NSInteger row = m_TableView.clickedRow >= 0 ? m_TableView.clickedRow : m_TableView.selectedRow;
     if( row < 0 || static_cast<size_t>(row) >= m_VisibleIndices.size() )
@@ -3882,35 +3995,28 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     }
 }
 
-- (void)onContextReveal:(id) [[maybe_unused]] _sender
+- (void)openDirectoryInOwnerPanel:(const CollectedItem &)_item
 {
-    [self onRowDoubleClick:nil];
+    PanelController *const owner = m_OwnerPanel;
+    if( owner == nil )
+        return;
+
+    auto request = std::make_shared<DirectoryChangeRequest>();
+    request->VFS = m_NativeHost->SharedPtr();
+    request->RequestedDirectory = _item.path;
+    request->PerformAsynchronous = true;
+    [owner GoToDirWithContext:request];
+    [owner.state ActivatePanelByController:owner];
 }
 
-- (void)onContextOpen:(id) [[maybe_unused]] _sender
+- (void)openURLsWithWorkspace:(NSArray<NSURL *> *)_urls
 {
-    const CollectionTab *const tab = [self currentTab];
-    if( !tab )
+    if( _urls.count == 0 )
         return;
-    NSMutableArray<NSURL *> *const urls = [[NSMutableArray alloc] init];
-    for( const size_t idx : [self selectedOrAllModelIndices:false] ) {
-        if( idx >= tab->items.size() )
-            continue;
-        const auto &item = tab->items[idx];
-        if( item.status == CollectedItemStatus::Missing || item.status == CollectedItemStatus::Unmounted )
-            continue;
-        NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:item.path.c_str()
-                                                          isDirectory:item.is_dir
-                                                        relativeToURL:nil];
-        if( url != nil )
-            [urls addObject:url];
-    }
-    if( urls.count == 0 )
-        return;
-    if( urls.count > kOpenItemsConfirmThreshold ) {
+    if( _urls.count > kOpenItemsConfirmThreshold ) {
         NCAlert *const alert = [[NCAlert alloc] init];
         alert.messageText = [NSString
-            stringWithFormat:Loc(@"Are you sure you want to open %zu items?"), static_cast<size_t>(urls.count)];
+            stringWithFormat:Loc(@"Are you sure you want to open %zu items?"), static_cast<size_t>(_urls.count)];
         alert.informativeText = Loc(@"Opening many items at once may slow down your Mac.");
         [alert addButtonWithTitle:Loc(@"Open")];
         [alert addButtonWithTitle:Loc(@"Cancel")];
@@ -3918,8 +4024,80 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
             return;
     }
     NSWorkspaceOpenConfiguration *const config = [NSWorkspaceOpenConfiguration configuration];
-    for( NSURL *const url in urls )
-        [NSWorkspace.sharedWorkspace openURL:url configuration:config completionHandler:nil];
+    for( NSURL *const url in _urls ) {
+        [NSWorkspace.sharedWorkspace openURL:url
+                               configuration:config
+                           completionHandler:^(NSRunningApplication *_app, NSError *_error) {
+                             if( _app == nil && _error != nil )
+                                 dispatch_to_main_queue([] { NSBeep(); });
+                           }];
+    }
+}
+
+- (void)openModelIndices:(const std::vector<size_t> &)_indices
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab || _indices.empty() )
+        return;
+
+    std::vector<const CollectedItem *> valid_items;
+    valid_items.reserve(_indices.size());
+    size_t skipped = 0;
+    for( const size_t idx : _indices ) {
+        if( idx >= tab->items.size() )
+            continue;
+        const auto &item = tab->items[idx];
+        if( item.status == CollectedItemStatus::Missing || item.status == CollectedItemStatus::Unmounted ) {
+            ++skipped;
+            continue;
+        }
+        valid_items.push_back(&item);
+    }
+
+    if( valid_items.empty() ) {
+        if( skipped > 0 ) {
+            [self showNotice:Loc(@"Selected item is missing or unmounted.")];
+            NSBeep();
+        }
+        return;
+    }
+
+    if( valid_items.size() == 1 && IsRegularDirectoryItem(*valid_items.front()) && m_OwnerPanel != nil ) {
+        [self openDirectoryInOwnerPanel:*valid_items.front()];
+        return;
+    }
+
+    NSMutableArray<NSURL *> *const urls = [NSMutableArray arrayWithCapacity:valid_items.size()];
+    for( const CollectedItem *const item : valid_items ) {
+        NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:item->path.c_str()
+                                                          isDirectory:item->is_dir
+                                                        relativeToURL:nil];
+        if( url != nil )
+            [urls addObject:url];
+    }
+    [self openURLsWithWorkspace:urls];
+    if( skipped > 0 )
+        [self showNotice:[NSString stringWithFormat:Loc(@"Skipped %zu missing item(s)."), skipped]];
+}
+
+- (void)onRowDoubleClick:(id)_sender
+{
+    const NSInteger row = (_sender == m_TableView)
+                              ? m_TableView.clickedRow
+                              : (m_TableView.clickedRow >= 0 ? m_TableView.clickedRow : m_TableView.selectedRow);
+    if( row < 0 || static_cast<size_t>(row) >= m_VisibleIndices.size() )
+        return;
+    [self openModelIndices:{m_VisibleIndices[static_cast<size_t>(row)]}];
+}
+
+- (void)onContextReveal:(id) [[maybe_unused]] _sender
+{
+    [self revealFocusedItemInOwnerPanel];
+}
+
+- (void)onContextOpen:(id) [[maybe_unused]] _sender
+{
+    [self openModelIndices:[self contextActionModelIndices]];
 }
 
 - (void)onContextCopyPaths:(id) [[maybe_unused]] _sender
@@ -3927,7 +4105,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     const CollectionTab *const tab = [self currentTab];
     if( !tab )
         return;
-    const auto indices = [self selectedOrAllModelIndices:false];
+    const auto indices = [self contextActionModelIndices];
     if( indices.empty() )
         return;
     std::string joined;
@@ -3955,7 +4133,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
 
 - (void)onContextRemove:(id) [[maybe_unused]] _sender
 {
-    const auto indices = [self selectedOrAllModelIndices:false];
+    const auto indices = [self contextActionModelIndices];
     if( indices.empty() )
         return;
     const size_t removed = m_Storage->RemoveIndices(m_ActiveId, indices);
@@ -3963,6 +4141,21 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         [self showNotice:[NSString stringWithFormat:Loc(@"Removed %zu item(s) · ⌘Z to Undo"), removed]];
         [self.window makeFirstResponder:m_TableView];
     }
+}
+
+- (bool)hasValidContextActionItems
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab )
+        return false;
+    for( const size_t idx : [self contextActionModelIndices] ) {
+        if( idx >= tab->items.size() )
+            continue;
+        const auto status = tab->items[idx].status;
+        if( status != CollectedItemStatus::Missing && status != CollectedItemStatus::Unmounted )
+            return true;
+    }
+    return false;
 }
 
 - (bool)canCopySelectedItems
@@ -4003,6 +4196,12 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         return m_Storage && m_Storage->CanRedo();
     if( _item.action == @selector(copy:) )
         return [self canCopySelectedItems];
+    if( _item.action == @selector(onContextOpen:) )
+        return [self hasValidContextActionItems];
+    if( _item.action == @selector(onContextReveal:) )
+        return m_TableView.clickedRow >= 0 || m_TableView.selectedRow >= 0;
+    if( _item.action == @selector(onContextCopyPaths:) || _item.action == @selector(onContextRemove:) )
+        return ![self contextActionModelIndices].empty();
     if( _item.action == @selector(onMainMenuPerformFindAction:) )
         return YES;
     return YES;
@@ -4043,6 +4242,11 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
                 return YES;
             }
             if( fr == m_TableView ) {
+                if( (_event.modifierFlags & NSEventModifierFlagCommand) != 0 &&
+                    MatchesActionShortcut(event_sc, "panel.show_preview", " ", m_Config) ) {
+                    [self toggleQuickLookPreview];
+                    return YES;
+                }
                 const auto norm_event_sc = NormalizeBackspaceShortcut(event_sc);
                 const bool is_cmd_backspace =
                     norm_event_sc.modifiers == nc::utility::NSEventModifierFlagsHolder{NSEventModifierFlagCommand} &&
@@ -4067,18 +4271,31 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     const unsigned short key = _event.keyCode;
     NSString *const chars_raw = _event.charactersIgnoringModifiers ?: @"";
 
-    // Esc clears active quick filter first
-    if( key == 53 && (m_QuickFilterQuery.length > 0 || m_QuickFilterExplicitInput) ) {
-        [self clearQuickFilterRestoreFocus:true];
+    // Esc clears active quick filter first, then dismisses an owned floating preview
+    if( key == 53 ) {
+        if( m_QuickFilterQuery.length > 0 || m_QuickFilterExplicitInput ) {
+            [self clearQuickFilterRestoreFocus:true];
+            return true;
+        }
+        if( [self isPreviewOwnedAndVisible] ) {
+            [m_PreviewAdaptor closeAndRestoreFocus];
+            return true;
+        }
+    }
+
+    // Space (or custom panel.show_preview shortcut) toggles unified floating preview
+    const nc::utility::ActionShortcut event_sc{nc::utility::ActionShortcut::EventData{_event}};
+    if( MatchesActionShortcut(event_sc, "panel.show_preview", " ", m_Config) ) {
+        [self toggleQuickLookPreview];
         return true;
     }
 
-    // Return / Enter
+    // Return / Enter opens (executes) selected item(s); Shift+Return reveals in opposite panel
     if( key == 36 || key == 76 ) {
         if( mods & NSEventModifierFlagShift )
-            [self onContextOpen:nil];
+            [self revealFocusedItemInOwnerPanel];
         else
-            [self onRowDoubleClick:nil];
+            [self openModelIndices:[self selectedOrAllModelIndices:false]];
         return true;
     }
     // F5 (Copy to opposite) / F6 (Move to opposite)
@@ -4198,6 +4415,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     else if( m_QuickSearchSoftFiltering && !m_SoftMatchIndices.empty() ) {
         [self selectSoftMatchAtCursor];
     }
+    [self updateOwnedPreviewIfVisible];
 }
 
 - (void)applyQuickFilterQuery:(NSString *)_query allowDebounce:(bool)_allow_debounce
@@ -4284,6 +4502,11 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
 - (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _tv
 {
     return static_cast<NSInteger>(m_VisibleIndices.size());
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] _notification
+{
+    [self updateOwnedPreviewIfVisible];
 }
 
 - (NSTableRowView *)tableView:(NSTableView *) [[maybe_unused]] _tv rowViewForRow:(NSInteger)_row

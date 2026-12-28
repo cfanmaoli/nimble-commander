@@ -452,24 +452,26 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         m_QL.hidden = true;
     }
     m_FolderView.hidden = false;
+    if( PanelController *const prev_panel = m_FolderPanel; prev_panel != nil && prev_panel != _panel )
+        [prev_panel cancelPreviewSizeCalculation];
     m_FolderPanel = _panel;
 
     const std::string path = _item.Path();
     const VFSHostPtr &host = _item.Host();
-    const unsigned long data_generation = _panel.dataGeneration;
-    const bool show_hidden = _panel.data.HardFiltering().show_hidden;
+    const unsigned long data_generation = _panel != nil ? _panel.dataGeneration : 0;
+    const bool show_hidden = _panel != nil ? _panel.data.HardFiltering().show_hidden : true;
     const bool should_debounce = _rapid_navigation || !m_FolderPath.empty();
     const bool is_new_folder =
         (path != m_FolderPath || host != m_FolderHost.lock() || data_generation != m_FolderDataGeneration);
 
     std::optional<uint64_t> calculated_size;
-    if( &_panel.data.Listing() == _item.Listing().get() ) {
+    if( _panel != nil && &_panel.data.Listing() == _item.Listing().get() ) {
         const auto &vd = _panel.data.VolatileDataAtRawPosition(_item.Index());
         if( vd.is_size_calculated() )
             calculated_size = vd.size;
     }
 
-    if( is_new_folder )
+    if( _panel != nil && is_new_folder )
         [_panel calculateSizeForPreviewedItem:_item debounce:should_debounce force:false];
 
     nc::panel::FolderBriefInfo info;
@@ -482,7 +484,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     info.btime = _item.BTime();
     info.mode = _item.UnixMode();
     info.calculated_size = calculated_size;
-    info.calculating_size = [_panel isCalculatingSizeForItem:_item];
+    info.calculating_size = _panel != nil && [_panel isCalculatingSizeForItem:_item];
 
     [m_FolderView updateWithInfo:info];
 
@@ -722,6 +724,28 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     [self scheduleViewerOpenAfter:delay];
 }
 
+- (void)showStatusMessage:(nullable NSString *)_message
+{
+    dispatch_assert_main_queue();
+    if( m_Closed->load(std::memory_order_acquire) )
+        return;
+    m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
+    m_FolderPath.clear();
+    m_FolderHost.reset();
+    if( PanelController *const panel = m_FolderPanel ) {
+        [panel cancelPreviewSizeCalculation];
+        m_FolderPanel = nil;
+    }
+    [self resetViewerState];
+    if( m_QL != nil ) {
+        [m_QL clearPreview];
+        m_QL.hidden = true;
+    }
+    if( m_FolderView != nil )
+        m_FolderView.hidden = true;
+    [self setStatusMessage:_message];
+}
+
 - (void)previewVFSItem:(const nc::vfs::VFSPath &)_path forPanel:(PanelController *)_panel
 {
     dispatch_assert_main_queue();
@@ -736,6 +760,10 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         [self resetViewerState];
         if( m_QL != nil )
             [m_QL clearPreview];
+        if( PanelController *const prev_panel = m_FolderPanel ) {
+            [prev_panel cancelPreviewSizeCalculation];
+            m_FolderPanel = nil;
+        }
         if( _panel != nil )
             [_panel cancelPreviewSizeCalculation];
         if( m_FolderView )
@@ -775,6 +803,25 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
             }
         }
         [_panel cancelPreviewSizeCalculation];
+    }
+    else if( _path.Host() && _path.Host()->IsNativeFS() ) {
+        if( const auto listing = _path.Host()->FetchSingleItemListing(_path.Path(), 0) ) {
+            const auto item = (*listing)->Item(0);
+            unix_flags = item.UnixFlags();
+            has_flags = true;
+            if( item.IsDir() ) {
+                const bool is_package = nc::panel::QuickLookVFSBridge::IsDirectoryPackage(item);
+                if( nc::panel::ShouldShowFolderBriefInfo(item, is_package) ) {
+                    [self showFolderBriefInfoForItem:item panel:nil rapidNavigation:rapid_navigation];
+                    return;
+                }
+                use_ql_directly = true;
+            }
+        }
+        if( PanelController *const prev_panel = m_FolderPanel ) {
+            [prev_panel cancelPreviewSizeCalculation];
+            m_FolderPanel = nil;
+        }
     }
 
     if( !use_ql_directly ) {

@@ -139,6 +139,7 @@ NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
     __weak id m_Owner;
     __weak NSWindow *m_ParentWindow;
     __weak PanelController *m_LastPanel;
+    void (^m_OnRestoreFocus)();
     bool m_IsClosing;
 }
 
@@ -247,12 +248,32 @@ NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
 
 - (void)showForOwner:(id)_owner parentWindow:(nullable NSWindow *)_parent_window
 {
+    [self showForOwner:_owner parentWindow:_parent_window onRestoreFocus:nil];
+}
+
+- (void)showForOwner:(id)_owner
+        parentWindow:(nullable NSWindow *)_parent_window
+      onRestoreFocus:(nullable void (^)())_on_restore_focus
+{
     dispatch_assert_main_queue();
     [self ensurePanelWithParentWindow:_parent_window];
     [self ensureOverlay];
+    if( m_Owner != _owner )
+        m_LastPanel = nil;
     m_Owner = _owner;
     m_ParentWindow = _parent_window;
+    m_OnRestoreFocus = [_on_restore_focus copy];
     [m_Panel orderFront:nil];
+}
+
+- (void)showStatusMessage:(nullable NSString *)_message title:(nullable NSString *)_title
+{
+    dispatch_assert_main_queue();
+    if( !self.isVisible || m_Overlay == nil )
+        return;
+    m_LastPanel = nil;
+    m_Panel.title = _title.length > 0 ? _title : NSLocalizedString(@"Preview", "Floating preview window title");
+    [m_Overlay showStatusMessage:_message];
 }
 
 - (void)previewVFSItem:(const nc::vfs::VFSPath &)_path forPanel:(PanelController *)_panel
@@ -290,15 +311,19 @@ NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
     }
     m_Owner = nil;
     m_LastPanel = nil;
+    m_OnRestoreFocus = nil;
 }
 
 - (void)restoreFocusToParent
 {
     NSWindow *const parent = m_ParentWindow;
     PanelController *const panel = m_LastPanel;
+    void (^const restore_focus)() = m_OnRestoreFocus;
     if( parent != nil && parent.isVisible )
         [parent makeKeyAndOrderFront:nil];
-    if( panel != nil )
+    if( restore_focus != nil )
+        restore_focus();
+    else if( panel != nil )
         [panel.state ActivatePanelByController:panel];
 }
 
@@ -307,10 +332,13 @@ NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
     dispatch_assert_main_queue();
     NSWindow *const parent = m_ParentWindow;
     PanelController *const panel = m_LastPanel;
+    void (^const restore_focus)() = m_OnRestoreFocus;
     [self close];
     if( parent != nil && parent.isVisible )
         [parent makeKeyAndOrderFront:nil];
-    if( panel != nil )
+    if( restore_focus != nil )
+        restore_focus();
+    else if( panel != nil )
         [panel.state ActivatePanelByController:panel];
 }
 
@@ -341,12 +369,15 @@ NSString *TitleForPreviewPath(const nc::vfs::VFSPath &_path)
     const bool was_key = m_Panel != nil && m_Panel.isKeyWindow;
     NSWindow *const parent = m_ParentWindow;
     PanelController *const panel = m_LastPanel;
+    void (^const restore_focus)() = m_OnRestoreFocus;
     [self teardownOverlay];
     m_ParentWindow = nil;
     m_IsClosing = false;
     if( was_key && parent != nil && parent.isVisible ) {
         [parent makeKeyAndOrderFront:nil];
-        if( panel != nil )
+        if( restore_focus != nil )
+            restore_focus();
+        else if( panel != nil )
             [panel.state ActivatePanelByController:panel];
     }
 }
