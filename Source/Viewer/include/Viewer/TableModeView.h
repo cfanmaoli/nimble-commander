@@ -26,6 +26,8 @@ class Theme;
 
 @property(nonatomic, copy) void (^onRequestModeSwitch)(nc::viewer::ViewMode _mode);
 @property(nonatomic, copy) void (^onFooterPositionChanged)(NSString *_position);
+@property(nonatomic, copy) void (^onSearchResultsChanged)
+    (size_t current_index, size_t total_matches, bool capped, bool invalid_regex, NSString *error_message);
 @property(nonatomic, readonly) NSResponder *keyboardResponder;
 @property(nonatomic, readonly) uint64_t displayRowCount;
 @property(nonatomic, readonly) size_t columnCount;

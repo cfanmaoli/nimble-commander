@@ -13,10 +13,12 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <dirent.h>
 #include <fcntl.h>
 #include <fmt/format.h>
@@ -243,6 +245,12 @@ struct ShellTask::Impl {
     std::shared_ptr<OnStateChange> on_state_changed;
     std::shared_ptr<OnChildOutput> on_child_output;
 
+    // Serialized state-change notification delivery (guarded by `lock`, delivered unlocked in FIFO order).
+    std::deque<TaskState> pending_state_notifications;
+    bool delivering_state_notifications = false;
+    std::thread::id delivering_state_thread{};
+    std::condition_variable state_notifications_cv;
+
     void OnMasterSourceData();
     void OnMasterSourceCancellation();
     void OnMasterWriteSourceReady();
@@ -258,12 +266,18 @@ struct ShellTask::Impl {
     void DoCalloutOnChildOutput(const void *_d, size_t _sz);
     void DoOnPwdPromptCallout(std::string_view _cwd, bool _changed) const;
     void SetState(TaskState _new_state);
+    // Updates `state` and queues a state-change notification in exact transition order; `lock` must be held.
+    bool EnqueueStateChangeLocked(TaskState _new_state);
+    // Drains queued state-change notifications unlocked in strict FIFO order without concurrent delivery.
+    void FlushStateNotifications();
+    // Waits for any other thread's in-flight state-change delivery to complete and drains remaining notifications.
+    void WaitForStateNotificationsDrained();
     // See ShellTask::IsAtIdlePrompt(); the lock must be held.
     [[nodiscard]] bool IsIdleLocked() const;
     // Writes all of _data to master_fd without blocking, retrying on EINTR. Returns the number of bytes written, or
     // nothing if another thread is writing to master_fd: it doesn't wait for it either.
     std::optional<size_t> TryWriteWithoutBlocking(std::string_view _data);
-    // Tells on_state_changed about a state set without SetState(); the lock must not be held.
+    // Invokes on_state_changed for a single dequeued state; `lock` must not be held.
     void DoOnStateChangedCallout(TaskState _new_state) const;
     void CleanUp();
     void DoCleanUp();
@@ -621,7 +635,8 @@ bool ShellTask::Launch(const std::filesystem::path &_work_dir)
                 }
             });
 
-        return true;
+        const auto lock = std::lock_guard{I->lock};
+        return I->state != TaskState::Inactive && I->state != TaskState::Dead;
     }
     else { // fork_rc == 0
         // slave/child - async-signal-safe calls only (no allocations, libc locks, or exit()).
@@ -912,8 +927,7 @@ void ShellTask::Impl::ProcessPwdPrompt(const void *_d, int _sz)
         if( !need_equiv_check && requested_cwd.empty() &&
             (state == TaskState::ProgramExternal || state == TaskState::ProgramInternal) ) {
             // shell just finished running something - transition back to Shell state outside lock
-            state = TaskState::Shell;
-            transitioned_to_shell = true;
+            transitioned_to_shell = EnqueueStateChangeLocked(TaskState::Shell);
         }
     }
 
@@ -938,13 +952,12 @@ void ShellTask::Impl::ProcessPwdPrompt(const void *_d, int _sz)
         }
         notify_pwd = requested_cwd.empty();
         if( requested_cwd.empty() && (state == TaskState::ProgramExternal || state == TaskState::ProgramInternal) ) {
-            state = TaskState::Shell;
-            transitioned_to_shell = true;
+            transitioned_to_shell = EnqueueStateChangeLocked(TaskState::Shell);
         }
     }
 
     if( transitioned_to_shell )
-        DoOnStateChangedCallout(TaskState::Shell);
+        FlushStateNotifications();
 
     if( do_nr_hack )
         DoCalloutOnChildOutput("\n\r", 2);
@@ -990,6 +1003,59 @@ std::optional<size_t> ShellTask::Impl::TryWriteWithoutBlocking(std::string_view 
             break; // e.g. EAGAIN: the terminal's input queue is full
     }
     return written;
+}
+
+bool ShellTask::Impl::EnqueueStateChangeLocked(TaskState _new_state)
+{
+    if( state == _new_state )
+        return false;
+    state = _new_state;
+    pending_state_notifications.push_back(_new_state);
+    return true;
+}
+
+void ShellTask::Impl::FlushStateNotifications()
+{
+    std::unique_lock lock_g{lock};
+    if( delivering_state_notifications || pending_state_notifications.empty() )
+        return;
+    delivering_state_notifications = true;
+    delivering_state_thread = std::this_thread::get_id();
+    while( !pending_state_notifications.empty() ) {
+        const TaskState next_state = pending_state_notifications.front();
+        pending_state_notifications.pop_front();
+        lock_g.unlock();
+        try {
+            DoOnStateChangedCallout(next_state);
+        } catch( ... ) {
+            lock_g.lock();
+            delivering_state_notifications = false;
+            delivering_state_thread = {};
+            state_notifications_cv.notify_all();
+            throw;
+        }
+        lock_g.lock();
+    }
+    delivering_state_notifications = false;
+    delivering_state_thread = {};
+    state_notifications_cv.notify_all();
+}
+
+void ShellTask::Impl::WaitForStateNotificationsDrained()
+{
+    while( true ) {
+        std::unique_lock lock_g{lock};
+        if( delivering_state_notifications && delivering_state_thread == std::this_thread::get_id() ) {
+            // Re-entrant Terminate() from inside on_state_changed: the outer FlushStateNotifications() frame on
+            // this thread will drain any newly enqueued notifications once the active callback returns.
+            return;
+        }
+        state_notifications_cv.wait(lock_g, [this] { return !delivering_state_notifications; });
+        if( pending_state_notifications.empty() )
+            return;
+        lock_g.unlock();
+        FlushStateNotifications();
+    }
 }
 
 void ShellTask::Impl::DoOnStateChangedCallout(TaskState _new_state) const
@@ -1054,15 +1120,14 @@ void ShellTask::WriteChildInput(std::string_view _data)
                                       (!res.accepted && res.hard_error && res.written_now > 0 &&
                                        ContainsLineEnd(_data.substr(0, res.written_now)));
         if( should_mark_busy && I->state == TaskState::Shell ) {
-            I->state = TaskState::ProgramInternal;
-            state_changed = true;
+            state_changed = I->EnqueueStateChangeLocked(TaskState::ProgramInternal);
         }
     }
 
     if( !res.accepted )
         LogRejectedWrite(_data.size(), pending_size, res.hard_error, write_errno);
     if( state_changed )
-        I->DoOnStateChangedCallout(TaskState::ProgramInternal);
+        I->FlushStateNotifications();
 }
 
 ShellTask::CommandResult ShellTask::WriteCommandAtIdlePrompt(std::string_view _line)
@@ -1099,9 +1164,11 @@ ShellTask::CommandResult ShellTask::WriteCommandAtIdlePrompt(std::string_view _l
             else
                 I->state = TaskState::Shell; // nothing written, or only the start of a line that waits at the prompt
         }
+        if( state_changed )
+            I->pending_state_notifications.push_back(TaskState::ProgramExternal);
     }
     if( state_changed )
-        I->DoOnStateChangedCallout(TaskState::ProgramExternal);
+        I->FlushStateNotifications();
     return result;
 }
 
@@ -1143,6 +1210,7 @@ void ShellTask::Impl::CleanUp()
     // next dispatch a request for the cleanup and wait until it completes
     dispatch_group_async_f(io_group, io_queue, this, +[](void *_ctx) { static_cast<Impl *>(_ctx)->DoCleanUp(); });
     dispatch_group_wait(io_group, DISPATCH_TIME_FOREVER);
+    WaitForStateNotificationsDrained();
 }
 
 void ShellTask::Impl::DoCleanUp()
@@ -1218,14 +1286,11 @@ void ShellTask::Impl::DoCleanUp()
         cwd = "";
         prompts_seen = 0;
 
-        if( state != TaskState::Inactive ) {
-            state = TaskState::Inactive;
-            state_changed = true;
-        }
+        state_changed = EnqueueStateChangeLocked(TaskState::Inactive);
     }
 
     if( state_changed )
-        DoOnStateChangedCallout(TaskState::Inactive);
+        FlushStateNotifications();
 }
 
 void ShellTask::Impl::DrainMasterOutput()
@@ -1283,13 +1348,12 @@ void ShellTask::Impl::OnShellDied()
     {
         const auto lock_g = std::lock_guard{lock};
         if( state != TaskState::Dead && state != TaskState::Inactive ) {
-            state = TaskState::Dead;
-            transitioned_to_dead = true;
+            transitioned_to_dead = EnqueueStateChangeLocked(TaskState::Dead);
         }
     }
     if( !transitioned_to_dead )
         return;
-    DoOnStateChangedCallout(TaskState::Dead);
+    FlushStateNotifications();
 
     if( master_source != nullptr ) {
         dispatch_source_cancel(master_source);
@@ -1328,13 +1392,10 @@ void ShellTask::Impl::SetState(TaskState _new_state)
     bool changed = false;
     {
         const auto lock_g = std::lock_guard{lock};
-        if( state != _new_state ) {
-            state = _new_state;
-            changed = true;
-        }
+        changed = EnqueueStateChangeLocked(_new_state);
     }
     if( changed )
-        DoOnStateChangedCallout(_new_state);
+        FlushStateNotifications();
 }
 
 bool ShellTask::ChDir(const std::filesystem::path &_new_cwd)
@@ -1385,20 +1446,18 @@ bool ShellTask::ChDir(const std::filesystem::path &_new_cwd)
                 true, std::memory_order_release); // will show no output of shell when changing a directory
             I->suppressed_mismatches = 0;
             I->requested_cwd = requested_cwd;
-            I->state = TaskState::ProgramInternal;
-            state_changed = true;
+            state_changed = I->EnqueueStateChangeLocked(TaskState::ProgramInternal);
             admitted = true;
         }
         else if( res.hard_error && res.written_now > 0 &&
                  ContainsLineEnd(std::string_view{child_feed}.substr(0, res.written_now)) ) {
-            I->state = TaskState::ProgramInternal;
-            state_changed = true;
+            state_changed = I->EnqueueStateChangeLocked(TaskState::ProgramInternal);
         }
     }
     if( !res.accepted )
         LogRejectedWrite(child_feed.size(), pending_size, res.hard_error, write_errno);
     if( state_changed )
-        I->DoOnStateChangedCallout(TaskState::ProgramInternal);
+        I->FlushStateNotifications();
     return admitted;
 }
 
@@ -1470,14 +1529,13 @@ void ShellTask::Execute(const char *_short_fn, const char *_at, const char *_par
         res = I->WriteChildInputLocked(input, pending_size, write_errno);
         if( res.accepted || (res.hard_error && res.written_now > 0 &&
                              ContainsLineEnd(std::string_view{input}.substr(0, res.written_now))) ) {
-            I->state = TaskState::ProgramExternal;
-            state_changed = true;
+            state_changed = I->EnqueueStateChangeLocked(TaskState::ProgramExternal);
         }
     }
     if( !res.accepted )
         LogRejectedWrite(input.size(), pending_size, res.hard_error, write_errno);
     if( state_changed )
-        I->DoOnStateChangedCallout(TaskState::ProgramExternal);
+        I->FlushStateNotifications();
 }
 
 void ShellTask::ExecuteWithFullPath(const std::filesystem::path &_binary_path,
@@ -1529,14 +1587,13 @@ void ShellTask::ExecuteWithFullPath(const std::filesystem::path &_binary_path,
         res = I->WriteChildInputLocked(cmd, pending_size, write_errno);
         if( res.accepted || (res.hard_error && res.written_now > 0 &&
                              ContainsLineEnd(std::string_view{cmd}.substr(0, res.written_now))) ) {
-            I->state = TaskState::ProgramExternal;
-            state_changed = true;
+            state_changed = I->EnqueueStateChangeLocked(TaskState::ProgramExternal);
         }
     }
     if( !res.accepted )
         LogRejectedWrite(cmd.size(), pending_size, res.hard_error, write_errno);
     if( state_changed )
-        I->DoOnStateChangedCallout(TaskState::ProgramExternal);
+        I->FlushStateNotifications();
 }
 
 std::vector<std::string> ShellTask::ChildrenList() const

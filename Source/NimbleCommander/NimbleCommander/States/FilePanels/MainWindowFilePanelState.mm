@@ -1172,7 +1172,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         return false;
     if( !panel.isUniform || !panel.vfs->IsNativeFS() )
         return false;
-    [terminal changeWorkingDirectory:panel.currentDirectoryPath];
+    [terminal forceChangeWorkingDirectory:panel.currentDirectoryPath];
     return true;
 }
 
@@ -1223,6 +1223,8 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     [_panel cancelPreviewSizeCalculation];
     [m_OverlayHost dismissTransientOverlayForOwner:_panel];
     [m_QLPanelAdaptor closeIfOwnedBy:self];
+    if( FileCollectorOverlay *const collector = self.fileCollectorInOppositePanel )
+        [m_QLPanelAdaptor closeIfOwnedBy:collector];
 }
 
 - (void)onShowTabsSettingChanged
@@ -1445,6 +1447,15 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (int)bidForHandlingKeyDown:(NSEvent *)_event forPanelView:(PanelView *) [[maybe_unused]] _panel_view
 {
+    constexpr NSEventModifierFlags kEscDisallowedMods =
+        NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift;
+    if( _event.keyCode == 53 && (_event.modifierFlags & kEscDisallowedMods) == 0 ) {
+        if( FileCollectorOverlay *const collector = self.fileCollectorInOppositePanel;
+            collector != nil && m_QLPanelAdaptor.isVisible && m_QLPanelAdaptor.owner == collector ) {
+            return nc::panel::view::BiddingPriority::Default;
+        }
+    }
+
     const auto character = _event.charactersIgnoringModifiers;
     if( character.length == 0 )
         return nc::panel::view::BiddingPriority::Skip;
@@ -1459,6 +1470,16 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (void)handleKeyDown:(NSEvent *)_event forPanelView:(PanelView *) [[maybe_unused]] _panel_view
 {
+    constexpr NSEventModifierFlags kEscDisallowedMods =
+        NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift;
+    if( _event.keyCode == 53 && (_event.modifierFlags & kEscDisallowedMods) == 0 ) {
+        if( FileCollectorOverlay *const collector = self.fileCollectorInOppositePanel;
+            collector != nil && m_QLPanelAdaptor.isVisible && m_QLPanelAdaptor.owner == collector ) {
+            [m_QLPanelAdaptor closeIfOwnedBy:collector];
+            return;
+        }
+    }
+
     const auto character = _event.charactersIgnoringModifiers;
     if( character.length == 0 )
         return;

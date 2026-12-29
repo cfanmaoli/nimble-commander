@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
+#include <Base/CommonPaths.h>
 #include <Base/dispatch_cpp.h>
 #include <Config/ConfigImpl.h>
 #include <Config/NonPersistentOverwritesStorage.h>
@@ -14,7 +15,9 @@
 #include <Utility/NativeFSManagerImpl.h>
 #include <VFS/Native.h>
 #include <VFS/PS.h>
+#include <cerrno>
 #include <chrono>
+#include <vector>
 
 #define PREFIX "nc::panel::PanelDataPersistency "
 
@@ -174,8 +177,10 @@ TEST_CASE(PREFIX "encodes PSFS host info")
 @interface NCPersistencyCancelTestPanel : NSObject
 @property(nonatomic) uint64_t navigationEpoch;
 @property(nonatomic) int goToDirCalls;
+@property(nonatomic) int failNonNativeRemaining;
 @property(nonatomic) std::function<void(const std::function<bool()> &)> capturedTask;
 @property(nonatomic) std::function<void()> deferredLoader;
+- (const std::vector<std::string> &)requestedPaths;
 - (void)setPendingInitialLocation:(const nc::panel::PersistentLocation &)_location;
 - (void)setDeferredInitialLoad:(std::function<void()>)_loader location:(const nc::panel::PersistentLocation &)_location;
 - (void)commitCancelableLoadingTask:(std::function<void(const std::function<bool()> &_is_cancelled)>)_task;
@@ -185,11 +190,18 @@ TEST_CASE(PREFIX "encodes PSFS host info")
 
 @implementation NCPersistencyCancelTestPanel {
     nc::panel::data::Model m_Data;
+    std::vector<std::string> m_RequestedPaths;
 }
 @synthesize navigationEpoch = _navigationEpoch;
 @synthesize goToDirCalls = _goToDirCalls;
+@synthesize failNonNativeRemaining = _failNonNativeRemaining;
 @synthesize capturedTask = _capturedTask;
 @synthesize deferredLoader = _deferredLoader;
+
+- (const std::vector<std::string> &)requestedPaths
+{
+    return m_RequestedPaths;
+}
 
 - (void)setPendingInitialLocation:(const nc::panel::PersistentLocation &) [[maybe_unused]] _location
 {
@@ -213,6 +225,14 @@ TEST_CASE(PREFIX "encodes PSFS host info")
     else
         ++self.navigationEpoch;
     ++self.goToDirCalls;
+    if( _context != nullptr ) {
+        m_RequestedPaths.push_back(_context->RequestedDirectory);
+        if( self.failNonNativeRemaining > 0 && _context->VFS != nullptr && !_context->VFS->IsNativeFS() &&
+            _context->LoadingResultCallback ) {
+            --self.failNonNativeRemaining;
+            _context->LoadingResultCallback(std::unexpected(nc::Error{nc::Error::POSIX, ENOENT}));
+        }
+    }
     return {};
 }
 
@@ -312,5 +332,61 @@ TEST_CASE("nc::panel::ControllerStateJSONDecoder respects cancellation and navig
         panel.navigationEpoch = 41;
         DrainMainQueueForPersistencyTests();
         CHECK(panel.goToDirCalls == 0);
+    }
+
+    SECTION("Failing root path on non-native VFS falls back to Home directory without looping")
+    {
+        NCPersistencyCancelTestPanel *const panel = [[NCPersistencyCancelTestPanel alloc] init];
+        panel.navigationEpoch = 50;
+        panel.failNonNativeRemaining = 10;
+        decoder.Decode(state, static_cast<PanelController *>(static_cast<id>(panel)), true);
+        REQUIRE(panel.capturedTask != nullptr);
+
+        panel.capturedTask([] { return false; });
+
+        const std::string home = nc::base::CommonPaths::Home();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( (panel.requestedPaths.size() < 2 || panel.requestedPaths.back() != home) &&
+               std::chrono::steady_clock::now() < deadline ) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+        }
+        DrainMainQueueForPersistencyTests();
+
+        CHECK(panel.goToDirCalls == 2);
+        REQUIRE(panel.requestedPaths.size() == 2);
+        CHECK(panel.requestedPaths[0] == "/");
+        CHECK(panel.requestedPaths[1] == home);
+    }
+
+    SECTION("Failing nested path walks up to root once and then falls back to Home directory")
+    {
+        const auto nested_state = ParseJSON(R"({
+            "data": {
+                "hosts_v1": [ { "type": "psfs" } ],
+                "path": "/missing/sub/"
+            }
+        })");
+        NCPersistencyCancelTestPanel *const panel = [[NCPersistencyCancelTestPanel alloc] init];
+        panel.navigationEpoch = 60;
+        panel.failNonNativeRemaining = 10;
+        decoder.Decode(nested_state, static_cast<PanelController *>(static_cast<id>(panel)), true);
+        REQUIRE(panel.capturedTask != nullptr);
+
+        panel.capturedTask([] { return false; });
+
+        const std::string home = nc::base::CommonPaths::Home();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( (panel.requestedPaths.size() < 4 || panel.requestedPaths.back() != home) &&
+               std::chrono::steady_clock::now() < deadline ) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+        }
+        DrainMainQueueForPersistencyTests();
+
+        CHECK(panel.goToDirCalls == 4);
+        REQUIRE(panel.requestedPaths.size() == 4);
+        CHECK(panel.requestedPaths[0] == "/missing/sub/");
+        CHECK(panel.requestedPaths[1] == "/missing");
+        CHECK(panel.requestedPaths[2] == "/");
+        CHECK(panel.requestedPaths[3] == home);
     }
 }

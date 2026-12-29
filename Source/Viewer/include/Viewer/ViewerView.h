@@ -49,6 +49,8 @@ class SettingsStorage;
 // informs NCViewerView that a file window was changed completely, presumably reloaded afresh.
 // the view should try to preserve its current visual state while rebuilding its backend structures.
 - (void)replaceFile:(std::shared_ptr<nc::vfs::FileWindow>)_file;
+- (void)replaceFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
+         targetMode:(std::optional<nc::viewer::ViewMode>)_target_mode;
 
 /**
  * Releases any QuickLook preview item pointing at an unmounting volume while preserving in-memory Text/Hex state.
@@ -121,6 +123,8 @@ class SettingsStorage;
 // Archive mode inspection state and notification callbacks for keeping search status and mode switches synchronized.
 @property(nonatomic, copy) void (^onArchiveStateChanged)(void);
 @property(nonatomic, copy) void (^onRequestModeSwitch)(nc::viewer::ViewMode _mode);
+@property(nonatomic, copy) void (^onTableSearchResultsChanged)
+    (size_t current_index, size_t total_matches, bool capped, bool invalid_regex, NSString *error_message);
 @property(nonatomic, readonly) bool isArchiveLoading;
 @property(nonatomic, readonly) bool isArchiveFiltering;
 @property(nonatomic, readonly) bool isArchiveTruncated;

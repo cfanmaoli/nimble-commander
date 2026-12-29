@@ -556,6 +556,7 @@ struct BackgroundFileOpener {
     [m_View.footer removeObserver:self forKeyPath:@"hexInspectorVisible"];
     m_View.onArchiveStateChanged = nil;
     m_View.onRequestModeSwitch = nil;
+    m_View.onTableSearchResultsChanged = nil;
     m_View.searchView.onClose = nil;
     [self clear];
 }
@@ -877,6 +878,18 @@ struct BackgroundFileOpener {
     m_View.onRequestModeSwitch = ^(nc::viewer::ViewMode _target_mode) {
       if( NCViewerViewController *const strong_self = weak_self )
           [strong_self selectViewerMode:_target_mode];
+    };
+    m_View.onTableSearchResultsChanged = ^(size_t idx, size_t total, bool capped, bool invalid_regex, NSString *err) {
+      if( NCViewerViewController *const strong_self = weak_self ) {
+          if( strong_self->m_View != nil && strong_self->m_View.mode == nc::viewer::ViewMode::Table &&
+              !strong_self->m_View.searchView.hidden ) {
+              [strong_self updateTableSearchStatusIndex:idx
+                                                  total:total
+                                                 capped:capped
+                                           invalidRegex:invalid_regex
+                                           errorMessage:err];
+          }
+      }
     };
 }
 
@@ -1971,10 +1984,18 @@ struct BackgroundFileOpener {
 
 - (void)commitRefresh:(nc::viewer::BackgroundFileOpener &)_opener
 {
+    [self commitRefresh:_opener targetMode:std::nullopt];
+}
+
+- (void)commitRefresh:(nc::viewer::BackgroundFileOpener &)_opener
+           targetMode:(std::optional<nc::viewer::ViewMode>)_target_mode
+{
     dispatch_assert_main_queue();
 
     // Never install a metadata-only remote placeholder into a non-Archive byte/preview/table view.
-    if( _opener.deferred_remote_archive && m_View != nil && m_View.mode != nc::viewer::ViewMode::Archive )
+    const nc::viewer::ViewMode effective_mode =
+        _target_mode.value_or(m_View != nil ? m_View.mode : nc::viewer::ViewMode::Text);
+    if( _opener.deferred_remote_archive && m_View != nil && effective_mode != nc::viewer::ViewMode::Archive )
         return;
 
     ++m_RefreshGeneration;
@@ -1988,14 +2009,14 @@ struct BackgroundFileOpener {
     m_PendingHighlightWrapped = false;
     [m_View setSearchHighlightRanges:{}];
 
-    [m_View replaceFile:_opener.viewer_file_window];
-
     m_OriginalFile = std::move(_opener.original_file);
     m_SeqWrapper = std::move(_opener.seq_wrapper);
     m_WorkFile = std::move(_opener.work_file);
     m_ViewerFileWindow = std::move(_opener.viewer_file_window);
     m_DetectedXAttrEncoding = _opener.xattr_encoding;
     m_DeferredRemoteArchive = _opener.deferred_remote_archive;
+
+    [m_View replaceFile:m_ViewerFileWindow targetMode:_target_mode];
 
     if( m_View.mode == nc::viewer::ViewMode::Archive ) {
         if( !m_View.searchView.hidden )
@@ -2066,8 +2087,7 @@ struct BackgroundFileOpener {
                 strong_self->m_RefreshGeneration != expected_refresh_gen ) {
                 return;
             }
-            [strong_self commitRefresh:*opener];
-            strong_self->m_View.mode = _mode;
+            [strong_self commitRefresh:*opener targetMode:_mode];
             [strong_self syncSearchUIForCurrentMode];
             if( _initial_position )
                 strong_self->m_View.verticalPositionInBytes = *_initial_position;

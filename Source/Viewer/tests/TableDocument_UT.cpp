@@ -355,4 +355,147 @@ TEST_CASE(PREFIX "Formats rectangular cell selections as TSV and RFC 4180 CSV")
     CHECK(FormatRowsAsCSV(rows, ',') == "plain,\"a,b\",\"say \"\"hi\"\"\"\n\"line1\nline2\",tab\there,42");
 }
 
+TEST_CASE(PREFIX "Emits single-column empty quoted rows in UTF-8 and UTF-16 while skipping truly blank lines")
+{
+    SECTION("UTF-8 single-column empty quoted row matches NEON and scalar scanners")
+    {
+        const std::string csv = "col\n\"\"\nval\n";
+        TableDialect dialect;
+        dialect.delimiter = ',';
+        dialect.encoding = TableEncoding::UTF8;
+        dialect.has_header = true;
+
+        const std::span<const uint8_t> bytes{reinterpret_cast<const uint8_t *>(csv.data()), csv.size()};
+        const auto neon_spans = ScanTableRowSpansForTesting(bytes, dialect, false);
+        const auto scalar_spans = ScanTableRowSpansForTesting(bytes, dialect, true);
+        REQUIRE(neon_spans.size() == 3);
+        REQUIRE(scalar_spans.size() == 3);
+        for( size_t i = 0; i < 3; ++i ) {
+            CHECK(neon_spans[i].start == scalar_spans[i].start);
+            CHECK(neon_spans[i].end == scalar_spans[i].end);
+        }
+
+        auto doc_exp = TableDocument::Open(std::make_shared<MemoryTableByteSource>(csv), "single.csv", dialect);
+        REQUIRE(doc_exp.has_value());
+        const auto &doc = *doc_exp;
+        REQUIRE(doc->DataRowCount() == 2);
+        const auto r0 = doc->GetDataRow(0);
+        REQUIRE(r0 != nullptr);
+        REQUIRE(r0->cells.size() == 1);
+        CHECK(r0->cells[0].empty());
+        const auto r1 = doc->GetDataRow(1);
+        REQUIRE(r1 != nullptr);
+        REQUIRE(r1->cells.size() == 1);
+        CHECK(r1->cells[0] == "val");
+
+        // Truly blank line without quotes is still skipped.
+        const std::string with_blank = "col\n\nval\n";
+        auto blank_doc = TableDocument::Open(std::make_shared<MemoryTableByteSource>(with_blank), "blank.csv", dialect);
+        REQUIRE(blank_doc.has_value());
+        REQUIRE((*blank_doc)->DataRowCount() == 1);
+        CHECK((*blank_doc)->GetDataRow(0)->cells[0] == "val");
+    }
+
+    SECTION("UTF-16LE and UTF-16BE single-column empty quoted rows")
+    {
+        for( const bool be : {false, true} ) {
+            const auto bytes = MakeUTF16Bytes(u"col\r\n\"\"\r\nval\r\n", be, true);
+            TableDialect dialect;
+            dialect.delimiter = ',';
+            dialect.encoding = be ? TableEncoding::UTF16BE : TableEncoding::UTF16LE;
+            dialect.bom_bytes = 2;
+            dialect.has_header = true;
+
+            auto doc_exp =
+                TableDocument::Open(std::make_shared<MemoryTableByteSource>(bytes), "u16_empty.csv", dialect);
+            REQUIRE(doc_exp.has_value());
+            const auto &doc = *doc_exp;
+            REQUIRE(doc->DataRowCount() == 2);
+            const auto r0 = doc->GetDataRow(0);
+            REQUIRE(r0 != nullptr);
+            REQUIRE(r0->cells.size() == 1);
+            CHECK(r0->cells[0].empty());
+            const auto r1 = doc->GetDataRow(1);
+            REQUIRE(r1 != nullptr);
+            REQUIRE(r1->cells.size() == 1);
+            CHECK(r1->cells[0] == "val");
+
+            // Truly blank UTF-16 line is still skipped.
+            const auto blank_bytes = MakeUTF16Bytes(u"col\r\n\r\nval\r\n", be, true);
+            auto blank_doc =
+                TableDocument::Open(std::make_shared<MemoryTableByteSource>(blank_bytes), "u16_blank.csv", dialect);
+            REQUIRE(blank_doc.has_value());
+            REQUIRE((*blank_doc)->DataRowCount() == 1);
+            CHECK((*blank_doc)->GetDataRow(0)->cells[0] == "val");
+        }
+    }
+}
+
+TEST_CASE(PREFIX "Reads final row without trailing newline when block exceeds 4 MiB")
+{
+    std::string payload = "k,v\n";
+    const std::string big_val(1024 * 1024, 'a'); // 1 MiB per row
+    payload.reserve(5 * 1024 * 1024 + 256);
+    for( int i = 0; i < 5; ++i ) {
+        payload += "r" + std::to_string(i) + ",";
+        payload += big_val;
+        payload.push_back('\n');
+    }
+    payload += "tail_key,tail_val"; // No trailing newline, >5 MiB into checkpoint block 0
+
+    TableDialect dialect;
+    dialect.delimiter = ',';
+    dialect.encoding = TableEncoding::UTF8;
+    dialect.has_header = true;
+
+    auto doc_exp = TableDocument::Open(std::make_shared<MemoryTableByteSource>(payload), "huge_block.csv", dialect);
+    REQUIRE(doc_exp.has_value());
+    const auto &doc = *doc_exp;
+    doc->StartBackgroundIndexing();
+    doc->WaitForBackgroundIndexing();
+
+    REQUIRE(doc->IndexProgress().complete == true);
+    REQUIRE(doc->DataRowCount() == 6);
+    const auto last = doc->GetDataRow(5);
+    REQUIRE(last != nullptr);
+    REQUIRE(last->cells.size() == 2);
+    CHECK(last->cells[0] == "tail_key");
+    CHECK(last->cells[1] == "tail_val");
+    CHECK(doc->GetFullCellText(5, 1) == "tail_val");
+}
+
+TEST_CASE(PREFIX "GB18030 pipe-delimited QuoteInQuoted and AfterQuoted skip 0x7C multibyte trail bytes")
+{
+    TableDialect dialect;
+    dialect.delimiter = '|';
+    dialect.encoding = TableEncoding::GB18030;
+    dialect.has_header = false;
+
+    // Malformed trailing GB18030 char (0x81 0x7C) directly in QuoteInQuoted and in AfterQuoted.
+    const std::vector<uint8_t> raw = {
+        '"', 'f', 'o', 'o', '"', 0x81, 0x7C, '|', 'b', 'a', 'r', '\n', '"',
+        'b', 'a', 'z', '"', ' ', 0x81, 0x7C, '|', 'q', 'u', 'x', '\n',
+    };
+    const auto spans = ScanTableRowSpansForTesting(raw, dialect, true);
+    REQUIRE(spans.size() == 2);
+
+    auto doc_exp = TableDocument::Open(std::make_shared<MemoryTableByteSource>(raw), "malformed.psv", dialect);
+    REQUIRE(doc_exp.has_value());
+    const auto &doc = *doc_exp;
+    CHECK(doc->ColumnCount() == 2);
+    REQUIRE(doc->DataRowCount() == 2);
+
+    const auto r0 = doc->GetDataRow(0);
+    REQUIRE(r0 != nullptr);
+    REQUIRE(r0->cells.size() == 2);
+    CHECK(r0->cells[0] == "foo");
+    CHECK(r0->cells[1] == "bar");
+
+    const auto r1 = doc->GetDataRow(1);
+    REQUIRE(r1 != nullptr);
+    REQUIRE(r1->cells.size() == 2);
+    CHECK(r1->cells[0] == "baz");
+    CHECK(r1->cells[1] == "qux");
+}
+
 #undef PREFIX

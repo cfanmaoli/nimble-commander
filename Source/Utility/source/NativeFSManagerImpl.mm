@@ -13,6 +13,8 @@
 #include <Utility/StringExtras.h>
 #include <Utility/SystemInformation.h>
 #include <algorithm>
+#include <climits>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <iostream>
@@ -732,8 +734,14 @@ static std::optional<std::string> CopyDiskVolumePath(DADiskRef _disk)
     const auto *raw_url = CFDictionaryGetValue(desc.get(), kDADiskDescriptionVolumePathKey);
     if( raw_url == nullptr || CFGetTypeID(raw_url) != CFURLGetTypeID() )
         return std::nullopt;
-    const auto cf_path =
-        base::CFPtr<CFStringRef>::adopt(CFURLCopyFileSystemPath(static_cast<CFURLRef>(raw_url), kCFURLPOSIXPathStyle));
+    const auto url = static_cast<CFURLRef>(raw_url);
+    char fs_path[PATH_MAX];
+    if( CFURLGetFileSystemRepresentation(
+            url, true, reinterpret_cast<UInt8 *>(fs_path), static_cast<CFIndex>(sizeof(fs_path))) &&
+        fs_path[0] != '\0' ) {
+        return std::string{fs_path};
+    }
+    const auto cf_path = base::CFPtr<CFStringRef>::adopt(CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle));
     if( !cf_path )
         return std::nullopt;
     std::string path = base::CFStringGetUTF8StdString(cf_path.get());
@@ -742,14 +750,60 @@ static std::optional<std::string> CopyDiskVolumePath(DADiskRef _disk)
     return path;
 }
 
-static bool VolumePathsMatch(std::string_view _a, std::string_view _b) noexcept
+static std::string NormalizeVolumePathNFD(std::string_view _path)
 {
-    const auto trim = [](std::string_view _p) noexcept {
-        while( _p.size() > 1 && _p.back() == '/' )
-            _p.remove_suffix(1);
-        return _p;
-    };
-    return trim(_a) == trim(_b);
+    while( _path.size() > 1 && _path.back() == '/' )
+        _path.remove_suffix(1);
+    if( _path.empty() )
+        return {};
+    const bool is_ascii =
+        std::ranges::all_of(_path, [](char _c) noexcept { return static_cast<unsigned char>(_c) < 0x80; });
+    if( is_ascii )
+        return std::string{_path};
+
+    const auto cf_str =
+        base::CFPtr<CFStringRef>::adopt(CFStringCreateWithBytes(kCFAllocatorDefault,
+                                                                reinterpret_cast<const UInt8 *>(_path.data()),
+                                                                static_cast<CFIndex>(_path.size()),
+                                                                kCFStringEncodingUTF8,
+                                                                false));
+    if( !cf_str )
+        return std::string{_path};
+    const auto cf_mut =
+        base::CFPtr<CFMutableStringRef>::adopt(CFStringCreateMutableCopy(kCFAllocatorDefault, 0, cf_str.get()));
+    if( !cf_mut )
+        return std::string{_path};
+    CFStringNormalize(cf_mut.get(), kCFStringNormalizationFormD);
+    std::string normalized = base::CFStringGetUTF8StdString(cf_mut.get());
+    while( normalized.size() > 1 && normalized.back() == '/' )
+        normalized.pop_back();
+    return normalized;
+}
+
+bool VolumePathsMatch(std::string_view _a, std::string_view _b) noexcept;
+
+bool VolumePathsMatch(std::string_view _a, std::string_view _b) noexcept
+{
+    if( _a.empty() || _b.empty() )
+        return false;
+    try {
+        const std::string na = NormalizeVolumePathNFD(_a);
+        const std::string nb = NormalizeVolumePathNFD(_b);
+        if( na.empty() || nb.empty() )
+            return false;
+        if( na == nb )
+            return true;
+
+        std::error_code ec_a;
+        std::error_code ec_b;
+        const auto ca = std::filesystem::weakly_canonical(std::filesystem::path{na}, ec_a);
+        const auto cb = std::filesystem::weakly_canonical(std::filesystem::path{nb}, ec_b);
+        if( ec_a || ec_b || ca.empty() || cb.empty() )
+            return false;
+        return NormalizeVolumePathNFD(ca.native()) == NormalizeVolumePathNFD(cb.native());
+    } catch( ... ) {
+        return false;
+    }
 }
 
 bool NativeFSManagerImpl::MatchesDiskIdentity(std::optional<std::string_view> _expected_bsd,
@@ -883,10 +937,9 @@ void NativeFSManagerImpl::PerformGenericUnmounting(const Info &_volume,
         return;
 
     if( !expected_bsd ) {
-        if( const auto disk_volume_path = CopyDiskVolumePath(disk.get()) ) {
-            if( !VolumePathsMatch(*disk_volume_path, _volume->mounted_at_path) )
-                return;
-        }
+        const auto disk_volume_path = CopyDiskVolumePath(disk.get());
+        if( !disk_volume_path || !VolumePathsMatch(*disk_volume_path, _volume->mounted_at_path) )
+            return;
     }
 
     NotifyWillUnmountImpl(_unmount_state, _volume->mounted_at_path);

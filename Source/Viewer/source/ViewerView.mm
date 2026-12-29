@@ -92,12 +92,14 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     std::array<nc::config::Token, 1> m_ConfigObservers;
     void (^m_OnArchiveStateChanged)(void);
     void (^m_OnRequestModeSwitch)(nc::viewer::ViewMode);
+    void (^m_OnTableSearchResultsChanged)(size_t, size_t, bool, bool, NSString *);
 }
 
 @synthesize verticalPositionPercentage = m_VerticalPositionPercentage;
 @synthesize hotkeyDelegate;
 @synthesize onArchiveStateChanged = m_OnArchiveStateChanged;
 @synthesize onRequestModeSwitch = m_OnRequestModeSwitch;
+@synthesize onTableSearchResultsChanged = m_OnTableSearchResultsChanged;
 
 - (id)initWithFrame:(NSRect)frame
              tempStorage:(nc::utility::TemporaryFileStorage &)_temp_storage
@@ -227,6 +229,7 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         [table_view cancelBackgroundWork];
     m_OnArchiveStateChanged = nil;
     m_OnRequestModeSwitch = nil;
+    m_OnTableSearchResultsChanged = nil;
     m_View = nil;
     [self unpinActivePreviewPath];
 }
@@ -392,9 +395,16 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
 
 - (void)replaceFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
 {
+    [self replaceFile:std::move(_file) targetMode:std::nullopt];
+}
+
+- (void)replaceFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
+         targetMode:(std::optional<nc::viewer::ViewMode>)_target_mode
+{
     using namespace nc::viewer;
+    const bool switching_mode = _target_mode.has_value() && (m_View == nil || *_target_mode != self.mode);
     const uint64_t current_position = self.verticalPositionInBytes;
-    const bool attach_to_bottom = m_Config->GetBool(g_ConfigStickToBottomOnRefresh) &&
+    const bool attach_to_bottom = !switching_mode && m_Config->GetBool(g_ConfigStickToBottomOnRefresh) &&
                                   [m_View respondsToSelector:@selector(isAtTheEnd)] && [m_View isAtTheEnd];
 
     [self cancelPendingWindowMoves];
@@ -404,9 +414,16 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         [preview_view releasePreviewForUnmount];
     [self unpinActivePreviewPath];
 
+    const auto encoding = m_Data ? m_Data->Encoding() : nc::utility::Encoding::ENCODING_UTF8;
     m_File = _file;
-    m_Data = std::make_shared<DataBackend>(m_File, m_Data->Encoding());
+    m_Data = std::make_shared<DataBackend>(m_File, encoding);
     m_Footer.fileSize = m_File->FileSize();
+
+    if( switching_mode ) {
+        self.mode = *_target_mode;
+        return;
+    }
+
     if( [m_View respondsToSelector:@selector(attachToNewBackend:)] ) {
         [m_View attachToNewBackend:m_Data];
 
@@ -607,6 +624,13 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         view.onFooterPositionChanged = ^(NSString *_position) {
           if( NCViewerView *const me = weak_self; me != nil && me.mode == ViewMode::Table )
               me->m_Footer.filePosition = _position ?: @"";
+        };
+        view.onSearchResultsChanged = ^(
+            size_t current_index, size_t total_matches, bool capped, bool invalid_regex, NSString *error_message) {
+          if( NCViewerView *const me = weak_self; me != nil && me.mode == ViewMode::Table ) {
+              if( me->m_OnTableSearchResultsChanged )
+                  me->m_OnTableSearchResultsChanged(current_index, total_matches, capped, invalid_regex, error_message);
+          }
         };
     }
 

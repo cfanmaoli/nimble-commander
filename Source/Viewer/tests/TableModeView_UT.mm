@@ -16,9 +16,15 @@
 #include <VFS/FileWindow.h>
 #include <VFS/Host.h>
 #include <VFS/VFSGenericMemReadOnlyFile.h>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <functional>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #define PREFIX "NCViewerTableModeView "
@@ -441,6 +447,376 @@ TEST_CASE(PREFIX "Unhides vertical and horizontal floating scrollbars when table
 
         [view cancelBackgroundWork];
     }
+}
+
+TEST_CASE(PREFIX "Clears stale selection safely after filter narrowing and header toggle without copy underflow")
+{
+    const std::string csv = "id,city,tag\n"
+                            "10,Shanghai,alpha\n"
+                            "2,Tokyo,beta\n"
+                            "100,Shenzhen,alpha-2\n"
+                            "25,Osaka,gamma\n";
+    auto *const view = [[NCViewerTableModeView alloc] initWithFrame:NSMakeRect(0., 0., 640., 420.)
+                                                               file:MakeWindow("/sample/sel.csv", csv)
+                                                              theme:g_TableTheme];
+    REQUIRE(view.displayRowCount == 4);
+
+    // Select the last row, then narrow via filter to a single row -> selection cleared, copy safe.
+    [view selectCellRow:3 col:1];
+    REQUIRE(view.hasSelection);
+    CHECK(std::string([view copySelectionAsTSVString].UTF8String) == "Osaka");
+
+    [view setFilterQuery:@"Shanghai"];
+    REQUIRE(PollUntil(3.0, [&] { return view.displayRowCount == 1; }));
+    CHECK_FALSE(view.hasSelection);
+    CHECK(std::string([view copySelectionAsTSVString].UTF8String).empty());
+    CHECK(std::string([view copySelectionAsCSVString].UTF8String).empty());
+    [view copy:nil];
+
+    // Clear filter, toggle header off (5 rows), select last row (row 4), then toggle header on (4 rows).
+    [view setFilterQuery:@""];
+    REQUIRE(PollUntil(3.0, [&] { return view.displayRowCount == 4; }));
+    [view setHasHeader:false];
+    REQUIRE(view.displayRowCount == 5);
+    [view selectCellRow:4 col:1];
+    REQUIRE(view.hasSelection);
+    CHECK(std::string([view copySelectionAsTSVString].UTF8String) == "Osaka");
+
+    [view setHasHeader:true];
+    REQUIRE(view.displayRowCount == 4);
+    CHECK_FALSE(view.hasSelection);
+    CHECK(std::string([view copySelectionAsTSVString].UTF8String).empty());
+    [view copy:nil];
+
+    [view cancelBackgroundWork];
+}
+
+TEST_CASE(PREFIX "Refreshes active search matches on filter, sort, header toggle, and updates controller status")
+{
+    const std::string csv = "id,city,tag\n"
+                            "10,Shanghai,alpha\n"
+                            "2,Tokyo,beta\n"
+                            "100,Shenzhen,alpha-2\n"
+                            "25,Osaka,gamma\n";
+    auto *const view = [[NCViewerTableModeView alloc] initWithFrame:NSMakeRect(0., 0., 640., 420.)
+                                                               file:MakeWindow("/sample/search_refresh.csv", csv)
+                                                              theme:g_TableTheme];
+
+    auto update_seq = std::make_shared<size_t>(0);
+    auto last_idx = std::make_shared<size_t>(0);
+    auto last_total = std::make_shared<size_t>(0);
+    view.onSearchResultsChanged = ^(size_t idx, size_t total, bool /*capped*/, bool /*invalid*/, NSString * /*err*/) {
+      *last_idx = idx;
+      *last_total = total;
+      ++(*update_seq);
+    };
+
+    auto search_done = std::make_shared<bool>(false);
+    [view setSearchQuery:@"alpha"
+           caseSensitive:false
+                 isRegex:false
+              completion:^(size_t idx, size_t total, bool /*capped*/, bool invalid, NSString * /*err*/) {
+                CHECK_FALSE(invalid);
+                CHECK(idx == 1);
+                CHECK(total == 2);
+                *search_done = true;
+              }];
+    REQUIRE(PollUntil(3.0, [&] { return *search_done; }));
+    CHECK(view.activeCell.row == 0);
+    CHECK(view.activeCell.col == 2);
+
+    // Filter to a row without "alpha" -> matches drop to 0 and navigation reports 0/0 without moving.
+    size_t prev_seq = *update_seq;
+    [view setFilterQuery:@"Tokyo"];
+    REQUIRE(PollUntil(3.0, [&] { return *update_seq > prev_seq && view.displayRowCount == 1; }));
+    CHECK(*last_idx == 0);
+    CHECK(*last_total == 0);
+
+    auto nav_idx = std::make_shared<size_t>(99);
+    auto nav_total = std::make_shared<size_t>(99);
+    [view navigateSearchMatchForward:true
+                          completion:^(size_t idx, size_t total, bool /*capped*/) {
+                            *nav_idx = idx;
+                            *nav_total = total;
+                          }];
+    CHECK(*nav_idx == 0);
+    CHECK(*nav_total == 0);
+    CHECK_FALSE(view.hasSelection);
+
+    // Filter to "Shenzhen" -> 1 match at display row 0, col 2.
+    prev_seq = *update_seq;
+    [view setFilterQuery:@"Shenzhen"];
+    REQUIRE(PollUntil(3.0, [&] { return *update_seq > prev_seq && view.displayRowCount == 1; }));
+    CHECK(*last_idx == 1);
+    CHECK(*last_total == 1);
+    [view navigateSearchMatchForward:true
+                          completion:^(size_t idx, size_t total, bool /*capped*/) {
+                            *nav_idx = idx;
+                            *nav_total = total;
+                          }];
+    CHECK(*nav_idx == 1);
+    CHECK(*nav_total == 1);
+    CHECK(view.activeCell.row == 0);
+    CHECK(view.activeCell.col == 2);
+
+    // Clear filter and sort by city ascending (Osaka=0, Shanghai=1, Shenzhen=2, Tokyo=3).
+    prev_seq = *update_seq;
+    [view setFilterQuery:@""];
+    REQUIRE(PollUntil(3.0, [&] { return *update_seq > prev_seq && view.displayRowCount == 4; }));
+    CHECK(*last_total == 2);
+
+    prev_seq = *update_seq;
+    [view toggleSortForColumn:1];
+    REQUIRE(PollUntil(3.0, [&] { return *update_seq > prev_seq; }));
+    CHECK(*last_total == 2);
+    // Match 0 is row 1 (Shanghai), match 1 is row 2 (Shenzhen); forward moves to match 1 (row 2), then wraps to row 1.
+    [view navigateSearchMatchForward:true
+                          completion:^(size_t idx, size_t total, bool /*capped*/) {
+                            *nav_idx = idx;
+                            *nav_total = total;
+                          }];
+    CHECK(*nav_idx == 2);
+    CHECK(*nav_total == 2);
+    CHECK(view.activeCell.row == 2);
+    [view navigateSearchMatchForward:true
+                          completion:^(size_t idx, size_t total, bool /*capped*/) {
+                            *nav_idx = idx;
+                            *nav_total = total;
+                          }];
+    CHECK(*nav_idx == 1);
+    CHECK(view.activeCell.row == 1);
+
+    // Clear sort (desc then unsorted), then toggle header off -> header shifts data rows down to rows 1 and 3.
+    prev_seq = *update_seq;
+    [view toggleSortForColumn:1];
+    REQUIRE(PollUntil(3.0, [&] { return *update_seq > prev_seq && !view.sortSpec.ascending; }));
+    prev_seq = *update_seq;
+    [view toggleSortForColumn:1];
+    REQUIRE(PollUntil(3.0, [&] { return *update_seq > prev_seq && view.sortSpec.column == -1; }));
+
+    prev_seq = *update_seq;
+    [view setHasHeader:false];
+    REQUIRE(PollUntil(3.0, [&] { return *update_seq > prev_seq && view.displayRowCount == 5; }));
+    CHECK(*last_total == 2);
+    [view navigateSearchMatchForward:true
+                          completion:^(size_t idx, size_t total, bool /*capped*/) {
+                            *nav_idx = idx;
+                            *nav_total = total;
+                          }];
+    CHECK(*nav_idx == 2);
+    CHECK(*nav_total == 2);
+    CHECK(view.activeCell.row == 3);
+    [view navigateSearchMatchForward:true
+                          completion:^(size_t idx, size_t /*total*/, bool /*capped*/) {
+                            *nav_idx = idx;
+                          }];
+    CHECK(*nav_idx == 1);
+    CHECK(view.activeCell.row == 1);
+
+    [view cancelBackgroundWork];
+
+    // Verify NCViewerViewController updates searchView.statusLabel when Table filter changes.
+    TempTestDir tmp;
+    nc::utility::TemporaryFileStorageImpl temp_storage{tmp.directory.native(), "tvut_sr_"};
+    nc::config::ConfigImpl config{"{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
+    History history{config, config, ""};
+    DummyTableHLSettings hl_settings;
+    TableStubShortcuts shortcuts;
+
+    auto *const viewer_view = [[NCViewerView alloc] initWithFrame:NSMakeRect(0., 0., 640., 420.)
+                                                      tempStorage:temp_storage
+                                                           config:config
+                                                            theme:std::make_unique<DummyTableTheme>()
+                                             highlightingSettings:hl_settings];
+    auto *const controller = [[NCViewerViewController alloc] initWithHistory:history config:config shortcuts:shortcuts];
+    controller.view = viewer_view;
+    [viewer_view setFile:MakeWindow("/sample/auto2.csv", "k,v\n1,needle\n2,other\n3,needle\n")
+            encodingHint:nc::utility::Encoding::ENCODING_INVALID];
+
+    [controller onMainMenuPerformFindAction:nil];
+    viewer_view.searchView.searchField.stringValue = @"needle";
+    [controller onMainMenuPerformFindAction:nil];
+    REQUIRE(PollUntil(3.0,
+                      [&] { return std::string(viewer_view.searchView.statusLabel.stringValue.UTF8String) == "1/2"; }));
+
+    NCViewerTableModeView *embedded_table = nil;
+    for( NSView *sub in viewer_view.subviews ) {
+        if( [sub isKindOfClass:NCViewerTableModeView.class] ) {
+            embedded_table = static_cast<NCViewerTableModeView *>(sub);
+            break;
+        }
+    }
+    REQUIRE(embedded_table != nil);
+    [embedded_table setFilterQuery:@"other"];
+    REQUIRE(PollUntil(3.0, [&] {
+        return std::string(viewer_view.searchView.statusLabel.stringValue.UTF8String) != "1/2" &&
+               viewer_view.searchView.statusLabel.stringValue.length > 0;
+    }));
+    [embedded_table setFilterQuery:@"1"];
+    REQUIRE(PollUntil(3.0,
+                      [&] { return std::string(viewer_view.searchView.statusLabel.stringValue.UTF8String) == "1/1"; }));
+    [viewer_view detachFromFile];
+}
+
+TEST_CASE(PREFIX "cancelBackgroundWork returns immediately without blocking on stalled background ReadAt")
+{
+    struct Gate {
+        std::mutex mutex;
+        std::condition_variable cv;
+        std::thread::id main_thread_id;
+        bool entered_blocked_read = false;
+        bool release_read = false;
+        bool source_destroyed = false;
+    };
+
+    class BlockingTableByteSource final : public TableByteSource
+    {
+    public:
+        BlockingTableByteSource(std::string _payload, std::shared_ptr<Gate> _gate)
+            : m_Payload(std::move(_payload)), m_Gate(std::move(_gate))
+        {
+        }
+        ~BlockingTableByteSource() override
+        {
+            const std::lock_guard<std::mutex> lock{m_Gate->mutex};
+            m_Gate->source_destroyed = true;
+            m_Gate->cv.notify_all();
+        }
+        [[nodiscard]] uint64_t Size() const noexcept override { return m_Payload.size(); }
+        [[nodiscard]] std::expected<size_t, nc::Error> ReadAt(uint64_t _offset, void *_dst, size_t _size) const override
+        {
+            if( std::this_thread::get_id() != m_Gate->main_thread_id ) {
+                std::unique_lock<std::mutex> lock{m_Gate->mutex};
+                m_Gate->entered_blocked_read = true;
+                m_Gate->cv.notify_all();
+                m_Gate->cv.wait(lock, [&] { return m_Gate->release_read; });
+            }
+            if( _offset >= m_Payload.size() )
+                return 0;
+            const size_t avail = static_cast<size_t>(std::min<uint64_t>(_size, m_Payload.size() - _offset));
+            std::memcpy(_dst, m_Payload.data() + _offset, avail);
+            return avail;
+        }
+
+    private:
+        std::string m_Payload;
+        std::shared_ptr<Gate> m_Gate;
+    };
+
+    // Build >300 KiB CSV (>1000 rows) so initial sync scan completes early on the main thread
+    // and the background indexing worker thread blocks in ReadAt.
+    std::string csv = "id,val\n";
+    csv.reserve(360000);
+    for( int i = 0; i < 3000; ++i ) {
+        csv += std::to_string(i);
+        csv += ",payload_padding_for_background_index_cancellation_test_0123456789abcdefghijklmnopqrstuvwxyz_";
+        csv += std::to_string(i);
+        csv += "\n";
+    }
+
+    auto gate = std::make_shared<Gate>();
+    gate->main_thread_id = std::this_thread::get_id();
+
+    __weak NCViewerTableModeView *weak_view = nil;
+    @autoreleasepool {
+        auto src = std::make_shared<BlockingTableByteSource>(std::move(csv), gate);
+        auto *const view = [[NCViewerTableModeView alloc] initWithFrame:NSMakeRect(0., 0., 500., 300.)
+                                                                 source:std::move(src)
+                                                           filenameHint:"slow_remote.csv"
+                                                                  theme:g_TableTheme];
+        weak_view = view;
+
+        // Wait deterministically until background indexing worker is blocked inside ReadAt.
+        {
+            std::unique_lock<std::mutex> lock{gate->mutex};
+            REQUIRE(gate->cv.wait_for(lock, std::chrono::seconds{5}, [&] { return gate->entered_blocked_read; }));
+            CHECK_FALSE(gate->release_read);
+        }
+
+        // cancelBackgroundWork and view teardown MUST return immediately even while ReadAt is still blocked!
+        [view cancelBackgroundWork];
+    }
+    CHECK(weak_view == nil);
+
+    // Now unblock ReadAt and verify the retired TableDocument cleanly joins its worker thread and releases the source.
+    {
+        std::unique_lock<std::mutex> lock{gate->mutex};
+        gate->release_read = true;
+        gate->cv.notify_all();
+        REQUIRE(gate->cv.wait_for(lock, std::chrono::seconds{5}, [&] { return gate->source_destroyed; }));
+    }
+}
+
+TEST_CASE(PREFIX "Handles multiline active search match rendering and tiny canvas drag bounds safely")
+{
+    const std::string csv = "k,v\n1,\"line1\nneedle\r\nneedle\"\n2,plain\n";
+    auto *const view = [[NCViewerTableModeView alloc] initWithFrame:NSMakeRect(0., 0., 480., 300.)
+                                                               file:MakeWindow("/sample/multiline.csv", csv)
+                                                              theme:g_TableTheme];
+
+    auto done = std::make_shared<bool>(false);
+    [view setSearchQuery:@"needle"
+           caseSensitive:false
+                 isRegex:false
+              completion:^(size_t idx, size_t total, bool /*capped*/, bool invalid, NSString * /*err*/) {
+                CHECK_FALSE(invalid);
+                CHECK(idx == 1);
+                CHECK(total == 2);
+                *done = true;
+              }];
+    REQUIRE(PollUntil(3.0, [&] { return *done; }));
+    RenderTableOffscreen(view);
+
+    // Advance to the second match (after \r\n inside the multiline cell) and re-render.
+    auto nav_idx = std::make_shared<size_t>(0);
+    [view navigateSearchMatchForward:true
+                          completion:^(size_t idx, size_t total, bool /*capped*/) {
+                            CHECK(total == 2);
+                            *nav_idx = idx;
+                          }];
+    CHECK(*nav_idx == 2);
+    RenderTableOffscreen(view);
+
+    // Begin cell drag on normal-sized canvas, then shrink below header height and gutter width
+    // so both clamped_y and clamped_x std::clamp calls execute with tiny bounds.
+    NSView *const canvas = view.gridCanvas;
+    REQUIRE(canvas != nil);
+    const NSPoint cell_win_pt = [canvas convertPoint:NSMakePoint(100., 35.) toView:nil];
+    NSEvent *const down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                             location:cell_win_pt
+                                        modifierFlags:0
+                                            timestamp:0
+                                         windowNumber:0
+                                              context:nil
+                                          eventNumber:0
+                                           clickCount:1
+                                             pressure:1.0];
+    [canvas mouseDown:down];
+
+    view.frame = NSMakeRect(0., 0., 10., 10.);
+    [view layoutSubtreeIfNeeded];
+    NSEvent *const drag = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                                             location:NSMakePoint(2., 2.)
+                                        modifierFlags:0
+                                            timestamp:0
+                                         windowNumber:0
+                                              context:nil
+                                          eventNumber:0
+                                           clickCount:1
+                                             pressure:1.0];
+    NSEvent *const up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                           location:NSMakePoint(2., 2.)
+                                      modifierFlags:0
+                                          timestamp:0
+                                       windowNumber:0
+                                            context:nil
+                                        eventNumber:0
+                                         clickCount:1
+                                           pressure:1.0];
+    [canvas mouseDragged:drag];
+    [canvas mouseUp:up];
+
+    [view cancelBackgroundWork];
 }
 
 #undef PREFIX

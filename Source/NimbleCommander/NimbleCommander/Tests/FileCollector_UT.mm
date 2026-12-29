@@ -2222,6 +2222,9 @@ TEST_CASE(PREFIX "FileCollectorOverlay Spacebar toggles floating preview, tracks
 @interface NCCollectorMockOwnerPanel : NSObject
 @property(nonatomic) std::shared_ptr<DirectoryChangeRequest> lastRequest;
 @property(nonatomic) int loadingTaskCount;
+@property(nonatomic) uint64_t navigationEpoch;
+@property(nonatomic) bool deferTaskExecution;
+@property(nonatomic) std::function<void(const std::function<bool()> &)> capturedTask;
 - (id)state;
 - (std::expected<void, nc::Error>)GoToDirWithContext:(std::shared_ptr<DirectoryChangeRequest>)_request;
 - (void)commitCancelableLoadingTask:(std::function<void(const std::function<bool()> &_is_cancelled)>)_task;
@@ -2230,6 +2233,9 @@ TEST_CASE(PREFIX "FileCollectorOverlay Spacebar toggles floating preview, tracks
 @implementation NCCollectorMockOwnerPanel
 @synthesize lastRequest;
 @synthesize loadingTaskCount;
+@synthesize navigationEpoch;
+@synthesize deferTaskExecution;
+@synthesize capturedTask;
 
 - (id)state
 {
@@ -2238,6 +2244,7 @@ TEST_CASE(PREFIX "FileCollectorOverlay Spacebar toggles floating preview, tracks
 
 - (std::expected<void, nc::Error>)GoToDirWithContext:(std::shared_ptr<DirectoryChangeRequest>)_request
 {
+    ++self.navigationEpoch;
     self.lastRequest = std::move(_request);
     return {};
 }
@@ -2245,6 +2252,10 @@ TEST_CASE(PREFIX "FileCollectorOverlay Spacebar toggles floating preview, tracks
 - (void)commitCancelableLoadingTask:(std::function<void(const std::function<bool()> &_is_cancelled)>)_task
 {
     ++self.loadingTaskCount;
+    if( self.deferTaskExecution ) {
+        self.capturedTask = std::move(_task);
+        return;
+    }
     if( _task )
         _task([] { return false; });
 }
@@ -2339,6 +2350,176 @@ TEST_CASE(PREFIX "FileCollectorOverlay opens archives as VFS and folders in oppo
         CHECK(mock_owner.lastRequest->RequestFocusedEntry == "sample.ZIP");
         CHECK(mock_owner.loadingTaskCount == 1);
 
+        [overlay teardownOverlay];
+        [window close];
+    }
+}
+
+TEST_CASE(PREFIX "FileCollectorOverlay uses live stat for single-item open, guards navigationEpoch, and notifies on "
+                 "unreadable archives")
+{
+    const TempTestDir tmp;
+    const auto real_dir = tmp.directory / "RealDir";
+    const auto unknown_dir = tmp.directory / "UnknownDropDir";
+    std::filesystem::create_directories(real_dir);
+    std::filesystem::create_directories(unknown_dir);
+
+    const auto dir_symlink = tmp.directory / "LinkToDir";
+    std::filesystem::create_directory_symlink(real_dir, dir_symlink);
+
+    const auto broken_symlink = tmp.directory / "BrokenLink";
+    std::filesystem::create_symlink(tmp.directory / "DoesNotExist", broken_symlink);
+
+    const auto valid_zip = tmp.directory / "valid.zip";
+    {
+        static constexpr unsigned char kEmptyZip[22] = {0x50, 0x4b, 0x05, 0x06};
+        std::ofstream ofs(valid_zip, std::ios::binary);
+        ofs.write(reinterpret_cast<const char *>(kEmptyZip), sizeof(kEmptyZip));
+    }
+
+    const auto corrupt_zip = tmp.directory / "corrupt.zip";
+    {
+        std::ofstream ofs(corrupt_zip, std::ios::binary);
+        ofs << "definitely not a valid zip archive";
+    }
+
+    auto storage = std::make_shared<FileCollectorStorage>(tmp.directory / "live_stat_open_test.json", "Default", false);
+    const std::vector<CollectedItemInput> seed_items = {
+        // Row 0: symlink to directory with is_dir=false (as recorded by lstat watcher).
+        {.path = dir_symlink.string(), .is_dir = false, .size = 0, .status = CollectedItemStatus::Valid},
+        // Row 1: freshly dropped Unknown directory with is_dir=false.
+        {.path = unknown_dir.string(), .is_dir = false, .size = 0, .status = CollectedItemStatus::Unknown},
+        // Row 2: broken symlink cached as Valid before watcher update.
+        {.path = broken_symlink.string(), .is_dir = false, .size = 0, .status = CollectedItemStatus::Valid},
+        // Row 3: valid ZIP for navigationEpoch / cancellation checks.
+        {.path = valid_zip.string(), .is_dir = false, .size = 22, .status = CollectedItemStatus::Valid},
+        // Row 4: corrupt ZIP that fails OpenFileAsArchive.
+        {.path = corrupt_zip.string(), .is_dir = false, .size = 34, .status = CollectedItemStatus::Valid},
+    };
+    storage->AddItems(storage->ActiveCollectionId(), seed_items);
+
+    CollectorSplitViewFixture fixture;
+    auto make_key = [](NSWindow *win, NSString *chars, unsigned short code, NSEventModifierFlags mods) {
+        return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                location:NSZeroPoint
+                           modifierFlags:mods
+                               timestamp:0
+                            windowNumber:win.windowNumber
+                                 context:nil
+                              characters:chars
+             charactersIgnoringModifiers:chars
+                               isARepeat:NO
+                                 keyCode:code];
+    };
+    auto drain_main_queue = [] {
+        __block bool flushed = false;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          flushed = true;
+        });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( !flushed && std::chrono::steady_clock::now() < deadline )
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+    };
+
+    nc::utility::TemporaryFileStorageImpl temp_storage(tmp.directory.native(), "ql_open_test");
+    nc::panel::QuickLookVFSBridge bridge(temp_storage);
+
+    @autoreleasepool {
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 320)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+
+        NCPanelQLPanelAdaptor *const adaptor = [[NCPanelQLPanelAdaptor alloc] initWithBridge:bridge
+                                                                                      config:fixture.config];
+
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 500, 320)
+                                                                                  storage:storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        overlay.previewAdaptor = adaptor;
+        NCCollectorMockOwnerPanel *const mock_owner = [[NCCollectorMockOwnerPanel alloc] init];
+        [overlay overlayDidAttachToOwner:reinterpret_cast<PanelController *>(mock_owner)
+                                  onSide:NCPanelOverlaySideRight];
+        [window.contentView addSubview:overlay];
+        [overlay reloadAll];
+
+        NSTableView *const table = [overlay valueForKey:@"m_TableView"];
+        NSView *const notice_bar = [overlay valueForKey:@"m_NoticeBar"];
+        NSTextField *const notice_label = [overlay valueForKey:@"m_NoticeLabel"];
+        REQUIRE(table != nil);
+        REQUIRE(notice_bar != nil);
+        REQUIRE(notice_label != nil);
+        REQUIRE(table.numberOfRows == 5);
+        REQUIRE([window makeFirstResponder:table]);
+
+        // 1. Symlink to directory (even with cached is_dir=false) opens in opposite panel and closes owned preview.
+        [adaptor showForOwner:overlay parentWindow:window];
+        REQUIRE(adaptor.isVisible);
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
+        [table keyDown:make_key(window, @"\r", 36, 0)];
+        REQUIRE(mock_owner.lastRequest != nullptr);
+        CHECK(mock_owner.lastRequest->RequestedDirectory == dir_symlink.string());
+        REQUIRE(mock_owner.lastRequest->VFS != nullptr);
+        CHECK(mock_owner.lastRequest->VFS->IsNativeFS());
+        CHECK(mock_owner.loadingTaskCount == 0);
+        CHECK_FALSE(adaptor.isVisible);
+
+        // 2. Freshly dropped Unknown directory with is_dir=false opens in opposite panel via live stat().
+        mock_owner.lastRequest = nullptr;
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:false];
+        [table keyDown:make_key(window, @"\r", 36, 0)];
+        REQUIRE(mock_owner.lastRequest != nullptr);
+        CHECK(mock_owner.lastRequest->RequestedDirectory == unknown_dir.string());
+        REQUIRE(mock_owner.lastRequest->VFS != nullptr);
+        CHECK(mock_owner.lastRequest->VFS->IsNativeFS());
+
+        // 3. Broken symlink shows missing notice instead of attempting to open.
+        mock_owner.lastRequest = nullptr;
+        notice_bar.hidden = true;
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:false];
+        [table keyDown:make_key(window, @"\r", 36, 0)];
+        CHECK(mock_owner.lastRequest == nullptr);
+        CHECK_FALSE(notice_bar.hidden);
+
+        // 4. Stale navigationEpoch prevents delayed archive open from clobbering newer navigation.
+        mock_owner.lastRequest = nullptr;
+        mock_owner.deferTaskExecution = true;
+        mock_owner.navigationEpoch = 100;
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:false];
+        [table keyDown:make_key(window, @"\r", 36, 0)];
+        REQUIRE(mock_owner.capturedTask != nullptr);
+        mock_owner.capturedTask([] { return false; });
+        mock_owner.navigationEpoch = 101;
+        drain_main_queue();
+        CHECK(mock_owner.lastRequest == nullptr);
+
+        // 4b. Cancelled archive task neither navigates nor shows an error notice.
+        notice_bar.hidden = true;
+        mock_owner.capturedTask = nullptr;
+        [table keyDown:make_key(window, @"\r", 36, 0)];
+        REQUIRE(mock_owner.capturedTask != nullptr);
+        mock_owner.capturedTask([] { return true; });
+        drain_main_queue();
+        CHECK(mock_owner.lastRequest == nullptr);
+        CHECK(notice_bar.hidden);
+
+        // 5. Corrupt/unreadable .zip displays the notice bar instead of failing silently.
+        mock_owner.deferTaskExecution = false;
+        mock_owner.lastRequest = nullptr;
+        notice_bar.hidden = true;
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:4] byExtendingSelection:false];
+        [table keyDown:make_key(window, @"\r", 36, 0)];
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( notice_bar.hidden && std::chrono::steady_clock::now() < deadline )
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+        CHECK_FALSE(notice_bar.hidden);
+        CHECK(notice_label.stringValue.length > 0);
+        CHECK(mock_owner.lastRequest == nullptr);
+
+        [adaptor close];
         [overlay teardownOverlay];
         [window close];
     }

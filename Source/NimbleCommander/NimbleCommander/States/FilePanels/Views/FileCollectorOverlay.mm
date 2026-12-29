@@ -146,11 +146,9 @@ bool HasFilenameExtension(std::string_view _filename) noexcept
     return !FilenameExtension(_filename).empty();
 }
 
-bool IsArchiveItem(const CollectedItem &_item, const nc::config::Config *_config) noexcept
+bool IsArchiveFilename(std::string_view _filename, const nc::config::Config *_config) noexcept
 {
-    if( _item.is_dir )
-        return false;
-    const auto ext = FilenameExtension(_item.filename);
+    const auto ext = FilenameExtension(_filename);
     if( ext.empty() )
         return false;
     if( _config != nullptr && _config->Has("filePanel.general.archivesExtensionsWhitelist") ) {
@@ -159,14 +157,6 @@ bool IsArchiveItem(const CollectedItem &_item, const nc::config::Config *_config
         return archive_extensions.contains(ext);
     }
     return nc::panel::IsExtensionInArchivesWhitelist(ext);
-}
-
-bool IsRegularDirectoryItem(const CollectedItem &_item)
-{
-    if( !_item.is_dir || _item.path.empty() )
-        return false;
-    NSString *const ns_path = [NSString stringWithUTF8StdString:_item.path];
-    return ns_path != nil && ![NSWorkspace.sharedWorkspace isFilePackageAtPath:ns_path];
 }
 
 NSString *Loc(NSString *_key)
@@ -3130,6 +3120,20 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
 - (void)reloadAll
 {
     const std::string prev_active_id = m_ActiveId;
+    const auto prev_tab = m_ActiveTab;
+    ankerl::unordered_dense::set<std::string, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
+        prev_selected_paths;
+    if( prev_tab && !prev_active_id.empty() ) {
+        NSIndexSet *const sel = m_TableView.selectedRowIndexes;
+        for( NSUInteger row = sel.firstIndex; row != NSNotFound; row = [sel indexGreaterThanIndex:row] ) {
+            if( row < m_VisibleIndices.size() ) {
+                const size_t idx = m_VisibleIndices[row];
+                if( idx < prev_tab->items.size() )
+                    prev_selected_paths.insert(prev_tab->items[idx].path);
+            }
+        }
+    }
+
     m_TabSummaries = m_Storage->CollectionSummaries();
     m_ActiveId = m_Storage->ActiveCollectionId();
     m_ActiveTab = m_Storage->ActiveCollectionSnapshot();
@@ -3153,6 +3157,18 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     [self rebuildVisibleIndices];
     [self updateSummaryAndEmptyState];
     [m_TableView reloadData];
+    if( prev_active_id == m_ActiveId && !prev_selected_paths.empty() ) {
+        if( const CollectionTab *const tab = [self currentTab] ) {
+            NSMutableIndexSet *const restored = [NSMutableIndexSet indexSet];
+            for( size_t row = 0; row < m_VisibleIndices.size(); ++row ) {
+                const size_t idx = m_VisibleIndices[row];
+                if( idx < tab->items.size() && prev_selected_paths.contains(tab->items[idx].path) )
+                    [restored addIndex:row];
+            }
+            if( ![m_TableView.selectedRowIndexes isEqualToIndexSet:restored] )
+                [m_TableView selectRowIndexes:restored byExtendingSelection:false];
+        }
+    }
     [self updateOwnedPreviewIfVisible];
 }
 
@@ -4004,6 +4020,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         request->RequestFocusedEntry = _item.filename;
     }
     request->PerformAsynchronous = true;
+    [m_PreviewAdaptor closeIfOwnedBy:self];
     [owner GoToDirWithContext:request];
     [owner.state ActivatePanelByController:owner];
 }
@@ -4031,6 +4048,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     request->RequestedDirectory = _item.path;
     request->PerformAsynchronous = true;
     request->InitiatedByUser = true;
+    [m_PreviewAdaptor closeIfOwnedBy:self];
     [owner GoToDirWithContext:request];
     [owner.state ActivatePanelByController:owner];
 }
@@ -4041,27 +4059,52 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     if( owner == nil )
         return;
 
+    const uint64_t expected_epoch = [owner navigationEpoch];
     const std::string path = _item.path;
     const std::string filename = _item.filename;
     const VFSHostPtr host = m_NativeHost->SharedPtr();
     __weak PanelController *const weak_owner = owner;
-    auto task = [path, filename, host, weak_owner](const std::function<bool()> &_cancelled) {
-        const auto pwd_ask = [filename] {
+    __weak FileCollectorOverlay *const weak_self = self;
+    auto task = [path, filename, host, weak_owner, weak_self, expected_epoch](const std::function<bool()> &_cancelled) {
+        if( _cancelled && _cancelled() )
+            return;
+
+        bool pwd_cancelled = false;
+        const auto pwd_ask = [filename, _cancelled, &pwd_cancelled] {
+            if( _cancelled && _cancelled() )
+                return std::string{};
             std::string p;
-            return RunAskForPasswordModalWindow(filename, p) ? p : "";
+            if( RunAskForPasswordModalWindow(filename, p) )
+                return p;
+            pwd_cancelled = true;
+            return std::string{};
         };
 
         const auto arhost = nc::vfs::VFSArchiveProxy::OpenFileAsArchive(path, host, pwd_ask, _cancelled);
+        if( _cancelled && _cancelled() )
+            return;
+
         if( arhost ) {
             const auto request = std::make_shared<DirectoryChangeRequest>();
             request->RequestedDirectory = "/";
             request->VFS = arhost;
             request->PerformAsynchronous = true;
             request->InitiatedByUser = true;
-            dispatch_to_main_queue([request, weak_owner] {
-                if( PanelController *const strong_owner = weak_owner ) {
-                    [strong_owner GoToDirWithContext:request];
-                    [strong_owner.state ActivatePanelByController:strong_owner];
+            dispatch_to_main_queue([request, weak_owner, weak_self, expected_epoch] {
+                PanelController *const strong_owner = weak_owner;
+                if( strong_owner == nil || [strong_owner navigationEpoch] != expected_epoch )
+                    return;
+                if( FileCollectorOverlay *const me = weak_self )
+                    [me->m_PreviewAdaptor closeIfOwnedBy:me];
+                [strong_owner GoToDirWithContext:request];
+                [strong_owner.state ActivatePanelByController:strong_owner];
+            });
+        }
+        else if( !pwd_cancelled ) {
+            dispatch_to_main_queue([weak_self] {
+                if( FileCollectorOverlay *const me = weak_self ) {
+                    [me showNotice:Loc(@"Could not open archive.")];
+                    NSBeep();
                 }
             });
         }
@@ -4123,21 +4166,39 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         return;
     }
 
-    if( valid_items.size() == 1 && m_OwnerPanel != nil ) {
-        if( IsRegularDirectoryItem(*valid_items.front()) ) {
-            [self openDirectoryInOwnerPanel:*valid_items.front()];
+    std::optional<bool> single_live_is_dir;
+    if( valid_items.size() == 1 ) {
+        const CollectedItem &item = *valid_items.front();
+        struct stat st{};
+        if( ::stat(item.path.c_str(), &st) != 0 ) {
+            [self showNotice:Loc(@"Selected item is missing or unmounted.")];
+            NSBeep();
             return;
         }
-        if( IsArchiveItem(*valid_items.front(), m_Config) ) {
-            [self openArchiveInOwnerPanel:*valid_items.front()];
-            return;
+        const bool live_is_dir = S_ISDIR(st.st_mode);
+        single_live_is_dir = live_is_dir;
+        if( m_OwnerPanel != nil ) {
+            if( live_is_dir ) {
+                NSString *const ns_path = [NSString stringWithUTF8StdString:item.path];
+                const bool is_package = ns_path != nil && [NSWorkspace.sharedWorkspace isFilePackageAtPath:ns_path];
+                if( !is_package ) {
+                    [self openDirectoryInOwnerPanel:item];
+                    return;
+                }
+            }
+            else if( IsArchiveFilename(item.filename, m_Config) ) {
+                [self openArchiveInOwnerPanel:item];
+                return;
+            }
         }
     }
 
     NSMutableArray<NSURL *> *const urls = [NSMutableArray arrayWithCapacity:valid_items.size()];
     for( const CollectedItem *const item : valid_items ) {
+        const bool is_dir =
+            (valid_items.size() == 1 && single_live_is_dir.has_value()) ? *single_live_is_dir : item->is_dir;
         NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:item->path.c_str()
-                                                          isDirectory:item->is_dir
+                                                          isDirectory:is_dir
                                                         relativeToURL:nil];
         if( url != nil )
             [urls addObject:url];

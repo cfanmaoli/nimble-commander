@@ -409,6 +409,7 @@ public:
             switch( m_State ) {
                 case State::FieldStart:
                     if( b == kQuote ) {
+                        m_RowHasContent = true;
                         m_State = State::Quoted;
                     }
                     else if( b == m_Delimiter ) {
@@ -604,6 +605,7 @@ public:
             switch( m_State ) {
                 case State::FieldStart:
                     if( _u == static_cast<uint16_t>(kQuote) ) {
+                        m_RowHasContent = true;
                         m_State = State::Quoted;
                     }
                     else if( _u == m_Delimiter ) {
@@ -1328,6 +1330,8 @@ TableRow ParseTableRowBytes(std::span<const uint8_t> _row_bytes, const TableDial
                 }
                 else {
                     st = State::AfterQuoted;
+                    if( mb_guard && table_detail::IsMultiByteLead(_dialect.encoding, b) && i + 1 < n )
+                        ++i;
                 }
                 break;
 
@@ -1338,6 +1342,9 @@ TableRow ParseTableRowBytes(std::span<const uint8_t> _row_bytes, const TableDial
                 }
                 else if( b == table_detail::kCR || b == table_detail::kLF ) {
                     i = n;
+                }
+                else if( mb_guard && table_detail::IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
+                    ++i;
                 }
                 break;
         }
@@ -1596,6 +1603,10 @@ void TableDocument::StartBackgroundIndexing(std::function<void(const TableIndexP
         return;
     }
 
+    const std::lock_guard<std::mutex> thread_lock{m_IndexThreadMutex};
+    if( m_IndexThread.joinable() )
+        m_IndexThread.join();
+
     m_CancelFlag.store(false, std::memory_order_release);
     m_IndexThread = std::thread([this, on_progress = std::move(_on_progress)]() {
         const uint64_t file_size = m_Source->Size();
@@ -1651,6 +1662,10 @@ void TableDocument::StartBackgroundIndexing(std::function<void(const TableIndexP
             }
             const size_t want = static_cast<size_t>(std::min<uint64_t>(buf.size(), file_size - cursor));
             const auto got = m_Source->ReadAt(cursor, buf.data(), want);
+            if( m_CancelFlag.load(std::memory_order_acquire) ) {
+                cancelled = true;
+                break;
+            }
             if( !got || *got == 0 )
                 break;
 
@@ -1697,6 +1712,7 @@ void TableDocument::CancelBackgroundIndexing()
 
 void TableDocument::WaitForBackgroundIndexing()
 {
+    const std::lock_guard<std::mutex> lock{m_IndexThreadMutex};
     if( m_IndexThread.joinable() )
         m_IndexThread.join();
 }
@@ -1917,25 +1933,29 @@ std::shared_ptr<const TableRow> TableDocument::GetRawRow(uint64_t _raw_row_index
         uint64_t cursor = block_start + raw.size();
         std::vector<uint8_t> chunk_buf(262144);
         std::vector<uint8_t> cur_row;
+        auto emit_chunk_row = [&](uint64_t _s, uint64_t _e, size_t) {
+            const uint64_t len = std::min<uint64_t>(_e - _s, kMaxSingleRowBytes);
+            cur_row.resize(static_cast<size_t>(len));
+            if( const auto rr = m_Source->ReadAt(_s, cur_row.data(), cur_row.size()); rr ) {
+                auto parsed = std::make_shared<TableRow>(
+                    ParseTableRowBytes(std::span<const uint8_t>{cur_row.data(), *rr}, dialect, kDefaultMaxCellBytes));
+                for( const auto &c : parsed->cells )
+                    decoded.approx_bytes += c.size() + sizeof(std::string);
+                decoded.rows.push_back(std::move(parsed));
+            }
+            return decoded.rows.size() < expected_rows;
+        };
         while( cursor < read_end && decoded.rows.size() <= offset_in_block ) {
             const size_t want = static_cast<size_t>(std::min<uint64_t>(chunk_buf.size(), read_end - cursor));
             const auto res = m_Source->ReadAt(cursor, chunk_buf.data(), want);
             if( !res || *res == 0 )
                 break;
             const size_t rb = *res;
-            scanner.Feed(std::span<const uint8_t>{chunk_buf.data(), rb}, cursor, [&](uint64_t _s, uint64_t _e, size_t) {
-                const uint64_t len = std::min<uint64_t>(_e - _s, kMaxSingleRowBytes);
-                cur_row.resize(static_cast<size_t>(len));
-                if( const auto rr = m_Source->ReadAt(_s, cur_row.data(), cur_row.size()); rr ) {
-                    auto parsed = std::make_shared<TableRow>(ParseTableRowBytes(
-                        std::span<const uint8_t>{cur_row.data(), *rr}, dialect, kDefaultMaxCellBytes));
-                    for( const auto &c : parsed->cells )
-                        decoded.approx_bytes += c.size() + sizeof(std::string);
-                    decoded.rows.push_back(std::move(parsed));
-                }
-                return decoded.rows.size() < expected_rows;
-            });
+            scanner.Feed(std::span<const uint8_t>{chunk_buf.data(), rb}, cursor, emit_chunk_row);
             cursor += rb;
+        }
+        if( decoded.rows.size() < expected_rows && cursor >= file_size ) {
+            scanner.FinishEOF(file_size, emit_chunk_row);
         }
     }
 

@@ -9,6 +9,7 @@
 #include <Config/Json.h>
 #include <Base/dispatch_cpp.h>
 #include <Utility/PathManip.h>
+#include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/NativeVFSHostInstance.h>
 
 namespace nc::panel {
@@ -70,7 +71,8 @@ ControllerStateJSONDecoder::ControllerStateJSONDecoder(const utility::NativeFSMa
 static void LoadHomeDirectory(PanelController *_panel)
 {
     const auto context = std::make_shared<DirectoryChangeRequest>();
-    context->VFS = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
+    if( NCAppDelegate.me != nil )
+        context->VFS = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
     context->PerformAsynchronous = true;
     context->RequestedDirectory = base::CommonPaths::Home();
     [_panel GoToDirWithContext:context];
@@ -106,7 +108,7 @@ static void RecoverSavedPathAtVFSAsync(const VFSHostPtr &_host, const std::strin
             // in case if everyone fails we will fallback to Home Directory on native
             // VFS.
             const auto fs_path = std::filesystem::path{EnsureNoTrailingSlash(_path)};
-            if( fs_path.has_parent_path() ) {
+            if( fs_path.has_parent_path() && fs_path.parent_path() != fs_path ) {
                 const auto upper_dir = fs_path.parent_path().native();
                 dispatch_to_main_queue([_host, upper_dir, weak_panel, req_epoch] {
                     PanelController *const pc = weak_panel;
@@ -171,7 +173,7 @@ void ControllerStateJSONDecoder::RecoverSavedContentSync(const PersistentLocatio
             // in case if everyone fails we will fallback to Home Directory on native VFS.
             const auto fs_path = std::filesystem::path{EnsureNoTrailingSlash(path)};
 
-            if( fs_path.has_parent_path() ) {
+            if( fs_path.has_parent_path() && fs_path.parent_path() != fs_path ) {
                 const auto upper_dir = fs_path.parent_path().native();
                 dispatch_or_run_in_main_queue([=] { RecoverSavedPathAtVFSAsync(host, upper_dir, _panel); });
             }

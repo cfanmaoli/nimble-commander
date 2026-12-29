@@ -16,6 +16,7 @@
 @property(nonatomic, readonly) bool hasSupportedShell;
 - (void)focusTerminal;
 - (void)changeWorkingDirectory:(const std::string &)_new_dir;
+- (void)forceChangeWorkingDirectory:(const std::string &)_directory;
 - (void)feedShellWithInput:(const std::string &)_input;
 - (void)runPasteMenu:(const std::vector<std::string> &)_strings;
 - (void)execute:(const char *)_binary_name at:(const char *)_binary_dir parameters:(const char *)_params;

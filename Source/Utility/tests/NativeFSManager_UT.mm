@@ -10,6 +10,10 @@
 
 #define PREFIX "nc::utility::NativeFSManager "
 
+namespace nc::utility {
+bool VolumePathsMatch(std::string_view _a, std::string_view _b) noexcept;
+}
+
 namespace {
 
 using nc::utility::NativeFileSystemInfo;
@@ -131,6 +135,44 @@ TEST_CASE(PREFIX "MatchesDiskIdentity enforces BSD name and volume UUID validati
     CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "", "", true));
     CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity("disk4s1", "disk4s1", "UUID-1", "UUID-2", true));
     CHECK_FALSE(NativeFSManagerImpl::MatchesDiskIdentity(std::nullopt, "", std::nullopt, std::nullopt, true));
+}
+
+TEST_CASE(PREFIX "VolumePathsMatch normalizes Unicode NFC/NFD, trailing slashes, and symlinks")
+{
+    using nc::utility::VolumePathsMatch;
+
+    // Exact paths and trailing slashes.
+    CHECK(VolumePathsMatch("/Volumes/Share", "/Volumes/Share"));
+    CHECK(VolumePathsMatch("/Volumes/Share/", "/Volumes/Share"));
+    CHECK(VolumePathsMatch("/Volumes/Share///", "/Volumes/Share/"));
+    CHECK(VolumePathsMatch("/", "/"));
+    CHECK(VolumePathsMatch("/", "///"));
+
+    // Unicode NFC vs NFD decomposition (Latin accented and Hangul syllables).
+    CHECK(VolumePathsMatch("/Volumes/Caf\xc3\xa9", "/Volumes/Cafe\xcc\x81"));
+    CHECK(VolumePathsMatch("/Volumes/Caf\xc3\xa9/", "/Volumes/Cafe\xcc\x81"));
+    CHECK(VolumePathsMatch("/Volumes/\xed\x95\x9c\xea\xb8\x80",
+                           "/Volumes/\xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab\xe1\x84\x80\xe1\x85\xb3\xe1\x86\xaf"));
+
+    // Symlinked prefix (/var -> /private/var), including combined symlink + NFC/NFD.
+    CHECK(VolumePathsMatch("/var", "/private/var"));
+    CHECK(VolumePathsMatch("/var/", "/private/var"));
+    CHECK(VolumePathsMatch("/var/tmp/Caf\xc3\xa9", "/private/var/tmp/Cafe\xcc\x81"));
+
+    const TempTestDir tmp_dir;
+    const auto real_dir = tmp_dir.directory / "Caf\xc3\xa9";
+    const auto link_dir = tmp_dir.directory / "cafe_link";
+    std::filesystem::create_directory(real_dir);
+    std::filesystem::create_directory_symlink(real_dir, link_dir);
+    CHECK(VolumePathsMatch(link_dir.native(), (tmp_dir.directory / "Cafe\xcc\x81").native()));
+
+    // Mismatched and empty paths must fail.
+    CHECK_FALSE(VolumePathsMatch("/Volumes/ShareA", "/Volumes/ShareB"));
+    CHECK_FALSE(VolumePathsMatch("/Volumes/Share", "/Volumes/Share2"));
+    CHECK_FALSE(VolumePathsMatch("/", "/Volumes/Share"));
+    CHECK_FALSE(VolumePathsMatch("", ""));
+    CHECK_FALSE(VolumePathsMatch("", "/"));
+    CHECK_FALSE(VolumePathsMatch("/Volumes/Share", ""));
 }
 
 TEST_CASE(PREFIX "EjectVolumeContainingPath is safe when NativeFSManagerImpl is destroyed immediately")

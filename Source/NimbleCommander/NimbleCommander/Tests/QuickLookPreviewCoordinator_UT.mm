@@ -1189,6 +1189,16 @@ TEST_CASE("NCPanelQLPanelAdaptor supports standalone folder brief info, package 
         CHECK(folder_view.hidden);
         CHECK([overlay valueForKey:@"m_Viewer"] == nil);
 
+        // 2b. Standalone root "/" (where FetchSingleItemListing fails) falls back to ::stat("/") and renders folder
+        // brief info cleanly instead of failing in Viewer.
+        [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, "/"} forPanel:nil];
+        CHECK([panel.title isEqualToString:@"/"]);
+        CHECK_FALSE(folder_view.hidden);
+        CHECK(ql_view.hidden);
+        CHECK([overlay valueForKey:@"m_Viewer"] == nil);
+        NSTextField *const root_status_label = [overlay valueForKey:@"m_StatusLabel"];
+        CHECK((root_status_label == nil || root_status_label.hidden));
+
         // 3. Explicit status message clears active preview views and displays the message + title.
         [adaptor showStatusMessage:@"Item is missing from disk." title:@"gone.txt"];
         CHECK([panel.title isEqualToString:@"gone.txt"]);

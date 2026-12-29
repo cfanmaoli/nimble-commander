@@ -245,7 +245,6 @@ private:
     void RunInitialSyncScan();
     void RefreshHeaderAndColumnSamples();
     std::shared_ptr<const TableRow> GetRawRow(uint64_t _raw_row_index) const;
-    std::shared_ptr<const DecodedBlock> LoadBlockLockedOrRead(uint64_t _block_index) const;
     std::vector<uint8_t> ReadRawRowBytes(uint64_t _raw_row_index) const;
 
     std::shared_ptr<TableByteSource> m_Source;
@@ -276,6 +275,7 @@ private:
 
     // Background indexing worker state.
     std::atomic<bool> m_CancelFlag{false};
+    std::mutex m_IndexThreadMutex;
     std::thread m_IndexThread;
 };
 

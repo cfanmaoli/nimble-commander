@@ -440,7 +440,15 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     m_StatusLabel.hidden = false;
 }
 
-- (void)showFolderBriefInfoForItem:(const VFSListingItem &)_item
+- (void)showFolderBriefInfoForPath:(const std::string &)_path
+                              host:(const VFSHostPtr &)_host
+                              name:(const std::string &)_name
+                             mtime:(time_t)_mtime
+                             btime:(time_t)_btime
+                              mode:(mode_t)_mode
+                     symlinkTarget:(const std::string &)_symlink_target
+                    calculatedSize:(std::optional<uint64_t>)_calculated_size
+                   calculatingSize:(bool)_calculating_size
                              panel:(PanelController *)_panel
                    rapidNavigation:(bool)_rapid_navigation
 {
@@ -456,43 +464,30 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         [prev_panel cancelPreviewSizeCalculation];
     m_FolderPanel = _panel;
 
-    const std::string path = _item.Path();
-    const VFSHostPtr &host = _item.Host();
     const unsigned long data_generation = _panel != nil ? _panel.dataGeneration : 0;
     const bool show_hidden = _panel != nil ? _panel.data.HardFiltering().show_hidden : true;
     const bool should_debounce = _rapid_navigation || !m_FolderPath.empty();
     const bool is_new_folder =
-        (path != m_FolderPath || host != m_FolderHost.lock() || data_generation != m_FolderDataGeneration);
-
-    std::optional<uint64_t> calculated_size;
-    if( _panel != nil && &_panel.data.Listing() == _item.Listing().get() ) {
-        const auto &vd = _panel.data.VolatileDataAtRawPosition(_item.Index());
-        if( vd.is_size_calculated() )
-            calculated_size = vd.size;
-    }
-
-    if( _panel != nil && is_new_folder )
-        [_panel calculateSizeForPreviewedItem:_item debounce:should_debounce force:false];
+        (_path != m_FolderPath || _host != m_FolderHost.lock() || data_generation != m_FolderDataGeneration);
 
     nc::panel::FolderBriefInfo info;
-    info.name = _item.Filename();
-    info.path = path;
-    if( _item.HasSymlink() )
-        info.symlink_target = _item.Symlink();
-    info.is_native = host->IsNativeFS();
-    info.mtime = _item.MTime();
-    info.btime = _item.BTime();
-    info.mode = _item.UnixMode();
-    info.calculated_size = calculated_size;
-    info.calculating_size = _panel != nil && [_panel isCalculatingSizeForItem:_item];
+    info.name = _name;
+    info.path = _path;
+    info.symlink_target = _symlink_target;
+    info.is_native = _host->IsNativeFS();
+    info.mtime = _mtime;
+    info.btime = _btime;
+    info.mode = _mode;
+    info.calculated_size = _calculated_size;
+    info.calculating_size = _calculating_size;
 
     [m_FolderView updateWithInfo:info];
 
     if( !is_new_folder && show_hidden == m_FolderShowHidden )
         return;
 
-    m_FolderPath = path;
-    m_FolderHost = host;
+    m_FolderPath = _path;
+    m_FolderHost = _host;
     m_FolderDataGeneration = data_generation;
     m_FolderShowHidden = show_hidden;
     const uint64_t ticket = m_FolderTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
@@ -501,11 +496,17 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     __weak NCPanelQLOverlay *weak_self = self;
     const auto closed = m_Closed;
     const auto ticket_ref = m_FolderTicket;
-    auto load_contents = [weak_self, closed, ticket_ref, host, path, show_hidden, ticket] {
+    const std::string path = _path;
+    const VFSHostWeakPtr host_weak = _host;
+    auto load_contents = [weak_self, closed, ticket_ref, host_weak, path, show_hidden, ticket] {
         const auto is_cancelled = [&] {
             return closed->load(std::memory_order_acquire) || ticket != ticket_ref->load(std::memory_order_acquire);
         };
         if( is_cancelled() )
+            return;
+
+        const auto host = host_weak.lock();
+        if( !host )
             return;
 
         auto contents = nc::panel::CollectFolderDirectContents(*host, path, show_hidden, 15, is_cancelled);
@@ -526,6 +527,42 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         dispatch_after(g_FolderContentsDebounceDelay, q, std::move(load_contents));
     else
         dispatch_async(q, std::move(load_contents));
+}
+
+- (void)showFolderBriefInfoForItem:(const VFSListingItem &)_item
+                             panel:(PanelController *)_panel
+                   rapidNavigation:(bool)_rapid_navigation
+{
+    const std::string path = _item.Path();
+    const VFSHostPtr &host = _item.Host();
+    const unsigned long data_generation = _panel != nil ? _panel.dataGeneration : 0;
+    const bool should_debounce = _rapid_navigation || !m_FolderPath.empty();
+    const bool is_new_folder =
+        (path != m_FolderPath || host != m_FolderHost.lock() || data_generation != m_FolderDataGeneration);
+
+    std::optional<uint64_t> calculated_size;
+    if( _panel != nil && &_panel.data.Listing() == _item.Listing().get() ) {
+        const auto &vd = _panel.data.VolatileDataAtRawPosition(_item.Index());
+        if( vd.is_size_calculated() )
+            calculated_size = vd.size;
+    }
+
+    if( _panel != nil && is_new_folder )
+        [_panel calculateSizeForPreviewedItem:_item debounce:should_debounce force:false];
+
+    const bool calculating_size = _panel != nil && [_panel isCalculatingSizeForItem:_item];
+    const std::string symlink_target = _item.HasSymlink() ? std::string{_item.Symlink()} : std::string{};
+    [self showFolderBriefInfoForPath:path
+                                host:host
+                                name:std::string{_item.Filename()}
+                               mtime:_item.MTime()
+                               btime:_item.BTime()
+                                mode:_item.UnixMode()
+                       symlinkTarget:symlink_target
+                      calculatedSize:calculated_size
+                     calculatingSize:calculating_size
+                               panel:_panel
+                     rapidNavigation:_rapid_navigation];
 }
 
 - (void)revealViewerLoadingLabelLater:(uint64_t)_request
@@ -816,6 +853,23 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
                     return;
                 }
                 use_ql_directly = true;
+            }
+        }
+        else if( _path.Path() == "/" ) {
+            struct stat st{};
+            if( ::stat("/", &st) == 0 && S_ISDIR(st.st_mode) ) {
+                [self showFolderBriefInfoForPath:"/"
+                                            host:_path.Host()
+                                            name:"/"
+                                           mtime:st.st_mtimespec.tv_sec
+                                           btime:st.st_birthtimespec.tv_sec
+                                            mode:st.st_mode
+                                   symlinkTarget:{}
+                                  calculatedSize:std::nullopt
+                                 calculatingSize:false
+                                           panel:nil
+                                 rapidNavigation:rapid_navigation];
+                return;
             }
         }
         if( PanelController *const prev_panel = m_FolderPanel ) {

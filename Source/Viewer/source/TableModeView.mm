@@ -73,19 +73,38 @@ NSString *EncodingDisplayName(TableEncoding _enc)
     return @"UTF-8";
 }
 
+struct DisplayCellMatch {
+    size_t byte_offset = 0;
+    size_t byte_length = 0;
+    bool is_active = false;
+};
+
 // Replaces line breaks with visible return glyph and caps raw length for fast single-line CoreText drawing.
 struct DisplayCellText {
     NSString *ns_text = @"";
     std::string utf8_display;
     bool has_newline = false;
     bool length_capped = false;
+    std::vector<DisplayCellMatch> display_matches;
 };
 
-DisplayCellText PrepareSingleLineDisplayText(const std::string &_raw)
+DisplayCellText PrepareSingleLineDisplayText(const std::string &_raw,
+                                             const std::vector<TableCellMatchRange> *_raw_matches = nullptr,
+                                             const TableCellMatchRange *_active_raw_match = nullptr)
 {
     DisplayCellText out;
     if( _raw.empty() )
         return out;
+
+    const bool want_map = (_raw_matches != nullptr && !_raw_matches->empty());
+    std::vector<size_t> raw_bounds;
+    std::vector<size_t> disp_bounds;
+    if( want_map ) {
+        raw_bounds.reserve(std::min<size_t>(_raw.size(), kMaxDrawCellChars) + 2);
+        disp_bounds.reserve(std::min<size_t>(_raw.size(), kMaxDrawCellChars) + 2);
+        raw_bounds.push_back(0);
+        disp_bounds.push_back(0);
+    }
 
     std::string buf;
     buf.reserve(std::min<size_t>(_raw.size(), kMaxDrawCellChars * 3));
@@ -102,6 +121,10 @@ DisplayCellText PrepareSingleLineDisplayText(const std::string &_raw)
                 buf.append(" \xE2\x86\xB5 "); // " ↵ "
                 codepoints += 3;
             }
+            if( want_map ) {
+                raw_bounds.push_back(i);
+                disp_bounds.push_back(buf.size());
+            }
             continue;
         }
         if( ch == '\t' ) {
@@ -109,6 +132,10 @@ DisplayCellText PrepareSingleLineDisplayText(const std::string &_raw)
             if( codepoints < kMaxDrawCellChars ) {
                 buf.push_back(' ');
                 ++codepoints;
+            }
+            if( want_map ) {
+                raw_bounds.push_back(i);
+                disp_bounds.push_back(buf.size());
             }
             continue;
         }
@@ -130,6 +157,35 @@ DisplayCellText PrepareSingleLineDisplayText(const std::string &_raw)
         buf.append(_raw.data() + i, seq_len);
         i += seq_len;
         ++codepoints;
+        if( want_map ) {
+            raw_bounds.push_back(i);
+            disp_bounds.push_back(buf.size());
+        }
+    }
+
+    if( want_map && raw_bounds.size() >= 2 ) {
+        out.display_matches.reserve(_raw_matches->size());
+        const size_t raw_limit = raw_bounds.back();
+        for( const auto &m : *_raw_matches ) {
+            if( m.byte_length == 0 || m.byte_offset >= raw_limit )
+                continue;
+            const size_t raw_s = m.byte_offset;
+            const size_t raw_e = m.byte_offset + m.byte_length;
+            const auto it_s = std::upper_bound(raw_bounds.begin(), raw_bounds.end(), raw_s);
+            const size_t idx_s = (it_s > raw_bounds.begin()) ? static_cast<size_t>((it_s - raw_bounds.begin()) - 1) : 0;
+            const size_t disp_s = disp_bounds[idx_s];
+
+            const auto it_e = std::lower_bound(raw_bounds.begin(), raw_bounds.end(), raw_e);
+            const size_t disp_e = (it_e == raw_bounds.end())
+                                      ? disp_bounds.back()
+                                      : disp_bounds[static_cast<size_t>(it_e - raw_bounds.begin())];
+            if( disp_e > disp_s ) {
+                const bool is_active =
+                    (_active_raw_match != nullptr && _active_raw_match->byte_offset == m.byte_offset &&
+                     _active_raw_match->byte_length == m.byte_length);
+                out.display_matches.push_back({disp_s, disp_e - disp_s, is_active});
+            }
+        }
     }
 
     out.utf8_display = std::move(buf);
@@ -180,8 +236,7 @@ bool DrawCoreTextCell(CGContextRef _ctx,
                       CGFloat _descent,
                       NSRect _rect,
                       bool _right_align,
-                      const std::vector<TableCellMatchRange> *_matches,
-                      const TableCellMatchRange *_active_match,
+                      const std::vector<DisplayCellMatch> *_matches,
                       NSColor *_match_bg,
                       NSColor *_active_match_bg)
 {
@@ -232,9 +287,7 @@ bool DrawCoreTextCell(CGContextRef _ctx,
             const CGFloat x0 = draw_x + CTLineGetOffsetForStringIndex(draw_line, idx0, nullptr);
             const CGFloat x1 = draw_x + CTLineGetOffsetForStringIndex(draw_line, idx1, nullptr);
             if( x1 > x0 + 0.5 ) {
-                const bool is_active = (_active_match != nullptr && _active_match->byte_offset == m.byte_offset &&
-                                        _active_match->byte_length == m.byte_length);
-                NSColor *const fill = is_active ? _active_match_bg : _match_bg;
+                NSColor *const fill = m.is_active ? _active_match_bg : _match_bg;
                 CGContextSetFillColorWithColor(_ctx, fill.CGColor);
                 CGContextFillRect(_ctx, CGRectMake(x0, hl_y, x1 - x0, hl_h));
             }
@@ -290,6 +343,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 - (void)reloadGeometryForDocument;
 - (void)rebuildFontsAndTheme;
 - (void)resetScrollAndSelection;
+- (void)clampOrClearSelection;
+- (void)clearSelection;
 - (void)clampScrollAndSyncScrollbars;
 - (void)scrollToDisplayRow:(uint64_t)_display_row;
 - (void)scrollToVerticalFraction:(double)_fraction;
@@ -509,12 +564,43 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     m_ColOffsets[m_ColWidths.size()] = x;
 }
 
+- (void)clearSelection
+{
+    m_HasSelection = false;
+    m_AnchorCell = {0, 0};
+    m_ActiveCell = {0, 0};
+}
+
+- (void)clampOrClearSelection
+{
+    const uint64_t rows = m_Owner.displayRowCountInternal;
+    const size_t cols = m_ColWidths.size();
+    if( rows == 0 || cols == 0 ) {
+        m_HasSelection = false;
+        m_AnchorCell = {0, 0};
+        m_ActiveCell = {0, 0};
+        return;
+    }
+    if( m_HasSelection && (m_AnchorCell.row >= rows || m_ActiveCell.row >= rows || m_AnchorCell.col >= cols ||
+                           m_ActiveCell.col >= cols) ) {
+        m_HasSelection = false;
+        m_AnchorCell = {0, 0};
+        m_ActiveCell = {0, 0};
+        return;
+    }
+    if( !m_HasSelection ) {
+        m_AnchorCell = {0, 0};
+        m_ActiveCell = {0, 0};
+    }
+}
+
 - (void)reloadGeometryForDocument
 {
     const auto doc = m_Owner.currentDocument;
     if( !doc ) {
         m_ColWidths.clear();
         m_ColOffsets.assign(1, 0.0);
+        [self clampOrClearSelection];
         [self updateGutterWidth];
         [self clampScrollAndSyncScrollbars];
         [self setNeedsDisplay:true];
@@ -538,6 +624,7 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     }
 
     [self rebuildColumnOffsets];
+    [self clampOrClearSelection];
     [self updateGutterWidth];
     [self clampScrollAndSyncScrollbars];
     [self setNeedsDisplay:true];
@@ -763,6 +850,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 
 - (void)selectCell:(nc::viewer::TableCellCoord)_cell
 {
+    if( const auto doc = m_Owner.currentDocument; doc && m_ColWidths.size() < doc->ColumnCount() )
+        [self reloadGeometryForDocument];
     const uint64_t rows = m_Owner.displayRowCountInternal;
     if( rows == 0 || m_ColWidths.empty() ) {
         m_HasSelection = false;
@@ -782,6 +871,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 
 - (void)selectRangeFrom:(nc::viewer::TableCellCoord)_from to:(nc::viewer::TableCellCoord)_to
 {
+    if( const auto doc = m_Owner.currentDocument; doc && m_ColWidths.size() < doc->ColumnCount() )
+        [self reloadGeometryForDocument];
     const uint64_t rows = m_Owner.displayRowCountInternal;
     if( rows == 0 || m_ColWidths.empty() ) {
         m_HasSelection = false;
@@ -992,6 +1083,7 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     if( !hit_row || m_ColWidths.empty() )
         return;
 
+    [self clampOrClearSelection];
     const bool shift = (_event.modifierFlags & NSEventModifierFlagShift) != 0;
     if( pt.x < m_GutterWidth ) {
         m_DragMode = DragMode::SelectRows;
@@ -1047,9 +1139,10 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     if( total_rows == 0 || m_ColWidths.empty() )
         return;
 
-    const double clamped_y = std::clamp(static_cast<double>(pt.y),
-                                        static_cast<double>(nc::viewer::table_view_detail::kHeaderHeight),
-                                        static_cast<double>(self.bounds.size.height) - 1.0);
+    const NSRect bounds = self.bounds;
+    const double min_y = static_cast<double>(nc::viewer::table_view_detail::kHeaderHeight);
+    const double max_y = std::max(min_y, static_cast<double>(bounds.size.height) - 1.0);
+    const double clamped_y = std::clamp(static_cast<double>(pt.y), min_y, max_y);
     const auto row = [self displayRowAtCanvasY:clamped_y].value_or(total_rows - 1);
 
     if( m_DragMode == DragMode::SelectRows ) {
@@ -1061,9 +1154,9 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     }
 
     if( m_DragMode == DragMode::SelectCells ) {
-        const double clamped_x = std::clamp(static_cast<double>(pt.x),
-                                            static_cast<double>(m_GutterWidth) + 1.0,
-                                            static_cast<double>(self.bounds.size.width) - 1.0);
+        const double min_x = static_cast<double>(m_GutterWidth) + 1.0;
+        const double max_x = std::max(min_x, static_cast<double>(bounds.size.width) - 1.0);
+        const double clamped_x = std::clamp(static_cast<double>(pt.x), min_x, max_x);
         const size_t col = [self columnAtCanvasX:clamped_x].value_or(m_ColWidths.size() - 1);
         m_ActiveCell = {row, col};
         [self scrollCellIntoView:m_ActiveCell];
@@ -1115,8 +1208,12 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         [self setNeedsDisplay:true];
     };
 
-    const uint64_t cur_r = m_HasSelection ? m_ActiveCell.row : m_TopRow;
-    const size_t cur_c = m_HasSelection ? m_ActiveCell.col : 0;
+    const bool valid_selection = m_HasSelection && m_ActiveCell.row < rows && m_ActiveCell.col < cols &&
+                                 m_AnchorCell.row < rows && m_AnchorCell.col < cols;
+    if( m_HasSelection && !valid_selection )
+        [self clampOrClearSelection];
+    const uint64_t cur_r = valid_selection ? m_ActiveCell.row : std::min(m_TopRow, rows - 1);
+    const size_t cur_c = valid_selection ? m_ActiveCell.col : 0;
     const uint64_t page_rows = std::max<uint64_t>(
         1, static_cast<uint64_t>(std::floor([self dataViewportHeight] / static_cast<double>(m_RowHeight))));
 
@@ -1174,18 +1271,26 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 {
     std::vector<std::vector<std::string>> out;
     const auto doc = m_Owner.currentDocument;
-    if( !doc || !m_HasSelection || m_Owner.displayRowCountInternal == 0 || m_ColWidths.empty() )
+    const uint64_t total_rows = m_Owner.displayRowCountInternal;
+    const size_t total_cols = m_ColWidths.size();
+    if( !doc || !m_HasSelection || total_rows == 0 || total_cols == 0 )
         return out;
 
-    const uint64_t r0 = std::min(m_AnchorCell.row, m_ActiveCell.row);
-    const uint64_t r1 = std::min(std::max(m_AnchorCell.row, m_ActiveCell.row), m_Owner.displayRowCountInternal - 1);
-    const size_t c0 = std::min(m_AnchorCell.col, m_ActiveCell.col);
-    const size_t c1 = std::min(std::max(m_AnchorCell.col, m_ActiveCell.col), m_ColWidths.size() - 1);
+    const uint64_t max_row = total_rows - 1;
+    const size_t max_col = total_cols - 1;
+    const uint64_t r0 = std::min(std::min(m_AnchorCell.row, m_ActiveCell.row), max_row);
+    const uint64_t r1 = std::min(std::max(m_AnchorCell.row, m_ActiveCell.row), max_row);
+    const size_t c0 = std::min(std::min(m_AnchorCell.col, m_ActiveCell.col), max_col);
+    const size_t c1 = std::min(std::max(m_AnchorCell.col, m_ActiveCell.col), max_col);
+    if( r0 > r1 || c0 > c1 )
+        return out;
 
     const size_t sel_cols = c1 - c0 + 1;
     const uint64_t max_rows =
         std::max<uint64_t>(1, nc::viewer::table_view_detail::kMaxCopyCells / std::max<size_t>(1, sel_cols));
     const uint64_t actual_r1 = std::min(r1, r0 + max_rows - 1);
+    if( actual_r1 < r0 )
+        return out;
 
     out.reserve(static_cast<size_t>(actual_r1 - r0 + 1));
     for( uint64_t dr = r0; dr <= actual_r1; ++dr ) {
@@ -1316,7 +1421,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 - (void)onMenuCopyCell:(id) [[maybe_unused]] _sender
 {
     const auto doc = m_Owner.currentDocument;
-    if( !doc || !m_HasSelection )
+    if( !doc || !m_HasSelection || m_ActiveCell.row >= m_Owner.displayRowCountInternal ||
+        m_ActiveCell.col >= m_ColWidths.size() )
         return;
     const std::string text = doc->GetFullCellText([m_Owner dataRowForDisplayRow:m_ActiveCell.row], m_ActiveCell.col);
     [self writeStringToPasteboard:[NSString stringWithUTF8StdString:text] ?: @""];
@@ -1330,7 +1436,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 - (void)onMenuCopyRow:(id) [[maybe_unused]] _sender
 {
     const auto doc = m_Owner.currentDocument;
-    if( !doc || !m_HasSelection )
+    if( !doc || !m_HasSelection || m_ActiveCell.row >= m_Owner.displayRowCountInternal ||
+        m_ActiveCell.col >= m_ColWidths.size() )
         return;
     const auto row = doc->GetDataRow([m_Owner dataRowForDisplayRow:m_ActiveCell.row]);
     if( !row )
@@ -1466,17 +1573,18 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         }
 
         if( _row && _col < _row->cells.size() && !_row->cells[_col].empty() ) {
-            const auto disp = PrepareSingleLineDisplayText(_row->cells[_col]);
-            std::vector<nc::viewer::TableCellMatchRange> cell_matches;
+            std::vector<nc::viewer::TableCellMatchRange> raw_matches;
             nc::viewer::TableCellMatchRange active_range{};
             const nc::viewer::TableCellMatchRange *active_ptr = nullptr;
             if( !search_query.empty() ) {
-                cell_matches = nc::viewer::FindCellMatches(disp.utf8_display, search_query, search_cs, search_rx);
+                raw_matches = nc::viewer::FindCellMatches(_row->cells[_col], search_query, search_cs, search_rx);
                 if( active_search_match && active_search_match->row == _dr && active_search_match->col == _col ) {
                     active_range = {active_search_match->byte_offset, active_search_match->byte_length};
                     active_ptr = &active_range;
                 }
             }
+            const auto disp = PrepareSingleLineDisplayText(
+                _row->cells[_col], raw_matches.empty() ? nullptr : &raw_matches, active_ptr);
             const NSRect text_rect =
                 NSMakeRect(_x + kCellHorizPadding, _y, std::max<CGFloat>(0.0, _w - kCellHorizPadding * 2.0), rh);
             DrawCoreTextCell(ctx,
@@ -1488,8 +1596,7 @@ bool DrawCoreTextCell(CGContextRef _ctx,
                              m_Descent,
                              text_rect,
                              doc->IsColumnNumeric(_col),
-                             cell_matches.empty() ? nullptr : &cell_matches,
-                             active_ptr,
+                             disp.display_matches.empty() ? nullptr : &disp.display_matches,
                              match_bg,
                              active_match_bg);
         }
@@ -1586,19 +1693,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         const std::string num_utf8 = std::to_string(dr + 1);
         NSString *const num_str = [NSString stringWithUTF8StdString:num_utf8] ?: @"";
         const NSRect num_rect = NSMakeRect(4.0, y, std::max<CGFloat>(0.0, m_GutterWidth - 10.0), rh);
-        DrawCoreTextCell(ctx,
-                         num_str,
-                         num_utf8,
-                         m_Font,
-                         gutter_text_color,
-                         m_Ascent,
-                         m_Descent,
-                         num_rect,
-                         true,
-                         nullptr,
-                         nullptr,
-                         nil,
-                         nil);
+        DrawCoreTextCell(
+            ctx, num_str, num_utf8, m_Font, gutter_text_color, m_Ascent, m_Descent, num_rect, true, nullptr, nil, nil);
         CGContextSetFillColorWithColor(ctx, grid_color.CGColor);
         CGContextFillRect(ctx, CGRectMake(0.0, y + rh - hairline, m_GutterWidth, hairline));
     }
@@ -1623,19 +1719,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         NSString *const title_ns = [NSString stringWithUTF8StdString:title] ?: @"";
         const NSRect hrect = NSMakeRect(
             _x + kCellHorizPadding, 0.0, std::max<CGFloat>(0.0, _w - kCellHorizPadding * 2.0), kHeaderHeight);
-        DrawCoreTextCell(ctx,
-                         title_ns,
-                         title,
-                         m_HeaderFont,
-                         text_color,
-                         h_ascent,
-                         h_descent,
-                         hrect,
-                         false,
-                         nullptr,
-                         nullptr,
-                         nil,
-                         nil);
+        DrawCoreTextCell(
+            ctx, title_ns, title, m_HeaderFont, text_color, h_ascent, h_descent, hrect, false, nullptr, nil, nil);
         CGContextSetFillColorWithColor(ctx, header_sep_color.CGColor);
         CGContextFillRect(ctx, CGRectMake(_x + _w - hairline, 3.0, hairline, kHeaderHeight - 6.0));
     };
@@ -1672,7 +1757,6 @@ bool DrawCoreTextCell(CGContextRef _ctx,
                      h_descent,
                      NSMakeRect(4.0, 0.0, std::max<CGFloat>(0.0, m_GutterWidth - 10.0), kHeaderHeight),
                      true,
-                     nullptr,
                      nullptr,
                      nil,
                      nil);
@@ -1741,10 +1825,14 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 
     void (^m_OnRequestModeSwitch)(nc::viewer::ViewMode);
     void (^m_OnFooterPositionChanged)(NSString *);
+    void (^m_OnSearchResultsChanged)(size_t, size_t, bool, bool, NSString *);
+    void (^m_PendingSearchCompletion)(size_t, size_t, bool, bool, NSString *);
+    bool m_PendingSearchSelectFirst;
 }
 
 @synthesize onRequestModeSwitch = m_OnRequestModeSwitch;
 @synthesize onFooterPositionChanged = m_OnFooterPositionChanged;
+@synthesize onSearchResultsChanged = m_OnSearchResultsChanged;
 @synthesize detailBarVisible = m_DetailBarVisible;
 
 - (void)setOnFooterPositionChanged:(void (^)(NSString *))_callback
@@ -1766,6 +1854,7 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         m_SearchTotalMatches = 0;
         m_SearchCapped = false;
         m_CurrentSearchIndex = 0;
+        m_PendingSearchSelectFirst = false;
         m_OpenGeneration = 0;
         m_QueryGeneration = 0;
         m_SearchGeneration = 0;
@@ -2038,6 +2127,19 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     [self applyTheme];
 }
 
+- (void)retireDocumentAsync
+{
+    if( !m_Document )
+        return;
+    auto retired = std::move(m_Document);
+    m_Document.reset();
+    retired->CancelBackgroundIndexing();
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), [doc = std::move(retired)]() mutable {
+        doc->WaitForBackgroundIndexing();
+        doc.reset();
+    });
+}
+
 - (void)cancelBackgroundWork
 {
     ++m_OpenGeneration;
@@ -2048,16 +2150,14 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         m_QueryCancel->store(true, std::memory_order_release);
     if( m_SearchCancel )
         m_SearchCancel->store(true, std::memory_order_release);
-    if( m_Document ) {
-        m_Document->CancelBackgroundIndexing();
-        m_Document->WaitForBackgroundIndexing();
-    }
+    m_PendingSearchCompletion = nil;
+    m_PendingSearchSelectFirst = false;
+    [self retireDocumentAsync];
 }
 
 - (void)attachToNewFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
 {
     [self cancelBackgroundWork];
-    m_Document.reset();
     m_Source.reset();
     m_ErrorMessage = nil;
     m_SortSpec = {};
@@ -2092,11 +2192,12 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 
 - (void)openCurrentSourceWithDialect:(std::optional<nc::viewer::TableDialect>)_override
 {
-    if( m_Document ) {
-        m_Document->CancelBackgroundIndexing();
-        m_Document->WaitForBackgroundIndexing();
-        m_Document.reset();
-    }
+    ++m_QueryGeneration;
+    if( m_QueryCancel )
+        m_QueryCancel->store(true, std::memory_order_release);
+    const bool had_search = !m_SearchQuery.empty();
+    [self clearSearchMatchesPreservingQuery];
+    [self retireDocumentAsync];
     ++m_OpenGeneration;
     const uint64_t open_gen = m_OpenGeneration;
 
@@ -2106,11 +2207,12 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     m_ViewRows.clear();
     m_QueryBusy = false;
     m_QueryBusyText = nil;
-    [self clearSearchInternal];
 
     if( !m_Source ) {
         [m_Canvas resetScrollAndSelection];
         [self updateStatusLabel];
+        if( had_search && m_OnSearchResultsChanged )
+            m_OnSearchResultsChanged(0, 0, false, false, nil);
         return;
     }
 
@@ -2119,6 +2221,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         m_ErrorMessage = nc::viewer::localizable::TableStatusErrorTitle();
         [m_Canvas resetScrollAndSelection];
         [self updateStatusLabel];
+        if( had_search && m_OnSearchResultsChanged )
+            m_OnSearchResultsChanged(0, 0, false, false, nil);
         return;
     }
 
@@ -2137,13 +2241,19 @@ bool DrawCoreTextCell(CGContextRef _ctx,
             [strong_self->m_Canvas reloadGeometryForDocument];
             [strong_self updateStatusLabel];
             [strong_self updateFooterPosition];
-            if( _prog.complete && (strong_self->m_SortSpec.column >= 0 || strong_self->m_FilterSpec.Active()) )
-                [strong_self rebuildActiveViewAsync];
+            if( _prog.complete ) {
+                if( strong_self->m_SortSpec.column >= 0 || strong_self->m_FilterSpec.Active() )
+                    [strong_self rebuildActiveViewAsync];
+                else if( !strong_self->m_SearchQuery.empty() )
+                    [strong_self runSearchInternalSelectFirst:false completion:nil];
+            }
         });
     });
 
     if( m_FilterSpec.Active() )
         [self rebuildActiveViewAsync];
+    else if( had_search )
+        [self runSearchInternalSelectFirst:false completion:nil];
 }
 
 - (void)syncToolbarFromDialect
@@ -2303,6 +2413,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         [self updateStatusLabel];
         [self updateFooterPosition];
         [self updateDetailBar];
+        if( !m_SearchQuery.empty() )
+            [self runSearchInternalSelectFirst:false completion:nil];
     }
 }
 
@@ -2375,6 +2487,9 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     if( m_QueryCancel )
         m_QueryCancel->store(true, std::memory_order_release);
 
+    if( !m_SearchQuery.empty() )
+        [self clearSearchMatchesPreservingQuery];
+
     const uint64_t qgen = ++m_QueryGeneration;
     if( !m_Document )
         return;
@@ -2384,11 +2499,14 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         m_ViewRows.clear();
         m_QueryBusy = false;
         m_QueryBusyText = nil;
+        [m_Canvas clearSelection];
         [m_Canvas clampScrollAndSyncScrollbars];
         [self updateStatusLabel];
         [self updateFooterPosition];
         [self updateDetailBar];
         [m_Canvas setNeedsDisplay:true];
+        if( !m_SearchQuery.empty() )
+            [self runSearchInternalSelectFirst:false completion:nil];
         return;
     }
 
@@ -2418,33 +2536,124 @@ bool DrawCoreTextCell(CGContextRef _ctx,
           strong_self->m_QueryBusyText = nil;
           strong_self->m_ViewIsIdentity = shared_res->is_identity;
           strong_self->m_ViewRows = std::move(shared_res->row_indices);
+          [strong_self->m_Canvas clearSelection];
           [strong_self->m_Canvas scrollToDisplayRow:0];
           [strong_self->m_Canvas clampScrollAndSyncScrollbars];
           [strong_self updateStatusLabel];
           [strong_self updateFooterPosition];
           [strong_self updateDetailBar];
           [strong_self->m_Canvas setNeedsDisplay:true];
+          if( !strong_self->m_SearchQuery.empty() )
+              [strong_self runSearchInternalSelectFirst:false completion:nil];
       });
     });
 }
 
 // --- Integrated Search (⌘F) ---
-- (void)clearSearchInternal
+- (void)clearSearchMatchesPreservingQuery
 {
     ++m_SearchGeneration;
     if( m_SearchCancel )
         m_SearchCancel->store(true, std::memory_order_release);
-    m_SearchQuery.clear();
     m_SearchMatches.clear();
     m_SearchTotalMatches = 0;
     m_SearchCapped = false;
     m_CurrentSearchIndex = 0;
 }
 
+- (void)clearSearchInternal
+{
+    [self clearSearchMatchesPreservingQuery];
+    m_SearchQuery.clear();
+    m_PendingSearchCompletion = nil;
+    m_PendingSearchSelectFirst = false;
+}
+
 - (void)clearSearch
 {
     [self clearSearchInternal];
     [m_Canvas setNeedsDisplay:true];
+}
+
+- (void)runSearchInternalSelectFirst:(bool)_select_first
+                          completion:(void (^)(size_t, size_t, bool, bool, NSString *))_completion
+{
+    if( _completion != nil ) {
+        m_PendingSearchCompletion = [_completion copy];
+        m_PendingSearchSelectFirst = _select_first;
+    }
+    const bool effective_select_first = _select_first || m_PendingSearchSelectFirst;
+
+    [self clearSearchMatchesPreservingQuery];
+    if( m_SearchQuery.empty() || !m_Document ) {
+        [m_Canvas setNeedsDisplay:true];
+        void (^const pending)(size_t, size_t, bool, bool, NSString *) = std::exchange(m_PendingSearchCompletion, nil);
+        m_PendingSearchSelectFirst = false;
+        if( pending )
+            pending(0, 0, false, false, nil);
+        else if( m_OnSearchResultsChanged )
+            m_OnSearchResultsChanged(0, 0, false, false, nil);
+        return;
+    }
+
+    const uint64_t sgen = ++m_SearchGeneration;
+    const uint64_t open_gen = m_OpenGeneration;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_SearchCancel = cancel;
+
+    const auto doc = m_Document;
+    const std::string q = m_SearchQuery;
+    const bool case_sensitive = m_SearchCaseSensitive;
+    const bool is_regex = m_SearchIsRegex;
+    const bool use_identity = m_ViewIsIdentity;
+    auto view_rows_copy = std::make_shared<std::vector<uint32_t>>(m_ViewRows);
+    __weak NCViewerTableModeView *const weak_self = self;
+
+    dispatch_async(m_WorkQueue, ^{
+      auto res = doc->SearchCells(q, case_sensitive, is_regex, *view_rows_copy, use_identity, *cancel);
+      if( res.cancelled )
+          return;
+      auto shared_res = std::make_shared<nc::viewer::TableSearchResult>(std::move(res));
+      dispatch_to_main_queue([weak_self, open_gen, sgen, effective_select_first, shared_res] {
+          NCViewerTableModeView *const strong_self = weak_self;
+          if( !strong_self || strong_self->m_OpenGeneration != open_gen || strong_self->m_SearchGeneration != sgen )
+              return;
+          void (^const pending)(size_t, size_t, bool, bool, NSString *) =
+              std::exchange(strong_self->m_PendingSearchCompletion, nil);
+          strong_self->m_PendingSearchSelectFirst = false;
+          if( shared_res->invalid_regex ) {
+              strong_self->m_SearchMatches.clear();
+              strong_self->m_SearchTotalMatches = 0;
+              strong_self->m_SearchCapped = false;
+              strong_self->m_CurrentSearchIndex = 0;
+              [strong_self->m_Canvas setNeedsDisplay:true];
+              NSString *const err = [NSString stringWithUTF8StdString:shared_res->error_message] ?: @"";
+              if( pending )
+                  pending(0, 0, false, true, err);
+              else if( strong_self->m_OnSearchResultsChanged )
+                  strong_self->m_OnSearchResultsChanged(0, 0, false, true, err);
+              return;
+          }
+          strong_self->m_SearchMatches = std::move(shared_res->matches);
+          strong_self->m_SearchTotalMatches = shared_res->total_matches;
+          strong_self->m_SearchCapped = shared_res->capped;
+          strong_self->m_CurrentSearchIndex = 0;
+
+          if( effective_select_first && !strong_self->m_SearchMatches.empty() ) {
+              const auto &m = strong_self->m_SearchMatches[0];
+              [strong_self->m_Canvas selectCell:{m.row, m.col}];
+          }
+          [strong_self->m_Canvas setNeedsDisplay:true];
+          const size_t idx_1based = strong_self->m_SearchMatches.empty() ? 0 : 1;
+          if( pending ) {
+              pending(idx_1based, strong_self->m_SearchTotalMatches, strong_self->m_SearchCapped, false, nil);
+          }
+          else if( strong_self->m_OnSearchResultsChanged ) {
+              strong_self->m_OnSearchResultsChanged(
+                  idx_1based, strong_self->m_SearchTotalMatches, strong_self->m_SearchCapped, false, nil);
+          }
+      });
+    });
 }
 
 - (void)setSearchQuery:(NSString *)_query
@@ -2464,59 +2673,13 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     m_SearchQuery = q;
     m_SearchCaseSensitive = _case_sensitive;
     m_SearchIsRegex = _is_regex;
-
-    const uint64_t sgen = ++m_SearchGeneration;
-    const uint64_t open_gen = m_OpenGeneration;
-    auto cancel = std::make_shared<std::atomic<bool>>(false);
-    m_SearchCancel = cancel;
-
-    const auto doc = m_Document;
-    const bool use_identity = m_ViewIsIdentity;
-    auto view_rows_copy = std::make_shared<std::vector<uint32_t>>(m_ViewRows);
-    void (^completion_copy)(size_t, size_t, bool, bool, NSString *) = [_completion copy];
-    __weak NCViewerTableModeView *const weak_self = self;
-
-    dispatch_async(m_WorkQueue, ^{
-      auto res = doc->SearchCells(q, _case_sensitive, _is_regex, *view_rows_copy, use_identity, *cancel);
-      if( res.cancelled )
-          return;
-      auto shared_res = std::make_shared<nc::viewer::TableSearchResult>(std::move(res));
-      dispatch_to_main_queue([weak_self, open_gen, sgen, shared_res, completion_copy] {
-          NCViewerTableModeView *const strong_self = weak_self;
-          if( !strong_self || strong_self->m_OpenGeneration != open_gen || strong_self->m_SearchGeneration != sgen )
-              return;
-          if( shared_res->invalid_regex ) {
-              strong_self->m_SearchMatches.clear();
-              strong_self->m_SearchTotalMatches = 0;
-              strong_self->m_SearchCapped = false;
-              [strong_self->m_Canvas setNeedsDisplay:true];
-              if( completion_copy ) {
-                  NSString *const err = [NSString stringWithUTF8StdString:shared_res->error_message] ?: @"";
-                  completion_copy(0, 0, false, true, err);
-              }
-              return;
-          }
-          strong_self->m_SearchMatches = std::move(shared_res->matches);
-          strong_self->m_SearchTotalMatches = shared_res->total_matches;
-          strong_self->m_SearchCapped = shared_res->capped;
-          strong_self->m_CurrentSearchIndex = 0;
-
-          if( !strong_self->m_SearchMatches.empty() ) {
-              const auto &m = strong_self->m_SearchMatches[0];
-              [strong_self->m_Canvas selectCell:{m.row, m.col}];
-          }
-          [strong_self->m_Canvas setNeedsDisplay:true];
-          if( completion_copy ) {
-              const size_t idx_1based = strong_self->m_SearchMatches.empty() ? 0 : 1;
-              completion_copy(idx_1based, strong_self->m_SearchTotalMatches, strong_self->m_SearchCapped, false, nil);
-          }
-      });
-    });
+    [self runSearchInternalSelectFirst:true completion:_completion];
 }
 
 - (void)navigateSearchMatchForward:(bool)_forward completion:(void (^)(size_t, size_t, bool))_completion
 {
-    if( m_SearchMatches.empty() ) {
+    const uint64_t total_rows = [self displayRowCountInternal];
+    if( m_SearchMatches.empty() || total_rows == 0 ) {
         if( _completion )
             _completion(0, 0, false);
         return;
@@ -2527,7 +2690,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         m_CurrentSearchIndex = (m_CurrentSearchIndex + m_SearchMatches.size() - 1) % m_SearchMatches.size();
 
     const auto &m = m_SearchMatches[m_CurrentSearchIndex];
-    [m_Canvas selectCell:{m.row, m.col}];
+    if( m.row < total_rows )
+        [m_Canvas selectCell:{m.row, m.col}];
     [m_Canvas setNeedsDisplay:true];
     if( _completion )
         _completion(m_CurrentSearchIndex + 1, m_SearchTotalMatches, m_SearchCapped);

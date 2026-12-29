@@ -1776,6 +1776,23 @@
         }
       }
     },
+    "Could not open archive.": {
+      "comment": "Notice in File Collector when opening an archive fails",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Could not open archive."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开此归档文件。"
+          }
+        }
+      }
+    },
     "Could not open this file.": {
       "comment": "Opposite-panel viewer open error",
       "localizations": {

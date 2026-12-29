@@ -1688,10 +1688,6 @@ public class NCPanelTabBarView: NSView,
     fileprivate func tabBarItemCloseButtonClicked(_ tabViewItem: NSTabViewItem) {
         closeTabViewItem(tabViewItem)
     }
-    
-    fileprivate func tabBarItemShouldShowCloseButton(_ tabViewItem: NSTabViewItem) -> Bool {
-        return tabItemCount > 1
-    }
 
     private func updateHover(atWindowPoint windowPoint: NSPoint?) {
         let shouldAllowClose = tabItemCount > 1

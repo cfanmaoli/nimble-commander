@@ -13,6 +13,7 @@
 #include <Utility/SystemInformation.h>
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <fcntl.h>
 #include <fmt/format.h>
 #include <fmt/std.h>
@@ -1830,4 +1831,121 @@ TEST_CASE(PREFIX "SetOnStateChange callback is invoked unlocked and ChDir waits 
 
     shell.Terminate();
     CHECK(saw_inactive_reentrant_ok.load(std::memory_order_acquire));
+}
+
+TEST_CASE(PREFIX "SetOnStateChange serializes ordered notifications and Launch returns false on sync Terminate")
+{
+    const TempTestDir dir;
+
+    SECTION("Synchronous Terminate inside on_state_changed(Shell) delivers Shell then Inactive and fails Launch")
+    {
+        std::mutex observed_mutex;
+        std::vector<TaskState> observed;
+        std::atomic_int active_callbacks{0};
+        std::atomic_bool overlap_detected{false};
+
+        ShellTask shell;
+        IsolateShell(shell, dir);
+        shell.SetShellPath("/bin/bash");
+        shell.AddCustomShellArgument("bash");
+        shell.AddCustomShellArgument("--norc");
+
+        shell.SetOnStateChange([&](TaskState _state) {
+            if( active_callbacks.fetch_add(1, std::memory_order_acq_rel) != 0 )
+                overlap_detected.store(true, std::memory_order_release);
+            const auto leave_cb = at_scope_end([&] { active_callbacks.fetch_sub(1, std::memory_order_acq_rel); });
+
+            {
+                const std::lock_guard lock{observed_mutex};
+                observed.push_back(_state);
+            }
+            if( _state == TaskState::Shell )
+                shell.Terminate();
+        });
+
+        CHECK_FALSE(shell.Launch(dir.directory));
+        CHECK_FALSE(overlap_detected.load(std::memory_order_acquire));
+        CHECK(shell.State() == TaskState::Inactive);
+        const std::lock_guard lock{observed_mutex};
+        CHECK(observed == std::vector<TaskState>{TaskState::Shell, TaskState::Inactive});
+    }
+
+    SECTION("Rapid commands deliver state transitions in strict order without concurrent callback execution")
+    {
+        std::mutex observed_mutex;
+        std::condition_variable observed_cv;
+        std::vector<TaskState> observed;
+        size_t prompts_seen = 0;
+        std::atomic_int active_callbacks{0};
+        std::atomic_bool overlap_detected{false};
+
+        ShellTask shell;
+        IsolateShell(shell, dir);
+        shell.SetShellPath("/bin/bash");
+        shell.AddCustomShellArgument("bash");
+        shell.AddCustomShellArgument("--norc");
+
+        shell.SetOnPwdPrompt([&](std::string_view, bool) {
+            {
+                const std::lock_guard lock{observed_mutex};
+                ++prompts_seen;
+            }
+            observed_cv.notify_all();
+        });
+        shell.SetOnStateChange([&](TaskState _state) {
+            if( active_callbacks.fetch_add(1, std::memory_order_acq_rel) != 0 )
+                overlap_detected.store(true, std::memory_order_release);
+            const auto leave_cb = at_scope_end([&] { active_callbacks.fetch_sub(1, std::memory_order_acq_rel); });
+
+            // Yield while delivering busy transitions to widen the window where io_queue finishes the command.
+            if( _state == TaskState::ProgramInternal || _state == TaskState::ProgramExternal )
+                std::this_thread::yield();
+
+            {
+                const std::lock_guard lock{observed_mutex};
+                observed.push_back(_state);
+            }
+            observed_cv.notify_all();
+        });
+
+        REQUIRE(shell.Launch(dir.directory));
+        REQUIRE(WaitIdlePromptToSettle(shell));
+
+        constexpr size_t iterations = 20;
+        std::vector<TaskState> expected;
+        expected.reserve(1 + (iterations * 2) + 1);
+        expected.push_back(TaskState::Shell);
+
+        for( size_t i = 0; i < iterations; ++i ) {
+            const bool use_external = (i % 2) == 1;
+            const size_t target_count = expected.size() + 2;
+            size_t target_prompts = 0;
+            {
+                const std::lock_guard lock{observed_mutex};
+                target_prompts = prompts_seen + 1;
+            }
+            if( use_external ) {
+                expected.push_back(TaskState::ProgramExternal);
+                expected.push_back(TaskState::Shell);
+                REQUIRE(shell.WriteCommandAtIdlePrompt(":\n") == ShellTask::CommandResult::Sent);
+            }
+            else {
+                expected.push_back(TaskState::ProgramInternal);
+                expected.push_back(TaskState::Shell);
+                shell.WriteChildInput(":\r");
+            }
+            std::unique_lock lock{observed_mutex};
+            REQUIRE(observed_cv.wait_for(
+                lock, 5s, [&] { return observed.size() >= target_count && prompts_seen >= target_prompts; }));
+        }
+
+        shell.Terminate();
+        expected.push_back(TaskState::Inactive);
+        {
+            std::unique_lock lock{observed_mutex};
+            REQUIRE(observed_cv.wait_for(lock, 5s, [&] { return observed.size() >= expected.size(); }));
+            CHECK(observed == expected);
+        }
+        CHECK_FALSE(overlap_detected.load(std::memory_order_acquire));
+    }
 }

@@ -1324,7 +1324,7 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
 {
     dispatch_assert_main_queue();
     const uint64_t current_gen = m_SearchState->search_generation.load(std::memory_order_acquire);
-    [self drainBatchForGeneration:current_gen reload:true];
+    [self drainBatchForGeneration:current_gen reload:false];
     m_SearchState->search_generation.fetch_add(1, std::memory_order_acq_rel);
     m_SortGeneration.fetch_add(1, std::memory_order_acq_rel);
     m_PendingSortCompletion = nil;
@@ -1337,6 +1337,7 @@ static int CompareFoundItems(const FindFilesSheetControllerFoundItem &_a,
     [self detachAndStopSearchEnginesReplaceFileSearch:true];
     self.searchingNow = false;
     [self syncUIState];
+    [self.TableView reloadData];
     if( !m_SortedIndices.empty() && self.TableView.selectedRow < 0 ) {
         [self.TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
     }
