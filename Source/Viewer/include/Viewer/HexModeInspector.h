@@ -2,6 +2,7 @@
 // version 3.
 #pragma once
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,23 @@ struct HexInspectorValues {
     std::optional<float> f32;
     std::optional<double> f64;
     std::string binary;
+
+    [[nodiscard]] bool operator==(const HexInspectorValues &_rhs) const noexcept
+    {
+        const auto same_opt_f32 = [](const std::optional<float> &_a, const std::optional<float> &_b) noexcept {
+            if( _a.has_value() != _b.has_value() )
+                return false;
+            return !_a.has_value() || std::bit_cast<uint32_t>(*_a) == std::bit_cast<uint32_t>(*_b);
+        };
+        const auto same_opt_f64 = [](const std::optional<double> &_a, const std::optional<double> &_b) noexcept {
+            if( _a.has_value() != _b.has_value() )
+                return false;
+            return !_a.has_value() || std::bit_cast<uint64_t>(*_a) == std::bit_cast<uint64_t>(*_b);
+        };
+        return valid == _rhs.valid && byte_value == _rhs.byte_value && u8 == _rhs.u8 && i8 == _rhs.i8 &&
+               u16 == _rhs.u16 && i16 == _rhs.i16 && u32 == _rhs.u32 && i32 == _rhs.i32 && u64 == _rhs.u64 &&
+               i64 == _rhs.i64 && same_opt_f32(f32, _rhs.f32) && same_opt_f64(f64, _rhs.f64) && binary == _rhs.binary;
+    }
 };
 
 [[nodiscard]] HexInspectorValues DecodeHexInspectorValues(std::span<const std::byte> _bytes, bool _big_endian) noexcept;

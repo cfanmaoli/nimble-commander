@@ -15,8 +15,10 @@ std::vector<HexModeSplitter::Line> HexModeSplitter::Split(const Source &_source)
     const long window_bytes_pos = working_set.GlobalOffset();
     const int window_bytes_size = working_set.BytesLength();
     const int window_chars_size = working_set.Length();
+    const int *const byte_offsets = working_set.CharactersByteOffsets();
 
     std::vector<HexModeSplitter::Line> result_lines;
+    result_lines.reserve(static_cast<size_t>((window_bytes_size / bytes_per_row) + 2));
 
     int char_index = 0;
     for( int byte_index = 0; byte_index < window_bytes_size; ) {
@@ -30,12 +32,11 @@ std::vector<HexModeSplitter::Line> HexModeSplitter::Split(const Source &_source)
         // A character belongs to the row containing its start. Its bytes may continue into the
         // next row, and UTF-16 surrogate halves with the same start must stay together.
         line.chars_start = char_index;
-        while( char_index < window_chars_size && working_set.ToLocalByteOffset(char_index) < row_end )
+        while( char_index < window_chars_size && byte_offsets[char_index] < row_end )
             ++char_index;
         line.chars_num = char_index - line.chars_start;
-        line.string_bytes_start = line.chars_num > 0 ? working_set.ToLocalByteOffset(line.chars_start) : byte_index;
-        line.string_bytes_num =
-            line.chars_num > 0 ? working_set.ToLocalByteOffset(char_index) - line.string_bytes_start : 0;
+        line.string_bytes_start = line.chars_num > 0 ? byte_offsets[line.chars_start] : byte_index;
+        line.string_bytes_num = line.chars_num > 0 ? byte_offsets[char_index] - line.string_bytes_start : 0;
 
         result_lines.push_back(line);
         byte_index = row_end;

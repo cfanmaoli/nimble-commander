@@ -167,6 +167,43 @@ TEST_CASE(PREFIX "Lazy Row reports zero columns when raw_bytes is shorter than r
     CHECK(row.SnippetString() != nullptr);
 }
 
+TEST_CASE(PREFIX "BytesInColum and RawBytes match partial tail and unaligned first rows")
+{
+    const std::string data = "0123456789ABCDEFGHIJK"; // 21 bytes
+    const auto ws = ProduceWorkingSet(data.data(), static_cast<int>(data.size()), /*_ws_offset=*/5);
+    const auto font = CTFontCreateWithName(CFSTR("Menlo-Regular"), 13., nullptr);
+    const auto release_font = at_scope_end([&] { CFRelease(font); });
+
+    HexModeFrame::Source source;
+    source.working_set = ws;
+    source.raw_bytes_begin = reinterpret_cast<const std::byte *>(data.data());
+    source.raw_bytes_end = reinterpret_cast<const std::byte *>(data.data()) + data.size();
+    source.font = font;
+    source.font_info = nc::utility::FontGeometryInfo{font};
+    source.foreground_color = CGColorGetConstantColor(kCGColorBlack);
+    source.digits_in_address = 8;
+    source.bytes_per_column = 8;
+    source.number_of_columns = 2; // 16 B/row
+
+    const HexModeFrame frame(source);
+    REQUIRE(frame.RawBytes().size() == data.size());
+    CHECK(std::to_integer<char>(frame.RawBytes()[0]) == '0');
+    CHECK(std::to_integer<char>(frame.RawBytes()[20]) == 'K');
+
+    // Global offset 5 -> first row takes 16 - 5 = 11 bytes (col 0: 8, col 1: 3); second row takes 10 bytes (col 0: 8,
+    // col 1: 2)
+    REQUIRE(frame.NumberOfRows() == 2);
+    CHECK(frame.RowAtIndex(0).ColumnsNumber() == 2);
+    CHECK(frame.RowAtIndex(0).BytesInColum(0) == 8);
+    CHECK(frame.RowAtIndex(0).BytesInColum(1) == 3);
+    CHECK_THROWS_AS(frame.RowAtIndex(0).BytesInColum(2), std::out_of_range);
+    CHECK_THROWS_AS(frame.RowAtIndex(0).BytesInColum(-1), std::out_of_range);
+
+    CHECK(frame.RowAtIndex(1).ColumnsNumber() == 2);
+    CHECK(frame.RowAtIndex(1).BytesInColum(0) == 8);
+    CHECK(frame.RowAtIndex(1).BytesInColum(1) == 2);
+}
+
 [[maybe_unused]] static std::shared_ptr<const TextModeWorkingSet>
 ProduceWorkingSet(const char16_t *_chars, const int _chars_number, long _ws_offset)
 {

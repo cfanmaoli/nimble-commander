@@ -6,7 +6,11 @@
 #include <Utility/FontExtras.h>
 #include <Base/CFPtr.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <memory>
+#include <span>
+#include <stdexcept>
 #include <vector>
 
 namespace nc::viewer {
@@ -33,6 +37,7 @@ public:
     };
 
     struct RowPalette;
+    struct RowLazySource;
     class Row;
 
     HexModeFrame(const Source &_source);
@@ -47,6 +52,7 @@ public:
     [[nodiscard]] int NumberOfColumns() const noexcept;
     [[nodiscard]] int DigitsInAddress() const noexcept;
     [[nodiscard]] const TextModeWorkingSet &WorkingSet() const noexcept;
+    [[nodiscard]] std::span<const std::byte> RawBytes() const noexcept;
     [[nodiscard]] const nc::utility::FontGeometryInfo &FontInfo() const noexcept;
 
     [[nodiscard]] int NumberOfRows() const noexcept;
@@ -70,6 +76,7 @@ private:
     static base::CFPtr<CTLineRef> ToCTLine(CFStringRef _string, CFDictionaryRef _attributes);
 
     std::shared_ptr<const TextModeWorkingSet> m_WorkingSet;
+    std::shared_ptr<const RowLazySource> m_LazySource;
     std::vector<Row> m_Rows;
     nc::utility::FontGeometryInfo m_FontInfo;
     int m_BytesPerColumn;
@@ -77,18 +84,20 @@ private:
     int m_DigitsInAddress;
 };
 
+struct HexModeFrame::RowLazySource {
+    std::shared_ptr<const TextModeWorkingSet> working_set;
+    std::shared_ptr<const std::vector<std::byte>> raw_bytes;
+    std::shared_ptr<const RowPalette> palette;
+    int bytes_per_column = 0;
+    int number_of_columns = 0;
+    int digits_in_address = 0;
+    bool replace_non_printable_in_snippet = true;
+};
+
 class HexModeFrame::Row
 {
 public:
-    struct LazySource {
-        std::shared_ptr<const TextModeWorkingSet> working_set;
-        std::shared_ptr<const std::vector<std::byte>> raw_bytes;
-        std::shared_ptr<const RowPalette> palette;
-        int bytes_per_column = 0;
-        int number_of_columns = 0;
-        int digits_in_address = 0;
-        bool replace_non_printable_in_snippet = true;
-    };
+    using LazySource = HexModeFrame::RowLazySource;
 
     Row() noexcept = default; // not to be used outside HexModeFrame
     Row(std::pair<int, int> _chars_indices,
@@ -132,25 +141,26 @@ public:
     static constexpr size_t ColumnsBaseIndex = 2;
 
 private:
+    friend class HexModeFrame;
+    struct Materialized;
+
+    Row(std::pair<int, int> _chars_indices,
+        std::pair<int, int> _string_bytes,
+        std::pair<int, int> _row_bytes,
+        const LazySource *_borrowed_lazy_source) noexcept;
+
+    void InitColumnCount(const LazySource *_source) noexcept;
     void EnsureStrings() const;
 
-    /**
-     * [0] is a row address
-     * [1] is a string representation of this row (snippet)
-     * [2...] are hexadecimal columns
-     */
-    mutable std::vector<base::CFPtr<CFStringRef>> m_Strings;
-    mutable std::vector<base::CFPtr<CTLineRef>> m_Lines;
+    mutable std::unique_ptr<Materialized> m_Materialized;
+    mutable const LazySource *m_LazySourcePtr = nullptr;
+    mutable std::shared_ptr<const LazySource> m_OwnedLazySource;
     int m_CharsStart = 0;    // unicode character index of the string start in the working set
     int m_CharsNum = 0;      // amount of unicode characters in the line
     int m_RowBytesStart = 0; // byte index of the row start in the working set
     int m_RowBytesNum = 0;   // amount of bytes occupied by the row
     int m_ColumnsCount = 0;
-    mutable std::shared_ptr<const RowPalette> m_Palette;
-    mutable std::vector<uint8_t> m_ByteCategories;
-    mutable std::vector<uint8_t> m_SnippetDimFlags;
-    mutable int m_BytesPerColumn = 0;
-    mutable std::shared_ptr<const LazySource> m_LazySource;
+    int m_BytesPerColumn = 0;
 };
 
 inline int HexModeFrame::BytesPerRow() const noexcept
@@ -203,24 +213,6 @@ inline const nc::utility::FontGeometryInfo &HexModeFrame::FontInfo() const noexc
     return m_FontInfo;
 }
 
-inline CFStringRef HexModeFrame::Row::AddressString() const noexcept
-{
-    EnsureStrings();
-    return m_Strings[AddressIndex].get();
-}
-
-inline CFStringRef HexModeFrame::Row::SnippetString() const noexcept
-{
-    EnsureStrings();
-    return m_Strings[SnippetIndex].get();
-}
-
-inline CFStringRef HexModeFrame::Row::ColumnString(int _column) const
-{
-    EnsureStrings();
-    return m_Strings.at(ColumnsBaseIndex + _column).get();
-}
-
 inline int HexModeFrame::Row::ColumnsNumber() const noexcept
 {
     return m_ColumnsCount;
@@ -258,8 +250,10 @@ inline int HexModeFrame::Row::CharsEnd() const noexcept
 
 inline int HexModeFrame::Row::BytesInColum(int _column) const
 {
-    const auto chars_per_byte = 3;
-    return int((CFStringGetLength(ColumnString(_column)) + 1) / chars_per_byte);
+    if( _column < 0 || _column >= m_ColumnsCount )
+        throw std::out_of_range("HexModeFrame::Row::BytesInColum: column out of range");
+    const int start = _column * m_BytesPerColumn;
+    return std::min(m_BytesPerColumn, std::max(0, m_RowBytesNum - start));
 }
 
 } // namespace nc::viewer

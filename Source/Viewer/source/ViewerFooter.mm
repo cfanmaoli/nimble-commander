@@ -409,7 +409,10 @@
 
 - (void)setFilePosition:(NSString *)_file_position
 {
-    m_LinePositionButton.title = _file_position;
+    NSString *const title = _file_position ?: @"";
+    if( [m_LinePositionButton.title isEqualToString:title] )
+        return;
+    m_LinePositionButton.title = title;
 }
 
 - (id)filePositionClickTarget
