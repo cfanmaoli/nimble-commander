@@ -25,11 +25,16 @@
 #include <VFS/Native.h>
 #include <VFS/VFSListingInput.h>
 #include <Cocoa/Cocoa.h>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
+#include <fcntl.h>
 #include <fstream>
+#include <mutex>
 #include <numeric>
 #include <objc/message.h>
+#include <sstream>
 #include <sys/dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -2522,5 +2527,601 @@ TEST_CASE(PREFIX "FileCollectorOverlay uses live stat for single-item open, guar
         [adaptor close];
         [overlay teardownOverlay];
         [window close];
+    }
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage rejects embedded NUL in NormalizePath, AddItems, and JSON load")
+{
+    const std::string with_nul = std::string{"/tmp/hello"} + '\0' + "world.txt";
+    CHECK(FileCollectorStorage::NormalizePath(with_nul).empty());
+
+    const TempTestDir tmp;
+    {
+        FileCollectorStorage storage(tmp.directory / "nul_add.json", "Default", false);
+        const std::vector<CollectedItemInput> inputs{
+            CollectedItemInput{.path = with_nul, .is_dir = false, .size = 0, .status = CollectedItemStatus::Unknown},
+        };
+        const auto res = storage.AddItems(storage.ActiveCollectionId(), inputs);
+        CHECK(res.added_count == 0);
+        CHECK(res.rejected_count == 1);
+        CHECK(storage.TotalItemsCount() == 0);
+    }
+
+    const auto nul_json_path = tmp.directory / "nul_load.json";
+    const std::string raw =
+        R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[{"path":"/tmp/a\u0000b"}]}]})";
+    TouchFile(nul_json_path, raw);
+    {
+        FileCollectorStorage storage(nul_json_path, "Default", false);
+        CHECK(storage.PersistenceIsBlocked());
+        CHECK_FALSE(storage.HasPersistenceFailure());
+        CHECK(storage.TotalItemsCount() == 0);
+        CHECK(storage.FlushPersistence()); // unmutated blocked storage does not fail quit flush
+        const std::vector<CollectedItemInput> valid_in{
+            CollectedItemInput{
+                .path = "/tmp/other.txt", .is_dir = false, .size = 1, .status = CollectedItemStatus::Valid},
+        };
+        storage.AddItems(storage.ActiveCollectionId(), valid_in);
+        CHECK_FALSE(storage.FlushPersistence()); // mutated while blocked warns on quit flush
+    }
+    std::ifstream ifs(nul_json_path, std::ios::binary);
+    std::ostringstream oss;
+    oss << ifs.rdbuf();
+    CHECK(oss.str() == raw);
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage fails closed on invalid/unreadable JSON and preserves original file bytes")
+{
+    const TempTestDir tmp;
+    const auto real_file = TouchFile(tmp.directory / "sample.txt", "abc");
+
+    auto read_all = [](const std::filesystem::path &_path) {
+        std::ifstream ifs(_path, std::ios::binary);
+        std::ostringstream oss;
+        oss << ifs.rdbuf();
+        return oss.str();
+    };
+
+    const std::vector<std::pair<std::string, std::string>> bad_payloads = {
+        {"corrupt.json", "{not valid json"},
+        {"empty.json", ""},
+        {"root_array.json", "[]"},
+        {"missing_version.json", R"({"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[]}]})"},
+        {"future_version.json",
+         R"({"version":99,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[]}]})"},
+        {"float_version.json",
+         R"({"version":1.0,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[]}]})"},
+        {"missing_collections.json", R"({"version":1,"active_id":"t1"})"},
+        {"bad_item_path_type.json",
+         R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[{"path":17}]}]})"},
+        {"negative_size.json",
+         R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[{"path":"/tmp/a","size":-1}]}]})"},
+        {"float_size.json",
+         R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[{"path":"/tmp/a","size":1.5}]}]})"},
+        {"bad_is_dir.json",
+         R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[{"path":"/tmp/a","is_dir":1}]}]})"},
+        {"float_added_at.json",
+         R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[{"path":"/tmp/a","added_at":1.5}]}]})"},
+        {"missing_active_id.json", R"({"version":1,"collections":[{"id":"t1","title":"Default","items":[]}]})"},
+        {"unknown_active_id.json",
+         R"({"version":1,"active_id":"other","collections":[{"id":"t1","title":"Default","items":[]}]})"},
+        {"dup_tab_id.json",
+         R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"A","items":[]},{"id":"t1","title":"B","items":[]}]})"},
+        {"empty_title.json", R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"   ","items":[]}]})"},
+    };
+
+    for( const auto &[filename, payload] : bad_payloads ) {
+        INFO("Case: " << filename);
+        const auto path = TouchFile(tmp.directory / filename, payload);
+        {
+            FileCollectorStorage storage(path, "Default", false);
+            CHECK(storage.PersistenceIsBlocked());
+            CHECK_FALSE(storage.HasPersistenceFailure());
+            CHECK(storage.CollectionSummaries().size() == 1);
+            CHECK(storage.FlushPersistence());
+
+            const std::vector<std::string> to_add{real_file.string()};
+            const auto add_res = storage.AddItems(storage.ActiveCollectionId(), MakeProbedInputs(to_add));
+            CHECK(add_res.added_count == 1);
+            CHECK_FALSE(storage.FlushPersistence());
+        }
+        CHECK(read_all(path) == payload);
+    }
+
+    // Non-regular target (directory at storage path) also fails closed without touching it.
+    const auto dir_target = tmp.directory / "dir_as_json";
+    std::filesystem::create_directories(dir_target);
+    {
+        FileCollectorStorage storage(dir_target, "Default", false);
+        CHECK(storage.PersistenceIsBlocked());
+        CHECK(storage.FlushPersistence());
+        storage.CreateCollection("Temp");
+        CHECK_FALSE(storage.FlushPersistence());
+    }
+    CHECK(std::filesystem::is_directory(dir_target));
+
+    // Unreadable file (chmod 000) fails closed and preserves contents when non-root.
+    if( ::geteuid() != 0 ) {
+        const auto unreadable =
+            TouchFile(tmp.directory / "unreadable.json",
+                      R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[]}]})");
+        struct ChmodRestore {
+            std::filesystem::path p;
+            ~ChmodRestore() { ::chmod(p.c_str(), 0600); }
+        } restore{unreadable};
+        REQUIRE(::chmod(unreadable.c_str(), 0000) == 0);
+        {
+            FileCollectorStorage storage(unreadable, "Default", false);
+            CHECK(storage.PersistenceIsBlocked());
+            storage.CreateCollection("BlockedEdit");
+            CHECK_FALSE(storage.FlushPersistence());
+        }
+        REQUIRE(::chmod(unreadable.c_str(), 0600) == 0);
+        CHECK(read_all(unreadable) ==
+              R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"Default","items":[]}]})");
+    }
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage loads and persists symlinked storage file cleanly")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "f1.txt", "1");
+    const auto f2 = TouchFile(tmp.directory / "f2.txt", "22");
+    const auto dotfiles_dir = tmp.directory / "dotfiles";
+    const auto target_json = dotfiles_dir / "file_collector.json";
+    const auto link_json = tmp.directory / "linked_collector.json";
+
+    {
+        FileCollectorStorage seed(target_json, "Default", false);
+        const std::vector<std::string> p1{f1.string()};
+        seed.AddItems(seed.ActiveCollectionId(), MakeProbedInputs(p1));
+        CHECK(seed.FlushPersistence());
+    }
+    std::filesystem::create_symlink(target_json, link_json);
+
+    {
+        FileCollectorStorage via_link(link_json, "Default", false);
+        CHECK_FALSE(via_link.PersistenceIsBlocked());
+        CHECK_FALSE(via_link.HasPersistenceFailure());
+        CHECK(via_link.TotalItemsCount() == 1);
+
+        const std::vector<std::string> p2{f2.string()};
+        via_link.AddItems(via_link.ActiveCollectionId(), MakeProbedInputs(p2));
+        CHECK(via_link.FlushPersistence());
+        CHECK_FALSE(via_link.HasPersistenceFailure());
+    }
+
+    CHECK(std::filesystem::is_symlink(link_json));
+
+    FileCollectorStorage reloaded_link(link_json, "Default", false);
+    CHECK_FALSE(reloaded_link.PersistenceIsBlocked());
+    CHECK(reloaded_link.TotalItemsCount() == 2);
+
+    FileCollectorStorage reloaded_target(target_json, "Default", false);
+    CHECK_FALSE(reloaded_target.PersistenceIsBlocked());
+    CHECK(reloaded_target.TotalItemsCount() == 2);
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage fails closed on dangling and broken symlinks without overwriting symlink")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "a.txt", "1");
+    const auto f2 = TouchFile(tmp.directory / "b.txt", "22");
+
+    // (a) Loading a dangling symlink blocks persistence and leaves the symlink untouched.
+    {
+        const auto missing_target = tmp.directory / "never_existed.json";
+        const auto dangling_link = tmp.directory / "dangling_collector.json";
+        std::filesystem::create_symlink(missing_target, dangling_link);
+
+        FileCollectorStorage storage(dangling_link, "Default", false);
+        CHECK(storage.PersistenceIsBlocked());
+        CHECK_FALSE(storage.HasPersistenceFailure());
+        CHECK(storage.FlushPersistence());
+
+        const std::vector<std::string> batch{f1.string()};
+        storage.AddItems(storage.ActiveCollectionId(), MakeProbedInputs(batch));
+        CHECK_FALSE(storage.FlushPersistence());
+
+        CHECK(std::filesystem::is_symlink(dangling_link));
+        CHECK_FALSE(std::filesystem::exists(missing_target));
+    }
+
+    // (b) Valid symlink loads cleanly, then target file is deleted -> write fails without overwriting symlink,
+    // and recreating the target file allows FlushPersistence() to recover cleanly.
+    {
+        const auto dotfiles_dir = tmp.directory / "dotfiles_break";
+        const auto target_json = dotfiles_dir / "file_collector.json";
+        const auto link_json = tmp.directory / "live_link.json";
+
+        {
+            FileCollectorStorage seed(target_json, "Default", false);
+            const std::vector<std::string> p1{f1.string()};
+            seed.AddItems(seed.ActiveCollectionId(), MakeProbedInputs(p1));
+            REQUIRE(seed.FlushPersistence());
+        }
+        std::filesystem::create_symlink(target_json, link_json);
+
+        FileCollectorStorage via_link(link_json, "Default", false);
+        REQUIRE_FALSE(via_link.PersistenceIsBlocked());
+        REQUIRE(via_link.TotalItemsCount() == 1);
+
+        // Delete target so the symlink becomes dangling after a clean load.
+        std::filesystem::remove(target_json);
+        REQUIRE(std::filesystem::is_symlink(link_json));
+
+        const std::vector<std::string> p2{f2.string()};
+        via_link.AddItems(via_link.ActiveCollectionId(), MakeProbedInputs(p2));
+        CHECK(via_link.HasPersistenceFailure());
+        CHECK_FALSE(via_link.FlushPersistence());
+        CHECK(std::filesystem::is_symlink(link_json));
+        CHECK_FALSE(std::filesystem::exists(target_json));
+
+        // Recreate target file as a regular file -> FlushPersistence() recovers and updates target through symlink.
+        TouchFile(target_json, "{}");
+        CHECK(via_link.FlushPersistence());
+        CHECK_FALSE(via_link.HasPersistenceFailure());
+        CHECK(std::filesystem::is_symlink(link_json));
+
+        FileCollectorStorage reloaded_target(target_json, "Default", false);
+        CHECK_FALSE(reloaded_target.PersistenceIsBlocked());
+        CHECK(reloaded_target.TotalItemsCount() == 2);
+
+        FileCollectorStorage reloaded_link(link_json, "Default", false);
+        CHECK_FALSE(reloaded_link.PersistenceIsBlocked());
+        CHECK(reloaded_link.TotalItemsCount() == 2);
+    }
+    // (c) Valid symlink whose target becomes a directory fails closed without overwriting symlink.
+    {
+        const auto target_path = tmp.directory / "symlink_dir_target.json";
+        const auto link_path = tmp.directory / "symlink_to_dir.json";
+        {
+            FileCollectorStorage seed(target_path, "Default", false);
+            const std::vector<std::string> p1{f1.string()};
+            seed.AddItems(seed.ActiveCollectionId(), MakeProbedInputs(p1));
+            REQUIRE(seed.FlushPersistence());
+        }
+        std::filesystem::create_symlink(target_path, link_path);
+
+        FileCollectorStorage via_link(link_path, "Default", false);
+        REQUIRE_FALSE(via_link.PersistenceIsBlocked());
+
+        std::filesystem::remove(target_path);
+        std::filesystem::create_directories(target_path);
+
+        const std::vector<std::string> p2{f2.string()};
+        via_link.AddItems(via_link.ActiveCollectionId(), MakeProbedInputs(p2));
+        CHECK(via_link.HasPersistenceFailure());
+        CHECK_FALSE(via_link.FlushPersistence());
+        CHECK(std::filesystem::is_symlink(link_path));
+        CHECK(std::filesystem::is_directory(target_path));
+    }
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage sanitizes default/collection titles against whitespace and embedded NUL")
+{
+    const TempTestDir tmp;
+    const std::string nul_title = std::string{"Bad"} + '\0' + "Title";
+
+    // Constructor trims and rejects whitespace-only or NUL default titles, falling back to "Default".
+    {
+        const auto p_ws = tmp.directory / "ws_default.json";
+        {
+            FileCollectorStorage s(p_ws, "   \t\n ", false);
+            REQUIRE(s.ActiveCollectionSnapshot() != nullptr);
+            CHECK(s.ActiveCollectionSnapshot()->title == "Default");
+            s.CreateCollection(nul_title);
+            CHECK(s.ActiveCollectionSnapshot()->title == "Default");
+            CHECK(s.FlushPersistence());
+        }
+        FileCollectorStorage reloaded(p_ws, "Default", false);
+        CHECK_FALSE(reloaded.PersistenceIsBlocked());
+        CHECK(reloaded.CollectionSummaries().size() == 2);
+    }
+
+    {
+        const auto p_nul = tmp.directory / "nul_default.json";
+        FileCollectorStorage s(p_nul, nul_title, false);
+        REQUIRE(s.ActiveCollectionSnapshot() != nullptr);
+        CHECK(s.ActiveCollectionSnapshot()->title == "Default");
+        CHECK_FALSE(s.RenameCollection(s.ActiveCollectionId(), nul_title));
+        CHECK_FALSE(s.RenameCollection(s.ActiveCollectionId(), "   "));
+        CHECK(s.RenameCollection(s.ActiveCollectionId(), "  Clean  "));
+        CHECK(s.ActiveCollectionSnapshot()->title == "Clean");
+        CHECK(s.FlushPersistence());
+
+        FileCollectorStorage reloaded(p_nul, "  Custom  ", false);
+        CHECK_FALSE(reloaded.PersistenceIsBlocked());
+        CHECK(reloaded.ActiveCollectionSnapshot()->title == "Clean");
+    }
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage destroys persistence status observers outside internal locks")
+{
+    const TempTestDir tmp;
+    const auto json_path = tmp.directory / "observer_dtor.json";
+
+    struct ReentrantDtor {
+        ReentrantDtor(FileCollectorStorage *_storage,
+                      FileCollectorStorage::PersistenceStatusTicket *_other_ticket,
+                      std::atomic_bool *_ran) noexcept
+            : storage(_storage), other_ticket(_other_ticket), ran(_ran)
+        {
+        }
+        ReentrantDtor(const ReentrantDtor &) = delete;
+        ReentrantDtor &operator=(const ReentrantDtor &) = delete;
+
+        FileCollectorStorage *storage = nullptr;
+        FileCollectorStorage::PersistenceStatusTicket *other_ticket = nullptr;
+        std::atomic_bool *ran = nullptr;
+        ~ReentrantDtor()
+        {
+            if( other_ticket )
+                *other_ticket = {};
+            if( storage )
+                (void)storage->HasPersistenceFailure();
+            if( ran )
+                ran->store(true, std::memory_order_release);
+        }
+    };
+
+    // Case 1: Resetting a ticket whose callback destructor resets another ticket must not deadlock.
+    {
+        FileCollectorStorage storage(json_path, "Default", false);
+        std::atomic_bool dtor_ran{false};
+        auto ticket_b = storage.ObservePersistenceStatus([](bool) {});
+        auto guard = std::make_shared<ReentrantDtor>(&storage, &ticket_b, &dtor_ran);
+        auto ticket_a = storage.ObservePersistenceStatus([guard](bool) {});
+        guard.reset();
+        CHECK_FALSE(dtor_ran.load(std::memory_order_acquire));
+        ticket_a = {};
+        CHECK(dtor_ran.load(std::memory_order_acquire));
+        CHECK_FALSE(static_cast<bool>(ticket_b));
+    }
+
+    // Case 2: Destroying FileCollectorStorage with active observers whose destructor resets another ticket must not
+    // deadlock.
+    {
+        std::atomic_bool dtor_ran{false};
+        FileCollectorStorage::PersistenceStatusTicket ticket_a;
+        FileCollectorStorage::PersistenceStatusTicket ticket_b;
+        {
+            FileCollectorStorage storage(json_path, "Default", false);
+            ticket_b = storage.ObservePersistenceStatus([](bool) {});
+            auto guard = std::make_shared<ReentrantDtor>(&storage, &ticket_b, &dtor_ran);
+            ticket_a = storage.ObservePersistenceStatus([guard](bool) {});
+            guard.reset();
+        }
+        CHECK(dtor_ran.load(std::memory_order_acquire));
+        CHECK_FALSE(static_cast<bool>(ticket_b));
+    }
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage re-entrant FlushPersistence reports false when dirty on worker thread")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "reentrant1.txt", "1");
+    const auto json_path = tmp.directory / "reentrant_flush.json";
+
+    std::atomic_bool saw_recovery{false};
+    std::atomic_bool reentrant_flush_result{true};
+
+    FileCollectorStorage storage(json_path, "Default", false);
+    const auto ticket = storage.ObservePersistenceStatus([&](bool _failed) {
+        if( !_failed ) {
+            // Mutate storage inside the recovery callback (marking dirty = true) while DrainPersistLoop is in-flight
+            // on this thread, then re-enter FlushPersistence(). It must report false because the new mutation has not
+            // hit disk yet.
+            storage.CreateCollection("DirtyDuringCallback");
+            reentrant_flush_result.store(storage.FlushPersistence(), std::memory_order_release);
+            saw_recovery.store(true, std::memory_order_release);
+        }
+    });
+
+    // Fail first write, then remove collision and recover.
+    std::filesystem::create_directories(json_path);
+    const std::vector<std::string> batch{f1.string()};
+    storage.AddItems(storage.ActiveCollectionId(), MakeProbedInputs(batch));
+    REQUIRE(storage.HasPersistenceFailure());
+
+    std::filesystem::remove(json_path);
+    CHECK(storage.FlushPersistence());
+    CHECK(saw_recovery.load(std::memory_order_acquire));
+    CHECK_FALSE(reentrant_flush_result.load(std::memory_order_acquire));
+    CHECK_FALSE(storage.HasPersistenceFailure());
+    (void)ticket;
+
+    // DrainPersistLoop must have drained the mutation made during the callback on its next loop iteration.
+    FileCollectorStorage reloaded(json_path, "Default", false);
+    CHECK_FALSE(reloaded.PersistenceIsBlocked());
+    CHECK(reloaded.CollectionSummaries().size() == 2);
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage clean load with zero mutations does not rewrite file on flush or destruction")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "only.txt", "data");
+    const auto json_path = tmp.directory / "untouched.json";
+
+    {
+        FileCollectorStorage seed(json_path, "Default", false);
+        const std::vector<std::string> p1{f1.string()};
+        seed.AddItems(seed.ActiveCollectionId(), MakeProbedInputs(p1));
+        CHECK(seed.FlushPersistence());
+    }
+
+    // Backdate mtime so any rewrite would observably change mtime and inode.
+    const struct timespec old_times[2] = {
+        {.tv_sec = 1700000000, .tv_nsec = 0},
+        {.tv_sec = 1700000000, .tv_nsec = 0},
+    };
+    REQUIRE(::utimensat(AT_FDCWD, json_path.c_str(), old_times, 0) == 0);
+
+    struct stat before_st{};
+    REQUIRE(::stat(json_path.c_str(), &before_st) == 0);
+
+    for( const bool async_mode : {false, true} ) {
+        FileCollectorStorage loaded(json_path, "Default", async_mode);
+        CHECK_FALSE(loaded.PersistenceIsBlocked());
+        CHECK_FALSE(loaded.HasPersistenceFailure());
+        CHECK(loaded.TotalItemsCount() == 1);
+        CHECK(loaded.FlushPersistence());
+    }
+
+    struct stat after_st{};
+    REQUIRE(::stat(json_path.c_str(), &after_st) == 0);
+    CHECK(after_st.st_ino == before_st.st_ino);
+    CHECK(after_st.st_mtimespec.tv_sec == before_st.st_mtimespec.tv_sec);
+    CHECK(after_st.st_mtimespec.tv_nsec == before_st.st_mtimespec.tv_nsec);
+}
+
+TEST_CASE(PREFIX "FileCollectorStorage tracks write failure transitions, notifies outside locks, and recovers on flush")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "item1.txt", "hello");
+
+    for( const bool async_mode : {false, true} ) {
+        INFO("async_mode = " << async_mode);
+        const auto json_path = tmp.directory / (async_mode ? "fail_async.json" : "fail_sync.json");
+
+        std::mutex events_lock;
+        std::condition_variable events_cv;
+        std::vector<bool> events;
+        bool callback_reentered = false;
+
+        FileCollectorStorage storage(json_path, "Default", async_mode);
+        CHECK_FALSE(storage.PersistenceIsBlocked());
+        CHECK_FALSE(storage.HasPersistenceFailure());
+
+        // Collide storage path with a directory so atomic rename deterministically fails (even as root).
+        std::filesystem::create_directories(json_path);
+
+        const auto ticket = storage.ObservePersistenceStatus([&](bool _failed) {
+            // Re-entering storage queries inside callback proves no internal lock is held.
+            const bool observed_flag = storage.HasPersistenceFailure();
+            const size_t observed_count = storage.TotalItemsCount();
+            std::lock_guard lock{events_lock};
+            callback_reentered = (observed_flag == _failed) && (observed_count >= 1);
+            events.push_back(_failed);
+            events_cv.notify_all();
+        });
+
+        const std::vector<std::string> batch{f1.string()};
+        storage.AddItems(storage.ActiveCollectionId(), MakeProbedInputs(batch));
+
+        {
+            std::unique_lock lock{events_lock};
+            REQUIRE(events_cv.wait_for(lock, std::chrono::seconds{5}, [&] { return !events.empty(); }));
+            CHECK(events == std::vector<bool>{true});
+            CHECK(callback_reentered);
+        }
+        CHECK(storage.HasPersistenceFailure());
+        CHECK_FALSE(storage.FlushPersistence());
+
+        // Repeated failed flush must not fire duplicate failure notifications.
+        {
+            std::lock_guard lock{events_lock};
+            CHECK(events == std::vector<bool>{true});
+        }
+
+        // Remove colliding directory so persistence can recover on FlushPersistence().
+        std::filesystem::remove(json_path);
+        CHECK(storage.FlushPersistence());
+        CHECK_FALSE(storage.HasPersistenceFailure());
+
+        {
+            std::lock_guard lock{events_lock};
+            CHECK(events == std::vector<bool>{true, false});
+        }
+        (void)ticket;
+
+        FileCollectorStorage reloaded(json_path, "Default", false);
+        CHECK_FALSE(reloaded.PersistenceIsBlocked());
+        CHECK(reloaded.TotalItemsCount() == 1);
+    }
+}
+
+TEST_CASE(PREFIX "FileCollectorOverlay displays persistence warning banner for blocked/failed storage and clears on "
+                 "recovery without stale callback regression")
+{
+    const TempTestDir tmp;
+    const auto f1 = TouchFile(tmp.directory / "doc.txt", "abc");
+
+    auto drain_main_queue = [] {
+        __block bool flushed = false;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          flushed = true;
+        });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( !flushed && std::chrono::steady_clock::now() < deadline )
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+    };
+
+    CollectorSplitViewFixture fixture;
+
+    // Part 1: Blocked on corrupt file shows banner immediately on init.
+    const auto corrupt_path = TouchFile(tmp.directory / "overlay_corrupt.json", "{bad");
+    auto blocked_storage = std::make_shared<FileCollectorStorage>(corrupt_path, "Default", false);
+    REQUIRE(blocked_storage->PersistenceIsBlocked());
+    @autoreleasepool {
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 500, 320)
+                                                                                  storage:blocked_storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        NSView *const banner = [overlay valueForKey:@"m_PersistenceBanner"];
+        NSTextField *const banner_label = [overlay valueForKey:@"m_PersistenceBannerLabel"];
+        REQUIRE(banner != nil);
+        REQUIRE(banner_label != nil);
+        CHECK_FALSE(banner.hidden);
+        CHECK(banner_label.stringValue.length > 0);
+        [overlay teardownOverlay];
+    }
+
+    // Part 2: Write failure shows banner, recovery clears it, and stale queued failure callback cannot override
+    // recovery.
+    const auto fail_path = tmp.directory / "overlay_fail.json";
+    auto live_storage = std::make_shared<FileCollectorStorage>(fail_path, "Default", false);
+    @autoreleasepool {
+        FileCollectorOverlay *const overlay = [[FileCollectorOverlay alloc] initWithFrame:NSMakeRect(0, 0, 500, 320)
+                                                                                  storage:live_storage
+                                                                               nativeHost:*NativeEnv().host
+                                                                            themesManager:fixture.themes
+                                                                                   config:fixture.config];
+        NSView *const banner = [overlay valueForKey:@"m_PersistenceBanner"];
+        NSTextField *const banner_label = [overlay valueForKey:@"m_PersistenceBannerLabel"];
+        REQUIRE(banner != nil);
+        REQUIRE(banner_label != nil);
+        CHECK(banner.hidden);
+
+        // Trigger write failure -> banner becomes visible once main-queue callback drains.
+        std::filesystem::create_directories(fail_path);
+        const std::vector<std::string> batch{f1.string()};
+        live_storage->AddItems(live_storage->ActiveCollectionId(), MakeProbedInputs(batch));
+        CHECK(live_storage->HasPersistenceFailure());
+        drain_main_queue();
+        CHECK_FALSE(banner.hidden);
+        CHECK(banner_label.stringValue.length > 0);
+
+        // Recover via FlushPersistence() -> banner clears.
+        std::filesystem::remove(fail_path);
+        CHECK(live_storage->FlushPersistence());
+        CHECK_FALSE(live_storage->HasPersistenceFailure());
+        drain_main_queue();
+        CHECK(banner.hidden);
+
+        // Stale failure callback race: fail (enqueues async main-queue block), immediately recover BEFORE main queue
+        // runs -> draining main queue must keep banner hidden because it re-checks live HasPersistenceFailure().
+        std::filesystem::remove(fail_path);
+        std::filesystem::create_directories(fail_path);
+        live_storage->CreateCollection("Second");
+        CHECK(live_storage->HasPersistenceFailure());
+        std::filesystem::remove(fail_path);
+        CHECK(live_storage->FlushPersistence());
+        CHECK_FALSE(live_storage->HasPersistenceFailure());
+        drain_main_queue();
+        CHECK(banner.hidden);
+
+        [overlay teardownOverlay];
     }
 }

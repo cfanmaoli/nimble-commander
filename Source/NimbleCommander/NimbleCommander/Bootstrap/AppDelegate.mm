@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <magic_enum.hpp>
+#include <mutex>
 #include <optional>
 #include <spdlog/sinks/stdout_sinks.h>
 
@@ -44,6 +45,7 @@
 #include <RoutedIO/Log.h>
 
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
+#include <NimbleCommander/Core/Alert.h>
 #include <NimbleCommander/Core/SandboxManager.h>
 #include <NimbleCommander/Core/Dock.h>
 #include <NimbleCommander/Core/ServicesHandler.h>
@@ -233,6 +235,32 @@ static NSArray<NSString *> *ExtractFilePathsFromAppleEvent(NSAppleEventDescripto
     return paths;
 }
 
+static bool AskToQuitWithUnsavedFileCollector(bool _blocked)
+{
+    NCAlert *const alert = [[NCAlert alloc] init];
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.messageText = NSLocalizedString(@"File Collector changes could not be saved.",
+                                          "Quit warning title when File Collector persistence fails");
+    if( _blocked ) {
+        alert.informativeText =
+            NSLocalizedString(@"The saved File Collector file could not be read, so your changes were kept in memory "
+                              @"to avoid overwriting it. Quit anyway and discard those temporary changes?",
+                              "Quit warning body when File Collector persistence is blocked due to unreadable file");
+    }
+    else {
+        alert.informativeText =
+            NSLocalizedString(@"Your latest File Collector changes could not be written to disk. Quit anyway and "
+                              @"discard unsaved changes?",
+                              "Quit warning body when File Collector persistence fails to write");
+    }
+    [alert addButtonWithTitle:NSLocalizedString(@"Keep Open", "Quit warning primary button to cancel quitting")];
+    NSButton *const quit_btn = [alert
+        addButtonWithTitle:NSLocalizedString(@"Quit Without Saving",
+                                             "Quit warning secondary button to quit without saving File Collector")];
+    quit_btn.hasDestructiveAction = YES;
+    return [alert runModal] == NSAlertSecondButtonReturn;
+}
+
 static NCAppDelegate *g_Me = nil;
 
 @interface NCAppDelegate ()
@@ -260,6 +288,9 @@ static NCAppDelegate *g_Me = nil;
     std::filesystem::path m_StateDirectory;
     upward_flag m_FinishedLaunching;
     std::shared_ptr<nc::panel::FavoriteLocationsStorageImpl> m_Favorites;
+    std::shared_ptr<nc::panel::FileCollectorStorage> m_FileCollectorStorage;
+    std::once_flag m_FileCollectorStorageOnce;
+    std::mutex m_FileCollectorStorageLock;
     NSMutableArray<NSString *> *m_FilesToOpen;
     NSMutableArray<NSString *> *m_FilesToReveal;
     NCViewerWindowDelegateBridge *m_ViewerWindowDelegateBridge;
@@ -610,10 +641,17 @@ static NCAppDelegate *g_Me = nil;
             break;
         }
 
-    if( has_running_ops ) {
-        if( !AskToExitWithRunningOperations() )
-            return NSTerminateCancel;
+    if( has_running_ops && !AskToExitWithRunningOperations() )
+        return NSTerminateCancel;
 
+    const bool collector_flushed = [self flushFileCollectorStorageIfLoaded];
+    if( !collector_flushed ) {
+        const bool blocked = [self fileCollectorPersistenceIsBlockedIfLoaded];
+        if( !AskToQuitWithUnsavedFileCollector(blocked) )
+            return NSTerminateCancel;
+    }
+
+    if( has_running_ops ) {
         for( const auto &wincont : controllers ) {
             wincont.operationsPool.StopAndWaitForShutdown();
             [wincont.filePanelsState terminateTerminal];
@@ -623,8 +661,9 @@ static NCAppDelegate *g_Me = nil;
     // last cleanup before shutting down here:
     if( m_Favorites )
         m_Favorites->StoreData(StateConfig(), "filePanel.favorites");
-    [self fileCollectorStorage]->FlushPersistence();
     [self purgeQLVFSBridgeIfAllocated];
+    if( collector_flushed )
+        (void)[self flushFileCollectorStorageIfLoaded];
 
     return NSTerminateNow;
 }
@@ -932,19 +971,36 @@ static NCAppDelegate *g_Me = nil;
 
 - (const std::shared_ptr<nc::panel::FileCollectorStorage> &)fileCollectorStorage
 {
-    [[clang::no_destroy]] static const std::shared_ptr<nc::panel::FileCollectorStorage> storage = [&] {
+    std::call_once(m_FileCollectorStorageOnce, [&] {
         const std::filesystem::path path = self.supportDirectory / "file_collector.json";
         NSString *const default_title = NSLocalizedString(@"Default", "Default File Collector tab title");
-        auto s = std::make_shared<nc::panel::FileCollectorStorage>(path, default_title.UTF8String ?: "Default");
-        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification
-                                                        object:nil
-                                                         queue:nil
-                                                    usingBlock:^([[maybe_unused]] NSNotification *note) {
-                                                      s->FlushPersistence();
-                                                    }];
-        return s;
-    }();
-    return storage;
+        auto storage = std::make_shared<nc::panel::FileCollectorStorage>(path, default_title.UTF8String ?: "Default");
+        std::lock_guard lock{m_FileCollectorStorageLock};
+        m_FileCollectorStorage = std::move(storage);
+    });
+    return m_FileCollectorStorage;
+}
+
+- (bool)flushFileCollectorStorageIfLoaded
+{
+    std::shared_ptr<nc::panel::FileCollectorStorage> storage;
+    {
+        std::lock_guard lock{m_FileCollectorStorageLock};
+        storage = m_FileCollectorStorage;
+    }
+    if( !storage )
+        return true;
+    return storage->FlushPersistence();
+}
+
+- (bool)fileCollectorPersistenceIsBlockedIfLoaded
+{
+    std::shared_ptr<nc::panel::FileCollectorStorage> storage;
+    {
+        std::lock_guard lock{m_FileCollectorStorageLock};
+        storage = m_FileCollectorStorage;
+    }
+    return storage && storage->PersistenceIsBlocked();
 }
 
 - (nc::core::ServicesHandler &)servicesHandler

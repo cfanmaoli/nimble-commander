@@ -275,8 +275,9 @@ bool IsRecognizedContainerFormat(const int _format_code) noexcept
            base == ARCHIVE_FORMAT_WARC || base == ARCHIVE_FORMAT_SHAR;
 }
 
-// Single-budget input reader with a bounded prefix replay buffer so sniffing and
-// pre-validation never lose bytes on non-seekable streams and never reset the read budget.
+// Single-budget input reader with a bounded prefix replay buffer and immutable pinned ranges
+// so sniffing and pre-validation never lose bytes on non-seekable streams, never re-read
+// validated metadata headers, and never reset the read budget.
 class BoundedInputStream
 {
 public:
@@ -287,6 +288,7 @@ public:
 
     [[nodiscard]] bool Cancelled() const noexcept { return m_Cancelled; }
     [[nodiscard]] bool BudgetExceeded() const noexcept { return m_BudgetExceeded; }
+    [[nodiscard]] bool ReadError() const noexcept { return m_ReadError; }
     [[nodiscard]] uint64_t TotalBytesRead() const noexcept { return m_TotalBytesRead; }
     [[nodiscard]] bool CanSeek() const noexcept
     {
@@ -297,11 +299,20 @@ public:
         return m_File && m_File->GetReadParadigm() >= VFSFile::ReadParadigm::Random;
     }
 
-    void ExpandReplayCapacity(const size_t _cap) noexcept
+    bool PinRange(const uint64_t _offset, std::vector<uint8_t> _data)
     {
-        const size_t bounded = static_cast<size_t>(std::min<uint64_t>(_cap, kMaxCompressedHeaderBytes));
-        if( bounded > m_ReplayCapacity )
-            m_ReplayCapacity = bounded;
+        if( _data.empty() )
+            return true;
+        if( _offset > std::numeric_limits<uint64_t>::max() - _data.size() )
+            return false;
+        PinnedRange range{.offset = _offset, .data = std::move(_data)};
+        const auto it = std::ranges::lower_bound(m_PinnedRanges, range.offset, {}, &PinnedRange::offset);
+        if( it != m_PinnedRanges.begin() && std::prev(it)->End() > range.offset )
+            return false;
+        if( it != m_PinnedRanges.end() && range.End() > it->offset )
+            return false;
+        m_PinnedRanges.insert(it, std::move(range));
+        return true;
     }
 
     [[nodiscard]] std::optional<size_t> Read(void *_dst, const size_t _cap)
@@ -310,34 +321,67 @@ public:
             m_Cancelled = true;
             return std::nullopt;
         }
+        if( m_ReadError || m_BudgetExceeded )
+            return std::nullopt;
         if( _cap == 0 )
             return size_t{0};
 
-        if( m_ReplayValid && m_LogicalPos < m_Replay.size() ) {
-            const size_t avail = m_Replay.size() - static_cast<size_t>(m_LogicalPos);
-            const size_t take = std::min(_cap, avail);
-            std::memcpy(_dst, m_Replay.data() + static_cast<size_t>(m_LogicalPos), take);
-            m_LogicalPos += take;
-            return take;
+        size_t effective_cap = _cap;
+        const auto pin_it =
+            std::ranges::find_if(m_PinnedRanges, [this](const PinnedRange &_r) { return _r.End() > m_Pos; });
+        if( pin_it != m_PinnedRanges.end() ) {
+            if( m_Pos >= pin_it->offset ) {
+                const size_t rel = static_cast<size_t>(m_Pos - pin_it->offset);
+                const size_t take = std::min(_cap, pin_it->data.size() - rel);
+                std::memcpy(_dst, pin_it->data.data() + rel, take);
+                m_Pos += take;
+                return take;
+            }
+            const uint64_t max_before_pin = pin_it->offset - m_Pos;
+            effective_cap = static_cast<size_t>(std::min<uint64_t>(effective_cap, max_before_pin));
         }
 
-        if( m_FileEof )
-            return size_t{0};
+        if( m_ReplayValid && m_Pos < m_Replay.size() ) {
+            const size_t avail = m_Replay.size() - static_cast<size_t>(m_Pos);
+            const size_t take = std::min(effective_cap, avail);
+            std::memcpy(_dst, m_Replay.data() + static_cast<size_t>(m_Pos), take);
+            m_Pos += take;
+            return take;
+        }
 
         if( m_MaxReadBytes > 0 && m_TotalBytesRead > m_MaxReadBytes ) {
             m_BudgetExceeded = true;
             return std::nullopt;
         }
 
-        size_t to_read = _cap;
-        if( m_MaxReadBytes > 0 ) {
+        if( m_FilePos != m_Pos ) {
+            if( !CanSeek() || m_Pos > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ) {
+                m_ReadError = true;
+                return std::nullopt;
+            }
+            const std::expected<uint64_t, Error> seek_res = m_File->Seek(static_cast<off_t>(m_Pos), VFSFile::Seek_Set);
+            if( !seek_res || *seek_res != m_Pos ) {
+                m_ReadError = true;
+                return std::nullopt;
+            }
+            m_FilePos = *seek_res;
+            m_FileEof = false;
+        }
+
+        if( m_FileEof )
+            return size_t{0};
+
+        size_t to_read = effective_cap;
+        if( m_MaxReadBytes > 0 && effective_cap > 0 ) {
             const uint64_t remain = m_MaxReadBytes - m_TotalBytesRead;
-            to_read = static_cast<size_t>(std::min<uint64_t>(_cap, remain + 1));
+            to_read = static_cast<size_t>(std::min<uint64_t>(effective_cap - 1, remain) + 1);
         }
 
         const std::expected<size_t, Error> res = m_File->Read(_dst, to_read);
-        if( !res )
+        if( !res ) {
+            m_ReadError = true;
             return std::nullopt;
+        }
         if( *res == 0 ) {
             m_FileEof = true;
             return size_t{0};
@@ -346,10 +390,10 @@ public:
         const uint64_t read_start = m_FilePos;
         m_TotalBytesRead += *res;
         m_FilePos += *res;
-        m_LogicalPos += *res;
+        m_Pos += *res;
 
-        if( m_ReplayValid && read_start == m_Replay.size() && m_Replay.size() < m_ReplayCapacity ) {
-            const size_t room = m_ReplayCapacity - m_Replay.size();
+        if( m_ReplayValid && read_start == m_Replay.size() && m_Replay.size() < kReplayBufferCapacity ) {
+            const size_t room = kReplayBufferCapacity - m_Replay.size();
             const size_t record = std::min(*res, room);
             const auto *src = static_cast<const uint8_t *>(_dst);
             m_Replay.insert(m_Replay.end(), src, src + record);
@@ -377,7 +421,7 @@ public:
 
     [[nodiscard]] std::span<const uint8_t> SniffPrefix(const size_t _want)
     {
-        const size_t target = std::min(_want, m_ReplayCapacity);
+        const size_t target = std::min(_want, kReplayBufferCapacity);
         if( !RewindToStart() )
             return {};
         std::array<uint8_t, 4096> scratch{};
@@ -393,15 +437,23 @@ public:
 
     [[nodiscard]] bool RewindToStart()
     {
-        if( m_ReplayValid && m_LogicalPos <= m_Replay.size() ) {
-            m_LogicalPos = 0;
+        if( m_ReadError || m_BudgetExceeded )
+            return false;
+        if( HasContiguousPrefixCoverage(m_FilePos) ) {
+            m_Pos = 0;
             return true;
         }
         if( CanSeek() ) {
+            if( IsInsidePinnedRange(0) ) {
+                m_Pos = 0;
+                return true;
+            }
             const auto rc = m_File->Seek(0, VFSFile::Seek_Set);
-            if( !rc )
+            if( !rc || *rc != 0 ) {
+                m_ReadError = true;
                 return false;
-            m_LogicalPos = 0;
+            }
+            m_Pos = 0;
             m_FilePos = 0;
             m_FileEof = false;
             m_ReplayValid = false;
@@ -416,35 +468,115 @@ public:
             m_Cancelled = true;
             return std::nullopt;
         }
+        if( m_ReadError || m_BudgetExceeded )
+            return std::nullopt;
         if( m_MaxReadBytes > 0 && m_TotalBytesRead > m_MaxReadBytes ) {
             m_BudgetExceeded = true;
             return std::nullopt;
         }
         if( !CanSeek() )
             return std::nullopt;
-        const std::expected<uint64_t, Error> res = m_File->Seek(static_cast<off_t>(_offset), _whence);
-        if( !res )
-            return std::nullopt;
-        m_LogicalPos = *res;
-        m_FilePos = *res;
-        m_FileEof = false;
-        m_ReplayValid = false;
-        return *res;
+
+        if( _whence == VFSFile::Seek_Set || _whence == VFSFile::Seek_Cur ) {
+            uint64_t target = 0;
+            if( _whence == VFSFile::Seek_Set ) {
+                if( _offset < 0 )
+                    return std::nullopt;
+                target = static_cast<uint64_t>(_offset);
+            }
+            else if( _offset >= 0 ) {
+                const auto delta = static_cast<uint64_t>(_offset);
+                if( delta > std::numeric_limits<uint64_t>::max() - m_Pos )
+                    return std::nullopt;
+                target = m_Pos + delta;
+            }
+            else {
+                const uint64_t back = static_cast<uint64_t>(-(_offset + 1)) + 1ULL;
+                if( back > m_Pos )
+                    return std::nullopt;
+                target = m_Pos - back;
+            }
+
+            if( IsInsidePinnedRange(target) || (m_ReplayValid && target < m_Replay.size()) ) {
+                m_Pos = target;
+                return m_Pos;
+            }
+            if( target > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) )
+                return std::nullopt;
+            const std::expected<uint64_t, Error> res = m_File->Seek(static_cast<off_t>(target), VFSFile::Seek_Set);
+            if( !res ) {
+                if( res.error() != Error{Error::POSIX, EINVAL} )
+                    m_ReadError = true;
+                return std::nullopt;
+            }
+            m_Pos = *res;
+            m_FilePos = *res;
+            m_FileEof = false;
+            m_ReplayValid = false;
+            return *res;
+        }
+
+        if( _whence == VFSFile::Seek_End ) {
+            const std::expected<uint64_t, Error> res = m_File->Seek(static_cast<off_t>(_offset), VFSFile::Seek_End);
+            if( !res ) {
+                if( res.error() != Error{Error::POSIX, EINVAL} )
+                    m_ReadError = true;
+                return std::nullopt;
+            }
+            m_Pos = *res;
+            m_FilePos = *res;
+            m_FileEof = false;
+            m_ReplayValid = false;
+            return *res;
+        }
+
+        return std::nullopt;
     }
 
 private:
+    struct PinnedRange {
+        uint64_t offset = 0;
+        std::vector<uint8_t> data;
+
+        [[nodiscard]] uint64_t End() const noexcept { return offset + data.size(); }
+    };
+
+    [[nodiscard]] bool IsInsidePinnedRange(const uint64_t _pos) const noexcept
+    {
+        for( const auto &pin : m_PinnedRanges ) {
+            if( _pos < pin.offset )
+                return false;
+            if( _pos < pin.End() )
+                return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool HasContiguousPrefixCoverage(const uint64_t _upto) const noexcept
+    {
+        uint64_t covered = m_ReplayValid ? m_Replay.size() : 0;
+        for( const auto &pin : m_PinnedRanges ) {
+            if( pin.offset > covered )
+                break;
+            if( pin.End() > covered )
+                covered = pin.End();
+        }
+        return covered >= _upto;
+    }
+
     VFSFilePtr m_File;
     VFSCancelChecker m_CancelChecker;
     uint64_t m_MaxReadBytes = 0;
     uint64_t m_TotalBytesRead = 0;
-    uint64_t m_LogicalPos = 0;
+    uint64_t m_Pos = 0;
     uint64_t m_FilePos = 0;
-    size_t m_ReplayCapacity = kReplayBufferCapacity;
     std::vector<uint8_t> m_Replay;
+    std::vector<PinnedRange> m_PinnedRanges;
     bool m_ReplayValid = true;
     bool m_FileEof = false;
     bool m_Cancelled = false;
     bool m_BudgetExceeded = false;
+    bool m_ReadError = false;
 };
 
 int DetectOuterCompressionFilter(const std::span<const uint8_t> _prefix, const std::string_view _path_hint) noexcept
@@ -503,15 +635,17 @@ public:
             return std::nullopt;
         if( m_Eof )
             return size_t{0};
+        if( _cap == 0 )
+            return size_t{0};
         if( m_MaxDecompressedBytes > 0 && m_TotalProduced > m_MaxDecompressedBytes ) {
             m_BudgetExceeded = true;
             return std::nullopt;
         }
 
         size_t out_limit = std::min(_cap, kInspectionReadChunkSize);
-        if( m_MaxDecompressedBytes > 0 ) {
+        if( m_MaxDecompressedBytes > 0 && out_limit > 0 ) {
             const uint64_t remain = m_MaxDecompressedBytes - m_TotalProduced;
-            out_limit = static_cast<size_t>(std::min<uint64_t>(out_limit, remain + 1));
+            out_limit = static_cast<size_t>(std::min<uint64_t>(out_limit - 1, remain) + 1);
         }
 
         while( true ) {
@@ -869,6 +1003,17 @@ enum class HeaderPrevalidationStatus : uint8_t {
     Cancelled
 };
 
+enum class ValidatedCompressedContainer : uint8_t {
+    None = 0,
+    Xar,
+    SevenZip
+};
+
+struct HeaderPrevalidationResult {
+    HeaderPrevalidationStatus status = HeaderPrevalidationStatus::Ok;
+    ValidatedCompressedContainer validated_format = ValidatedCompressedContainer::None;
+};
+
 bool Validate7zHeaderCoder(const std::span<const uint8_t> _coder_id, const std::span<const uint8_t> _props) noexcept
 {
     auto matches = [&](const std::initializer_list<uint8_t> _expected) {
@@ -900,9 +1045,38 @@ bool Validate7zHeaderCoder(const std::span<const uint8_t> _coder_id, const std::
     return false;
 }
 
+bool Skip7zDigests(SevenZipCursor &_cur, const uint64_t _count) noexcept
+{
+    const auto all_def = _cur.ReadByte();
+    if( !all_def )
+        return false;
+    uint64_t defined = _count;
+    if( *all_def == 0 ) {
+        defined = 0;
+        uint64_t remaining = _count;
+        while( remaining > 0 ) {
+            const auto bits = _cur.ReadByte();
+            if( !bits )
+                return false;
+            const uint64_t valid_bits = std::min<uint64_t>(8ULL, remaining);
+            if( valid_bits < 8ULL && (*bits & ((1U << (8U - static_cast<unsigned>(valid_bits))) - 1U)) != 0 )
+                return false;
+            for( unsigned k = 0; k < static_cast<unsigned>(valid_bits); ++k ) {
+                if( (*bits & (1U << (7U - k))) != 0 )
+                    ++defined;
+            }
+            remaining -= valid_bits;
+        }
+    }
+    if( defined > std::numeric_limits<uint64_t>::max() / 4ULL )
+        return false;
+    return _cur.Skip(defined * 4ULL);
+}
+
 // Bounds format-internal compressed metadata headers (XAR zlib TOC, 7-Zip kEncodedHeader)
-// before libarchive opens and allocates them. Never silently falls through on incomplete validation.
-HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStream &_input,
+// and pins the validated metadata slices in memory before libarchive opens them.
+// Never silently falls through on incomplete validation.
+HeaderPrevalidationResult PrevalidateCompressedContainerHeader(BoundedInputStream &_input,
                                                                const std::span<const uint8_t> _prefix,
                                                                const uint64_t _file_size,
                                                                const ArchiveInspectionOptions &_options,
@@ -917,45 +1091,51 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
         const uint16_t header_size = ReadBE16(_prefix.data() + 4);
         const uint64_t toc_comp = ReadBE64(_prefix.data() + 8);
         const uint64_t toc_uncomp = ReadBE64(_prefix.data() + 16);
-        if( header_size < 28 || header_size > 4096 || toc_comp == 0 ) {
+        if( header_size < 28 || header_size > 4096 || toc_comp == 0 || header_size > _file_size ||
+            toc_comp > (_file_size - header_size) ) {
             _error_detail = "Malformed XAR header";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
-        if( toc_uncomp > hdr_budget || toc_comp > kMaxCompressedHeaderBytes ||
-            (_options.max_read_bytes > 0 && toc_comp > _options.max_read_bytes) ) {
+        const uint64_t comp_overhead = (hdr_budget / 8ULL) + 4096ULL;
+        const uint64_t budget_toc_comp = (hdr_budget <= std::numeric_limits<uint64_t>::max() - comp_overhead)
+                                             ? (hdr_budget + comp_overhead)
+                                             : std::numeric_limits<uint64_t>::max();
+        const uint64_t max_toc_comp = std::min<uint64_t>(kMaxCompressedHeaderBytes - header_size, budget_toc_comp);
+        if( toc_uncomp > hdr_budget || toc_comp > max_toc_comp ||
+            (_options.max_read_bytes > 0 &&
+             (header_size > _options.max_read_bytes || toc_comp > (_options.max_read_bytes - header_size))) ) {
             _error_detail = "Archive exceeded inspection decompression limit";
-            return HeaderPrevalidationStatus::BudgetExceeded;
-        }
-        if( !_input.CanSeek() ) {
-            if( toc_comp > (kMaxCompressedHeaderBytes - header_size) ||
-                (_options.max_read_bytes > 0 &&
-                 toc_comp > (_options.max_read_bytes - std::min<uint64_t>(header_size, _options.max_read_bytes))) ) {
-                _error_detail = "Archive exceeded inspection decompression limit";
-                return HeaderPrevalidationStatus::BudgetExceeded;
-            }
-            _input.ExpandReplayCapacity(static_cast<size_t>(header_size + toc_comp));
+            return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
         }
 
         if( !_input.RewindToStart() ) {
             _error_detail = "Unable to rewind XAR stream for header validation";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
-        std::vector<uint8_t> skip_buf(header_size);
-        if( !_input.ReadExact(skip_buf.data(), skip_buf.size()) ) {
+
+        std::vector<uint8_t> pinned_xar;
+        pinned_xar.reserve(static_cast<size_t>(
+            std::min<uint64_t>(static_cast<uint64_t>(header_size) + toc_comp, kReplayBufferCapacity)));
+        pinned_xar.resize(header_size);
+        if( !_input.ReadExact(pinned_xar.data(), pinned_xar.size()) ) {
             if( _input.Cancelled() )
-                return HeaderPrevalidationStatus::Cancelled;
+                return {HeaderPrevalidationStatus::Cancelled, ValidatedCompressedContainer::None};
+            if( _input.ReadError() ) {
+                _error_detail = "I/O error while reading XAR header";
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+            }
             if( _input.BudgetExceeded() ) {
                 _error_detail = "Archive exceeded inspection decompression limit";
-                return HeaderPrevalidationStatus::BudgetExceeded;
+                return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
             }
             _error_detail = "Truncated XAR header";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
 
         z_stream z{};
         if( inflateInit_(&z, ZLIB_VERSION, static_cast<int>(sizeof(z_stream))) != Z_OK ) {
             _error_detail = "Failed to initialize XAR TOC decoder";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
         const auto end_z = at_scope_end([&] { inflateEnd(&z); });
         std::vector<uint8_t> in_buf(kInspectionReadChunkSize);
@@ -967,48 +1147,73 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
             const size_t want = static_cast<size_t>(std::min<uint64_t>(comp_rem, in_buf.size()));
             const auto got = _input.Read(in_buf.data(), want);
             if( _input.Cancelled() )
-                return HeaderPrevalidationStatus::Cancelled;
+                return {HeaderPrevalidationStatus::Cancelled, ValidatedCompressedContainer::None};
+            if( _input.ReadError() ) {
+                _error_detail = "I/O error while reading XAR TOC";
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+            }
             if( _input.BudgetExceeded() ) {
                 _error_detail = "Archive exceeded inspection decompression limit";
-                return HeaderPrevalidationStatus::BudgetExceeded;
+                return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
             }
             if( !got || *got == 0 ) {
                 _error_detail = "Truncated XAR TOC stream";
-                return HeaderPrevalidationStatus::Malformed;
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
             }
             comp_rem -= *got;
+            pinned_xar.insert(pinned_xar.end(), in_buf.data(), in_buf.data() + *got);
             z.next_in = in_buf.data();
             z.avail_in = static_cast<uInt>(*got);
-            while( z.avail_in > 0 ) {
+            do {
                 const uint64_t out_rem = (total_out <= hdr_budget) ? (hdr_budget - total_out) : 0;
-                const size_t out_cap = static_cast<size_t>(std::min<uint64_t>(out_buf.size(), out_rem + 1));
+                const size_t out_cap = static_cast<size_t>(std::min<uint64_t>(out_buf.size() - 1, out_rem) + 1);
                 z.next_out = out_buf.data();
                 z.avail_out = static_cast<uInt>(out_cap);
                 const int rc = inflate(&z, Z_NO_FLUSH);
                 total_out += (out_cap - z.avail_out);
                 if( total_out > hdr_budget ) {
                     _error_detail = "Archive exceeded inspection decompression limit";
-                    return HeaderPrevalidationStatus::BudgetExceeded;
+                    return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
                 }
                 if( rc == Z_STREAM_END ) {
                     saw_stream_end = true;
                     break;
                 }
+                if( rc == Z_BUF_ERROR && z.avail_in == 0 )
+                    break;
                 if( rc != Z_OK ) {
                     _error_detail = "Corrupt XAR TOC stream";
-                    return HeaderPrevalidationStatus::Malformed;
+                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                 }
-            }
+            } while( !saw_stream_end && (z.avail_in > 0 || z.avail_out == 0) );
         }
         if( !saw_stream_end ) {
             _error_detail = "Incomplete XAR TOC stream";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
-        if( !_input.RewindToStart() ) {
-            _error_detail = "Unable to rewind XAR stream after header validation";
-            return HeaderPrevalidationStatus::Malformed;
+        if( comp_rem > 0 ) {
+            const size_t old_sz = pinned_xar.size();
+            pinned_xar.resize(old_sz + static_cast<size_t>(comp_rem));
+            if( !_input.ReadExact(pinned_xar.data() + old_sz, static_cast<size_t>(comp_rem)) ) {
+                if( _input.Cancelled() )
+                    return {HeaderPrevalidationStatus::Cancelled, ValidatedCompressedContainer::None};
+                if( _input.ReadError() ) {
+                    _error_detail = "I/O error while reading XAR TOC";
+                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+                }
+                if( _input.BudgetExceeded() ) {
+                    _error_detail = "Archive exceeded inspection decompression limit";
+                    return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
+                }
+                _error_detail = "Truncated XAR TOC stream";
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+            }
         }
-        return HeaderPrevalidationStatus::Ok;
+        if( !_input.PinRange(0, std::move(pinned_xar)) || !_input.RewindToStart() ) {
+            _error_detail = "Unable to pin XAR header after validation";
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+        }
+        return {HeaderPrevalidationStatus::Ok, ValidatedCompressedContainer::Xar};
     }
 
     // 2. 7-Zip: 32-byte signature header pointing to kHeader (0x01) or kEncodedHeader (0x17).
@@ -1016,68 +1221,86 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
     if( _prefix.size() >= 32 && std::memcmp(_prefix.data(), k7zMagic.data(), k7zMagic.size()) == 0 ) {
         const uint64_t next_hdr_off = ReadLE64(_prefix.data() + 12);
         const uint64_t next_hdr_size = ReadLE64(_prefix.data() + 20);
-        if( next_hdr_size == 0 )
-            return HeaderPrevalidationStatus::Ok;
+        std::vector<uint8_t> sig_hdr(_prefix.begin(), _prefix.begin() + 32);
+        if( next_hdr_size == 0 ) {
+            if( !_input.PinRange(0, std::move(sig_hdr)) || !_input.RewindToStart() ) {
+                _error_detail = "Unable to pin 7-Zip signature header";
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+            }
+            return {HeaderPrevalidationStatus::Ok, ValidatedCompressedContainer::SevenZip};
+        }
         if( next_hdr_size > hdr_budget || (_options.max_read_bytes > 0 && next_hdr_size > _options.max_read_bytes) ) {
             _error_detail = "Archive exceeded inspection decompression limit";
-            return HeaderPrevalidationStatus::BudgetExceeded;
+            return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
         }
         if( !_input.CanSeek() || next_hdr_off > (std::numeric_limits<uint64_t>::max() - 32ULL) ) {
             _error_detail = "Unable to validate 7-Zip header on non-seekable stream";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
         const uint64_t abs_off = 32ULL + next_hdr_off;
         if( abs_off > _file_size || next_hdr_size > (_file_size - abs_off) ||
             abs_off > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) ) {
             _error_detail = "Malformed 7-Zip header offset";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
         if( !_input.Seek(static_cast<int64_t>(abs_off), VFSFile::Seek_Set) ) {
             if( _input.Cancelled() )
-                return HeaderPrevalidationStatus::Cancelled;
+                return {HeaderPrevalidationStatus::Cancelled, ValidatedCompressedContainer::None};
+            if( _input.ReadError() ) {
+                _error_detail = "I/O error while seeking to 7-Zip header";
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+            }
             if( _input.BudgetExceeded() ) {
                 _error_detail = "Archive exceeded inspection decompression limit";
-                return HeaderPrevalidationStatus::BudgetExceeded;
+                return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
             }
             _error_detail = "Unable to seek to 7-Zip header";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
         std::vector<uint8_t> hdr_bytes(static_cast<size_t>(next_hdr_size));
         if( !_input.ReadExact(hdr_bytes.data(), hdr_bytes.size()) ) {
             if( _input.Cancelled() )
-                return HeaderPrevalidationStatus::Cancelled;
+                return {HeaderPrevalidationStatus::Cancelled, ValidatedCompressedContainer::None};
+            if( _input.ReadError() ) {
+                _error_detail = "I/O error while reading 7-Zip header";
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+            }
             if( _input.BudgetExceeded() ) {
                 _error_detail = "Archive exceeded inspection decompression limit";
-                return HeaderPrevalidationStatus::BudgetExceeded;
+                return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
             }
             _error_detail = "Truncated 7-Zip header";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
 
         SevenZipCursor cur{.data = hdr_bytes, .pos = 0};
         const auto top_id = cur.ReadByte();
         if( !top_id ) {
             _error_detail = "Empty 7-Zip header";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
         if( *top_id == 0x01 ) { // kHeader (uncompressed; already bounded by next_hdr_size <= hdr_budget)
-            if( !_input.RewindToStart() ) {
-                _error_detail = "Unable to rewind 7-Zip stream";
-                return HeaderPrevalidationStatus::Malformed;
+            if( !_input.PinRange(0, std::move(sig_hdr)) || !_input.PinRange(abs_off, std::move(hdr_bytes)) ||
+                !_input.RewindToStart() ) {
+                _error_detail = "Unable to pin 7-Zip header";
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
             }
-            return HeaderPrevalidationStatus::Ok;
+            return {HeaderPrevalidationStatus::Ok, ValidatedCompressedContainer::SevenZip};
         }
         if( *top_id != 0x17 ) { // Must be kHeader or kEncodedHeader
             _error_detail = "Unsupported 7-Zip header type";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
 
         // Strict parse of kEncodedHeader (0x17): never silently return Ok on incomplete/unknown fields.
         constexpr uint64_t kMaxFolders = 16;
         constexpr uint64_t kMaxCodersPerFolder = 4;
+        uint64_t pack_pos = 0;
         uint64_t total_packed = 0;
         uint64_t total_unpacked = 0;
         std::vector<uint64_t> folder_out_streams;
+        bool saw_pack_info = false;
+        bool saw_pack_sizes = false;
         bool saw_unpack_info = false;
         bool saw_coders_unpack_size = false;
         bool saw_top_end = false;
@@ -1088,87 +1311,97 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
                 break;
             }
             if( *prop == 0x06 ) { // kPackInfo
-                if( !cur.ReadUint64() ) {
-                    _error_detail = "Malformed 7-Zip PackInfo";
-                    return HeaderPrevalidationStatus::Malformed;
+                if( saw_pack_info ) {
+                    _error_detail = "Duplicate 7-Zip PackInfo";
+                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                 }
+                const auto parsed_pack_pos = cur.ReadUint64();
+                if( !parsed_pack_pos ) {
+                    _error_detail = "Malformed 7-Zip PackInfo";
+                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+                }
+                pack_pos = *parsed_pack_pos;
+                saw_pack_info = true;
                 const auto num_pack = cur.ReadUint64();
-                if( !num_pack || *num_pack > 256 ) {
+                if( !num_pack || *num_pack == 0 ) {
+                    _error_detail = "Malformed 7-Zip PackInfo";
+                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+                }
+                if( *num_pack > 256 ) {
                     _error_detail = "Archive exceeded inspection decompression limit";
-                    return HeaderPrevalidationStatus::BudgetExceeded;
+                    return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
                 }
                 bool saw_pack_end = false;
+                bool saw_pack_crc = false;
                 while( const auto p = cur.ReadByte() ) {
                     if( *p == 0x00 ) {
                         saw_pack_end = true;
                         break;
                     }
                     if( *p == 0x09 ) { // kSize
+                        if( saw_pack_sizes ) {
+                            _error_detail = "Duplicate 7-Zip PackInfo sizes";
+                            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+                        }
+                        saw_pack_sizes = true;
                         for( uint64_t i = 0; i < *num_pack; ++i ) {
                             const auto sz = cur.ReadUint64();
                             if( !sz ) {
                                 _error_detail = "Malformed 7-Zip PackInfo size";
-                                return HeaderPrevalidationStatus::Malformed;
+                                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                             }
                             if( *sz > hdr_budget || total_packed > (hdr_budget - *sz) ) {
                                 _error_detail = "Archive exceeded inspection decompression limit";
-                                return HeaderPrevalidationStatus::BudgetExceeded;
+                                return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
                             }
                             total_packed += *sz;
                         }
                     }
                     else if( *p == 0x0A ) { // kCRC
-                        const auto all_def = cur.ReadByte();
-                        if( !all_def ) {
+                        if( saw_pack_crc ) {
+                            _error_detail = "Duplicate 7-Zip PackInfo CRC";
+                            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+                        }
+                        saw_pack_crc = true;
+                        if( !Skip7zDigests(cur, *num_pack) ) {
                             _error_detail = "Malformed 7-Zip PackInfo CRC";
-                            return HeaderPrevalidationStatus::Malformed;
-                        }
-                        uint64_t defined = *num_pack;
-                        if( *all_def == 0 ) {
-                            defined = 0;
-                            const uint64_t bytes = (*num_pack + 7ULL) / 8ULL;
-                            for( uint64_t b = 0; b < bytes; ++b ) {
-                                const auto bits = cur.ReadByte();
-                                if( !bits ) {
-                                    _error_detail = "Malformed 7-Zip PackInfo CRC bitmask";
-                                    return HeaderPrevalidationStatus::Malformed;
-                                }
-                                for( unsigned k = 0; k < 8; ++k ) {
-                                    if( (*bits & (1U << (7U - k))) != 0 )
-                                        ++defined;
-                                }
-                            }
-                        }
-                        if( !cur.Skip(defined * 4ULL) ) {
-                            _error_detail = "Truncated 7-Zip PackInfo CRC";
-                            return HeaderPrevalidationStatus::Malformed;
+                            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                         }
                     }
                     else {
                         _error_detail = "Unsupported 7-Zip PackInfo property";
-                        return HeaderPrevalidationStatus::Malformed;
+                        return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                     }
                 }
                 if( !saw_pack_end ) {
                     _error_detail = "Unterminated 7-Zip PackInfo";
-                    return HeaderPrevalidationStatus::Malformed;
+                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                 }
             }
             else if( *prop == 0x07 ) { // kUnpackInfo
+                if( saw_unpack_info ) {
+                    _error_detail = "Duplicate 7-Zip UnpackInfo";
+                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+                }
                 saw_unpack_info = true;
                 bool saw_unpack_end = false;
+                bool saw_unpack_crc = false;
                 while( const auto p = cur.ReadByte() ) {
                     if( *p == 0x00 ) {
                         saw_unpack_end = true;
                         break;
                     }
                     if( *p == 0x0B ) { // kFolder
+                        if( !folder_out_streams.empty() ) {
+                            _error_detail = "Duplicate 7-Zip Folder";
+                            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+                        }
                         const auto num_folders = cur.ReadUint64();
                         const auto external = cur.ReadByte();
                         if( !num_folders || !external || *external != 0 || *num_folders == 0 ||
                             *num_folders > kMaxFolders ) {
                             _error_detail = "Archive exceeded inspection decompression limit";
-                            return HeaderPrevalidationStatus::BudgetExceeded;
+                            return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
                         }
                         folder_out_streams.clear();
                         folder_out_streams.reserve(static_cast<size_t>(*num_folders));
@@ -1176,20 +1409,20 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
                             const auto num_coders = cur.ReadUint64();
                             if( !num_coders || *num_coders == 0 || *num_coders > kMaxCodersPerFolder ) {
                                 _error_detail = "Archive exceeded inspection decompression limit";
-                                return HeaderPrevalidationStatus::BudgetExceeded;
+                                return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
                             }
                             uint64_t in_streams = 0;
                             uint64_t out_streams = 0;
                             for( uint64_t c = 0; c < *num_coders; ++c ) {
                                 const auto flags = cur.ReadByte();
-                                if( !flags ) {
+                                if( !flags || (*flags & 0xC0U) != 0 ) {
                                     _error_detail = "Malformed 7-Zip coder flags";
-                                    return HeaderPrevalidationStatus::Malformed;
+                                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                                 }
                                 const uint8_t id_size = *flags & 0x0FU;
                                 if( id_size > cur.data.size() - cur.pos ) {
                                     _error_detail = "Truncated 7-Zip coder id";
-                                    return HeaderPrevalidationStatus::Malformed;
+                                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                                 }
                                 const std::span<const uint8_t> coder_id = cur.data.subspan(cur.pos, id_size);
                                 cur.pos += id_size;
@@ -1201,7 +1434,8 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
                                     const auto ov = cur.ReadUint64();
                                     if( !iv || !ov || *iv == 0 || *ov == 0 || *iv > 16 || *ov > 16 ) {
                                         _error_detail = "Archive exceeded inspection decompression limit";
-                                        return HeaderPrevalidationStatus::BudgetExceeded;
+                                        return {HeaderPrevalidationStatus::BudgetExceeded,
+                                                ValidatedCompressedContainer::None};
                                     }
                                     cin = *iv;
                                     cout = *ov;
@@ -1214,7 +1448,8 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
                                     const auto props_sz = cur.ReadUint64();
                                     if( !props_sz || *props_sz > 256 || *props_sz > (cur.data.size() - cur.pos) ) {
                                         _error_detail = "Malformed 7-Zip coder properties";
-                                        return HeaderPrevalidationStatus::Malformed;
+                                        return {HeaderPrevalidationStatus::Malformed,
+                                                ValidatedCompressedContainer::None};
                                     }
                                     coder_props = cur.data.subspan(cur.pos, static_cast<size_t>(*props_sz));
                                     cur.pos += static_cast<size_t>(*props_sz);
@@ -1222,18 +1457,19 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
 
                                 if( !Validate7zHeaderCoder(coder_id, coder_props) ) {
                                     _error_detail = "Archive exceeded inspection decompression limit";
-                                    return HeaderPrevalidationStatus::BudgetExceeded;
+                                    return {HeaderPrevalidationStatus::BudgetExceeded,
+                                            ValidatedCompressedContainer::None};
                                 }
                             }
                             if( out_streams == 0 || in_streams < (out_streams - 1ULL) ) {
                                 _error_detail = "Malformed 7-Zip folder bind pairs";
-                                return HeaderPrevalidationStatus::Malformed;
+                                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                             }
                             const uint64_t bind_pairs = out_streams - 1ULL;
                             for( uint64_t bp = 0; bp < bind_pairs; ++bp ) {
                                 if( !cur.ReadUint64() || !cur.ReadUint64() ) {
                                     _error_detail = "Truncated 7-Zip bind pairs";
-                                    return HeaderPrevalidationStatus::Malformed;
+                                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                                 }
                             }
                             const uint64_t packed_streams = in_streams - bind_pairs;
@@ -1241,7 +1477,8 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
                                 for( uint64_t ps = 0; ps < packed_streams; ++ps ) {
                                     if( !cur.ReadUint64() ) {
                                         _error_detail = "Truncated 7-Zip packed stream indices";
-                                        return HeaderPrevalidationStatus::Malformed;
+                                        return {HeaderPrevalidationStatus::Malformed,
+                                                ValidatedCompressedContainer::None};
                                     }
                                 }
                             }
@@ -1249,9 +1486,9 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
                         }
                     }
                     else if( *p == 0x0C ) { // kCodersUnpackSize
-                        if( folder_out_streams.empty() ) {
-                            _error_detail = "Malformed 7-Zip CodersUnpackSize without Folder";
-                            return HeaderPrevalidationStatus::Malformed;
+                        if( folder_out_streams.empty() || saw_coders_unpack_size ) {
+                            _error_detail = "Malformed 7-Zip CodersUnpackSize";
+                            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                         }
                         saw_coders_unpack_size = true;
                         for( const uint64_t streams : folder_out_streams ) {
@@ -1259,71 +1496,128 @@ HeaderPrevalidationStatus PrevalidateCompressedContainerHeader(BoundedInputStrea
                                 const auto unpack_sz = cur.ReadUint64();
                                 if( !unpack_sz ) {
                                     _error_detail = "Truncated 7-Zip CodersUnpackSize";
-                                    return HeaderPrevalidationStatus::Malformed;
+                                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                                 }
                                 if( *unpack_sz > hdr_budget || total_unpacked > (hdr_budget - *unpack_sz) ) {
                                     _error_detail = "Archive exceeded inspection decompression limit";
-                                    return HeaderPrevalidationStatus::BudgetExceeded;
+                                    return {HeaderPrevalidationStatus::BudgetExceeded,
+                                            ValidatedCompressedContainer::None};
                                 }
                                 total_unpacked += *unpack_sz;
                             }
                         }
                     }
                     else if( *p == 0x0A ) { // kCRC
-                        const auto all_def = cur.ReadByte();
-                        if( !all_def ) {
+                        if( folder_out_streams.empty() || saw_unpack_crc ) {
                             _error_detail = "Malformed 7-Zip UnpackInfo CRC";
-                            return HeaderPrevalidationStatus::Malformed;
+                            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                         }
-                        uint64_t defined = folder_out_streams.size();
-                        if( *all_def == 0 ) {
-                            defined = 0;
-                            const uint64_t bytes = (folder_out_streams.size() + 7ULL) / 8ULL;
-                            for( uint64_t b = 0; b < bytes; ++b ) {
-                                const auto bits = cur.ReadByte();
-                                if( !bits ) {
-                                    _error_detail = "Malformed 7-Zip UnpackInfo CRC bitmask";
-                                    return HeaderPrevalidationStatus::Malformed;
-                                }
-                                for( unsigned k = 0; k < 8; ++k ) {
-                                    if( (*bits & (1U << (7U - k))) != 0 )
-                                        ++defined;
-                                }
-                            }
-                        }
-                        if( !cur.Skip(defined * 4ULL) ) {
-                            _error_detail = "Truncated 7-Zip UnpackInfo CRC";
-                            return HeaderPrevalidationStatus::Malformed;
+                        saw_unpack_crc = true;
+                        if( !Skip7zDigests(cur, folder_out_streams.size()) ) {
+                            _error_detail = "Malformed 7-Zip UnpackInfo CRC";
+                            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                         }
                     }
                     else {
                         _error_detail = "Unsupported 7-Zip UnpackInfo property";
-                        return HeaderPrevalidationStatus::Malformed;
+                        return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                     }
                 }
                 if( !saw_unpack_end ) {
                     _error_detail = "Unterminated 7-Zip UnpackInfo";
-                    return HeaderPrevalidationStatus::Malformed;
+                    return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
                 }
             }
             else {
                 _error_detail = "Unsupported 7-Zip EncodedHeader property";
-                return HeaderPrevalidationStatus::Malformed;
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
             }
         }
 
-        if( !saw_top_end || !saw_unpack_info || !saw_coders_unpack_size ) {
+        if( !saw_top_end || !saw_pack_info || !saw_pack_sizes || !saw_unpack_info || !saw_coders_unpack_size ||
+            total_packed == 0 ) {
             _error_detail = "Incomplete 7-Zip EncodedHeader";
-            return HeaderPrevalidationStatus::Malformed;
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
         }
-        if( !_input.RewindToStart() ) {
-            _error_detail = "Unable to rewind 7-Zip stream after header validation";
-            return HeaderPrevalidationStatus::Malformed;
+        if( total_packed > (hdr_budget - next_hdr_size) ||
+            (_options.max_read_bytes > 0 && total_packed > _options.max_read_bytes) ) {
+            _error_detail = "Archive exceeded inspection decompression limit";
+            return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
         }
-        return HeaderPrevalidationStatus::Ok;
+        if( pack_pos > (std::numeric_limits<uint64_t>::max() - 32ULL) ) {
+            _error_detail = "Malformed 7-Zip PackInfo offset";
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+        }
+        const uint64_t packed_abs_off = 32ULL + pack_pos;
+        if( packed_abs_off > _file_size || total_packed > (_file_size - packed_abs_off) ||
+            packed_abs_off > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) ) {
+            _error_detail = "Malformed 7-Zip packed header offset";
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+        }
+        const uint64_t hdr_end = abs_off + next_hdr_size;
+        const uint64_t packed_end = packed_abs_off + total_packed;
+        if( packed_abs_off < hdr_end && abs_off < packed_end ) {
+            _error_detail = "Overlapping 7-Zip metadata ranges";
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+        }
+        if( !_input.Seek(static_cast<int64_t>(packed_abs_off), VFSFile::Seek_Set) ) {
+            if( _input.Cancelled() )
+                return {HeaderPrevalidationStatus::Cancelled, ValidatedCompressedContainer::None};
+            if( _input.ReadError() ) {
+                _error_detail = "I/O error while seeking to 7-Zip packed header";
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+            }
+            if( _input.BudgetExceeded() ) {
+                _error_detail = "Archive exceeded inspection decompression limit";
+                return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
+            }
+            _error_detail = "Unable to seek to 7-Zip packed header";
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+        }
+        std::vector<uint8_t> packed_hdr_bytes(static_cast<size_t>(total_packed));
+        if( !_input.ReadExact(packed_hdr_bytes.data(), packed_hdr_bytes.size()) ) {
+            if( _input.Cancelled() )
+                return {HeaderPrevalidationStatus::Cancelled, ValidatedCompressedContainer::None};
+            if( _input.ReadError() ) {
+                _error_detail = "I/O error while reading 7-Zip packed header";
+                return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+            }
+            if( _input.BudgetExceeded() ) {
+                _error_detail = "Archive exceeded inspection decompression limit";
+                return {HeaderPrevalidationStatus::BudgetExceeded, ValidatedCompressedContainer::None};
+            }
+            _error_detail = "Truncated 7-Zip packed header";
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+        }
+
+        if( !_input.PinRange(0, std::move(sig_hdr)) || !_input.PinRange(abs_off, std::move(hdr_bytes)) ||
+            !_input.PinRange(packed_abs_off, std::move(packed_hdr_bytes)) || !_input.RewindToStart() ) {
+            _error_detail = "Unable to pin 7-Zip metadata after validation";
+            return {HeaderPrevalidationStatus::Malformed, ValidatedCompressedContainer::None};
+        }
+        return {HeaderPrevalidationStatus::Ok, ValidatedCompressedContainer::SevenZip};
     }
 
-    return HeaderPrevalidationStatus::Ok;
+    return {HeaderPrevalidationStatus::Ok, ValidatedCompressedContainer::None};
+}
+
+std::optional<std::string> RawEntryFilename(const std::string_view _path_hint)
+{
+    if( ArchiveRawHost::HasSupportedExtension(_path_hint) ) {
+        const std::string_view deduced = ArchiveRawHost::DeduceFilename(_path_hint);
+        return deduced.empty() ? std::string{"data"} : std::string{deduced};
+    }
+
+    const std::string_view filename = utility::PathManip::Filename(_path_hint);
+    if( filename.empty() )
+        return std::nullopt;
+    const std::string lower_ext = ASCIILower(utility::PathManip::Extension(filename));
+    if( lower_ext != "gzip" && lower_ext != "bzip2" )
+        return std::nullopt;
+
+    if( lower_ext.size() + 1 < filename.size() )
+        return std::string{filename.substr(0, filename.size() - lower_ext.size() - 1)};
+    return std::string{"data"};
 }
 
 struct ContainerMediator {
@@ -1358,9 +1652,9 @@ struct ContainerMediator {
 
 // Container-only reader: ZERO libarchive decompression filters are registered so all outer
 // decompression passes through BoundedDecompressingStream with exact byte metering.
-// Formats with internal compressed metadata (XAR, 7-Zip) are enabled only on direct uncompressed
-// streams that passed PrevalidateCompressedContainerHeader().
-struct ::archive *CreateContainerReader(const bool _allow_compressed_metadata_formats)
+// Formats with internal compressed metadata (XAR, 7-Zip) are enabled ONLY for the specific
+// format validated and pinned at offset 0 by PrevalidateCompressedContainerHeader().
+struct ::archive *CreateContainerReader(const ValidatedCompressedContainer _validated_format)
 {
     struct ::archive *arc = archive_read_new();
     if( arc == nullptr )
@@ -1373,10 +1667,10 @@ struct ::archive *CreateContainerReader(const bool _allow_compressed_metadata_fo
     archive_read_support_format_lha(arc);
     archive_read_support_format_mtree(arc);
     archive_read_support_format_tar(arc);
-    if( _allow_compressed_metadata_formats ) {
+    if( _validated_format == ValidatedCompressedContainer::Xar )
         archive_read_support_format_xar(arc);
+    if( _validated_format == ValidatedCompressedContainer::SevenZip )
         archive_read_support_format_7zip(arc);
-    }
     archive_read_support_format_cab(arc);
     archive_read_support_format_iso9660(arc);
     archive_read_support_format_warc(arc);
@@ -1644,13 +1938,28 @@ ArchiveInspectionResult InspectArchiveFileImpl(const VFSFilePtr &_file,
     }
 
     if( _file->GetReadParadigm() >= VFSFile::ReadParadigm::Seek ) {
-        std::ignore = _file->Seek(0, VFSFile::Seek_Set);
+        const auto start = _file->Seek(0, VFSFile::Seek_Set);
+        if( !start || *start != 0 ) {
+            if( _cancel_checker && _cancel_checker() ) {
+                result.status = ArchiveInspectionStatus::Cancelled;
+                return result;
+            }
+            result.status = ArchiveInspectionStatus::Error;
+            result.error_detail =
+                start ? "Failed to seek archive stream to start" : start.error().LocalizedFailureReason();
+            return result;
+        }
     }
 
     BoundedInputStream input{_file, _cancel_checker, _options.max_read_bytes};
     const std::span<const uint8_t> prefix = input.SniffPrefix(64);
     if( input.Cancelled() ) {
         result.status = ArchiveInspectionStatus::Cancelled;
+        return result;
+    }
+    if( input.ReadError() ) {
+        result.status = ArchiveInspectionStatus::Error;
+        result.error_detail = "I/O error while reading archive header";
         return result;
     }
     if( input.BudgetExceeded() ) {
@@ -1665,6 +1974,7 @@ ArchiveInspectionResult InspectArchiveFileImpl(const VFSFilePtr &_file,
 
     const int detected_filter = DetectOuterCompressionFilter(prefix, _path_hint);
     std::unique_ptr<BoundedDecompressingStream> decompressor;
+    ValidatedCompressedContainer validated_container = ValidatedCompressedContainer::None;
     if( detected_filter != ARCHIVE_FILTER_NONE ) {
         decompressor =
             std::make_unique<BoundedDecompressingStream>(input, detected_filter, _options.max_decompressed_bytes);
@@ -1675,28 +1985,40 @@ ArchiveInspectionResult InspectArchiveFileImpl(const VFSFilePtr &_file,
         }
     }
     else {
-        const HeaderPrevalidationStatus pre =
+        const HeaderPrevalidationResult pre =
             PrevalidateCompressedContainerHeader(input, prefix, result.compressed_size, _options, result.error_detail);
-        if( pre == HeaderPrevalidationStatus::Cancelled ) {
+        if( pre.status == HeaderPrevalidationStatus::Cancelled || input.Cancelled() ) {
             result.status = ArchiveInspectionStatus::Cancelled;
             return result;
         }
-        if( pre == HeaderPrevalidationStatus::BudgetExceeded ) {
+        if( input.ReadError() ) {
+            result.status = ArchiveInspectionStatus::Error;
+            if( result.error_detail.empty() )
+                result.error_detail = "I/O error while reading archive header";
+            return result;
+        }
+        if( pre.status == HeaderPrevalidationStatus::BudgetExceeded ) {
             result.status = ArchiveInspectionStatus::Error;
             return result;
         }
-        if( pre == HeaderPrevalidationStatus::Malformed ) {
+        if( pre.status == HeaderPrevalidationStatus::Malformed ) {
             result.status = ArchiveInspectionStatus::NotAnArchive;
             return result;
         }
+        validated_container = pre.validated_format;
     }
 
     const auto make_raw_stream_result = [&]() -> std::optional<ArchiveInspectionResult> {
         if( detected_filter == ARCHIVE_FILTER_NONE || !decompressor )
             return std::nullopt;
-        if( decompressor->Cancelled() || decompressor->BudgetExceeded() || decompressor->HasDecodeError() )
+        if( input.ReadError() || decompressor->Cancelled() || decompressor->BudgetExceeded() ||
+            decompressor->HasDecodeError() ) {
             return std::nullopt;
-        if( !decompressor->SawValidStream() || !ArchiveRawHost::HasSupportedExtension(_path_hint) )
+        }
+        if( !decompressor->SawValidStream() )
+            return std::nullopt;
+        const std::optional<std::string> raw_name = RawEntryFilename(_path_hint);
+        if( !raw_name )
             return std::nullopt;
 
         ArchiveInspectionResult raw_res;
@@ -1708,9 +2030,8 @@ ArchiveInspectionResult InspectArchiveFileImpl(const VFSFilePtr &_file,
         raw_res.format_name = FormatDisplayName(ARCHIVE_FORMAT_RAW, detected_filter, _path_hint);
         raw_res.file_count = 1;
 
-        const std::string_view deduced = ArchiveRawHost::DeduceFilename(_path_hint);
         ArchiveInspectionEntry entry;
-        entry.path = deduced.empty() ? std::string{"data"} : std::string{deduced};
+        entry.path = *raw_name;
         entry.is_dir = false;
         entry.uncompressed_size = 0;
         entry.mtime = result.archive_mtime;
@@ -1718,7 +2039,7 @@ ArchiveInspectionResult InspectArchiveFileImpl(const VFSFilePtr &_file,
         return raw_res;
     };
 
-    struct ::archive *arc = CreateContainerReader(detected_filter == ARCHIVE_FILTER_NONE);
+    struct ::archive *arc = CreateContainerReader(validated_container);
     if( arc == nullptr ) {
         result.status = ArchiveInspectionStatus::Error;
         result.error_detail = "Failed to initialize libarchive reader";
@@ -1745,6 +2066,11 @@ ArchiveInspectionResult InspectArchiveFileImpl(const VFSFilePtr &_file,
     const int open_res = archive_read_open1(arc);
     if( is_cancelled() ) {
         result.status = ArchiveInspectionStatus::Cancelled;
+        return result;
+    }
+    if( input.ReadError() ) {
+        result.status = ArchiveInspectionStatus::Error;
+        result.error_detail = "I/O error while reading archive";
         return result;
     }
     if( is_budget_exceeded() ) {
@@ -1902,6 +2228,12 @@ ArchiveInspectionResult InspectArchiveFileImpl(const VFSFilePtr &_file,
         result.entries.clear();
         return result;
     }
+    if( input.ReadError() ) {
+        result.status = ArchiveInspectionStatus::Error;
+        result.entries.clear();
+        result.error_detail = "I/O error while reading archive";
+        return result;
+    }
 
     const int fmt_code = archive_format(arc);
     result.format_name = FormatDisplayName(fmt_code, detected_filter, _path_hint);
@@ -1991,10 +2323,12 @@ bool IsStreamingArchivePath(const std::string_view _path) noexcept
 std::string GuessArchiveFormatLabel(const std::string_view _path)
 {
     const std::string lower_name = archive_inspection_detail::ASCIILower(utility::PathManip::Filename(_path));
-    if( lower_name.ends_with(".tar.gz") || lower_name.ends_with(".tgz") )
+    if( lower_name.ends_with(".tar.gz") || lower_name.ends_with(".tar.gzip") || lower_name.ends_with(".tgz") )
         return "TAR · GZIP";
-    if( lower_name.ends_with(".tar.bz2") || lower_name.ends_with(".tbz2") || lower_name.ends_with(".tbz") )
+    if( lower_name.ends_with(".tar.bz2") || lower_name.ends_with(".tar.bzip2") || lower_name.ends_with(".tbz2") ||
+        lower_name.ends_with(".tbz") ) {
         return "TAR · BZIP2";
+    }
     if( lower_name.ends_with(".tar.xz") || lower_name.ends_with(".txz") )
         return "TAR · XZ";
     if( lower_name.ends_with(".tar.zst") || lower_name.ends_with(".tzst") )
@@ -2091,7 +2425,7 @@ ArchiveInspectionResult InspectArchive(const VFSHostPtr &_host,
 
     result.compressed_size = st->size;
     result.archive_mtime = st->mtime.tv_sec;
-    if( st->size == 0 ) {
+    if( S_ISDIR(st->mode) || st->size == 0 ) {
         result.status = ArchiveInspectionStatus::NotAnArchive;
         return result;
     }

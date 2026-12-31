@@ -1097,6 +1097,23 @@
         }
       }
     },
+    "Collection changes could not be saved to disk.": {
+      "comment": "Warning banner in File Collector when saving collections to disk fails",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collection changes could not be saved to disk."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将集合更改保存到磁盘。"
+          }
+        }
+      }
+    },
     "Collector": {
       "comment": "Short toolbar label for File Collector",
       "localizations": {
@@ -2599,6 +2616,23 @@
         }
       }
     },
+    "File Collector changes could not be saved.": {
+      "comment": "Quit warning title when File Collector persistence fails",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File Collector changes could not be saved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存文件收集箱的更改。"
+          }
+        }
+      }
+    },
     "File Panels ▶ Command Palette": {
       "localizations": {
         "zh-Hans": {
@@ -3638,6 +3672,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "KB"
+          }
+        }
+      }
+    },
+    "Keep Open": {
+      "comment": "Quit warning primary button to cancel quitting",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Open"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持打开"
           }
         }
       }
@@ -5125,6 +5176,23 @@
         }
       }
     },
+    "Quit Without Saving": {
+      "comment": "Quit warning secondary button to quit without saving File Collector",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit Without Saving"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不保存并退出"
+          }
+        }
+      }
+    },
     "RAM": {
       "comment": "Brief System Information ram box title",
       "localizations": {
@@ -5586,6 +5654,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "存储"
+          }
+        }
+      }
+    },
+    "Saved collections file is unreadable; changes are temporary and won't overwrite it.": {
+      "comment": "Warning banner in File Collector when saved collections file could not be loaded",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved collections file is unreadable; changes are temporary and won't overwrite it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取已保存的集合文件；当前更改为临时内容，不会覆盖原文件。"
           }
         }
       }
@@ -6772,6 +6857,23 @@
         }
       }
     },
+    "The saved File Collector file could not be read, so your changes were kept in memory to avoid overwriting it. Quit anyway and discard those temporary changes?": {
+      "comment": "Quit warning body when File Collector persistence is blocked due to unreadable file",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved File Collector file could not be read, so your changes were kept in memory to avoid overwriting it. Quit anyway and discard those temporary changes?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取已保存的文件收集箱数据，因此当前更改仅保留在内存中以避免覆盖原文件。仍要退出并放弃这些临时更改吗？"
+          }
+        }
+      }
+    },
     "The selected items are %@ in size.\nAre you sure you want to open them?": {
       "localizations": {
         "zh-Hans": {
@@ -7513,6 +7615,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "你无法撤销此操作。"
+          }
+        }
+      }
+    },
+    "Your latest File Collector changes could not be written to disk. Quit anyway and discard unsaved changes?": {
+      "comment": "Quit warning body when File Collector persistence fails to write",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your latest File Collector changes could not be written to disk. Quit anyway and discard unsaved changes?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将最新的文件收集箱更改写入磁盘。仍要退出并放弃未保存的更改吗？"
           }
         }
       }

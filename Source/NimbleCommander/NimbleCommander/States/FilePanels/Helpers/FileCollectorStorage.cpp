@@ -11,10 +11,12 @@
 #include <fcntl.h>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 
 namespace nc::panel {
 
@@ -55,11 +57,19 @@ std::string MakeUniqueId()
 
 std::string TrimTitle(std::string _title)
 {
+    if( _title.find('\0') != std::string::npos )
+        return {};
     const auto first = _title.find_first_not_of(" \t\r\n");
     if( first == std::string::npos )
         return {};
     const auto last = _title.find_last_not_of(" \t\r\n");
     return _title.substr(first, last - first + 1);
+}
+
+std::string SanitizeDefaultTitle(std::string _title)
+{
+    std::string trimmed = TrimTitle(std::move(_title));
+    return trimmed.empty() ? std::string{"Default"} : trimmed;
 }
 
 bool IsMissingStatus(const CollectedItemStatus _status) noexcept
@@ -119,17 +129,47 @@ bool WriteAtomicallyToPath(const std::filesystem::path &_storage_path, const std
 {
     if( _storage_path.empty() )
         return true;
+    if( _json.empty() )
+        return false;
+
+    std::filesystem::path target_path = _storage_path;
+    {
+        struct stat lst{};
+        if( ::lstat(_storage_path.c_str(), &lst) == 0 ) {
+            if( S_ISLNK(lst.st_mode) ) {
+                std::error_code sym_ec;
+                const auto resolved = std::filesystem::canonical(_storage_path, sym_ec);
+                if( sym_ec || resolved.empty() )
+                    return false;
+                struct stat target_st{};
+                if( ::stat(resolved.c_str(), &target_st) != 0 || !S_ISREG(target_st.st_mode) )
+                    return false;
+                target_path = resolved;
+            }
+            else if( !S_ISREG(lst.st_mode) ) {
+                return false;
+            }
+        }
+        else if( errno != ENOENT ) {
+            return false;
+        }
+    }
 
     std::error_code ec;
-    if( const auto parent = _storage_path.parent_path(); !parent.empty() )
+    if( const auto parent = target_path.parent_path(); !parent.empty() )
         std::filesystem::create_directories(parent, ec);
 
     static std::atomic_uint64_t g_TmpSeq{0};
-    const std::string tmp_name =
-        _storage_path.filename().string() + ".tmp." + std::to_string(::getpid()) + "." + std::to_string(++g_TmpSeq);
-    const std::filesystem::path tmp_path = _storage_path.parent_path() / tmp_name;
-
-    const int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    int fd = -1;
+    std::filesystem::path tmp_path;
+    for( int attempt = 0; attempt < 8; ++attempt ) {
+        const std::string tmp_name =
+            target_path.filename().string() + ".tmp." + std::to_string(::getpid()) + "." + std::to_string(++g_TmpSeq);
+        tmp_path = target_path.parent_path() / tmp_name;
+        fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if( fd >= 0 || errno != EEXIST )
+            break;
+    }
     if( fd < 0 )
         return false;
 
@@ -140,7 +180,7 @@ bool WriteAtomicallyToPath(const std::filesystem::path &_storage_path, const std
         return false;
     }
 
-    if( ::rename(tmp_path.c_str(), _storage_path.c_str()) != 0 ) {
+    if( ::rename(tmp_path.c_str(), target_path.c_str()) != 0 ) {
         ::unlink(tmp_path.c_str());
         return false;
     }
@@ -184,27 +224,182 @@ std::string SerializeSnapshot(const std::vector<std::shared_ptr<const Collection
 
 } // namespace
 
+struct FileCollectorStorage::PersistState {
+    struct StatusObserver {
+        uint64_t id = 0;
+        std::function<void(bool)> callback;
+    };
+
+    std::filesystem::path storage_path;
+    std::mutex lock;
+    std::condition_variable cv;
+    bool dirty = false;
+    bool in_flight = false;
+    bool write_failed = false;
+    bool shutting_down = false;
+    size_t active_workers = 0;
+    std::thread::id in_flight_thread_id;
+    std::vector<std::thread::id> active_worker_ids;
+    std::atomic_bool write_failed_atomic{false};
+    uint64_t next_observer_id = 1;
+    std::vector<StatusObserver> status_observers;
+    CollectionsVec pending_collections;
+    std::string pending_active_id;
+
+    bool DrainPersistLoop(std::optional<std::pair<CollectionsVec, std::string>> _initial = std::nullopt)
+    {
+        struct InFlightGuard {
+            PersistState &state;
+            bool active = true;
+            ~InFlightGuard()
+            {
+                if( active ) {
+                    std::lock_guard persist_lock{state.lock};
+                    state.write_failed = true;
+                    state.write_failed_atomic.store(true, std::memory_order_release);
+                    state.in_flight = false;
+                    state.in_flight_thread_id = std::thread::id{};
+                    state.cv.notify_all();
+                }
+            }
+        } in_flight_guard{*this};
+
+        bool last_ok = true;
+        while( true ) {
+            CollectionsVec cols;
+            std::string active_id;
+            if( _initial ) {
+                cols = std::move(_initial->first);
+                active_id = std::move(_initial->second);
+                _initial.reset();
+            }
+            else {
+                std::lock_guard persist_lock{lock};
+                if( !dirty ) {
+                    in_flight = false;
+                    in_flight_thread_id = std::thread::id{};
+                    in_flight_guard.active = false;
+                    cv.notify_all();
+                    return last_ok;
+                }
+                cols = std::move(pending_collections);
+                active_id = std::move(pending_active_id);
+                pending_collections.clear();
+                pending_active_id.clear();
+                dirty = false;
+            }
+
+            const std::string json = SerializeSnapshot(cols, active_id);
+            const bool ok = WriteAtomicallyToPath(storage_path, json);
+            last_ok = ok;
+
+            const bool now_failed = !ok;
+            std::vector<std::function<void(bool)>> callbacks;
+            bool notify = false;
+            {
+                std::lock_guard persist_lock{lock};
+                const bool prev_failed = write_failed;
+                write_failed = now_failed;
+                write_failed_atomic.store(now_failed, std::memory_order_release);
+                if( now_failed != prev_failed && !shutting_down ) {
+                    notify = true;
+                    callbacks.reserve(status_observers.size());
+                    for( const auto &obs : status_observers )
+                        callbacks.push_back(obs.callback);
+                }
+            }
+
+            if( notify ) {
+                for( const auto &cb : callbacks )
+                    cb(now_failed);
+            }
+        }
+    }
+};
+
+FileCollectorStorage::PersistenceStatusTicket::PersistenceStatusTicket(std::weak_ptr<PersistState> _state,
+                                                                       uint64_t _id) noexcept
+    : m_State(std::move(_state)), m_Id(_id)
+{
+}
+
+FileCollectorStorage::PersistenceStatusTicket::PersistenceStatusTicket(PersistenceStatusTicket &&_rhs) noexcept
+    : m_State(std::move(_rhs.m_State)), m_Id(std::exchange(_rhs.m_Id, 0))
+{
+}
+
+FileCollectorStorage::PersistenceStatusTicket::~PersistenceStatusTicket()
+{
+    Reset();
+}
+
+FileCollectorStorage::PersistenceStatusTicket &
+FileCollectorStorage::PersistenceStatusTicket::operator=(PersistenceStatusTicket &&_rhs) noexcept
+{
+    if( this != &_rhs ) {
+        Reset();
+        m_State = std::move(_rhs.m_State);
+        m_Id = std::exchange(_rhs.m_Id, 0);
+    }
+    return *this;
+}
+
+FileCollectorStorage::PersistenceStatusTicket::operator bool() const noexcept
+{
+    return m_Id != 0 && !m_State.expired();
+}
+
+void FileCollectorStorage::PersistenceStatusTicket::Reset() noexcept
+{
+    if( m_Id == 0 )
+        return;
+    std::function<void(bool)> removed_cb;
+    if( const auto state = m_State.lock() ) {
+        std::lock_guard persist_lock{state->lock};
+        const auto it = std::ranges::find_if(
+            state->status_observers, [id = m_Id](const PersistState::StatusObserver &_obs) { return _obs.id == id; });
+        if( it != state->status_observers.end() ) {
+            removed_cb.swap(it->callback);
+            state->status_observers.erase(it);
+        }
+    }
+    m_State.reset();
+    m_Id = 0;
+}
+
 FileCollectorStorage::FileCollectorStorage(std::filesystem::path _storage_path,
                                            std::string _default_title,
                                            bool _async_persistence)
-    : m_StoragePath(std::move(_storage_path)),
-      m_DefaultTitle(_default_title.empty() ? std::string{"Default"} : std::move(_default_title)),
+    : m_StoragePath(std::move(_storage_path)), m_DefaultTitle(SanitizeDefaultTitle(std::move(_default_title))),
       m_AsyncPersistence(_async_persistence), m_PersistState(std::make_shared<PersistState>())
 {
     m_PersistState->storage_path = m_StoragePath;
-    LoadFromDisk();
+    if( !LoadFromDisk() )
+        m_LoadFailed.store(true, std::memory_order_release);
     std::lock_guard lock{m_Lock};
     EnsureValidStateLocked();
 }
 
 FileCollectorStorage::~FileCollectorStorage()
 {
-    FlushPersistence();
+    (void)FlushPersistence();
+    std::vector<PersistState::StatusObserver> dropped_observers;
+    {
+        std::unique_lock persist_lock{m_PersistState->lock};
+        m_PersistState->shutting_down = true;
+        dropped_observers.swap(m_PersistState->status_observers);
+        const auto self_tid = std::this_thread::get_id();
+        m_PersistState->cv.wait(persist_lock, [&] {
+            if( m_PersistState->active_workers == 0 )
+                return true;
+            return std::ranges::contains(m_PersistState->active_worker_ids, self_tid);
+        });
+    }
 }
 
 std::string FileCollectorStorage::NormalizePath(std::string_view _path)
 {
-    if( _path.empty() || _path.front() != '/' )
+    if( _path.empty() || _path.front() != '/' || _path.find('\0') != std::string_view::npos )
         return {};
 
     std::string out;
@@ -411,6 +606,7 @@ std::vector<std::string> FileCollectorStorage::UniqueParentDirectories(std::stri
 std::string FileCollectorStorage::CreateCollection(std::string _title)
 {
     std::string new_id;
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         PushUndoLocked();
@@ -422,8 +618,10 @@ std::string FileCollectorStorage::CreateCollection(std::string _title)
         new_id = tab->id;
         m_Collections.push_back(std::move(tab));
         m_ActiveId = new_id;
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(CollectionsChanged | ActiveCollectionChanged);
     return new_id;
 }
@@ -433,6 +631,7 @@ bool FileCollectorStorage::RenameCollection(std::string_view _id, std::string _n
     const std::string trimmed = TrimTitle(std::move(_new_title));
     if( trimmed.empty() )
         return false;
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         const size_t idx = FindCollectionIndexLocked(_id);
@@ -442,8 +641,10 @@ bool FileCollectorStorage::RenameCollection(std::string_view _id, std::string _n
         auto updated = std::make_shared<CollectionTab>(*m_Collections[idx]);
         updated->title = trimmed;
         m_Collections[idx] = std::move(updated);
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(CollectionsChanged);
     return true;
 }
@@ -451,6 +652,7 @@ bool FileCollectorStorage::RenameCollection(std::string_view _id, std::string _n
 bool FileCollectorStorage::DeleteCollection(std::string_view _id)
 {
     uint64_t notify = 0;
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         const size_t idx = FindCollectionIndexLocked(_id);
@@ -471,21 +673,26 @@ bool FileCollectorStorage::DeleteCollection(std::string_view _id)
         else {
             notify = CollectionsChanged;
         }
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(notify);
     return true;
 }
 
 bool FileCollectorStorage::SetActiveCollection(std::string_view _id)
 {
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         if( m_ActiveId == _id || FindCollectionIndexLocked(_id) == kInvalidIndex )
             return false;
         m_ActiveId = std::string{_id};
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(ActiveCollectionChanged);
     return true;
 }
@@ -533,6 +740,7 @@ AddItemsResult FileCollectorStorage::AddItems(std::string_view _collection_id,
     }
 
     bool changed = false;
+    bool persist_sync = false;
     const int64_t now = NowUnixSeconds();
     {
         std::lock_guard lock{m_Lock};
@@ -580,10 +788,12 @@ AddItemsResult FileCollectorStorage::AddItems(std::string_view _collection_id,
             m_Collections[tab_idx] = std::move(updated);
             result.added_count = to_add.size();
             changed = true;
-            SchedulePersistLocked();
+            persist_sync = SchedulePersistLocked();
         }
     }
 
+    if( persist_sync )
+        (void)FlushPersistence();
     if( changed )
         FireObservers(CollectionsChanged);
     return result;
@@ -595,6 +805,7 @@ size_t FileCollectorStorage::RemoveIndices(std::string_view _collection_id, std:
         return 0;
 
     size_t removed = 0;
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         const size_t tab_idx = FindCollectionIndexLocked(_collection_id);
@@ -625,8 +836,10 @@ size_t FileCollectorStorage::RemoveIndices(std::string_view _collection_id, std:
             }
         }
         m_Collections[tab_idx] = std::move(updated);
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(CollectionsChanged);
     return removed;
 }
@@ -646,6 +859,7 @@ size_t FileCollectorStorage::RemovePaths(std::string_view _collection_id, std::s
         return 0;
 
     size_t removed = 0;
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         const size_t tab_idx = FindCollectionIndexLocked(_collection_id);
@@ -673,8 +887,10 @@ size_t FileCollectorStorage::RemovePaths(std::string_view _collection_id, std::s
             }
         }
         m_Collections[tab_idx] = std::move(updated);
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(CollectionsChanged);
     return removed;
 }
@@ -682,6 +898,7 @@ size_t FileCollectorStorage::RemovePaths(std::string_view _collection_id, std::s
 size_t FileCollectorStorage::RemoveMissingItems(std::string_view _collection_id)
 {
     size_t removed = 0;
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         const size_t tab_idx = FindCollectionIndexLocked(_collection_id);
@@ -703,8 +920,10 @@ size_t FileCollectorStorage::RemoveMissingItems(std::string_view _collection_id)
         }
         updated->missing_count = 0;
         m_Collections[tab_idx] = std::move(updated);
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(CollectionsChanged);
     return removed;
 }
@@ -712,6 +931,7 @@ size_t FileCollectorStorage::RemoveMissingItems(std::string_view _collection_id)
 size_t FileCollectorStorage::ClearCollection(std::string_view _collection_id)
 {
     size_t removed = 0;
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         const size_t tab_idx = FindCollectionIndexLocked(_collection_id);
@@ -724,8 +944,10 @@ size_t FileCollectorStorage::ClearCollection(std::string_view _collection_id)
         updated->id = cur_tab->id;
         updated->title = cur_tab->title;
         m_Collections[tab_idx] = std::move(updated);
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(CollectionsChanged);
     return removed;
 }
@@ -737,6 +959,7 @@ bool FileCollectorStorage::ReorderItems(std::string_view _collection_id,
     if( _source_indices.empty() )
         return false;
 
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         const size_t tab_idx = FindCollectionIndexLocked(_collection_id);
@@ -791,8 +1014,10 @@ bool FileCollectorStorage::ReorderItems(std::string_view _collection_id,
         updated->missing_count = cur_tab->missing_count;
         updated->items = std::move(reordered);
         m_Collections[tab_idx] = std::move(updated);
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(CollectionsChanged);
     return true;
 }
@@ -811,6 +1036,7 @@ bool FileCollectorStorage::CanRedo() const
 
 bool FileCollectorStorage::Undo()
 {
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         if( m_UndoStack.empty() )
@@ -822,14 +1048,17 @@ bool FileCollectorStorage::Undo()
         m_Collections = std::move(prev.collections);
         m_ActiveId = std::move(prev.active_id);
         EnsureValidStateLocked();
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(CollectionsChanged | ActiveCollectionChanged);
     return true;
 }
 
 bool FileCollectorStorage::Redo()
 {
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         if( m_RedoStack.empty() )
@@ -841,8 +1070,10 @@ bool FileCollectorStorage::Redo()
         m_Collections = std::move(next.collections);
         m_ActiveId = std::move(next.active_id);
         EnsureValidStateLocked();
-        SchedulePersistLocked();
+        persist_sync = SchedulePersistLocked();
     }
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(CollectionsChanged | ActiveCollectionChanged);
     return true;
 }
@@ -865,6 +1096,7 @@ bool FileCollectorStorage::ApplyStatusUpdates(std::string_view _collection_id,
 
     bool status_changed = false;
     bool metadata_changed = false;
+    bool persist_sync = false;
     {
         std::lock_guard lock{m_Lock};
         const size_t tab_idx = FindCollectionIndexLocked(_collection_id);
@@ -905,22 +1137,32 @@ bool FileCollectorStorage::ApplyStatusUpdates(std::string_view _collection_id,
         updated->missing_count = missing;
         m_Collections[tab_idx] = std::move(updated);
         if( metadata_changed )
-            SchedulePersistLocked();
+            persist_sync = SchedulePersistLocked();
     }
 
+    if( persist_sync )
+        (void)FlushPersistence();
     FireObservers(ItemsStatusChanged);
     return true;
 }
 
-void FileCollectorStorage::SchedulePersistLocked()
+bool FileCollectorStorage::PersistenceIsBlocked() const noexcept
+{
+    return m_LoadFailed.load(std::memory_order_acquire);
+}
+
+bool FileCollectorStorage::HasPersistenceFailure() const noexcept
+{
+    return m_PersistState->write_failed_atomic.load(std::memory_order_acquire);
+}
+
+bool FileCollectorStorage::SchedulePersistLocked()
 {
     if( m_StoragePath.empty() )
-        return;
-
-    if( !m_AsyncPersistence ) {
-        const std::string json = SerializeSnapshot(m_Collections, m_ActiveId);
-        WriteAtomicallyToPath(m_StoragePath, json);
-        return;
+        return false;
+    if( m_LoadFailed.load(std::memory_order_acquire) ) {
+        m_MutatedWhileBlocked.store(true, std::memory_order_release);
+        return false;
     }
 
     auto state = m_PersistState;
@@ -929,44 +1171,64 @@ void FileCollectorStorage::SchedulePersistLocked()
         state->pending_collections = m_Collections;
         state->pending_active_id = m_ActiveId;
         state->dirty = true;
+        if( !m_AsyncPersistence )
+            return true;
         if( state->in_flight )
-            return;
+            return false;
         state->in_flight = true;
+        ++state->active_workers;
     }
 
-    std::thread([state = std::move(state)] {
-        while( true ) {
-            CollectionsVec cols;
-            std::string active_id;
+    try {
+        std::thread([state] {
+            const auto tid = std::this_thread::get_id();
             {
                 std::lock_guard persist_lock{state->lock};
-                if( !state->dirty ) {
-                    state->in_flight = false;
-                    state->cv.notify_all();
-                    return;
-                }
-                cols = std::move(state->pending_collections);
-                active_id = std::move(state->pending_active_id);
-                state->pending_collections.clear();
-                state->pending_active_id.clear();
-                state->dirty = false;
+                state->in_flight_thread_id = tid;
+                state->active_worker_ids.push_back(tid);
             }
-            const std::string json = SerializeSnapshot(cols, active_id);
-            WriteAtomicallyToPath(state->storage_path, json);
-        }
-    }).detach();
+            struct WorkerGuard {
+                std::shared_ptr<PersistState> state;
+                std::thread::id tid;
+                ~WorkerGuard()
+                {
+                    std::lock_guard persist_lock{state->lock};
+                    std::erase(state->active_worker_ids, tid);
+                    --state->active_workers;
+                    state->cv.notify_all();
+                }
+            } guard{state, tid};
+            try {
+                (void)state->DrainPersistLoop();
+            } catch( ... ) {
+                // InFlightGuard already marked write_failed and released in_flight on unwind.
+            }
+        }).detach();
+    } catch( ... ) {
+        std::lock_guard persist_lock{state->lock};
+        state->in_flight = false;
+        --state->active_workers;
+        state->cv.notify_all();
+        return true;
+    }
+    return false;
 }
 
-void FileCollectorStorage::FlushPersistence()
+bool FileCollectorStorage::FlushPersistence()
 {
     if( m_StoragePath.empty() )
-        return;
+        return true;
+    if( m_LoadFailed.load(std::memory_order_acquire) )
+        return !m_MutatedWhileBlocked.load(std::memory_order_acquire);
 
     CollectionsVec cols;
     std::string active_id;
+    const auto self_tid = std::this_thread::get_id();
     while( true ) {
         {
             std::unique_lock persist_lock{m_PersistState->lock};
+            if( m_PersistState->in_flight && m_PersistState->in_flight_thread_id == self_tid )
+                return !m_PersistState->write_failed && !m_PersistState->dirty;
             m_PersistState->cv.wait(persist_lock, [&] { return !m_PersistState->in_flight; });
         }
         // Respect lock order m_Lock -> m_PersistState->lock so concurrent mutations never race
@@ -975,116 +1237,188 @@ void FileCollectorStorage::FlushPersistence()
         std::lock_guard persist_lock{m_PersistState->lock};
         if( m_PersistState->in_flight )
             continue;
+        if( !m_PersistState->dirty && !m_PersistState->write_failed )
+            return true;
         cols = m_Collections;
         active_id = m_ActiveId;
         m_PersistState->in_flight = true;
+        m_PersistState->in_flight_thread_id = self_tid;
         m_PersistState->dirty = false;
         m_PersistState->pending_collections.clear();
         m_PersistState->pending_active_id.clear();
         break;
     }
 
-    while( true ) {
-        const std::string json = SerializeSnapshot(cols, active_id);
-        WriteAtomicallyToPath(m_PersistState->storage_path, json);
-        std::lock_guard persist_lock{m_PersistState->lock};
-        if( !m_PersistState->dirty ) {
-            m_PersistState->in_flight = false;
-            m_PersistState->cv.notify_all();
-            return;
-        }
-        cols = std::move(m_PersistState->pending_collections);
-        active_id = std::move(m_PersistState->pending_active_id);
-        m_PersistState->pending_collections.clear();
-        m_PersistState->pending_active_id.clear();
-        m_PersistState->dirty = false;
-    }
+    return m_PersistState->DrainPersistLoop(std::pair{std::move(cols), std::move(active_id)});
 }
 
-void FileCollectorStorage::LoadFromDisk()
+bool FileCollectorStorage::LoadFromDisk()
 {
     if( m_StoragePath.empty() )
-        return;
+        return true;
+
+    struct stat st{};
+    if( ::stat(m_StoragePath.c_str(), &st) != 0 ) {
+        if( errno == ENOENT ) {
+            struct stat lst{};
+            if( ::lstat(m_StoragePath.c_str(), &lst) == 0 && S_ISLNK(lst.st_mode) )
+                return false;
+            return true;
+        }
+        return false;
+    }
+    if( !S_ISREG(st.st_mode) )
+        return false;
 
     std::ifstream ifs(m_StoragePath, std::ios::binary);
     if( !ifs.is_open() )
-        return;
+        return false;
 
     std::ostringstream oss;
     oss << ifs.rdbuf();
-    const auto parsed = nc::config::ParseJSON(oss.str());
+    if( ifs.bad() || oss.fail() )
+        return false;
+
+    const auto parsed = nc::config::ParseJSON(oss.str(), false);
     if( !parsed || !parsed.value->IsObject() )
-        return;
+        return false;
 
     const auto &root = *parsed.value;
-    std::string active_id;
-    if( const auto it = root.FindMember(kKeyActiveId); it != root.MemberEnd() && it->value.IsString() )
-        active_id = std::string{it->value.StringView()};
+
+    const auto version_it = root.FindMember(kKeyVersion);
+    if( version_it == root.MemberEnd() )
+        return false;
+    if( version_it->value.IsInt() ) {
+        if( version_it->value.GetInt() != kCurrentSchemaVersion )
+            return false;
+    }
+    else if( version_it->value.IsUint64() ) {
+        if( version_it->value.GetUint64() != static_cast<uint64_t>(kCurrentSchemaVersion) )
+            return false;
+    }
+    else {
+        return false;
+    }
+
+    const auto cols_it = root.FindMember(kKeyCollections);
+    if( cols_it == root.MemberEnd() || !cols_it->value.IsArray() )
+        return false;
 
     CollectionsVec loaded;
-    if( const auto cols_it = root.FindMember(kKeyCollections);
-        cols_it != root.MemberEnd() && cols_it->value.IsArray() ) {
-        for( const auto &col_val : cols_it->value ) {
-            if( !col_val.IsObject() )
-                continue;
-            auto tab = std::make_shared<CollectionTab>();
-            if( const auto it = col_val.FindMember(kKeyId); it != col_val.MemberEnd() && it->value.IsString() )
-                tab->id = std::string{it->value.StringView()};
-            if( tab->id.empty() )
-                tab->id = MakeUniqueId();
-            if( const auto it = col_val.FindMember(kKeyTitle); it != col_val.MemberEnd() && it->value.IsString() )
-                tab->title = TrimTitle(std::string{it->value.StringView()});
-            if( tab->title.empty() )
-                tab->title = m_DefaultTitle;
+    loaded.reserve(cols_it->value.Size());
+    StringSet seen_tab_ids;
+    seen_tab_ids.reserve(cols_it->value.Size());
 
-            StringSet seen;
-            if( const auto items_it = col_val.FindMember(kKeyItems);
-                items_it != col_val.MemberEnd() && items_it->value.IsArray() ) {
-                tab->items.reserve(items_it->value.Size());
-                seen.reserve(items_it->value.Size());
-                for( const auto &item_val : items_it->value ) {
-                    if( !item_val.IsObject() )
-                        continue;
-                    const auto path_it = item_val.FindMember(kKeyPath);
-                    if( path_it == item_val.MemberEnd() || !path_it->value.IsString() )
-                        continue;
-                    std::string norm = NormalizePath(path_it->value.StringView());
-                    if( norm.empty() || seen.contains(norm) )
-                        continue;
+    for( const auto &col_val : cols_it->value ) {
+        if( !col_val.IsObject() )
+            return false;
 
-                    auto [dir, name] = SplitDirectoryAndFilename(norm);
-                    CollectedItem item;
-                    item.path = std::move(norm);
-                    item.filename = std::move(name);
-                    item.directory = std::move(dir);
-                    if( const auto it = item_val.FindMember(kKeyIsDir);
-                        it != item_val.MemberEnd() && it->value.IsBool() )
-                        item.is_dir = it->value.GetBool();
-                    if( const auto it = item_val.FindMember(kKeySize);
-                        it != item_val.MemberEnd() && it->value.IsNumber() )
-                        item.size = it->value.GetUint64();
-                    if( const auto it = item_val.FindMember(kKeyAddedAt);
-                        it != item_val.MemberEnd() && it->value.IsNumber() )
-                        item.added_at = it->value.GetInt64();
-                    item.status = CollectedItemStatus::Unknown;
-                    seen.insert(item.path);
-                    tab->items.push_back(std::move(item));
-                }
+        const auto id_it = col_val.FindMember(kKeyId);
+        if( id_it == col_val.MemberEnd() || !id_it->value.IsString() )
+            return false;
+        std::string tab_id{id_it->value.StringView()};
+        if( tab_id.empty() || tab_id.find('\0') != std::string::npos || !seen_tab_ids.insert(tab_id).second )
+            return false;
+
+        const auto title_it = col_val.FindMember(kKeyTitle);
+        if( title_it == col_val.MemberEnd() || !title_it->value.IsString() )
+            return false;
+        std::string tab_title = TrimTitle(std::string{title_it->value.StringView()});
+        if( tab_title.empty() || tab_title.find('\0') != std::string::npos )
+            return false;
+
+        const auto items_it = col_val.FindMember(kKeyItems);
+        if( items_it == col_val.MemberEnd() || !items_it->value.IsArray() )
+            return false;
+
+        auto tab = std::make_shared<CollectionTab>();
+        tab->id = std::move(tab_id);
+        tab->title = std::move(tab_title);
+        tab->items.reserve(items_it->value.Size());
+
+        StringSet seen_paths;
+        seen_paths.reserve(items_it->value.Size());
+        for( const auto &item_val : items_it->value ) {
+            if( !item_val.IsObject() )
+                return false;
+
+            const auto path_it = item_val.FindMember(kKeyPath);
+            if( path_it == item_val.MemberEnd() || !path_it->value.IsString() )
+                return false;
+            std::string norm = NormalizePath(path_it->value.StringView());
+            if( norm.empty() )
+                return false;
+
+            auto [dir, name] = SplitDirectoryAndFilename(norm);
+            CollectedItem item;
+            item.path = std::move(norm);
+            item.filename = std::move(name);
+            item.directory = std::move(dir);
+
+            if( const auto it = item_val.FindMember(kKeyIsDir); it != item_val.MemberEnd() ) {
+                if( !it->value.IsBool() )
+                    return false;
+                item.is_dir = it->value.GetBool();
             }
-            RecomputeMissingCount(*tab);
-            loaded.push_back(std::move(tab));
+            if( const auto it = item_val.FindMember(kKeySize); it != item_val.MemberEnd() ) {
+                if( !it->value.IsUint64() )
+                    return false;
+                item.size = it->value.GetUint64();
+            }
+            if( const auto it = item_val.FindMember(kKeyAddedAt); it != item_val.MemberEnd() ) {
+                if( !it->value.IsInt64() )
+                    return false;
+                item.added_at = it->value.GetInt64();
+            }
+            item.status = CollectedItemStatus::Unknown;
+            if( !seen_paths.insert(item.path).second )
+                continue;
+            tab->items.push_back(std::move(item));
         }
+
+        RecomputeMissingCount(*tab);
+        loaded.push_back(std::move(tab));
+    }
+
+    std::string active_id;
+    const auto active_it = root.FindMember(kKeyActiveId);
+    if( !loaded.empty() ) {
+        if( active_it == root.MemberEnd() || !active_it->value.IsString() )
+            return false;
+        active_id = std::string{active_it->value.StringView()};
+        if( !seen_tab_ids.contains(active_id) )
+            return false;
+    }
+    else if( active_it != root.MemberEnd() ) {
+        if( !active_it->value.IsString() )
+            return false;
+        active_id = std::string{active_it->value.StringView()};
     }
 
     std::lock_guard lock{m_Lock};
     m_Collections = std::move(loaded);
     m_ActiveId = std::move(active_id);
+    return true;
 }
 
 FileCollectorStorage::ObservationTicket FileCollectorStorage::ObserveChanges(uint64_t _mask,
                                                                              std::function<void()> _callback)
 {
     return AddObserver(std::move(_callback), _mask);
+}
+
+FileCollectorStorage::PersistenceStatusTicket
+FileCollectorStorage::ObservePersistenceStatus(std::function<void(bool)> _callback)
+{
+    if( !_callback )
+        return {};
+    std::lock_guard persist_lock{m_PersistState->lock};
+    if( m_PersistState->shutting_down )
+        return {};
+    const uint64_t id = m_PersistState->next_observer_id++;
+    m_PersistState->status_observers.push_back(
+        PersistState::StatusObserver{.id = id, .callback = std::move(_callback)});
+    return PersistenceStatusTicket{m_PersistState, id};
 }
 
 } // namespace nc::panel

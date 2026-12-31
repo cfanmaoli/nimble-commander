@@ -41,8 +41,7 @@ void RevealInFinder(std::span<const VFSListingItem> _items)
         // NSFileViewer is unset) so NSFileViewer overrides never redirect or downgrade to openURLs:.
         NSPasteboard *const pb = [NSPasteboard pasteboardWithUniqueName];
         [pb clearContents];
-        [pb writeObjects:urls];
-        const BOOL ok = NSPerformService(@"Finder/Reveal", pb);
+        const bool ok = [pb writeObjects:urls] && NSPerformService(@"Finder/Reveal", pb);
         dispatch_to_main_queue_after(std::chrono::seconds{30}, [pb] { [pb releaseGlobally]; });
         if( ok )
             return;

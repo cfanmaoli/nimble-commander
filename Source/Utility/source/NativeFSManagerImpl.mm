@@ -1,5 +1,6 @@
 // Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "NativeFSManagerImpl.h"
+#include "NativeFSManagerVolumeLookup.h"
 #include <AppKit/AppKit.h>
 #include <Base/CFPtr.h>
 #include <Base/CFString.h>
@@ -14,8 +15,9 @@
 #include <Utility/SystemInformation.h>
 #include <algorithm>
 #include <climits>
-#include <filesystem>
+#include <condition_variable>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <string_view>
@@ -23,6 +25,8 @@
 #include <sys/param.h>
 #include <sys/stat.h>
 #include <sys/ucred.h>
+#include <unordered_map>
+#include <utility>
 
 @interface NCUtilityNativeFSManagerNotificationsReceiver : NSObject
 @property(readwrite, nonatomic) std::function<void(NSNotification *)> onVolumeDidMount;
@@ -50,7 +54,23 @@ static std::optional<std::string> GetBSDName(const NativeFileSystemInfo &_volume
 static DASessionRef DASessionForMainThread();
 static std::vector<FirmlinksMappingParser::Firmlink> FetchFirmlinks() noexcept;
 
-NativeFSManagerImpl::NativeFSManagerImpl()
+struct NativeFSManagerImpl::VolumeState {
+    mutable std::mutex lock;
+    std::vector<std::shared_ptr<NativeFileSystemInfo>> volumes;
+    NativeFSManagerVolumeLookup volume_lookup;
+    uint64_t mount_sequence = 0;
+    std::unordered_map<std::string, uint64_t> pending_mounts;
+    std::function<bool(NativeFileSystemInfo &)> info_fetcher;
+    std::condition_variable async_mount_cv;
+    size_t active_async_mounts = 0;
+    bool alive = true;
+
+    void InsertNewVolume_Unlocked(const std::shared_ptr<NativeFileSystemInfo> &_volume);
+    Info VolumeFromMountPoint_Unlocked(std::string_view _mount_point) const noexcept;
+    Info VolumeFromBSDName_Unlocked(std::string_view _bsd_name) const noexcept;
+};
+
+NativeFSManagerImpl::NativeFSManagerImpl() : m_State(std::make_shared<VolumeState>())
 {
     Log::Debug("Started initializing NativeFSManagerImpl {}", static_cast<void *>(this));
     Log::Trace("Gathering info about all native filesystems {}", static_cast<void *>(this));
@@ -135,13 +155,21 @@ NativeFSManagerImpl::~NativeFSManagerImpl()
     m_Alive->store(false, std::memory_order_release);
     UnsubscribeFromWorkspaceNotifications();
     {
-        const std::lock_guard lock{m_State->lock};
-        m_State->alive = false;
+        std::function<bool(NativeFileSystemInfo &)> old_fetcher;
+        {
+            const std::lock_guard lock{m_State->lock};
+            m_State->alive = false;
+            m_State->pending_mounts.clear();
+            old_fetcher = std::exchange(m_State->info_fetcher, nullptr);
+        }
     }
     {
-        const std::lock_guard lock{m_UnmountState->lock};
-        m_UnmountState->alive = false;
-        m_UnmountState->observers.clear();
+        std::vector<UnmountObserver> old_observers;
+        {
+            const std::lock_guard lock{m_UnmountState->lock};
+            m_UnmountState->alive = false;
+            old_observers = std::exchange(m_UnmountState->observers, {});
+        }
     }
 }
 
@@ -399,25 +427,59 @@ static bool GetVerboseInfo(NativeFileSystemInfo &_volume)
     return true;
 }
 
-void NativeFSManagerImpl::OnDidMount(const std::string &_on_path)
+void NativeFSManagerImpl::DispatchAsyncMount(const std::shared_ptr<VolumeState> &_state,
+                                             std::string _on_path,
+                                             uint64_t _seq)
 {
     // presumably called from main thread, so go async to keep UI smooth
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), [state = m_State, _on_path] {
-        {
-            const std::lock_guard lock{state->lock};
-            if( !state->alive )
-                return;
-        }
-        const auto volume = std::make_shared<NativeFileSystemInfo>();
-        volume->mounted_at_path = _on_path;
-        if( !GetAllInfos(*volume) )
-            return;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0),
+                   [state = _state, on_path = std::move(_on_path), seq = _seq] {
+                       const auto finish_task = at_scope_end([state] {
+                           const std::lock_guard lock{state->lock};
+                           --state->active_async_mounts;
+                           state->async_mount_cv.notify_all();
+                       });
 
-        const std::lock_guard<std::mutex> lock(state->lock);
+                       std::function<bool(NativeFileSystemInfo &)> fetcher;
+                       {
+                           const std::lock_guard lock{state->lock};
+                           if( !state->alive )
+                               return;
+                           const auto it = state->pending_mounts.find(on_path);
+                           if( it == state->pending_mounts.end() || it->second != seq )
+                               return;
+                           fetcher = state->info_fetcher;
+                       }
+                       const auto volume = std::make_shared<NativeFileSystemInfo>();
+                       volume->mounted_at_path = on_path;
+                       const bool ok = fetcher ? fetcher(*volume) : GetAllInfos(*volume);
+
+                       const std::lock_guard<std::mutex> lock(state->lock);
+                       if( !state->alive )
+                           return;
+                       const auto it = state->pending_mounts.find(on_path);
+                       if( it == state->pending_mounts.end() || it->second != seq )
+                           return;
+                       state->pending_mounts.erase(it);
+                       if( ok )
+                           state->InsertNewVolume_Unlocked(volume);
+                   });
+}
+
+void NativeFSManagerImpl::OnDidMount(const std::string &_on_path)
+{
+    const auto state = m_State;
+    uint64_t seq = 0;
+    {
+        const std::lock_guard lock{state->lock};
         if( !state->alive )
             return;
-        state->InsertNewVolume_Unlocked(volume);
-    });
+        seq = ++state->mount_sequence;
+        state->pending_mounts[_on_path] = seq;
+        ++state->active_async_mounts;
+    }
+
+    DispatchAsyncMount(state, _on_path, seq);
 }
 
 void NativeFSManagerImpl::VolumeState::InsertNewVolume_Unlocked(const std::shared_ptr<NativeFileSystemInfo> &_volume)
@@ -487,7 +549,14 @@ void NativeFSManagerImpl::NotifyWillUnmountImpl(const std::shared_ptr<UnmountSta
     if( dispatch_is_main_queue() )
         post_ui_notification();
     else
-        dispatch_to_main_queue(post_ui_notification);
+        dispatch_to_main_queue([_unmount_state, post_ui_notification] {
+            {
+                const std::lock_guard lock{_unmount_state->lock};
+                if( !_unmount_state->alive )
+                    return;
+            }
+            post_ui_notification();
+        });
 }
 
 void NativeFSManagerImpl::NotifyWillUnmount(const std::string &_on_path)
@@ -504,6 +573,7 @@ void NativeFSManagerImpl::OnDidUnmount(const std::string &_on_path)
 {
     {
         const std::lock_guard lock{m_State->lock};
+        m_State->pending_mounts.erase(_on_path);
         const auto pred = [=](std::shared_ptr<NativeFileSystemInfo> &_v) { return _v->mounted_at_path == _on_path; };
         const auto it = std::ranges::find_if(m_State->volumes, pred);
         if( it != std::end(m_State->volumes) )
@@ -544,49 +614,82 @@ void NativeFSManagerImpl::OnDidUnmount(const std::string &_on_path)
 
 void NativeFSManagerImpl::OnDidRename(const std::string &_old_path, const std::string &_new_path)
 {
-    std::shared_ptr<NativeFileSystemInfo> old_volume;
+    const auto state = m_State;
+    const auto alive = m_Alive;
+    const auto unmount_state = m_UnmountState;
+    const bool path_changed = !_old_path.empty() && _old_path != _new_path;
+
+    std::function<bool(NativeFileSystemInfo &)> fetcher;
+    uint64_t new_path_seq = 0;
+    bool should_notify_old_unmount = false;
+    bool dispatch_async_mount = false;
     {
-        const std::lock_guard lock{m_State->lock};
+        const std::lock_guard lock{state->lock};
+        if( !state->alive )
+            return;
+        state->pending_mounts.erase(_old_path);
+        state->pending_mounts.erase(_new_path);
+
         const auto pred = [&](const std::shared_ptr<NativeFileSystemInfo> &_v) {
             return _v->mounted_at_path == _old_path;
         };
-        if( const auto it = std::ranges::find_if(m_State->volumes, pred); it != std::end(m_State->volumes) )
-            old_volume = *it;
-    }
-
-    if( old_volume ) {
-        // Rebuild volume info off-lock so published NativeFileSystemInfo objects stay immutable
-        // and callers never block on NSURL resource I/O.
-        const auto updated = std::make_shared<NativeFileSystemInfo>();
-        updated->mounted_at_path = _new_path;
-        const bool ok = GetAllInfos(*updated);
-        {
-            const std::lock_guard lock{m_State->lock};
-            if( m_State->alive ) {
-                const auto old_it =
-                    std::ranges::find_if(m_State->volumes, [&](const std::shared_ptr<NativeFileSystemInfo> &_v) {
-                        return _v->mounted_at_path == _old_path;
-                    });
-                if( old_it != std::end(m_State->volumes) ) {
-                    m_State->volumes.erase(old_it);
-                    m_State->volume_lookup.Remove(EnsureTrailingSlash(_old_path));
-                    if( ok )
-                        m_State->InsertNewVolume_Unlocked(updated);
-                }
+        if( const auto old_it = std::ranges::find_if(state->volumes, pred); old_it != std::end(state->volumes) ) {
+            if( path_changed ) {
+                state->volumes.erase(old_it);
+                state->volume_lookup.Remove(EnsureTrailingSlash(_old_path));
+                should_notify_old_unmount = true;
+            }
+            if( !_new_path.empty() ) {
+                fetcher = state->info_fetcher;
+                new_path_seq = ++state->mount_sequence;
+                state->pending_mounts[_new_path] = new_path_seq;
             }
         }
-    }
-    else {
-        OnDidMount(_new_path);
+        else if( !_new_path.empty() ) {
+            new_path_seq = ++state->mount_sequence;
+            state->pending_mounts[_new_path] = new_path_seq;
+            ++state->active_async_mounts;
+            dispatch_async_mount = true;
+        }
     }
 
-    if( !_old_path.empty() ) {
-        NotifyWillUnmount(_old_path);
-        const auto notify_dir_update = [_old_path] { FSEventsDirUpdate::Instance().OnVolumeDidUnmount(_old_path); };
+    if( dispatch_async_mount ) {
+        DispatchAsyncMount(state, _new_path, new_path_seq);
+        return;
+    }
+
+    if( should_notify_old_unmount ) {
+        NotifyWillUnmountImpl(unmount_state, _old_path);
+        const auto notify_dir_update = [alive, _old_path] {
+            if( !alive->load(std::memory_order_acquire) )
+                return;
+            FSEventsDirUpdate::Instance().OnVolumeDidUnmount(_old_path);
+        };
         if( dispatch_is_main_queue() )
             notify_dir_update();
         else
             dispatch_to_main_queue(notify_dir_update);
+    }
+
+    if( new_path_seq == 0 )
+        return;
+
+    // Rebuild volume info off-lock so published NativeFileSystemInfo objects stay immutable
+    // and callers never block on NSURL resource I/O.
+    const auto updated = std::make_shared<NativeFileSystemInfo>();
+    updated->mounted_at_path = _new_path;
+    const bool ok = fetcher ? fetcher(*updated) : GetAllInfos(*updated);
+
+    {
+        const std::lock_guard lock{state->lock};
+        if( state->alive ) {
+            const auto pending_it = state->pending_mounts.find(_new_path);
+            if( pending_it != state->pending_mounts.end() && pending_it->second == new_path_seq ) {
+                state->pending_mounts.erase(pending_it);
+                if( ok )
+                    state->InsertNewVolume_Unlocked(updated);
+            }
+        }
     }
 }
 
@@ -781,6 +884,7 @@ static std::string NormalizeVolumePathNFD(std::string_view _path)
 }
 
 bool VolumePathsMatch(std::string_view _a, std::string_view _b) noexcept;
+bool MatchesNetworkMountEntry(const NativeFileSystemInfo &_volume, const struct statfs &_entry) noexcept;
 
 bool VolumePathsMatch(std::string_view _a, std::string_view _b) noexcept
 {
@@ -791,19 +895,36 @@ bool VolumePathsMatch(std::string_view _a, std::string_view _b) noexcept
         const std::string nb = NormalizeVolumePathNFD(_b);
         if( na.empty() || nb.empty() )
             return false;
-        if( na == nb )
-            return true;
-
-        std::error_code ec_a;
-        std::error_code ec_b;
-        const auto ca = std::filesystem::weakly_canonical(std::filesystem::path{na}, ec_a);
-        const auto cb = std::filesystem::weakly_canonical(std::filesystem::path{nb}, ec_b);
-        if( ec_a || ec_b || ca.empty() || cb.empty() )
-            return false;
-        return NormalizeVolumePathNFD(ca.native()) == NormalizeVolumePathNFD(cb.native());
+        return na == nb;
     } catch( ... ) {
         return false;
     }
+}
+
+bool MatchesNetworkMountEntry(const NativeFileSystemInfo &_volume, const struct statfs &_entry) noexcept
+{
+    if( _volume.mounted_from_name.empty() || _entry.f_mntfromname[0] == '\0' )
+        return false;
+    if( _entry.f_mntfromname != _volume.mounted_from_name )
+        return false;
+    if( _entry.f_fsid.val[0] != _volume.basic.fs_id.val[0] || _entry.f_fsid.val[1] != _volume.basic.fs_id.val[1] )
+        return false;
+    return VolumePathsMatch(_entry.f_mntonname, _volume.mounted_at_path);
+}
+
+static bool NetworkMountStillPresent(const NativeFileSystemInfo &_volume) noexcept
+{
+    struct statfs *entries = nullptr;
+    const int count = getmntinfo_r_np(&entries, MNT_NOWAIT);
+    const auto free_entries = at_scope_end([&] { std::free(entries); });
+    if( count <= 0 || entries == nullptr )
+        return false;
+
+    for( int i = 0; i < count; ++i ) {
+        if( MatchesNetworkMountEntry(_volume, entries[i]) )
+            return true;
+    }
+    return false;
 }
 
 bool NativeFSManagerImpl::MatchesDiskIdentity(std::optional<std::string_view> _expected_bsd,
@@ -940,6 +1061,12 @@ void NativeFSManagerImpl::PerformGenericUnmounting(const Info &_volume,
         const auto disk_volume_path = CopyDiskVolumePath(disk.get());
         if( !disk_volume_path || !VolumePathsMatch(*disk_volume_path, _volume->mounted_at_path) )
             return;
+        if( !NetworkMountStillPresent(*_volume) ) {
+            Log::Warn("Aborting unmount of '{}' ({}): original network mount is no longer present",
+                      _volume->mounted_at_path,
+                      _volume->mounted_from_name);
+            return;
+        }
     }
 
     NotifyWillUnmountImpl(_unmount_state, _volume->mounted_at_path);
@@ -1120,6 +1247,62 @@ static std::vector<FirmlinksMappingParser::Firmlink> FetchFirmlinks() noexcept
     } catch( ... ) {
         return {};
     }
+}
+
+struct NativeFSManagerTestPeer {
+    static void SetInfoFetcher(NativeFSManagerImpl &_fsm, std::function<bool(NativeFileSystemInfo &)> _fetcher);
+    static void OnDidMount(NativeFSManagerImpl &_fsm, const std::string &_path);
+    static void OnDidUnmount(NativeFSManagerImpl &_fsm, const std::string &_path);
+    static void OnDidRename(NativeFSManagerImpl &_fsm, const std::string &_old_path, const std::string &_new_path);
+    static bool WaitForAsyncMounts(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout);
+    static void WaitForAsyncMountsUnconditionally(NativeFSManagerImpl &_fsm);
+    static size_t PendingMountCount(const NativeFSManagerImpl &_fsm);
+};
+
+void NativeFSManagerTestPeer::SetInfoFetcher(NativeFSManagerImpl &_fsm,
+                                             std::function<bool(NativeFileSystemInfo &)> _fetcher)
+{
+    std::function<bool(NativeFileSystemInfo &)> old_fetcher;
+    {
+        const std::lock_guard lock{_fsm.m_State->lock};
+        old_fetcher = std::exchange(_fsm.m_State->info_fetcher, std::move(_fetcher));
+    }
+}
+
+void NativeFSManagerTestPeer::OnDidMount(NativeFSManagerImpl &_fsm, const std::string &_path)
+{
+    _fsm.OnDidMount(_path);
+}
+
+void NativeFSManagerTestPeer::OnDidUnmount(NativeFSManagerImpl &_fsm, const std::string &_path)
+{
+    _fsm.OnDidUnmount(_path);
+}
+
+void NativeFSManagerTestPeer::OnDidRename(NativeFSManagerImpl &_fsm,
+                                          const std::string &_old_path,
+                                          const std::string &_new_path)
+{
+    _fsm.OnDidRename(_old_path, _new_path);
+}
+
+bool NativeFSManagerTestPeer::WaitForAsyncMounts(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout)
+{
+    std::unique_lock lock{_fsm.m_State->lock};
+    return _fsm.m_State->async_mount_cv.wait_for(
+        lock, _timeout, [&] { return _fsm.m_State->active_async_mounts == 0; });
+}
+
+void NativeFSManagerTestPeer::WaitForAsyncMountsUnconditionally(NativeFSManagerImpl &_fsm)
+{
+    std::unique_lock lock{_fsm.m_State->lock};
+    _fsm.m_State->async_mount_cv.wait(lock, [&] { return _fsm.m_State->active_async_mounts == 0; });
+}
+
+size_t NativeFSManagerTestPeer::PendingMountCount(const NativeFSManagerImpl &_fsm)
+{
+    const std::lock_guard lock{_fsm.m_State->lock};
+    return _fsm.m_State->pending_mounts.size();
 }
 
 } // namespace nc::utility

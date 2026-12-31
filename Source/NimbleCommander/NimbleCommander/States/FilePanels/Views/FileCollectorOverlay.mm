@@ -2251,6 +2251,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     // Subscriptions
     nc::base::ObservableBase::ObservationTicket m_StorageCollectionsTicket;
     nc::base::ObservableBase::ObservationTicket m_StorageStatusTicket;
+    FileCollectorStorage::PersistenceStatusTicket m_StoragePersistenceTicket;
     nc::base::ObservableBase::ObservationTicket m_ThemeTicket;
     std::array<nc::config::Token, 5> m_QuickSearchConfigTokens;
 
@@ -2309,6 +2310,12 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     NSTextField *m_QuickFilterMatchesField;
     NSButton *m_QuickFilterClearButton;
     NCFileCollectorSeparatorLine *m_TabSeparator;
+
+    NSView *m_PersistenceBanner;
+    NSImageView *m_PersistenceBannerIcon;
+    NSTextField *m_PersistenceBannerLabel;
+    NCFileCollectorSeparatorLine *m_PersistenceBannerSeparator;
+    NSLayoutConstraint *m_PersistenceBannerHeightConstraint;
 
     NSView *m_NoticeBar;
     NSTextField *m_NoticeLabel;
@@ -2376,6 +2383,13 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
             dispatch_to_main_queue([weak_self] {
                 if( FileCollectorOverlay *const me = weak_self )
                     [me reloadAll];
+            });
+        });
+
+        m_StoragePersistenceTicket = m_Storage->ObservePersistenceStatus([weak_self](bool /*_failed*/) {
+            dispatch_to_main_queue([weak_self] {
+                if( FileCollectorOverlay *const me = weak_self )
+                    [me updatePersistenceBanner];
             });
         });
 
@@ -2511,6 +2525,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     m_Watcher->StopWatching();
     m_StorageCollectionsTicket = {};
     m_StorageStatusTicket = {};
+    m_StoragePersistenceTicket = {};
     m_ThemeTicket = {};
     m_QuickSearchConfigTokens = {};
     m_PendingRenameCollectionId.clear();
@@ -2642,6 +2657,36 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     m_TabSeparator = [[NCFileCollectorSeparatorLine alloc] initWithFrame:NSZeroRect];
     m_TabSeparator.translatesAutoresizingMaskIntoConstraints = false;
 
+    // Persistent warning banner for unreadable storage file or disk write failures (hidden when healthy)
+    m_PersistenceBanner = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_PersistenceBanner.translatesAutoresizingMaskIntoConstraints = false;
+    m_PersistenceBanner.wantsLayer = true;
+    m_PersistenceBanner.layer.masksToBounds = true;
+    m_PersistenceBanner.hidden = true;
+
+    m_PersistenceBannerIcon = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    m_PersistenceBannerIcon.translatesAutoresizingMaskIntoConstraints = false;
+    m_PersistenceBannerIcon.imageScaling = NSImageScaleProportionallyDown;
+    NSImageSymbolConfiguration *const warn_cfg =
+        [NSImageSymbolConfiguration configurationWithPointSize:11.0 weight:NSFontWeightSemibold];
+    m_PersistenceBannerIcon.image = [[NSImage imageWithSystemSymbolName:@"exclamationmark.triangle.fill"
+                                               accessibilityDescription:nil] imageWithSymbolConfiguration:warn_cfg];
+
+    m_PersistenceBannerLabel = [NSTextField labelWithString:@""];
+    m_PersistenceBannerLabel.translatesAutoresizingMaskIntoConstraints = false;
+    m_PersistenceBannerLabel.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+    m_PersistenceBannerLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    m_PersistenceBannerLabel.maximumNumberOfLines = 1;
+    [m_PersistenceBannerLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    m_PersistenceBannerSeparator = [[NCFileCollectorSeparatorLine alloc] initWithFrame:NSZeroRect];
+    m_PersistenceBannerSeparator.translatesAutoresizingMaskIntoConstraints = false;
+
+    [m_PersistenceBanner addSubview:m_PersistenceBannerIcon];
+    [m_PersistenceBanner addSubview:m_PersistenceBannerLabel];
+    [m_PersistenceBanner addSubview:m_PersistenceBannerSeparator];
+
     // Transient notice bar (hidden by default)
     m_NoticeBar = [[NSView alloc] initWithFrame:NSZeroRect];
     m_NoticeBar.translatesAutoresizingMaskIntoConstraints = false;
@@ -2767,6 +2812,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
 
     [self addSubview:tab_bar];
     [self addSubview:m_TabSeparator];
+    [self addSubview:m_PersistenceBanner];
     [self addSubview:m_ListContainer];
     [self addSubview:m_FooterSeparator];
     [self addSubview:footer_bar];
@@ -2774,6 +2820,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     m_OverflowWidthConstraint = [m_OverflowTabsButton.widthAnchor constraintEqualToConstant:0.0];
     m_OverflowTrailingConstraint =
         [m_OverflowTabsButton.trailingAnchor constraintEqualToAnchor:m_AddTabButton.leadingAnchor constant:0.0];
+    m_PersistenceBannerHeightConstraint = [m_PersistenceBanner.heightAnchor constraintEqualToConstant:0.0];
 
     [NSLayoutConstraint activateConstraints:@[
         // Tab bar
@@ -2833,8 +2880,30 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         [m_TabSeparator.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [m_TabSeparator.heightAnchor constraintEqualToConstant:1.0],
 
+        // Persistent persistence-status warning banner
+        [m_PersistenceBanner.topAnchor constraintEqualToAnchor:m_TabSeparator.bottomAnchor],
+        [m_PersistenceBanner.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_PersistenceBanner.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        m_PersistenceBannerHeightConstraint,
+
+        [m_PersistenceBannerIcon.leadingAnchor constraintEqualToAnchor:m_PersistenceBanner.leadingAnchor constant:10.0],
+        [m_PersistenceBannerIcon.centerYAnchor constraintEqualToAnchor:m_PersistenceBanner.centerYAnchor],
+        [m_PersistenceBannerIcon.widthAnchor constraintEqualToConstant:13.0],
+        [m_PersistenceBannerIcon.heightAnchor constraintEqualToConstant:13.0],
+
+        [m_PersistenceBannerLabel.leadingAnchor constraintEqualToAnchor:m_PersistenceBannerIcon.trailingAnchor
+                                                               constant:6.0],
+        [m_PersistenceBannerLabel.trailingAnchor constraintEqualToAnchor:m_PersistenceBanner.trailingAnchor
+                                                                constant:-10.0],
+        [m_PersistenceBannerLabel.centerYAnchor constraintEqualToAnchor:m_PersistenceBanner.centerYAnchor],
+
+        [m_PersistenceBannerSeparator.leadingAnchor constraintEqualToAnchor:m_PersistenceBanner.leadingAnchor],
+        [m_PersistenceBannerSeparator.trailingAnchor constraintEqualToAnchor:m_PersistenceBanner.trailingAnchor],
+        [m_PersistenceBannerSeparator.bottomAnchor constraintEqualToAnchor:m_PersistenceBanner.bottomAnchor],
+        [m_PersistenceBannerSeparator.heightAnchor constraintEqualToConstant:1.0],
+
         // List container
-        [m_ListContainer.topAnchor constraintEqualToAnchor:m_TabSeparator.bottomAnchor],
+        [m_ListContainer.topAnchor constraintEqualToAnchor:m_PersistenceBanner.bottomAnchor],
         [m_ListContainer.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
         [m_ListContainer.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [m_ListContainer.bottomAnchor constraintEqualToAnchor:m_FooterSeparator.topAnchor],
@@ -2970,6 +3039,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
             [pill setThemeSnapshot:theme];
     }
 
+    [self updatePersistenceBannerAppearance];
     [m_EmptyView applyTheme:*theme];
     if( m_PreviewAdaptor != nil && m_PreviewAdaptor.owner == self )
         [m_PreviewAdaptor applyTheme];
@@ -3153,6 +3223,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     }
 
     [self updateQuickFilterBarVisibility];
+    [self updatePersistenceBanner];
     [self rebuildTabPills];
     [self rebuildVisibleIndices];
     [self updateSummaryAndEmptyState];
@@ -3533,6 +3604,54 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     else {
         m_EmptyView.hidden = true;
     }
+}
+
+- (void)updatePersistenceBannerAppearance
+{
+    const auto theme = m_ThemesManager ? m_ThemesManager->SelectedTheme() : nullptr;
+    const bool is_dark = theme ? ThemeIsDark(*theme) : false;
+    const bool blocked = m_Storage && m_Storage->PersistenceIsBlocked();
+    NSColor *const tint = blocked ? NSColor.systemOrangeColor : NSColor.systemRedColor;
+    void (^const apply)(void) = ^{
+      self->m_PersistenceBanner.layer.backgroundColor = [tint colorWithAlphaComponent:is_dark ? 0.16 : 0.10].CGColor;
+      self->m_PersistenceBannerIcon.contentTintColor = tint;
+      self->m_PersistenceBannerLabel.textColor = NSColor.labelColor;
+      self->m_PersistenceBannerSeparator.lineColor = [tint colorWithAlphaComponent:is_dark ? 0.30 : 0.25];
+    };
+    if( theme )
+        [theme->Appearance() performAsCurrentDrawingAppearance:apply];
+    else
+        apply();
+}
+
+- (void)updatePersistenceBanner
+{
+    if( !m_Storage ) {
+        m_PersistenceBanner.hidden = true;
+        m_PersistenceBannerHeightConstraint.constant = 0.0;
+        m_PersistenceBannerLabel.stringValue = @"";
+        m_PersistenceBannerLabel.toolTip = nil;
+        return;
+    }
+
+    const bool blocked = m_Storage->PersistenceIsBlocked();
+    const bool write_failed = m_Storage->HasPersistenceFailure();
+    if( !blocked && !write_failed ) {
+        m_PersistenceBanner.hidden = true;
+        m_PersistenceBannerHeightConstraint.constant = 0.0;
+        m_PersistenceBannerLabel.stringValue = @"";
+        m_PersistenceBannerLabel.toolTip = nil;
+        return;
+    }
+
+    NSString *const msg =
+        blocked ? Loc(@"Saved collections file is unreadable; changes are temporary and won't overwrite it.")
+                : Loc(@"Collection changes could not be saved to disk.");
+    m_PersistenceBannerLabel.stringValue = msg;
+    m_PersistenceBannerLabel.toolTip = msg;
+    m_PersistenceBanner.hidden = false;
+    m_PersistenceBannerHeightConstraint.constant = 26.0;
+    [self updatePersistenceBannerAppearance];
 }
 
 - (void)showNotice:(NSString *)_message

@@ -6,7 +6,6 @@
 #endif
 
 #include "NativeFSManager.h"
-#include "NativeFSManagerVolumeLookup.h"
 #include "DiskUtility.h"
 #include "FirmlinksMappingParser.h"
 
@@ -73,16 +72,8 @@ private:
         std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>> recent_will_unmounts;
         bool alive = true;
     };
-    struct VolumeState {
-        mutable std::mutex lock;
-        std::vector<std::shared_ptr<NativeFileSystemInfo>> volumes;
-        NativeFSManagerVolumeLookup volume_lookup;
-        bool alive = true;
-
-        void InsertNewVolume_Unlocked(const std::shared_ptr<NativeFileSystemInfo> &_volume);
-        Info VolumeFromMountPoint_Unlocked(std::string_view _mount_point) const noexcept;
-        Info VolumeFromBSDName_Unlocked(std::string_view _bsd_name) const noexcept;
-    };
+    struct VolumeState;
+    static void DispatchAsyncMount(const std::shared_ptr<VolumeState> &_state, std::string _on_path, uint64_t _seq);
     static Info VolumeFromPathInState(const std::shared_ptr<VolumeState> &_state, std::string_view _path) noexcept;
     static void NotifyWillUnmountImpl(const std::shared_ptr<UnmountState> &_unmount_state, const std::string &_on_path);
     static void PerformUnmounting(const Info &_volume,
@@ -101,10 +92,12 @@ private:
     void InjectRootFirmlinks();
 
     std::shared_ptr<std::atomic_bool> m_Alive = std::make_shared<std::atomic_bool>(true);
-    std::shared_ptr<VolumeState> m_State = std::make_shared<VolumeState>();
+    std::shared_ptr<VolumeState> m_State;
     std::shared_ptr<UnmountState> m_UnmountState = std::make_shared<UnmountState>();
     std::vector<FirmlinksMappingParser::Firmlink> m_RootFirmlinks;
     NCUtilityNativeFSManagerNotificationsReceiver *m_NotificationsReceiver;
+
+    friend struct NativeFSManagerTestPeer;
 };
 
 } // namespace nc::utility

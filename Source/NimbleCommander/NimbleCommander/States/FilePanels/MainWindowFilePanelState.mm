@@ -559,7 +559,7 @@ static nc::config::Value EncodeUIState(MainWindowFilePanelState *_state)
 
     ui.AddMember(g_ResorationUISelectedRightTab, nc::config::Value(_state.rightTabbedHolder.selectedIndex));
 
-    const auto right_side_selected = [_state isRightController:_state.activePanelController];
+    const auto right_side_selected = [_state isRightController:_state.targetPanelController];
     ui.AddMember(g_ResorationUIFocusedSide, MakeStandaloneString(right_side_selected ? "right" : "left"));
 
     return ui;
@@ -666,8 +666,10 @@ static const std::string &SessionTag()
                     if( self.window )
                         [self ActivatePanelByController:focus];
                     // if not - memorize it, will set on Assigned
-                    else
+                    else {
                         m_LastResponder = focus.view;
+                        m_LastFocusedPanelController = focus;
+                    }
                 }
             }
         }
