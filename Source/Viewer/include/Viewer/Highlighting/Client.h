@@ -1,9 +1,12 @@
 // Copyright (C) 2024-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 #include "Style.h"
-#include <string_view>
+#include <atomic>
 #include <expected>
 #include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
 #include <dispatch/dispatch.h>
 
 namespace nc::viewer::hl {
@@ -18,6 +21,14 @@ public:
                                std::string_view _settings,
                                std::function<void(std::expected<std::vector<Style>, std::string>)> _done,
                                dispatch_queue_t _queue = nullptr);
+
+    // Move-owning overload avoiding an extra full-text copy, with optional cancellation token so superseded
+    // queued requests are dropped before dispatching over XPC.
+    static void HighlightAsync(std::string _text,
+                               std::string _settings,
+                               std::function<void(std::expected<std::vector<Style>, std::string>)> _done,
+                               dispatch_queue_t _queue = nullptr,
+                               std::shared_ptr<const std::atomic_bool> _cancel_token = nullptr);
 
 private:
     static const char *DefaultServiceName() noexcept;

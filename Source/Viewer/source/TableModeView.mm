@@ -2,6 +2,7 @@
 #include <Viewer/TableModeView.h>
 #include <Viewer/Localizable.h>
 #include <Viewer/Theme.h>
+#include <Base/CFPtr.h>
 #include <Base/dispatch_cpp.h>
 #include <CUI/OverlayScrollView.h>
 #include <Utility/ColoredSeparatorLine.h>
@@ -9,9 +10,13 @@
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <limits>
+#include <list>
+#include <unordered_map>
 #include <vector>
 
 namespace nc::viewer {
@@ -90,7 +95,8 @@ struct DisplayCellText {
 
 DisplayCellText PrepareSingleLineDisplayText(const std::string &_raw,
                                              const std::vector<TableCellMatchRange> *_raw_matches = nullptr,
-                                             const TableCellMatchRange *_active_raw_match = nullptr)
+                                             const TableCellMatchRange *_active_raw_match = nullptr,
+                                             bool _build_ns = true)
 {
     DisplayCellText out;
     if( _raw.empty() )
@@ -189,7 +195,8 @@ DisplayCellText PrepareSingleLineDisplayText(const std::string &_raw,
     }
 
     out.utf8_display = std::move(buf);
-    out.ns_text = [NSString stringWithUTF8StdString:out.utf8_display] ?: @"";
+    if( _build_ns )
+        out.ns_text = [NSString stringWithUTF8StdString:out.utf8_display] ?: @"";
     return out;
 }
 
@@ -225,53 +232,361 @@ CFIndex UTF8ByteOffsetToUTF16Index(std::string_view _utf8, size_t _byte_offset) 
     return utf16;
 }
 
-// Draws a single-line CoreText string clipped & truncated to _rect with optional right alignment and match highlights.
-// Returns true if the text had to be truncated to fit _rect.
-bool DrawCoreTextCell(CGContextRef _ctx,
-                      NSString *_text,
-                      std::string_view _utf8_text,
-                      NSFont *_font,
-                      NSColor *_text_color,
-                      CGFloat _ascent,
-                      CGFloat _descent,
-                      NSRect _rect,
-                      bool _right_align,
-                      const std::vector<DisplayCellMatch> *_matches,
-                      NSColor *_match_bg,
-                      NSColor *_active_match_bg)
-{
-    if( _text.length == 0 || _rect.size.width <= 1.0 )
-        return false;
+struct TableGlyphAtlas {
+    base::CFPtr<CTFontRef> font;
+    double mono_width = 0.0;
+    bool ready = false;
+    bool digits_fast_path = false;
+    bool ellipsis_ok = false;
+    CGGlyph ellipsis_glyph = 0;
+    double ellipsis_width = 0.0;
+    std::array<CGGlyph, 95> ascii_glyphs{};
+    std::array<bool, 95> ascii_monospace{};
 
-    NSDictionary *const attrs = @{
-        NSFontAttributeName: _font,
-        NSForegroundColorAttributeName: _text_color,
-    };
-    NSAttributedString *const attr_obj = [[NSAttributedString alloc] initWithString:_text attributes:attrs];
-    CTLineRef raw_line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attr_obj);
-    if( raw_line == nullptr )
-        return false;
+    static TableGlyphAtlas Build(CTFontRef _font, const nc::utility::FontGeometryInfo &_fi)
+    {
+        TableGlyphAtlas atlas;
+        atlas.mono_width = _fi.PreciseMonospaceWidth();
+        if( _font == nullptr || atlas.mono_width <= 0.0 )
+            return atlas;
 
-    const double full_width = CTLineGetTypographicBounds(raw_line, nullptr, nullptr, nullptr);
-    bool truncated = false;
-    CTLineRef draw_line = raw_line;
-    CTLineRef trunc_line = nullptr;
+        atlas.font = base::CFPtr<CTFontRef>{_font};
 
-    if( full_width > _rect.size.width + 0.5 ) {
-        truncated = true;
-        NSAttributedString *const ellipsis_obj = [[NSAttributedString alloc] initWithString:@"\u2026" attributes:attrs];
-        CTLineRef ellipsis_line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)ellipsis_obj);
-        if( ellipsis_line != nullptr ) {
-            trunc_line = CTLineCreateTruncatedLine(raw_line, _rect.size.width, kCTLineTruncationEnd, ellipsis_line);
-            CFRelease(ellipsis_line);
+        // CTFontDrawGlyphs replaces the CGContext text matrix if the font carries a non-identity matrix;
+        // fall back to CTLineDraw in that rare case.
+        if( !CGAffineTransformIsIdentity(CTFontGetMatrix(_font)) )
+            return atlas;
+
+        constexpr double kAdvanceTolerance = 0.05;
+        const auto is_mono_advance = [&](CGSize _adv) noexcept {
+            return std::abs(_adv.width - atlas.mono_width) <= kAdvanceTolerance &&
+                   std::abs(_adv.height) <= kAdvanceTolerance;
+        };
+
+        std::array<UniChar, 95> ascii_chars{};
+        for( size_t i = 0; i < ascii_chars.size(); ++i )
+            ascii_chars[i] = static_cast<UniChar>(0x20 + i);
+        CTFontGetGlyphsForCharacters(_font, ascii_chars.data(), atlas.ascii_glyphs.data(), ascii_chars.size());
+        std::array<CGSize, 95> ascii_advances{};
+        CTFontGetAdvancesForGlyphs(
+            _font, kCTFontOrientationHorizontal, atlas.ascii_glyphs.data(), ascii_advances.data(), ascii_chars.size());
+        for( size_t i = 0; i < ascii_chars.size(); ++i ) {
+            atlas.ascii_monospace[i] = (atlas.ascii_glyphs[i] != 0) && is_mono_advance(ascii_advances[i]);
         }
-        if( trunc_line != nullptr )
-            draw_line = trunc_line;
+
+        bool all_digits = true;
+        for( char d = '0'; d <= '9'; ++d ) {
+            if( !atlas.ascii_monospace[static_cast<size_t>(d - 0x20)] ) {
+                all_digits = false;
+                break;
+            }
+        }
+        atlas.digits_fast_path = all_digits;
+
+        const UniChar ell_ch = 0x2026;
+        if( CTFontGetGlyphsForCharacters(_font, &ell_ch, &atlas.ellipsis_glyph, 1) && atlas.ellipsis_glyph != 0 ) {
+            CGSize ell_adv{};
+            CTFontGetAdvancesForGlyphs(_font, kCTFontOrientationHorizontal, &atlas.ellipsis_glyph, &ell_adv, 1);
+            if( ell_adv.width > 0.0 && std::abs(ell_adv.height) <= kAdvanceTolerance ) {
+                atlas.ellipsis_width = ell_adv.width;
+                atlas.ellipsis_ok = true;
+            }
+        }
+
+        atlas.ready = true;
+        return atlas;
+    }
+};
+
+struct TableGlyphBatch {
+    std::vector<CGGlyph> glyphs;
+    std::vector<CGPoint> positions;
+
+    void clear() noexcept
+    {
+        glyphs.clear();
+        positions.clear();
     }
 
-    const double draw_width = truncated ? CTLineGetTypographicBounds(draw_line, nullptr, nullptr, nullptr) : full_width;
-    const CGFloat draw_x = (_right_align && !truncated)
-                               ? (_rect.origin.x + _rect.size.width - static_cast<CGFloat>(draw_width))
+    void push(CGGlyph _glyph, double _x, double _y)
+    {
+        glyphs.push_back(_glyph);
+        positions.push_back(CGPointMake(_x, _y));
+    }
+
+    void flush(CGContextRef _ctx, CTFontRef _font, CGColorRef _color, const CGAffineTransform &_transform) const
+    {
+        if( glyphs.empty() || _font == nullptr )
+            return;
+        CGContextSetTextMatrix(_ctx, _transform);
+        CGContextSetFillColorWithColor(_ctx, _color);
+        CTFontDrawGlyphs(_font, glyphs.data(), positions.data(), glyphs.size(), _ctx);
+    }
+};
+
+base::CFPtr<CFDictionaryRef> MakeTextAttrsDict(CTFontRef _font, CGColorRef _color)
+{
+    if( _font == nullptr || _color == nullptr )
+        return {};
+    const void *keys[2] = {kCTFontAttributeName, kCTForegroundColorAttributeName};
+    const void *values[2] = {_font, _color};
+    return base::CFPtr<CFDictionaryRef>::adopt(
+        CFDictionaryCreate(nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+}
+
+base::CFPtr<CTLineRef> MakeCTLineWithAttrs(CFStringRef _str, CFDictionaryRef _attrs)
+{
+    if( _str == nullptr || _attrs == nullptr )
+        return {};
+    const auto attr_str = base::CFPtr<CFAttributedStringRef>::adopt(CFAttributedStringCreate(nullptr, _str, _attrs));
+    if( !attr_str )
+        return {};
+    return base::CFPtr<CTLineRef>::adopt(CTLineCreateWithAttributedString(attr_str.get()));
+}
+
+enum class CellStyleKind : uint8_t {
+    Data = 0,
+    Gutter = 1,
+    Header = 2,
+    HeaderGutter = 3,
+};
+
+struct TableDerivedPalette {
+    base::CFPtr<CGColorRef> bg;
+    base::CFPtr<CGColorRef> text;
+    base::CFPtr<CGColorRef> sel;
+    base::CFPtr<CGColorRef> alt_row_bg;
+    base::CFPtr<CGColorRef> header_bg;
+    base::CFPtr<CGColorRef> gutter_bg;
+    base::CFPtr<CGColorRef> grid;
+    base::CFPtr<CGColorRef> header_sep;
+    base::CFPtr<CGColorRef> gutter_text;
+    base::CFPtr<CGColorRef> sel_fill;
+    base::CFPtr<CGColorRef> gutter_sel_fill;
+    base::CFPtr<CGColorRef> active_border;
+    base::CFPtr<CGColorRef> match_bg;
+    base::CFPtr<CGColorRef> active_match_bg;
+
+    base::CFPtr<CFDictionaryRef> data_attrs;
+    base::CFPtr<CFDictionaryRef> gutter_attrs;
+    base::CFPtr<CFDictionaryRef> header_attrs;
+    base::CFPtr<CFDictionaryRef> header_gutter_attrs;
+
+    base::CFPtr<CTLineRef> data_ellipsis;
+    base::CFPtr<CTLineRef> gutter_ellipsis;
+    base::CFPtr<CTLineRef> header_ellipsis;
+    base::CFPtr<CTLineRef> header_gutter_ellipsis;
+    base::CFPtr<CTLineRef> corner_hash_line;
+    double corner_hash_width = 0.0;
+
+    static TableDerivedPalette Build(const nc::viewer::Theme *_theme, CTFontRef _font, CTFontRef _header_font)
+    {
+        TableDerivedPalette p;
+        NSColor *const bg_ns = _theme ? _theme->ViewerBackgroundColor() : NSColor.textBackgroundColor;
+        NSColor *const text_ns = _theme ? _theme->TextColor() : NSColor.labelColor;
+        NSColor *const sel_ns = _theme ? _theme->ViewerSelectionColor() : NSColor.selectedContentBackgroundColor;
+        const bool is_dark = IsDarkColor(bg_ns);
+        NSColor *const contrast = is_dark ? NSColor.whiteColor : NSColor.blackColor;
+        NSColor *const alt_row_ns = BlendColors(bg_ns, contrast, is_dark ? 0.025 : 0.028);
+        NSColor *const header_bg_ns = BlendColors(bg_ns, contrast, is_dark ? 0.065 : 0.055);
+        NSColor *const gutter_bg_ns = BlendColors(bg_ns, contrast, is_dark ? 0.04 : 0.035);
+        NSColor *const grid_ns = BlendColors(bg_ns, contrast, is_dark ? 0.12 : 0.11);
+        NSColor *const header_sep_ns = BlendColors(bg_ns, contrast, is_dark ? 0.22 : 0.18);
+        NSColor *const gutter_text_ns = BlendColors(text_ns, bg_ns, 0.45);
+        NSColor *const sel_fill_ns = [sel_ns colorWithAlphaComponent:is_dark ? 0.35 : 0.28];
+        NSColor *const gutter_sel_fill_ns = [sel_ns colorWithAlphaComponent:0.18];
+        NSColor *const active_border_ns = NSColor.controlAccentColor;
+        NSColor *const match_bg_ns = [NSColor.systemYellowColor colorWithAlphaComponent:is_dark ? 0.32 : 0.45];
+        NSColor *const active_match_bg_ns = [NSColor.systemOrangeColor colorWithAlphaComponent:is_dark ? 0.58 : 0.65];
+
+        p.bg = base::CFPtr<CGColorRef>{bg_ns.CGColor};
+        p.text = base::CFPtr<CGColorRef>{text_ns.CGColor};
+        p.sel = base::CFPtr<CGColorRef>{sel_ns.CGColor};
+        p.alt_row_bg = base::CFPtr<CGColorRef>{alt_row_ns.CGColor};
+        p.header_bg = base::CFPtr<CGColorRef>{header_bg_ns.CGColor};
+        p.gutter_bg = base::CFPtr<CGColorRef>{gutter_bg_ns.CGColor};
+        p.grid = base::CFPtr<CGColorRef>{grid_ns.CGColor};
+        p.header_sep = base::CFPtr<CGColorRef>{header_sep_ns.CGColor};
+        p.gutter_text = base::CFPtr<CGColorRef>{gutter_text_ns.CGColor};
+        p.sel_fill = base::CFPtr<CGColorRef>{sel_fill_ns.CGColor};
+        p.gutter_sel_fill = base::CFPtr<CGColorRef>{gutter_sel_fill_ns.CGColor};
+        p.active_border = base::CFPtr<CGColorRef>{active_border_ns.CGColor};
+        p.match_bg = base::CFPtr<CGColorRef>{match_bg_ns.CGColor};
+        p.active_match_bg = base::CFPtr<CGColorRef>{active_match_bg_ns.CGColor};
+
+        p.data_attrs = MakeTextAttrsDict(_font, p.text.get());
+        p.gutter_attrs = MakeTextAttrsDict(_font, p.gutter_text.get());
+        p.header_attrs = MakeTextAttrsDict(_header_font, p.text.get());
+        p.header_gutter_attrs = MakeTextAttrsDict(_header_font, p.gutter_text.get());
+
+        CFStringRef ellipsis_cf = CFSTR("\u2026");
+        p.data_ellipsis = MakeCTLineWithAttrs(ellipsis_cf, p.data_attrs.get());
+        p.gutter_ellipsis = MakeCTLineWithAttrs(ellipsis_cf, p.gutter_attrs.get());
+        p.header_ellipsis = MakeCTLineWithAttrs(ellipsis_cf, p.header_attrs.get());
+        p.header_gutter_ellipsis = MakeCTLineWithAttrs(ellipsis_cf, p.header_gutter_attrs.get());
+
+        p.corner_hash_line = MakeCTLineWithAttrs(CFSTR("#"), p.header_gutter_attrs.get());
+        if( p.corner_hash_line )
+            p.corner_hash_width = CTLineGetTypographicBounds(p.corner_hash_line.get(), nullptr, nullptr, nullptr);
+
+        return p;
+    }
+
+    [[nodiscard]] CFDictionaryRef AttrsFor(CellStyleKind _kind) const noexcept
+    {
+        switch( _kind ) {
+            case CellStyleKind::Data:
+                return data_attrs.get();
+            case CellStyleKind::Gutter:
+                return gutter_attrs.get();
+            case CellStyleKind::Header:
+                return header_attrs.get();
+            case CellStyleKind::HeaderGutter:
+                return header_gutter_attrs.get();
+        }
+        return data_attrs.get();
+    }
+
+    [[nodiscard]] CTLineRef EllipsisFor(CellStyleKind _kind) const noexcept
+    {
+        switch( _kind ) {
+            case CellStyleKind::Data:
+                return data_ellipsis.get();
+            case CellStyleKind::Gutter:
+                return gutter_ellipsis.get();
+            case CellStyleKind::Header:
+                return header_ellipsis.get();
+            case CellStyleKind::HeaderGutter:
+                return header_gutter_ellipsis.get();
+        }
+        return data_ellipsis.get();
+    }
+};
+
+struct CachedCTLineKey {
+    CellStyleKind style = CellStyleKind::Data;
+    int width_half_pt = 0;
+    std::string text;
+
+    bool operator==(const CachedCTLineKey &_rhs) const noexcept = default;
+};
+
+struct CachedCTLineKeyHash {
+    size_t operator()(const CachedCTLineKey &_k) const noexcept
+    {
+        size_t h = std::hash<std::string>{}(_k.text);
+        h ^= (static_cast<size_t>(_k.style) + 0x9e3779b9u + (h << 6) + (h >> 2));
+        h ^= (static_cast<size_t>(_k.width_half_pt) + 0x9e3779b9u + (h << 6) + (h >> 2));
+        return h;
+    }
+};
+
+struct CachedCTLineValue {
+    base::CFPtr<CTLineRef> line;
+    double width = 0.0;
+    bool truncated = false;
+};
+
+class TableCTLineCache
+{
+public:
+    static constexpr size_t kMaxEntries = 1024;
+
+    void Clear() noexcept
+    {
+        m_Map.clear();
+        m_LRU.clear();
+    }
+
+    const CachedCTLineValue *GetOrBuild(CellStyleKind _style,
+                                        std::string_view _utf8_text,
+                                        double _max_width,
+                                        const TableDerivedPalette &_palette)
+    {
+        if( _utf8_text.empty() || _max_width <= 1.0 )
+            return nullptr;
+
+        const int width_key = static_cast<int>(std::lround(_max_width * 2.0));
+        CachedCTLineKey key{.style = _style, .width_half_pt = width_key, .text = std::string{_utf8_text}};
+
+        if( const auto it = m_Map.find(key); it != m_Map.end() ) {
+            m_LRU.splice(m_LRU.begin(), m_LRU, it->second);
+            return &it->second->second;
+        }
+
+        const auto cf_str =
+            base::CFPtr<CFStringRef>::adopt(CFStringCreateWithBytes(kCFAllocatorDefault,
+                                                                    reinterpret_cast<const UInt8 *>(_utf8_text.data()),
+                                                                    static_cast<CFIndex>(_utf8_text.size()),
+                                                                    kCFStringEncodingUTF8,
+                                                                    false));
+        if( !cf_str )
+            return nullptr;
+
+        base::CFPtr<CTLineRef> raw_line = MakeCTLineWithAttrs(cf_str.get(), _palette.AttrsFor(_style));
+        if( !raw_line )
+            return nullptr;
+
+        const double full_width = CTLineGetTypographicBounds(raw_line.get(), nullptr, nullptr, nullptr);
+        CachedCTLineValue val;
+        if( full_width > _max_width + 0.5 ) {
+            val.truncated = true;
+            if( CTLineRef ellipsis = _palette.EllipsisFor(_style) ) {
+                auto trunc = base::CFPtr<CTLineRef>::adopt(
+                    CTLineCreateTruncatedLine(raw_line.get(), _max_width, kCTLineTruncationEnd, ellipsis));
+                if( trunc ) {
+                    val.line = std::move(trunc);
+                    val.width = CTLineGetTypographicBounds(val.line.get(), nullptr, nullptr, nullptr);
+                }
+            }
+            if( !val.line ) {
+                val.line = std::move(raw_line);
+                val.width = full_width;
+            }
+        }
+        else {
+            val.line = std::move(raw_line);
+            val.width = full_width;
+            val.truncated = false;
+        }
+
+        m_LRU.emplace_front(std::move(key), std::move(val));
+        m_Map[m_LRU.front().first] = m_LRU.begin();
+        while( m_LRU.size() > kMaxEntries ) {
+            m_Map.erase(m_LRU.back().first);
+            m_LRU.pop_back();
+        }
+        return &m_LRU.front().second;
+    }
+
+private:
+    using ListType = std::list<std::pair<CachedCTLineKey, CachedCTLineValue>>;
+    ListType m_LRU;
+    std::unordered_map<CachedCTLineKey, ListType::iterator, CachedCTLineKeyHash> m_Map;
+};
+
+// Draws a single-line CoreText string using cached CTLineRef & cached attributes/ellipsis.
+void DrawCachedCoreTextCell(CGContextRef _ctx,
+                            TableCTLineCache &_cache,
+                            const TableDerivedPalette &_palette,
+                            CellStyleKind _style,
+                            std::string_view _utf8_text,
+                            CGFloat _ascent,
+                            CGFloat _descent,
+                            NSRect _rect,
+                            bool _right_align,
+                            const std::vector<DisplayCellMatch> *_matches)
+{
+    if( _utf8_text.empty() || _rect.size.width <= 1.0 )
+        return;
+
+    const CachedCTLineValue *const cached =
+        _cache.GetOrBuild(_style, _utf8_text, static_cast<double>(_rect.size.width), _palette);
+    if( cached == nullptr || !cached->line )
+        return;
+
+    const CGFloat draw_x = (_right_align && !cached->truncated)
+                               ? (_rect.origin.x + _rect.size.width - static_cast<CGFloat>(cached->width))
                                : _rect.origin.x;
     const CGFloat baseline_y = _rect.origin.y + (_rect.size.height - (_ascent + _descent)) * 0.5 + _ascent;
 
@@ -284,11 +599,11 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         for( const auto &m : *_matches ) {
             const CFIndex idx0 = UTF8ByteOffsetToUTF16Index(_utf8_text, m.byte_offset);
             const CFIndex idx1 = UTF8ByteOffsetToUTF16Index(_utf8_text, m.byte_offset + m.byte_length);
-            const CGFloat x0 = draw_x + CTLineGetOffsetForStringIndex(draw_line, idx0, nullptr);
-            const CGFloat x1 = draw_x + CTLineGetOffsetForStringIndex(draw_line, idx1, nullptr);
+            const CGFloat x0 = draw_x + CTLineGetOffsetForStringIndex(cached->line.get(), idx0, nullptr);
+            const CGFloat x1 = draw_x + CTLineGetOffsetForStringIndex(cached->line.get(), idx1, nullptr);
             if( x1 > x0 + 0.5 ) {
-                NSColor *const fill = m.is_active ? _active_match_bg : _match_bg;
-                CGContextSetFillColorWithColor(_ctx, fill.CGColor);
+                CGContextSetFillColorWithColor(_ctx,
+                                               m.is_active ? _palette.active_match_bg.get() : _palette.match_bg.get());
                 CGContextFillRect(_ctx, CGRectMake(x0, hl_y, x1 - x0, hl_h));
             }
         }
@@ -296,13 +611,95 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 
     CGContextSetTextMatrix(_ctx, CGAffineTransformMakeScale(1.0, -1.0));
     CGContextSetTextPosition(_ctx, draw_x, baseline_y);
-    CTLineDraw(draw_line, _ctx);
+    CTLineDraw(cached->line.get(), _ctx);
     CGContextRestoreGState(_ctx);
+}
 
-    if( trunc_line != nullptr )
-        CFRelease(trunc_line);
-    CFRelease(raw_line);
-    return truncated;
+// Fast-path ASCII glyph batching for printable single-line ASCII cells [0x20..0x7E].
+// Returns true if the cell was handled (and queued into _batch), false if caller must use CTLine fallback.
+bool TryEnqueueASCIICell(CGContextRef _ctx,
+                         const TableGlyphAtlas &_atlas,
+                         const TableDerivedPalette &_palette,
+                         TableGlyphBatch &_batch,
+                         std::string_view _raw,
+                         CGFloat _ascent,
+                         CGFloat _descent,
+                         NSRect _rect,
+                         bool _right_align,
+                         const std::vector<nc::viewer::TableCellMatchRange> *_raw_matches,
+                         const nc::viewer::TableCellMatchRange *_active_raw_match)
+{
+    if( !_atlas.ready || _raw.empty() || _rect.size.width <= 1.0 )
+        return false;
+
+    const double avail_w = static_cast<double>(_rect.size.width);
+    const double mono_w = _atlas.mono_width;
+    const size_t raw_len = _raw.size();
+    const bool length_capped = raw_len > kMaxDrawCellChars;
+    const size_t check_len = length_capped ? kMaxDrawCellChars : raw_len;
+
+    // Validate single-line printable ASCII with monospace glyph advance.
+    for( size_t i = 0; i < check_len; ++i ) {
+        const auto b = static_cast<uint8_t>(_raw[i]);
+        if( b < 0x20 || b > 0x7E || !_atlas.ascii_monospace[static_cast<size_t>(b - 0x20)] )
+            return false;
+    }
+
+    const double full_w = static_cast<double>(check_len) * mono_w;
+    const bool truncated = length_capped || (full_w > avail_w + 0.5);
+
+    size_t draw_chars = check_len;
+    bool emit_ellipsis = false;
+    if( truncated ) {
+        if( !_atlas.ellipsis_ok || avail_w < _atlas.ellipsis_width )
+            return false;
+        draw_chars =
+            std::min<size_t>(check_len, static_cast<size_t>(std::floor((avail_w - _atlas.ellipsis_width) / mono_w)));
+        emit_ellipsis = true;
+    }
+
+    const double draw_x = (_right_align && !truncated) ? (static_cast<double>(_rect.origin.x) + avail_w - full_w)
+                                                       : static_cast<double>(_rect.origin.x);
+    const double baseline_y = static_cast<double>(_rect.origin.y) +
+                              (static_cast<double>(_rect.size.height) - (_ascent + _descent)) * 0.5 + _ascent;
+    const double glyph_y = -baseline_y;
+
+    if( _raw_matches != nullptr && !_raw_matches->empty() ) {
+        const CGFloat hl_y = _rect.origin.y + 2.0;
+        const CGFloat hl_h = std::max<CGFloat>(1.0, _rect.size.height - 4.0);
+        const double clip_x0 = static_cast<double>(_rect.origin.x);
+        const double clip_x1 = clip_x0 + avail_w;
+        for( const auto &m : *_raw_matches ) {
+            if( m.byte_length == 0 || m.byte_offset >= draw_chars )
+                continue;
+            const size_t s = m.byte_offset;
+            const size_t e = std::min(m.byte_offset + m.byte_length, draw_chars);
+            if( e <= s )
+                continue;
+            const double x0 = std::max(clip_x0, draw_x + static_cast<double>(s) * mono_w);
+            const double x1 = std::min(clip_x1, draw_x + static_cast<double>(e) * mono_w);
+            if( x1 > x0 + 0.5 ) {
+                const bool is_active =
+                    (_active_raw_match != nullptr && _active_raw_match->byte_offset == m.byte_offset &&
+                     _active_raw_match->byte_length == m.byte_length);
+                CGContextSetFillColorWithColor(_ctx,
+                                               is_active ? _palette.active_match_bg.get() : _palette.match_bg.get());
+                CGContextFillRect(_ctx, CGRectMake(x0, hl_y, x1 - x0, hl_h));
+            }
+        }
+    }
+
+    for( size_t i = 0; i < draw_chars; ++i ) {
+        const auto b = static_cast<uint8_t>(_raw[i]);
+        if( b == 0x20 )
+            continue;
+        _batch.push(
+            _atlas.ascii_glyphs[static_cast<size_t>(b - 0x20)], draw_x + static_cast<double>(i) * mono_w, glyph_y);
+    }
+    if( emit_ellipsis ) {
+        _batch.push(_atlas.ellipsis_glyph, draw_x + static_cast<double>(draw_chars) * mono_w, glyph_y);
+    }
+    return true;
 }
 
 } // namespace table_view_detail
@@ -325,6 +722,12 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 - (bool)currentSearchCaseSensitive;
 - (bool)currentSearchIsRegex;
 - (std::optional<nc::viewer::TableSearchMatch>)currentActiveSearchMatch;
+- (bool)hasActiveSearch;
+- (void)fillSearchMatchesForDisplayRow:(uint64_t)_dr
+                                   col:(size_t)_col
+                              cellUTF8:(std::string_view)_cell
+                            outMatches:(std::vector<nc::viewer::TableCellMatchRange> &)_out
+                           activeMatch:(std::optional<nc::viewer::TableCellMatchRange> &)_out_active;
 - (NSString *)emptyOrErrorMessage;
 @end
 
@@ -365,9 +768,21 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     NSFont *m_HeaderFont;
     CGFloat m_Ascent;
     CGFloat m_Descent;
+    CGFloat m_HeaderAscent;
+    CGFloat m_HeaderDescent;
     CGFloat m_CharWidth;
     CGFloat m_RowHeight;
     CGFloat m_GutterWidth;
+
+    nc::viewer::table_view_detail::TableGlyphAtlas m_GlyphAtlas;
+    nc::viewer::table_view_detail::TableDerivedPalette m_Palette;
+    nc::viewer::table_view_detail::TableCTLineCache m_CTLineCache;
+    nc::viewer::table_view_detail::TableGlyphBatch m_ScrollableGlyphBatch;
+    nc::viewer::table_view_detail::TableGlyphBatch m_FrozenGlyphBatch;
+    nc::viewer::table_view_detail::TableGlyphBatch m_GutterGlyphBatch;
+    std::vector<uint8_t> m_VisibleColNumeric;
+    std::vector<std::shared_ptr<const nc::viewer::TableRow>> m_VisibleRowsBuf;
+    std::vector<nc::viewer::TableCellMatchRange> m_MatchScratch;
 
     bool m_FreezeFirstColumn;
     std::vector<double> m_ColWidths;
@@ -503,11 +918,30 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     [self clampScrollAndSyncScrollbars];
 }
 
+- (void)rebuildPaletteForCurrentAppearance
+{
+    const nc::viewer::Theme *const theme = m_Owner.viewerTheme;
+    const CTFontRef font_cf = (__bridge CTFontRef)m_Font;
+    const CTFontRef header_font_cf = (__bridge CTFontRef)m_HeaderFont;
+    NSAppearance *const appearance = self.effectiveAppearance ?: NSAppearance.currentDrawingAppearance;
+    if( appearance != nil ) {
+        [appearance performAsCurrentDrawingAppearance:^{
+          self->m_Palette = nc::viewer::table_view_detail::TableDerivedPalette::Build(theme, font_cf, header_font_cf);
+        }];
+    }
+    else {
+        m_Palette = nc::viewer::table_view_detail::TableDerivedPalette::Build(theme, font_cf, header_font_cf);
+    }
+    m_CTLineCache.Clear();
+}
+
 - (void)viewDidMoveToWindow
 {
     [super viewDidMoveToWindow];
     if( self.window != nil ) {
+        [self rebuildPaletteForCurrentAppearance];
         [self clampScrollAndSyncScrollbars];
+        [self setNeedsDisplay:true];
         if( !m_VerticalScroller.isHidden )
             [m_VerticalScroller flashScroller];
         if( !m_HorizontalScroller.isHidden )
@@ -530,12 +964,26 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     m_RowHeight = std::max<CGFloat>(21.0, std::ceil(m_Ascent + m_Descent + 7.0));
     m_GutterWidth = 48.0;
 
+    const nc::utility::FontGeometryInfo hfi{(__bridge CTFontRef)m_HeaderFont};
+    m_HeaderAscent = static_cast<CGFloat>(hfi.Ascent());
+    m_HeaderDescent = static_cast<CGFloat>(hfi.Descent());
+
+    m_GlyphAtlas = nc::viewer::table_view_detail::TableGlyphAtlas::Build((__bridge CTFontRef)m_Font, fi);
+    [self rebuildPaletteForCurrentAppearance];
+
     if( theme != nullptr ) {
         m_VerticalScroller.backdropColor = theme->ViewerBackgroundColor();
         m_HorizontalScroller.backdropColor = theme->ViewerBackgroundColor();
     }
     [self updateGutterWidth];
     [self clampScrollAndSyncScrollbars];
+    [self setNeedsDisplay:true];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self rebuildPaletteForCurrentAppearance];
     [self setNeedsDisplay:true];
 }
 
@@ -641,6 +1089,7 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     m_AnchorCell = {0, 0};
     m_ActiveCell = {0, 0};
     m_DragMode = DragMode::None;
+    m_CTLineCache.Clear();
     [self reloadGeometryForDocument];
     [m_Owner canvasDidSelectionChange];
 }
@@ -1476,28 +1925,12 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     if( ctx == nullptr )
         return;
 
-    const nc::viewer::Theme *const theme = m_Owner.viewerTheme;
-    NSColor *const bg = theme ? theme->ViewerBackgroundColor() : NSColor.textBackgroundColor;
-    NSColor *const text_color = theme ? theme->TextColor() : NSColor.labelColor;
-    NSColor *const sel_color = theme ? theme->ViewerSelectionColor() : NSColor.selectedContentBackgroundColor;
-    const bool is_dark = IsDarkColor(bg);
-    NSColor *const contrast = is_dark ? NSColor.whiteColor : NSColor.blackColor;
-    NSColor *const alt_row_bg = BlendColors(bg, contrast, is_dark ? 0.025 : 0.028);
-    NSColor *const header_bg = BlendColors(bg, contrast, is_dark ? 0.065 : 0.055);
-    NSColor *const gutter_bg = BlendColors(bg, contrast, is_dark ? 0.04 : 0.035);
-    NSColor *const grid_color = BlendColors(bg, contrast, is_dark ? 0.12 : 0.11);
-    NSColor *const header_sep_color = BlendColors(bg, contrast, is_dark ? 0.22 : 0.18);
-    NSColor *const gutter_text_color = BlendColors(text_color, bg, 0.45);
-    NSColor *const sel_fill = [sel_color colorWithAlphaComponent:is_dark ? 0.35 : 0.28];
-    NSColor *const active_border = NSColor.controlAccentColor;
-    NSColor *const match_bg = [NSColor.systemYellowColor colorWithAlphaComponent:is_dark ? 0.32 : 0.45];
-    NSColor *const active_match_bg = [NSColor.systemOrangeColor colorWithAlphaComponent:is_dark ? 0.58 : 0.65];
-
     const NSRect bounds = self.bounds;
     const CGFloat scale = self.window ? std::max<CGFloat>(1.0, self.window.backingScaleFactor) : 2.0;
     const CGFloat hairline = 1.0 / scale;
+    const auto &pal = m_Palette;
 
-    CGContextSetFillColorWithColor(ctx, bg.CGColor);
+    CGContextSetFillColorWithColor(ctx, pal.bg.get());
     CGContextFillRect(ctx, _dirty_rect);
 
     const auto doc = m_Owner.currentDocument;
@@ -1507,9 +1940,11 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     NSString *const empty_msg = m_Owner.emptyOrErrorMessage;
     if( !doc || total_rows == 0 || col_count == 0 ) {
         NSString *const msg = (empty_msg.length > 0) ? empty_msg : nc::viewer::localizable::TableStatusEmptyTitle();
+        NSColor *const msg_color =
+            pal.gutter_text ? [NSColor colorWithCGColor:pal.gutter_text.get()] : NSColor.secondaryLabelColor;
         NSDictionary *const msg_attrs = @{
             NSFontAttributeName: [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium],
-            NSForegroundColorAttributeName: gutter_text_color,
+            NSForegroundColorAttributeName: msg_color,
         };
         const NSSize sz = [msg sizeWithAttributes:msg_attrs];
         const NSPoint p = NSMakePoint(std::floor((bounds.size.width - sz.width) * 0.5),
@@ -1550,61 +1985,76 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         last_vis_col_excl = std::min(col_count, static_cast<size_t>(it1 - m_ColOffsets.begin()));
     }
 
+    // Snapshot IsColumnNumeric for visible columns once per frame (avoiding per-cell m_MetaMutex locks).
+    const size_t vis_col_count = (last_vis_col_excl > first_vis_col) ? (last_vis_col_excl - first_vis_col) : 0;
+    doc->CopyNumericColumns(first_vis_col, vis_col_count, m_VisibleColNumeric);
+    const bool col0_numeric = freeze_c0 ? doc->IsColumnNumeric(0) : false;
+
     const uint64_t sel_r0 = std::min(m_AnchorCell.row, m_ActiveCell.row);
     const uint64_t sel_r1 = std::max(m_AnchorCell.row, m_ActiveCell.row);
     const size_t sel_c0 = std::min(m_AnchorCell.col, m_ActiveCell.col);
     const size_t sel_c1 = std::max(m_AnchorCell.col, m_ActiveCell.col);
+    const bool has_search = m_Owner.hasActiveSearch;
 
-    const std::string &search_query = m_Owner.currentSearchQuery;
-    const bool search_cs = m_Owner.currentSearchCaseSensitive;
-    const bool search_rx = m_Owner.currentSearchIsRegex;
-    const auto active_search_match = m_Owner.currentActiveSearchMatch;
+    const CGAffineTransform text_flip = CGAffineTransformMake(1.0, 0.0, 0.0, -1.0, 0.0, 0.0);
+    CGContextSetTextDrawingMode(ctx, kCGTextFill);
+    CGContextSetShouldSmoothFonts(ctx, true);
+    CGContextSetShouldAntialias(ctx, true);
 
     auto draw_cell = [&](uint64_t _dr,
                          size_t _col,
+                         bool _is_numeric,
                          const std::shared_ptr<const nc::viewer::TableRow> &_row,
                          CGFloat _x,
                          CGFloat _y,
-                         CGFloat _w) {
+                         CGFloat _w,
+                         TableGlyphBatch &_batch) {
         const NSRect cell_rect = NSMakeRect(_x, _y, _w, rh);
         if( m_HasSelection && _dr >= sel_r0 && _dr <= sel_r1 && _col >= sel_c0 && _col <= sel_c1 ) {
-            CGContextSetFillColorWithColor(ctx, sel_fill.CGColor);
+            CGContextSetFillColorWithColor(ctx, pal.sel_fill.get());
             CGContextFillRect(ctx, cell_rect);
         }
 
         if( _row && _col < _row->cells.size() && !_row->cells[_col].empty() ) {
-            std::vector<nc::viewer::TableCellMatchRange> raw_matches;
-            nc::viewer::TableCellMatchRange active_range{};
-            const nc::viewer::TableCellMatchRange *active_ptr = nullptr;
-            if( !search_query.empty() ) {
-                raw_matches = nc::viewer::FindCellMatches(_row->cells[_col], search_query, search_cs, search_rx);
-                if( active_search_match && active_search_match->row == _dr && active_search_match->col == _col ) {
-                    active_range = {active_search_match->byte_offset, active_search_match->byte_length};
-                    active_ptr = &active_range;
-                }
+            const std::string &cell_str = _row->cells[_col];
+            std::optional<nc::viewer::TableCellMatchRange> active_range;
+            m_MatchScratch.clear();
+            if( has_search ) {
+                [m_Owner fillSearchMatchesForDisplayRow:_dr
+                                                    col:_col
+                                               cellUTF8:cell_str
+                                             outMatches:m_MatchScratch
+                                            activeMatch:active_range];
             }
-            const auto disp = PrepareSingleLineDisplayText(
-                _row->cells[_col], raw_matches.empty() ? nullptr : &raw_matches, active_ptr);
+            const nc::viewer::TableCellMatchRange *const active_ptr = active_range ? &(*active_range) : nullptr;
+            const std::vector<nc::viewer::TableCellMatchRange> *const matches_ptr =
+                m_MatchScratch.empty() ? nullptr : &m_MatchScratch;
             const NSRect text_rect =
                 NSMakeRect(_x + kCellHorizPadding, _y, std::max<CGFloat>(0.0, _w - kCellHorizPadding * 2.0), rh);
-            DrawCoreTextCell(ctx,
-                             disp.ns_text,
-                             disp.utf8_display,
-                             m_Font,
-                             text_color,
-                             m_Ascent,
-                             m_Descent,
-                             text_rect,
-                             doc->IsColumnNumeric(_col),
-                             disp.display_matches.empty() ? nullptr : &disp.display_matches,
-                             match_bg,
-                             active_match_bg);
-        }
 
-        if( m_HasSelection && _dr == m_ActiveCell.row && _col == m_ActiveCell.col ) {
-            CGContextSetStrokeColorWithColor(ctx, active_border.CGColor);
-            CGContextSetLineWidth(ctx, 1.5);
-            CGContextStrokeRect(ctx, NSInsetRect(cell_rect, 0.75, 0.75));
+            if( !TryEnqueueASCIICell(ctx,
+                                     m_GlyphAtlas,
+                                     pal,
+                                     _batch,
+                                     cell_str,
+                                     m_Ascent,
+                                     m_Descent,
+                                     text_rect,
+                                     _is_numeric,
+                                     matches_ptr,
+                                     active_ptr) ) {
+                const auto disp = PrepareSingleLineDisplayText(cell_str, matches_ptr, active_ptr, false);
+                DrawCachedCoreTextCell(ctx,
+                                       m_CTLineCache,
+                                       pal,
+                                       CellStyleKind::Data,
+                                       disp.utf8_display,
+                                       m_Ascent,
+                                       m_Descent,
+                                       text_rect,
+                                       _is_numeric,
+                                       disp.display_matches.empty() ? nullptr : &disp.display_matches);
+            }
         }
     };
 
@@ -1613,20 +2063,20 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     CGContextClipToRect(ctx, CGRectMake(0.0, kHeaderHeight, bounds.size.width, bounds.size.height - kHeaderHeight));
 
     // Fetch visible rows once for both scrollable and frozen columns.
-    std::vector<std::shared_ptr<const nc::viewer::TableRow>> visible_rows;
+    m_VisibleRowsBuf.clear();
     if( first_row < last_row_excl ) {
-        visible_rows.reserve(static_cast<size_t>(last_row_excl - first_row));
+        m_VisibleRowsBuf.reserve(static_cast<size_t>(last_row_excl - first_row));
         for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
-            visible_rows.push_back(doc->GetDataRow([m_Owner dataRowForDisplayRow:dr]));
+            m_VisibleRowsBuf.push_back(doc->GetDataRow([m_Owner dataRowForDisplayRow:dr]));
         }
     }
 
     // Alternating row backgrounds across entire viewport width.
+    CGContextSetFillColorWithColor(ctx, pal.alt_row_bg.get());
     for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
         if( (dr & 1u) != 0 ) {
             const CGFloat y =
                 kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
-            CGContextSetFillColorWithColor(ctx, alt_row_bg.CGColor);
             CGContextFillRect(ctx, CGRectMake(0.0, y, bounds.size.width, rh));
         }
     }
@@ -1639,25 +2089,40 @@ bool DrawCoreTextCell(CGContextRef _ctx,
                                    std::max<CGFloat>(0.0, bounds.size.width - static_cast<CGFloat>(scroll_origin_x)),
                                    bounds.size.height - kHeaderHeight));
 
+    m_ScrollableGlyphBatch.clear();
+    std::optional<NSRect> active_scrollable_rect;
     for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
         const CGFloat y =
             kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
-        const auto &row = visible_rows[static_cast<size_t>(dr - first_row)];
+        const auto &row = m_VisibleRowsBuf[static_cast<size_t>(dr - first_row)];
         for( size_t c = first_vis_col; c < last_vis_col_excl; ++c ) {
             const CGFloat x = static_cast<CGFloat>(scroll_origin_x + (m_ColOffsets[c] - frozen_w) - m_ScrollX);
-            draw_cell(dr, c, row, x, y, static_cast<CGFloat>(m_ColWidths[c]));
+            const CGFloat w = static_cast<CGFloat>(m_ColWidths[c]);
+            const bool is_num = m_VisibleColNumeric[c - first_vis_col] != 0;
+            draw_cell(dr, c, is_num, row, x, y, w, m_ScrollableGlyphBatch);
+            if( m_HasSelection && dr == m_ActiveCell.row && c == m_ActiveCell.col )
+                active_scrollable_rect = NSMakeRect(x, y, w, rh);
         }
-        // Horizontal row gridline.
-        CGContextSetFillColorWithColor(ctx, grid_color.CGColor);
+    }
+    m_ScrollableGlyphBatch.flush(ctx, m_GlyphAtlas.font.get(), pal.text.get(), text_flip);
+
+    // Horizontal & vertical gridlines for scrollable columns.
+    CGContextSetFillColorWithColor(ctx, pal.grid.get());
+    for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
+        const CGFloat y =
+            kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
         CGContextFillRect(
             ctx, CGRectMake(static_cast<CGFloat>(scroll_origin_x), y + rh - hairline, bounds.size.width, hairline));
     }
-    // Vertical gridlines for scrollable columns.
-    CGContextSetFillColorWithColor(ctx, grid_color.CGColor);
     for( size_t c = first_vis_col; c < last_vis_col_excl; ++c ) {
         const CGFloat edge_x =
             static_cast<CGFloat>(scroll_origin_x + (m_ColOffsets[c + 1] - frozen_w) - m_ScrollX) - hairline;
         CGContextFillRect(ctx, CGRectMake(edge_x, kHeaderHeight, hairline, bounds.size.height - kHeaderHeight));
+    }
+    if( active_scrollable_rect ) {
+        CGContextSetStrokeColorWithColor(ctx, pal.active_border.get());
+        CGContextSetLineWidth(ctx, 1.5);
+        CGContextStrokeRect(ctx, NSInsetRect(*active_scrollable_rect, 0.75, 0.75));
     }
     CGContextRestoreGState(ctx);
 
@@ -1665,63 +2130,120 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     if( freeze_c0 ) {
         const CGFloat fx = m_GutterWidth;
         const CGFloat fw = static_cast<CGFloat>(m_ColWidths[0]);
+        m_FrozenGlyphBatch.clear();
+        std::optional<NSRect> active_frozen_rect;
         for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
             const CGFloat y =
                 kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
-            CGContextSetFillColorWithColor(ctx, ((dr & 1u) != 0 ? alt_row_bg : bg).CGColor);
+            CGContextSetFillColorWithColor(ctx, ((dr & 1u) != 0 ? pal.alt_row_bg.get() : pal.bg.get()));
             CGContextFillRect(ctx, CGRectMake(fx, y, fw, rh));
-            draw_cell(dr, 0, visible_rows[static_cast<size_t>(dr - first_row)], fx, y, fw);
-            CGContextSetFillColorWithColor(ctx, grid_color.CGColor);
+            draw_cell(dr,
+                      0,
+                      col0_numeric,
+                      m_VisibleRowsBuf[static_cast<size_t>(dr - first_row)],
+                      fx,
+                      y,
+                      fw,
+                      m_FrozenGlyphBatch);
+            if( m_HasSelection && dr == m_ActiveCell.row && m_ActiveCell.col == 0 )
+                active_frozen_rect = NSMakeRect(fx, y, fw, rh);
+        }
+        m_FrozenGlyphBatch.flush(ctx, m_GlyphAtlas.font.get(), pal.text.get(), text_flip);
+
+        CGContextSetFillColorWithColor(ctx, pal.grid.get());
+        for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
+            const CGFloat y =
+                kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
             CGContextFillRect(ctx, CGRectMake(fx, y + rh - hairline, fw, hairline));
         }
-        NSColor *const freeze_line = (m_ScrollX > 0.5) ? header_sep_color : grid_color;
-        CGContextSetFillColorWithColor(ctx, freeze_line.CGColor);
+        const CGColorRef freeze_line = (m_ScrollX > 0.5) ? pal.header_sep.get() : pal.grid.get();
+        CGContextSetFillColorWithColor(ctx, freeze_line);
         CGContextFillRect(ctx,
                           CGRectMake(fx + fw - hairline, kHeaderHeight, hairline, bounds.size.height - kHeaderHeight));
+        if( active_frozen_rect ) {
+            CGContextSetStrokeColorWithColor(ctx, pal.active_border.get());
+            CGContextSetLineWidth(ctx, 1.5);
+            CGContextStrokeRect(ctx, NSInsetRect(*active_frozen_rect, 0.75, 0.75));
+        }
     }
 
     // Frozen Row Number Gutter.
-    CGContextSetFillColorWithColor(ctx, gutter_bg.CGColor);
+    CGContextSetFillColorWithColor(ctx, pal.gutter_bg.get());
     CGContextFillRect(ctx, CGRectMake(0.0, kHeaderHeight, m_GutterWidth, bounds.size.height - kHeaderHeight));
+    m_GutterGlyphBatch.clear();
+    const CGFloat gutter_inner_w = std::max<CGFloat>(0.0, m_GutterWidth - 10.0);
+    const double gutter_mono_w = m_GlyphAtlas.mono_width;
     for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
         const CGFloat y =
             kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
         if( m_HasSelection && dr >= sel_r0 && dr <= sel_r1 ) {
-            CGContextSetFillColorWithColor(ctx, [sel_color colorWithAlphaComponent:0.18].CGColor);
+            CGContextSetFillColorWithColor(ctx, pal.gutter_sel_fill.get());
             CGContextFillRect(ctx, CGRectMake(0.0, y, m_GutterWidth, rh));
         }
-        const std::string num_utf8 = std::to_string(dr + 1);
-        NSString *const num_str = [NSString stringWithUTF8StdString:num_utf8] ?: @"";
-        const NSRect num_rect = NSMakeRect(4.0, y, std::max<CGFloat>(0.0, m_GutterWidth - 10.0), rh);
-        DrawCoreTextCell(
-            ctx, num_str, num_utf8, m_Font, gutter_text_color, m_Ascent, m_Descent, num_rect, true, nullptr, nil, nil);
-        CGContextSetFillColorWithColor(ctx, grid_color.CGColor);
+
+        char num_buf[32];
+        const auto [ptr, ec] = std::to_chars(num_buf, num_buf + sizeof(num_buf), dr + 1);
+        const size_t num_len = (ec == std::errc{}) ? static_cast<size_t>(ptr - num_buf) : 0;
+        if( num_len > 0 ) {
+            const NSRect num_rect = NSMakeRect(4.0, y, gutter_inner_w, rh);
+            if( m_GlyphAtlas.ready && m_GlyphAtlas.digits_fast_path &&
+                static_cast<double>(num_len) * gutter_mono_w <= static_cast<double>(gutter_inner_w) + 0.5 ) {
+                const double draw_x =
+                    4.0 + static_cast<double>(gutter_inner_w) - static_cast<double>(num_len) * gutter_mono_w;
+                const double baseline_y =
+                    static_cast<double>(y) + (static_cast<double>(rh) - (m_Ascent + m_Descent)) * 0.5 + m_Ascent;
+                const double glyph_y = -baseline_y;
+                for( size_t i = 0; i < num_len; ++i ) {
+                    const auto b = static_cast<uint8_t>(num_buf[i]);
+                    m_GutterGlyphBatch.push(m_GlyphAtlas.ascii_glyphs[static_cast<size_t>(b - 0x20)],
+                                            draw_x + static_cast<double>(i) * gutter_mono_w,
+                                            glyph_y);
+                }
+            }
+            else {
+                DrawCachedCoreTextCell(ctx,
+                                       m_CTLineCache,
+                                       pal,
+                                       CellStyleKind::Gutter,
+                                       std::string_view{num_buf, num_len},
+                                       m_Ascent,
+                                       m_Descent,
+                                       num_rect,
+                                       true,
+                                       nullptr);
+            }
+        }
+    }
+    m_GutterGlyphBatch.flush(ctx, m_GlyphAtlas.font.get(), pal.gutter_text.get(), text_flip);
+
+    CGContextSetFillColorWithColor(ctx, pal.grid.get());
+    for( uint64_t dr = first_row; dr < last_row_excl; ++dr ) {
+        const CGFloat y =
+            kHeaderHeight + static_cast<CGFloat>(static_cast<double>(dr) * static_cast<double>(rh) - cur_scroll_y);
         CGContextFillRect(ctx, CGRectMake(0.0, y + rh - hairline, m_GutterWidth, hairline));
     }
-    CGContextSetFillColorWithColor(ctx, header_sep_color.CGColor);
+    CGContextSetFillColorWithColor(ctx, pal.header_sep.get());
     CGContextFillRect(
         ctx, CGRectMake(m_GutterWidth - hairline, kHeaderHeight, hairline, bounds.size.height - kHeaderHeight));
     CGContextRestoreGState(ctx);
 
     // --- 2. Draw frozen column header ---
-    CGContextSetFillColorWithColor(ctx, header_bg.CGColor);
+    CGContextSetFillColorWithColor(ctx, pal.header_bg.get());
     CGContextFillRect(ctx, CGRectMake(0.0, 0.0, bounds.size.width, kHeaderHeight));
 
     const auto &sort = m_Owner.currentSortSpec;
-    const nc::utility::FontGeometryInfo hfi{(__bridge CTFontRef)m_HeaderFont};
-    const CGFloat h_ascent = static_cast<CGFloat>(hfi.Ascent());
-    const CGFloat h_descent = static_cast<CGFloat>(hfi.Descent());
+    const CGFloat h_ascent = m_HeaderAscent;
+    const CGFloat h_descent = m_HeaderDescent;
 
     auto draw_header_col = [&](size_t _col, CGFloat _x, CGFloat _w) {
         std::string title = doc->ColumnHeader(_col);
         if( sort.column == static_cast<int>(_col) )
             title.append(sort.ascending ? " \xE2\x96\xB2" : " \xE2\x96\xBC"); // ▲ / ▼
-        NSString *const title_ns = [NSString stringWithUTF8StdString:title] ?: @"";
         const NSRect hrect = NSMakeRect(
             _x + kCellHorizPadding, 0.0, std::max<CGFloat>(0.0, _w - kCellHorizPadding * 2.0), kHeaderHeight);
-        DrawCoreTextCell(
-            ctx, title_ns, title, m_HeaderFont, text_color, h_ascent, h_descent, hrect, false, nullptr, nil, nil);
-        CGContextSetFillColorWithColor(ctx, header_sep_color.CGColor);
+        DrawCachedCoreTextCell(
+            ctx, m_CTLineCache, pal, CellStyleKind::Header, title, h_ascent, h_descent, hrect, false, nullptr);
+        CGContextSetFillColorWithColor(ctx, pal.header_sep.get());
         CGContextFillRect(ctx, CGRectMake(_x + _w - hairline, 3.0, hairline, kHeaderHeight - 6.0));
     };
 
@@ -1740,27 +2262,22 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 
     // Frozen Column 0 header.
     if( freeze_c0 ) {
-        CGContextSetFillColorWithColor(ctx, header_bg.CGColor);
+        CGContextSetFillColorWithColor(ctx, pal.header_bg.get());
         CGContextFillRect(ctx, CGRectMake(m_GutterWidth, 0.0, static_cast<CGFloat>(m_ColWidths[0]), kHeaderHeight));
         draw_header_col(0, m_GutterWidth, static_cast<CGFloat>(m_ColWidths[0]));
     }
 
     // Top-left "#" corner cell.
-    CGContextSetFillColorWithColor(ctx, header_bg.CGColor);
+    CGContextSetFillColorWithColor(ctx, pal.header_bg.get());
     CGContextFillRect(ctx, CGRectMake(0.0, 0.0, m_GutterWidth, kHeaderHeight));
-    DrawCoreTextCell(ctx,
-                     @"#",
-                     "#",
-                     m_HeaderFont,
-                     gutter_text_color,
-                     h_ascent,
-                     h_descent,
-                     NSMakeRect(4.0, 0.0, std::max<CGFloat>(0.0, m_GutterWidth - 10.0), kHeaderHeight),
-                     true,
-                     nullptr,
-                     nil,
-                     nil);
-    CGContextSetFillColorWithColor(ctx, header_sep_color.CGColor);
+    if( pal.corner_hash_line && gutter_inner_w > 1.0 ) {
+        const CGFloat hash_x = 4.0 + gutter_inner_w - static_cast<CGFloat>(pal.corner_hash_width);
+        const CGFloat hash_y = (kHeaderHeight - (h_ascent + h_descent)) * 0.5 + h_ascent;
+        CGContextSetTextMatrix(ctx, text_flip);
+        CGContextSetTextPosition(ctx, hash_x, hash_y);
+        CTLineDraw(pal.corner_hash_line.get(), ctx);
+    }
+    CGContextSetFillColorWithColor(ctx, pal.header_sep.get());
     CGContextFillRect(ctx, CGRectMake(m_GutterWidth - hairline, 0.0, hairline, kHeaderHeight));
     CGContextFillRect(ctx, CGRectMake(0.0, kHeaderHeight - hairline, bounds.size.width, hairline));
 }
@@ -1789,6 +2306,9 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     std::string m_SearchQuery;
     bool m_SearchCaseSensitive;
     bool m_SearchIsRegex;
+    nc::viewer::TableCellMatcher m_CompiledSearchMatcher;
+    bool m_SearchComplete;
+    uint64_t m_SearchScannedRows;
     std::vector<nc::viewer::TableSearchMatch> m_SearchMatches;
     size_t m_SearchTotalMatches;
     bool m_SearchCapped;
@@ -1851,6 +2371,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
         m_QueryBusy = false;
         m_SearchCaseSensitive = false;
         m_SearchIsRegex = false;
+        m_SearchComplete = false;
+        m_SearchScannedRows = 0;
         m_SearchTotalMatches = 0;
         m_SearchCapped = false;
         m_CurrentSearchIndex = 0;
@@ -2555,6 +3077,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     ++m_SearchGeneration;
     if( m_SearchCancel )
         m_SearchCancel->store(true, std::memory_order_release);
+    m_SearchComplete = false;
+    m_SearchScannedRows = 0;
     m_SearchMatches.clear();
     m_SearchTotalMatches = 0;
     m_SearchCapped = false;
@@ -2565,6 +3089,7 @@ bool DrawCoreTextCell(CGContextRef _ctx,
 {
     [self clearSearchMatchesPreservingQuery];
     m_SearchQuery.clear();
+    m_CompiledSearchMatcher = {};
     m_PendingSearchCompletion = nil;
     m_PendingSearchSelectFirst = false;
 }
@@ -2622,6 +3147,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
               std::exchange(strong_self->m_PendingSearchCompletion, nil);
           strong_self->m_PendingSearchSelectFirst = false;
           if( shared_res->invalid_regex ) {
+              strong_self->m_SearchComplete = false;
+              strong_self->m_SearchScannedRows = 0;
               strong_self->m_SearchMatches.clear();
               strong_self->m_SearchTotalMatches = 0;
               strong_self->m_SearchCapped = false;
@@ -2637,6 +3164,8 @@ bool DrawCoreTextCell(CGContextRef _ctx,
           strong_self->m_SearchMatches = std::move(shared_res->matches);
           strong_self->m_SearchTotalMatches = shared_res->total_matches;
           strong_self->m_SearchCapped = shared_res->capped;
+          strong_self->m_SearchScannedRows = shared_res->scanned_rows;
+          strong_self->m_SearchComplete = true;
           strong_self->m_CurrentSearchIndex = 0;
 
           if( effective_select_first && !strong_self->m_SearchMatches.empty() ) {
@@ -2673,6 +3202,10 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     m_SearchQuery = q;
     m_SearchCaseSensitive = _case_sensitive;
     m_SearchIsRegex = _is_regex;
+    if( auto compiled = nc::viewer::TableCellMatcher::Compile(q, _case_sensitive, _is_regex) )
+        m_CompiledSearchMatcher = std::move(*compiled);
+    else
+        m_CompiledSearchMatcher = {};
     [self runSearchInternalSelectFirst:true completion:_completion];
 }
 
@@ -2771,6 +3304,51 @@ bool DrawCoreTextCell(CGContextRef _ctx,
     if( m_CurrentSearchIndex < m_SearchMatches.size() )
         return m_SearchMatches[m_CurrentSearchIndex];
     return std::nullopt;
+}
+
+- (bool)hasActiveSearch
+{
+    return !m_SearchQuery.empty();
+}
+
+- (void)fillSearchMatchesForDisplayRow:(uint64_t)_dr
+                                   col:(size_t)_col
+                              cellUTF8:(std::string_view)_cell
+                            outMatches:(std::vector<nc::viewer::TableCellMatchRange> &)_out
+                           activeMatch:(std::optional<nc::viewer::TableCellMatchRange> &)_out_active
+{
+    _out.clear();
+    _out_active.reset();
+    if( m_SearchQuery.empty() || _cell.empty() )
+        return;
+
+    if( m_CurrentSearchIndex < m_SearchMatches.size() ) {
+        const auto &active = m_SearchMatches[m_CurrentSearchIndex];
+        if( active.row == _dr && active.col == _col )
+            _out_active = nc::viewer::TableCellMatchRange{active.byte_offset, active.byte_length};
+    }
+
+    const bool use_index_lookup = m_SearchComplete && !m_SearchCapped && (_dr < m_SearchScannedRows);
+
+    if( use_index_lookup ) {
+        const auto it = std::lower_bound(
+            m_SearchMatches.begin(),
+            m_SearchMatches.end(),
+            std::pair<uint64_t, size_t>{_dr, _col},
+            [](const nc::viewer::TableSearchMatch &_m, const std::pair<uint64_t, size_t> &_key) noexcept {
+                if( _m.row != _key.first )
+                    return _m.row < _key.first;
+                return _m.col < _key.second;
+            });
+        for( auto cur = it; cur != m_SearchMatches.end() && cur->row == _dr && cur->col == _col; ++cur ) {
+            _out.push_back({cur->byte_offset, cur->byte_length});
+        }
+        return;
+    }
+
+    if( !m_CompiledSearchMatcher.Empty() ) {
+        m_CompiledSearchMatcher.FindMatches(_cell, _out, 256);
+    }
 }
 
 - (NSString *)emptyOrErrorMessage

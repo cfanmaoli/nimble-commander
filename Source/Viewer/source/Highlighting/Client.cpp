@@ -5,7 +5,9 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <Viewer/Log.h>
 #include <cassert>
+#include <deque>
 #include <mutex>
+#include <vector>
 #include <xpc/xpc.h>
 
 namespace nc::viewer::hl {
@@ -15,9 +17,39 @@ namespace {
 static_assert(sizeof(Style) == 1);
 constexpr uint8_t kMaxValidStyleValue = static_cast<uint8_t>(kStyleCount - 1);
 
-} // namespace
+struct AsyncHighlightRequest {
+    const char *service_name = nullptr;
+    dispatch_queue_t queue = nullptr;
+    std::string text;
+    std::string settings;
+    std::function<void(std::expected<std::vector<Style>, std::string>)> done;
+    std::shared_ptr<const std::atomic_bool> cancel_token;
 
-namespace {
+    [[nodiscard]] bool IsCancelled() const noexcept
+    {
+        return cancel_token != nullptr && cancel_token->load(std::memory_order_acquire);
+    }
+
+    ~AsyncHighlightRequest()
+    {
+#if !OS_OBJECT_USE_OBJC
+        if( queue != nullptr )
+            dispatch_release(queue);
+#endif
+    }
+};
+
+void DispatchCancelled(std::shared_ptr<AsyncHighlightRequest> _req)
+{
+    if( !_req || !_req->done )
+        return;
+    dispatch_async(_req->queue, [req = std::move(_req)] {
+        if( req->done )
+            req->done(std::unexpected<std::string>("Highlight request cancelled"));
+    });
+}
+
+void SendHighlightAsyncAttempt(std::shared_ptr<AsyncHighlightRequest> _req, int _attempt);
 
 class PersistentXPCChannel
 {
@@ -26,6 +58,61 @@ public:
     {
         [[clang::no_destroy]] static PersistentXPCChannel inst;
         return inst;
+    }
+
+    void Submit(std::shared_ptr<AsyncHighlightRequest> _req)
+    {
+        if( !_req )
+            return;
+        if( _req->IsCancelled() ) {
+            DispatchCancelled(std::move(_req));
+            return;
+        }
+
+        std::shared_ptr<AsyncHighlightRequest> to_dispatch;
+        std::vector<std::shared_ptr<AsyncHighlightRequest>> dropped;
+        {
+            const std::lock_guard lock{m_SchedulerLock};
+            PruneCancelledPendingLocked(dropped);
+            if( !m_InFlight ) {
+                m_InFlight = true;
+                to_dispatch = std::move(_req);
+            }
+            else {
+                m_Pending.push_back(std::move(_req));
+            }
+        }
+
+        for( auto &d : dropped )
+            DispatchCancelled(std::move(d));
+        if( to_dispatch )
+            SendHighlightAsyncAttempt(std::move(to_dispatch), 0);
+    }
+
+    void OnInFlightCompleted()
+    {
+        std::shared_ptr<AsyncHighlightRequest> next;
+        std::vector<std::shared_ptr<AsyncHighlightRequest>> dropped;
+        {
+            const std::lock_guard lock{m_SchedulerLock};
+            while( !m_Pending.empty() ) {
+                auto cand = std::move(m_Pending.front());
+                m_Pending.pop_front();
+                if( cand->IsCancelled() ) {
+                    dropped.push_back(std::move(cand));
+                    continue;
+                }
+                next = std::move(cand);
+                break;
+            }
+            if( !next )
+                m_InFlight = false;
+        }
+
+        for( auto &d : dropped )
+            DispatchCancelled(std::move(d));
+        if( next )
+            SendHighlightAsyncAttempt(std::move(next), 0);
     }
 
     std::pair<xpc_connection_t, uint64_t> RetainedConnection(const char *_service_name) noexcept
@@ -78,11 +165,29 @@ public:
     }
 
 private:
+    void PruneCancelledPendingLocked(std::vector<std::shared_ptr<AsyncHighlightRequest>> &_dropped)
+    {
+        auto it = m_Pending.begin();
+        while( it != m_Pending.end() ) {
+            if( (*it)->IsCancelled() ) {
+                _dropped.push_back(std::move(*it));
+                it = m_Pending.erase(it);
+            }
+            else {
+                ++it;
+            }
+        }
+    }
+
     std::mutex m_Lock;
     dispatch_queue_t m_EventQueue = nullptr;
     xpc_connection_t m_Connection = nullptr;
     uint64_t m_ConnectionId = 0;
     uint64_t m_NextConnectionId = 1;
+
+    std::mutex m_SchedulerLock;
+    bool m_InFlight = false;
+    std::deque<std::shared_ptr<AsyncHighlightRequest>> m_Pending;
 };
 
 } // namespace
@@ -213,24 +318,14 @@ xpc_object_t BuildHighlightMessage(std::string_view _text, std::string_view _set
     return message;
 }
 
-struct AsyncHighlightRequest {
-    const char *service_name = nullptr;
-    dispatch_queue_t queue = nullptr;
-    std::string text;
-    std::string settings;
-    std::function<void(std::expected<std::vector<Style>, std::string>)> done;
-
-    ~AsyncHighlightRequest()
-    {
-#if !OS_OBJECT_USE_OBJC
-        if( queue != nullptr )
-            dispatch_release(queue);
-#endif
-    }
-};
-
 void SendHighlightAsyncAttempt(std::shared_ptr<AsyncHighlightRequest> _req, int _attempt)
 {
+    if( _req->IsCancelled() ) {
+        DispatchCancelled(std::move(_req));
+        PersistentXPCChannel::Instance().OnInFlightCompleted();
+        return;
+    }
+
     const auto retained = PersistentXPCChannel::Instance().RetainedConnection(_req->service_name);
     const xpc_connection_t connection = retained.first;
     const uint64_t conn_id = retained.second;
@@ -240,6 +335,7 @@ void SendHighlightAsyncAttempt(std::shared_ptr<AsyncHighlightRequest> _req, int 
             if( _req->done )
                 _req->done(std::unexpected<std::string>("Failed to create an XPC connection"));
         });
+        PersistentXPCChannel::Instance().OnInFlightCompleted();
         return;
     }
 
@@ -250,12 +346,23 @@ void SendHighlightAsyncAttempt(std::shared_ptr<AsyncHighlightRequest> _req, int 
           if( _reply == XPC_ERROR_CONNECTION_INVALID )
               PersistentXPCChannel::Instance().InvalidateIfMatching(conn_id);
           xpc_release(connection);
+          if( _req->IsCancelled() ) {
+              PersistentXPCChannel::Instance().OnInFlightCompleted();
+              if( _req->done )
+                  _req->done(std::unexpected<std::string>("Highlight request cancelled"));
+              return;
+          }
           SendHighlightAsyncAttempt(_req, 1);
           return;
       }
       xpc_release(connection);
-      if( _req->done )
-          _req->done(detail::DecodeHighlightReply(_reply));
+      PersistentXPCChannel::Instance().OnInFlightCompleted();
+      if( _req->done ) {
+          if( _req->IsCancelled() )
+              _req->done(std::unexpected<std::string>("Highlight request cancelled"));
+          else
+              _req->done(detail::DecodeHighlightReply(_reply));
+      }
     });
     xpc_release(message);
 }
@@ -278,6 +385,15 @@ void Client::HighlightAsync(std::string_view _text,
                             std::function<void(std::expected<std::vector<Style>, std::string>)> _done,
                             dispatch_queue_t _queue)
 {
+    HighlightAsync(std::string{_text}, std::string{_settings}, std::move(_done), _queue, nullptr);
+}
+
+void Client::HighlightAsync(std::string _text,
+                            std::string _settings,
+                            std::function<void(std::expected<std::vector<Style>, std::string>)> _done,
+                            dispatch_queue_t _queue,
+                            std::shared_ptr<const std::atomic_bool> _cancel_token)
+{
     assert(_done);
     Log::Trace("Client::HighlightAsync called");
 
@@ -291,10 +407,11 @@ void Client::HighlightAsync(std::string_view _text,
     dispatch_retain(_queue);
 #endif
     req->queue = _queue;
-    req->text.assign(_text);
-    req->settings.assign(_settings);
+    req->text = std::move(_text);
+    req->settings = std::move(_settings);
     req->done = std::move(_done);
-    SendHighlightAsyncAttempt(std::move(req), 0);
+    req->cancel_token = std::move(_cancel_token);
+    PersistentXPCChannel::Instance().Submit(std::move(req));
 }
 
 } // namespace nc::viewer::hl

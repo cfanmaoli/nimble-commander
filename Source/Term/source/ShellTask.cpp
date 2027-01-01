@@ -238,6 +238,7 @@ struct ShellTask::Impl {
     std::mutex master_write_lock; // lock order: lock -> master_write_lock
     std::string pending_write_buf;
     bool master_write_source_resumed = false; // guarded by master_write_lock
+    std::vector<char> master_read_buf;        // io_queue only, reused across master_fd drains
 
     // reading and writing the callbacks has to be protected with the lock
     mutable spinlock callback_lock;
@@ -739,17 +740,46 @@ void ShellTask::Impl::OnMasterSourceData()
         return;
     }
 
-    constexpr size_t input_sz = 8192;
-    char input[input_sz];
-    // There's a data on the master side of PTY (some child's output)
-    // Need to consume it first as it can be suppressed and we want to eat it before opening a
-    // shell's semaphore.
-    const ssize_t have_read = read(master_fd, input, input_sz);
-    if( have_read > 0 ) {
-        if( !temporary_suppressed.load(std::memory_order_acquire) ) {
-            DoCalloutOnChildOutput(input, have_read);
+    if( master_fd < 0 )
+        return;
+
+    constexpr size_t kChunkBytes = 64uz * 1024;
+    constexpr size_t kMaxCallbackBytes = 256uz * 1024;
+
+    if( master_read_buf.size() < kMaxCallbackBytes )
+        master_read_buf.resize(kMaxCallbackBytes);
+
+    // Drain master_fd in a bounded non-blocking loop and coalesce into a single output callback.
+    size_t total_drained = 0;
+    size_t pending_emit = 0;
+    while( total_drained < kMaxCallbackBytes ) {
+        const bool suppressed = temporary_suppressed.load(std::memory_order_acquire);
+        if( suppressed && pending_emit > 0 ) {
+            DoCalloutOnChildOutput(master_read_buf.data(), pending_emit);
+            pending_emit = 0;
         }
+
+        const size_t write_offset = suppressed ? 0 : pending_emit;
+        const size_t avail = std::min(kChunkBytes, kMaxCallbackBytes - std::max(total_drained, write_offset));
+        if( avail == 0 )
+            break;
+
+        const ssize_t have_read = read(master_fd, master_read_buf.data() + write_offset, avail);
+        if( have_read > 0 ) {
+            const auto n = static_cast<size_t>(have_read);
+            total_drained += n;
+            if( !suppressed && !temporary_suppressed.load(std::memory_order_acquire) )
+                pending_emit += n;
+            continue;
+        }
+        if( have_read < 0 && errno == EINTR )
+            continue;
+        // EAGAIN, EWOULDBLOCK, EOF (0), or read error -> stop draining for this callback.
+        break;
     }
+
+    if( pending_emit > 0 )
+        DoCalloutOnChildOutput(master_read_buf.data(), pending_emit);
 }
 
 void ShellTask::Impl::OnMasterWriteSourceReady()
@@ -1299,35 +1329,50 @@ void ShellTask::Impl::DrainMasterOutput()
     if( master_fd < 0 )
         return;
 
-    constexpr size_t input_sz = 8192;
-    constexpr size_t max_drain_bytes = 256uz * 1024;
-    std::array<char, input_sz> input{};
-    size_t total_drained = 0;
+    constexpr size_t kChunkBytes = 64uz * 1024;
+    constexpr size_t kMaxDrainBytes = 256uz * 1024;
+    if( master_read_buf.size() < kMaxDrainBytes )
+        master_read_buf.resize(kMaxDrainBytes);
 
-    while( total_drained < max_drain_bytes ) {
+    size_t total_drained = 0;
+    size_t pending_emit = 0;
+    while( total_drained < kMaxDrainBytes ) {
+        const bool suppressed = temporary_suppressed.load(std::memory_order_acquire);
+        if( suppressed && pending_emit > 0 ) {
+            DoCalloutOnChildOutput(master_read_buf.data(), pending_emit);
+            pending_emit = 0;
+        }
+        const size_t write_offset = suppressed ? 0 : pending_emit;
+        const size_t avail = std::min(kChunkBytes, kMaxDrainBytes - std::max(total_drained, write_offset));
+        if( avail == 0 )
+            break;
+
         ssize_t have_read = 0;
         int read_errno = 0;
         {
             const auto write_lock = std::lock_guard{master_write_lock};
             if( master_fd < 0 )
                 break;
-            have_read = read(master_fd, input.data(), input.size());
+            have_read = read(master_fd, master_read_buf.data() + write_offset, avail);
             if( have_read < 0 )
                 read_errno = errno;
         }
 
         if( have_read > 0 ) {
-            total_drained += static_cast<size_t>(have_read);
+            const auto n = static_cast<size_t>(have_read);
+            total_drained += n;
             Log::Trace("DrainMasterOutput() drained {} bytes", have_read);
-            if( !temporary_suppressed.load(std::memory_order_acquire) ) {
-                DoCalloutOnChildOutput(input.data(), static_cast<size_t>(have_read));
-            }
+            if( !suppressed && !temporary_suppressed.load(std::memory_order_acquire) )
+                pending_emit += n;
             continue;
         }
         if( have_read < 0 && read_errno == EINTR )
             continue;
         break;
     }
+
+    if( pending_emit > 0 )
+        DoCalloutOnChildOutput(master_read_buf.data(), pending_emit);
 }
 
 void ShellTask::Impl::OnShellDied()

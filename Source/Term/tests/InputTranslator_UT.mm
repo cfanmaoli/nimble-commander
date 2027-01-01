@@ -1136,6 +1136,158 @@ TEST_CASE("nc::term::Task WriteOrQueueAll and BuildChildEnvEntries")
     }
 }
 
+TEST_CASE(PREFIX "NCTermView renders unstyled, styled, bg-only, and grapheme rows cleanly via PrepareRenderFrame")
+{
+    Terminal term(30, 6);
+    // Row 0: plain unstyled ASCII (row_styled == false fast path)
+    // Row 1: consecutive cells sharing identical SGR style (style_id cache hit path)
+    // Row 2: background-color-only blank cells (BG_COLOR_RGB content tag path)
+    // Row 3: grapheme cluster + wide CJK (row_grapheme path)
+    const char *const payload = "Plain ASCII row\r\n"
+                                "\x1B[1;38;2;200;100;50mStyledRunStyledRun\x1B[0m\r\n"
+                                "\x1B[48;2;10;20;30m     \x1B[0m\r\n"
+                                "中👨‍👩‍👧‍👦end\r\n";
+    term.Feed(payload);
+
+    NCTermView *const view = [[NCTermView alloc] initWithFrame:NSMakeRect(0, 0, 400, 180)];
+    [view AttachToTerminal:&term];
+    [view adjustSizes:true];
+
+    // Offscreen full draw + partial-dirty second draw must complete cleanly without crashes or artifacts.
+    NSBitmapImageRep *const rep1 = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    REQUIRE(rep1 != nil);
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep1];
+
+    term.Feed("\x1B[1;1HUpdated");
+    [view scheduleOutputRefresh];
+    const NSRect top_row_rect = NSMakeRect(0, 0, view.bounds.size.width, view.charHeight);
+    NSBitmapImageRep *const rep2 = [view bitmapImageRepForCachingDisplayInRect:top_row_rect];
+    REQUIRE(rep2 != nil);
+    [view cacheDisplayInRect:top_row_rect toBitmapImageRep:rep2];
+}
+
+} // namespace InputTranslatorTest
+
+@interface NCTrackingTermView : NCTermView
+@property(nonatomic, readonly) const std::vector<NSRect> &recordedInvalidRects;
+@property(nonatomic, readonly) int recordedFullInvalidCount;
+- (void)clearRecordedInvalidations;
+@end
+
+@implementation NCTrackingTermView {
+    std::vector<NSRect> m_RecordedInvalidRects;
+    int m_RecordedFullInvalidCount;
+}
+
+- (const std::vector<NSRect> &)recordedInvalidRects
+{
+    return m_RecordedInvalidRects;
+}
+
+- (int)recordedFullInvalidCount
+{
+    return m_RecordedFullInvalidCount;
+}
+
+- (void)clearRecordedInvalidations
+{
+    m_RecordedInvalidRects.clear();
+    m_RecordedFullInvalidCount = 0;
+}
+
+- (void)setNeedsDisplayInRect:(NSRect)_invalid_rect
+{
+    m_RecordedInvalidRects.push_back(_invalid_rect);
+    [super setNeedsDisplayInRect:_invalid_rect];
+}
+
+- (void)setNeedsDisplay:(BOOL)_flag
+{
+    if( _flag )
+        ++m_RecordedFullInvalidCount;
+    [super setNeedsDisplay:_flag];
+}
+
+@end
+
+namespace InputTranslatorTest {
+
+TEST_CASE(PREFIX "Partial drawRect queues uncovered dirty rows and reverse-video changes without redraw loops")
+{
+    @autoreleasepool {
+        Terminal term(30, 8);
+        term.Feed("Row0\r\nRow1\r\nRow2\r\nRow3\r\nRow4\r\nRow5\r\nRow6\r\nRow7");
+
+        NCTrackingTermView *const view = [[NCTrackingTermView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+        [view AttachToTerminal:&term];
+        [view adjustSizes:true];
+        const double row_h = view.charHeight;
+        REQUIRE(row_h > 0.0);
+        [view setFrameSize:NSMakeSize(400.0, 8.0 * row_h)];
+
+        // Initial full frame establishes baseline m_Last* state.
+        NSBitmapImageRep *const full_rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+        REQUIRE(full_rep != nil);
+        [view cacheDisplayInRect:view.bounds toBitmapImageRep:full_rep];
+        [view clearRecordedInvalidations];
+
+        const auto any_rect_intersects = [&](NSRect _target) {
+            for( const NSRect r : view.recordedInvalidRects ) {
+                if( NSIntersectsRect(r, _target) )
+                    return true;
+            }
+            return false;
+        };
+
+        // Mutate row 5 directly without calling onFPSLimitedFrame, then perform a partial drawRect: on row 0 only.
+        term.Feed("\x1B[6;1HRowFiveUpdated");
+        const NSRect row0_rect = NSMakeRect(0.0, 0.0, view.bounds.size.width, row_h);
+        const NSRect row5_rect = NSMakeRect(0.0, 5.0 * row_h, view.bounds.size.width, row_h);
+        NSBitmapImageRep *const row0_rep = [view bitmapImageRepForCachingDisplayInRect:row0_rect];
+        REQUIRE(row0_rep != nil);
+        [view cacheDisplayInRect:row0_rect toBitmapImageRep:row0_rep];
+
+        // Uncovered dirty row 5 MUST be invalidated; already-drawn row 0 MUST NOT be re-invalidated.
+        CHECK(any_rect_intersects(row5_rect));
+        CHECK_FALSE(any_rect_intersects(row0_rect));
+
+        // Follow-up partial draw on row 5 with no new mutations must terminate cleanly (no redraw loop).
+        [view clearRecordedInvalidations];
+        NSBitmapImageRep *const row5_rep = [view bitmapImageRepForCachingDisplayInRect:row5_rect];
+        REQUIRE(row5_rep != nil);
+        [view cacheDisplayInRect:row5_rect toBitmapImageRep:row5_rep];
+        CHECK(view.recordedInvalidRects.empty());
+        CHECK(view.recordedFullInvalidCount == 0);
+
+        // If ANOTHER terminal mutation arrives on row 6 before a partial draw on row 5, row 6 is also queued.
+        term.Feed("\x1B[7;1HRowSixUpdated");
+        const NSRect row6_rect = NSMakeRect(0.0, 6.0 * row_h, view.bounds.size.width, row_h);
+        [view clearRecordedInvalidations];
+        [view cacheDisplayInRect:row5_rect toBitmapImageRep:row5_rep];
+        CHECK(any_rect_intersects(row6_rect));
+
+        // Clean follow-up draw on row 6 terminates with no further invalidation.
+        [view clearRecordedInvalidations];
+        NSBitmapImageRep *const row6_rep = [view bitmapImageRepForCachingDisplayInRect:row6_rect];
+        REQUIRE(row6_rep != nil);
+        [view cacheDisplayInRect:row6_rect toBitmapImageRep:row6_rep];
+        CHECK(view.recordedInvalidRects.empty());
+
+        // Reverse-video toggle (DECSCNM) during a partial draw queues full visible rect invalidation.
+        term.Feed("\x1B[?5h");
+        [view clearRecordedInvalidations];
+        [view cacheDisplayInRect:row0_rect toBitmapImageRep:row0_rep];
+        CHECK(any_rect_intersects(row5_rect));
+        CHECK(any_rect_intersects(row6_rect));
+
+        // Drawing full bounds clears everything cleanly with zero further invalidation.
+        [view clearRecordedInvalidations];
+        [view cacheDisplayInRect:view.bounds toBitmapImageRep:full_rep];
+        CHECK(view.recordedInvalidRects.empty());
+        CHECK(view.recordedFullInvalidCount == 0);
+    }
+}
+
 } // namespace InputTranslatorTest
 
 #undef PREFIX

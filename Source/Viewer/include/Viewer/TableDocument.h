@@ -131,6 +131,7 @@ struct TableSearchMatch {
 struct TableSearchResult {
     std::vector<TableSearchMatch> matches;
     size_t total_matches = 0;
+    uint64_t scanned_rows = 0;
     bool capped = false;
     bool cancelled = false;
     bool invalid_regex = false;
@@ -140,6 +141,37 @@ struct TableSearchResult {
 struct TableCellMatchRange {
     size_t byte_offset = 0;
     size_t byte_length = 0;
+};
+
+// Precompiled literal or linear-time regex matcher for CSV/TSV cell strings.
+// Thread-safe for concurrent Matches() / FindMatches() calls after Compile().
+class TableCellMatcher
+{
+public:
+    TableCellMatcher() noexcept;
+    ~TableCellMatcher();
+    TableCellMatcher(TableCellMatcher &&) noexcept;
+    TableCellMatcher &operator=(TableCellMatcher &&) noexcept;
+    TableCellMatcher(const TableCellMatcher &) = delete;
+    TableCellMatcher &operator=(const TableCellMatcher &) = delete;
+
+    [[nodiscard]] static std::expected<TableCellMatcher, std::string>
+    Compile(std::string_view _query_utf8, bool _case_sensitive, bool _is_regex);
+
+    [[nodiscard]] bool Empty() const noexcept;
+    [[nodiscard]] bool IsRegex() const noexcept;
+    [[nodiscard]] bool CaseSensitive() const noexcept;
+    [[nodiscard]] std::string_view Query() const noexcept;
+
+    [[nodiscard]] bool Matches(std::string_view _cell_utf8) const noexcept;
+    void
+    FindMatches(std::string_view _cell_utf8, std::vector<TableCellMatchRange> &_out, size_t _max_matches = 256) const;
+    [[nodiscard]] std::vector<TableCellMatchRange> FindMatches(std::string_view _cell_utf8,
+                                                               size_t _max_matches = 256) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_Impl;
 };
 
 // Encoding and dialect helpers (exposed for direct unit testing).
@@ -210,6 +242,7 @@ public:
     // Column header title (returns "Column N" if beyond header row or has_header == false).
     [[nodiscard]] std::string ColumnHeader(size_t _col) const;
     [[nodiscard]] bool IsColumnNumeric(size_t _col) const noexcept;
+    void CopyNumericColumns(size_t _first_col, size_t _count, std::vector<uint8_t> &_out) const;
     [[nodiscard]] size_t SampledColumnChars(size_t _col) const noexcept;
 
     // Toggle header interpretation without re-scanning the file.

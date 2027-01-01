@@ -157,6 +157,12 @@ private:
         std::optional<bool> render_hold;
         bool reset = false;
         std::optional<std::string> clipboard_write;
+
+        [[nodiscard]] bool IsEmpty() const noexcept
+        {
+            return pty_writes.empty() && !bell && !title.has_value() && !render_hold.has_value() && !reset &&
+                   !clipboard_write.has_value();
+        }
     };
 
     void FlushEffects(PendingEffects &_effects);

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <nc_ripgrep.h>
 #include <xlocale.h>
 
 #if defined(__ARM_NEON) || defined(__aarch64__)
@@ -843,6 +844,499 @@ int CompareStringsCaseInsensitive(std::string_view _a, std::string_view _b) noex
     return 0;
 }
 
+void DecodeTableBytesToUTF8Into(std::span<const uint8_t> _bytes, TableEncoding _encoding, std::string &_out)
+{
+    if( _bytes.empty() ) {
+        _out.clear();
+        return;
+    }
+    if( _encoding == TableEncoding::UTF8 && IsValidUTF8(_bytes, false) ) {
+        _out.assign(reinterpret_cast<const char *>(_bytes.data()), _bytes.size());
+        return;
+    }
+    _out = DecodeTableBytesToUTF8(_bytes, _encoding);
+}
+
+// Returns true iff searching raw row bytes for literal _query_utf8 is guaranteed to have zero false negatives.
+bool CanUseLiteralRawRowPrefilter(std::string_view _query_utf8, const TableDialect &_dialect) noexcept
+{
+    if( _query_utf8.empty() || IsUTF16(_dialect.encoding) )
+        return false;
+    if( _dialect.encoding != TableEncoding::UTF8 && _dialect.encoding != TableEncoding::Windows1252 &&
+        _dialect.encoding != TableEncoding::ISO8859_1 ) {
+        return false;
+    }
+
+    const bool ascii_only_required = (_dialect.encoding != TableEncoding::UTF8);
+    for( const char ch : _query_utf8 ) {
+        const auto b = static_cast<uint8_t>(ch);
+        if( ascii_only_required && b >= 0x80 )
+            return false;
+        if( b == kQuote || b == static_cast<uint8_t>(_dialect.delimiter) || b == kCR || b == kLF )
+            return false;
+    }
+    // Invalid UTF-8 bytes in raw CSV decode to U+FFFD (\xEF\xBF\xBD) which isn't present literally in raw bytes.
+    if( _dialect.encoding == TableEncoding::UTF8 && _query_utf8.find("\xEF\xBF\xBD") != std::string_view::npos )
+        return false;
+    return true;
+}
+
+void ParseTableRowBytesInto(std::span<const uint8_t> _row_bytes,
+                            const TableDialect &_dialect,
+                            size_t _max_cell_bytes,
+                            std::vector<uint8_t> &_cell_scratch,
+                            TableRow &_out_row)
+{
+    _out_row.truncated = false;
+    if( _row_bytes.empty() ) {
+        _out_row.cells.clear();
+        return;
+    }
+
+    size_t cell_count = 0;
+    _cell_scratch.clear();
+
+    auto flush = [&] {
+        if( cell_count < _out_row.cells.size() ) {
+            DecodeTableBytesToUTF8Into(_cell_scratch, _dialect.encoding, _out_row.cells[cell_count]);
+        }
+        else {
+            _out_row.cells.emplace_back();
+            DecodeTableBytesToUTF8Into(_cell_scratch, _dialect.encoding, _out_row.cells.back());
+        }
+        ++cell_count;
+        _cell_scratch.clear();
+    };
+
+    if( IsUTF16(_dialect.encoding) ) {
+        const bool be = (_dialect.encoding == TableEncoding::UTF16BE);
+        const uint16_t delim = static_cast<uint16_t>(_dialect.delimiter);
+        const size_t units = _row_bytes.size() / 2;
+        auto read_u16 = [&](size_t _idx) noexcept -> uint16_t {
+            const uint8_t b0 = _row_bytes[_idx * 2];
+            const uint8_t b1 = _row_bytes[_idx * 2 + 1];
+            return be ? static_cast<uint16_t>((static_cast<uint16_t>(b0) << 8) | b1)
+                      : static_cast<uint16_t>((static_cast<uint16_t>(b1) << 8) | b0);
+        };
+
+        enum class State : uint8_t {
+            FieldStart,
+            Unquoted,
+            Quoted,
+            QuoteInQuoted,
+            AfterQuoted
+        };
+        State st = State::FieldStart;
+        auto keep_u16 = [&](size_t _idx) {
+            if( _cell_scratch.size() + 2 <= _max_cell_bytes ) {
+                _cell_scratch.push_back(_row_bytes[_idx * 2]);
+                _cell_scratch.push_back(_row_bytes[_idx * 2 + 1]);
+            }
+            else {
+                _out_row.truncated = true;
+            }
+        };
+
+        for( size_t i = 0; i < units; ++i ) {
+            const uint16_t u = read_u16(i);
+            const bool is_break = (u == static_cast<uint16_t>(kLF) || u == static_cast<uint16_t>(kCR));
+            switch( st ) {
+                case State::FieldStart:
+                    if( u == static_cast<uint16_t>(kQuote) )
+                        st = State::Quoted;
+                    else if( u == delim )
+                        flush();
+                    else if( is_break ) {
+                        i = units;
+                    }
+                    else {
+                        keep_u16(i);
+                        st = State::Unquoted;
+                    }
+                    break;
+                case State::Unquoted:
+                    if( u == delim ) {
+                        flush();
+                        st = State::FieldStart;
+                    }
+                    else if( is_break ) {
+                        i = units;
+                    }
+                    else {
+                        keep_u16(i);
+                    }
+                    break;
+                case State::Quoted:
+                    if( u == static_cast<uint16_t>(kQuote) )
+                        st = State::QuoteInQuoted;
+                    else
+                        keep_u16(i);
+                    break;
+                case State::QuoteInQuoted:
+                    if( u == static_cast<uint16_t>(kQuote) ) {
+                        keep_u16(i);
+                        st = State::Quoted;
+                    }
+                    else if( u == delim ) {
+                        flush();
+                        st = State::FieldStart;
+                    }
+                    else if( is_break ) {
+                        i = units;
+                    }
+                    else {
+                        st = State::AfterQuoted;
+                    }
+                    break;
+                case State::AfterQuoted:
+                    if( u == delim ) {
+                        flush();
+                        st = State::FieldStart;
+                    }
+                    else if( is_break ) {
+                        i = units;
+                    }
+                    break;
+            }
+        }
+        flush();
+        _out_row.cells.resize(cell_count);
+        return;
+    }
+
+    // Single-byte / UTF-8 / GB18030 / Shift-JIS path.
+    const uint8_t delim = static_cast<uint8_t>(_dialect.delimiter);
+    const bool mb_guard = NeedsMultiByteGuard(_dialect.encoding, _dialect.delimiter);
+    enum class State : uint8_t {
+        FieldStart,
+        Unquoted,
+        Quoted,
+        QuoteInQuoted,
+        AfterQuoted
+    };
+    State st = State::FieldStart;
+
+    auto keep = [&](uint8_t _b) {
+        if( _cell_scratch.size() < _max_cell_bytes )
+            _cell_scratch.push_back(_b);
+        else
+            _out_row.truncated = true;
+    };
+
+    const size_t n = _row_bytes.size();
+    for( size_t i = 0; i < n; ++i ) {
+        const uint8_t b = _row_bytes[i];
+        switch( st ) {
+            case State::FieldStart:
+                if( b == kQuote ) {
+                    st = State::Quoted;
+                }
+                else if( b == delim ) {
+                    flush();
+                }
+                else if( b == kCR || b == kLF ) {
+                    i = n;
+                }
+                else {
+                    keep(b);
+                    if( mb_guard && IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
+                        ++i;
+                        keep(_row_bytes[i]);
+                    }
+                    st = State::Unquoted;
+                }
+                break;
+
+            case State::Unquoted:
+                if( b == delim ) {
+                    flush();
+                    st = State::FieldStart;
+                }
+                else if( b == kCR || b == kLF ) {
+                    i = n;
+                }
+                else {
+                    keep(b);
+                    if( mb_guard && IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
+                        ++i;
+                        keep(_row_bytes[i]);
+                    }
+                }
+                break;
+
+            case State::Quoted:
+                if( b == kQuote ) {
+                    st = State::QuoteInQuoted;
+                }
+                else {
+                    keep(b);
+                    if( mb_guard && IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
+                        ++i;
+                        keep(_row_bytes[i]);
+                    }
+                }
+                break;
+
+            case State::QuoteInQuoted:
+                if( b == kQuote ) {
+                    keep(kQuote);
+                    st = State::Quoted;
+                }
+                else if( b == delim ) {
+                    flush();
+                    st = State::FieldStart;
+                }
+                else if( b == kCR || b == kLF ) {
+                    i = n;
+                }
+                else {
+                    st = State::AfterQuoted;
+                    if( mb_guard && IsMultiByteLead(_dialect.encoding, b) && i + 1 < n )
+                        ++i;
+                }
+                break;
+
+            case State::AfterQuoted:
+                if( b == delim ) {
+                    flush();
+                    st = State::FieldStart;
+                }
+                else if( b == kCR || b == kLF ) {
+                    i = n;
+                }
+                else if( mb_guard && IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
+                    ++i;
+                }
+                break;
+        }
+    }
+    flush();
+    _out_row.cells.resize(cell_count);
+}
+
+// Zero-allocation single-column extractor for sort-only BuildView: skips decoding all other columns
+// and stops scanning immediately once _target_col finishes. Returns true iff _target_col is non-empty.
+bool ExtractSingleColumnBytes(std::span<const uint8_t> _row_bytes,
+                              const TableDialect &_dialect,
+                              size_t _target_col,
+                              size_t _max_cell_bytes,
+                              std::vector<uint8_t> &_out_bytes)
+{
+    _out_bytes.clear();
+    if( _row_bytes.empty() )
+        return false;
+
+    enum class State : uint8_t {
+        FieldStart,
+        Unquoted,
+        Quoted,
+        QuoteInQuoted,
+        AfterQuoted
+    };
+    State st = State::FieldStart;
+    size_t cur_col = 0;
+
+    if( IsUTF16(_dialect.encoding) ) {
+        const bool be = (_dialect.encoding == TableEncoding::UTF16BE);
+        const uint16_t delim = static_cast<uint16_t>(_dialect.delimiter);
+        const size_t units = _row_bytes.size() / 2;
+        auto read_u16 = [&](size_t _idx) noexcept -> uint16_t {
+            const uint8_t b0 = _row_bytes[_idx * 2];
+            const uint8_t b1 = _row_bytes[_idx * 2 + 1];
+            return be ? static_cast<uint16_t>((static_cast<uint16_t>(b0) << 8) | b1)
+                      : static_cast<uint16_t>((static_cast<uint16_t>(b1) << 8) | b0);
+        };
+        auto keep_u16 = [&](size_t _idx) {
+            if( cur_col == _target_col && _out_bytes.size() + 2 <= _max_cell_bytes ) {
+                _out_bytes.push_back(_row_bytes[_idx * 2]);
+                _out_bytes.push_back(_row_bytes[_idx * 2 + 1]);
+            }
+        };
+
+        for( size_t i = 0; i < units; ++i ) {
+            const uint16_t u = read_u16(i);
+            const bool is_break = (u == static_cast<uint16_t>(kLF) || u == static_cast<uint16_t>(kCR));
+            switch( st ) {
+                case State::FieldStart:
+                    if( u == static_cast<uint16_t>(kQuote) ) {
+                        st = State::Quoted;
+                    }
+                    else if( u == delim ) {
+                        if( cur_col == _target_col )
+                            return !_out_bytes.empty();
+                        ++cur_col;
+                    }
+                    else if( is_break ) {
+                        return cur_col == _target_col && !_out_bytes.empty();
+                    }
+                    else {
+                        keep_u16(i);
+                        st = State::Unquoted;
+                    }
+                    break;
+                case State::Unquoted:
+                    if( u == delim ) {
+                        if( cur_col == _target_col )
+                            return !_out_bytes.empty();
+                        ++cur_col;
+                        st = State::FieldStart;
+                    }
+                    else if( is_break ) {
+                        return cur_col == _target_col && !_out_bytes.empty();
+                    }
+                    else {
+                        keep_u16(i);
+                    }
+                    break;
+                case State::Quoted:
+                    if( u == static_cast<uint16_t>(kQuote) )
+                        st = State::QuoteInQuoted;
+                    else
+                        keep_u16(i);
+                    break;
+                case State::QuoteInQuoted:
+                    if( u == static_cast<uint16_t>(kQuote) ) {
+                        keep_u16(i);
+                        st = State::Quoted;
+                    }
+                    else if( u == delim ) {
+                        if( cur_col == _target_col )
+                            return !_out_bytes.empty();
+                        ++cur_col;
+                        st = State::FieldStart;
+                    }
+                    else if( is_break ) {
+                        return cur_col == _target_col && !_out_bytes.empty();
+                    }
+                    else {
+                        st = State::AfterQuoted;
+                    }
+                    break;
+                case State::AfterQuoted:
+                    if( u == delim ) {
+                        if( cur_col == _target_col )
+                            return !_out_bytes.empty();
+                        ++cur_col;
+                        st = State::FieldStart;
+                    }
+                    else if( is_break ) {
+                        return cur_col == _target_col && !_out_bytes.empty();
+                    }
+                    break;
+            }
+        }
+        return cur_col == _target_col && !_out_bytes.empty();
+    }
+
+    const uint8_t delim = static_cast<uint8_t>(_dialect.delimiter);
+    const bool mb_guard = NeedsMultiByteGuard(_dialect.encoding, _dialect.delimiter);
+    auto keep = [&](uint8_t _b) {
+        if( cur_col == _target_col && _out_bytes.size() < _max_cell_bytes )
+            _out_bytes.push_back(_b);
+    };
+
+    const size_t n = _row_bytes.size();
+    for( size_t i = 0; i < n; ++i ) {
+        const uint8_t b = _row_bytes[i];
+        switch( st ) {
+            case State::FieldStart:
+                if( b == kQuote ) {
+                    st = State::Quoted;
+                }
+                else if( b == delim ) {
+                    if( cur_col == _target_col )
+                        return !_out_bytes.empty();
+                    ++cur_col;
+                }
+                else if( b == kCR || b == kLF ) {
+                    return cur_col == _target_col && !_out_bytes.empty();
+                }
+                else {
+                    keep(b);
+                    if( mb_guard && IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
+                        ++i;
+                        keep(_row_bytes[i]);
+                    }
+                    st = State::Unquoted;
+                }
+                break;
+
+            case State::Unquoted:
+                if( b == delim ) {
+                    if( cur_col == _target_col )
+                        return !_out_bytes.empty();
+                    ++cur_col;
+                    st = State::FieldStart;
+                }
+                else if( b == kCR || b == kLF ) {
+                    return cur_col == _target_col && !_out_bytes.empty();
+                }
+                else {
+                    keep(b);
+                    if( mb_guard && IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
+                        ++i;
+                        keep(_row_bytes[i]);
+                    }
+                }
+                break;
+
+            case State::Quoted:
+                if( b == kQuote ) {
+                    st = State::QuoteInQuoted;
+                }
+                else {
+                    keep(b);
+                    if( mb_guard && IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
+                        ++i;
+                        keep(_row_bytes[i]);
+                    }
+                }
+                break;
+
+            case State::QuoteInQuoted:
+                if( b == kQuote ) {
+                    keep(kQuote);
+                    st = State::Quoted;
+                }
+                else if( b == delim ) {
+                    if( cur_col == _target_col )
+                        return !_out_bytes.empty();
+                    ++cur_col;
+                    st = State::FieldStart;
+                }
+                else if( b == kCR || b == kLF ) {
+                    return cur_col == _target_col && !_out_bytes.empty();
+                }
+                else {
+                    st = State::AfterQuoted;
+                    if( mb_guard && IsMultiByteLead(_dialect.encoding, b) && i + 1 < n )
+                        ++i;
+                }
+                break;
+
+            case State::AfterQuoted:
+                if( b == delim ) {
+                    if( cur_col == _target_col )
+                        return !_out_bytes.empty();
+                    ++cur_col;
+                    st = State::FieldStart;
+                }
+                else if( b == kCR || b == kLF ) {
+                    return cur_col == _target_col && !_out_bytes.empty();
+                }
+                else if( mb_guard && IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
+                    ++i;
+                }
+                break;
+        }
+    }
+    return cur_col == _target_col && !_out_bytes.empty();
+}
+
+struct RegexDeleter {
+    void operator()(nc_rg_regex_t *_re) const noexcept { nc_rg_regex_free(_re); }
+};
+
 class VFSRandomTableByteSource final : public TableByteSource
 {
 public:
@@ -1131,275 +1625,151 @@ ScanTableRowSpansForTesting(std::span<const uint8_t> _bytes, const TableDialect 
 TableRow ParseTableRowBytes(std::span<const uint8_t> _row_bytes, const TableDialect &_dialect, size_t _max_cell_bytes)
 {
     TableRow row;
-    if( _row_bytes.empty() )
-        return row;
-
-    if( table_detail::IsUTF16(_dialect.encoding) ) {
-        const bool be = (_dialect.encoding == TableEncoding::UTF16BE);
-        const uint16_t delim = static_cast<uint16_t>(_dialect.delimiter);
-        const size_t units = _row_bytes.size() / 2;
-        auto read_u16 = [&](size_t _idx) noexcept -> uint16_t {
-            const uint8_t b0 = _row_bytes[_idx * 2];
-            const uint8_t b1 = _row_bytes[_idx * 2 + 1];
-            return be ? static_cast<uint16_t>((static_cast<uint16_t>(b0) << 8) | b1)
-                      : static_cast<uint16_t>((static_cast<uint16_t>(b1) << 8) | b0);
-        };
-
-        // Strip trailing CR/LF code units outside quotes.
-        enum class State : uint8_t {
-            FieldStart,
-            Unquoted,
-            Quoted,
-            QuoteInQuoted,
-            AfterQuoted
-        };
-        State st = State::FieldStart;
-        std::vector<uint8_t> cur;
-        auto flush = [&] {
-            row.cells.push_back(DecodeTableBytesToUTF8(cur, _dialect.encoding));
-            cur.clear();
-        };
-        auto keep_u16 = [&](size_t _idx) {
-            if( cur.size() + 2 <= _max_cell_bytes ) {
-                cur.push_back(_row_bytes[_idx * 2]);
-                cur.push_back(_row_bytes[_idx * 2 + 1]);
-            }
-            else {
-                row.truncated = true;
-            }
-        };
-
-        for( size_t i = 0; i < units; ++i ) {
-            const uint16_t u = read_u16(i);
-            const bool is_break =
-                (u == static_cast<uint16_t>(table_detail::kLF) || u == static_cast<uint16_t>(table_detail::kCR));
-            switch( st ) {
-                case State::FieldStart:
-                    if( u == static_cast<uint16_t>(table_detail::kQuote) )
-                        st = State::Quoted;
-                    else if( u == delim )
-                        flush();
-                    else if( is_break ) {
-                        i = units;
-                    }
-                    else {
-                        keep_u16(i);
-                        st = State::Unquoted;
-                    }
-                    break;
-                case State::Unquoted:
-                    if( u == delim ) {
-                        flush();
-                        st = State::FieldStart;
-                    }
-                    else if( is_break ) {
-                        i = units;
-                    }
-                    else {
-                        keep_u16(i);
-                    }
-                    break;
-                case State::Quoted:
-                    if( u == static_cast<uint16_t>(table_detail::kQuote) )
-                        st = State::QuoteInQuoted;
-                    else
-                        keep_u16(i);
-                    break;
-                case State::QuoteInQuoted:
-                    if( u == static_cast<uint16_t>(table_detail::kQuote) ) {
-                        keep_u16(i);
-                        st = State::Quoted;
-                    }
-                    else if( u == delim ) {
-                        flush();
-                        st = State::FieldStart;
-                    }
-                    else if( is_break ) {
-                        i = units;
-                    }
-                    else {
-                        st = State::AfterQuoted;
-                    }
-                    break;
-                case State::AfterQuoted:
-                    if( u == delim ) {
-                        flush();
-                        st = State::FieldStart;
-                    }
-                    else if( is_break ) {
-                        i = units;
-                    }
-                    break;
-            }
-        }
-        flush();
-        return row;
-    }
-
-    // Single-byte / UTF-8 / GB18030 / Shift-JIS path.
-    const uint8_t delim = static_cast<uint8_t>(_dialect.delimiter);
-    const bool mb_guard = table_detail::NeedsMultiByteGuard(_dialect.encoding, _dialect.delimiter);
-    enum class State : uint8_t {
-        FieldStart,
-        Unquoted,
-        Quoted,
-        QuoteInQuoted,
-        AfterQuoted
-    };
-    State st = State::FieldStart;
-    std::vector<uint8_t> cur;
-    cur.reserve(64);
-
-    auto flush = [&] {
-        row.cells.push_back(DecodeTableBytesToUTF8(cur, _dialect.encoding));
-        cur.clear();
-    };
-    auto keep = [&](uint8_t _b) {
-        if( cur.size() < _max_cell_bytes )
-            cur.push_back(_b);
-        else
-            row.truncated = true;
-    };
-
-    const size_t n = _row_bytes.size();
-    for( size_t i = 0; i < n; ++i ) {
-        const uint8_t b = _row_bytes[i];
-        switch( st ) {
-            case State::FieldStart:
-                if( b == table_detail::kQuote ) {
-                    st = State::Quoted;
-                }
-                else if( b == delim ) {
-                    flush();
-                }
-                else if( b == table_detail::kCR || b == table_detail::kLF ) {
-                    // End of row.
-                    i = n;
-                }
-                else {
-                    keep(b);
-                    if( mb_guard && table_detail::IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
-                        ++i;
-                        keep(_row_bytes[i]);
-                    }
-                    st = State::Unquoted;
-                }
-                break;
-
-            case State::Unquoted:
-                if( b == delim ) {
-                    flush();
-                    st = State::FieldStart;
-                }
-                else if( b == table_detail::kCR || b == table_detail::kLF ) {
-                    i = n;
-                }
-                else {
-                    keep(b);
-                    if( mb_guard && table_detail::IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
-                        ++i;
-                        keep(_row_bytes[i]);
-                    }
-                }
-                break;
-
-            case State::Quoted:
-                if( b == table_detail::kQuote ) {
-                    st = State::QuoteInQuoted;
-                }
-                else {
-                    keep(b);
-                    if( mb_guard && table_detail::IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
-                        ++i;
-                        keep(_row_bytes[i]);
-                    }
-                }
-                break;
-
-            case State::QuoteInQuoted:
-                if( b == table_detail::kQuote ) {
-                    keep(table_detail::kQuote);
-                    st = State::Quoted;
-                }
-                else if( b == delim ) {
-                    flush();
-                    st = State::FieldStart;
-                }
-                else if( b == table_detail::kCR || b == table_detail::kLF ) {
-                    i = n;
-                }
-                else {
-                    st = State::AfterQuoted;
-                    if( mb_guard && table_detail::IsMultiByteLead(_dialect.encoding, b) && i + 1 < n )
-                        ++i;
-                }
-                break;
-
-            case State::AfterQuoted:
-                if( b == delim ) {
-                    flush();
-                    st = State::FieldStart;
-                }
-                else if( b == table_detail::kCR || b == table_detail::kLF ) {
-                    i = n;
-                }
-                else if( mb_guard && table_detail::IsMultiByteLead(_dialect.encoding, b) && i + 1 < n ) {
-                    ++i;
-                }
-                break;
-        }
-    }
-    flush();
+    std::vector<uint8_t> scratch;
+    scratch.reserve(64);
+    table_detail::ParseTableRowBytesInto(_row_bytes, _dialect, _max_cell_bytes, scratch, row);
     return row;
 }
 
-std::vector<TableCellMatchRange>
-FindCellMatches(std::string_view _cell_utf8, std::string_view _query_utf8, bool _case_sensitive, bool _is_regex)
+struct TableCellMatcher::Impl {
+    std::string query;
+    bool case_sensitive = false;
+    bool is_regex = false;
+    std::unique_ptr<nc_rg_regex_t, table_detail::RegexDeleter> regex;
+};
+
+TableCellMatcher::TableCellMatcher() noexcept = default;
+TableCellMatcher::~TableCellMatcher() = default;
+TableCellMatcher::TableCellMatcher(TableCellMatcher &&) noexcept = default;
+TableCellMatcher &TableCellMatcher::operator=(TableCellMatcher &&) noexcept = default;
+
+std::expected<TableCellMatcher, std::string>
+TableCellMatcher::Compile(std::string_view _query_utf8, bool _case_sensitive, bool _is_regex)
 {
-    std::vector<TableCellMatchRange> out;
-    if( _cell_utf8.empty() || _query_utf8.empty() )
-        return out;
+    TableCellMatcher matcher;
+    if( _query_utf8.empty() )
+        return matcher;
+
+    auto impl = std::make_unique<Impl>();
+    impl->query.assign(_query_utf8);
+    impl->case_sensitive = _case_sensitive;
+    impl->is_regex = _is_regex;
 
     if( _is_regex ) {
-        BufferSearchQuery q;
-        q.pattern = std::string{_query_utf8};
-        q.is_regex = true;
-        q.case_sensitive = _case_sensitive;
-        const auto res =
-            FindAllMatchesInWindow(reinterpret_cast<const uint8_t *>(_cell_utf8.data()), _cell_utf8.size(), 0, q, 256);
-        if( res.invalid_regex )
-            return out;
-        out.reserve(res.ranges.size());
-        for( const CFRange &r : res.ranges ) {
-            if( r.location >= 0 && r.length > 0 ) {
-                out.push_back({static_cast<size_t>(r.location), static_cast<size_t>(r.length)});
-            }
+        impl->regex.reset(nc_rg_regex_compile(_query_utf8.data(), _query_utf8.size(), _case_sensitive));
+        if( !impl->regex ) {
+            if( const auto err = ValidateSearchRegex(_query_utf8, _case_sensitive, false) )
+                return std::unexpected(*err);
+            return std::unexpected(std::string{"Invalid regular expression"});
         }
-        return out;
     }
 
+    matcher.m_Impl = std::move(impl);
+    return matcher;
+}
+
+bool TableCellMatcher::Empty() const noexcept
+{
+    return !m_Impl || m_Impl->query.empty();
+}
+
+bool TableCellMatcher::IsRegex() const noexcept
+{
+    return m_Impl && m_Impl->is_regex;
+}
+
+bool TableCellMatcher::CaseSensitive() const noexcept
+{
+    return m_Impl && m_Impl->case_sensitive;
+}
+
+std::string_view TableCellMatcher::Query() const noexcept
+{
+    return m_Impl ? std::string_view{m_Impl->query} : std::string_view{};
+}
+
+bool TableCellMatcher::Matches(std::string_view _cell_utf8) const noexcept
+{
+    if( !m_Impl || m_Impl->query.empty() || _cell_utf8.empty() )
+        return false;
+    if( m_Impl->is_regex ) {
+        return m_Impl->regex != nullptr &&
+               nc_rg_regex_is_match(m_Impl->regex.get(), _cell_utf8.data(), _cell_utf8.size());
+    }
+    return table_detail::ContainsSubstring(_cell_utf8, m_Impl->query, m_Impl->case_sensitive);
+}
+
+void TableCellMatcher::FindMatches(std::string_view _cell_utf8,
+                                   std::vector<TableCellMatchRange> &_out,
+                                   size_t _max_matches) const
+{
+    _out.clear();
+    if( !m_Impl || m_Impl->query.empty() || _cell_utf8.empty() || _max_matches == 0 )
+        return;
+
+    if( m_Impl->is_regex ) {
+        if( !m_Impl->regex )
+            return;
+        if( _max_matches <= 256 ) {
+            std::array<nc_rg_match_t, 256> buf{};
+            const size_t n = nc_rg_regex_find_all(
+                m_Impl->regex.get(), _cell_utf8.data(), _cell_utf8.size(), buf.data(), _max_matches);
+            _out.reserve(n);
+            for( size_t i = 0; i < n; ++i )
+                _out.push_back({static_cast<size_t>(buf[i].offset), static_cast<size_t>(buf[i].len)});
+        }
+        else {
+            std::vector<nc_rg_match_t> buf(_max_matches);
+            const size_t n = nc_rg_regex_find_all(
+                m_Impl->regex.get(), _cell_utf8.data(), _cell_utf8.size(), buf.data(), _max_matches);
+            _out.reserve(n);
+            for( size_t i = 0; i < n; ++i )
+                _out.push_back({static_cast<size_t>(buf[i].offset), static_cast<size_t>(buf[i].len)});
+        }
+        return;
+    }
+
+    const std::string_view q{m_Impl->query};
+    const bool cs = m_Impl->case_sensitive;
     size_t pos = 0;
-    while( pos + _query_utf8.size() <= _cell_utf8.size() ) {
+    while( pos + q.size() <= _cell_utf8.size() && _out.size() < _max_matches ) {
         size_t found = std::string_view::npos;
-        if( _case_sensitive ) {
-            found = _cell_utf8.find(_query_utf8, pos);
+        if( cs ) {
+            found = _cell_utf8.find(q, pos);
         }
         else {
             const auto it = std::search(
                 _cell_utf8.begin() + static_cast<ptrdiff_t>(pos),
                 _cell_utf8.end(),
-                _query_utf8.begin(),
-                _query_utf8.end(),
+                q.begin(),
+                q.end(),
                 [](char a, char b) { return table_detail::ASCIIToLower(a) == table_detail::ASCIIToLower(b); });
             if( it != _cell_utf8.end() )
                 found = static_cast<size_t>(it - _cell_utf8.begin());
         }
         if( found == std::string_view::npos )
             break;
-        out.push_back({found, _query_utf8.size()});
-        pos = found + _query_utf8.size();
+        _out.push_back({found, q.size()});
+        pos = found + q.size();
     }
+}
+
+std::vector<TableCellMatchRange> TableCellMatcher::FindMatches(std::string_view _cell_utf8, size_t _max_matches) const
+{
+    std::vector<TableCellMatchRange> out;
+    FindMatches(_cell_utf8, out, _max_matches);
     return out;
+}
+
+std::vector<TableCellMatchRange>
+FindCellMatches(std::string_view _cell_utf8, std::string_view _query_utf8, bool _case_sensitive, bool _is_regex)
+{
+    if( _cell_utf8.empty() || _query_utf8.empty() )
+        return {};
+    auto matcher = TableCellMatcher::Compile(_query_utf8, _case_sensitive, _is_regex);
+    if( !matcher )
+        return {};
+    return matcher->FindMatches(_cell_utf8, 256);
 }
 
 std::string FormatRowsAsTSV(const std::vector<std::vector<std::string>> &_rows)
@@ -1770,6 +2140,16 @@ bool TableDocument::IsColumnNumeric(size_t _col) const noexcept
     return _col < m_NumericColumns.size() ? m_NumericColumns[_col] : false;
 }
 
+void TableDocument::CopyNumericColumns(size_t _first_col, size_t _count, std::vector<uint8_t> &_out) const
+{
+    _out.resize(_count);
+    const std::lock_guard<std::mutex> lock{m_MetaMutex};
+    for( size_t i = 0; i < _count; ++i ) {
+        const size_t col = _first_col + i;
+        _out[i] = (col < m_NumericColumns.size() && m_NumericColumns[col]) ? uint8_t{1} : uint8_t{0};
+    }
+}
+
 size_t TableDocument::SampledColumnChars(size_t _col) const noexcept
 {
     const std::lock_guard<std::mutex> lock{m_MetaMutex};
@@ -1910,12 +2290,19 @@ std::shared_ptr<const TableRow> TableDocument::GetRawRow(uint64_t _raw_row_index
         raw.resize(got_bytes);
     }
 
+    std::vector<uint8_t> cell_scratch;
+    cell_scratch.reserve(128);
+
     auto emit_row = [&](uint64_t _s, uint64_t _e, size_t) -> bool {
         const size_t rel_s = static_cast<size_t>(_s - block_start);
         const size_t rel_e = static_cast<size_t>(std::min<uint64_t>(_e - block_start, raw.size()));
         if( rel_s <= rel_e ) {
-            auto parsed = std::make_shared<TableRow>(ParseTableRowBytes(
-                std::span<const uint8_t>{raw.data() + rel_s, rel_e - rel_s}, dialect, kDefaultMaxCellBytes));
+            auto parsed = std::make_shared<TableRow>();
+            table_detail::ParseTableRowBytesInto(std::span<const uint8_t>{raw.data() + rel_s, rel_e - rel_s},
+                                                 dialect,
+                                                 kDefaultMaxCellBytes,
+                                                 cell_scratch,
+                                                 *parsed);
             for( const auto &c : parsed->cells )
                 decoded.approx_bytes += c.size() + sizeof(std::string);
             decoded.rows.push_back(std::move(parsed));
@@ -1937,8 +2324,12 @@ std::shared_ptr<const TableRow> TableDocument::GetRawRow(uint64_t _raw_row_index
             const uint64_t len = std::min<uint64_t>(_e - _s, kMaxSingleRowBytes);
             cur_row.resize(static_cast<size_t>(len));
             if( const auto rr = m_Source->ReadAt(_s, cur_row.data(), cur_row.size()); rr ) {
-                auto parsed = std::make_shared<TableRow>(
-                    ParseTableRowBytes(std::span<const uint8_t>{cur_row.data(), *rr}, dialect, kDefaultMaxCellBytes));
+                auto parsed = std::make_shared<TableRow>();
+                table_detail::ParseTableRowBytesInto(std::span<const uint8_t>{cur_row.data(), *rr},
+                                                     dialect,
+                                                     kDefaultMaxCellBytes,
+                                                     cell_scratch,
+                                                     *parsed);
                 for( const auto &c : parsed->cells )
                     decoded.approx_bytes += c.size() + sizeof(std::string);
                 decoded.rows.push_back(std::move(parsed));
@@ -2080,20 +2471,27 @@ TableViewResult TableDocument::BuildView(const TableSortSpec &_sort,
         return result;
     }
 
-    if( want_filter && _filter.is_regex ) {
-        if( const auto err = ValidateSearchRegex(_filter.query, _filter.case_sensitive, false) ) {
+    TableCellMatcher matcher;
+    if( want_filter ) {
+        auto compiled = TableCellMatcher::Compile(_filter.query, _filter.case_sensitive, _filter.is_regex);
+        if( !compiled ) {
             result.is_identity = false;
             result.invalid_regex = true;
-            result.error_message = *err;
+            result.error_message = std::move(compiled.error());
             return result;
         }
+        matcher = std::move(*compiled);
     }
 
     result.is_identity = false;
     const TableDialect dialect = Dialect();
-    const uint64_t scan_limit_bytes = IndexProgress().indexed_bytes;
+    const auto prog = IndexProgress();
+    const uint64_t scan_limit_bytes = prog.indexed_bytes;
     const uint64_t file_size = m_Source->Size();
     const uint64_t start_offset = std::min<uint64_t>(dialect.bom_bytes, scan_limit_bytes);
+    const bool is_utf16 = table_detail::IsUTF16(dialect.encoding);
+    const bool use_raw_prefilter =
+        want_filter && !_filter.is_regex && table_detail::CanUseLiteralRawRowPrefilter(_filter.query, dialect);
 
     struct SortItem {
         uint32_t data_row = 0;
@@ -2106,11 +2504,18 @@ TableViewResult TableDocument::BuildView(const TableSortSpec &_sort,
     std::vector<SortItem> sort_items;
     std::vector<uint32_t> filtered_rows;
 
+    // Reusable scratch buffers across all streamed rows to minimize heap churn.
+    std::vector<uint8_t> assembled;
+    std::vector<uint8_t> cell_scratch;
+    cell_scratch.reserve(256);
+    TableRow parsed_row;
+
     // Stream sequentially across the file for maximal throughput.
     table_detail::TableRowScanner scanner(dialect, start_offset);
     std::vector<uint8_t> buf(table_detail::kStreamChunkBytes);
     uint64_t cursor = start_offset;
     uint64_t raw_row_idx = 0;
+    const size_t sort_col = want_sort ? static_cast<size_t>(_sort.column) : 0;
 
     auto process_row =
         [&](uint64_t _s, uint64_t _e, std::span<const uint8_t> _cur_chunk, uint64_t _chunk_base) -> bool {
@@ -2126,7 +2531,6 @@ TableViewResult TableDocument::BuildView(const TableSortSpec &_sort,
             return false;
 
         std::span<const uint8_t> row_slice;
-        std::vector<uint8_t> assembled;
         if( _s >= _chunk_base && _e <= _chunk_base + _cur_chunk.size() ) {
             row_slice = _cur_chunk.subspan(static_cast<size_t>(_s - _chunk_base), static_cast<size_t>(_e - _s));
         }
@@ -2139,18 +2543,52 @@ TableViewResult TableDocument::BuildView(const TableSortSpec &_sort,
             }
         }
 
-        const TableRow parsed = ParseTableRowBytes(row_slice, dialect, kDefaultMaxCellBytes);
+        // Fast path: sort without text filter -> extract only the single sort column with zero cell-vector allocations.
+        if( want_sort && !want_filter ) {
+            SortItem item;
+            item.data_row = static_cast<uint32_t>(data_row);
+            if( table_detail::ExtractSingleColumnBytes(
+                    row_slice, dialect, sort_col, kDefaultMaxCellBytes, cell_scratch) ) {
+                item.empty = false;
+                if( !is_utf16 ) {
+                    const std::string_view raw_sv{reinterpret_cast<const char *>(cell_scratch.data()),
+                                                  cell_scratch.size()};
+                    if( const auto num = table_detail::ParseNumericCell(raw_sv) ) {
+                        item.is_numeric = true;
+                        item.numeric_val = *num;
+                    }
+                    else {
+                        table_detail::DecodeTableBytesToUTF8Into(cell_scratch, dialect.encoding, item.text_key);
+                    }
+                }
+                else {
+                    std::string decoded = DecodeTableBytesToUTF8(cell_scratch, dialect.encoding);
+                    if( const auto num = table_detail::ParseNumericCell(decoded) ) {
+                        item.is_numeric = true;
+                        item.numeric_val = *num;
+                    }
+                    else {
+                        item.text_key = std::move(decoded);
+                    }
+                }
+            }
+            sort_items.push_back(std::move(item));
+            return true;
+        }
+
+        // Raw-row literal prefilter skips non-matching rows with zero allocations before full CSV parsing.
+        if( use_raw_prefilter ) {
+            const std::string_view raw_sv{reinterpret_cast<const char *>(row_slice.data()), row_slice.size()};
+            if( !table_detail::ContainsSubstring(raw_sv, _filter.query, _filter.case_sensitive) )
+                return true;
+        }
+
+        table_detail::ParseTableRowBytesInto(row_slice, dialect, kDefaultMaxCellBytes, cell_scratch, parsed_row);
 
         if( want_filter ) {
             bool matched = false;
-            for( const std::string &cell : parsed.cells ) {
-                if( _filter.is_regex ) {
-                    if( !FindCellMatches(cell, _filter.query, _filter.case_sensitive, true).empty() ) {
-                        matched = true;
-                        break;
-                    }
-                }
-                else if( table_detail::ContainsSubstring(cell, _filter.query, _filter.case_sensitive) ) {
+            for( const std::string &cell : parsed_row.cells ) {
+                if( matcher.Matches(cell) ) {
                     matched = true;
                     break;
                 }
@@ -2162,10 +2600,9 @@ TableViewResult TableDocument::BuildView(const TableSortSpec &_sort,
         if( want_sort ) {
             SortItem item;
             item.data_row = static_cast<uint32_t>(data_row);
-            const size_t sort_col = static_cast<size_t>(_sort.column);
-            if( sort_col < parsed.cells.size() && !parsed.cells[sort_col].empty() ) {
+            if( sort_col < parsed_row.cells.size() && !parsed_row.cells[sort_col].empty() ) {
                 item.empty = false;
-                const std::string &cell = parsed.cells[sort_col];
+                const std::string &cell = parsed_row.cells[sort_col];
                 if( const auto num = table_detail::ParseNumericCell(cell) ) {
                     item.is_numeric = true;
                     item.numeric_val = *num;
@@ -2254,39 +2691,199 @@ TableSearchResult TableDocument::SearchCells(std::string_view _query_utf8,
     if( _query_utf8.empty() )
         return res;
 
-    if( _is_regex ) {
-        if( const auto err = ValidateSearchRegex(_query_utf8, _case_sensitive, false) ) {
-            res.invalid_regex = true;
-            res.error_message = *err;
-            return res;
+    auto compiled = TableCellMatcher::Compile(_query_utf8, _case_sensitive, _is_regex);
+    if( !compiled ) {
+        res.invalid_regex = true;
+        res.error_message = std::move(compiled.error());
+        return res;
+    }
+    const TableCellMatcher &matcher = *compiled;
+
+    const TableDialect dialect = Dialect();
+    const auto prog = IndexProgress();
+    const uint64_t indexed_data_rows =
+        dialect.has_header ? (prog.indexed_rows > 0 ? (prog.indexed_rows - 1) : 0) : prog.indexed_rows;
+    if( indexed_data_rows == 0 || (!_use_identity && _view_rows.empty()) )
+        return res;
+
+    const uint64_t scan_limit_bytes = prog.indexed_bytes;
+    const uint64_t file_size = m_Source->Size();
+    const uint64_t start_offset = std::min<uint64_t>(dialect.bom_bytes, scan_limit_bytes);
+    const bool use_raw_prefilter = !_is_regex && table_detail::CanUseLiteralRawRowPrefilter(_query_utf8, dialect);
+
+    constexpr uint32_t kSkipRow = std::numeric_limits<uint32_t>::max();
+    std::vector<uint32_t> data_to_disp;
+    if( !_use_identity ) {
+        data_to_disp.assign(static_cast<size_t>(indexed_data_rows), kSkipRow);
+        for( size_t disp = 0; disp < _view_rows.size(); ++disp ) {
+            const uint32_t dr = _view_rows[disp];
+            if( dr < data_to_disp.size() )
+                data_to_disp[dr] = static_cast<uint32_t>(disp);
         }
     }
 
-    const uint64_t total_display_rows = _use_identity ? DataRowCount() : _view_rows.size();
-    for( uint64_t disp_row = 0; disp_row < total_display_rows; ++disp_row ) {
-        if( (disp_row & 255u) == 0 && _cancel.load(std::memory_order_acquire) ) {
+    auto match_less = [](const TableSearchMatch &_a, const TableSearchMatch &_b) noexcept {
+        if( _a.row != _b.row )
+            return _a.row < _b.row;
+        if( _a.col != _b.col )
+            return _a.col < _b.col;
+        return _a.byte_offset < _b.byte_offset;
+    };
+
+    // In sorted/filtered mode, periodically prune oversized buffers so memory stays bounded while
+    // preserving exact top-_max_matches matches in (disp_row, col, byte_offset) order.
+    uint64_t max_disp_row_threshold = std::numeric_limits<uint64_t>::max();
+    const size_t prune_watermark = (_max_matches > 0 && _max_matches < (std::numeric_limits<size_t>::max() / 2))
+                                       ? std::max<size_t>(_max_matches * 2, 1024)
+                                       : std::numeric_limits<size_t>::max();
+
+    std::vector<uint8_t> buf(table_detail::kStreamChunkBytes);
+    std::vector<uint8_t> assembled;
+    std::vector<uint8_t> cell_scratch;
+    cell_scratch.reserve(256);
+    TableRow parsed_row;
+    std::vector<TableCellMatchRange> cell_matches;
+    cell_matches.reserve(16);
+
+    table_detail::TableRowScanner scanner(dialect, start_offset);
+    uint64_t cursor = start_offset;
+    uint64_t raw_row_idx = 0;
+    uint64_t scanned_data_rows = 0;
+    bool stopped = false;
+
+    auto process_row =
+        [&](uint64_t _s, uint64_t _e, std::span<const uint8_t> _cur_chunk, uint64_t _chunk_base) -> bool {
+        if( (raw_row_idx & 255u) == 0 && _cancel.load(std::memory_order_acquire) ) {
             res.cancelled = true;
-            return res;
+            return false;
         }
-        const uint64_t data_row =
-            _use_identity ? disp_row : static_cast<uint64_t>(_view_rows[static_cast<size_t>(disp_row)]);
-        const auto row = GetDataRow(data_row);
-        if( !row )
-            continue;
-        for( size_t c = 0; c < row->cells.size(); ++c ) {
-            const auto cell_matches = FindCellMatches(row->cells[c], _query_utf8, _case_sensitive, _is_regex);
+        const uint64_t cur_raw = raw_row_idx++;
+        if( cur_raw >= prog.indexed_rows )
+            return false;
+        if( dialect.has_header && cur_raw == 0 )
+            return true;
+
+        const uint64_t data_row = dialect.has_header ? (cur_raw - 1) : cur_raw;
+        uint64_t disp_row = data_row;
+        if( !_use_identity ) {
+            if( data_row >= data_to_disp.size() ) {
+                ++scanned_data_rows;
+                return true;
+            }
+            const uint32_t mapped = data_to_disp[static_cast<size_t>(data_row)];
+            if( mapped == kSkipRow ) {
+                ++scanned_data_rows;
+                return true;
+            }
+            disp_row = mapped;
+            if( disp_row > max_disp_row_threshold ) {
+                ++scanned_data_rows;
+                return true;
+            }
+        }
+
+        std::span<const uint8_t> row_slice;
+        if( _s >= _chunk_base && _e <= _chunk_base + _cur_chunk.size() ) {
+            row_slice = _cur_chunk.subspan(static_cast<size_t>(_s - _chunk_base), static_cast<size_t>(_e - _s));
+        }
+        else {
+            const size_t len = static_cast<size_t>(std::min<uint64_t>(_e - _s, kMaxSingleRowBytes));
+            assembled.resize(len);
+            if( const auto rr = m_Source->ReadAt(_s, assembled.data(), len); rr ) {
+                assembled.resize(*rr);
+                row_slice = assembled;
+            }
+        }
+
+        if( use_raw_prefilter ) {
+            const std::string_view raw_sv{reinterpret_cast<const char *>(row_slice.data()), row_slice.size()};
+            if( !table_detail::ContainsSubstring(raw_sv, _query_utf8, _case_sensitive) ) {
+                ++scanned_data_rows;
+                return true;
+            }
+        }
+
+        table_detail::ParseTableRowBytesInto(row_slice, dialect, kDefaultMaxCellBytes, cell_scratch, parsed_row);
+
+        for( size_t c = 0; c < parsed_row.cells.size(); ++c ) {
+            if( parsed_row.cells[c].empty() )
+                continue;
+            matcher.FindMatches(parsed_row.cells[c], cell_matches, 256);
             for( const auto &m : cell_matches ) {
                 ++res.total_matches;
-                if( res.matches.size() < _max_matches ) {
-                    res.matches.push_back({disp_row, c, m.byte_offset, m.byte_length});
+                if( _use_identity ) {
+                    if( res.matches.size() < _max_matches ) {
+                        res.matches.push_back({disp_row, c, m.byte_offset, m.byte_length});
+                    }
+                    else {
+                        res.capped = true;
+                        stopped = true;
+                        return false;
+                    }
                 }
                 else {
-                    res.capped = true;
-                    return res;
+                    if( _max_matches == 0 ) {
+                        res.capped = true;
+                        stopped = true;
+                        return false;
+                    }
+                    res.matches.push_back({disp_row, c, m.byte_offset, m.byte_length});
                 }
             }
         }
+
+        if( !_use_identity && res.matches.size() >= prune_watermark ) {
+            std::sort(res.matches.begin(), res.matches.end(), match_less);
+            res.matches.resize(_max_matches);
+            res.capped = true;
+            max_disp_row_threshold = res.matches.back().row;
+        }
+
+        ++scanned_data_rows;
+        return true;
+    };
+
+    while( cursor < scan_limit_bytes && !stopped ) {
+        if( _cancel.load(std::memory_order_acquire) ) {
+            res.cancelled = true;
+            return res;
+        }
+        const size_t want = static_cast<size_t>(std::min<uint64_t>(buf.size(), scan_limit_bytes - cursor));
+        const auto got = m_Source->ReadAt(cursor, buf.data(), want);
+        if( !got || *got == 0 )
+            break;
+        const size_t rb = *got;
+        const std::span<const uint8_t> view{buf.data(), rb};
+        const bool ok = scanner.Feed(
+            view, cursor, [&](uint64_t _s, uint64_t _e, size_t) { return process_row(_s, _e, view, cursor); });
+        cursor += rb;
+        if( !ok )
+            break;
     }
+
+    if( !res.cancelled && !stopped && scan_limit_bytes >= file_size ) {
+        scanner.FinishEOF(file_size, [&](uint64_t _s, uint64_t _e, size_t) {
+            if( !stopped && !res.cancelled )
+                (void)process_row(_s, _e, std::span<const uint8_t>{}, cursor);
+        });
+    }
+
+    if( res.cancelled )
+        return res;
+
+    if( !_use_identity ) {
+        std::sort(res.matches.begin(), res.matches.end(), match_less);
+        if( res.matches.size() > _max_matches ) {
+            res.capped = true;
+            res.matches.resize(_max_matches);
+        }
+        res.scanned_rows =
+            (scanned_data_rows >= indexed_data_rows && !res.capped) ? static_cast<uint64_t>(_view_rows.size()) : 0;
+    }
+    else {
+        res.scanned_rows = scanned_data_rows;
+    }
+
     return res;
 }
 

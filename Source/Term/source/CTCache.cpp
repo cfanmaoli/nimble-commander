@@ -297,25 +297,45 @@ void CTCache::DrawCharacters(const char32_t *_codes, const CGPoint *_positions, 
     std::pmr::vector<Complex> complex_glyphs(&mem_resource);
 
     // 1st - scan the input to look up for the according display chars and divide them into three categories
+    bool simple_multi_font = false;
+    uint16_t simple_first_font = 0;
+    bool box_multi_font = false;
+    uint16_t box_first_font = 0;
+
     for( size_t idx = 0; idx != _count; ++idx ) {
         const char32_t code = _codes[idx];
         const DisplayChar dc = GetChar(code);
         if( dc.kind == Kind::Single ) {
+            const uint16_t font_idx = m_Singles[dc.index].font;
             const bool is_box = IsBoxDrawingCharacter(code);
-            (is_box ? simple_box_glyphs : simple_glyphs)
-                .push_back({.glyph = m_Singles[dc.index].glyph,
-                            .font = m_Singles[dc.index].font,
-                            .idx = static_cast<uint32_t>(idx)});
+            if( is_box ) {
+                if( simple_box_glyphs.empty() )
+                    box_first_font = font_idx;
+                else if( font_idx != box_first_font )
+                    box_multi_font = true;
+                simple_box_glyphs.push_back(
+                    {.glyph = m_Singles[dc.index].glyph, .font = font_idx, .idx = static_cast<uint32_t>(idx)});
+            }
+            else {
+                if( simple_glyphs.empty() )
+                    simple_first_font = font_idx;
+                else if( font_idx != simple_first_font )
+                    simple_multi_font = true;
+                simple_glyphs.push_back(
+                    {.glyph = m_Singles[dc.index].glyph, .font = font_idx, .idx = static_cast<uint32_t>(idx)});
+            }
         }
-        if( dc.kind == Kind::Complex ) {
+        else if( dc.kind == Kind::Complex ) {
             complex_glyphs.push_back({.line = m_Complexes[dc.index].get(), .pos = _positions[idx]});
         }
     }
 
-    // 2nd sort simple glyphs by their font number
+    // 2nd sort simple glyphs by their font number only when multiple fonts are present
     const auto less_font = [](auto &_lhs, auto &_rhs) { return _lhs.font < _rhs.font; };
-    std::ranges::sort(simple_glyphs, less_font);
-    std::ranges::sort(simple_box_glyphs, less_font);
+    if( simple_multi_font )
+        std::ranges::sort(simple_glyphs, less_font);
+    if( box_multi_font )
+        std::ranges::sort(simple_box_glyphs, less_font);
 
     // 3rd - draw normal simple glyphs, font by font
     std::pmr::vector<uint16_t> glyphs_to_ct(&mem_resource);

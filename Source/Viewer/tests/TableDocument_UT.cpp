@@ -498,4 +498,249 @@ TEST_CASE(PREFIX "GB18030 pipe-delimited QuoteInQuoted and AfterQuoted skip 0x7C
     CHECK(r1->cells[1] == "qux");
 }
 
+TEST_CASE(PREFIX "TableCellMatcher matches literal, regex, and invalid regex consistently with FindCellMatches")
+{
+    auto ranges_equal = [](const std::vector<TableCellMatchRange> &_a, const std::vector<TableCellMatchRange> &_b) {
+        if( _a.size() != _b.size() )
+            return false;
+        for( size_t i = 0; i < _a.size(); ++i ) {
+            if( _a[i].byte_offset != _b[i].byte_offset || _a[i].byte_length != _b[i].byte_length )
+                return false;
+        }
+        return true;
+    };
+
+    SECTION("Case-insensitive literal")
+    {
+        const auto matcher_exp = TableCellMatcher::Compile("AbC", false, false);
+        REQUIRE(matcher_exp.has_value());
+        const auto &matcher = *matcher_exp;
+        CHECK_FALSE(matcher.Empty());
+        CHECK(matcher.Matches("xxabcYY"));
+        CHECK_FALSE(matcher.Matches("xxabYY"));
+
+        std::vector<TableCellMatchRange> out;
+        matcher.FindMatches("abc_ABC_aBc", out);
+        const auto legacy = FindCellMatches("abc_ABC_aBc", "AbC", false, false);
+        CHECK(ranges_equal(out, legacy));
+        REQUIRE(out.size() == 3);
+        CHECK(out[0].byte_offset == 0);
+        CHECK(out[0].byte_length == 3);
+        CHECK(out[1].byte_offset == 4);
+        CHECK(out[1].byte_length == 3);
+        CHECK(out[2].byte_offset == 8);
+        CHECK(out[2].byte_length == 3);
+    }
+
+    SECTION("Case-sensitive regex and invalid regex")
+    {
+        const auto rx_exp = TableCellMatcher::Compile("foo[0-9]+", true, true);
+        REQUIRE(rx_exp.has_value());
+        const auto &rx = *rx_exp;
+        CHECK(rx.Matches("xfoo42y"));
+        CHECK_FALSE(rx.Matches("xFOO42y"));
+        std::vector<TableCellMatchRange> out;
+        rx.FindMatches("foo1 foo23 bar", out);
+        CHECK(ranges_equal(out, FindCellMatches("foo1 foo23 bar", "foo[0-9]+", true, true)));
+
+        const auto bad_exp = TableCellMatcher::Compile("[unclosed", false, true);
+        CHECK_FALSE(bad_exp.has_value());
+        CHECK_FALSE(bad_exp.error().empty());
+    }
+}
+
+TEST_CASE(PREFIX "Sort-only ExtractSingleColumn fast path handles quoted, numeric, UTF-16, and GB18030 pipe rows")
+{
+    SECTION("Quoted delimiters, escaped quotes, empty cells, and numeric column sort")
+    {
+        const std::string csv = "label,amount,note\n"
+                                "\"b,1\",100,first\n"
+                                "\"a\"\"2\",-5.5,second\n"
+                                "c3,,empty_amount\n"
+                                "\"a,0\",20,fourth\n";
+        auto doc_exp = TableDocument::Open(std::make_shared<MemoryTableByteSource>(csv), "sort.csv");
+        REQUIRE(doc_exp.has_value());
+        const auto &doc = *doc_exp;
+
+        std::vector<uint8_t> numeric_flags;
+        doc->CopyNumericColumns(0, 5, numeric_flags);
+        REQUIRE(numeric_flags.size() == 5);
+        CHECK(numeric_flags[0] == 0);
+        CHECK(numeric_flags[1] == 1);
+        CHECK(numeric_flags[2] == 0);
+        CHECK(numeric_flags[3] == 0);
+        CHECK(numeric_flags[4] == 0);
+
+        std::atomic<bool> cancel{false};
+        const auto by_amount_asc =
+            doc->BuildView(TableSortSpec{.column = 1, .ascending = true}, TableFilterSpec{}, cancel);
+        REQUIRE(by_amount_asc.row_indices == std::vector<uint32_t>{1, 3, 0, 2});
+
+        const auto by_amount_desc =
+            doc->BuildView(TableSortSpec{.column = 1, .ascending = false}, TableFilterSpec{}, cancel);
+        REQUIRE(by_amount_desc.row_indices == std::vector<uint32_t>{0, 3, 1, 2});
+
+        // Column 0 unescaped values: "a\"2" (row 1), "a,0" (row 3), "b,1" (row 0), "c3" (row 2)
+        // ASCII '"' (0x22) < ',' (0x2C)
+        const auto by_label_asc =
+            doc->BuildView(TableSortSpec{.column = 0, .ascending = true}, TableFilterSpec{}, cancel);
+        REQUIRE(by_label_asc.row_indices == std::vector<uint32_t>{1, 3, 0, 2});
+    }
+
+    SECTION("UTF-16LE sort-only matches decoded cell values")
+    {
+        const auto utf16 = MakeUTF16Bytes(u"k,v\r\n10,\"z,1\"\r\n2,\"a\"\"0\"\r\n30,m\r\n", false, true);
+        auto doc_exp = TableDocument::Open(std::make_shared<MemoryTableByteSource>(utf16), "u16sort.csv");
+        REQUIRE(doc_exp.has_value());
+        const auto &doc = *doc_exp;
+
+        std::atomic<bool> cancel{false};
+        const auto by_k = doc->BuildView(TableSortSpec{.column = 0, .ascending = true}, TableFilterSpec{}, cancel);
+        REQUIRE(by_k.row_indices == std::vector<uint32_t>{1, 0, 2});
+
+        const auto by_v = doc->BuildView(TableSortSpec{.column = 1, .ascending = true}, TableFilterSpec{}, cancel);
+        REQUIRE(by_v.row_indices == std::vector<uint32_t>{1, 2, 0});
+    }
+
+    SECTION("GB18030 pipe-delimited sort-only does not split on 0x7C multibyte trail byte")
+    {
+        const std::vector<uint8_t> gbk_pipe = {
+            0xD0,
+            0xD5,
+            '|',
+            'n',
+            '\n', // 姓|n
+            0x81,
+            0x7C,
+            '|',
+            '2',
+            '0',
+            '\n',
+            0xB3,
+            0xC7,
+            '|',
+            '5',
+            '\n',
+        };
+        TableDialect dialect;
+        dialect.delimiter = '|';
+        dialect.encoding = TableEncoding::GB18030;
+        dialect.has_header = true;
+        auto doc_exp = TableDocument::Open(std::make_shared<MemoryTableByteSource>(gbk_pipe), "gbk.psv", dialect);
+        REQUIRE(doc_exp.has_value());
+        const auto &doc = *doc_exp;
+
+        std::atomic<bool> cancel{false};
+        const auto sorted = doc->BuildView(TableSortSpec{.column = 1, .ascending = true}, TableFilterSpec{}, cancel);
+        REQUIRE(sorted.row_indices == std::vector<uint32_t>{1, 0});
+    }
+}
+
+TEST_CASE(PREFIX "Raw-row filter prefilter preserves exact semantics for escaped quotes, AfterQuoted, and encodings")
+{
+    SECTION("UTF-8 escaped quotes, quoted delimiter, and AfterQuoted trailing junk")
+    {
+        const std::string csv = "a,b\n"
+                                "\"say \"\"hello\"\"\",ok\n"
+                                "\"foo\"junk,bar\n"
+                                "\"x,y\",z\n";
+        auto doc_exp = TableDocument::Open(std::make_shared<MemoryTableByteSource>(csv), "prefilter.csv");
+        REQUIRE(doc_exp.has_value());
+        const auto &doc = *doc_exp;
+        std::atomic<bool> cancel{false};
+
+        // Raw prefilter candidate passes to full parse, which rejects AfterQuoted "junk".
+        const auto junk_res = doc->BuildView(
+            TableSortSpec{}, TableFilterSpec{.query = "junk", .case_sensitive = false, .is_regex = false}, cancel);
+        CHECK(junk_res.row_indices.empty());
+
+        // Query with quote falls back to full parse and matches unescaped `"hello"`.
+        const auto quote_res = doc->BuildView(
+            TableSortSpec{}, TableFilterSpec{.query = "\"hello\"", .case_sensitive = false, .is_regex = false}, cancel);
+        REQUIRE(quote_res.row_indices == std::vector<uint32_t>{0});
+
+        // Query with delimiter falls back to full parse and matches `"x,y"`.
+        const auto comma_res = doc->BuildView(
+            TableSortSpec{}, TableFilterSpec{.query = "x,y", .case_sensitive = true, .is_regex = false}, cancel);
+        REQUIRE(comma_res.row_indices == std::vector<uint32_t>{2});
+    }
+
+    SECTION("Windows-1252 non-ASCII query falls back to full decode and matches accurately")
+    {
+        const std::vector<uint8_t> cp1252 = {
+            'n', 'a',  'm', 'e', ',',  'c', 'i', 't', 'y', '\n', 'c',  'a',
+            'f', 0xE9, ',', 'M', 0xFC, 'n', 'c', 'h', 'e', 'n',  '\n',
+        };
+        auto doc_exp = TableDocument::Open(std::make_shared<MemoryTableByteSource>(cp1252), "eu.csv");
+        REQUIRE(doc_exp.has_value());
+        const auto &doc = *doc_exp;
+        REQUIRE(doc->Dialect().encoding == TableEncoding::Windows1252);
+
+        std::atomic<bool> cancel{false};
+        const auto res = doc->BuildView(
+            TableSortSpec{}, TableFilterSpec{.query = "café", .case_sensitive = false, .is_regex = false}, cancel);
+        REQUIRE(res.row_indices == std::vector<uint32_t>{0});
+    }
+}
+
+TEST_CASE(PREFIX "Streaming SearchCells preserves display-row order and exact cap in identity and sorted modes")
+{
+    std::string csv = "id,tag\n";
+    for( int i = 0; i < 120; ++i ) {
+        csv += std::to_string(i);
+        csv += ",hit_";
+        csv += std::to_string(i);
+        csv += "_hit\n";
+    }
+    auto doc_exp = TableDocument::Open(std::make_shared<MemoryTableByteSource>(csv), "search.csv");
+    REQUIRE(doc_exp.has_value());
+    const auto &doc = *doc_exp;
+    doc->StartBackgroundIndexing();
+    doc->WaitForBackgroundIndexing();
+
+    std::atomic<bool> cancel{false};
+
+    SECTION("Identity mode caps cleanly at _max_matches and preserves byte offsets")
+    {
+        const auto res = doc->SearchCells("hit", true, false, {}, true, cancel, 5);
+        CHECK_FALSE(res.cancelled);
+        CHECK(res.capped == true);
+        REQUIRE(res.matches.size() == 5);
+        CHECK(res.matches[0].row == 0);
+        CHECK(res.matches[0].col == 1);
+        CHECK(res.matches[0].byte_offset == 0);
+        CHECK(res.matches[1].row == 0);
+        CHECK(res.matches[1].byte_offset == 6);
+        CHECK(res.matches[2].row == 1);
+        CHECK(res.matches[4].row == 2);
+        CHECK(res.matches[4].byte_offset == 0);
+    }
+
+    SECTION("Reverse-sorted mode capped at _max_matches returns smallest display rows in order")
+    {
+        const auto desc_view =
+            doc->BuildView(TableSortSpec{.column = 0, .ascending = false}, TableFilterSpec{}, cancel);
+        REQUIRE(desc_view.row_indices.size() == 120);
+        REQUIRE(desc_view.row_indices[0] == 119);
+        REQUIRE(desc_view.row_indices[1] == 118);
+
+        // Each row has 2 matches ("hit" twice in col 1). Capping at 5 must yield disp rows 0,0,1,1,2
+        // (corresponding to data rows 119, 118, 117 — NOT data rows 0, 1, 2!).
+        const auto res = doc->SearchCells("hit", true, false, desc_view.row_indices, false, cancel, 5);
+        CHECK_FALSE(res.cancelled);
+        CHECK(res.capped == true);
+        REQUIRE(res.matches.size() == 5);
+        CHECK(res.matches[0].row == 0);
+        CHECK(res.matches[0].byte_offset == 0);
+        CHECK(res.matches[1].row == 0);
+        CHECK(res.matches[1].byte_offset == 8); // "hit_119_hit" -> second "hit" at offset 8
+        CHECK(res.matches[2].row == 1);
+        CHECK(res.matches[2].byte_offset == 0);
+        CHECK(res.matches[3].row == 1);
+        CHECK(res.matches[3].byte_offset == 8); // "hit_118_hit"
+        CHECK(res.matches[4].row == 2);
+        CHECK(res.matches[4].byte_offset == 0);
+    }
+}
+
 #undef PREFIX

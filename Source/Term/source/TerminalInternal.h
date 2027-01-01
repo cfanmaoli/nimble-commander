@@ -21,8 +21,19 @@ struct EncodedKeyResult {
     std::optional<GhosttyKittyKeyFlags> kitty_flags;
 };
 
+struct PreparedRenderFrame {
+    bool ok = false;
+    bool reverse_video = false;
+    int64_t viewport_offset = 0;
+    uint64_t total_rows = 0;
+    uint64_t viewport_rows = 0;
+    bool viewport_active = true;
+};
+
 struct TerminalBackendAccess {
     static bool UpdateRenderState(const Terminal &_term, GhosttyRenderState _render_state);
+    static PreparedRenderFrame
+    PrepareRenderFrame(Terminal &_term, GhosttyRenderState _render_state, int64_t _desired_top_row);
     static std::optional<GhosttyKittyKeyFlags> KittyKeyboardFlags(const Terminal &_term) noexcept;
     static std::string EncodeKeyEvent(const Terminal &_term,
                                       GhosttyKeyEvent _event,

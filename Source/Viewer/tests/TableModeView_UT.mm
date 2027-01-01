@@ -819,4 +819,218 @@ TEST_CASE(PREFIX "Handles multiline active search match rendering and tiny canva
     [view cancelBackgroundWork];
 }
 
+TEST_CASE(PREFIX "Renders ASCII glyph-batched cells, numeric alignment, truncation, non-ASCII cache, and highlights")
+{
+    std::string csv = "id,label,unicode,amount\n";
+    for( int i = 0; i < 40; ++i ) {
+        csv += std::to_string(i);
+        csv += ",very_long_ascii_label_to_trigger_ellipsis_truncation_";
+        csv += std::to_string(i);
+        csv += ",北京上海_";
+        csv += std::to_string(i);
+        csv += ",";
+        csv += std::to_string(i * 123);
+        csv += ".45\n";
+    }
+    auto *const view = [[NCViewerTableModeView alloc] initWithFrame:NSMakeRect(0., 0., 520., 320.)
+                                                               file:MakeWindow("/sample/render_mix.csv", csv)
+                                                              theme:g_TableTheme];
+    REQUIRE(view.displayRowCount == 40);
+
+    // Render unfrozen + frozen + search highlight + theme rebuild.
+    RenderTableOffscreen(view);
+    [view setFreezeFirstColumn:true];
+    RenderTableOffscreen(view);
+
+    auto done = std::make_shared<bool>(false);
+    [view setSearchQuery:@"label"
+           caseSensitive:false
+                 isRegex:false
+              completion:^(size_t idx, size_t total, bool /*capped*/, bool invalid, NSString * /*err*/) {
+                CHECK_FALSE(invalid);
+                CHECK(idx == 1);
+                CHECK(total == 40);
+                *done = true;
+              }];
+    REQUIRE(PollUntil(3.0, [&] { return *done; }));
+    RenderTableOffscreen(view);
+    [view themeHasChanged];
+    RenderTableOffscreen(view);
+
+    [view cancelBackgroundWork];
+}
+
+TEST_CASE(PREFIX "Progressive background indexing preserves live search highlights beyond m_SearchScannedRows and "
+                 "rebuilds appearance palette on window attach")
+{
+    struct StagedGate {
+        std::mutex mutex;
+        std::condition_variable cv;
+        uint64_t stage1_block_offset = 0;
+        uint64_t max_allowed_offset = 0;
+        bool reached_stage1 = false;
+        bool release_all = false;
+        bool source_destroyed = false;
+    };
+
+    class StagedTableByteSource final : public TableByteSource
+    {
+    public:
+        StagedTableByteSource(std::string _payload, std::shared_ptr<StagedGate> _gate)
+            : m_Payload(std::move(_payload)), m_Gate(std::move(_gate))
+        {
+        }
+        ~StagedTableByteSource() override
+        {
+            const std::lock_guard<std::mutex> lock{m_Gate->mutex};
+            m_Gate->source_destroyed = true;
+            m_Gate->cv.notify_all();
+        }
+        [[nodiscard]] uint64_t Size() const noexcept override { return m_Payload.size(); }
+        [[nodiscard]] std::expected<size_t, nc::Error> ReadAt(uint64_t _offset, void *_dst, size_t _size) const override
+        {
+            if( _offset >= m_Payload.size() || _size == 0 )
+                return size_t{0};
+
+            size_t capped_size = _size;
+            if( _offset >= m_Gate->stage1_block_offset ) {
+                std::unique_lock<std::mutex> lock{m_Gate->mutex};
+                m_Gate->reached_stage1 = true;
+                m_Gate->cv.notify_all();
+                m_Gate->cv.wait(lock, [&] { return m_Gate->release_all || _offset < m_Gate->max_allowed_offset; });
+                if( !m_Gate->release_all ) {
+                    const uint64_t remaining_budget = m_Gate->max_allowed_offset - _offset;
+                    capped_size = static_cast<size_t>(std::min<uint64_t>(_size, remaining_budget));
+                }
+            }
+
+            const size_t avail = static_cast<size_t>(std::min<uint64_t>(capped_size, m_Payload.size() - _offset));
+            std::memcpy(_dst, m_Payload.data() + _offset, avail);
+            return avail;
+        }
+
+    private:
+        std::string m_Payload;
+        std::shared_ptr<StagedGate> m_Gate;
+    };
+
+    // Build 3000 rows (>300 KiB) where every row contains "needle" so rows 0..998 (initial sync scan)
+    // and rows 1000..2999 (indexed later in background) both match.
+    std::string csv = "id,val\n";
+    csv.reserve(400000);
+    uint64_t row_1000_offset = 0;
+    for( int i = 0; i < 3000; ++i ) {
+        if( i == 999 )
+            row_1000_offset = csv.size();
+        csv += std::to_string(i);
+        csv += ",needle_payload_padding_for_progressive_search_highlight_regression_test_0123456789abcdefghij_";
+        csv += std::to_string(i);
+        csv += "\n";
+    }
+    REQUIRE(row_1000_offset > 0);
+    REQUIRE(row_1000_offset < TableDocument::kInitialSyncScanBytes);
+
+    auto gate = std::make_shared<StagedGate>();
+    gate->stage1_block_offset = row_1000_offset;
+    gate->max_allowed_offset = row_1000_offset;
+
+    const auto capture_canvas_png = [](NCViewerTableModeView *_v) -> NSData * {
+        [_v layoutSubtreeIfNeeded];
+        NSView *const canvas = _v.gridCanvas;
+        REQUIRE(canvas != nil);
+        NSBitmapImageRep *const rep = [canvas bitmapImageRepForCachingDisplayInRect:canvas.bounds];
+        REQUIRE(rep != nil);
+        [canvas cacheDisplayInRect:canvas.bounds toBitmapImageRep:rep];
+        return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    };
+
+    @autoreleasepool {
+        auto src = std::make_shared<StagedTableByteSource>(csv, gate);
+        auto *const view = [[NCViewerTableModeView alloc] initWithFrame:NSMakeRect(0., 0., 520., 300.)
+                                                                 source:std::move(src)
+                                                           filenameHint:"progressive.csv"
+                                                                  theme:g_TableTheme];
+
+        // Attach to a window with an explicit dark appearance to verify viewDidMoveToWindow palette rebuild.
+        NSWindow *const host_window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0., 0., 520., 300.)
+                                                                  styleMask:NSWindowStyleMaskTitled
+                                                                    backing:NSBackingStoreBuffered
+                                                                      defer:NO];
+        host_window.releasedWhenClosed = NO;
+        host_window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        host_window.contentView = view;
+        [view layoutSubtreeIfNeeded];
+
+        // Wait until background indexer hits Stage 1 barrier right after initial 999 data rows.
+        {
+            std::unique_lock<std::mutex> lock{gate->mutex};
+            REQUIRE(gate->cv.wait_for(lock, std::chrono::seconds{5}, [&] { return gate->reached_stage1; }));
+        }
+        const uint64_t initial_rows = view.displayRowCount;
+        REQUIRE(initial_rows == 999);
+
+        // Run search while only initial 999 rows are indexed -> m_SearchComplete becomes true with 999 scanned rows.
+        auto search_done = std::make_shared<bool>(false);
+        auto search_total = std::make_shared<size_t>(0);
+        [view setSearchQuery:@"needle"
+               caseSensitive:false
+                     isRegex:false
+                  completion:^(size_t /*idx*/, size_t total, bool capped, bool invalid, NSString * /*err*/) {
+                    CHECK_FALSE(invalid);
+                    CHECK_FALSE(capped);
+                    *search_total = total;
+                    *search_done = true;
+                  }];
+        REQUIRE(PollUntil(3.0, [&] { return *search_done; }));
+        CHECK(*search_total == initial_rows);
+
+        // Advance background indexing incrementally without reaching EOF so progress flushes (>1200 rows)
+        // while _prog.complete remains false (so final re-search has NOT run yet).
+        const uint64_t stop_before_eof = csv.size() - 8192;
+        REQUIRE(PollUntil(5.0, [&] {
+            if( view.displayRowCount > 1200 )
+                return true;
+            const std::lock_guard<std::mutex> lock{gate->mutex};
+            if( gate->max_allowed_offset < stop_before_eof ) {
+                gate->max_allowed_offset = std::min<uint64_t>(gate->max_allowed_offset + 4096, stop_before_eof);
+                gate->cv.notify_all();
+            }
+            return false;
+        }));
+        REQUIRE(view.displayRowCount > 1200);
+        REQUIRE(view.displayRowCount < 3000);
+
+        // Scroll to newly indexed row 1150 (>= m_SearchScannedRows == 999): live matcher must highlight it!
+        [view scrollToRow:1150];
+        NSData *const highlighted_png = capture_canvas_png(view);
+        REQUIRE(highlighted_png != nil);
+
+        [view clearSearch];
+        NSData *const unhighlighted_png = capture_canvas_png(view);
+        REQUIRE(unhighlighted_png != nil);
+        CHECK_FALSE([highlighted_png isEqualToData:unhighlighted_png]);
+
+        // Switch appearance on the attached window: canvas palette must rebuild for Aqua and render differently from
+        // DarkAqua.
+        host_window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        NSData *const light_png = capture_canvas_png(view);
+        REQUIRE(light_png != nil);
+        CHECK_FALSE([unhighlighted_png isEqualToData:light_png]);
+
+        [view cancelBackgroundWork];
+        host_window.contentView = nil;
+        [host_window close];
+        {
+            const std::lock_guard<std::mutex> lock{gate->mutex};
+            gate->release_all = true;
+            gate->cv.notify_all();
+        }
+    }
+
+    {
+        std::unique_lock<std::mutex> lock{gate->mutex};
+        REQUIRE(gate->cv.wait_for(lock, std::chrono::seconds{5}, [&] { return gate->source_destroyed; }));
+    }
+}
+
 #undef PREFIX

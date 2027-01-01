@@ -1,12 +1,15 @@
 // Copyright (C) 2024-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Viewer/Highlighting/Highlighter.h>
 
+#include <Base/algo.h>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <fmt/format.h>
 #include <memory>
+#include <mutex>
 #include <nc_ripgrep.h>
+#include <pthread.h>
 #include <stdexcept>
 #include <tree_sitter/nc_ts_pack.h>
 
@@ -224,6 +227,73 @@ struct HighlightSpan {
     Style style = Style::Default;
 };
 
+struct ThreadLocalTSState {
+    TSParser *parser = nullptr;
+    TSQueryCursor *cursor = nullptr;
+    const TSLanguage *language = nullptr;
+
+    ~ThreadLocalTSState()
+    {
+        if( cursor != nullptr )
+            ts_query_cursor_delete(cursor);
+        if( parser != nullptr )
+            ts_parser_delete(parser);
+    }
+
+    TSParser *AcquireParser(const TSLanguage *_lang) noexcept
+    {
+        if( parser == nullptr ) {
+            parser = ts_parser_new();
+            if( parser == nullptr )
+                return nullptr;
+        }
+        if( language != _lang ) {
+            if( !ts_parser_set_language(parser, _lang) ) {
+                language = nullptr;
+                return nullptr;
+            }
+            language = _lang;
+        }
+        else {
+            ts_parser_reset(parser);
+        }
+        return parser;
+    }
+
+    TSQueryCursor *AcquireCursor() noexcept
+    {
+        if( cursor == nullptr )
+            cursor = ts_query_cursor_new();
+        return cursor;
+    }
+};
+
+void DestroyThreadLocalTSState(void *_ptr) noexcept
+{
+    delete static_cast<ThreadLocalTSState *>(_ptr);
+}
+
+ThreadLocalTSState *GetThreadLocalTSState() noexcept
+{
+    static std::once_flag init_flag;
+    static pthread_key_t key{};
+    static bool key_ready = false;
+    std::call_once(init_flag, [] { key_ready = (pthread_key_create(&key, &DestroyThreadLocalTSState) == 0); });
+    if( !key_ready )
+        return nullptr;
+    auto *state = static_cast<ThreadLocalTSState *>(pthread_getspecific(key));
+    if( state == nullptr ) {
+        state = new(std::nothrow) ThreadLocalTSState();
+        if( state == nullptr )
+            return nullptr;
+        if( pthread_setspecific(key, state) != 0 ) {
+            delete state;
+            return nullptr;
+        }
+    }
+    return state;
+}
+
 } // namespace
 
 struct Highlighter::Impl {
@@ -355,16 +425,16 @@ std::vector<Style> Highlighter::Highlight(std::string_view _text) const
     const std::string_view effective_text =
         MaskOverlongLines(parse_slice, masked_buf) ? std::string_view{masked_buf} : parse_slice;
 
-    TSParser *const parser = ts_parser_new();
+    ThreadLocalTSState *const tl_ts = GetThreadLocalTSState();
+    if( tl_ts == nullptr )
+        return styles;
+    TSParser *const parser = tl_ts->AcquireParser(m_Impl->language);
     if( parser == nullptr )
         return styles;
-    if( !ts_parser_set_language(parser, m_Impl->language) ) {
-        ts_parser_delete(parser);
-        return styles;
-    }
 
     DeadlineState dl{.deadline = std::chrono::steady_clock::now() + kHighlightTimeout};
     g_ActiveDeadline = &dl;
+    const auto clear_deadline = at_scope_end([&] { g_ActiveDeadline = nullptr; });
 
     ReadContext read_ctx{.data = effective_text.data(), .len = effective_text.size()};
     const TSInput input{
@@ -379,18 +449,14 @@ std::vector<Style> Highlighter::Highlight(std::string_view _text) const
     };
 
     TSTree *const tree = ts_parser_parse_with_options(parser, nullptr, input, parse_opts);
-    ts_parser_delete(parser);
-    if( tree == nullptr ) {
-        g_ActiveDeadline = nullptr;
+    ts_parser_reset(parser);
+    if( tree == nullptr )
         return styles;
-    }
+    const auto delete_tree = at_scope_end([tree] { ts_tree_delete(tree); });
 
-    TSQueryCursor *const cursor = ts_query_cursor_new();
-    if( cursor == nullptr ) {
-        g_ActiveDeadline = nullptr;
-        ts_tree_delete(tree);
+    TSQueryCursor *const cursor = tl_ts->AcquireCursor();
+    if( cursor == nullptr )
         return styles;
-    }
 
     ts_query_cursor_set_match_limit(cursor, kQueryMatchLimit);
     const TSQueryCursorOptions cursor_opts{
@@ -427,10 +493,6 @@ std::vector<Style> Highlighter::Highlight(std::string_view _text) const
             }
         }
     }
-
-    g_ActiveDeadline = nullptr;
-    ts_query_cursor_delete(cursor);
-    ts_tree_delete(tree);
 
     // Paint broader parent spans first, then narrower child spans; for identical spans, later patterns win.
     std::ranges::sort(spans, [](const HighlightSpan &_a, const HighlightSpan &_b) {

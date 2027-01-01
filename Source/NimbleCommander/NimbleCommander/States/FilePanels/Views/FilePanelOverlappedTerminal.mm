@@ -347,6 +347,7 @@ private:
     std::function<void()> m_OnShellDied;
     std::mutex m_PromptSnapshotLock;
     Terminal::PromptLineSnapshot m_PromptSnapshot;
+    std::atomic_bool m_PromptSnapshotDirty;
     PromptChDirState m_PromptSync;
     std::atomic_bool m_PendingOutputRefresh;
 }
@@ -359,6 +360,7 @@ private:
     self = [super initWithFrame:frameRect];
     if( self ) {
         m_PendingOutputRefresh = false;
+        m_PromptSnapshotDirty = false;
         m_InitalWD = nc::base::CommonPaths::Home();
         __weak FilePanelOverlappedTerminal *weak_self = self;
 
@@ -385,6 +387,8 @@ private:
                 return;
             const std::string_view input{reinterpret_cast<const char *>(_bytes.data()), _bytes.size()};
             if( !input.empty() ) {
+                // Flush any deferred prompt snapshot before user input mutates the prompt line.
+                [me capturePromptLineSnapshotIfDirtyAndIdle];
                 const bool in_shell = me->m_Task->State() == ShellTask::TaskState::Shell;
                 const bool idle_prompt =
                     (in_shell && (input == "\x03" || input == "\x0c")) && me->m_Task->IsAtIdlePrompt();
@@ -407,8 +411,8 @@ private:
                     dispatch_to_main_queue([weak_self] {
                         if( FilePanelOverlappedTerminal *const me = weak_self ) {
                             me->m_PendingOutputRefresh.store(false, std::memory_order_seq_cst);
-                            [me->m_TermScrollView.view.fpsDrawer invalidate];
-                            [me->m_TermScrollView.view adjustSizes:false];
+                            [me capturePromptLineSnapshotIfDirtyAndIdle];
+                            [me->m_TermScrollView.view scheduleOutputRefresh];
                         }
                     });
                 }
@@ -517,6 +521,20 @@ private:
     m_HintLabel.stringValue = _hint;
 }
 
+- (void)capturePromptLineSnapshotIfDirtyAndIdle
+{
+    if( !m_Task || !m_TermScrollView )
+        return;
+    if( !m_PromptSnapshotDirty.exchange(false, std::memory_order_acq_rel) )
+        return;
+    if( !m_PromptSync.HasUserInputSincePrompt() && !m_PromptSync.IsChDirInProgress() &&
+        m_Task->State() == ShellTask::TaskState::Shell ) {
+        auto snap = m_TermScrollView.terminal.CapturePromptLineTail();
+        const std::lock_guard lock{m_PromptSnapshotLock};
+        m_PromptSnapshot = std::move(snap);
+    }
+}
+
 - (void)onChildOutput:(std::span<const std::byte>)_data
 {
     dispatch_assert_background_queue();
@@ -525,9 +543,7 @@ private:
     term.Feed(_data);
     if( !m_PromptSync.HasUserInputSincePrompt() && !m_PromptSync.IsChDirInProgress() &&
         m_Task->State() == ShellTask::TaskState::Shell ) {
-        auto snap = term.CapturePromptLineTail();
-        const std::lock_guard lock{m_PromptSnapshotLock};
-        m_PromptSnapshot = std::move(snap);
+        m_PromptSnapshotDirty.store(true, std::memory_order_release);
     }
 
     if( !term.IsRenderHeld() && !m_PendingOutputRefresh.exchange(true, std::memory_order_seq_cst) ) {
@@ -535,8 +551,8 @@ private:
         dispatch_to_main_queue([weak_self] {
             if( FilePanelOverlappedTerminal *const me = weak_self ) {
                 me->m_PendingOutputRefresh.store(false, std::memory_order_seq_cst);
-                [me->m_TermScrollView.view.fpsDrawer invalidate];
-                [me->m_TermScrollView.view adjustSizes:false];
+                [me capturePromptLineSnapshotIfDirtyAndIdle];
+                [me->m_TermScrollView.view scheduleOutputRefresh];
             }
         });
     }
@@ -587,6 +603,7 @@ private:
 
 - (void)guessWhereCommandLineIs
 {
+    m_PromptSnapshotDirty.store(false, std::memory_order_release);
     auto snap = m_TermScrollView.terminal.CapturePromptLineTail();
     const std::lock_guard lock{m_PromptSnapshotLock};
     m_PromptSnapshot = std::move(snap);
@@ -641,6 +658,7 @@ private:
 
 - (bool)matchesPromptLineSnapshot
 {
+    [self capturePromptLineSnapshotIfDirtyAndIdle];
     Terminal::PromptLineSnapshot snapshot;
     {
         const std::lock_guard lock{m_PromptSnapshotLock};
@@ -705,6 +723,7 @@ private:
     auto esc = Task::EscapeShellFeed(_input);
     if( !esc.empty() ) {
         esc += ' ';
+        [self capturePromptLineSnapshotIfDirtyAndIdle];
         m_PromptSync.RecordUserInput(esc, true, false);
         m_Task->WriteChildInput(esc);
     }

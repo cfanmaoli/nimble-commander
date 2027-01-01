@@ -1,7 +1,6 @@
 // Copyright (C) 2019-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "TextModeFrame.h"
 #include <Base/algo.h>
-#include <Utility/CharInfo.h>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -30,17 +29,15 @@ TextModeFrame::TextModeFrame(const Source &_source)
     const int *const byte_offsets = m_WorkingSet->CharactersByteOffsets();
 
     const double effective_wrap = std::max(_source.wrapping_width, monospace_width);
-    const auto starts_and_lengths =
-        SplitStringIntoLines(raw_chars, raw_len, effective_wrap, monospace_width, tab_width);
-    m_Lines.reserve(starts_and_lengths.size());
-    for( const auto &[start, len] : starts_and_lengths ) {
+    const auto split = SplitStringIntoLinesWithWidest(raw_chars, raw_len, effective_wrap, monospace_width, tab_width);
+    m_Lines.reserve(split.lines.size());
+    for( const auto &[start, len] : split.lines ) {
         m_Lines.emplace_back(start, len, byte_offsets[start], byte_offsets[start + len] - byte_offsets[start], nullptr);
     }
 
-    // Measure exact typographic width only for top candidate widest lines (or all lines when small),
-    // instead of eagerly shaping thousands of off-screen CTLineRefs on construction.
+    // Measure exact typographic width only for top-8 widest candidate lines tracked during line splitting
+    // (or all lines when small), avoiding both eager CTLine creation and a second character scan.
     double max_width = 0.0;
-    const int tab_spaces = std::max(1, _source.tab_spaces);
     if( !m_Lines.empty() ) {
         if( m_Lines.size() <= 64 ) {
             for( int i = 0; i < static_cast<int>(m_Lines.size()); ++i ) {
@@ -50,40 +47,10 @@ TextModeFrame::TextModeFrame(const Source &_source)
             }
         }
         else {
-            // Find top-8 candidate widest lines by visual column estimate (skipping combining marks
-            // and using exact integer tab columns) and measure them with CoreText.
-            struct Candidate {
-                int est_cols = -1;
-                int index = -1;
-            };
-            std::array<Candidate, 8> top{};
-            for( int i = 0; i < static_cast<int>(m_Lines.size()); ++i ) {
-                const auto &ln = m_Lines[i];
-                const int end = ln.UniCharsEnd();
-                int cols = 0;
-                for( int c_idx = ln.UniCharsStart(); c_idx < end; ++c_idx ) {
-                    const char16_t c = raw_chars[c_idx];
-                    if( c == 0x0A || c == 0x0D )
-                        continue;
-                    if( c == 0x09 )
-                        cols += tab_spaces - (cols % tab_spaces);
-                    else if( c < 0x0080 )
-                        cols += 1;
-                    else if( utility::CharInfo::IsUnicodeCombiningCharacter(c) )
-                        continue;
-                    else
-                        cols += (utility::CharInfo::WCWidthMin1(c) == 1 ? 1 : 2);
-                }
-                if( cols > top.back().est_cols ) {
-                    top.back() = {.est_cols = cols, .index = i};
-                    std::ranges::sort(top,
-                                      [](const Candidate &a, const Candidate &b) { return a.est_cols > b.est_cols; });
-                }
-            }
-            for( const auto &cand : top ) {
-                if( cand.index < 0 )
+            for( const int line_idx : split.widest_line_indices ) {
+                if( line_idx < 0 || line_idx >= static_cast<int>(m_Lines.size()) )
                     continue;
-                const auto ctline = MaterializeLine(cand.index);
+                const auto ctline = MaterializeLine(line_idx);
                 const double w = CTLineGetTypographicBounds(ctline.get(), nullptr, nullptr, nullptr);
                 max_width = std::max(max_width, w);
             }

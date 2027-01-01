@@ -1,6 +1,7 @@
 // Copyright (C) 2019-2021 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
+#include <array>
 #include <vector>
 #include <stdint.h>
 #include <CoreText/CoreText.h>
@@ -8,6 +9,12 @@
 namespace nc::viewer {
 
 class TextModeIndexedTextLine;
+
+/**
+ * Returns the index of the first character that CleanUnicodeControlSymbols() would replace,
+ * or -1 if the buffer is already clean (enabling zero-copy sharing).
+ */
+[[nodiscard]] int FindFirstControlSymbolToClean(const char16_t *_characters, int _characters_length) noexcept;
 
 /**
  * Replaces control symbols with _replacement or spaces (' ' = 0x20) by default.
@@ -19,6 +26,20 @@ void CleanUnicodeControlSymbols(char16_t *_characters, int _characters_length, c
  * Creates an immutable paragraph style with settings to have a regular grid of specified tabs.
  */
 CTParagraphStyleRef CreateParagraphStyleWithRegularTabs(double _tab_width);
+
+struct SplitLinesResult {
+    std::vector<std::pair<int, int>> lines;
+    std::array<int, 8> widest_line_indices = {-1, -1, -1, -1, -1, -1, -1, -1};
+};
+
+/**
+ * Splits UTF-16 text into lines and tracks the top-8 widest candidate line indices in a single pass.
+ */
+[[nodiscard]] SplitLinesResult SplitStringIntoLinesWithWidest(const char16_t *_characters,
+                                                              int _characters_number,
+                                                              double _wrapping_width,
+                                                              double _monospace_width,
+                                                              double _tab_width);
 
 /**
  * Returns a vector of pairs, each pair is (begin_index, chars_length)

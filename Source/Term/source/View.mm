@@ -16,9 +16,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <memory_resource>
+#include <utility>
 #include <vector>
 
 using namespace nc;
@@ -88,6 +90,8 @@ struct CellRenderInfo {
     uint32_t codepoint = 0;
     uint32_t grapheme_len = 0;
     uint32_t grapheme_offset = 0;
+    // Populated for grapheme cells and non-ASCII single-codepoint cells (codepoint >= 0x80).
+    // ASCII (< 0x80) is never double-wide and empty/spacer cells (codepoint == 0) are gated by has_text.
     GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
     GhosttyStyle style{};
     GhosttyColorRgb bg_rgb{};
@@ -234,6 +238,40 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 
 } // namespace
 
+@interface NCTermView ()
+- (void)onFPSLimitedFrame;
+@end
+
+@interface NCTermFrameTrigger : NSView
+- (instancetype)initWithOwner:(NCTermView *)_owner;
+@end
+
+@implementation NCTermFrameTrigger {
+    __weak NCTermView *m_Owner;
+}
+
+- (instancetype)initWithOwner:(NCTermView *)_owner
+{
+    self = [super initWithFrame:NSZeroRect];
+    if( self ) {
+        m_Owner = _owner;
+    }
+    return self;
+}
+
+- (void)setNeedsDisplay:(BOOL)_flag
+{
+    if( _flag )
+        [m_Owner onFPSLimitedFrame];
+}
+
+- (void)setNeedsDisplay
+{
+    [m_Owner onFPSLimitedFrame];
+}
+
+@end
+
 @implementation NCTermView {
     Terminal *m_Terminal;
     InputTranslator *m_InputTranslator;
@@ -251,7 +289,21 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     bool m_HasVisibleBlinkingSpaces;
     CursorMode m_DefaultCursorMode;
 
+    NCTermFrameTrigger *m_FrameTrigger;
     FPSLimitedDrawer *m_FPS;
+    std::atomic_bool m_PendingAdjustSizes;
+    bool m_PendingBlinkTick;
+    bool m_NeedsFullRedraw;
+    bool m_HasRenderedFrame;
+    bool m_HasPreparedFrame;
+    int64_t m_PreparedDesiredRow;
+    PreparedRenderFrame m_PreparedFrame;
+    int64_t m_LastViewportOffset;
+    bool m_LastReverseVideo;
+    GhosttyRenderStateCursor m_LastCursor;
+    std::vector<CellRenderInfo> m_RowCellsBuf;
+    std::vector<uint32_t> m_RowGraphemesBuf;
+
     NSSize m_IntrinsicSize;
     utility::BlinkScheduler m_BlinkScheduler;
     NSFont *m_Font;
@@ -301,6 +353,15 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         m_CursorShouldBlink = false;
         m_TerminalCursorBlinking = true;
         m_HasVisibleBlinkingSpaces = false;
+        m_PendingAdjustSizes.store(false, std::memory_order_relaxed);
+        m_PendingBlinkTick = false;
+        m_NeedsFullRedraw = true;
+        m_HasRenderedFrame = false;
+        m_HasPreparedFrame = false;
+        m_PreparedDesiredRow = 0;
+        m_LastViewportOffset = 0;
+        m_LastReverseVideo = false;
+        m_LastCursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
         m_ForwardedMouseButtons = 0;
         m_SettingsNotificationTicket = 0;
         m_DefaultCursorMode = CursorMode::BlinkingBlock;
@@ -315,11 +376,13 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         __weak NCTermView *weak_self = self;
         m_BlinkScheduler = utility::BlinkScheduler([weak_self] {
             if( const auto me = weak_self ) {
+                me->m_PendingBlinkTick = true;
                 [me->m_FPS invalidate];
             }
         });
         m_LastScreenFullHeight = 0;
-        m_FPS = [[FPSLimitedDrawer alloc] initWithView:self];
+        m_FrameTrigger = [[NCTermFrameTrigger alloc] initWithOwner:self];
+        m_FPS = [[FPSLimitedDrawer alloc] initWithView:m_FrameTrigger];
         m_FPS.fps = 60;
         m_IntrinsicSize = NSMakeSize(NSViewNoIntrinsicMetric, frame.size.height);
         self.settings = DefaultSettings::SharedDefaultSettings();
@@ -419,6 +482,9 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 {
     m_Terminal = _terminal;
     m_ForwardedMouseButtons = 0;
+    m_NeedsFullRedraw = true;
+    m_HasRenderedFrame = false;
+    m_HasPreparedFrame = false;
     if( m_InputTranslator )
         m_InputTranslator->AttachToTerminal(m_Terminal);
     [self syncThemeToTerminal];
@@ -484,8 +550,11 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         !had_marked_text && ((mods & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) != 0);
 
     if( bypass_ime ) {
-        if( m_Terminal )
+        if( m_Terminal && m_Terminal->HasSelection() ) {
             m_Terminal->ClearSelection();
+            m_NeedsFullRedraw = true;
+            m_HasPreparedFrame = false;
+        }
         m_InputTranslator->ProcessKeyDown(event);
         if( m_Terminal )
             m_Terminal->ScrollViewportBottom();
@@ -505,14 +574,19 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
             m_Terminal->ScrollViewportBottom();
         }
         [self scrollToBottom];
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         [self setNeedsDisplay:YES];
         return;
     }
 
     // 2. IME committed text via insertText:replacementRange:.
     if( m_KeyTextAccumulator.count > 0 ) {
-        if( m_Terminal )
+        if( m_Terminal && m_Terminal->HasSelection() ) {
             m_Terminal->ClearSelection();
+            m_NeedsFullRedraw = true;
+            m_HasPreparedFrame = false;
+        }
 
         // When not finishing an IME composition and the committed string is a plain single ASCII
         // character matching the event, let ProcessKeyDown handle it so Kitty keyboard protocol and
@@ -540,21 +614,29 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         if( m_Terminal )
             m_Terminal->ScrollViewportBottom();
         [self scrollToBottom];
-        if( had_marked_text )
+        if( had_marked_text ) {
+            m_NeedsFullRedraw = true;
+            m_HasPreparedFrame = false;
             [self setNeedsDisplay:YES];
+        }
         return;
     }
 
     // 3. IME canceled or cleared active preedit (e.g. Escape or Backspace on last preedit char).
     if( had_marked_text ) {
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         [self setNeedsDisplay:YES];
         return;
     }
 
     // 4. Non-text / control / navigation / function key (Enter, Tab, Arrows, F1-F12, Backspace, Escape).
     NSString *const character = event.charactersIgnoringModifiers;
-    if( character.length == 1 && m_Terminal )
+    if( character.length == 1 && m_Terminal && m_Terminal->HasSelection() ) {
         m_Terminal->ClearSelection();
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
+    }
 
     m_InputTranslator->ProcessKeyDown(event);
     if( m_Terminal )
@@ -584,6 +666,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     m_MarkedSelectedRange = NSMakeRange(0, 0);
 
     if( ![plain isKindOfClass:NSString.class] || plain.length == 0 ) {
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         [self setNeedsDisplay:YES];
         return;
     }
@@ -601,6 +685,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( m_Terminal )
         m_Terminal->ScrollViewportBottom();
     [self scrollToBottom];
+    m_NeedsFullRedraw = true;
+    m_HasPreparedFrame = false;
     [self setNeedsDisplay:YES];
 }
 
@@ -616,6 +702,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         [m_MarkedText.mutableString setString:@""];
 
     m_MarkedSelectedRange = selectedRange;
+    m_NeedsFullRedraw = true;
+    m_HasPreparedFrame = false;
     [self setNeedsDisplay:YES];
 }
 
@@ -624,6 +712,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( m_MarkedText.length > 0 ) {
         [m_MarkedText.mutableString setString:@""];
         m_MarkedSelectedRange = NSMakeRange(0, 0);
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         [self setNeedsDisplay:YES];
     }
 }
@@ -693,7 +783,141 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( !m_Terminal )
         return 0;
 
-    return m_Terminal->Height() + static_cast<int>(m_Terminal->ScrollbackRows());
+    return static_cast<int>(m_Terminal->TotalRows());
+}
+
+- (void)scheduleOutputRefresh
+{
+    m_PendingAdjustSizes.store(true, std::memory_order_release);
+    [m_FPS invalidate];
+}
+
+- (void)onFPSLimitedFrame
+{
+    const bool do_adjust = m_PendingAdjustSizes.exchange(false, std::memory_order_acq_rel);
+    const bool blink_tick = std::exchange(m_PendingBlinkTick, false);
+
+    if( do_adjust )
+        [self adjustSizes:false];
+
+    if( !m_Terminal || !m_RenderState || !m_RowIterator || !m_RowCells ) {
+        m_HasPreparedFrame = false;
+        m_NeedsFullRedraw = true;
+        [self setNeedsDisplay:YES];
+        return;
+    }
+
+    const double font_height = m_FontCache->Height();
+    const double font_width = m_FontCache->Width();
+    if( font_height <= 0.0 || font_width <= 0.0 ) {
+        m_HasPreparedFrame = false;
+        m_NeedsFullRedraw = true;
+        [self setNeedsDisplay:YES];
+        return;
+    }
+
+    const int64_t desired_row = static_cast<int64_t>(std::floor(self.visibleRect.origin.y / font_height));
+    const auto prep = TerminalBackendAccess::PrepareRenderFrame(*m_Terminal, m_RenderState, desired_row);
+    if( !prep.ok ) {
+        m_HasPreparedFrame = false;
+        m_NeedsFullRedraw = true;
+        [self setNeedsDisplay:YES];
+        return;
+    }
+
+    m_PreparedFrame = prep;
+    m_PreparedDesiredRow = desired_row;
+    m_HasPreparedFrame = true;
+
+    GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
+    ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
+
+    auto cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+    ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
+
+    const bool scroll_changed = !m_HasRenderedFrame || (prep.viewport_offset != m_LastViewportOffset) ||
+                                (prep.reverse_video != m_LastReverseVideo);
+    const bool cursor_changed =
+        !m_HasRenderedFrame || (cursor.visible != m_LastCursor.visible) ||
+        (cursor.viewport_has_value != m_LastCursor.viewport_has_value) ||
+        (cursor.viewport_has_value &&
+         (cursor.viewport_x != m_LastCursor.viewport_x || cursor.viewport_y != m_LastCursor.viewport_y ||
+          cursor.visual_style != m_LastCursor.visual_style || cursor.blinking != m_LastCursor.blinking));
+
+    const bool need_full = m_NeedsFullRedraw || scroll_changed || (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL) ||
+                           (m_MarkedText.length > 0) || (blink_tick && m_HasVisibleBlinkingSpaces);
+
+    if( need_full ) {
+        const NSRect vis = self.visibleRect;
+        if( !NSIsEmptyRect(vis) )
+            [self setNeedsDisplayInRect:vis];
+        else
+            [self setNeedsDisplay:YES];
+        return;
+    }
+
+    bool invalidated_any = false;
+    const double view_w = self.bounds.size.width;
+    if( dirty == GHOSTTY_RENDER_STATE_DIRTY_PARTIAL &&
+        ghostty_render_state_get(m_RenderState,
+                                 GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
+                                 static_cast<void *>(&m_RowIterator)) == GHOSTTY_SUCCESS ) {
+        uint16_t raw_idx = 0;
+        bool has_run = false;
+        int64_t run_start = 0;
+        int64_t run_end = 0;
+        while( ghostty_render_state_row_iterator_next_dirty(m_RowIterator, &raw_idx) ) {
+            int32_t vy = 0;
+            ghostty_render_state_row_get(m_RowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &vy);
+            const int64_t abs_y = prep.viewport_offset + static_cast<int64_t>(vy);
+            if( abs_y < 0 )
+                continue;
+            if( !has_run ) {
+                has_run = true;
+                run_start = abs_y;
+                run_end = abs_y;
+            }
+            else if( abs_y == run_end + 1 ) {
+                run_end = abs_y;
+            }
+            else {
+                [self setNeedsDisplayInRect:NSMakeRect(0.0,
+                                                       static_cast<double>(run_start) * font_height,
+                                                       view_w,
+                                                       static_cast<double>(run_end - run_start + 1) * font_height)];
+                invalidated_any = true;
+                run_start = abs_y;
+                run_end = abs_y;
+            }
+        }
+        if( has_run ) {
+            [self setNeedsDisplayInRect:NSMakeRect(0.0,
+                                                   static_cast<double>(run_start) * font_height,
+                                                   view_w,
+                                                   static_cast<double>(run_end - run_start + 1) * font_height)];
+            invalidated_any = true;
+        }
+    }
+
+    if( cursor_changed || blink_tick ) {
+        if( m_HasRenderedFrame && m_LastCursor.visible && m_LastCursor.viewport_has_value ) {
+            const double ox = std::max(0.0, static_cast<double>(m_LastCursor.viewport_x) * font_width - 2.0);
+            const double oy =
+                static_cast<double>(m_LastViewportOffset + static_cast<int64_t>(m_LastCursor.viewport_y)) * font_height;
+            [self setNeedsDisplayInRect:NSMakeRect(ox, oy, font_width * 2.0 + 4.0, font_height)];
+            invalidated_any = true;
+        }
+        if( cursor.visible && cursor.viewport_has_value ) {
+            const double nx = std::max(0.0, static_cast<double>(cursor.viewport_x) * font_width - 2.0);
+            const double ny =
+                static_cast<double>(prep.viewport_offset + static_cast<int64_t>(cursor.viewport_y)) * font_height;
+            [self setNeedsDisplayInRect:NSMakeRect(nx, ny, font_width * 2.0 + 4.0, font_height)];
+            invalidated_any = true;
+        }
+    }
+
+    if( !invalidated_any )
+        m_HasPreparedFrame = false;
 }
 
 - (bool)isScrolledToBottom
@@ -721,6 +945,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     const auto full_lines_height_px = full_lines_height * m_FontCache->Height();
     if( _mandatory || std::abs(m_IntrinsicSize.height - full_lines_height_px) > 0.01 ) {
         m_IntrinsicSize = NSMakeSize(NSViewNoIntrinsicMetric, full_lines_height_px);
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         [self invalidateIntrinsicContentSize];
         [self.enclosingScrollView.contentView layoutSubtreeIfNeeded];
     }
@@ -752,54 +978,64 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     CGContextSaveGState(context);
     auto restore_gstate = at_scope_end([=] { CGContextRestoreGState(context); });
 
-    const bool reverse_video = m_Terminal ? m_Terminal->VideoReverse() : false;
-    CGColorRef default_bg =
-        m_Colors.GetSpecialColor(reverse_video ? ColorMap::Special::Foreground : ColorMap::Special::Background);
-    CGColorRef default_fg =
-        m_Colors.GetSpecialColor(reverse_video ? ColorMap::Special::Background : ColorMap::Special::Foreground);
+    const auto fill_fallback_bg = [&](bool _reverse) {
+        const CGColorRef fallback_bg =
+            m_Colors.GetSpecialColor(_reverse ? ColorMap::Special::Foreground : ColorMap::Special::Background);
+        CGContextSetFillColorWithColor(context, fallback_bg);
+        CGContextFillRect(context, NSRectToCGRect(dirtyRect));
+    };
 
-    CGContextSetFillColorWithColor(context, default_bg);
-    CGContextFillRect(context, NSRectToCGRect(dirtyRect));
-
-    if( !m_Terminal || !m_RenderState || !m_RowIterator || !m_RowCells )
+    if( !m_Terminal || !m_RenderState || !m_RowIterator || !m_RowCells ) {
+        fill_fallback_bg(false);
         return;
+    }
 
     const double font_height = m_FontCache->Height();
     const double font_width = m_FontCache->Width();
-    if( font_height <= 0.0 || font_width <= 0.0 )
+    if( font_height <= 0.0 || font_width <= 0.0 ) {
+        fill_fallback_bg(false);
         return;
-
-    // Sync libghostty-vt viewport with NSScrollView's visible top row
-    auto sb = m_Terminal->GetScrollbar();
-    const uint64_t bsl = sb.total > sb.len ? (sb.total - sb.len) : 0;
-    const int64_t desired_row = std::clamp<int64_t>(
-        static_cast<int64_t>(std::floor(self.visibleRect.origin.y / font_height)), 0, static_cast<int64_t>(bsl));
-    if( static_cast<uint64_t>(desired_row) >= bsl ) {
-        if( !sb.viewport_active )
-            m_Terminal->ScrollViewportBottom();
     }
-    else if( static_cast<uint64_t>(desired_row) != sb.offset ) {
-        m_Terminal->ScrollViewportRow(static_cast<size_t>(desired_row));
-    }
-    sb = m_Terminal->GetScrollbar();
-    const int64_t viewport_offset = static_cast<int64_t>(sb.offset);
 
-    if( !TerminalBackendAccess::UpdateRenderState(*m_Terminal, m_RenderState) )
+    const NSRect vis_rect = self.visibleRect;
+    const NSRect effective_vis = !NSIsEmptyRect(vis_rect) ? vis_rect : self.bounds;
+    const int64_t desired_row = static_cast<int64_t>(std::floor(effective_vis.origin.y / font_height));
+    const bool used_prepared_frame = m_HasPreparedFrame && (m_PreparedDesiredRow == desired_row);
+    PreparedRenderFrame prep;
+    if( used_prepared_frame ) {
+        prep = m_PreparedFrame;
+        m_HasPreparedFrame = false;
+    }
+    else {
+        m_HasPreparedFrame = false;
+        prep = TerminalBackendAccess::PrepareRenderFrame(*m_Terminal, m_RenderState, desired_row);
+    }
+    if( !prep.ok ) {
+        fill_fallback_bg(prep.reverse_video);
         return;
+    }
+
+    const bool reverse_video = prep.reverse_video;
+    const int64_t viewport_offset = prep.viewport_offset;
 
     m_Colors.TrimRGBCacheIfNeeded();
 
     auto rs_colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
     const bool has_rs_colors =
         ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_COLORS, &rs_colors) == GHOSTTY_SUCCESS;
-    if( has_rs_colors ) {
-        default_bg =
-            m_Colors.GetRGBColor(FromGhosttyRGB(reverse_video ? rs_colors.foreground : rs_colors.background), false);
-        default_fg =
-            m_Colors.GetRGBColor(FromGhosttyRGB(reverse_video ? rs_colors.background : rs_colors.foreground), false);
-        CGContextSetFillColorWithColor(context, default_bg);
-        CGContextFillRect(context, NSRectToCGRect(dirtyRect));
-    }
+
+    CGColorRef default_bg =
+        has_rs_colors
+            ? m_Colors.GetRGBColor(FromGhosttyRGB(reverse_video ? rs_colors.foreground : rs_colors.background), false)
+            : m_Colors.GetSpecialColor(reverse_video ? ColorMap::Special::Foreground : ColorMap::Special::Background);
+    CGColorRef default_fg =
+        has_rs_colors
+            ? m_Colors.GetRGBColor(FromGhosttyRGB(reverse_video ? rs_colors.background : rs_colors.foreground), false)
+            : m_Colors.GetSpecialColor(reverse_video ? ColorMap::Special::Background : ColorMap::Special::Foreground);
+
+    // Single background clear for dirtyRect (no duplicate fill).
+    CGContextSetFillColorWithColor(context, default_bg);
+    CGContextFillRect(context, NSRectToCGRect(dirtyRect));
 
     auto cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
     ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
@@ -815,9 +1051,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     CGContextSetShouldSmoothFonts(context, true);
 
     bool any_blinking_cells = false;
-    std::vector<CellRenderInfo> row_cells_buf;
-    std::vector<uint32_t> row_graphemes_buf;
-    row_cells_buf.reserve(rs_cols);
+    if( m_RowCellsBuf.capacity() < rs_cols )
+        m_RowCellsBuf.reserve(rs_cols);
 
     if( ghostty_render_state_get(m_RenderState,
                                  GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
@@ -829,67 +1064,175 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
             if( abs_y < line_start || abs_y >= line_end )
                 continue;
 
-            row_cells_buf.clear();
-            row_graphemes_buf.clear();
+            m_RowCellsBuf.clear();
+            m_RowGraphemesBuf.clear();
+
+            GhosttyRow raw_row = 0;
+            bool row_styled = true;
+            bool row_grapheme = true;
+            if( ghostty_render_state_row_get(m_RowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &raw_row) ==
+                GHOSTTY_SUCCESS ) {
+                ghostty_row_get(raw_row, GHOSTTY_ROW_DATA_STYLED, &row_styled);
+                ghostty_row_get(raw_row, GHOSTTY_ROW_DATA_GRAPHEME, &row_grapheme);
+            }
 
             if( ghostty_render_state_row_get(m_RowIterator,
                                              GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
                                              static_cast<void *>(&m_RowCells)) != GHOSTTY_SUCCESS )
                 continue;
 
+            // Per-row style cache keyed by style_id across consecutive identically-styled cells.
+            bool has_cached_style = false;
+            GhosttyStyleId cached_style_id = 0;
+            GhosttyStyle cached_style{};
+            bool cached_has_bg = false;
+            GhosttyColorRgb cached_bg_rgb{};
+            bool cached_has_fg = false;
+            GhosttyColorRgb cached_fg_rgb{};
+
             while( ghostty_render_state_row_cells_next(m_RowCells) ) {
                 CellRenderInfo info{};
                 GhosttyCell raw_cell = 0;
                 ghostty_render_state_row_cells_get(m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw_cell);
-                ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_WIDE, &info.wide);
-                ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_HAS_TEXT, &info.has_text);
-                ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_CODEPOINT, &info.codepoint);
 
-                bool has_styling = false;
-                ghostty_render_state_row_cells_get(
-                    m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &has_styling);
-                if( has_styling ) {
-                    ghostty_render_state_row_cells_get(
-                        m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &info.style);
-                    if( info.style.flags & GHOSTTY_STYLE_FLAG_BLINK )
-                        any_blinking_cells = true;
-                }
+                GhosttyCellContentTag content_tag = GHOSTTY_CELL_CONTENT_CODEPOINT;
+                ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_CONTENT_TAG, &content_tag);
 
-                if( ghostty_render_state_row_cells_get(
-                        m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &info.bg_rgb) == GHOSTTY_SUCCESS ) {
-                    info.has_bg = true;
-                }
-                if( ghostty_render_state_row_cells_get(
-                        m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &info.fg_rgb) == GHOSTTY_SUCCESS ) {
-                    info.has_fg = true;
-                }
+                if( content_tag == GHOSTTY_CELL_CONTENT_CODEPOINT ) {
+                    ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_CODEPOINT, &info.codepoint);
+                    info.has_text = (info.codepoint != 0);
+                    // Only non-ASCII codepoints can be double-wide; empty/spacer cells (codepoint == 0)
+                    // are already skipped via has_text == false.
+                    if( info.codepoint >= 0x80 )
+                        ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_WIDE, &info.wide);
 
-                if( info.has_text ) {
-                    uint32_t glen = 0;
-                    ghostty_render_state_row_cells_get(
-                        m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &glen);
-                    if( glen > 1 ) {
-                        info.grapheme_offset = static_cast<uint32_t>(row_graphemes_buf.size());
-                        row_graphemes_buf.resize(info.grapheme_offset + glen);
-                        GhosttyCodepointBuffer gbuf{
-                            .ptr = row_graphemes_buf.data() + info.grapheme_offset,
-                            .cap = glen,
-                            .len = 0,
-                        };
-                        if( ghostty_render_state_row_cells_get(m_RowCells,
-                                                               GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
-                                                               &gbuf) == GHOSTTY_SUCCESS &&
-                            gbuf.len > 0 ) {
-                            info.grapheme_len = static_cast<uint32_t>(gbuf.len);
-                            row_graphemes_buf.resize(info.grapheme_offset + info.grapheme_len);
+                    if( row_styled ) {
+                        GhosttyStyleId style_id = 0;
+                        ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_STYLE_ID, &style_id);
+                        if( style_id != 0 ) {
+                            if( has_cached_style && style_id == cached_style_id ) {
+                                info.style = cached_style;
+                                info.has_bg = cached_has_bg;
+                                info.bg_rgb = cached_bg_rgb;
+                                info.has_fg = cached_has_fg;
+                                info.fg_rgb = cached_fg_rgb;
+                            }
+                            else {
+                                ghostty_render_state_row_cells_get(
+                                    m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &cached_style);
+                                cached_has_bg =
+                                    (ghostty_render_state_row_cells_get(m_RowCells,
+                                                                        GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR,
+                                                                        &cached_bg_rgb) == GHOSTTY_SUCCESS);
+                                cached_has_fg =
+                                    (ghostty_render_state_row_cells_get(m_RowCells,
+                                                                        GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR,
+                                                                        &cached_fg_rgb) == GHOSTTY_SUCCESS);
+                                cached_style_id = style_id;
+                                has_cached_style = true;
+                                info.style = cached_style;
+                                info.has_bg = cached_has_bg;
+                                info.bg_rgb = cached_bg_rgb;
+                                info.has_fg = cached_has_fg;
+                                info.fg_rgb = cached_fg_rgb;
+                                if( cached_style.flags & GHOSTTY_STYLE_FLAG_BLINK )
+                                    any_blinking_cells = true;
+                            }
                         }
-                        else {
-                            row_graphemes_buf.resize(info.grapheme_offset);
+                    }
+                }
+                else if( content_tag == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME ) {
+                    ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_CODEPOINT, &info.codepoint);
+                    ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_WIDE, &info.wide);
+                    info.has_text = (info.codepoint != 0);
+
+                    if( row_styled ) {
+                        GhosttyStyleId style_id = 0;
+                        ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_STYLE_ID, &style_id);
+                        if( style_id != 0 ) {
+                            if( has_cached_style && style_id == cached_style_id ) {
+                                info.style = cached_style;
+                                info.has_bg = cached_has_bg;
+                                info.bg_rgb = cached_bg_rgb;
+                                info.has_fg = cached_has_fg;
+                                info.fg_rgb = cached_fg_rgb;
+                            }
+                            else {
+                                ghostty_render_state_row_cells_get(
+                                    m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &cached_style);
+                                cached_has_bg =
+                                    (ghostty_render_state_row_cells_get(m_RowCells,
+                                                                        GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR,
+                                                                        &cached_bg_rgb) == GHOSTTY_SUCCESS);
+                                cached_has_fg =
+                                    (ghostty_render_state_row_cells_get(m_RowCells,
+                                                                        GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR,
+                                                                        &cached_fg_rgb) == GHOSTTY_SUCCESS);
+                                cached_style_id = style_id;
+                                has_cached_style = true;
+                                info.style = cached_style;
+                                info.has_bg = cached_has_bg;
+                                info.bg_rgb = cached_bg_rgb;
+                                info.has_fg = cached_has_fg;
+                                info.fg_rgb = cached_fg_rgb;
+                                if( cached_style.flags & GHOSTTY_STYLE_FLAG_BLINK )
+                                    any_blinking_cells = true;
+                            }
+                        }
+                    }
+
+                    if( row_grapheme && info.has_text ) {
+                        uint32_t glen = 0;
+                        ghostty_render_state_row_cells_get(
+                            m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &glen);
+                        if( glen > 1 ) {
+                            info.grapheme_offset = static_cast<uint32_t>(m_RowGraphemesBuf.size());
+                            m_RowGraphemesBuf.resize(info.grapheme_offset + glen);
+                            GhosttyCodepointBuffer gbuf{
+                                .ptr = m_RowGraphemesBuf.data() + info.grapheme_offset,
+                                .cap = glen,
+                                .len = 0,
+                            };
+                            if( ghostty_render_state_row_cells_get(m_RowCells,
+                                                                   GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
+                                                                   &gbuf) == GHOSTTY_SUCCESS &&
+                                gbuf.len > 0 ) {
+                                info.grapheme_len = static_cast<uint32_t>(gbuf.len);
+                                m_RowGraphemesBuf.resize(info.grapheme_offset + info.grapheme_len);
+                            }
+                            else {
+                                m_RowGraphemesBuf.resize(info.grapheme_offset);
+                            }
+                        }
+                    }
+                }
+                else {
+                    // Background-color-only cell (BG_COLOR_PALETTE or BG_COLOR_RGB): no text, bg from content tag.
+                    info.has_text = false;
+                    info.codepoint = 0;
+                    if( ghostty_render_state_row_cells_get(m_RowCells,
+                                                           GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR,
+                                                           &info.bg_rgb) == GHOSTTY_SUCCESS ) {
+                        info.has_bg = true;
+                    }
+                    if( row_styled ) {
+                        GhosttyStyleId style_id = 0;
+                        ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_STYLE_ID, &style_id);
+                        if( style_id != 0 ) {
+                            ghostty_render_state_row_cells_get(
+                                m_RowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &info.style);
+                            if( info.style.flags & GHOSTTY_STYLE_FLAG_BLINK )
+                                any_blinking_cells = true;
+                            if( ghostty_render_state_row_cells_get(m_RowCells,
+                                                                   GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR,
+                                                                   &info.fg_rgb) == GHOSTTY_SUCCESS ) {
+                                info.has_fg = true;
+                            }
                         }
                     }
                 }
 
-                row_cells_buf.push_back(info);
+                m_RowCellsBuf.push_back(info);
             }
 
             auto row_sel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
@@ -900,8 +1243,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
             const bool cursor_on_row =
                 cursor.visible && cursor.viewport_has_value && (static_cast<int32_t>(cursor.viewport_y) == vy);
 
-            [self drawRowCells:row_cells_buf
-                     graphemes:row_graphemes_buf
+            [self drawRowCells:m_RowCellsBuf
+                     graphemes:m_RowGraphemesBuf
                            atY:abs_y
                        context:context
                      defaultBg:default_bg
@@ -913,6 +1256,133 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         }
     }
 
+    const int64_t vis_line_start = static_cast<int64_t>(std::floor(effective_vis.origin.y / font_height));
+    const int64_t vis_line_end =
+        static_cast<int64_t>(std::ceil((effective_vis.origin.y + effective_vis.size.height) / font_height));
+    const bool covers_visible = !NSIsEmptyRect(effective_vis) && (dirtyRect.origin.x <= effective_vis.origin.x + 0.5) &&
+                                (NSMaxX(dirtyRect) >= NSMaxX(effective_vis) - 0.5) &&
+                                (line_start <= vis_line_start && line_end >= vis_line_end);
+
+    bool queued_full_redraw = false;
+    if( !used_prepared_frame && !covers_visible ) {
+        // PrepareRenderFrame just consumed libghostty-vt's dirty state while this drawRect: only
+        // painted dirtyRect. Inspect dirty/scroll/reverse-video/cursor state against prior m_Last*
+        // before advancing m_Last* and cleaning m_RenderState, so uncovered dirty regions are queued
+        // for redraw without losing mutations or triggering a redraw loop.
+        GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
+        ghostty_render_state_get(m_RenderState, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
+
+        const bool scroll_changed =
+            !m_HasRenderedFrame || (viewport_offset != m_LastViewportOffset) || (reverse_video != m_LastReverseVideo);
+        const bool cursor_changed =
+            !m_HasRenderedFrame || (cursor.visible != m_LastCursor.visible) ||
+            (cursor.viewport_has_value != m_LastCursor.viewport_has_value) ||
+            (cursor.viewport_has_value &&
+             (cursor.viewport_x != m_LastCursor.viewport_x || cursor.viewport_y != m_LastCursor.viewport_y ||
+              cursor.visual_style != m_LastCursor.visual_style || cursor.blinking != m_LastCursor.blinking));
+
+        const bool need_full = m_NeedsFullRedraw || scroll_changed || (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL);
+
+        const auto rect_covered_by_dirty = [&](NSRect _rect) noexcept -> bool {
+            const NSRect clipped = !NSIsEmptyRect(effective_vis) ? NSIntersectionRect(_rect, effective_vis) : _rect;
+            if( NSIsEmptyRect(clipped) )
+                return true;
+            return clipped.origin.x >= dirtyRect.origin.x - 0.5 && NSMaxX(clipped) <= NSMaxX(dirtyRect) + 0.5 &&
+                   clipped.origin.y >= dirtyRect.origin.y - 0.5 && NSMaxY(clipped) <= NSMaxY(dirtyRect) + 0.5;
+        };
+
+        if( need_full ) {
+            if( !NSIsEmptyRect(vis_rect) )
+                [self setNeedsDisplayInRect:vis_rect];
+            else
+                [self setNeedsDisplay:YES];
+            queued_full_redraw = true;
+        }
+        else {
+            const double view_w = self.bounds.size.width;
+            if( dirty == GHOSTTY_RENDER_STATE_DIRTY_PARTIAL &&
+                ghostty_render_state_get(m_RenderState,
+                                         GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
+                                         static_cast<void *>(&m_RowIterator)) == GHOSTTY_SUCCESS ) {
+                uint16_t raw_idx = 0;
+                bool has_run = false;
+                int64_t run_start = 0;
+                int64_t run_end = 0;
+                const auto flush_run = [&] {
+                    if( !has_run )
+                        return;
+                    const NSRect r = NSMakeRect(0.0,
+                                                static_cast<double>(run_start) * font_height,
+                                                view_w,
+                                                static_cast<double>(run_end - run_start + 1) * font_height);
+                    [self setNeedsDisplayInRect:r];
+                    has_run = false;
+                };
+                while( ghostty_render_state_row_iterator_next_dirty(m_RowIterator, &raw_idx) ) {
+                    int32_t vy = 0;
+                    ghostty_render_state_row_get(m_RowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &vy);
+                    const int64_t abs_y = viewport_offset + static_cast<int64_t>(vy);
+                    if( abs_y < 0 )
+                        continue;
+                    const NSRect row_rect =
+                        NSMakeRect(0.0, static_cast<double>(abs_y) * font_height, view_w, font_height);
+                    if( rect_covered_by_dirty(row_rect) )
+                        continue;
+                    if( !has_run ) {
+                        has_run = true;
+                        run_start = abs_y;
+                        run_end = abs_y;
+                    }
+                    else if( abs_y == run_end + 1 ) {
+                        run_end = abs_y;
+                    }
+                    else {
+                        flush_run();
+                        has_run = true;
+                        run_start = abs_y;
+                        run_end = abs_y;
+                    }
+                }
+                flush_run();
+            }
+
+            if( cursor_changed ) {
+                if( m_HasRenderedFrame && m_LastCursor.visible && m_LastCursor.viewport_has_value ) {
+                    const double ox = std::max(0.0, static_cast<double>(m_LastCursor.viewport_x) * font_width - 2.0);
+                    const double oy =
+                        static_cast<double>(m_LastViewportOffset + static_cast<int64_t>(m_LastCursor.viewport_y)) *
+                        font_height;
+                    const NSRect old_rect = NSMakeRect(ox, oy, font_width * 2.0 + 4.0, font_height);
+                    if( !rect_covered_by_dirty(old_rect) )
+                        [self setNeedsDisplayInRect:old_rect];
+                }
+                if( cursor.visible && cursor.viewport_has_value ) {
+                    const double nx = std::max(0.0, static_cast<double>(cursor.viewport_x) * font_width - 2.0);
+                    const double ny =
+                        static_cast<double>(viewport_offset + static_cast<int64_t>(cursor.viewport_y)) * font_height;
+                    const NSRect new_rect = NSMakeRect(nx, ny, font_width * 2.0 + 4.0, font_height);
+                    if( !rect_covered_by_dirty(new_rect) )
+                        [self setNeedsDisplayInRect:new_rect];
+                }
+            }
+
+            if( m_MarkedText.length > 0 && (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE || cursor_changed) ) {
+                const double py =
+                    static_cast<double>(m_Terminal->ScrollbackRows() + static_cast<size_t>(m_Terminal->CursorY())) *
+                    font_height;
+                const NSRect preedit_row = NSMakeRect(0.0, py, view_w, font_height);
+                if( !rect_covered_by_dirty(preedit_row) )
+                    [self setNeedsDisplayInRect:preedit_row];
+            }
+        }
+    }
+
+    m_HasRenderedFrame = true;
+    m_LastViewportOffset = viewport_offset;
+    m_LastReverseVideo = reverse_video;
+    m_LastCursor = cursor;
+    if( covers_visible || queued_full_redraw )
+        m_NeedsFullRedraw = false;
     ghostty_render_state_clean(m_RenderState);
 
     // Draw inline IME preedit (marked text) at the cursor position if active.
@@ -946,8 +1416,10 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         [preedit drawAtPoint:NSMakePoint(px, py)];
     }
 
-    if( any_blinking_cells != m_HasVisibleBlinkingSpaces || cursor.blinking != m_TerminalCursorBlinking ) {
-        m_HasVisibleBlinkingSpaces = any_blinking_cells;
+    const bool next_blinking_spaces =
+        covers_visible ? any_blinking_cells : (m_HasVisibleBlinkingSpaces || any_blinking_cells);
+    if( next_blinking_spaces != m_HasVisibleBlinkingSpaces || cursor.blinking != m_TerminalCursorBlinking ) {
+        m_HasVisibleBlinkingSpaces = next_blinking_spaces;
         m_TerminalCursorBlinking = cursor.blinking;
         [self updateBlinkSheduling];
     }
@@ -1418,6 +1890,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     const NSPoint click_location = [self convertPoint:event.locationInWindow fromView:nil];
     const auto [col, vp_row] = [self projectViewportPoint:click_location];
     m_Terminal->SelectLineAtViewport(col, vp_row);
+    m_NeedsFullRedraw = true;
+    m_HasPreparedFrame = false;
     [self setNeedsDisplay:YES];
 }
 
@@ -1428,6 +1902,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     const NSPoint click_location = [self convertPoint:event.locationInWindow fromView:nil];
     const auto [col, vp_row] = [self projectViewportPoint:click_location];
     m_Terminal->SelectWordAtViewport(col, vp_row);
+    m_NeedsFullRedraw = true;
+    m_HasPreparedFrame = false;
     [self setNeedsDisplay:YES];
 }
 
@@ -1449,6 +1925,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         if( dragged || curr_col != start_col || curr_row != start_row ) {
             dragged = true;
             m_Terminal->SelectRangeScreen(start_col, start_row, curr_col, curr_row, is_rect);
+            m_NeedsFullRedraw = true;
+            m_HasPreparedFrame = false;
             [self setNeedsDisplay:YES];
         }
 
@@ -1457,6 +1935,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 
     if( !dragged && m_Terminal != nullptr ) {
         m_Terminal->ClearSelection();
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         [self setNeedsDisplay:YES];
     }
 }
@@ -1500,6 +1980,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( !m_Terminal )
         return;
     m_Terminal->SelectAll();
+    m_NeedsFullRedraw = true;
+    m_HasPreparedFrame = false;
     [self setNeedsDisplay:YES];
 }
 
@@ -1508,6 +1990,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
     if( !m_Terminal )
         return;
     m_Terminal->ClearSelection();
+    m_NeedsFullRedraw = true;
+    m_HasPreparedFrame = false;
     [self setNeedsDisplay:YES];
 }
 
@@ -1577,6 +2061,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
             m_Terminal->SetDefaultCursorMode(cursorMode);
         m_TerminalCursorBlinking = !IsSteady(cursorMode);
         [self updateBlinkSheduling];
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         self.needsDisplay = YES;
     }
 }
@@ -1599,6 +2085,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         m_BoldFontCache = creg.CacheForFont(base::CFPtr<CTFontRef>((__bridge CTFontRef)m_BoldFont));
         m_ItalicFontCache = creg.CacheForFont(base::CFPtr<CTFontRef>((__bridge CTFontRef)m_ItalicFont));
         m_BoldItalicFontCache = creg.CacheForFont(base::CFPtr<CTFontRef>((__bridge CTFontRef)m_BoldItalicFont));
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         self.needsDisplay = YES;
     }
 }
@@ -1614,6 +2102,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         m_Colors.SetSpecialColor(ColorMap::Special::Foreground, foregroundColor);
         if( m_Terminal )
             m_Terminal->SetForegroundColor(ColorMap::ToRGB(foregroundColor));
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         self.needsDisplay = YES;
     }
 }
@@ -1627,6 +2117,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 {
     if( ![boldForegroundColor isEqualTo:self.boldForegroundColor] ) {
         m_Colors.SetSpecialColor(ColorMap::Special::BoldForeground, boldForegroundColor);
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         self.needsDisplay = YES;
     }
 }
@@ -1646,6 +2138,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
             const auto ghostty_bg = ToGhosttyRGB(bg);
             m_Terminal->SetDarkColorScheme(ghostty_color_perceived_luminance(&ghostty_bg) <= 0.5);
         }
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         self.needsDisplay = YES;
     }
 }
@@ -1659,6 +2153,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 {
     if( ![selectionColor isEqualTo:self.selectionColor] ) {
         m_Colors.SetSpecialColor(ColorMap::Special::Selection, selectionColor);
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         self.needsDisplay = YES;
     }
 }
@@ -1674,6 +2170,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         m_Colors.SetSpecialColor(ColorMap::Special::Cursor, cursorColor);
         if( m_Terminal )
             m_Terminal->SetCursorColor(ColorMap::ToRGB(cursorColor));
+        m_NeedsFullRedraw = true;
+        m_HasPreparedFrame = false;
         self.needsDisplay = YES;
     }
 }
@@ -1690,6 +2188,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
             m_Colors.SetANSIColor(index, color);                                                                       \
             if( m_Terminal )                                                                                           \
                 m_Terminal->SetAnsiColor(index, ColorMap::ToRGB(color));                                               \
+            m_NeedsFullRedraw = true;                                                                                  \
+            m_HasPreparedFrame = false;                                                                                \
             self.needsDisplay = YES;                                                                                   \
         }                                                                                                              \
     }
@@ -1726,6 +2226,8 @@ ANSI_COLOR(ansiColorF, setAnsiColorF, 15);
     }
     m_CursorShouldBlink = focused;
     [self updateBlinkSheduling];
+    m_NeedsFullRedraw = true;
+    m_HasPreparedFrame = false;
     self.needsDisplay = YES;
 }
 

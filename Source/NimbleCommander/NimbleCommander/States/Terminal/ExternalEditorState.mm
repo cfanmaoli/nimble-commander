@@ -84,8 +84,7 @@ using namespace nc::term;
                     dispatch_to_main_queue([weak_self] {
                         if( NCTermExternalEditorState *const me = weak_self ) {
                             me->m_PendingOutputRefresh.store(false, std::memory_order_seq_cst);
-                            [me->m_TermScrollView.view.fpsDrawer invalidate];
-                            [me->m_TermScrollView.view adjustSizes:false];
+                            [me->m_TermScrollView.view scheduleOutputRefresh];
                         }
                     });
                 }
@@ -107,8 +106,7 @@ using namespace nc::term;
                     dispatch_to_main_queue([weak_self] {
                         if( NCTermExternalEditorState *const me = weak_self ) {
                             me->m_PendingOutputRefresh.store(false, std::memory_order_seq_cst);
-                            [me->m_TermScrollView.view.fpsDrawer invalidate];
-                            [me->m_TermScrollView.view adjustSizes:false];
+                            [me->m_TermScrollView.view scheduleOutputRefresh];
                         }
                     });
                 }

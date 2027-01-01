@@ -17,16 +17,51 @@ TextModeWorkingSet::TextModeWorkingSet(const Source &_source)
     m_WorkingSetSize = _source.bytes_length;
     m_CharactersNumber = _source.characters_number;
 
-    m_Characters = std::make_unique<char16_t[]>(_source.characters_number);
-    memcpy(m_Characters.get(), _source.unprocessed_characters, sizeof(char16_t) * _source.characters_number);
-    CleanUnicodeControlSymbols(m_Characters.get(), _source.characters_number);
+    m_OwnedCharacters = std::make_unique<char16_t[]>(_source.characters_number);
+    memcpy(m_OwnedCharacters.get(), _source.unprocessed_characters, sizeof(char16_t) * _source.characters_number);
+    CleanUnicodeControlSymbols(m_OwnedCharacters.get(), _source.characters_number);
+    m_Characters = m_OwnedCharacters.get();
 
-    m_ToByteIndices = std::make_unique<int[]>(_source.characters_number + 1);
-    memcpy(m_ToByteIndices.get(), _source.mapping_to_byte_offsets, sizeof(int) * _source.characters_number);
-    m_ToByteIndices[_source.characters_number] = _source.bytes_length;
+    m_OwnedToByteIndices = std::make_unique<int[]>(_source.characters_number + 1);
+    memcpy(m_OwnedToByteIndices.get(), _source.mapping_to_byte_offsets, sizeof(int) * _source.characters_number);
+    m_OwnedToByteIndices[_source.characters_number] = _source.bytes_length;
+    m_ToByteIndices = m_OwnedToByteIndices.get();
 
     m_String = CFStringCreateWithCharactersNoCopy(
-        nullptr, reinterpret_cast<const UniChar *>(m_Characters.get()), _source.characters_number, kCFAllocatorNull);
+        nullptr, reinterpret_cast<const UniChar *>(m_Characters), _source.characters_number, kCFAllocatorNull);
+    if( m_String == nullptr ) {
+        throw std::invalid_argument("TextModeWorkingSet: failed to create a CFString");
+    }
+
+    assert(_source.characters_number == CFStringGetLength(m_String));
+}
+
+TextModeWorkingSet::TextModeWorkingSet(SharedSource _source)
+{
+    if( !_source.owner || _source.unprocessed_characters == nullptr ||
+        _source.mapping_to_byte_offsets_with_sentinel == nullptr || _source.characters_number < 0 ||
+        _source.bytes_offset < 0 || _source.bytes_length < 0 ) {
+        throw std::invalid_argument("TextModeWorkingSet: invalid shared argument");
+    }
+    m_SharedOwner = std::move(_source.owner);
+    m_WorkingSetOffset = _source.bytes_offset;
+    m_WorkingSetSize = _source.bytes_length;
+    m_CharactersNumber = _source.characters_number;
+    m_ToByteIndices = _source.mapping_to_byte_offsets_with_sentinel;
+
+    const int first_dirty = FindFirstControlSymbolToClean(_source.unprocessed_characters, _source.characters_number);
+    if( first_dirty < 0 ) {
+        m_Characters = _source.unprocessed_characters;
+    }
+    else {
+        m_OwnedCharacters = std::make_unique<char16_t[]>(_source.characters_number);
+        memcpy(m_OwnedCharacters.get(), _source.unprocessed_characters, sizeof(char16_t) * _source.characters_number);
+        CleanUnicodeControlSymbols(m_OwnedCharacters.get() + first_dirty, _source.characters_number - first_dirty);
+        m_Characters = m_OwnedCharacters.get();
+    }
+
+    m_String = CFStringCreateWithCharactersNoCopy(
+        nullptr, reinterpret_cast<const UniChar *>(m_Characters), _source.characters_number, kCFAllocatorNull);
     if( m_String == nullptr ) {
         throw std::invalid_argument("TextModeWorkingSet: failed to create a CFString");
     }
@@ -82,9 +117,8 @@ int TextModeWorkingSet::ToLocalCharIndex(int _local_byte_offset) const noexcept
     if( _local_byte_offset < 0 )
         return -1;
 
-    auto it =
-        std::lower_bound(m_ToByteIndices.get(), m_ToByteIndices.get() + m_CharactersNumber + 1, _local_byte_offset);
-    return int(it - m_ToByteIndices.get());
+    auto it = std::lower_bound(m_ToByteIndices, m_ToByteIndices + m_CharactersNumber + 1, _local_byte_offset);
+    return int(it - m_ToByteIndices);
 }
 
 std::shared_ptr<const TextModeWorkingSet> MakeEmptyWorkingSet()
@@ -102,6 +136,20 @@ std::shared_ptr<const TextModeWorkingSet> MakeEmptyWorkingSet()
 
 std::shared_ptr<const TextModeWorkingSet> BuildWorkingSetForBackendState(const DataBackend &_backend)
 {
+    static_assert(sizeof(uint32_t) == sizeof(int));
+    static_assert(sizeof(UniChar) == sizeof(char16_t));
+    if( auto decoded = _backend.SharedDecodedBuffer();
+        decoded && decoded->chars != nullptr && decoded->byte_indices != nullptr ) {
+        TextModeWorkingSet::SharedSource source;
+        source.unprocessed_characters = reinterpret_cast<const char16_t *>(decoded->chars.get());
+        source.mapping_to_byte_offsets_with_sentinel = reinterpret_cast<const int *>(decoded->byte_indices.get());
+        source.characters_number = static_cast<int>(decoded->size);
+        source.bytes_offset = static_cast<long>(_backend.FilePos());
+        source.bytes_length = static_cast<int>(decoded->bytes_length);
+        source.owner = std::move(decoded);
+        return std::make_shared<TextModeWorkingSet>(std::move(source));
+    }
+
     TextModeWorkingSet::Source source;
     source.unprocessed_characters = reinterpret_cast<const char16_t *>(_backend.UniChars());
     source.mapping_to_byte_offsets = reinterpret_cast<const int *>(_backend.UniCharToByteIndeces());

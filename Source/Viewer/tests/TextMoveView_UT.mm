@@ -99,6 +99,7 @@ private:
 @interface NCViewerTextModeViewMockDelegate : NSObject <NCViewerTextModeViewDelegate>
 @property(nonatomic, readwrite) std::function<std::expected<void, nc::Error>(NCViewerTextModeView *, int64_t _position)>
     syncBackendWindowMovement;
+@property(nonatomic, readonly) int64_t lastReportedBytePos;
 @end
 
 @interface NCViewerTextModeViewAsyncMockDelegate : NCViewerTextModeViewMockDelegate
@@ -334,9 +335,12 @@ void Context::Reload(std::string_view _new_string)
     Open(_new_string);
 }
 
-@implementation NCViewerTextModeViewMockDelegate
+@implementation NCViewerTextModeViewMockDelegate {
+    int64_t m_LastReportedBytePos;
+}
 
 @synthesize syncBackendWindowMovement;
+@synthesize lastReportedBytePos = m_LastReportedBytePos;
 
 - (std::expected<void, nc::Error>)textModeView:(NCViewerTextModeView *)_view
            requestsSyncBackendWindowMovementAt:(int64_t)_position
@@ -349,6 +353,7 @@ void Context::Reload(std::string_view _new_string)
     didScrollAtGlobalBytePosition:(int64_t)_position
              withScrollerPosition:(double)_scroller_position
 {
+    m_LastReportedBytePos = _position;
 }
 
 - (void)textModeView:(NCViewerTextModeView *)_view setSelection:(CFRange)_selection
@@ -424,6 +429,224 @@ TEST_CASE(PREFIX "Instant scroll cancels in-flight async window move and ignores
     completions[0]({});
     CHECK(view.isAtTheBeginning == true);
     CHECK(ctx.backend->FilePos() == 0);
+}
+
+TEST_CASE(PREFIX "Proactive 25%-edge async prefetch preserves live scroll progress and cancels on reversal")
+{
+    std::string lorem; // 64 * 2048 = 131072 bytes (4 windows of 32 KiB)
+    for( size_t i = 0; i != 2048; ++i )
+        lorem += "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do\n";
+    Context ctx{lorem};
+    REQUIRE(ctx.window->WindowSize() == 32768);
+
+    std::vector<int64_t> requested_positions;
+    std::vector<void (^)(std::expected<void, nc::Error>)> completions;
+    const auto delegate = [[NCViewerTextModeViewAsyncMockDelegate alloc] init];
+    delegate.syncBackendWindowMovement = [&](NCViewerTextModeView *, int64_t _position) {
+        return ctx.backend->MoveWindowSync(_position);
+    };
+    delegate.asyncBackendWindowMovement =
+        [&](NCViewerTextModeView *, int64_t _position, void (^_completion)(std::expected<void, nc::Error>)) {
+            requested_positions.push_back(_position);
+            completions.push_back([_completion copy]);
+        };
+
+    const auto view = [[NCViewerTextModeView alloc] initWithFrame:g_500x100
+                                                          backend:ctx.backend
+                                                            theme:g_DummyTheme
+                                             highlightingSettings:ctx.hl_settings
+                                               enableHighlighting:false];
+    view.delegate = delegate;
+
+    // Jump to ~80% of the first 32 KiB window (still inside window 0 -> sync, no async move yet).
+    REQUIRE([view scrollToGlobalBytesOffset:26000]);
+    CHECK(requested_positions.empty());
+
+    // Moving down inside the lower 25% prefetch band starts proactive async prefetch before reaching boundary.
+    [view moveDown:nil];
+    REQUIRE(requested_positions.size() == 1);
+    CHECK(requested_positions[0] > 0);
+    REQUIRE(completions[0] != nil);
+
+    // Continue scrolling smoothly while async move is in flight.
+    [view moveDown:nil];
+    [view moveDown:nil];
+    const int64_t pos_before_completion = delegate.lastReportedBytePos;
+    CHECK(pos_before_completion > 26000);
+
+    // Complete the async move: backend advances and live scroll position is preserved (does not jump back).
+    REQUIRE(ctx.backend->MoveWindowSync(requested_positions[0]).has_value());
+    completions[0]({});
+    CHECK(ctx.backend->FilePos() == static_cast<uint64_t>(requested_positions[0]));
+    CHECK(delegate.lastReportedBytePos == pos_before_completion);
+
+    // Trigger another downward prefetch near lower 25% of the new window, then reverse direction -> cancels prefetch.
+    const size_t req_count_before = requested_positions.size();
+    const int64_t near_bottom = static_cast<int64_t>(ctx.backend->FilePos() + (ctx.backend->RawSize() * 4 / 5));
+    REQUIRE([view scrollToGlobalBytesOffset:near_bottom]);
+    [view moveDown:nil];
+    REQUIRE(requested_positions.size() == req_count_before + 1);
+    REQUIRE(completions.back() != nil);
+
+    [view moveUp:nil];
+    CHECK(requested_positions.size() == req_count_before + 2);
+    CHECK(completions.back() == nil);
+}
+
+TEST_CASE(PREFIX "Synchronous async-delegate completion applies initial delta and leaves no stray rows")
+{
+    std::string lorem; // 64 * 2048 = 131072 bytes (4 windows of 32 KiB)
+    for( size_t i = 0; i != 2048; ++i )
+        lorem += "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do\n";
+    Context ctx{lorem};
+    REQUIRE(ctx.window->WindowSize() == 32768);
+
+    const auto delegate = [[NCViewerTextModeViewAsyncMockDelegate alloc] init];
+    delegate.syncBackendWindowMovement = [&](NCViewerTextModeView *, int64_t _position) {
+        return ctx.backend->MoveWindowSync(_position);
+    };
+    // Simulate non-Random VFS delegate that completes window movement synchronously inside the callback.
+    delegate.asyncBackendWindowMovement =
+        [&](NCViewerTextModeView *, int64_t _position, void (^_completion)(std::expected<void, nc::Error>)) {
+            if( _completion == nil )
+                return;
+            const auto rc = ctx.backend->MoveWindowSync(_position);
+            _completion(rc);
+        };
+
+    const auto view = [[NCViewerTextModeView alloc] initWithFrame:g_500x100
+                                                          backend:ctx.backend
+                                                            theme:g_DummyTheme
+                                             highlightingSettings:ctx.hl_settings
+                                               enableHighlighting:false];
+    view.delegate = delegate;
+    [view lineWrappingHasChanged]; // Sync unwrapped mode (delegate returns false) so 1 visual line == 64 bytes.
+
+    const int lines_per_page = view.numberOfLinesFittingInView;
+    REQUIRE(lines_per_page == 6);
+    constexpr int64_t line_bytes = 64;
+
+    // Helper: place view at exact bottom or top boundary of the current window without triggering prefetch during
+    // setup.
+    const auto position_at_bottom_boundary = [&] {
+        const uint64_t cur_pos = ctx.backend->FilePos();
+        const int64_t one_before_bottom =
+            static_cast<int64_t>(cur_pos + ctx.backend->RawSize()) - ((lines_per_page + 1) * line_bytes);
+        view.delegate = nil;
+        REQUIRE([view scrollToGlobalBytesOffset:one_before_bottom]);
+        [view moveDown:nil]; // Lands on exact last screen of current window (m_VerticalLineOffset + 6 == LinesNumber).
+        REQUIRE(ctx.backend->FilePos() == cur_pos);
+        view.delegate = delegate;
+        [view lineWrappingHasChanged];
+    };
+
+    position_at_bottom_boundary();
+    REQUIRE(ctx.backend->FilePos() == 0);
+    const int64_t pos_at_boundary = delegate.lastReportedBytePos;
+    REQUIRE(pos_at_boundary == static_cast<int64_t>(ctx.backend->RawSize()) - (lines_per_page * line_bytes));
+
+    // Single moveDown: across boundary must move the window AND advance by exactly 1 line immediately.
+    [view moveDown:nil];
+    CHECK(ctx.backend->FilePos() > 0);
+    CHECK(delegate.lastReportedBytePos == pos_at_boundary + line_bytes);
+
+    // Next moveDown: must advance by exactly 1 more line (no stray pending delta left behind).
+    [view moveDown:nil];
+    CHECK(delegate.lastReportedBytePos == pos_at_boundary + (2 * line_bytes));
+
+    // Position at exact bottom of the current window and issue pageDown: -> must advance all 6 lines cleanly.
+    const uint64_t cur_wnd_pos = ctx.backend->FilePos();
+    position_at_bottom_boundary();
+    REQUIRE(ctx.backend->FilePos() == cur_wnd_pos);
+    const int64_t pos_before_pgdn = delegate.lastReportedBytePos;
+
+    [view pageDown:nil];
+    CHECK(ctx.backend->FilePos() > cur_wnd_pos);
+    CHECK(delegate.lastReportedBytePos == pos_before_pgdn + (lines_per_page * line_bytes));
+
+    // Now jump to line 0 of the current non-zero window and test synchronous moveUp: + pageUp: across top boundary.
+    const uint64_t wnd_pos_up = ctx.backend->FilePos();
+    REQUIRE(wnd_pos_up > 0);
+    REQUIRE([view scrollToGlobalBytesOffset:static_cast<int64_t>(wnd_pos_up)]);
+    REQUIRE(ctx.backend->FilePos() == wnd_pos_up);
+    const int64_t pos_at_top_boundary = delegate.lastReportedBytePos;
+
+    [view moveUp:nil];
+    CHECK(ctx.backend->FilePos() < wnd_pos_up);
+    CHECK(delegate.lastReportedBytePos == pos_at_top_boundary - line_bytes);
+
+    const uint64_t wnd_pos_pgup = ctx.backend->FilePos();
+    REQUIRE(wnd_pos_pgup > 0);
+    REQUIRE([view scrollToGlobalBytesOffset:static_cast<int64_t>(wnd_pos_pgup)]);
+    const int64_t pos_before_pgup = delegate.lastReportedBytePos;
+
+    [view pageUp:nil];
+    CHECK(ctx.backend->FilePos() < wnd_pos_pgup);
+    CHECK(delegate.lastReportedBytePos == pos_before_pgup - (lines_per_page * line_bytes));
+}
+
+TEST_CASE(PREFIX "backendContentHasChanged cancels in-flight async window move and clears pending scroll delta")
+{
+    std::string lorem; // 64 * 2048 = 131072 bytes
+    for( size_t i = 0; i != 2048; ++i )
+        lorem += "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do\n";
+    Context ctx{lorem};
+    REQUIRE(ctx.window->WindowSize() == 32768);
+
+    std::vector<int64_t> requested_positions;
+    std::vector<void (^)(std::expected<void, nc::Error>)> completions;
+    const auto delegate = [[NCViewerTextModeViewAsyncMockDelegate alloc] init];
+    delegate.syncBackendWindowMovement = [&](NCViewerTextModeView *, int64_t _position) {
+        return ctx.backend->MoveWindowSync(_position);
+    };
+    delegate.asyncBackendWindowMovement =
+        [&](NCViewerTextModeView *, int64_t _position, void (^_completion)(std::expected<void, nc::Error>)) {
+            requested_positions.push_back(_position);
+            completions.push_back([_completion copy]);
+        };
+
+    const auto view = [[NCViewerTextModeView alloc] initWithFrame:g_500x100
+                                                          backend:ctx.backend
+                                                            theme:g_DummyTheme
+                                             highlightingSettings:ctx.hl_settings
+                                               enableHighlighting:false];
+    view.delegate = delegate;
+    [view lineWrappingHasChanged]; // Unwrapped mode so 1 visual line == 64 bytes.
+
+    // Position at exact bottom boundary of window 0 without triggering prefetch, then attach delegate and pageDown.
+    const int64_t one_before_bottom =
+        static_cast<int64_t>(ctx.backend->RawSize()) - ((view.numberOfLinesFittingInView + 1) * 64);
+    view.delegate = nil;
+    REQUIRE([view scrollToGlobalBytesOffset:one_before_bottom]);
+    [view moveDown:nil];
+    REQUIRE(ctx.backend->FilePos() == 0);
+    view.delegate = delegate;
+    [view lineWrappingHasChanged];
+    const int64_t pos_before = delegate.lastReportedBytePos;
+    REQUIRE(pos_before == static_cast<int64_t>(ctx.backend->RawSize()) - (view.numberOfLinesFittingInView * 64));
+
+    [view pageDown:nil];
+    REQUIRE(requested_positions.size() == 1);
+    REQUIRE(completions[0] != nil);
+
+    // Reloading backend content (e.g. encoding change) MUST cancel the in-flight async move and clear pending delta.
+    [view backendContentHasChanged];
+    REQUIRE(requested_positions.size() == 2);
+    CHECK(requested_positions[1] == 0);
+    CHECK(completions[1] == nil);
+
+    // Firing the stale completion afterward must be ignored completely.
+    completions[0]({});
+    CHECK(delegate.lastReportedBytePos == pos_before);
+
+    // Starting a brand-new moveDown: must work cleanly (not stuck in-flight) and only accumulate +1 row, not stale
+    // pageDown rows.
+    [view moveDown:nil];
+    REQUIRE(requested_positions.size() == 3);
+    REQUIRE(completions[2] != nil);
+    REQUIRE(ctx.backend->MoveWindowSync(requested_positions[2]).has_value());
+    completions[2]({});
+    CHECK(delegate.lastReportedBytePos == pos_before + 64);
 }
 
 namespace {

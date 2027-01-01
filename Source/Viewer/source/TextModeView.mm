@@ -6,11 +6,13 @@
 #include "TextModeWorkingSetHighlighting.h"
 #include "TextModeFrame.h"
 #include "Highlighting/SettingsStorage.h"
+#include <Base/CFPtr.h>
 #include <CUI/OverlayScrollView.h>
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
-#include <algorithm>
+#include <utility>
 
 namespace nc::viewer {
 
@@ -62,6 +64,8 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     std::shared_ptr<nc::viewer::TextModeFrame> m_Frame;
     std::string m_Language;
     std::vector<CFRange> m_SearchHighlightRanges;
+    std::vector<CFRange> m_VisibleLocalHighlights;
+    nc::base::CFPtr<CGColorRef> m_SecondaryHighlightColor;
     bool m_LineWrap;
     bool m_EnableSyntaxHighlighting;
     nc::utility::FontGeometryInfo m_FontInfo;
@@ -71,6 +75,8 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     CGPoint m_PxOffset;          // smooth offset in pixels
     uint64_t m_AsyncWindowMoveGen;
     bool m_AsyncWindowMoveInFlight;
+    int m_AsyncWindowMoveDirection;
+    int m_PendingAsyncScrollDeltaRows;
 
     NCFloatingScrollbar *m_VerticalScroller;
     NCFloatingScrollbar *m_HorizontalScroller;
@@ -99,7 +105,11 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         m_PxOffset = CGPointMake(0., 0.);
         m_AsyncWindowMoveGen = 0;
         m_AsyncWindowMoveInFlight = false;
+        m_AsyncWindowMoveDirection = 0;
+        m_PendingAsyncScrollDeltaRows = 0;
         m_EnableSyntaxHighlighting = _highlighting_enabled;
+        m_SecondaryHighlightColor =
+            nc::base::CFPtr<CGColorRef>{[NSColor.findHighlightColor colorWithAlphaComponent:0.28].CGColor};
 
         m_VerticalScroller = [[NCFloatingScrollbar alloc] initWithHorizontal:false];
         m_VerticalScroller.translatesAutoresizingMaskIntoConstraints = false;
@@ -183,6 +193,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 
 - (void)backendContentHasChanged
 {
+    [self cancelInFlightAsyncWindowMove];
     [self rebuildWorkingSetAndHighlightingAndFrame];
 }
 
@@ -190,17 +201,29 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 {
     ++m_AsyncWindowMoveGen;
     m_AsyncWindowMoveInFlight = false;
+    m_AsyncWindowMoveDirection = 0;
+    m_PendingAsyncScrollDeltaRows = 0;
     m_Backend = _backend;
     [self rebuildWorkingSetAndHighlightingAndFrame];
 }
 
 - (void)rebuildWorkingSetAndHighlightingAndFrame
 {
+    [self rebuildWorkingSetAndHighlightingAndFrameNotify:true];
+}
+
+- (void)rebuildWorkingSetAndHighlightingAndFrameNotify:(bool)_notify
+{
     m_WorkingSet = BuildWorkingSetForBackendState(*m_Backend);
-    [self rebuildHighlightingAndFrame];
+    [self rebuildHighlightingAndFrameNotify:_notify];
 }
 
 - (void)rebuildHighlightingAndFrame
+{
+    [self rebuildHighlightingAndFrameNotify:true];
+}
+
+- (void)rebuildHighlightingAndFrameNotify:(bool)_notify
 {
     using namespace nc::viewer;
     if( m_WorkingSetHighlighting ) {
@@ -224,8 +247,10 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     }
 
     m_Frame = [self buildLayout];
-    [self setNeedsDisplay:true];
-    [self scrollPositionDidChange];
+    if( _notify ) {
+        [self setNeedsDisplay:true];
+        [self scrollPositionDidChange];
+    }
 }
 
 - (NSSize)contentsSize
@@ -350,32 +375,35 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 
     const auto selection = [self localSelection];
 
-    // Collect secondary search highlight ranges overlapping the current working set (in local UniChar coords).
-    std::vector<CFRange> local_highlights;
-    if( !m_SearchHighlightRanges.empty() ) {
+    // Collect secondary search highlight ranges overlapping only the visible lines (in local UniChar coords).
+    m_VisibleLocalHighlights.clear();
+    const int frame_lines = m_Frame->LinesNumber();
+    const int vis_first = std::max(0, lines_start);
+    const int vis_last = std::min(frame_lines, lines_end);
+    if( !m_SearchHighlightRanges.empty() && vis_first < vis_last ) {
         const auto &ws = m_Frame->WorkingSet();
-        const int64_t ws_start = ws.GlobalOffset();
-        const int64_t ws_end = ws_start + static_cast<int64_t>(ws.BytesLength());
+        const int64_t ws_offset = ws.GlobalOffset();
+        const int64_t vis_start = ws_offset + static_cast<int64_t>(m_Frame->Line(vis_first).BytesStart());
+        const int64_t vis_end = ws_offset + static_cast<int64_t>(m_Frame->Line(vis_last - 1).BytesEnd());
         auto it = std::ranges::lower_bound(
-            m_SearchHighlightRanges, ws_start, {}, [](const CFRange &_r) { return _r.location + _r.length; });
-        while( it != m_SearchHighlightRanges.end() && (it->location + it->length) <= ws_start )
+            m_SearchHighlightRanges, vis_start, {}, [](const CFRange &_r) { return _r.location + _r.length; });
+        while( it != m_SearchHighlightRanges.end() && (it->location + it->length) <= vis_start )
             ++it;
-        for( ; it != m_SearchHighlightRanges.end() && it->location < ws_end; ++it ) {
+        for( ; it != m_SearchHighlightRanges.end() && it->location < vis_end; ++it ) {
             const auto local_bytes = ws.ToLocalBytesRange(*it);
             if( local_bytes.location < 0 || local_bytes.length <= 0 )
                 continue;
             const int head = ws.ToLocalCharIndex(static_cast<int>(local_bytes.location));
             const int tail = ws.ToLocalCharIndex(static_cast<int>(local_bytes.location + local_bytes.length));
             if( head >= 0 && tail > head )
-                local_highlights.push_back(CFRangeMake(head, tail - head));
+                m_VisibleLocalHighlights.push_back(CFRangeMake(head, tail - head));
         }
     }
 
-    const CGColorRef secondary_hl_color =
-        local_highlights.empty() ? nullptr : [NSColor.findHighlightColor colorWithAlphaComponent:0.28].CGColor;
+    const CGColorRef secondary_hl_color = m_VisibleLocalHighlights.empty() ? nullptr : m_SecondaryHighlightColor.get();
 
     for( int line_no = lines_start; line_no < lines_end; ++line_no, line_pos.y += m_FontInfo.LineHeight() ) {
-        if( line_no < 0 || line_no >= m_Frame->LinesNumber() )
+        if( line_no < 0 || line_no >= frame_lines )
             continue;
         auto &line = m_Frame->Line(line_no);
         const auto ctline_holder = m_Frame->MaterializeLine(line_no);
@@ -387,10 +415,10 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
             const int line_start = line.UniCharsStart();
             const int line_end = line.UniCharsEnd();
             auto hl_it = std::ranges::lower_bound(
-                local_highlights, line_start, {}, [](const CFRange &_r) { return _r.location + _r.length; });
-            while( hl_it != local_highlights.end() && (hl_it->location + hl_it->length) <= line_start )
+                m_VisibleLocalHighlights, line_start, {}, [](const CFRange &_r) { return _r.location + _r.length; });
+            while( hl_it != m_VisibleLocalHighlights.end() && (hl_it->location + hl_it->length) <= line_start )
                 ++hl_it;
-            for( ; hl_it != local_highlights.end() && hl_it->location < line_end; ++hl_it ) {
+            for( ; hl_it != m_VisibleLocalHighlights.end() && hl_it->location < line_end; ++hl_it ) {
                 const int seg_start = std::max<int>(static_cast<int>(hl_it->location), line_start);
                 const int seg_end = std::min<int>(static_cast<int>(hl_it->location + hl_it->length), line_end);
                 if( seg_end <= seg_start )
@@ -454,15 +482,145 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     return self.bounds;
 }
 
+- (void)cancelInFlightAsyncWindowMove
+{
+    ++m_AsyncWindowMoveGen;
+    m_AsyncWindowMoveDirection = 0;
+    m_PendingAsyncScrollDeltaRows = 0;
+    if( m_AsyncWindowMoveInFlight ) {
+        m_AsyncWindowMoveInFlight = false;
+        if( [self.delegate
+                respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+            [self.delegate textModeView:self
+                requestsAsyncBackendWindowMovementAt:static_cast<int64_t>(m_Backend->FilePos())
+                                          completion:nil];
+        }
+    }
+}
+
+- (bool)startAsyncWindowMoveForDirection:(int)_direction forceAtBoundary:(bool)_force initialDeltaRows:(int)_delta_rows
+{
+    using namespace nc::viewer;
+    if( !m_Backend || !m_Frame || m_Frame->Empty() || _direction == 0 )
+        return false;
+    if( ![self.delegate respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] )
+        return false;
+
+    const auto accumulate_delta = [&](int _delta) {
+        if( _delta == 0 )
+            return;
+        const int cap = std::max(1, m_Frame->LinesNumber() / 2);
+        m_PendingAsyncScrollDeltaRows = std::clamp(m_PendingAsyncScrollDeltaRows + _delta, -cap, cap);
+    };
+
+    if( m_AsyncWindowMoveInFlight ) {
+        if( m_AsyncWindowMoveDirection == 0 )
+            return false;
+        if( m_AsyncWindowMoveDirection != _direction ) {
+            [self cancelInFlightAsyncWindowMove];
+        }
+        else {
+            accumulate_delta(_delta_rows);
+            return true;
+        }
+    }
+
+    const int lines_in_view = std::max(1, [self numberOfLinesFittingInView]);
+    const int max_top = std::max(0, m_Frame->LinesNumber() - lines_in_view);
+    const int prefetch_margin = (max_top >= 16) ? std::min(std::max(lines_in_view * 2, max_top / 4), max_top / 3) : 0;
+    const int clamped_line = std::clamp(m_VerticalLineOffset, 0, m_Frame->LinesNumber() - 1);
+    const int64_t anchor_glob =
+        static_cast<int64_t>(m_Frame->Line(clamped_line).BytesStart()) + m_Frame->WorkingSet().GlobalOffset();
+    const int64_t raw_size = static_cast<int64_t>(m_Backend->RawSize());
+    const int64_t file_pos = static_cast<int64_t>(m_Backend->FilePos());
+    const int64_t max_wnd_pos = (m_Backend->FileSize() > m_Backend->RawSize())
+                                    ? static_cast<int64_t>(m_Backend->FileSize() - m_Backend->RawSize())
+                                    : int64_t{0};
+
+    int64_t desired_window_offset = file_pos;
+    if( _direction > 0 ) {
+        if( ![self canMoveFileWindowDown] )
+            return false;
+        if( !_force && m_VerticalLineOffset < max_top - prefetch_margin )
+            return false;
+        desired_window_offset = std::clamp(anchor_glob - (raw_size / 4), int64_t{0}, max_wnd_pos);
+        if( desired_window_offset <= file_pos )
+            return false;
+    }
+    else {
+        if( ![self canMoveFileWindowUp] )
+            return false;
+        if( !_force && m_VerticalLineOffset > prefetch_margin )
+            return false;
+        desired_window_offset = std::clamp(anchor_glob - raw_size + (raw_size / 4), int64_t{0}, max_wnd_pos);
+        if( desired_window_offset >= file_pos )
+            return false;
+    }
+
+    const uint64_t move_gen = ++m_AsyncWindowMoveGen;
+    m_AsyncWindowMoveInFlight = true;
+    m_AsyncWindowMoveDirection = _direction;
+    m_PendingAsyncScrollDeltaRows = 0;
+    accumulate_delta(_delta_rows);
+    __weak NCViewerTextModeView *const weak_self = self;
+    [self.delegate textModeView:self
+        requestsAsyncBackendWindowMovementAt:desired_window_offset
+                                  completion:^(std::expected<void, nc::Error> _rc) {
+                                    NCViewerTextModeView *const me = weak_self;
+                                    if( me == nil || move_gen != me->m_AsyncWindowMoveGen )
+                                        return;
+                                    me->m_AsyncWindowMoveInFlight = false;
+                                    const int completed_dir = std::exchange(me->m_AsyncWindowMoveDirection, 0);
+                                    const int pending_rows = std::exchange(me->m_PendingAsyncScrollDeltaRows, 0);
+                                    if( !_rc )
+                                        return;
+
+                                    const auto live_frame = me->m_Frame;
+                                    const int live_line = me->m_VerticalLineOffset;
+                                    [me rebuildWorkingSetAndHighlightingAndFrameNotify:false];
+
+                                    const int base_line =
+                                        FindEqualVerticalOffsetForRebuiltFrame(*live_frame, live_line, *me->m_Frame);
+                                    const int max_line =
+                                        std::max(0, me->m_Frame->LinesNumber() - [me numberOfLinesFittingInView]);
+                                    const int unclamped_line = base_line + pending_rows;
+                                    const int new_line = std::clamp(unclamped_line, 0, max_line);
+                                    const int remaining_rows = unclamped_line - new_line;
+                                    me->m_VerticalLineOffset = new_line;
+                                    [me setNeedsDisplay:true];
+                                    [me scrollPositionDidChange];
+
+                                    if( remaining_rows != 0 && completed_dir != 0 ) {
+                                        [me startAsyncWindowMoveForDirection:completed_dir
+                                                             forceAtBoundary:true
+                                                            initialDeltaRows:remaining_rows];
+                                    }
+                                    else if( pending_rows != 0 && completed_dir != 0 ) {
+                                        [me startAsyncWindowMoveForDirection:completed_dir
+                                                             forceAtBoundary:false
+                                                            initialDeltaRows:0];
+                                    }
+                                  }];
+    return true;
+}
+
 - (bool)doMoveUpByOneLine
 {
     if( m_VerticalLineOffset > 0 ) {
         m_VerticalLineOffset--;
+        [self startAsyncWindowMoveForDirection:-1 forceAtBoundary:false initialDeltaRows:0];
         [self setNeedsDisplay:true];
         return true;
     }
     else if( [self canMoveFileWindowUp] ) {
         assert(self.delegate);
+        if( [self.delegate
+                respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+            const uint64_t prev_file_pos = m_Backend->FilePos();
+            [self startAsyncWindowMoveForDirection:-1 forceAtBoundary:true initialDeltaRows:-1];
+            return m_Backend->FilePos() != prev_file_pos;
+        }
+
         const auto old_frame = m_Frame;
         const auto old_anchor_line_index = std::clamp(m_VerticalLineOffset, 0, old_frame->LinesNumber() - 1);
         const auto old_anchor_glob_offset = static_cast<long>(old_frame->Line(old_anchor_line_index).BytesStart()) +
@@ -476,38 +634,11 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
                        static_cast<int64_t>(0),
                        max_wnd_pos);
 
-        if( [self.delegate
-                respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
-            if( m_AsyncWindowMoveInFlight )
-                return false;
-            const uint64_t move_gen = ++m_AsyncWindowMoveGen;
-            m_AsyncWindowMoveInFlight = true;
-            __weak NCViewerTextModeView *const weak_self = self;
-            [self.delegate textModeView:self
-                requestsAsyncBackendWindowMovementAt:desired_window_offset
-                                          completion:^(std::expected<void, nc::Error> _rc) {
-                                            NCViewerTextModeView *const me = weak_self;
-                                            if( me == nil || move_gen != me->m_AsyncWindowMoveGen )
-                                                return;
-                                            me->m_AsyncWindowMoveInFlight = false;
-                                            if( !_rc )
-                                                return;
-                                            [me rebuildWorkingSetAndHighlightingAndFrame];
-                                            me->m_VerticalLineOffset = FindEqualVerticalOffsetForRebuiltFrame(
-                                                *old_frame, me->m_VerticalLineOffset, *me->m_Frame);
-                                            if( me->m_VerticalLineOffset > 0 )
-                                                me->m_VerticalLineOffset--;
-                                            [me setNeedsDisplay:true];
-                                            [me scrollPositionDidChange];
-                                          }];
-            return false;
-        }
-
         const auto rc = [self.delegate textModeView:self requestsSyncBackendWindowMovementAt:desired_window_offset];
         if( !rc )
             return false;
 
-        [self rebuildWorkingSetAndHighlightingAndFrame];
+        [self rebuildWorkingSetAndHighlightingAndFrameNotify:false];
 
         m_VerticalLineOffset = FindEqualVerticalOffsetForRebuiltFrame(*old_frame, m_VerticalLineOffset, *m_Frame);
         if( m_VerticalLineOffset > 0 )
@@ -534,11 +665,19 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 {
     if( m_VerticalLineOffset + self.numberOfLinesFittingInView < m_Frame->LinesNumber() ) {
         m_VerticalLineOffset++;
+        [self startAsyncWindowMoveForDirection:1 forceAtBoundary:false initialDeltaRows:0];
         [self setNeedsDisplay:true];
         return true;
     }
     else if( [self canMoveFileWindowDown] ) {
         assert(self.delegate);
+        if( [self.delegate
+                respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
+            const uint64_t prev_file_pos = m_Backend->FilePos();
+            [self startAsyncWindowMoveForDirection:1 forceAtBoundary:true initialDeltaRows:1];
+            return m_Backend->FilePos() != prev_file_pos;
+        }
+
         const auto old_frame = m_Frame;
         const auto old_anchor_line_index = std::clamp(m_VerticalLineOffset, 0, old_frame->LinesNumber() - 1);
         const auto old_anchor_glob_offset = static_cast<long>(old_frame->Line(old_anchor_line_index).BytesStart()) +
@@ -553,44 +692,15 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         if( desired_window_offset <= static_cast<int64_t>(m_Backend->FilePos()) )
             return false; // singular situation. don't handle for now.
 
-        if( [self.delegate
-                respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
-            if( m_AsyncWindowMoveInFlight )
-                return false;
-            const uint64_t move_gen = ++m_AsyncWindowMoveGen;
-            m_AsyncWindowMoveInFlight = true;
-            __weak NCViewerTextModeView *const weak_self = self;
-            [self.delegate textModeView:self
-                requestsAsyncBackendWindowMovementAt:desired_window_offset
-                                          completion:^(std::expected<void, nc::Error> _rc) {
-                                            NCViewerTextModeView *const me = weak_self;
-                                            if( me == nil || move_gen != me->m_AsyncWindowMoveGen )
-                                                return;
-                                            me->m_AsyncWindowMoveInFlight = false;
-                                            if( !_rc )
-                                                return;
-                                            [me rebuildWorkingSetAndHighlightingAndFrame];
-                                            me->m_VerticalLineOffset = FindEqualVerticalOffsetForRebuiltFrame(
-                                                *old_frame, me->m_VerticalLineOffset, *me->m_Frame);
-                                            if( me->m_VerticalLineOffset + me.numberOfLinesFittingInView <
-                                                me->m_Frame->LinesNumber() )
-                                                me->m_VerticalLineOffset++;
-                                            [me setNeedsDisplay:true];
-                                            [me scrollPositionDidChange];
-                                          }];
-            return false;
-        }
-
         const auto rc = [self.delegate textModeView:self requestsSyncBackendWindowMovementAt:desired_window_offset];
         if( !rc )
             return false;
 
-        [self rebuildWorkingSetAndHighlightingAndFrame];
+        [self rebuildWorkingSetAndHighlightingAndFrameNotify:false];
 
         m_VerticalLineOffset = FindEqualVerticalOffsetForRebuiltFrame(*old_frame, m_VerticalLineOffset, *m_Frame);
         if( m_VerticalLineOffset + self.numberOfLinesFittingInView < m_Frame->LinesNumber() )
             m_VerticalLineOffset++;
-        //        std::cout << m_WorkingSet->GlobalOffset() << std::endl;
         [self setNeedsDisplay:true];
         return true;
     }
@@ -625,8 +735,13 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 {
     int lines_to_scroll = [self numberOfLinesFittingInView];
     while( lines_to_scroll-- > 0 ) {
-        if( ![self doMoveDownByOneLine] )
+        if( ![self doMoveDownByOneLine] ) {
+            if( m_AsyncWindowMoveInFlight && m_AsyncWindowMoveDirection > 0 && lines_to_scroll > 0 ) {
+                const int cap = std::max(1, m_Frame->LinesNumber() / 2);
+                m_PendingAsyncScrollDeltaRows = std::min(cap, m_PendingAsyncScrollDeltaRows + lines_to_scroll);
+            }
             break;
+        }
     }
     [self scrollPositionDidChange];
 }
@@ -635,8 +750,13 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 {
     int lines_to_scroll = [self numberOfLinesFittingInView];
     while( lines_to_scroll-- > 0 ) {
-        if( ![self doMoveUpByOneLine] )
+        if( ![self doMoveUpByOneLine] ) {
+            if( m_AsyncWindowMoveInFlight && m_AsyncWindowMoveDirection < 0 && lines_to_scroll > 0 ) {
+                const int cap = std::max(1, m_Frame->LinesNumber() / 2);
+                m_PendingAsyncScrollDeltaRows = std::max(-cap, m_PendingAsyncScrollDeltaRows - lines_to_scroll);
+            }
             break;
+        }
     }
     [self scrollPositionDidChange];
 }
@@ -692,18 +812,31 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
 - (void)scrollWheelVertical:(double)_delta_y
 {
     const auto delta_y = _delta_y;
+    const double lh = m_FontInfo.LineHeight();
     if( delta_y > 0 ) { // going up
+        if( m_AsyncWindowMoveInFlight && m_AsyncWindowMoveDirection > 0 )
+            [self cancelInFlightAsyncWindowMove];
         if( [self canScrollUp] ) {
             [self setNeedsDisplay:true];
             auto px_offset = m_PxOffset.y - delta_y;
             m_PxOffset.y = 0;
-            while( px_offset <= -m_FontInfo.LineHeight() ) {
+            while( px_offset <= -lh ) {
                 const auto did_move = [self doMoveUpByOneLine];
-                if( !did_move )
+                if( !did_move ) {
+                    if( m_AsyncWindowMoveInFlight && m_AsyncWindowMoveDirection < 0 ) {
+                        const int total_rows = static_cast<int>(std::floor(-px_offset / lh));
+                        const int extra = total_rows - 1;
+                        if( extra > 0 ) {
+                            const int cap = std::max(1, m_Frame->LinesNumber() / 2);
+                            m_PendingAsyncScrollDeltaRows = std::max(-cap, m_PendingAsyncScrollDeltaRows - extra);
+                        }
+                        px_offset += static_cast<double>(total_rows) * lh;
+                    }
                     break;
-                px_offset += m_FontInfo.LineHeight();
+                }
+                px_offset += lh;
             }
-            m_PxOffset.y = std::clamp(px_offset, -m_FontInfo.LineHeight(), 0.);
+            m_PxOffset.y = std::clamp(px_offset, -lh, 0.);
         }
         else {
             m_PxOffset.y = std::max(m_PxOffset.y - delta_y, 0.0);
@@ -711,20 +844,32 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         }
     }
     if( delta_y < 0 ) { // going down
+        if( m_AsyncWindowMoveInFlight && m_AsyncWindowMoveDirection < 0 )
+            [self cancelInFlightAsyncWindowMove];
         if( [self canScrollDown] ) {
             [self setNeedsDisplay:true];
             auto px_offset = m_PxOffset.y - delta_y;
             m_PxOffset.y = 0;
-            while( px_offset >= m_FontInfo.LineHeight() ) {
+            while( px_offset >= lh ) {
                 const auto did_move = [self doMoveDownByOneLine];
-                if( !did_move )
+                if( !did_move ) {
+                    if( m_AsyncWindowMoveInFlight && m_AsyncWindowMoveDirection > 0 ) {
+                        const int total_rows = static_cast<int>(std::floor(px_offset / lh));
+                        const int extra = total_rows - 1;
+                        if( extra > 0 ) {
+                            const int cap = std::max(1, m_Frame->LinesNumber() / 2);
+                            m_PendingAsyncScrollDeltaRows = std::min(cap, m_PendingAsyncScrollDeltaRows + extra);
+                        }
+                        px_offset -= static_cast<double>(total_rows) * lh;
+                    }
                     break;
-                px_offset -= m_FontInfo.LineHeight();
+                }
+                px_offset -= lh;
             }
-            m_PxOffset.y = std::clamp(px_offset, 0., m_FontInfo.LineHeight());
+            m_PxOffset.y = std::clamp(px_offset, 0., lh);
         }
         else {
-            m_PxOffset.y = std::clamp(m_PxOffset.y - delta_y, -m_FontInfo.LineHeight(), 0.);
+            m_PxOffset.y = std::clamp(m_PxOffset.y - delta_y, -lh, 0.);
             [self setNeedsDisplay:true];
         }
     }
@@ -877,16 +1022,7 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         FindVerticalLineToScrollToBytesOffsetWithFrame(*m_Frame, *m_Backend, self.contentsSize, _offset);
     if( probe_instant != std::nullopt ) {
         // great, can satisfy the request instantly; cancel any in-flight async window move.
-        if( m_AsyncWindowMoveInFlight ) {
-            ++m_AsyncWindowMoveGen;
-            m_AsyncWindowMoveInFlight = false;
-            if( [self.delegate
-                    respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
-                [self.delegate textModeView:self
-                    requestsAsyncBackendWindowMovementAt:static_cast<int64_t>(m_Backend->FilePos())
-                                              completion:nil];
-            }
-        }
+        [self cancelInFlightAsyncWindowMove];
         m_VerticalLineOffset = *probe_instant;
         m_PxOffset.y = 0.;
         [self setNeedsDisplay:true];
@@ -908,6 +1044,8 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
                 respondsToSelector:@selector(textModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
             const uint64_t move_gen = ++m_AsyncWindowMoveGen;
             m_AsyncWindowMoveInFlight = true;
+            m_AsyncWindowMoveDirection = 0;
+            m_PendingAsyncScrollDeltaRows = 0;
             __weak NCViewerTextModeView *const weak_self = self;
             [self.delegate textModeView:self
                 requestsAsyncBackendWindowMovementAt:desired_wnd_pos
@@ -916,26 +1054,32 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
                                             if( me == nil || move_gen != me->m_AsyncWindowMoveGen )
                                                 return;
                                             me->m_AsyncWindowMoveInFlight = false;
+                                            me->m_AsyncWindowMoveDirection = 0;
+                                            me->m_PendingAsyncScrollDeltaRows = 0;
                                             if( !_rc )
                                                 return;
-                                            [me rebuildWorkingSetAndHighlightingAndFrame];
+                                            [me rebuildWorkingSetAndHighlightingAndFrameNotify:false];
                                             auto second_probe = FindVerticalLineToScrollToBytesOffsetWithFrame(
                                                 *me->m_Frame, *me->m_Backend, me.contentsSize, _offset);
                                             if( second_probe != std::nullopt ) {
                                                 me->m_VerticalLineOffset = *second_probe;
                                                 me->m_PxOffset.y = 0.;
-                                                [me setNeedsDisplay:true];
-                                                [me scrollPositionDidChange];
                                             }
+                                            [me setNeedsDisplay:true];
+                                            [me scrollPositionDidChange];
                                           }];
             return true;
         }
 
+        ++m_AsyncWindowMoveGen;
+        m_AsyncWindowMoveInFlight = false;
+        m_AsyncWindowMoveDirection = 0;
+        m_PendingAsyncScrollDeltaRows = 0;
         const auto rc = [self.delegate textModeView:self requestsSyncBackendWindowMovementAt:desired_wnd_pos];
         if( !rc )
             return false;
 
-        [self rebuildWorkingSetAndHighlightingAndFrame];
+        [self rebuildWorkingSetAndHighlightingAndFrameNotify:false];
 
         auto second_probe =
             FindVerticalLineToScrollToBytesOffsetWithFrame(*m_Frame, *m_Backend, self.contentsSize, _offset);
@@ -948,6 +1092,8 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
         }
         else {
             // this shouldn't happen... famous last words.
+            [self setNeedsDisplay:true];
+            [self scrollPositionDidChange];
             return false;
         }
     }
@@ -1118,9 +1264,19 @@ static int base_index_with_existing_selection(const CFRange _existing_selection,
     [self.delegate textModeView:self setSelection:global_selection];
 }
 
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    m_SecondaryHighlightColor =
+        nc::base::CFPtr<CGColorRef>{[NSColor.findHighlightColor colorWithAlphaComponent:0.28].CGColor};
+    [self setNeedsDisplay:true];
+}
+
 - (void)themeHasChanged
 {
     m_FontInfo = nc::utility::FontGeometryInfo{(__bridge CTFontRef)m_Theme->Font()};
+    m_SecondaryHighlightColor =
+        nc::base::CFPtr<CGColorRef>{[NSColor.findHighlightColor colorWithAlphaComponent:0.28].CGColor};
     m_VerticalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
     m_HorizontalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
     const auto new_frame = [self buildLayout];

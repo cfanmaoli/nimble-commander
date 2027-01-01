@@ -351,6 +351,65 @@ bool TerminalBackendAccess::UpdateRenderState(const Terminal &_term, GhosttyRend
     return ghostty_render_state_end_update(_render_state) == GHOSTTY_SUCCESS;
 }
 
+PreparedRenderFrame
+TerminalBackendAccess::PrepareRenderFrame(Terminal &_term, GhosttyRenderState _render_state, int64_t _desired_top_row)
+{
+    PreparedRenderFrame out;
+    if( !_render_state )
+        return out;
+
+    GhosttyResult begin_rc = GHOSTTY_INVALID_VALUE;
+    {
+        const std::lock_guard lock{_term.m_Lock};
+        GhosttyTerminal terminal = _term.m_Impl->terminal;
+
+        GhosttyTerminalModeConfig rev_cfg{.mode = GHOSTTY_MODE_REVERSE_COLORS, .value = false};
+        if( ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_MODE, &rev_cfg) == GHOSTTY_SUCCESS )
+            out.reverse_video = rev_cfg.value;
+
+        GhosttyTerminalScrollbar sb{};
+        bool active = true;
+        ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb);
+        ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_VIEWPORT_ACTIVE, &active);
+
+        const uint64_t bsl = sb.total > sb.len ? (sb.total - sb.len) : 0;
+        const int64_t clamped_row = std::clamp<int64_t>(_desired_top_row, 0, static_cast<int64_t>(bsl));
+        bool scrolled = false;
+        if( static_cast<uint64_t>(clamped_row) >= bsl ) {
+            if( !active ) {
+                GhosttyTerminalScrollViewport behavior{};
+                behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+                ghostty_terminal_scroll_viewport(terminal, behavior);
+                scrolled = true;
+            }
+        }
+        else if( static_cast<uint64_t>(clamped_row) != sb.offset ) {
+            GhosttyTerminalScrollViewport behavior{};
+            behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW;
+            behavior.value.row = static_cast<size_t>(clamped_row);
+            ghostty_terminal_scroll_viewport(terminal, behavior);
+            scrolled = true;
+        }
+        if( scrolled ) {
+            ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb);
+            ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_VIEWPORT_ACTIVE, &active);
+        }
+
+        out.viewport_offset = static_cast<int64_t>(sb.offset);
+        out.total_rows = sb.total;
+        out.viewport_rows = sb.len;
+        out.viewport_active = active;
+
+        begin_rc = ghostty_render_state_begin_update(_render_state, terminal);
+    }
+
+    if( begin_rc != GHOSTTY_SUCCESS )
+        return out;
+
+    out.ok = (ghostty_render_state_end_update(_render_state) == GHOSTTY_SUCCESS);
+    return out;
+}
+
 int Terminal::Width() const noexcept
 {
     const std::lock_guard lock{m_Lock};
@@ -1057,6 +1116,9 @@ bool TerminalBackendAccess::GetMode(const Terminal &_term, GhosttyMode _mode) no
 
 void Terminal::FlushEffects(PendingEffects &_effects)
 {
+    if( _effects.IsEmpty() )
+        return;
+
     OutputCallback on_output;
     BellCallback on_bell;
     TitleChangedCallback on_title;

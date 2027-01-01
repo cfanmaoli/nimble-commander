@@ -6,62 +6,92 @@
 #include <Base/dispatch_cpp.h>
 #include <Utility/CharInfo.h>
 
-#include <stdexcept>
-#include <cmath>
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 namespace nc::viewer {
+
+namespace {
+
+inline bool NeedsControlCleaning(const char16_t *const _characters, const int _index, const int _length) noexcept
+{
+    const char16_t c = _characters[_index];
+    if( c >= 0x0080 || (c >= 0x0020 && c != 0x007F) )
+        return false;
+    if( c == 0x0009 || c == 0x000A )
+        return false;
+    if( c == 0x000D )
+        return (_index + 1 < _length) && (_characters[_index + 1] == 0x000A);
+    return true;
+}
+
+} // namespace
+
+int FindFirstControlSymbolToClean(const char16_t *const _characters, const int _characters_length) noexcept
+{
+    if( _characters == nullptr || _characters_length <= 0 )
+        return -1;
+
+    int i = 0;
+#if defined(__ARM_NEON) || defined(__aarch64__)
+    const uint16x8_t v_lo = vdupq_n_u16(0x0020);
+    const uint16x8_t v_del = vdupq_n_u16(0x007F);
+    while( i + 8 <= _characters_length ) {
+        const uint16x8_t v = vld1q_u16(reinterpret_cast<const uint16_t *>(_characters + i));
+        const uint16x8_t suspect = vorrq_u16(vcltq_u16(v, v_lo), vceqq_u16(v, v_del));
+        if( vmaxvq_u16(suspect) == 0 ) {
+            i += 8;
+            continue;
+        }
+        const int end = i + 8;
+        for( ; i < end; ++i ) {
+            if( NeedsControlCleaning(_characters, i, _characters_length) )
+                return i;
+        }
+    }
+#endif
+
+    for( ; i < _characters_length; ++i ) {
+        if( NeedsControlCleaning(_characters, i, _characters_length) )
+            return i;
+    }
+    return -1;
+}
 
 void CleanUnicodeControlSymbols(char16_t *const _characters, const int _characters_length, const char16_t _replacement)
 {
     if( _characters == nullptr || _characters_length < 0 )
         throw std::invalid_argument("CleanUnicodeControlSymbols: invalid input");
 
-    for( int i = 0; i < _characters_length; ++i ) {
-        const auto c = _characters[i];
-        if( c >= 0x0080 )
+    int i = 0;
+#if defined(__ARM_NEON) || defined(__aarch64__)
+    const uint16x8_t v_lo = vdupq_n_u16(0x0020);
+    const uint16x8_t v_del = vdupq_n_u16(0x007F);
+    while( i + 8 <= _characters_length ) {
+        const uint16x8_t v = vld1q_u16(reinterpret_cast<const uint16_t *>(_characters + i));
+        const uint16x8_t suspect = vorrq_u16(vcltq_u16(v, v_lo), vceqq_u16(v, v_del));
+        if( vmaxvq_u16(suspect) == 0 ) {
+            i += 8;
             continue;
+        }
+        const int end = i + 8;
+        for( ; i < end; ++i ) {
+            if( NeedsControlCleaning(_characters, i, _characters_length) )
+                _characters[i] = _replacement;
+        }
+    }
+#endif
 
-        if( c == 0x0000 || // NUL
-            c == 0x0001 || // SOH
-            c == 0x0002 || // SOH
-            c == 0x0003 || // STX
-            c == 0x0004 || // EOT
-            c == 0x0005 || // ENQ
-            c == 0x0006 || // ACK
-            c == 0x0007 || // BEL
-            c == 0x0008 || // BS
-            // c == 0x0009 || // HT
-            // c == 0x000A || // LF
-            c == 0x000B || // VT
-            c == 0x000C || // FF
-            // c == 0x000D || // CR
-            c == 0x000E || // SO
-            c == 0x000F || // SI
-            c == 0x0010 || // DLE
-            c == 0x0011 || // DC1
-            c == 0x0012 || // DC2
-            c == 0x0013 || // DC3
-            c == 0x0014 || // DC4
-            c == 0x0015 || // NAK
-            c == 0x0016 || // SYN
-            c == 0x0017 || // ETB
-            c == 0x0018 || // CAN
-            c == 0x0019 || // EM
-            c == 0x001A || // SUB
-            c == 0x001B || // ESC
-            c == 0x001C || // FS
-            c == 0x001D || // GS
-            c == 0x001E || // RS
-            c == 0x001F || // US
-            c == 0x007F    // DEL
-        ) {
+    for( ; i < _characters_length; ++i ) {
+        if( NeedsControlCleaning(_characters, i, _characters_length) )
             _characters[i] = _replacement;
-        }
-
-        if( c == 0x000D && i + 1 < _characters_length && _characters[i + 1] == 0x000A ) {
-            _characters[i] = _replacement; // fix windows-like CR+LF newline to native LF
-        }
     }
 }
 
@@ -80,63 +110,195 @@ CTParagraphStyleRef CreateParagraphStyleWithRegularTabs(double _tab_width)
     return CTParagraphStyleCreate(settings, 2);
 }
 
+SplitLinesResult SplitStringIntoLinesWithWidest(const char16_t *_characters,
+                                                int _characters_number,
+                                                double _wrapping_width,
+                                                double _monospace_width,
+                                                double _tab_width)
+{
+    constexpr double wrapping_epsilon = 0.2;
+    const auto is_hardbreak = [](char16_t c) noexcept -> bool { return c == 0xA || c == 0xD; };
+
+    SplitLinesResult result;
+    if( _characters_number <= 0 )
+        return result;
+
+    // Reserve heuristically to avoid repeated reallocations on typical ~64-byte lines.
+    result.lines.reserve(static_cast<size_t>(std::max(16, _characters_number / 48)));
+
+    struct Candidate {
+        int est_cols = -1;
+        int index = -1;
+    };
+    std::array<Candidate, 8> top{};
+    auto record_line_cols = [&](int _line_idx, int _cols) noexcept {
+        if( _cols > top.back().est_cols ) {
+            top.back() = {.est_cols = _cols, .index = _line_idx};
+            for( size_t k = top.size() - 1; k > 0 && top[k].est_cols > top[k - 1].est_cols; --k )
+                std::swap(top[k], top[k - 1]);
+        }
+    };
+
+    int tab_spaces = 0;
+    bool integer_tabs = false;
+    if( _monospace_width > 0. && _tab_width > 0. ) {
+        const double ratio = _tab_width / _monospace_width;
+        if( std::isfinite(ratio) && ratio >= 0.5 && ratio <= 1024.5 ) {
+            const long rounded = std::lround(ratio);
+            if( rounded >= 1 && rounded <= 1024 &&
+                std::abs(_tab_width - static_cast<double>(rounded) * _monospace_width) <= 1e-6 * _monospace_width ) {
+                tab_spaces = static_cast<int>(rounded);
+                integer_tabs = true;
+            }
+        }
+    }
+
+    const double limit_w = _wrapping_width + wrapping_epsilon;
+    if( integer_tabs && (!std::isfinite(limit_w) || limit_w < 0. ||
+                         limit_w / _monospace_width >= static_cast<double>(std::numeric_limits<int>::max() - 2048)) ) {
+        integer_tabs = false;
+    }
+
+    if( integer_tabs ) {
+        int max_cols = static_cast<int>(std::floor(limit_w / _monospace_width));
+        while( static_cast<double>(max_cols + 1) * _monospace_width <= limit_w )
+            ++max_cols;
+        while( max_cols > 0 && static_cast<double>(max_cols) * _monospace_width > limit_w )
+            --max_cols;
+
+        int start = 0;
+        while( start < _characters_number ) {
+            int count = 0;
+            int cols = 0;
+
+            for( int i = start; i < _characters_number; ++i ) {
+                const char16_t c = _characters[i];
+                if( c >= 0x20 && c < 0x80 ) {
+                    if( count > 0 && cols + 1 > max_cols )
+                        break;
+                    cols += 1;
+                    ++count;
+                    continue;
+                }
+                if( is_hardbreak(c) ) {
+                    ++count;
+                    break;
+                }
+                if( c == 0x09 ) {
+                    const int probe_cols = cols + (tab_spaces - (cols % tab_spaces));
+                    if( count > 0 && probe_cols > max_cols )
+                        break;
+                    cols = probe_cols;
+                    ++count;
+                    continue;
+                }
+                if( c < 0x20 ) {
+                    if( count > 0 && cols + 1 > max_cols )
+                        break;
+                    cols += 1;
+                    ++count;
+                    continue;
+                }
+                if( utility::CharInfo::IsUnicodeCombiningCharacter(c) ) {
+                    ++count;
+                    continue;
+                }
+                const int cw = (utility::CharInfo::WCWidthMin1(c) == 1) ? 1 : 2;
+                if( count > 0 && cols + cw > max_cols )
+                    break;
+                cols += cw;
+                ++count;
+            }
+
+            if( count == 0 )
+                count = 1; // Defensive guarantee of forward progress on extreme narrow widths.
+
+            const int line_idx = static_cast<int>(result.lines.size());
+            result.lines.emplace_back(start, count);
+            record_line_cols(line_idx, cols);
+            start += count;
+        }
+    }
+    else {
+        const int est_tab_spaces = (_monospace_width > 0. && _tab_width > 0.)
+                                       ? std::max(1, static_cast<int>(std::lround(_tab_width / _monospace_width)))
+                                       : 4;
+        int start = 0;
+        while( start < _characters_number ) {
+            int count = 0;
+            int est_cols = 0;
+            double width = 0.;
+
+            for( int i = start; i < _characters_number; ++i ) {
+                const char16_t c = _characters[i];
+                if( c >= 0x20 && c < 0x80 ) {
+                    const double probe_width = width + _monospace_width;
+                    if( count > 0 && probe_width > limit_w )
+                        break;
+                    width = probe_width;
+                    est_cols += 1;
+                    ++count;
+                    continue;
+                }
+                if( is_hardbreak(c) ) {
+                    ++count;
+                    break;
+                }
+                if( c == 0x09 ) {
+                    const double probe_width = width + _tab_width - std::fmod(width, _tab_width);
+                    if( count > 0 && probe_width > limit_w )
+                        break;
+                    width = probe_width;
+                    est_cols += est_tab_spaces - (est_cols % est_tab_spaces);
+                    ++count;
+                    continue;
+                }
+                if( c < 0x20 ) {
+                    const double probe_width = width + _monospace_width;
+                    if( count > 0 && probe_width > limit_w )
+                        break;
+                    width = probe_width;
+                    est_cols += 1;
+                    ++count;
+                    continue;
+                }
+                if( utility::CharInfo::IsUnicodeCombiningCharacter(c) ) {
+                    ++count;
+                    continue;
+                }
+                const int cw = (utility::CharInfo::WCWidthMin1(c) == 1) ? 1 : 2;
+                const double probe_width = width + (static_cast<double>(cw) * _monospace_width);
+                if( count > 0 && probe_width > limit_w )
+                    break;
+                width = probe_width;
+                est_cols += cw;
+                ++count;
+            }
+
+            if( count == 0 )
+                count = 1;
+
+            const int line_idx = static_cast<int>(result.lines.size());
+            result.lines.emplace_back(start, count);
+            record_line_cols(line_idx, est_cols);
+            start += count;
+        }
+    }
+
+    for( size_t k = 0; k < top.size(); ++k )
+        result.widest_line_indices[k] = top[k].index;
+    return result;
+}
+
 std::vector<std::pair<int, int>> SplitStringIntoLines(const char16_t *_characters,
                                                       int _characters_number,
                                                       double _wrapping_width,
                                                       double _monospace_width,
                                                       double _tab_width)
 {
-    const auto wrapping_epsilon = 0.2;
-    const auto is_hardbreak = [](char16_t c) -> bool {
-        return c == 0xA || c == 0xD; // more???
-    };
-
-    std::vector<std::pair<int, int>> starts_and_lengths;
-    int start = 0;
-    while( start < _characters_number ) {
-        // 1st - manual hack for breaking lines by space characters
-        int count = 0;
-
-        double width = 0.;
-        for( int i = start; i < _characters_number; ++i ) {
-            const auto c = _characters[i];
-            if( is_hardbreak(c) ) {
-                count++;
-                break;
-            }
-
-            if( utility::CharInfo::IsUnicodeCombiningCharacter(c) ) {
-                count++;
-                continue;
-            }
-
-            if( c == 0x09 ) { // HT - tab
-                const auto probe_width = width + _tab_width - std::fmod(width, _tab_width);
-                if( count > 0 && probe_width > _wrapping_width + wrapping_epsilon )
-                    break;
-                width = probe_width;
-            }
-            else {
-                // TODO: add support for surrogate pairs
-                const auto probe_width =
-                    utility::CharInfo::WCWidthMin1(c) == 1 ? width + _monospace_width : width + (2 * _monospace_width);
-
-                if( count > 0 && probe_width > _wrapping_width + wrapping_epsilon ) {
-                    break;
-                }
-                width = probe_width;
-            }
-            count++;
-        }
-
-        if( count == 0 )
-            count = 1; // Defensive guarantee of forward progress on extreme narrow widths.
-
-        // Use the returned character count (to the break) to create the line.
-        starts_and_lengths.emplace_back(start, count);
-        start += count;
-    }
-    return starts_and_lengths;
+    return SplitStringIntoLinesWithWidest(
+               _characters, _characters_number, _wrapping_width, _monospace_width, _tab_width)
+        .lines;
 }
 
 std::vector<TextModeIndexedTextLine> SplitAttributedStringsIntoLines(const CFAttributedStringRef _attributed_string,
