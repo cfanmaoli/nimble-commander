@@ -34,11 +34,13 @@ using namespace nc::panel;
         [self setupColors];
 
         __weak PanelListViewTableView *weak_self = self;
-        m_ThemeObservation =
-            NCAppDelegate.me.themesManager.ObserveChanges(ThemesManager::Notifications::FilePanelsList, [weak_self] {
-                if( const auto strong_self = weak_self )
-                    [strong_self setupColors];
-            });
+        if( NCAppDelegate *const app_delegate = NCAppDelegate.me ) {
+            m_ThemeObservation =
+                app_delegate.themesManager.ObserveChanges(ThemesManager::Notifications::FilePanelsList, [weak_self] {
+                    if( const auto strong_self = weak_self )
+                        [strong_self setupColors];
+                });
+        }
     }
     return self;
 }
