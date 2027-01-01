@@ -245,6 +245,14 @@ void Model::InstallLoad(PreparedLoad &&_prepared)
 {
     assert(dispatch_is_main_queue()); // STA api design
 
+    // For non-reload loads (e.g. navigating to a new directory), apply OnPanelDataLoad() to live
+    // text filters before comparing against _prepared so a clear_on_new_listing QuickSearch filter
+    // does not falsely trigger need_reapply_sort_or_filter and leak into the new directory.
+    if( !_prepared.is_reload && _prepared.preserve_current_view_state ) {
+        m_HardFiltering.text.OnPanelDataLoad();
+        m_SoftFiltering.OnPanelDataLoad();
+    }
+
     // If a background PrepareLoad()/PrepareReload() ran while the user changed sort/filter or
     // selection on the main thread, preserve the newer main-thread state rather than clobbering it.
     const bool need_reapply_live_selection =
@@ -1793,7 +1801,7 @@ static void BuildSoftFilteringData(const VFSListing &_listing,
         _out_soft.clear();
         const size_t n = _entries_by_custom_sort.size();
         _out_soft.reserve(std::min<size_t>(n, 4096));
-        if( _soft_filtering.hightlight_results ) {
+        if( _soft_filtering.hightlight_results || !_has_hard_text_filtering ) {
             _out_highlights.clear();
             _out_highlights.shrink_to_fit();
         }

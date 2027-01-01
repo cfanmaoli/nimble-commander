@@ -291,12 +291,12 @@ base::CFPtr<CGColorRef> TextModeFrame::ForegroundColor(hl::Style _style) const
     return m_ForegroundColors[0];
 }
 
-std::span<const hl::Style> TextModeFrame::HighlightingStyles() const
+std::shared_ptr<const TextModeWorkingSetHighlighting> TextModeFrame::Highlighting() const
 {
     const std::lock_guard lock{m_CacheMutex};
     if( m_HasStyles && m_Highlighting )
-        return m_Highlighting->Styles();
-    return {};
+        return m_Highlighting;
+    return nullptr;
 }
 
 CGSize TextModeFrame::Bounds() const noexcept

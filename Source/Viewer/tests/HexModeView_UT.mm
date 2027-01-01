@@ -875,4 +875,74 @@ TEST_CASE(PREFIX "viewDidChangeEffectiveAppearance and viewDidMoveToWindow refre
     }
 }
 
+@interface NCHexModeSyncAsyncDelegate : NCHexModeTestDelegate
+@property(nonatomic, readonly) int asyncRequestCount;
+@end
+
+@implementation NCHexModeSyncAsyncDelegate {
+    std::shared_ptr<nc::viewer::DataBackend> m_SyncAsyncBackend;
+    int m_AsyncRequestCount;
+}
+
+@synthesize asyncRequestCount = m_AsyncRequestCount;
+
+- (instancetype)initWithBackend:(std::shared_ptr<nc::viewer::DataBackend>)_backend
+{
+    self = [super initWithBackend:_backend];
+    if( self ) {
+        m_SyncAsyncBackend = std::move(_backend);
+        m_AsyncRequestCount = 0;
+    }
+    return self;
+}
+
+- (void)hexModeView:(NCViewerHexModeView *) [[maybe_unused]] _view
+    requestsAsyncBackendWindowMovementAt:(int64_t)_position
+                              completion:(void (^)(std::expected<void, nc::Error>))_completion
+{
+    ++m_AsyncRequestCount;
+    const auto rc = m_SyncAsyncBackend->MoveWindowSync(_position);
+    if( _completion )
+        _completion(rc);
+}
+
+@end
+
+TEST_CASE(PREFIX "Synchronous async-delegate completion advances rows and pages across window boundaries")
+{
+    @autoreleasepool {
+        // 32 KiB file with 4 KiB window forces multiple window crossings in 16-byte rows.
+        std::string payload(32 * 1024, '\0');
+        for( size_t i = 0; i < payload.size(); ++i )
+            payload[i] = static_cast<char>('A' + (i % 26));
+
+        HexContext ctx{payload, 4 * 1024};
+        auto *const delegate = [[NCHexModeSyncAsyncDelegate alloc] initWithBackend:ctx.backend];
+        auto *const view = [[NCViewerHexModeView alloc] initWithFrame:NSMakeRect(0., 0., 760., 260.)
+                                                              backend:ctx.backend
+                                                                theme:g_Theme];
+        view.bytesPerRowMode = HexBytesPerRowMode::Bytes16;
+        view.inspectorVisible = false;
+        view.delegate = delegate;
+        [view layoutSubtreeIfNeeded];
+
+        int64_t prev_pos = delegate.lastReportedBytePos;
+        for( int p = 0; p < 30; ++p ) {
+            [view pageDown:nil];
+            CHECK(delegate.lastReportedBytePos >= prev_pos);
+            prev_pos = delegate.lastReportedBytePos;
+        }
+        CHECK(delegate.asyncRequestCount > 0);
+        CHECK(ctx.backend->FilePos() > 0);
+        CHECK(delegate.lastReportedBytePos > 4 * 1024);
+
+        const int64_t mid_pos = delegate.lastReportedBytePos;
+        for( int p = 0; p < 30; ++p ) {
+            [view pageUp:nil];
+        }
+        CHECK(delegate.lastReportedBytePos < mid_pos);
+        CHECK(ctx.backend->FilePos() == 0);
+    }
+}
+
 #undef PREFIX

@@ -95,7 +95,7 @@ public:
     [[nodiscard]] CTFontRef Font() const noexcept;
     [[nodiscard]] int TabSpaces() const noexcept;
     [[nodiscard]] base::CFPtr<CGColorRef> ForegroundColor(hl::Style _style) const;
-    [[nodiscard]] std::span<const hl::Style> HighlightingStyles() const;
+    [[nodiscard]] std::shared_ptr<const TextModeWorkingSetHighlighting> Highlighting() const;
 
     /**
      * Updates syntax highlighting for the existing working set and clears cached CTLines

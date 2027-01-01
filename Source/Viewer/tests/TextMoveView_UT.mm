@@ -1347,10 +1347,14 @@ TEST_CASE(PREFIX "Batched ASCII glyph rendering with tabs, syntax highlighting, 
 
     // Wait for async Tree-sitter highlighting from Highlighter.xpc to populate styles.
     NSDate *const deadline = [NSDate dateWithTimeIntervalSinceNow:5.0];
-    while( [deadline timeIntervalSinceNow] > 0.0 && view.textFrame.HighlightingStyles().empty() ) {
+    const auto has_styles = [&] {
+        const auto hl = view.textFrame.Highlighting();
+        return hl != nullptr && !hl->Styles().empty();
+    };
+    while( [deadline timeIntervalSinceNow] > 0.0 && !has_styles() ) {
         [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     }
-    REQUIRE_FALSE(view.textFrame.HighlightingStyles().empty());
+    REQUIRE(has_styles());
 
     // Add selection across part of line 0 ("value") and search highlight on line 1 ("hello_world").
     const size_t val_pos = code.find("value");

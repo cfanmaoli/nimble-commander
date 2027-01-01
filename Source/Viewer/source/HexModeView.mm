@@ -1500,12 +1500,19 @@ base::CFPtr<CTLineRef> MakeSimpleCTLine(NSString *_text, CTFontRef _font, CGColo
     }
 }
 
-- (bool)startAsyncWindowMoveForDirection:(int)_direction forceAtBoundary:(bool)_force
+- (bool)startAsyncWindowMoveForDirection:(int)_direction forceAtBoundary:(bool)_force initialDeltaRows:(int)_delta_rows
 {
     if( !m_Backend || !m_Frame || m_Frame->Empty() || !m_Layout || _direction == 0 )
         return false;
     if( ![self.delegate respondsToSelector:@selector(hexModeView:requestsAsyncBackendWindowMovementAt:completion:)] )
         return false;
+
+    const auto accumulate_delta = [&](int _rows) {
+        if( _rows == 0 )
+            return;
+        const int cap = std::max(1, m_Frame->NumberOfRows() / 2);
+        m_PendingAsyncScrollDeltaRows = std::clamp(m_PendingAsyncScrollDeltaRows + _rows, -cap, cap);
+    };
 
     if( m_AsyncWindowMoveInFlight ) {
         if( m_AsyncWindowMoveDirection == 0 )
@@ -1514,6 +1521,7 @@ base::CFPtr<CTLineRef> MakeSimpleCTLine(NSString *_text, CTFontRef _font, CGColo
             [self cancelInFlightAsyncWindowMove];
         }
         else {
+            accumulate_delta(_delta_rows);
             return true;
         }
     }
@@ -1566,6 +1574,8 @@ base::CFPtr<CTLineRef> MakeSimpleCTLine(NSString *_text, CTFontRef _font, CGColo
     const uint64_t move_gen = ++m_AsyncWindowMoveGen;
     m_AsyncWindowMoveInFlight = true;
     m_AsyncWindowMoveDirection = _direction;
+    m_PendingAsyncScrollDeltaRows = 0;
+    accumulate_delta(_delta_rows);
     __weak NCViewerHexModeView *const weak_self = self;
     [self.delegate hexModeView:self
         requestsAsyncBackendWindowMovementAt:desired_window_offset
@@ -1593,11 +1603,14 @@ base::CFPtr<CTLineRef> MakeSimpleCTLine(NSString *_text, CTFontRef _font, CGColo
                                     [me verticalScrollDidChange];
 
                                     if( remaining_rows != 0 && completed_dir != 0 ) {
-                                        if( [me startAsyncWindowMoveForDirection:completed_dir forceAtBoundary:true] )
-                                            me->m_PendingAsyncScrollDeltaRows = remaining_rows;
+                                        [me startAsyncWindowMoveForDirection:completed_dir
+                                                             forceAtBoundary:true
+                                                            initialDeltaRows:remaining_rows];
                                     }
                                     else if( pending_rows != 0 && completed_dir != 0 ) {
-                                        [me startAsyncWindowMoveForDirection:completed_dir forceAtBoundary:false];
+                                        [me startAsyncWindowMoveForDirection:completed_dir
+                                                             forceAtBoundary:false
+                                                            initialDeltaRows:0];
                                     }
                                   }];
     return true;
@@ -1764,18 +1777,16 @@ base::CFPtr<CTLineRef> MakeSimpleCTLine(NSString *_text, CTFontRef _font, CGColo
     if( scroll_offset.row > 0 ) {
         scroll_offset.row--;
         m_Layout->SetOffset(scroll_offset);
-        [self startAsyncWindowMoveForDirection:-1 forceAtBoundary:false];
+        [self startAsyncWindowMoveForDirection:-1 forceAtBoundary:false initialDeltaRows:0];
         [self setNeedsDisplay:true];
         return true;
     }
     else if( [self canMoveFileWindowUp] ) {
         if( [self.delegate
                 respondsToSelector:@selector(hexModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
-            if( [self startAsyncWindowMoveForDirection:-1 forceAtBoundary:true] ) {
-                const int cap = std::max(1, m_Frame->NumberOfRows() / 2);
-                m_PendingAsyncScrollDeltaRows = std::max(-cap, m_PendingAsyncScrollDeltaRows - 1);
-            }
-            return false;
+            const uint64_t prev_file_pos = m_Backend->FilePos();
+            [self startAsyncWindowMoveForDirection:-1 forceAtBoundary:true initialDeltaRows:-1];
+            return m_Backend->FilePos() != prev_file_pos;
         }
 
         const auto old_frame = m_Frame;
@@ -1816,18 +1827,16 @@ base::CFPtr<CTLineRef> MakeSimpleCTLine(NSString *_text, CTFontRef _font, CGColo
     if( scroll_offset.row < m_Layout->MaxTopRow() ) {
         scroll_offset.row++;
         m_Layout->SetOffset(scroll_offset);
-        [self startAsyncWindowMoveForDirection:+1 forceAtBoundary:false];
+        [self startAsyncWindowMoveForDirection:+1 forceAtBoundary:false initialDeltaRows:0];
         [self setNeedsDisplay:true];
         return true;
     }
     else if( [self canMoveFileWindowDown] ) {
         if( [self.delegate
                 respondsToSelector:@selector(hexModeView:requestsAsyncBackendWindowMovementAt:completion:)] ) {
-            if( [self startAsyncWindowMoveForDirection:+1 forceAtBoundary:true] ) {
-                const int cap = std::max(1, m_Frame->NumberOfRows() / 2);
-                m_PendingAsyncScrollDeltaRows = std::min(cap, m_PendingAsyncScrollDeltaRows + 1);
-            }
-            return false;
+            const uint64_t prev_file_pos = m_Backend->FilePos();
+            [self startAsyncWindowMoveForDirection:+1 forceAtBoundary:true initialDeltaRows:+1];
+            return m_Backend->FilePos() != prev_file_pos;
         }
 
         const auto old_frame = m_Frame;

@@ -1467,6 +1467,51 @@ TEST_CASE(PREFIX "DirectoryCache replaces non-ASCII file with new inode without 
     }
     CHECK(cafe_matches == 1);
 }
+
+TEST_CASE(PREFIX "NativeHost::Rename invalidates cached subdirectories under renamed parent")
+{
+    const TestDir tmp;
+    const auto dir_a = tmp.directory / "parent_a";
+    const auto dir_a_sub = dir_a / "sub";
+    const auto dir_b = tmp.directory / "parent_b";
+    const auto dir_c = tmp.directory / "parent_c";
+    const auto dir_c_sub = dir_c / "sub";
+    REQUIRE(std::filesystem::create_directories(dir_a_sub));
+    REQUIRE(std::filesystem::create_directories(dir_c_sub));
+
+    for( int i = 0; i < 12; ++i ) {
+        std::ofstream(dir_a_sub / fmt::format("old_{:02d}.txt", i)) << "old";
+        std::ofstream(dir_c_sub / fmt::format("new_{:02d}.txt", i)) << "new";
+    }
+
+    auto &native_host = host();
+    native_host.ClearDirectoryCache();
+    native_host.SetDirectoryCacheMinEntries(10);
+    const auto restore = at_scope_end([&] {
+        native_host.SetDirectoryCacheMinEntries(10'000);
+        native_host.ClearDirectoryCache();
+    });
+
+    const auto cached_old = native_host.FetchDirectoryListing(dir_a_sub.native(), 0);
+    REQUIRE(cached_old);
+
+    REQUIRE(native_host.Rename(dir_a.native(), dir_b.native()));
+    REQUIRE(native_host.Rename(dir_c.native(), dir_a.native()));
+
+    const auto fetched_new = native_host.FetchDirectoryListing(dir_a_sub.native(), 0);
+    REQUIRE(fetched_new);
+    bool found_new = false;
+    bool found_old = false;
+    for( unsigned i = 0; i != (*fetched_new)->Count(); ++i ) {
+        const std::string_view fn = (*fetched_new)->Filename(i);
+        if( fn.starts_with("new_") )
+            found_new = true;
+        if( fn.starts_with("old_") )
+            found_old = true;
+    }
+    CHECK(found_new);
+    CHECK_FALSE(found_old);
+}
 } // namespace VFSNativeTests
 
 #undef PREFIX

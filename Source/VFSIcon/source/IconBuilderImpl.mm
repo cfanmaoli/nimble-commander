@@ -30,6 +30,19 @@ static std::optional<WorkspaceIconsCache::FileStateHint> MakeWorkspaceFileStateH
     return hint;
 }
 
+static std::optional<QLThumbnailsCache::FileStateHint> MakeQLFileStateHint(const VFSListingItem &_item)
+{
+    // Symlinks need target stat() inside QLThumbnailsCacheImpl so target edits invalidate cached
+    // thumbnails and broken symlinks fail fast instead of dispatching doomed QuickLook XPC work.
+    if( _item.IsSymlink() || !_item.HasSize() || !_item.HasMTime() || !_item.HasUnixFlags() )
+        return std::nullopt;
+    QLThumbnailsCache::FileStateHint hint;
+    hint.size = _item.Size();
+    hint.mtime = static_cast<uint64_t>(_item.MTime());
+    hint.flags = _item.UnixFlags();
+    return hint;
+}
+
 IconBuilderImpl::IconBuilderImpl(const std::shared_ptr<QLThumbnailsCache> &_ql_cache,
                                  const std::shared_ptr<WorkspaceIconsCache> &_workspace_icons_cache,
                                  const std::shared_ptr<WorkspaceExtensionIconsCache> &_extension_icons_cache,
@@ -187,19 +200,17 @@ void IconBuilderImpl::BuildRealIconAsync(const VFSListingItem &_item,
         }
 
         const auto path = _item.Path();
-        auto hint = QLThumbnailsCache::FileStateHint{};
-        hint.size = _item.Size();
-        hint.mtime = static_cast<uint64_t>(_item.MTime());
-        hint.flags = _item.UnixFlags();
-        if( _item.Size() <= 64ull * 1024 * 1024 && detail::IsDirectImageExtension(_item.Extension()) ) {
-            if( NSImage *const cached = m_QLThumbnailsCache->ThumbnailIfFresh(path, _icon_px_size, hint) ) {
+        const auto ql_hint = MakeQLFileStateHint(_item);
+        if( ql_hint.has_value() && ql_hint->size <= 64ull * 1024 * 1024 &&
+            detail::IsDirectImageExtension(_item.Extension()) ) {
+            if( NSImage *const cached = m_QLThumbnailsCache->ThumbnailIfFresh(path, _icon_px_size, *ql_hint) ) {
                 BuildResult result;
                 result.thumbnail = cached;
                 _callback(result);
                 return;
             }
             if( NSImage *const image = ProduceImageThumbnailDirectly(path, _icon_px_size) ) {
-                m_QLThumbnailsCache->StoreThumbnail(path, _icon_px_size, hint, image);
+                m_QLThumbnailsCache->StoreThumbnail(path, _icon_px_size, *ql_hint, image);
                 BuildResult result;
                 result.thumbnail = image;
                 _callback(result);
@@ -211,7 +222,7 @@ void IconBuilderImpl::BuildRealIconAsync(const VFSListingItem &_item,
         m_QLThumbnailsCache->ProduceThumbnailAsync(
             path,
             _icon_px_size,
-            hint,
+            ql_hint,
             [this, path, _icon_px_size, ws_hint, _callback, _cancel_checker](NSImage *thumbnail) {
                 if( _cancel_checker && _cancel_checker() ) {
                     _callback({});

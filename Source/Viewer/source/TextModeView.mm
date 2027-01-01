@@ -448,7 +448,8 @@ static double CalculateVerticalPxPositionFromScrollPosition(const nc::viewer::Te
     const CGColorRef selection_color = (selection.location >= 0) ? m_Theme->ViewerSelectionColor().CGColor : nullptr;
 
     const char16_t *const ws_chars = ws.Characters();
-    const auto styles = m_Frame->HighlightingStyles();
+    const auto highlighting = m_Frame->Highlighting();
+    const auto styles = highlighting ? highlighting->Styles() : std::span<const nc::viewer::hl::Style>{};
     const bool has_styles = !styles.empty();
     const double mono_w = m_GlyphAtlas.mono_width;
     const int tab_spaces = m_Frame->TabSpaces();

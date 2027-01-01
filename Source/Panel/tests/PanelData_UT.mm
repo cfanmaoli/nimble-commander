@@ -1695,6 +1695,54 @@ TEST_CASE(PREFIX "Hard-text-filter highlights survive ApplyPatchedListing, Prepa
     }
 }
 
+TEST_CASE(PREFIX "InstallLoad clears clear_on_new_listing QuickSearch filter when preserve_current_view_state is set")
+{
+    const VFSListingPtr dir_a = ProduceDummyListing({"..", "sub_1.txt", "other_a.txt"});
+    const VFSListingPtr dir_b = ProduceDummyListing({"..", "alpha.txt", "beta.txt", "sub_2.txt"});
+
+    Model model;
+    model.Load(dir_a, Model::PanelType::Directory);
+
+    HardFilter hard;
+    hard.text.text = @"sub";
+    hard.text.clear_on_new_listing = true;
+    hard.text.hightlight_results = true;
+    model.SetHardFiltering(hard);
+    REQUIRE(model.SortedEntriesCount() == 2); // "..", "sub_1.txt"
+
+    auto prepared = Model::PrepareLoad(
+        dir_b, Model::PanelType::Directory, model.SortMode(), model.HardFiltering(), model.SoftFiltering());
+    prepared.preserve_current_view_state = true;
+    model.InstallLoad(std::move(prepared));
+    model.__InvariantCheck();
+
+    CHECK(model.HardFiltering().text.text == nil);
+    CHECK(model.SortedEntriesCount() == 4);
+    CHECK(model.SortedIndexForName("alpha.txt") >= 0);
+    CHECK(model.SortedIndexForName("beta.txt") >= 0);
+}
+
+TEST_CASE(PREFIX "SetSoftFiltering clears stale highlights when hightlight_results flips false")
+{
+    const VFSListingPtr listing = ProduceDummyListing({"..", "alpha.txt", "beta.txt"});
+    Model model;
+    model.Load(listing, Model::PanelType::Directory);
+
+    TextualFilter soft;
+    soft.text = @"alp";
+    soft.hightlight_results = true;
+    model.SetSoftFiltering(soft);
+    const int alpha_pos = model.SortedIndexForName("alpha.txt");
+    REQUIRE(alpha_pos >= 0);
+    CHECK_FALSE(model.HighlightForSortPosition(alpha_pos).empty());
+
+    soft.text = @"bet";
+    soft.hightlight_results = false;
+    model.SetSoftFiltering(soft);
+    CHECK(model.HighlightForSortPosition(alpha_pos).empty());
+    CHECK(model.HighlightForSortPosition(model.SortedIndexForName("beta.txt")).empty());
+}
+
 } // namespace
 
 #undef PREFIX

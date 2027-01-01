@@ -2316,7 +2316,8 @@ std::expected<void, Error> NativeHost::Rename(std::string_view _old_path,
     const int ret = io.rename(old_path.c_str(), new_path.c_str());
     if( ret == 0 ) {
         if( m_DirectoryCache ) {
-            m_DirectoryCache->InvalidateDirectory(_old_path);
+            m_DirectoryCache->InvalidateVolume(_old_path);
+            m_DirectoryCache->InvalidateVolume(_new_path);
             m_DirectoryCache->NotifyPathMutated(_old_path);
             m_DirectoryCache->NotifyPathMutated(_new_path);
         }
@@ -2352,7 +2353,7 @@ std::expected<void, nc::Error> NativeHost::Trash(std::string_view _path,
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
 
     if( m_DirectoryCache ) {
-        m_DirectoryCache->InvalidateDirectory(_path);
+        m_DirectoryCache->InvalidateVolume(_path);
         m_DirectoryCache->NotifyPathMutated(_path);
     }
     return {};

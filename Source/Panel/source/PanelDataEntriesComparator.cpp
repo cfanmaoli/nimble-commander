@@ -375,9 +375,9 @@ struct BmpCaseFoldTable {
 
     static const BmpCaseFoldTable &Instance() noexcept
     {
-        // Intentional process-lifetime immutable table (avoids -Wexit-time-destructors).
-        static const auto *const instance = new BmpCaseFoldTable();
-        return *instance;
+        // Intentional process-lifetime immutable table (avoids -Wexit-time-destructors and heap allocation).
+        [[clang::no_destroy]] static const BmpCaseFoldTable instance;
+        return instance;
     }
 
     BmpCaseFoldTable() noexcept
