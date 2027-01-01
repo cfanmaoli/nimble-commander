@@ -182,6 +182,45 @@ bool LowercaseEqual(std::string_view _s1, std::string_view _s2) noexcept
     if( _s1.data() == nullptr || _s2.data() == nullptr )
         return false;
 
+    bool has_non_ascii = false;
+    if( _s1.size() == _s2.size() ) {
+        bool ascii_equal = true;
+        for( size_t i = 0, n = _s1.size(); i != n; ++i ) {
+            const auto c1 = static_cast<unsigned char>(_s1[i]);
+            const auto c2 = static_cast<unsigned char>(_s2[i]);
+            if( (c1 | c2) >= 0x80 ) {
+                has_non_ascii = true;
+                break;
+            }
+            if( ascii_equal ) {
+                const unsigned char l1 = (c1 >= 'A' && c1 <= 'Z') ? static_cast<unsigned char>(c1 + ('a' - 'A')) : c1;
+                const unsigned char l2 = (c2 >= 'A' && c2 <= 'Z') ? static_cast<unsigned char>(c2 + ('a' - 'A')) : c2;
+                if( l1 != l2 )
+                    ascii_equal = false;
+            }
+        }
+        if( !has_non_ascii )
+            return ascii_equal;
+    }
+    else {
+        for( const char ch : _s1 ) {
+            if( static_cast<unsigned char>(ch) >= 0x80 ) {
+                has_non_ascii = true;
+                break;
+            }
+        }
+        if( !has_non_ascii ) {
+            for( const char ch : _s2 ) {
+                if( static_cast<unsigned char>(ch) >= 0x80 ) {
+                    has_non_ascii = true;
+                    break;
+                }
+            }
+        }
+        if( !has_non_ascii )
+            return false;
+    }
+
     const nc::base::CFStackAllocator st_alloc;
 
     const auto s1 = CFStringCreateWithBytesNoCopy(st_alloc,

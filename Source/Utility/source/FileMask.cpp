@@ -1,4 +1,4 @@
-// Copyright (C) 2013-2024 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "FileMask.h"
 #include <nc_ripgrep.h>
 #include <Base/CFPtr.h>
@@ -13,24 +13,97 @@
 
 namespace nc::utility {
 
-static bool strincmp2(const char *s1, const char *s2, size_t _n)
+namespace {
+namespace file_mask_detail {
+
+enum class NormKind : uint8_t {
+    AlreadyNormalized,
+    AsciiNeedsLower,
+    NonAscii,
+};
+
+NormKind ClassifyForNorm(std::string_view _string) noexcept
 {
-    while( _n-- > 0 ) {
-        if( *s1 != tolower(*s2++) )
+    bool has_upper = false;
+    for( const char ch : _string ) {
+        const auto c = static_cast<unsigned char>(ch);
+        if( c >= 0x80 )
+            return NormKind::NonAscii;
+        if( c >= 'A' && c <= 'Z' )
+            has_upper = true;
+    }
+    return has_upper ? NormKind::AsciiNeedsLower : NormKind::AlreadyNormalized;
+}
+
+char AsciiLower(const unsigned char _c) noexcept
+{
+    return (_c >= 'A' && _c <= 'Z') ? static_cast<char>(_c + ('a' - 'A')) : static_cast<char>(_c);
+}
+
+std::string AsciiLowercaseCopy(std::string_view _s)
+{
+    std::string out(_s.size(), '\0');
+    for( size_t i = 0, n = _s.size(); i != n; ++i )
+        out[i] = AsciiLower(static_cast<unsigned char>(_s[i]));
+    return out;
+}
+
+bool AsciiEqualLower(std::string_view _ascii_name, std::string_view _lower_lit) noexcept
+{
+    if( _ascii_name.size() != _lower_lit.size() )
+        return false;
+    for( size_t i = 0, n = _ascii_name.size(); i != n; ++i ) {
+        if( AsciiLower(static_cast<unsigned char>(_ascii_name[i])) != _lower_lit[i] )
             return false;
-        if( *s1++ == '\0' )
-            break;
     }
     return true;
 }
 
-static std::string regex_escape(const std::string &string_to_escape)
+bool AsciiStartsWithLower(std::string_view _ascii_name, std::string_view _lower_lit) noexcept
 {
-    // Do not escape "?" and "*": sub_masks() turns them into wildcard operators afterwards.
+    if( _ascii_name.size() < _lower_lit.size() )
+        return false;
+    return AsciiEqualLower(_ascii_name.substr(0, _lower_lit.size()), _lower_lit);
+}
+
+bool AsciiEndsWithLower(std::string_view _ascii_name, std::string_view _lower_lit) noexcept
+{
+    if( _ascii_name.size() < _lower_lit.size() )
+        return false;
+    return AsciiEqualLower(_ascii_name.substr(_ascii_name.size() - _lower_lit.size()), _lower_lit);
+}
+
+bool AsciiContainsLower(std::string_view _ascii_name, std::string_view _lower_lit) noexcept
+{
+    if( _lower_lit.empty() )
+        return true;
+    if( _ascii_name.size() < _lower_lit.size() )
+        return false;
+    const char first = _lower_lit[0];
+    const size_t limit = _ascii_name.size() - _lower_lit.size();
+    for( size_t i = 0; i <= limit; ++i ) {
+        if( AsciiLower(static_cast<unsigned char>(_ascii_name[i])) == first ) {
+            bool match = true;
+            for( size_t j = 1; j < _lower_lit.size(); ++j ) {
+                if( AsciiLower(static_cast<unsigned char>(_ascii_name[i + j])) != _lower_lit[j] ) {
+                    match = false;
+                    break;
+                }
+            }
+            if( match )
+                return true;
+        }
+    }
+    return false;
+}
+
+std::string RegexEscape(std::string_view _string_to_escape)
+{
+    // Do not escape "?" and "*": WildcardToRegex() turns them into wildcard operators afterwards.
     static constexpr std::string_view special = R"(.^$|()[]{}+\)";
     std::string result;
-    result.reserve(string_to_escape.size() * 2);
-    for( const char c : string_to_escape ) {
+    result.reserve(_string_to_escape.size() * 2);
+    for( const char c : _string_to_escape ) {
         if( special.contains(c) )
             result += '\\';
         result += c;
@@ -38,28 +111,16 @@ static std::string regex_escape(const std::string &string_to_escape)
     return result;
 }
 
-static std::vector<std::string> sub_masks(std::string_view _source)
+std::string WildcardToRegex(std::string_view _raw_mask)
 {
-    std::vector<std::string> masks;
-    for( const auto mask : std::views::split(_source, ',') )
-        if( const auto trimmed = base::Trim(std::string_view{mask}); !trimmed.empty() )
-            masks.emplace_back(trimmed);
-
-    for( auto &s : masks ) {
-        s = regex_escape(s);
-        s = base::ReplaceAll(s, '*', ".*");
-        s = base::ReplaceAll(s, '?', ".");
-    }
-
-    return masks;
+    std::string s = RegexEscape(_raw_mask);
+    s = base::ReplaceAll(s, '*', ".*");
+    s = base::ReplaceAll(s, '?', ".");
+    return s;
 }
 
-static bool string_needs_normalization(std::string_view _string) noexcept
-{
-    return std::ranges::any_of(_string, [](const unsigned char _c) {
-        return _c > 127 || (_c >= 0x41 && _c <= 0x5A); // >= 'A' && <= 'Z'
-    });
-}
+} // namespace file_mask_detail
+} // namespace
 
 class InplaceFormCLowercaseString
 {
@@ -74,8 +135,16 @@ private:
 
 InplaceFormCLowercaseString::InplaceFormCLowercaseString(std::string_view _string) noexcept
 {
-    if( !string_needs_normalization(_string) ) {
+    const auto kind = file_mask_detail::ClassifyForNorm(_string);
+    if( kind == file_mask_detail::NormKind::AlreadyNormalized ) {
         m_View = _string; // using the original string! The characters are not copied.
+        return;
+    }
+    if( kind == file_mask_detail::NormKind::AsciiNeedsLower ) {
+        const size_t len = std::min(_string.size(), sizeof(m_Buf));
+        for( size_t i = 0; i != len; ++i )
+            m_Buf[i] = file_mask_detail::AsciiLower(static_cast<unsigned char>(_string[i]));
+        m_View = {m_Buf, len};
         return;
     }
 
@@ -120,6 +189,12 @@ std::string_view InplaceFormCLowercaseString::str() const noexcept
 
 std::string FileMask::ProduceFormCLowercase(std::string_view _string)
 {
+    const auto kind = file_mask_detail::ClassifyForNorm(_string);
+    if( kind == file_mask_detail::NormKind::AlreadyNormalized )
+        return std::string{_string};
+    if( kind == file_mask_detail::NormKind::AsciiNeedsLower )
+        return file_mask_detail::AsciiLowercaseCopy(_string);
+
     const base::CFStackAllocator allocator;
 
     CFStringRef original = CFStringCreateWithBytesNoCopy(allocator,
@@ -156,27 +231,6 @@ std::string FileMask::ProduceFormCLowercase(std::string_view _string)
     return utf8;
 }
 
-static std::optional<std::string> GetSimpleMask(const std::string &_regexp)
-{
-    const char *str = _regexp.c_str();
-    const size_t str_len = _regexp.size();
-    bool simple = false;
-    if( str_len > 4 && strncmp(str, ".*\\.", 4) == 0 ) {
-        // check that symbols on the right side are english letters in lowercase
-        for( size_t i = 4; i < str_len; ++i )
-            if( str[i] < 'a' || str[i] > 'z' )
-                goto failed;
-
-        simple = true;
-    failed:;
-    }
-
-    if( !simple )
-        return std::nullopt;
-
-    return std::string(str + 3); // store masks like .png if it is simple
-}
-
 FileMask::FileMask() noexcept = default;
 
 static std::shared_ptr<const nc_rg_regex> CompileFullRegex(std::string_view _pattern)
@@ -193,24 +247,58 @@ FileMask::FileMask(const std::string_view _mask, const Type _type) : m_Mask(_mas
         return;
 
     if( _type == Type::Mask ) {
-        const auto submasks = sub_masks(_mask);
-        for( const auto &s : submasks ) {
-            if( s.empty() )
+        for( const auto mask_part : std::views::split(_mask, ',') ) {
+            const std::string_view raw = base::Trim(std::string_view{mask_part});
+            if( raw.empty() )
                 continue;
-            if( auto sm = GetSimpleMask(s) ) {
-                m_Masks.emplace_back(std::move(*sm));
+
+            bool ascii_simple = true;
+            for( const char ch : raw ) {
+                const auto c = static_cast<unsigned char>(ch);
+                if( c >= 0x80 || c == '?' || c == '\n' ) {
+                    ascii_simple = false;
+                    break;
+                }
             }
-            else {
-                const std::string normalized = string_needs_normalization(s) ? ProduceFormCLowercase(s) : s;
-                if( auto regex = CompileFullRegex(normalized) )
-                    m_Masks.emplace_back(std::move(regex));
+
+            if( ascii_simple ) {
+                size_t lead_stars = 0;
+                while( lead_stars < raw.size() && raw[lead_stars] == '*' )
+                    ++lead_stars;
+
+                if( lead_stars == raw.size() ) {
+                    m_Masks.emplace_back(MatchAll{});
+                    continue;
+                }
+
+                size_t trail_stars = 0;
+                while( trail_stars < raw.size() && raw[raw.size() - 1 - trail_stars] == '*' )
+                    ++trail_stars;
+
+                const std::string_view core = raw.substr(lead_stars, raw.size() - lead_stars - trail_stars);
+                if( !core.contains('*') ) {
+                    std::string lower = file_mask_detail::AsciiLowercaseCopy(core);
+                    if( lead_stars > 0 && trail_stars > 0 )
+                        m_Masks.emplace_back(SubstringMask{std::move(lower)});
+                    else if( lead_stars > 0 )
+                        m_Masks.emplace_back(SuffixMask{std::move(lower)});
+                    else if( trail_stars > 0 )
+                        m_Masks.emplace_back(PrefixMask{std::move(lower)});
+                    else
+                        m_Masks.emplace_back(ExactMask{std::move(lower)});
+                    continue;
+                }
             }
+
+            const std::string regex_str = file_mask_detail::WildcardToRegex(raw);
+            const std::string normalized = ProduceFormCLowercase(regex_str);
+            if( auto regex = CompileFullRegex(normalized) )
+                m_Masks.emplace_back(std::move(regex));
         }
     }
 
     if( _type == Type::RegEx ) {
-        const std::string normalized =
-            string_needs_normalization(_mask) ? ProduceFormCLowercase(_mask) : std::string{_mask};
+        const std::string normalized = ProduceFormCLowercase(_mask);
         if( auto regex = CompileFullRegex(normalized) )
             m_Masks.emplace_back(std::move(regex));
     }
@@ -219,22 +307,10 @@ FileMask::FileMask(const std::string_view _mask, const Type _type) : m_Mask(_mas
 bool FileMask::Validate(const std::string_view _mask, const Type _type)
 {
     if( _type == Type::RegEx ) {
-        const std::string normalized =
-            string_needs_normalization(_mask) ? ProduceFormCLowercase(_mask) : std::string{_mask};
+        const std::string normalized = ProduceFormCLowercase(_mask);
         return CompileFullRegex(normalized) != nullptr;
     }
     return true;
-}
-
-static bool CompareAgainstSimpleMask(const std::string &_mask, std::string_view _name) noexcept
-{
-    if( _name.length() < _mask.length() )
-        return false;
-
-    const char *chars = _name.data();
-    const size_t chars_num = _name.length();
-
-    return strincmp2(_mask.c_str(), chars + chars_num - _mask.size(), _mask.size());
 }
 
 bool FileMask::MatchName(std::string_view _name) const noexcept
@@ -242,23 +318,81 @@ bool FileMask::MatchName(std::string_view _name) const noexcept
     if( m_Masks.empty() || _name.empty() )
         return false;
 
+    bool has_non_ascii = false;
+    bool has_newline = false;
+    for( const char ch : _name ) {
+        const auto c = static_cast<unsigned char>(ch);
+        if( c >= 0x80 ) {
+            has_non_ascii = true;
+            break;
+        }
+        if( c == '\n' )
+            has_newline = true;
+    }
+
     std::optional<InplaceFormCLowercaseString> normalized_name;
-    return std::ranges::any_of(m_Masks, [&](auto &m) {
-        if( m.index() == 0 ) {
-            if( !normalized_name )
-                normalized_name.emplace(_name);
-            const auto &re = std::get<std::shared_ptr<const nc_rg_regex>>(m);
-            const std::string_view norm = normalized_name->str();
-            if( nc_rg_regex_is_match(re.get(), norm.data(), norm.size()) )
+    const auto get_normalized = [&]() noexcept -> std::string_view {
+        if( !normalized_name )
+            normalized_name.emplace(_name);
+        return normalized_name->str();
+    };
+
+    for( const auto &m : m_Masks ) {
+        if( std::holds_alternative<MatchAll>(m) ) {
+            if( has_non_ascii ? (_name.find('\n') == std::string_view::npos) : !has_newline )
                 return true;
         }
-        else {
-            const auto &simple_mask = std::get<std::string>(m);
-            if( CompareAgainstSimpleMask(simple_mask, _name) ) // TODO: why the original string here??
+        else if( const auto *const suffix = std::get_if<SuffixMask>(&m) ) {
+            if( !has_non_ascii ) {
+                if( !has_newline && file_mask_detail::AsciiEndsWithLower(_name, suffix->literal) )
+                    return true;
+            }
+            else {
+                const std::string_view norm = get_normalized();
+                if( norm.find('\n') == std::string_view::npos && norm.ends_with(suffix->literal) )
+                    return true;
+            }
+        }
+        else if( const auto *const prefix = std::get_if<PrefixMask>(&m) ) {
+            if( !has_non_ascii ) {
+                if( !has_newline && file_mask_detail::AsciiStartsWithLower(_name, prefix->literal) )
+                    return true;
+            }
+            else {
+                const std::string_view norm = get_normalized();
+                if( norm.find('\n') == std::string_view::npos && norm.starts_with(prefix->literal) )
+                    return true;
+            }
+        }
+        else if( const auto *const substr = std::get_if<SubstringMask>(&m) ) {
+            if( !has_non_ascii ) {
+                if( !has_newline && file_mask_detail::AsciiContainsLower(_name, substr->literal) )
+                    return true;
+            }
+            else {
+                const std::string_view norm = get_normalized();
+                if( norm.find('\n') == std::string_view::npos && norm.find(substr->literal) != std::string_view::npos )
+                    return true;
+            }
+        }
+        else if( const auto *const exact = std::get_if<ExactMask>(&m) ) {
+            if( !has_non_ascii ) {
+                if( !has_newline && file_mask_detail::AsciiEqualLower(_name, exact->literal) )
+                    return true;
+            }
+            else {
+                const std::string_view norm = get_normalized();
+                if( norm == exact->literal )
+                    return true;
+            }
+        }
+        else if( const auto *const re = std::get_if<std::shared_ptr<const nc_rg_regex>>(&m) ) {
+            const std::string_view norm = get_normalized();
+            if( nc_rg_regex_is_match(re->get(), norm.data(), norm.size()) )
                 return true;
         }
-        return false;
-    });
+    }
+    return false;
 }
 
 bool FileMask::IsWildCard(const std::string &_mask)
@@ -325,6 +459,12 @@ const std::string &FileMask::Mask() const noexcept
 bool FileMask::IsEmpty() const noexcept
 {
     return m_Masks.empty();
+}
+
+bool FileMask::IsMatchAll() const noexcept
+{
+    return std::ranges::any_of(m_Masks,
+                               [](const ExtFilter &_f) noexcept { return std::holds_alternative<MatchAll>(_f); });
 }
 
 bool FileMask::operator==(const FileMask &_rhs) const noexcept

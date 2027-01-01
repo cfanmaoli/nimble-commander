@@ -118,6 +118,10 @@ private:
 
     void ScheduleScannerKickstart();
     void KickstartBackgroundScanner();
+    std::vector<HandlerEntry> CollectWatchUpdates(const std::vector<WatchSnapshot> &_targets,
+                                                  const std::vector<std::optional<struct stat>> &_stats,
+                                                  bool _always_notify,
+                                                  bool _reschedule_scanner);
     void ApplyWatchStats(const std::vector<WatchSnapshot> &_targets,
                          const std::vector<std::optional<struct stat>> &_stats,
                          bool _always_notify,
@@ -145,6 +149,7 @@ private:
                             const FSEventStreamEventId _ids[]);
 
     ankerl::unordered_dense::map<std::filesystem::path, Watch, PathHash, PathEqual> m_Watches;
+    ankerl::unordered_dense::map<uint64_t, std::filesystem::path> m_TokenToPath;
     ankerl::unordered_dense::set<uint64_t> m_UnmountedTokens;
     mutable std::mutex m_Lock;
     dispatch_queue_t m_EventsQueue = nullptr;

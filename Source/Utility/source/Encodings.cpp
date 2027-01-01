@@ -1,6 +1,9 @@
-// Copyright (C) 2013-2024 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <cassert>
 #include <cstdlib>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 #include <Utility/Encodings.h>
 
@@ -1078,7 +1081,39 @@ void InterpretUTF8BufferAsIndexedUTF16(const unsigned char *_input,
 
     size_t total = 0;
 
+#if defined(__ARM_NEON)
+    const uint32x4_t ramp0 = {0, 1, 2, 3};
+    const uint32x4_t ramp1 = {4, 5, 6, 7};
+    const uint32x4_t ramp2 = {8, 9, 10, 11};
+    const uint32x4_t ramp3 = {12, 13, 14, 15};
+#endif
+
     while( _input < end ) {
+#if defined(__ARM_NEON)
+        while( end - _input >= 16 ) {
+            const uint8x16_t bytes = vld1q_u8(_input);
+            if( vmaxvq_u8(bytes) >= 0x80 )
+                break;
+
+            const uint16x8_t lo16 = vmovl_u8(vget_low_u8(bytes));
+            const uint16x8_t hi16 = vmovl_u8(vget_high_u8(bytes));
+            vst1q_u16(_output_buf, lo16);
+            vst1q_u16(_output_buf + 8, hi16);
+
+            const uint32x4_t base_idx = vdupq_n_u32(static_cast<uint32_t>(_input - start));
+            vst1q_u32(_indexes_buf, vaddq_u32(base_idx, ramp0));
+            vst1q_u32(_indexes_buf + 4, vaddq_u32(base_idx, ramp1));
+            vst1q_u32(_indexes_buf + 8, vaddq_u32(base_idx, ramp2));
+            vst1q_u32(_indexes_buf + 12, vaddq_u32(base_idx, ramp3));
+
+            _input += 16;
+            _output_buf += 16;
+            _indexes_buf += 16;
+            total += 16;
+        }
+        if( _input >= end )
+            break;
+#endif
         unsigned char current = *_input;
 
         int sz = 0;

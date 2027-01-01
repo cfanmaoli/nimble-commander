@@ -186,4 +186,98 @@ TEST_CASE(PREFIX "Wildcards")
     CHECK(FileMask::ToFilenameWildCard("jpg,png") == "*jpg*, *png*");
 }
 
+TEST_CASE(PREFIX "Fast-path masks, IsMatchAll, and Unicode folding")
+{
+    const auto ch = [](const char8_t *str) -> const char * { return reinterpret_cast<const char *>(str); };
+
+    // IsMatchAll semantics
+    CHECK(FileMask("*").IsMatchAll() == true);
+    CHECK(FileMask(" * ").IsMatchAll() == true);
+    CHECK(FileMask("**").IsMatchAll() == true);
+    CHECK(FileMask("*.jpg, *").IsMatchAll() == true);
+    CHECK(FileMask("").IsMatchAll() == false);
+    CHECK(FileMask(",").IsMatchAll() == false);
+    CHECK(FileMask("*.jpg").IsMatchAll() == false);
+    CHECK(FileMask("*foo*").IsMatchAll() == false);
+    CHECK(FileMask("foo*").IsMatchAll() == false);
+    CHECK(FileMask("foo").IsMatchAll() == false);
+    CHECK(FileMask("?", FileMask::Type::Mask).IsMatchAll() == false);
+
+    // "*" matches dot-files and Unicode, rejects empty and embedded newline
+    const FileMask star("*");
+    CHECK(star.MatchName("") == false);
+    CHECK(star.MatchName(".") == true);
+    CHECK(star.MatchName("..") == true);
+    CHECK(star.MatchName(".gitignore") == true);
+    CHECK(star.MatchName("a\nb") == false);
+    CHECK(star.MatchName("\n") == false);
+    CHECK(star.MatchName(ch(u8"日本語.txt")) == true);
+    CHECK(star.MatchName(ch(u8"日本語\n.txt")) == false);
+
+    struct TC {
+        const char *mask;
+        const char *name;
+        bool result;
+    } const cases[] = {
+        // Broadened *.ext with digits, dots, underscores, hyphens, uppercase
+        {.mask = "*.mp4", .name = "clip.mp4", .result = true},
+        {.mask = "*.mp4", .name = "CLIP.MP4", .result = true},
+        {.mask = "*.mp4", .name = "clip.mp3", .result = false},
+        {.mask = "*.mp4", .name = "mp4", .result = false},
+        {.mask = "*.7z", .name = "archive.7z", .result = true},
+        {.mask = "*.7z", .name = "archive.7Z", .result = true},
+        {.mask = "*.7z", .name = "archive.zip", .result = false},
+        {.mask = "*.tar.gz", .name = "backup.tar.gz", .result = true},
+        {.mask = "*.tar.gz", .name = "BACKUP.TAR.GZ", .result = true},
+        {.mask = "*.tar.gz", .name = "backup.gz", .result = false},
+        {.mask = "*.JPG", .name = "photo.jpg", .result = true},
+        {.mask = "*.JPG", .name = "photo.JpG", .result = true},
+        {.mask = "*_test-1.cpp", .name = "foo_TEST-1.CPP", .result = true},
+        {.mask = "*.mp4", .name = "a\nb.mp4", .result = false},
+
+        // *substr* fast path
+        {.mask = "*Controller*", .name = "PanelController.mm", .result = true},
+        {.mask = "*Controller*", .name = "panelcontroller", .result = true},
+        {.mask = "*Controller*", .name = "CONTROLLER.h", .result = true},
+        {.mask = "*Controller*", .name = "PanelView.mm", .result = false},
+        {.mask = "*Controller*", .name = "a\nController.mm", .result = false},
+
+        // prefix* fast path
+        {.mask = "Prefix*", .name = "prefix_file.txt", .result = true},
+        {.mask = "Prefix*", .name = "PREFIX", .result = true},
+        {.mask = "Prefix*", .name = "my_prefix.txt", .result = false},
+        {.mask = "Prefix*", .name = "prefix\n.txt", .result = false},
+
+        // Exact literal fast path
+        {.mask = "CMakeLists.txt", .name = "cmakelists.txt", .result = true},
+        {.mask = "CMakeLists.txt", .name = "CMAKELISTS.TXT", .result = true},
+        {.mask = "CMakeLists.txt", .name = "CMakeLists.txt.bak", .result = false},
+        {.mask = "CMakeLists.txt", .name = "aCMakeLists.txt", .result = false},
+
+        // Non-ASCII Unicode folding and NFC/NFD normalization
+        // Turkish capital dotted I (U+0130) lowercases in CF to "i" + combining dot (U+0307)
+        {.mask = "*i*", .name = ch(u8"\u0130"), .result = true},
+        {.mask = "i*", .name = ch(u8"\u0130"), .result = true},
+        {.mask = "i", .name = ch(u8"\u0130"), .result = false},
+        {.mask = "*.i", .name = ch(u8"file.\u0130"), .result = false},
+        // Kelvin sign (U+212A) lowercases to 'k'
+        {.mask = "k", .name = ch(u8"\u212A"), .result = true},
+        {.mask = "*.k", .name = ch(u8"temp.\u212A"), .result = true},
+        // Accented NFC vs NFD
+        {.mask = ch(u8"*caf\u00E9*"), .name = ch(u8"My_Cafe\u0301_Menu.pdf"), .result = true},
+        {.mask = ch(u8"*cafe\u0301*"), .name = ch(u8"MY_CAF\u00C9.txt"), .result = true},
+        {.mask = "*.mp4", .name = ch(u8"Caf\u00E9.MP4"), .result = true},
+        {.mask = "*.tar.gz", .name = ch(u8"\u65E5\u672C\u8A9E.TAR.GZ"), .result = true},
+        {.mask = "*Controller*", .name = ch(u8"\u65E5\u672C\u8A9EController.mm"), .result = true},
+        {.mask = "prefix*", .name = ch(u8"PREFIX_\u65E5\u672C\u8A9E.txt"), .result = true},
+    };
+
+    for( const auto &tc : cases ) {
+        INFO(tc.mask);
+        INFO(tc.name);
+        const FileMask mask(tc.mask);
+        CHECK(mask.MatchName(tc.name) == tc.result);
+    }
+}
+
 #undef PREFIX

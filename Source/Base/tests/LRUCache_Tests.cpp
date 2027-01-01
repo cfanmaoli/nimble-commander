@@ -100,6 +100,32 @@ TEST_CASE(PREFIX "copy")
     // NOLINTEND(bugprone-use-after-move)
 }
 
+TEST_CASE(PREFIX "find")
+{
+    LRUCache<std::string, std::string, 2> cache;
+    CHECK(cache.find("missing") == nullptr);
+    CHECK(cache.empty());
+
+    cache.insert("a", "A");
+    cache.insert("b", "B");
+    CHECK(cache.find("c") == nullptr);
+    CHECK(cache.size() == 2);
+
+    // Promote "a" via find() and mutate in-place
+    auto *const a_val = cache.find("a");
+    REQUIRE(a_val != nullptr);
+    CHECK(*a_val == "A");
+    *a_val = "A2";
+
+    // Inserting "c" must evict "b" (not "a", since find("a") promoted it)
+    cache.insert("c", "C");
+    CHECK(cache.find("b") == nullptr);
+    REQUIRE(cache.find("a") != nullptr);
+    CHECK(*cache.find("a") == "A2");
+    REQUIRE(cache.find("c") != nullptr);
+    CHECK(*cache.find("c") == "C");
+}
+
 TEST_CASE(PREFIX "big cache")
 {
     const int limit = 1'000'000;

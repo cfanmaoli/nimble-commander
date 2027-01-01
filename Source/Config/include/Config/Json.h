@@ -100,6 +100,7 @@ public:
     // Object operations
     [[nodiscard]] size_t MemberCount() const noexcept;
     [[nodiscard]] bool ObjectEmpty() const noexcept;
+    void ReserveObject(size_t _capacity);
     [[nodiscard]] bool HasMember(std::string_view _name) const noexcept;
     [[nodiscard]] bool HasMember(const Value &_name) const noexcept;
     MemberIterator FindMember(std::string_view _name) noexcept;

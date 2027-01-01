@@ -98,6 +98,31 @@ TEST_CASE(PREFIX "works when empty")
     CHECK(l.FindVolumeForLocation("/") == nullptr);
 }
 
+TEST_CASE(PREFIX "preserves longest-prefix match across nested and equal-length mounts")
+{
+    auto l = VolumeLookup{};
+    const auto root = std::make_shared<NativeFileSystemInfo>();
+    const auto vol_a = std::make_shared<NativeFileSystemInfo>();
+    const auto vol_b = std::make_shared<NativeFileSystemInfo>();
+    const auto nested = std::make_shared<NativeFileSystemInfo>();
+
+    l.Insert(root, "/");
+    l.Insert(vol_a, "/Volumes/A/");
+    l.Insert(nested, "/Volumes/A/Sub/");
+    l.Insert(vol_b, "/Volumes/B/");
+
+    CHECK(l.FindVolumeForLocation("/Volumes/A/Sub/file") == nested);
+    CHECK(l.FindVolumeForLocation("/Volumes/A/Sub/") == nested);
+    CHECK(l.FindVolumeForLocation("/Volumes/A/Sub") == vol_a);
+    CHECK(l.FindVolumeForLocation("/Volumes/A/file") == vol_a);
+    CHECK(l.FindVolumeForLocation("/Volumes/B/file") == vol_b);
+    CHECK(l.FindVolumeForLocation("/Volumes/C/file") == root);
+
+    l.Remove("/Volumes/A/");
+    CHECK(l.FindVolumeForLocation("/Volumes/A/Sub/file") == nested);
+    CHECK(l.FindVolumeForLocation("/Volumes/A/file") == root);
+}
+
 } // namespace
 
 #undef PREFIX

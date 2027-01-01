@@ -33,6 +33,13 @@ public:
 
     /**
      * Checks whether there is a value corresponding to _key. If there is - makes it the most
+     * recent and returns a pointer to the value. Otherwise, returns nullptr.
+     * Single hash lookup; O(1).
+     */
+    [[nodiscard]] _Value *find(const _Key &_key) noexcept;
+
+    /**
+     * Checks whether there is a value corresponding to _key. If there is - makes it the most
      * recent and returns a reference to the value. Otherwise, throws an exception.
      * O(1).
      */
@@ -117,6 +124,17 @@ void LRUCache<_Key, _Value, _Capacity, _Hash>::insert(_Key _key, _Value _value)
         const auto front = std::begin(m_LRU);
         m_Map.emplace(std::make_pair(front->first, front));
     }
+}
+
+template <class _Key, class _Value, size_t _Capacity, class _Hash>
+_Value *LRUCache<_Key, _Value, _Capacity, _Hash>::find(const _Key &_key) noexcept
+{
+    const auto it = m_Map.find(_key);
+    if( it == std::end(m_Map) )
+        return nullptr;
+
+    make_front(it->second);
+    return &it->second->second;
 }
 
 template <class _Key, class _Value, size_t _Capacity, class _Hash>

@@ -31,14 +31,17 @@ ConfigImpl::ConfigImpl(std::string_view _default_document,
         throw std::invalid_argument("ConfigImpl::ConfigImpl: executor can't be nullptr");
 
     m_Defaults = ParseDefaultsOrThrow(_default_document);
-    m_Document = m_Defaults;
 
+    bool merged = false;
     if( auto overwrites_text = m_OverwritesStorage->Read() ) {
         const auto overwrites_document = ParseOverwritesOrReturnNull(*overwrites_text);
         if( !overwrites_document.IsNull() ) {
-            m_Document = MergeDocuments(m_Document, overwrites_document);
+            m_Document = MergeDocuments(m_Defaults, overwrites_document);
+            merged = true;
         }
     }
+    if( !merged )
+        m_Document = m_Defaults;
 
     m_OverwritesStorage->SetExternalChangeCallback([this, gate = m_LifetimeGate] {
         if( !gate->TryEnter() )
@@ -58,7 +61,7 @@ ConfigImpl::~ConfigImpl()
 
 bool ConfigImpl::Has(std::string_view _path) const
 {
-    const auto lock = std::lock_guard{m_DocumentLock};
+    const std::shared_lock lock{m_DocumentLock};
     return FindInDocument_Unlocked(_path) != nullptr;
 }
 
@@ -75,7 +78,7 @@ const Value *ConfigImpl::FindInDefaults_Unlocked(std::string_view _path) const n
 Value ConfigImpl::Get(std::string_view _path) const
 {
     {
-        const auto lock = std::lock_guard{m_DocumentLock};
+        const std::shared_lock lock{m_DocumentLock};
         if( const auto *const value = FindInDocument_Unlocked(_path) )
             return *value;
     }
@@ -94,7 +97,7 @@ Value ConfigImpl::GetDefault(std::string_view _path) const
 std::string ConfigImpl::GetString(std::string_view _path) const noexcept
 {
     {
-        const auto lock = std::lock_guard{m_DocumentLock};
+        const std::shared_lock lock{m_DocumentLock};
         if( const auto *const value = FindInDocument_Unlocked(_path) ) {
             if( value->GetType() == Type::String ) {
                 return std::string{value->GetString(), value->GetStringLength()};
@@ -113,7 +116,7 @@ std::string ConfigImpl::GetString(std::string_view _path) const noexcept
 bool ConfigImpl::GetBool(std::string_view _path) const noexcept
 {
     {
-        const auto lock = std::lock_guard{m_DocumentLock};
+        const std::shared_lock lock{m_DocumentLock};
         if( const auto *const value = FindInDocument_Unlocked(_path) )
             return value->GetType() == Type::True;
     }
@@ -140,7 +143,7 @@ inline T ExtractNumericAs(const Value &_value) noexcept
 
 int ConfigImpl::GetInt(std::string_view _path) const noexcept
 {
-    const auto lock = std::lock_guard{m_DocumentLock};
+    const std::shared_lock lock{m_DocumentLock};
     if( const auto *const value = FindInDocument_Unlocked(_path) ) {
         if( value->GetType() == Type::Number ) {
             return ExtractNumericAs<int>(*value);
@@ -157,7 +160,7 @@ int ConfigImpl::GetInt(std::string_view _path) const noexcept
 
 unsigned int ConfigImpl::GetUInt(std::string_view _path) const noexcept
 {
-    const auto lock = std::lock_guard{m_DocumentLock};
+    const std::shared_lock lock{m_DocumentLock};
     if( const auto *const value = FindInDocument_Unlocked(_path) ) {
         if( value->GetType() == Type::Number ) {
             return ExtractNumericAs<unsigned int>(*value);
@@ -174,7 +177,7 @@ unsigned int ConfigImpl::GetUInt(std::string_view _path) const noexcept
 
 long ConfigImpl::GetLong(std::string_view _path) const noexcept
 {
-    const auto lock = std::lock_guard{m_DocumentLock};
+    const std::shared_lock lock{m_DocumentLock};
     if( const auto *const value = FindInDocument_Unlocked(_path) ) {
         if( value->GetType() == Type::Number ) {
             return ExtractNumericAs<long>(*value);
@@ -191,7 +194,7 @@ long ConfigImpl::GetLong(std::string_view _path) const noexcept
 
 unsigned long ConfigImpl::GetULong(std::string_view _path) const noexcept
 {
-    const auto lock = std::lock_guard{m_DocumentLock};
+    const std::shared_lock lock{m_DocumentLock};
     if( const auto *const value = FindInDocument_Unlocked(_path) ) {
         if( value->GetType() == Type::Number ) {
             return ExtractNumericAs<unsigned long>(*value);
@@ -208,7 +211,7 @@ unsigned long ConfigImpl::GetULong(std::string_view _path) const noexcept
 
 double ConfigImpl::GetDouble(std::string_view _path) const noexcept
 {
-    const auto lock = std::lock_guard{m_DocumentLock};
+    const std::shared_lock lock{m_DocumentLock};
     if( const auto *const value = FindInDocument_Unlocked(_path) ) {
         if( value->GetType() == Type::Number ) {
             return ExtractNumericAs<double>(*value);
@@ -283,7 +286,7 @@ void ConfigImpl::SetInternal(std::string_view _path, const Value &_value)
 
 bool ConfigImpl::ReplaceOrInsert(std::string_view _path, const Value &_value)
 {
-    const auto lock = std::lock_guard{m_DocumentLock};
+    const std::unique_lock lock{m_DocumentLock};
 
     const auto [const_node, path_left] = FindParentNode(_path, m_Document);
     if( const_node == nullptr || path_left.empty() )
@@ -326,21 +329,26 @@ void ConfigImpl::ObserveForever(std::string_view _path, std::function<void()> _o
 
 void ConfigImpl::InsertObserver(std::string_view _path, base::intrusive_ptr<const Observer> _observer)
 {
-    const auto path = std::string{_path};
+    const auto token = _observer->token;
     const auto lock = std::lock_guard{m_ObserversLock};
-    if( const auto current_observers_it = m_Observers.find(path); current_observers_it != std::end(m_Observers) ) {
+    if( const auto current_observers_it = m_Observers.find(_path); current_observers_it != std::end(m_Observers) ) {
         // somebody is already watching this path
+        const auto &existing = current_observers_it->second->observers;
         const auto new_observers = base::intrusive_ptr{new Observers};
-        new_observers->observers.reserve(current_observers_it->second->observers.size() + 1);
-        new_observers->observers = current_observers_it->second->observers;
+        new_observers->observers.reserve(existing.size() + 1);
+        new_observers->observers.insert(new_observers->observers.end(), existing.begin(), existing.end());
         new_observers->observers.emplace_back(std::move(_observer));
         current_observers_it->second = new_observers;
+        if( token != 0 )
+            m_TokenToPath.emplace(token, current_observers_it->first);
     }
     else {
         // it's the first request to observe this path
         auto new_observers = base::intrusive_ptr{new Observers};
         new_observers->observers.emplace_back(std::move(_observer));
-        m_Observers.emplace(path, std::move(new_observers));
+        const auto [it, _] = m_Observers.emplace(std::string{_path}, std::move(new_observers));
+        if( token != 0 )
+            m_TokenToPath.emplace(token, it->first);
     }
 }
 
@@ -352,27 +360,27 @@ void ConfigImpl::DropToken(unsigned long _number)
     ObserverPtr observer;
     {
         const auto lock = std::lock_guard{m_ObserversLock};
-        for( auto observers_it = m_Observers.begin(), observers_end = m_Observers.end(); observers_it != observers_end;
-             ++observers_it ) {
-            auto &path = *observers_it;
-            auto &observers = path.second->observers;
+        if( const auto token_it = m_TokenToPath.find(_number); token_it != m_TokenToPath.end() ) {
+            const auto observers_it = m_Observers.find(token_it->second);
+            m_TokenToPath.erase(token_it);
+            if( observers_it != m_Observers.end() ) {
+                auto &observers = observers_it->second->observers;
+                const auto to_drop_it =
+                    std::ranges::find_if(observers, [_number](const auto &obs) { return obs->token == _number; });
+                if( to_drop_it != end(observers) ) {
+                    observer = *to_drop_it; // hold strong ref across lock release
 
-            const auto to_drop_it =
-                std::ranges::find_if(observers, [_number](auto &obs) { return obs->token == _number; });
-            if( to_drop_it != end(observers) ) {
-                observer = *to_drop_it; // hold strong ref across lock release
-
-                if( observers.size() > 1 ) {
-                    auto new_observers = base::intrusive_ptr{new Observers};
-                    new_observers->observers.reserve(observers.size() - 1);
-                    std::copy(observers.begin(), to_drop_it, std::back_inserter(new_observers->observers));
-                    std::copy(std::next(to_drop_it), observers.end(), std::back_inserter(new_observers->observers));
-                    path.second = std::move(new_observers);
+                    if( observers.size() > 1 ) {
+                        auto new_observers = base::intrusive_ptr{new Observers};
+                        new_observers->observers.reserve(observers.size() - 1);
+                        std::copy(observers.begin(), to_drop_it, std::back_inserter(new_observers->observers));
+                        std::copy(std::next(to_drop_it), observers.end(), std::back_inserter(new_observers->observers));
+                        observers_it->second = std::move(new_observers);
+                    }
+                    else {
+                        m_Observers.erase(observers_it);
+                    }
                 }
-                else {
-                    m_Observers.erase(observers_it);
-                }
-                break;
             }
         }
     }
@@ -400,9 +408,8 @@ void ConfigImpl::FireObservers(std::string_view _path) const
 
 base::intrusive_ptr<const ConfigImpl::Observers> ConfigImpl::FindObservers(std::string_view _path) const
 {
-    const auto path = std::string{_path};
     const auto lock = std::lock_guard{m_ObserversLock};
-    if( const auto observers_it = m_Observers.find(path); observers_it != std::end(m_Observers) )
+    if( const auto observers_it = m_Observers.find(_path); observers_it != std::end(m_Observers) )
         return observers_it->second;
     return nullptr;
 }
@@ -434,7 +441,7 @@ void ConfigImpl::WriteOverwrites()
 
         Value doc_snapshot;
         {
-            const auto lock = std::lock_guard{m_DocumentLock};
+            const std::shared_lock lock{m_DocumentLock};
             doc_snapshot = m_Document;
         }
 
@@ -448,7 +455,7 @@ void ConfigImpl::ResetToDefaults()
 {
     std::vector<std::string> diffs;
     {
-        const auto lock = std::lock_guard{m_DocumentLock};
+        const std::unique_lock lock{m_DocumentLock};
         diffs = ListDifferences(m_Document, m_Defaults);
         m_Document = m_Defaults;
     }
@@ -496,7 +503,7 @@ void ConfigImpl::ReloadOverwrites()
 
     std::vector<std::string> diffs;
     {
-        const auto lock = std::lock_guard{m_DocumentLock};
+        const std::unique_lock lock{m_DocumentLock};
         diffs = ListDifferences(m_Document, new_document);
         m_Document = new_document;
     }
@@ -598,12 +605,13 @@ static void TraverseRecursivelyAndMarkEachMember(const Value &_object,
     }
 }
 
-static void
-MergeObjectsRecursively(Value &_target, const Value &_main, const Value &_overwrites, const std::string &_path_prefix)
+static void MergeObjectsRecursively(Value &_target, const Value &_main, const Value &_overwrites)
 {
     assert(_target.GetType() == Type::Object);
     assert(_main.GetType() == Type::Object);
     assert(_overwrites.GetType() == Type::Object);
+
+    _target.ReserveObject(_main.MemberCount() + _overwrites.MemberCount());
 
     for( auto main_it = _main.MemberBegin(), main_e = _main.MemberEnd(); main_it != main_e; ++main_it ) {
         const auto &member_name = main_it->name;
@@ -620,10 +628,9 @@ MergeObjectsRecursively(Value &_target, const Value &_main, const Value &_overwr
                 main_it->value.GetType() == Type::Object ) {
                 // .. which is an object => add an empty object and go into it recursively.
                 _target.AddMember(member_name, Value{kObjectType});
-                auto &added_member = _target[member_name];
+                auto &added_member = std::prev(_target.MemberEnd())->value;
 
-                MergeObjectsRecursively(
-                    added_member, main_it->value, overwrite_it->value, _path_prefix + member_name.GetString() + ".");
+                MergeObjectsRecursively(added_member, main_it->value, overwrite_it->value);
             }
             else {
                 // .. copy the value from the overwrite.
@@ -652,7 +659,7 @@ static Value MergeDocuments(const Value &_main, const Value &_overwrites)
     assert(_overwrites.GetType() == Type::Object);
 
     Value new_document{kObjectType};
-    MergeObjectsRecursively(new_document, _main, _overwrites, "");
+    MergeObjectsRecursively(new_document, _main, _overwrites);
     return new_document;
 }
 

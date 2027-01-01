@@ -1,9 +1,7 @@
-// Copyright (C) 2016-2024 Michael Kazakov. Subject to GNU General Public License version 3.
-#define _LIBCPP_DISABLE_DEPRECATION_WARNINGS 1
+// Copyright (C) 2016-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "ActionShortcut.h"
-#include <locale>
+#include <cwctype>
 #include <vector>
-#include <codecvt>
 #include <unordered_map>
 #include <ankerl/unordered_dense.h>
 #include <Base/KeyCodes.h>
@@ -40,36 +38,152 @@ ActionShortcut::EventData::EventData(NSEvent *_event) noexcept
     modifiers = _event.modifierFlags;
 }
 
+namespace {
+namespace action_shortcut_detail {
+
+bool DecodeFirstUTF8CodeUnit(std::string_view _s, uint16_t &_out) noexcept
+{
+    if( _s.empty() )
+        return false;
+    const auto b0 = static_cast<unsigned char>(_s[0]);
+    if( b0 < 0x80 ) {
+        _out = b0;
+        return true;
+    }
+    if( (b0 & 0xE0) == 0xC0 ) {
+        if( _s.size() < 2 )
+            return false;
+        const auto b1 = static_cast<unsigned char>(_s[1]);
+        if( (b1 & 0xC0) != 0x80 )
+            return false;
+        const uint32_t cp = (static_cast<uint32_t>(b0 & 0x1F) << 6) | static_cast<uint32_t>(b1 & 0x3F);
+        if( cp < 0x80 )
+            return false;
+        _out = static_cast<uint16_t>(cp);
+        return true;
+    }
+    if( (b0 & 0xF0) == 0xE0 ) {
+        if( _s.size() < 3 )
+            return false;
+        const auto b1 = static_cast<unsigned char>(_s[1]);
+        const auto b2 = static_cast<unsigned char>(_s[2]);
+        if( (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 )
+            return false;
+        const uint32_t cp = (static_cast<uint32_t>(b0 & 0x0F) << 12) | (static_cast<uint32_t>(b1 & 0x3F) << 6) |
+                            static_cast<uint32_t>(b2 & 0x3F);
+        if( cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF) )
+            return false;
+        _out = static_cast<uint16_t>(cp);
+        return true;
+    }
+    if( (b0 & 0xF8) == 0xF0 ) {
+        if( _s.size() < 4 )
+            return false;
+        const auto b1 = static_cast<unsigned char>(_s[1]);
+        const auto b2 = static_cast<unsigned char>(_s[2]);
+        const auto b3 = static_cast<unsigned char>(_s[3]);
+        if( (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80 )
+            return false;
+        const uint32_t cp = (static_cast<uint32_t>(b0 & 0x07) << 18) | (static_cast<uint32_t>(b1 & 0x3F) << 12) |
+                            (static_cast<uint32_t>(b2 & 0x3F) << 6) | static_cast<uint32_t>(b3 & 0x3F);
+        if( cp < 0x10000 || cp > 0x10FFFF )
+            return false;
+        _out = static_cast<uint16_t>(0xD800 + ((cp - 0x10000) >> 10));
+        return true;
+    }
+    return false;
+}
+
+const ankerl::unordered_dense::map<uint32_t, NSString *> &UnicodeToNiceStringMap() noexcept
+{
+    [[clang::no_destroy]] static const ankerl::unordered_dense::map<uint32_t, NSString *> map = {
+        {NSLeftArrowFunctionKey, @"←"},        //
+        {NSRightArrowFunctionKey, @"→"},       //
+        {NSDownArrowFunctionKey, @"↓"},        //
+        {NSUpArrowFunctionKey, @"↑"},          //
+        {NSF1FunctionKey, @"F1"},              //
+        {NSF2FunctionKey, @"F2"},              //
+        {NSF3FunctionKey, @"F3"},              //
+        {NSF4FunctionKey, @"F4"},              //
+        {NSF5FunctionKey, @"F5"},              //
+        {NSF6FunctionKey, @"F6"},              //
+        {NSF7FunctionKey, @"F7"},              //
+        {NSF8FunctionKey, @"F8"},              //
+        {NSF9FunctionKey, @"F9"},              //
+        {NSF10FunctionKey, @"F10"},            //
+        {NSF11FunctionKey, @"F11"},            //
+        {NSF12FunctionKey, @"F12"},            //
+        {NSF13FunctionKey, @"F13"},            //
+        {NSF14FunctionKey, @"F14"},            //
+        {NSF15FunctionKey, @"F15"},            //
+        {NSF16FunctionKey, @"F16"},            //
+        {NSF17FunctionKey, @"F17"},            //
+        {NSF18FunctionKey, @"F18"},            //
+        {NSF19FunctionKey, @"F19"},            //
+        {0x2326, @"⌦"},                        //
+        {0x7F28, @"⌦"},                        // Legacy typo preserved for existing Config.json entries
+        {NSDeleteFunctionKey, @"⌦"},           // Forward Delete (0xF728)
+        {'\r', @"↩"},                          //
+        {0x3, @"⌅"},                           //
+        {NSTabCharacter, @"⇥"},                //
+        {0x2423, @"Space"},                    //
+        {0x0020, @"Space"},                    //
+        {NSBackspaceCharacter, @"⌫"},          //
+        {NSDeleteCharacter, @"⌫"},             //
+        {NSClearDisplayFunctionKey, @"Clear"}, //
+        {0x1B, @"⎋"},                          //
+        {NSHomeFunctionKey, @"↖"},             //
+        {NSPageUpFunctionKey, @"⇞"},           //
+        {NSEndFunctionKey, @"↘"},              //
+        {NSPageDownFunctionKey, @"⇟"},         //
+        {NSHelpFunctionKey, @"Help"}           //
+    };
+    return map;
+}
+
+} // namespace action_shortcut_detail
+} // namespace
+
 ActionShortcut::ActionShortcut(std::string_view _from) noexcept : ActionShortcut()
 {
-    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> convert;
-    const std::u16string utf16 = convert.from_bytes(_from.data(), _from.data() + _from.length());
-    std::u16string_view v(utf16);
+    constexpr std::string_view kShift = "\xE2\x87\xA7";  // ⇧
+    constexpr std::string_view kOption = "\xE2\x8C\xA5"; // ⌥
+    constexpr std::string_view kCmd = "\xE2\x8C\x98";    // ⌘
+
     uint64_t mod_flags = 0;
-    while( !v.empty() ) {
-        const auto c = v.front();
-        if( c == u'⇧' )
+    while( !_from.empty() ) {
+        if( _from.starts_with(kShift) ) {
             mod_flags |= NSEventModifierFlagShift;
-        else if( c == u'^' )
+            _from.remove_prefix(kShift.size());
+        }
+        else if( _from.front() == '^' ) {
             mod_flags |= NSEventModifierFlagControl;
-        else if( c == u'⌥' )
+            _from.remove_prefix(1);
+        }
+        else if( _from.starts_with(kOption) ) {
             mod_flags |= NSEventModifierFlagOption;
-        else if( c == u'⌘' )
+            _from.remove_prefix(kOption.size());
+        }
+        else if( _from.starts_with(kCmd) ) {
             mod_flags |= NSEventModifierFlagCommand;
+            _from.remove_prefix(kCmd.size());
+        }
         else {
-            if( v == u"\\r" )
+            if( _from == "\\r" )
                 unicode = '\r';
-            else if( v == u"\\t" )
+            else if( _from == "\\t" )
                 unicode = '\t';
             else {
-                const uint16_t ch = static_cast<uint16_t>(std::towlower(v.front()));
-                // Normalize legacy persisted NSBackspaceCharacter (0x08) to NSDeleteCharacter (0x7F)
-                // so saved configs match recorded ⌘⌫ shortcuts.
-                unicode = (ch == NSBackspaceCharacter) ? NSDeleteCharacter : ch;
+                uint16_t first_cu = 0;
+                if( action_shortcut_detail::DecodeFirstUTF8CodeUnit(_from, first_cu) ) {
+                    const uint16_t ch = static_cast<uint16_t>(std::towlower(first_cu));
+                    // Normalize legacy persisted NSBackspaceCharacter (0x08) to NSDeleteCharacter (0x7F)
+                    // so saved configs match recorded ⌘⌫ shortcuts.
+                    unicode = (ch == NSBackspaceCharacter) ? NSDeleteCharacter : ch;
+                }
             }
             break;
         }
-        v.remove_prefix(1);
     }
     modifiers = mod_flags;
 }
@@ -109,24 +223,31 @@ ActionShortcut::operator bool() const noexcept
 std::string ActionShortcut::ToPersString() const noexcept
 {
     std::string result;
+    result.reserve(16);
     if( modifiers & NSEventModifierFlagShift )
-        result += "⇧";
+        result += "\xE2\x87\xA7"; // ⇧
     if( modifiers & NSEventModifierFlagControl )
         result += '^';
     if( modifiers & NSEventModifierFlagOption )
-        result += "⌥";
+        result += "\xE2\x8C\xA5"; // ⌥
     if( modifiers & NSEventModifierFlagCommand )
-        result += "⌘";
+        result += "\xE2\x8C\x98"; // ⌘
 
     if( unicode == '\r' )
         result += "\\r";
     else if( unicode == '\t' )
         result += "\\t";
+    else if( unicode < 0x80 ) {
+        result += static_cast<char>(unicode);
+    }
+    else if( unicode < 0x800 ) {
+        result += static_cast<char>(0xC0 | (unicode >> 6));
+        result += static_cast<char>(0x80 | (unicode & 0x3F));
+    }
     else {
-        std::u16string key_utf16;
-        key_utf16.push_back(unicode);
-        std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> convert;
-        result += convert.to_bytes(key_utf16);
+        result += static_cast<char>(0xE0 | (unicode >> 12));
+        result += static_cast<char>(0x80 | ((unicode >> 6) & 0x3F));
+        result += static_cast<char>(0x80 | (unicode & 0x3F));
     }
 
     return result;
@@ -160,56 +281,14 @@ static NSString *StringForModifierFlags(uint64_t flags)
     return [NSString stringWithCharacters:modChars length:charCount];
 }
 
-[[clang::no_destroy]] static const ankerl::unordered_dense::map<uint32_t, NSString *> g_UnicodeToNiceString = {
-    {NSLeftArrowFunctionKey, @"←"},        //
-    {NSRightArrowFunctionKey, @"→"},       //
-    {NSDownArrowFunctionKey, @"↓"},        //
-    {NSUpArrowFunctionKey, @"↑"},          //
-    {NSF1FunctionKey, @"F1"},              //
-    {NSF2FunctionKey, @"F2"},              //
-    {NSF3FunctionKey, @"F3"},              //
-    {NSF4FunctionKey, @"F4"},              //
-    {NSF5FunctionKey, @"F5"},              //
-    {NSF6FunctionKey, @"F6"},              //
-    {NSF7FunctionKey, @"F7"},              //
-    {NSF8FunctionKey, @"F8"},              //
-    {NSF9FunctionKey, @"F9"},              //
-    {NSF10FunctionKey, @"F10"},            //
-    {NSF11FunctionKey, @"F11"},            //
-    {NSF12FunctionKey, @"F12"},            //
-    {NSF13FunctionKey, @"F13"},            //
-    {NSF14FunctionKey, @"F14"},            //
-    {NSF15FunctionKey, @"F15"},            //
-    {NSF16FunctionKey, @"F16"},            //
-    {NSF17FunctionKey, @"F17"},            //
-    {NSF18FunctionKey, @"F18"},            //
-    {NSF19FunctionKey, @"F19"},            //
-    {0x2326, @"⌦"},                        //
-    {0x7F28, @"⌦"},                        // Legacy typo preserved for existing Config.json entries
-    {NSDeleteFunctionKey, @"⌦"},           // Forward Delete (0xF728)
-    {'\r', @"↩"},                          //
-    {0x3, @"⌅"},                           //
-    {NSTabCharacter, @"⇥"},                //
-    {0x2423, @"Space"},                    //
-    {0x0020, @"Space"},                    //
-    {NSBackspaceCharacter, @"⌫"},          //
-    {NSDeleteCharacter, @"⌫"},             //
-    {NSClearDisplayFunctionKey, @"Clear"}, //
-    {0x1B, @"⎋"},                          //
-    {NSHomeFunctionKey, @"↖"},             //
-    {NSPageUpFunctionKey, @"⇞"},           //
-    {NSEndFunctionKey, @"↘"},              //
-    {NSPageDownFunctionKey, @"⇟"},         //
-    {NSHelpFunctionKey, @"Help"}           //
-};
-
 NSString *ActionShortcut::PrettyString() const noexcept
 {
     if( !*this )
         return @"";
 
+    const auto &nice_map = action_shortcut_detail::UnicodeToNiceStringMap();
     NSString *vis_key;
-    if( const auto it = g_UnicodeToNiceString.find(unicode); it != std::end(g_UnicodeToNiceString) )
+    if( const auto it = nice_map.find(unicode); it != std::end(nice_map) )
         vis_key = it->second;
     else
         vis_key = Key().uppercaseString;

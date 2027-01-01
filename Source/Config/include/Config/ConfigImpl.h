@@ -9,6 +9,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <shared_mutex>
 #include <vector>
 #include "OverwritesStorage.h"
 #include "Executor.h"
@@ -99,11 +100,12 @@ private:
     Value m_Defaults;
 
     Value m_Document;
-    mutable std::mutex m_DocumentLock;
+    mutable std::shared_mutex m_DocumentLock;
 
     using ObserversStorage =
         ankerl::unordered_dense::map<std::string, ObserversPtr, UnorderedStringHashEqual, UnorderedStringHashEqual>;
     ObserversStorage m_Observers;
+    ankerl::unordered_dense::map<unsigned long, std::string> m_TokenToPath;
     mutable std::mutex m_ObserversLock;
 
     struct LifetimeGate {

@@ -20,6 +20,7 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <shared_mutex>
 #include <string_view>
 #include <sys/mount.h>
 #include <sys/param.h>
@@ -57,15 +58,15 @@ static DASessionRef DASessionForMainThread();
 static std::vector<FirmlinksMappingParser::Firmlink> FetchFirmlinks() noexcept;
 
 struct NativeFSManagerImpl::VolumeState {
-    mutable std::mutex lock;
+    mutable std::shared_mutex lock;
     std::vector<std::shared_ptr<NativeFileSystemInfo>> volumes;
     NativeFSManagerVolumeLookup volume_lookup;
     uint64_t mount_sequence = 0;
     std::unordered_map<std::string, uint64_t> pending_mounts;
     std::function<bool(NativeFileSystemInfo &)> info_fetcher;
-    std::condition_variable async_mount_cv;
+    std::condition_variable_any async_mount_cv;
     size_t active_async_mounts = 0;
-    std::condition_variable initial_enrichment_cv;
+    std::condition_variable_any initial_enrichment_cv;
     size_t active_initial_enrichments = 0;
     std::vector<FirmlinksMappingParser::Firmlink> root_firmlinks;
     std::shared_ptr<NativeFileSystemInfo> root_data_volume;
@@ -124,20 +125,20 @@ NativeFSManagerImpl::NativeFSManagerImpl() : m_State(std::make_shared<VolumeStat
     const size_t total_deferred = deferred_local_volumes.size() + deferred_remote_volumes.size();
     if( total_deferred > 0 ) {
         {
-            const std::lock_guard lock{m_State->lock};
+            const std::unique_lock lock{m_State->lock};
             m_State->active_initial_enrichments = total_deferred;
         }
 
         for( const auto &stub : deferred_local_volumes ) {
             dispatch_to_background([state = m_State, stub] {
                 const auto finish = at_scope_end([state] {
-                    const std::lock_guard lock{state->lock};
+                    const std::unique_lock lock{state->lock};
                     if( state->active_initial_enrichments > 0 )
                         --state->active_initial_enrichments;
                     state->initial_enrichment_cv.notify_all();
                 });
                 {
-                    const std::lock_guard lock{state->lock};
+                    const std::shared_lock lock{state->lock};
                     if( !state->alive )
                         return;
                 }
@@ -147,7 +148,7 @@ NativeFSManagerImpl::NativeFSManagerImpl() : m_State(std::make_shared<VolumeStat
                     if( !GetVerboseInfo(*enriched) )
                         Log::Error("failed to GetVerboseInfo() on the volume {}", enriched->mounted_at_path);
                 }
-                const std::lock_guard lock{state->lock};
+                const std::unique_lock lock{state->lock};
                 if( !state->alive )
                     return;
                 // Only replace the original stub if it is still mounted and not superseded by an in-flight
@@ -169,13 +170,13 @@ NativeFSManagerImpl::NativeFSManagerImpl() : m_State(std::make_shared<VolumeStat
             const std::string mount_path = stub->mounted_at_path;
             dispatch_to_background([state = m_State, stub, mount_path] {
                 const auto finish = at_scope_end([state] {
-                    const std::lock_guard lock{state->lock};
+                    const std::unique_lock lock{state->lock};
                     if( state->active_initial_enrichments > 0 )
                         --state->active_initial_enrichments;
                     state->initial_enrichment_cv.notify_all();
                 });
                 {
-                    const std::lock_guard lock{state->lock};
+                    const std::shared_lock lock{state->lock};
                     if( !state->alive )
                         return;
                 }
@@ -187,7 +188,7 @@ NativeFSManagerImpl::NativeFSManagerImpl() : m_State(std::make_shared<VolumeStat
                 }
                 if( !ok )
                     return;
-                const std::lock_guard lock{state->lock};
+                const std::unique_lock lock{state->lock};
                 if( !state->alive )
                     return;
                 // Only replace the original stub if it is still mounted and not superseded by an in-flight
@@ -215,7 +216,7 @@ NativeFSManagerImpl::~NativeFSManagerImpl()
     {
         std::function<bool(NativeFileSystemInfo &)> old_fetcher;
         {
-            const std::lock_guard lock{m_State->lock};
+            const std::unique_lock lock{m_State->lock};
             m_State->alive = false;
             m_State->pending_mounts.clear();
             old_fetcher = std::exchange(m_State->info_fetcher, nullptr);
@@ -545,14 +546,14 @@ void NativeFSManagerImpl::DispatchAsyncMount(const std::shared_ptr<VolumeState> 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0),
                    [state = _state, on_path = std::move(_on_path), seq = _seq] {
                        const auto finish_task = at_scope_end([state] {
-                           const std::lock_guard lock{state->lock};
+                           const std::unique_lock lock{state->lock};
                            --state->active_async_mounts;
                            state->async_mount_cv.notify_all();
                        });
 
                        std::function<bool(NativeFileSystemInfo &)> fetcher;
                        {
-                           const std::lock_guard lock{state->lock};
+                           const std::shared_lock lock{state->lock};
                            if( !state->alive )
                                return;
                            const auto it = state->pending_mounts.find(on_path);
@@ -564,7 +565,7 @@ void NativeFSManagerImpl::DispatchAsyncMount(const std::shared_ptr<VolumeState> 
                        volume->mounted_at_path = on_path;
                        const bool ok = fetcher ? fetcher(*volume) : GetAllInfos(*volume);
 
-                       const std::lock_guard<std::mutex> lock(state->lock);
+                       const std::unique_lock lock{state->lock};
                        if( !state->alive )
                            return;
                        const auto it = state->pending_mounts.find(on_path);
@@ -581,7 +582,7 @@ void NativeFSManagerImpl::OnDidMount(const std::string &_on_path)
     const auto state = m_State;
     uint64_t seq = 0;
     {
-        const std::lock_guard lock{state->lock};
+        const std::unique_lock lock{state->lock};
         if( !state->alive )
             return;
         seq = ++state->mount_sequence;
@@ -682,7 +683,7 @@ void NativeFSManagerImpl::OnWillUnmount(const std::string &_on_path)
 void NativeFSManagerImpl::OnDidUnmount(const std::string &_on_path)
 {
     {
-        const std::lock_guard lock{m_State->lock};
+        const std::unique_lock lock{m_State->lock};
         m_State->pending_mounts.erase(_on_path);
         const auto pred = [=](std::shared_ptr<NativeFileSystemInfo> &_v) { return _v->mounted_at_path == _on_path; };
         const auto it = std::ranges::find_if(m_State->volumes, pred);
@@ -734,7 +735,7 @@ void NativeFSManagerImpl::OnDidRename(const std::string &_old_path, const std::s
     bool should_notify_old_unmount = false;
     bool dispatch_async_mount = false;
     {
-        const std::lock_guard lock{state->lock};
+        const std::unique_lock lock{state->lock};
         if( !state->alive )
             return;
         state->pending_mounts.erase(_old_path);
@@ -791,7 +792,7 @@ void NativeFSManagerImpl::OnDidRename(const std::string &_old_path, const std::s
     const bool ok = fetcher ? fetcher(*updated) : GetAllInfos(*updated);
 
     {
-        const std::lock_guard lock{state->lock};
+        const std::unique_lock lock{state->lock};
         if( state->alive ) {
             const auto pending_it = state->pending_mounts.find(_new_path);
             if( pending_it != state->pending_mounts.end() && pending_it->second == new_path_seq ) {
@@ -805,7 +806,7 @@ void NativeFSManagerImpl::OnDidRename(const std::string &_old_path, const std::s
 
 std::vector<NativeFSManager::Info> NativeFSManagerImpl::Volumes() const
 {
-    const std::lock_guard<std::mutex> lock(m_State->lock);
+    const std::shared_lock lock{m_State->lock};
     std::vector<NativeFSManager::Info> volumes(std::begin(m_State->volumes), std::end(m_State->volumes));
     return volumes;
 }
@@ -847,7 +848,7 @@ NativeFSManager::Info NativeFSManagerImpl::VolumeFromFD(int _fd) const noexcept
 
 NativeFSManager::Info NativeFSManagerImpl::VolumeFromPathFast(std::string_view _path) const noexcept
 {
-    const std::lock_guard<std::mutex> lock(m_State->lock);
+    const std::shared_lock lock{m_State->lock};
     return m_State->volume_lookup.FindVolumeForLocation(_path);
 }
 
@@ -856,7 +857,7 @@ NativeFSManager::Info NativeFSManagerImpl::VolumeFromMountPoint(std::string_view
     if( _mount_point.empty() )
         return nullptr;
 
-    const std::lock_guard<std::mutex> lock(m_State->lock);
+    const std::shared_lock lock{m_State->lock};
     return m_State->VolumeFromMountPoint_Unlocked(_mount_point);
 }
 
@@ -894,7 +895,7 @@ NativeFSManager::Info NativeFSManagerImpl::VolumeFromPathInState(const std::shar
     if( statfs(path.c_str(), &info) < 0 )
         return nullptr;
 
-    const std::lock_guard<std::mutex> lock(_state->lock);
+    const std::shared_lock lock{_state->lock};
     if( !_state->alive )
         return nullptr;
     return _state->VolumeFromMountPoint_Unlocked(info.f_mntonname);
@@ -1377,7 +1378,7 @@ void NativeFSManagerTestPeer::SetInfoFetcher(NativeFSManagerImpl &_fsm,
 {
     std::function<bool(NativeFileSystemInfo &)> old_fetcher;
     {
-        const std::lock_guard lock{_fsm.m_State->lock};
+        const std::unique_lock lock{_fsm.m_State->lock};
         old_fetcher = std::exchange(_fsm.m_State->info_fetcher, std::move(_fetcher));
     }
 }
@@ -1421,7 +1422,7 @@ bool NativeFSManagerTestPeer::WaitForInitialEnrichments(NativeFSManagerImpl &_fs
 
 size_t NativeFSManagerTestPeer::PendingMountCount(const NativeFSManagerImpl &_fsm)
 {
-    const std::lock_guard lock{_fsm.m_State->lock};
+    const std::shared_lock lock{_fsm.m_State->lock};
     return _fsm.m_State->pending_mounts.size();
 }
 

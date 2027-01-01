@@ -121,7 +121,12 @@ static bool HasNewlines(CFStringRef _src) noexcept
     return CFStringFindCharacterFromSet(_src, newline_cs, CFRangeMake(0, CFStringGetLength(_src)), 0, &r);
 }
 
-static const auto g_InfiniteRectPath = CGPathCreateWithRect(CGRectMake(0, 0, CGFLOAT_MAX, CGFLOAT_MAX), nullptr);
+static CGPathRef InfiniteRectPath() noexcept
+{
+    static const CGPathRef path = CGPathCreateWithRect(CGRectMake(0, 0, CGFLOAT_MAX, CGFLOAT_MAX), nullptr);
+    return path;
+}
+
 static void CalculateWidthsOfStringsBulk(const CFStringRef *_str_first,
                                          const CFStringRef *_str_last,
                                          unsigned short *_out_width_first,
@@ -154,7 +159,7 @@ static void CalculateWidthsOfStringsBulk(const CFStringRef *_str_first,
     const auto framesetter =
         base::CFPtr<CTFramesetterRef>::adopt(CTFramesetterCreateWithAttributedString(attr_string.get()));
     const auto frame = base::CFPtr<CTFrameRef>::adopt(
-        CTFramesetterCreateFrame(framesetter.get(), CFRangeMake(0, storage_length), g_InfiniteRectPath, nullptr));
+        CTFramesetterCreateFrame(framesetter.get(), CFRangeMake(0, storage_length), InfiniteRectPath(), nullptr));
 
     const auto lines = CTFrameGetLines(frame.get());
     const auto lines_cnt = CFArrayGetCount(lines);
