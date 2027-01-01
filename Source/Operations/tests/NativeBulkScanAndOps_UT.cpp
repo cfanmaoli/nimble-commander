@@ -7,18 +7,27 @@
 #include "../include/Operations/Copying.h"
 #include "../include/Operations/Compression.h"
 #include "../include/Operations/AttrsChanging.h"
+#include "../include/Operations/Deletion.h"
+#include "../source/Deletion/DeletionJob.h"
 #include <Base/algo.h>
+#include <Utility/PathManip.h>
 #include <VFS/ArcLA.h>
 #include <VFS/Native.h>
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
+#include <condition_variable>
 #include <fcntl.h>
+#include <fmt/format.h>
 #include <fstream>
 #include <map>
+#include <mutex>
+#include <set>
 #include <sys/acl.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/xattr.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -641,6 +650,456 @@ TEST_CASE(PREFIX "CopyingJob clears stale destination directory flags when mergi
     struct stat dst_st{};
     REQUIRE(::lstat(dst_dir.c_str(), &dst_st) == 0);
     CHECK((dst_st.st_flags & UF_HIDDEN) == 0);
+}
+
+TEST_CASE(PREFIX "DeletionJob bulk scan and parallel leaf unlink removes 200+ file tree without touching symlink "
+                 "targets")
+{
+    const TempTestDir tmp;
+    const auto host = TestEnv().vfs_native;
+
+    const auto ext_dir = tmp.directory / "external_target";
+    const auto ext_nested = ext_dir / "nested";
+    REQUIRE(::mkdir(ext_dir.c_str(), 0755) == 0);
+    REQUIRE(::mkdir(ext_nested.c_str(), 0755) == 0);
+    const std::vector<uint8_t> keep_payload = {'s', 'a', 'f', 'e', '!'};
+    REQUIRE(WriteBytes(ext_dir / "keep.txt", keep_payload));
+    REQUIRE(WriteBytes(ext_nested / "keep2.txt", {'o', 'k'}));
+
+    const auto target = tmp.directory / "delete_tree";
+    const auto sub_big = target / "sub_big"; // > 512 files to exercise multi-batch chunking
+    const auto sub_deep = sub_big / "deep";
+    const auto sub_small = target / "sub_small"; // < 8 files to exercise below-threshold serial fallback
+    const auto sub_empty = sub_small / "empty";
+    REQUIRE(::mkdir(target.c_str(), 0755) == 0);
+    REQUIRE(::mkdir(sub_big.c_str(), 0755) == 0);
+    REQUIRE(::mkdir(sub_deep.c_str(), 0755) == 0);
+    REQUIRE(::mkdir(sub_small.c_str(), 0755) == 0);
+    REQUIRE(::mkdir(sub_empty.c_str(), 0755) == 0);
+
+    for( int i = 0; i < 40; ++i )
+        REQUIRE(WriteBytes(target / fmt::format("root_{:03d}.dat", i), {'r'}));
+    for( int i = 0; i < 540; ++i )
+        REQUIRE(WriteBytes(sub_big / fmt::format("a_{:03d}.dat", i), {'a'}));
+    for( int i = 0; i < 30; ++i )
+        REQUIRE(WriteBytes(sub_deep / fmt::format("d_{:03d}.dat", i), {'d'}));
+    for( int i = 0; i < 5; ++i )
+        REQUIRE(WriteBytes(sub_small / fmt::format("s_{:03d}.dat", i), {'s'}));
+    // Standalone AppleDouble-named file without an origin file must still be deleted.
+    REQUIRE(WriteBytes(sub_small / "._orphan.dat", {'o'}));
+
+    // Symlinks pointing to external directory and a dangling target must be unlinked as leaves only.
+    REQUIRE(::symlink(ext_dir.c_str(), (target / "link_to_ext").c_str()) == 0);
+    REQUIRE(::symlink(ext_dir.c_str(), (sub_big / "nested_link_to_ext").c_str()) == 0);
+    REQUIRE(::symlink("/nonexistent/nc_deletion_target", (sub_deep / "dangling_link").c_str()) == 0);
+
+    Deletion op{FetchItems(tmp.directory.native(), {"delete_tree"}, *host), DeletionType::Permanent};
+    op.Start();
+    op.Wait();
+
+    REQUIRE(op.State() == OperationState::Completed);
+    CHECK_FALSE(std::filesystem::exists(target));
+    // 5 dirs + (40 + 540 + 30 + 5 + 1) files + 3 symlinks = 624 items
+    CHECK(op.Statistics().VolumeTotal(Statistics::SourceType::Items) == 624);
+    CHECK(op.Statistics().VolumeProcessed(Statistics::SourceType::Items) == 624);
+
+    // External symlink target directory and all its contents MUST remain 100% intact.
+    REQUIRE(std::filesystem::exists(ext_dir));
+    CHECK(ReadBytes(ext_dir / "keep.txt") == keep_payload);
+    CHECK(ReadBytes(ext_nested / "keep2.txt") == std::vector<uint8_t>{'o', 'k'});
+}
+
+TEST_CASE(PREFIX "DeletionJob parallel leaf unlink invalidates NativeHost directory cache and falls back cleanly on "
+                 "symlinked parent directory")
+{
+    const TempTestDir tmp;
+    const auto host = TestEnv().vfs_native;
+
+    // 1. Directory cache coherence after parallel batch unlink of top-level selected files.
+    const auto cached_dir = tmp.directory / "cached_dir";
+    REQUIRE(::mkdir(cached_dir.c_str(), 0755) == 0);
+    std::vector<std::string> to_delete;
+    for( int i = 0; i < 20; ++i ) {
+        const auto name = fmt::format("item_{:02d}.txt", i);
+        REQUIRE(WriteBytes(cached_dir / name, {'x'}));
+        if( i < 12 )
+            to_delete.push_back(name);
+    }
+
+    host->SetDirectoryCacheMinEntries(1);
+    const auto restore_cache = at_scope_end([&] {
+        host->SetDirectoryCacheMinEntries(10'000);
+        host->ClearDirectoryCache();
+    });
+
+    const auto before = host->FetchDirectoryListing(cached_dir.native(), VFSFlags::F_NoDotDot);
+    REQUIRE(before.has_value());
+    REQUIRE((*before)->Count() == 20);
+
+    Deletion op{FetchItems(cached_dir.native(), to_delete, *host), DeletionType::Permanent};
+    op.Start();
+    op.Wait();
+    REQUIRE(op.State() == OperationState::Completed);
+
+    const auto after = host->FetchDirectoryListing(cached_dir.native(), VFSFlags::F_NoDotDot);
+    REQUIRE(after.has_value());
+    CHECK((*after)->Count() == 8);
+
+    // 2. Top-level multi-file deletion inside a symlinked parent directory (O_NOFOLLOW -> ELOOP fallback).
+    const auto real_parent = tmp.directory / "real_parent";
+    const auto link_parent = tmp.directory / "link_parent";
+    REQUIRE(::mkdir(real_parent.c_str(), 0755) == 0);
+    REQUIRE(::symlink(real_parent.c_str(), link_parent.c_str()) == 0);
+    std::vector<std::string> sym_files;
+    for( int i = 0; i < 16; ++i ) {
+        const auto name = fmt::format("f_{:02d}.dat", i);
+        REQUIRE(WriteBytes(real_parent / name, {'y'}));
+        sym_files.push_back(name);
+    }
+
+    Deletion sym_op{FetchItems(link_parent.native(), sym_files, *host), DeletionType::Permanent};
+    sym_op.Start();
+    sym_op.Wait();
+    REQUIRE(sym_op.State() == OperationState::Completed);
+    for( const auto &name : sym_files )
+        CHECK_FALSE(std::filesystem::exists(real_parent / name));
+    CHECK(std::filesystem::is_symlink(link_parent));
+}
+
+TEST_CASE(PREFIX "DeletionJob parallel leaf batch routes locked UF_IMMUTABLE items serially to callback")
+{
+    const TempTestDir tmp;
+    const auto host = TestEnv().vfs_native;
+    const auto target = tmp.directory / "locked_batch";
+    REQUIRE(::mkdir(target.c_str(), 0755) == 0);
+
+    const std::set<int> locked_indices = {3, 14, 27};
+    for( int i = 0; i < 30; ++i ) {
+        const auto p = target / fmt::format("f_{:02d}.dat", i);
+        REQUIRE(WriteBytes(p, {'z'}));
+        if( locked_indices.contains(i) )
+            REQUIRE(::chflags(p.c_str(), UF_IMMUTABLE) == 0);
+    }
+    const auto locked_link = target / "locked_link";
+    REQUIRE(::symlink("/bin/sh", locked_link.c_str()) == 0);
+    REQUIRE(::lchflags(locked_link.c_str(), UF_IMMUTABLE) == 0);
+
+    const auto unlock_cleanup = at_scope_end([&] {
+        for( const int i : locked_indices )
+            std::ignore = ::chflags((target / fmt::format("f_{:02d}.dat", i)).c_str(), 0);
+        std::ignore = ::lchflags(locked_link.c_str(), 0);
+    });
+
+    auto run_job = [](DeletionJob &_job) {
+        std::mutex m;
+        std::condition_variable cv;
+        bool finished = false;
+        _job.SetFinishCallback([&] {
+            {
+                const std::lock_guard lock{m};
+                finished = true;
+            }
+            cv.notify_all();
+        });
+        _job.Run();
+        std::unique_lock lock{m};
+        cv.wait(lock, [&] { return finished; });
+    };
+
+    SECTION("Skip keeps locked items and parent directory intact while removing unlocked leaves")
+    {
+        DeletionJob job{FetchItems(tmp.directory.native(), {"locked_batch"}, *host), DeletionType::Permanent};
+        std::atomic<int> active_callbacks{0};
+        bool overlapped = false;
+        bool all_eperm = true;
+        bool all_permanent = true;
+        bool all_had_pending_items = true;
+        bool rmdir_was_enotempty = false;
+        std::set<std::thread::id> callback_threads;
+        std::set<std::string> locked_seen;
+        int rmdir_errors = 0;
+
+        job.m_OnLockedItem = [&](Error _err, const std::string &_path, VFSHost &, DeletionType _type) {
+            if( active_callbacks.fetch_add(1, std::memory_order_acq_rel) != 0 )
+                overlapped = true;
+            all_eperm = all_eperm && (_err == Error{Error::POSIX, EPERM});
+            all_permanent = all_permanent && (_type == DeletionType::Permanent);
+            // parent dir (and any subsequent locked items) must still be counted in ItemsInScript()
+            all_had_pending_items = all_had_pending_items && (job.ItemsInScript() > 0);
+            callback_threads.insert(std::this_thread::get_id());
+            locked_seen.insert(_path);
+            active_callbacks.fetch_sub(1, std::memory_order_acq_rel);
+            return DeletionJobCallbacks::LockedItemResolution::Skip;
+        };
+        job.m_OnRmdirError = [&](Error _err, const std::string &, VFSHost &) {
+            rmdir_was_enotempty = (_err == Error{Error::POSIX, ENOTEMPTY});
+            ++rmdir_errors;
+            return DeletionJobCallbacks::RmdirErrorResolution::Skip;
+        };
+
+        run_job(job);
+
+        CHECK(job.IsCompleted());
+        CHECK_FALSE(overlapped);
+        CHECK(all_eperm);
+        CHECK(all_permanent);
+        CHECK(all_had_pending_items);
+        CHECK(callback_threads.size() == 1);
+        CHECK(locked_seen.size() == 4);
+        CHECK(rmdir_errors == 1);
+        CHECK(rmdir_was_enotempty);
+
+        // Unlocked files removed; locked files, locked symlink, and parent dir remain intact.
+        CHECK(std::filesystem::exists(target));
+        for( int i = 0; i < 30; ++i ) {
+            const auto p = target / fmt::format("f_{:02d}.dat", i);
+            if( locked_indices.contains(i) )
+                CHECK(std::filesystem::exists(p));
+            else
+                CHECK_FALSE(std::filesystem::exists(p));
+        }
+        CHECK(std::filesystem::is_symlink(locked_link));
+    }
+
+    SECTION("Unlock clears UF_IMMUTABLE serially and deletes all items and parent directory")
+    {
+        DeletionJob job{FetchItems(tmp.directory.native(), {"locked_batch"}, *host), DeletionType::Permanent};
+        std::atomic<int> active_callbacks{0};
+        bool overlapped = false;
+        bool all_eperm = true;
+        bool all_permanent = true;
+        std::set<std::thread::id> callback_threads;
+        size_t locked_calls = 0;
+
+        job.m_OnLockedItem = [&](Error _err, const std::string &, VFSHost &, DeletionType _type) {
+            if( active_callbacks.fetch_add(1, std::memory_order_acq_rel) != 0 )
+                overlapped = true;
+            all_eperm = all_eperm && (_err == Error{Error::POSIX, EPERM});
+            all_permanent = all_permanent && (_type == DeletionType::Permanent);
+            callback_threads.insert(std::this_thread::get_id());
+            ++locked_calls;
+            active_callbacks.fetch_sub(1, std::memory_order_acq_rel);
+            return DeletionJobCallbacks::LockedItemResolution::Unlock;
+        };
+
+        run_job(job);
+
+        CHECK(job.IsCompleted());
+        CHECK_FALSE(overlapped);
+        CHECK(all_eperm);
+        CHECK(all_permanent);
+        CHECK(callback_threads.size() == 1);
+        CHECK(locked_calls == 4);
+        CHECK_FALSE(std::filesystem::exists(target));
+        CHECK(job.Statistics().VolumeProcessed(Statistics::SourceType::Items) == 32);
+    }
+
+    SECTION("Deletion operation with UnlockAll removes locked batch cleanly")
+    {
+        DeletionOptions opts;
+        opts.type = DeletionType::Permanent;
+        opts.locked_items_behaviour = DeletionOptions::LockedItemBehavior::UnlockAll;
+        Deletion op{FetchItems(tmp.directory.native(), {"locked_batch"}, *host), opts};
+        op.Start();
+        op.Wait();
+        REQUIRE(op.State() == OperationState::Completed);
+        CHECK_FALSE(std::filesystem::exists(target));
+    }
+}
+
+TEST_CASE(PREFIX "DeletionJob handles mid-batch Stop, ReadDir AccessError retry, and Trash mode")
+{
+    const TempTestDir tmp;
+    const auto host = TestEnv().vfs_native;
+
+    auto run_job = [](DeletionJob &_job) {
+        std::mutex m;
+        std::condition_variable cv;
+        bool finished = false;
+        _job.SetFinishCallback([&] {
+            {
+                const std::lock_guard lock{m};
+                finished = true;
+            }
+            cv.notify_all();
+        });
+        _job.Run();
+        std::unique_lock lock{m};
+        cv.wait(lock, [&] { return finished; });
+    };
+
+    SECTION("Mid-batch Stop halts immediately without invoking further callbacks or rmdir")
+    {
+        const auto target = tmp.directory / "stop_batch";
+        REQUIRE(::mkdir(target.c_str(), 0755) == 0);
+        const std::set<int> locked_indices = {5, 15, 25};
+        for( int i = 0; i < 40; ++i ) {
+            const auto p = target / fmt::format("s_{:02d}.dat", i);
+            REQUIRE(WriteBytes(p, {'q'}));
+            if( locked_indices.contains(i) )
+                REQUIRE(::chflags(p.c_str(), UF_IMMUTABLE) == 0);
+        }
+        const auto unlock_cleanup = at_scope_end([&] {
+            for( const int i : locked_indices )
+                std::ignore = ::chflags((target / fmt::format("s_{:02d}.dat", i)).c_str(), 0);
+        });
+
+        DeletionJob job{FetchItems(tmp.directory.native(), {"stop_batch"}, *host), DeletionType::Permanent};
+        int locked_calls = 0;
+        int rmdir_calls = 0;
+        job.m_OnLockedItem = [&](Error, const std::string &, VFSHost &, DeletionType) {
+            ++locked_calls;
+            return DeletionJobCallbacks::LockedItemResolution::Stop;
+        };
+        job.m_OnRmdirError = [&](Error, const std::string &, VFSHost &) {
+            ++rmdir_calls;
+            return DeletionJobCallbacks::RmdirErrorResolution::Skip;
+        };
+
+        run_job(job);
+
+        CHECK(job.IsStopped());
+        CHECK(locked_calls == 1);
+        CHECK(rmdir_calls == 0);
+        CHECK(std::filesystem::exists(target));
+        for( const int i : locked_indices )
+            CHECK(std::filesystem::exists(target / fmt::format("s_{:02d}.dat", i)));
+    }
+
+    SECTION("Bulk ReadDir AccessError routes through m_OnReadDirError and recovers on Retry")
+    {
+        const auto target = tmp.directory / "perm_tree";
+        const auto sub = target / "unreadable";
+        REQUIRE(::mkdir(target.c_str(), 0755) == 0);
+        REQUIRE(::mkdir(sub.c_str(), 0755) == 0);
+        for( int i = 0; i < 12; ++i )
+            REQUIRE(WriteBytes(sub / fmt::format("u_{:02d}.dat", i), {'u'}));
+        REQUIRE(::chmod(sub.c_str(), 0000) == 0);
+        const auto restore_mode = at_scope_end([&] { std::ignore = ::chmod(sub.c_str(), 0755); });
+
+        DeletionJob job{FetchItems(tmp.directory.native(), {"perm_tree"}, *host), DeletionType::Permanent};
+        int read_errors = 0;
+        std::optional<Error> observed_err;
+        std::string observed_path;
+        job.m_OnReadDirError = [&](Error _err, const std::string &_path, VFSHost &) {
+            ++read_errors;
+            observed_err = _err;
+            observed_path = _path;
+            std::ignore = ::chmod(sub.c_str(), 0755);
+            return DeletionJobCallbacks::ReadDirErrorResolution::Retry;
+        };
+
+        run_job(job);
+
+        CHECK(job.IsCompleted());
+        CHECK(read_errors == 1);
+        CHECK(observed_err == Error{Error::POSIX, EACCES});
+        CHECK(observed_path == sub.native());
+        CHECK_FALSE(std::filesystem::exists(target));
+    }
+
+    SECTION("Trash mode on concrete NativeHost never bulk-scans or parallel-unlinks children")
+    {
+        const auto ext_dir = tmp.directory / "trash_ext";
+        REQUIRE(::mkdir(ext_dir.c_str(), 0755) == 0);
+        REQUIRE(WriteBytes(ext_dir / "keep.txt", {'t', 'r'}));
+
+        const auto target = tmp.directory / "trash_locked_tree";
+        REQUIRE(::mkdir(target.c_str(), 0755) == 0);
+        for( int i = 0; i < 20; ++i )
+            REQUIRE(WriteBytes(target / fmt::format("t_{:02d}.dat", i), {'t'}));
+        REQUIRE(::symlink(ext_dir.c_str(), (target / "ext_link").c_str()) == 0);
+        REQUIRE(::chflags(target.c_str(), UF_IMMUTABLE) == 0);
+        const auto unlock_target = at_scope_end([&] { std::ignore = ::chflags(target.c_str(), 0); });
+
+        DeletionJob job{FetchItems(tmp.directory.native(), {"trash_locked_tree"}, *host), DeletionType::Trash};
+        int locked_calls = 0;
+        DeletionType observed_type = DeletionType::Permanent;
+        job.m_OnLockedItem = [&](Error, const std::string &, VFSHost &, DeletionType _type) {
+            ++locked_calls;
+            observed_type = _type;
+            return DeletionJobCallbacks::LockedItemResolution::Skip;
+        };
+
+        run_job(job);
+
+        CHECK(job.IsCompleted());
+        CHECK(locked_calls == 1);
+        CHECK(observed_type == DeletionType::Trash);
+        // Only the top-level directory was queued; children were never scanned or unlinked.
+        CHECK(job.Statistics().VolumeTotal(Statistics::SourceType::Items) == 0); // 1 estimated - 1 skipped
+        for( int i = 0; i < 20; ++i )
+            CHECK(std::filesystem::exists(target / fmt::format("t_{:02d}.dat", i)));
+        CHECK(std::filesystem::is_symlink(target / "ext_link"));
+        CHECK(ReadBytes(ext_dir / "keep.txt") == std::vector<uint8_t>{'t', 'r'});
+    }
+
+    SECTION("Trash deletion invokes Trash without Unlink, RmDir, or directory scan and preserves symlink targets")
+    {
+        const auto fake_trash = tmp.directory / "fake_trash";
+        const auto ext_dir = tmp.directory / "spy_trash_ext";
+        const auto target = tmp.directory / "spy_trash_tree";
+        REQUIRE(::mkdir(fake_trash.c_str(), 0755) == 0);
+        REQUIRE(::mkdir(ext_dir.c_str(), 0755) == 0);
+        REQUIRE(WriteBytes(ext_dir / "keep.txt", {'s', 'p'}));
+        REQUIRE(::mkdir(target.c_str(), 0755) == 0);
+        for( int i = 0; i < 20; ++i )
+            REQUIRE(WriteBytes(target / fmt::format("f_{:02d}.dat", i), {'f'}));
+        REQUIRE(::symlink(ext_dir.c_str(), (target / "ext_link").c_str()) == 0);
+
+        struct TrashSpyHost final : nc::vfs::NativeHost {
+            using NativeHost::NativeHost;
+            std::filesystem::path trash_root;
+            std::atomic<int> trash_calls{0};
+            std::atomic<int> unlink_calls{0};
+            std::atomic<int> rmdir_calls{0};
+            std::atomic<int> list_calls{0};
+
+            std::expected<void, nc::Error> Trash(std::string_view _path, const VFSCancelChecker &) override
+            {
+                ++trash_calls;
+                const std::filesystem::path src{EnsureNoTrailingSlash(std::string{_path})};
+                std::error_code ec;
+                std::filesystem::rename(src, trash_root / src.filename(), ec);
+                if( ec )
+                    return std::unexpected(nc::Error{nc::Error::POSIX, ec.value()});
+                return {};
+            }
+            std::expected<void, Error> Unlink(std::string_view _path, const VFSCancelChecker &_c) override
+            {
+                ++unlink_calls;
+                return NativeHost::Unlink(_path, _c);
+            }
+            std::expected<void, Error> RemoveDirectory(std::string_view _path, const VFSCancelChecker &_c) override
+            {
+                ++rmdir_calls;
+                return NativeHost::RemoveDirectory(_path, _c);
+            }
+            std::expected<void, Error>
+            IterateDirectoryListing(std::string_view _path,
+                                    const std::function<bool(const VFSDirEnt &_dirent)> &_h) override
+            {
+                ++list_calls;
+                return NativeHost::IterateDirectoryListing(_path, _h);
+            }
+        };
+
+        const auto spy = std::make_shared<TrashSpyHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+        spy->trash_root = fake_trash;
+
+        Deletion op{FetchItems(tmp.directory.native(), {"spy_trash_tree"}, *spy), DeletionType::Trash};
+        op.Start();
+        op.Wait();
+
+        REQUIRE(op.State() == OperationState::Completed);
+        CHECK(spy->trash_calls == 1);
+        CHECK(spy->unlink_calls == 0);
+        CHECK(spy->rmdir_calls == 0);
+        CHECK(spy->list_calls == 0);
+        CHECK_FALSE(std::filesystem::exists(target));
+        CHECK(std::filesystem::exists(fake_trash / "spy_trash_tree"));
+        CHECK(ReadBytes(ext_dir / "keep.txt") == std::vector<uint8_t>{'s', 'p'});
+    }
 }
 
 #undef PREFIX
