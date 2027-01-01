@@ -6,7 +6,9 @@
 #include <Base/algo.h>
 
 #include <algorithm>
+#include <atomic>
 #include <numeric>
+#include <thread>
 #include <vector>
 
 #define PREFIX "TextModeFrame "
@@ -153,6 +155,79 @@ TEST_CASE(PREFIX "UpdateHighlighting invalidates CTLine cache without rebuilding
     CHECK(frame.LinesNumber() == initial_lines);
     CHECK(frame.Bounds().width == initial_bounds.width);
     CHECK(frame.Bounds().height == initial_bounds.height);
+}
+
+TEST_CASE(PREFIX "UpdateForegroundColors generation prevents stale CTLine cache poisoning under concurrency")
+{
+    const auto font = CTFontCreateWithName(CFSTR("Menlo-Regular"), 13., nullptr);
+    const auto release_font = at_scope_end([&] { CFRelease(font); });
+
+    std::u16string text;
+    for( int i = 0; i < 32; ++i )
+        text.append(u"line_content_for_cache_generation_test\n");
+    const auto ws = ProduceWorkingSet(text.data(), static_cast<int>(text.size()));
+
+    const CGColorRef black = CGColorGetConstantColor(kCGColorBlack);
+    const CGColorRef white = CGColorGetConstantColor(kCGColorWhite);
+
+    TextModeFrame::Source source;
+    source.working_set = ws;
+    source.wrapping_width = 1000.;
+    source.tab_spaces = 4;
+    source.font = font;
+    source.font_info = nc::utility::FontGeometryInfo{font};
+    source.foreground_colors.fill(black);
+
+    TextModeFrame frame{source};
+
+    const auto run_color_of = [](CTLineRef _line) -> CGColorRef {
+        const CFArrayRef runs = CTLineGetGlyphRuns(_line);
+        if( runs == nullptr || CFArrayGetCount(runs) == 0 )
+            return nullptr;
+        const auto run = static_cast<CTRunRef>(CFArrayGetValueAtIndex(runs, 0));
+        const CFDictionaryRef attrs = CTRunGetAttributes(run);
+        if( attrs == nullptr )
+            return nullptr;
+        return static_cast<CGColorRef>(
+            const_cast<void *>(CFDictionaryGetValue(attrs, kCTForegroundColorAttributeName)));
+    };
+
+    std::array<CGColorRef, nc::viewer::hl::kStyleCount> white_colors{};
+    white_colors.fill(white);
+    std::array<CGColorRef, nc::viewer::hl::kStyleCount> black_colors{};
+    black_colors.fill(black);
+
+    std::atomic<bool> stop{false};
+    std::thread reader([&] {
+        int iter = 0;
+        while( !stop.load(std::memory_order_relaxed) ) {
+            const auto ctline = frame.MaterializeLine(iter % frame.LinesNumber());
+            const auto fg = frame.ForegroundColor(nc::viewer::hl::Style::Default);
+            (void)ctline;
+            (void)fg;
+            ++iter;
+        }
+    });
+
+    for( int i = 0; i < 60; ++i ) {
+        frame.UpdateForegroundColors((i % 2 == 0) ? white_colors : black_colors);
+        frame.UpdateHighlighting(nullptr);
+    }
+    frame.UpdateForegroundColors(white_colors);
+    stop.store(true, std::memory_order_relaxed);
+    reader.join();
+
+    // After final UpdateForegroundColors(white_colors), no stale black CTLine may reside in cache.
+    const auto final_fg = frame.ForegroundColor(nc::viewer::hl::Style::Default);
+    REQUIRE(final_fg.get() != nullptr);
+    CHECK(CFEqual(final_fg.get(), white) != 0);
+    for( int i = 0; i < frame.LinesNumber(); ++i ) {
+        const auto ctline = frame.MaterializeLine(i);
+        REQUIRE(ctline.get() != nullptr);
+        const CGColorRef c = run_color_of(ctline.get());
+        REQUIRE(c != nullptr);
+        CHECK(CFEqual(c, white) != 0);
+    }
 }
 
 static std::shared_ptr<const TextModeFrame> ProduceFrame(std::shared_ptr<const TextModeWorkingSet> _working_set,

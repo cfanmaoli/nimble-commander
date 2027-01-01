@@ -5,6 +5,7 @@
 #include "Theme.h"
 #include "Highlighting/SettingsStorage.h"
 #include "TextModeWorkingSet.h"
+#include "../source/MonospaceGlyphAtlas.h"
 #include "ViewerView.h"
 #include "ViewerViewController.h"
 #include "ViewerFooter.h"
@@ -1074,4 +1075,457 @@ TEST_CASE("nc::viewer::IsPathUnderMount matches mount boundaries accurately")
     CHECK(IsPathUnderMount("/a", "/"));
     CHECK(!IsPathUnderMount("", "/Volumes/USB"));
     CHECK(!IsPathUnderMount("/a", ""));
+}
+
+namespace {
+
+struct ColoredTextTheme : Theme {
+    NSFont *current_font = [NSFont fontWithName:@"Menlo-Regular" size:13.];
+    [[nodiscard]] NSFont *Font() const override { return current_font; }
+    [[nodiscard]] NSColor *OverlayColor() const override { return NSColor.grayColor; }
+    [[nodiscard]] NSColor *TextColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxCommentColor() const override
+    {
+        return [NSColor colorWithSRGBRed:0.45 green:0.45 blue:0.45 alpha:1.0];
+    }
+    [[nodiscard]] NSColor *TextSyntaxPreprocessorColor() const override
+    {
+        return [NSColor colorWithSRGBRed:0.75 green:0.35 blue:0.05 alpha:1.0];
+    }
+    [[nodiscard]] NSColor *TextSyntaxKeywordColor() const override
+    {
+        return [NSColor colorWithSRGBRed:0.05 green:0.20 blue:0.90 alpha:1.0];
+    }
+    [[nodiscard]] NSColor *TextSyntaxOperatorColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxIdentifierColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxNumberColor() const override
+    {
+        return [NSColor colorWithSRGBRed:0.85 green:0.10 blue:0.10 alpha:1.0];
+    }
+    [[nodiscard]] NSColor *TextSyntaxStringColor() const override
+    {
+        return [NSColor colorWithSRGBRed:0.05 green:0.65 blue:0.15 alpha:1.0];
+    }
+    [[nodiscard]] NSColor *ViewerSelectionColor() const override
+    {
+        return [NSColor colorWithSRGBRed:0.70 green:0.85 blue:1.00 alpha:1.0];
+    }
+    [[nodiscard]] NSColor *ViewerBackgroundColor() const override { return NSColor.whiteColor; }
+    void ObserveChanges(std::function<void()> /*_callback*/) override {}
+};
+
+struct TreeSitterCppSettingsStorage : hl::SettingsStorage {
+    std::optional<std::string> Language(std::string_view /*_filename*/) override { return "cpp"; }
+    std::vector<std::string> List() override { return {"cpp"}; }
+    std::shared_ptr<const std::string> Settings(std::string_view /*_lang*/) override
+    {
+        [[clang::no_destroy]] static const auto ptr = std::make_shared<std::string>(R"({"grammar": "cpp"})");
+        return ptr;
+    }
+};
+
+struct ColorCounts {
+    size_t non_white = 0;
+    size_t red_dominant = 0;
+    size_t green_dominant = 0;
+    size_t blue_dominant = 0;
+};
+
+ColorCounts ScanRectColors(NSBitmapImageRep *_rep, NSRect _rect, CGFloat _view_height)
+{
+    ColorCounts out;
+    const CGFloat scale_x = static_cast<CGFloat>(_rep.pixelsWide) / _rep.size.width;
+    const CGFloat scale_y = static_cast<CGFloat>(_rep.pixelsHigh) / _rep.size.height;
+    const NSInteger x0 =
+        std::clamp<NSInteger>(static_cast<NSInteger>(std::floor(_rect.origin.x * scale_x)), 0, _rep.pixelsWide);
+    const NSInteger x1 =
+        std::clamp<NSInteger>(static_cast<NSInteger>(std::ceil(NSMaxX(_rect) * scale_x)), 0, _rep.pixelsWide);
+    const NSInteger y0 =
+        std::clamp<NSInteger>(static_cast<NSInteger>(std::floor(_rect.origin.y * scale_y)), 0, _rep.pixelsHigh);
+    const NSInteger y1 = std::clamp<NSInteger>(
+        static_cast<NSInteger>(std::ceil(std::min<CGFloat>(NSMaxY(_rect), _view_height) * scale_y)),
+        0,
+        _rep.pixelsHigh);
+
+    for( NSInteger y = y0; y < y1; ++y ) {
+        for( NSInteger x = x0; x < x1; ++x ) {
+            NSColor *const px = [[_rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+            if( px == nil )
+                continue;
+            const double white_diff = (1.0 - px.redComponent) + (1.0 - px.greenComponent) + (1.0 - px.blueComponent);
+            if( white_diff > 0.15 )
+                ++out.non_white;
+            if( px.redComponent > 0.55 && (px.redComponent - px.greenComponent) > 0.25 &&
+                (px.redComponent - px.blueComponent) > 0.25 )
+                ++out.red_dominant;
+            if( px.greenComponent > 0.45 && (px.greenComponent - px.redComponent) > 0.20 &&
+                (px.greenComponent - px.blueComponent) > 0.20 )
+                ++out.green_dominant;
+            if( px.blueComponent > 0.55 && (px.blueComponent - px.redComponent) > 0.25 )
+                ++out.blue_dominant;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "MonospaceGlyphAtlas validation and zero-drift parity against CTLineGetOffsetForStringIndex")
+{
+    const std::array<NSFont *, 4> mono_fonts = {
+        [NSFont fontWithName:@"Menlo-Regular" size:11.],
+        [NSFont fontWithName:@"Menlo-Regular" size:13.],
+        [NSFont fontWithName:@"Menlo-Regular" size:15.],
+        [NSFont monospacedSystemFontOfSize:13. weight:NSFontWeightRegular],
+    };
+
+    for( NSFont *const &ns_font : mono_fonts ) {
+        REQUIRE(ns_font != nil);
+        const CTFontRef font = (__bridge CTFontRef)ns_font;
+        const nc::utility::FontGeometryInfo fi{font};
+        const auto atlas = MonospaceGlyphAtlas::Build(font, fi);
+        REQUIRE(atlas.valid);
+        CHECK(atlas.hex_fast_path);
+        CHECK(atlas.mono_width == Approx(fi.PreciseMonospaceWidth()));
+
+        // Verify all 95 printable ASCII characters + trailing '\n' match CTLineGetOffsetForStringIndex with 0 drift.
+        std::u16string all_ascii;
+        all_ascii.reserve(96);
+        for( char16_t ch = 0x0020; ch <= 0x007E; ++ch )
+            all_ascii.push_back(ch);
+        all_ascii.push_back(u'\n');
+
+        std::vector<int> offsets(all_ascii.size(), 0);
+        std::iota(offsets.begin(), offsets.end(), 0);
+        TextModeWorkingSet::Source ws_src;
+        ws_src.unprocessed_characters = all_ascii.data();
+        ws_src.mapping_to_byte_offsets = offsets.data();
+        ws_src.characters_number = static_cast<int>(all_ascii.size());
+        ws_src.bytes_offset = 0;
+        ws_src.bytes_length = static_cast<int>(all_ascii.size());
+        const auto ws = std::make_shared<TextModeWorkingSet>(ws_src);
+
+        TextModeFrame::Source frame_src;
+        frame_src.working_set = ws;
+        frame_src.wrapping_width = 10000.;
+        frame_src.tab_spaces = 4;
+        frame_src.font = font;
+        frame_src.font_info = fi;
+        frame_src.foreground_colors.fill(CGColorGetConstantColor(kCGColorBlack));
+        const TextModeFrame frame{frame_src};
+        REQUIRE(frame.LinesNumber() == 1);
+        const auto ctline = frame.MaterializeLine(0);
+        for( int i = 0; i <= 95; ++i ) {
+            const double ct_x = CTLineGetOffsetForStringIndex(ctline.get(), i, nullptr);
+            CHECK(ct_x == Approx(static_cast<double>(i) * atlas.mono_width).margin(0.01));
+        }
+        // Trailing '\n' has zero advance.
+        CHECK(CTLineGetOffsetForStringIndex(ctline.get(), 96, nullptr) == Approx(95.0 * atlas.mono_width).margin(0.01));
+
+        // Verify tab stop parity at every column 0..32 (including exact multiples of tab_spaces = 4) and trailing '\r'.
+        std::u16string tabbed;
+        for( int prefix = 0; prefix <= 32; ++prefix ) {
+            tabbed.append(static_cast<size_t>(prefix), u'a');
+            tabbed.append(u"\tX\tY");
+            tabbed.push_back((prefix % 2 == 0) ? u'\n' : u'\r');
+        }
+        std::vector<int> tab_offsets(tabbed.size(), 0);
+        std::iota(tab_offsets.begin(), tab_offsets.end(), 0);
+        TextModeWorkingSet::Source tab_ws_src;
+        tab_ws_src.unprocessed_characters = tabbed.data();
+        tab_ws_src.mapping_to_byte_offsets = tab_offsets.data();
+        tab_ws_src.characters_number = static_cast<int>(tabbed.size());
+        tab_ws_src.bytes_offset = 0;
+        tab_ws_src.bytes_length = static_cast<int>(tabbed.size());
+        const auto tab_ws = std::make_shared<TextModeWorkingSet>(tab_ws_src);
+
+        TextModeFrame::Source tab_frame_src = frame_src;
+        tab_frame_src.working_set = tab_ws;
+        const TextModeFrame tab_frame{tab_frame_src};
+        REQUIRE(tab_frame.LinesNumber() == 33);
+        const char16_t *const chars = tab_ws->Characters();
+        for( int line_no = 0; line_no < tab_frame.LinesNumber(); ++line_no ) {
+            const auto &line = tab_frame.Line(line_no);
+            const auto line_ct = tab_frame.MaterializeLine(line_no);
+            const int start = line.UniCharsStart();
+            const int len = line.UniCharsLen();
+            const int draw_len =
+                (len > 0 && (chars[start + len - 1] == u'\n' || chars[start + len - 1] == u'\r')) ? (len - 1) : len;
+            int col = 0;
+            for( int i = 0; i <= draw_len; ++i ) {
+                const double ct_x = CTLineGetOffsetForStringIndex(line_ct.get(), i, nullptr);
+                const double fast_x = static_cast<double>(col) * atlas.mono_width;
+                CHECK(ct_x == Approx(fast_x).margin(0.01));
+                if( i < draw_len ) {
+                    if( chars[start + i] == u'\t' )
+                        col += 4 - (col % 4);
+                    else
+                        ++col;
+                }
+            }
+            // Trailing '\n' or '\r' offset matches draw_len offset.
+            CHECK(CTLineGetOffsetForStringIndex(line_ct.get(), len, nullptr) ==
+                  Approx(static_cast<double>(col) * atlas.mono_width).margin(0.01));
+        }
+    }
+
+    // Proportional font must be rejected.
+    NSFont *const helvetica = [NSFont fontWithName:@"Helvetica" size:13.];
+    REQUIRE(helvetica != nil);
+    const auto prop_atlas = MonospaceGlyphAtlas::Build((__bridge CTFontRef)helvetica,
+                                                       nc::utility::FontGeometryInfo{(__bridge CTFontRef)helvetica});
+    CHECK_FALSE(prop_atlas.valid);
+
+    // Non-identity font transform matrix must be rejected.
+    CGAffineTransform shear = CGAffineTransformMake(1.0, 0.0, 0.25, 1.0, 0.0, 0.0);
+    const auto sheared_font =
+        nc::base::CFPtr<CTFontRef>::adopt(CTFontCreateWithName(CFSTR("Menlo-Regular"), 13., &shear));
+    REQUIRE(sheared_font);
+    const auto sheared_atlas =
+        MonospaceGlyphAtlas::Build(sheared_font.get(), nc::utility::FontGeometryInfo{sheared_font.get()});
+    CHECK_FALSE(sheared_atlas.valid);
+    CHECK_FALSE(sheared_atlas.hex_fast_path);
+}
+
+@interface NCViewerTextModeSelectionDelegate : NCViewerTextModeViewMockDelegate
+@property(nonatomic) CFRange selection;
+@property(nonatomic) bool lineWrap;
+@end
+
+@implementation NCViewerTextModeSelectionDelegate {
+    CFRange m_Selection;
+    bool m_LineWrap;
+}
+
+@synthesize selection = m_Selection;
+@synthesize lineWrap = m_LineWrap;
+
+- (instancetype)init
+{
+    self = [super init];
+    if( self ) {
+        m_Selection = CFRangeMake(kCFNotFound, 0);
+        m_LineWrap = false;
+    }
+    return self;
+}
+
+- (bool)textModeViewProvideLineWrapping:(NCViewerTextModeView *) [[maybe_unused]] _view
+{
+    return m_LineWrap;
+}
+
+- (CFRange)textModeViewProvideSelection:(NCViewerTextModeView *) [[maybe_unused]] _view
+{
+    return m_Selection;
+}
+
+@end
+
+TEST_CASE(PREFIX "Batched ASCII glyph rendering with tabs, syntax highlighting, selection, and non-ASCII fallback")
+{
+    ColoredTextTheme theme;
+    TreeSitterCppSettingsStorage ts_hl_settings;
+
+    const std::string code = "\tint value = 42;\n"
+                             "const char *s = \"hello_world\";\n"
+                             "中文 😀 e\xCC\x81 مرحبا\n";
+    auto file = std::make_shared<nc::vfs::GenericMemReadOnlyFile>("/sample.cpp", nc::vfs::Host::DummyHost(), code);
+    REQUIRE(file->Open(nc::vfs::Flags::OF_Read));
+    auto window = std::make_shared<nc::vfs::FileWindow>(file);
+    auto backend = std::make_shared<DataBackend>(window, nc::utility::Encoding::ENCODING_UTF8);
+
+    auto *const delegate = [[NCViewerTextModeSelectionDelegate alloc] init];
+    auto *const view = [[NCViewerTextModeView alloc] initWithFrame:NSMakeRect(0., 0., 560., 160.)
+                                                           backend:backend
+                                                             theme:theme
+                                              highlightingSettings:ts_hl_settings
+                                                enableHighlighting:true];
+    view.delegate = delegate;
+    [view lineWrappingHasChanged];
+    [view setHighlightingLanguage:"cpp"];
+
+    // Wait for async Tree-sitter highlighting from Highlighter.xpc to populate styles.
+    NSDate *const deadline = [NSDate dateWithTimeIntervalSinceNow:5.0];
+    while( [deadline timeIntervalSinceNow] > 0.0 && view.textFrame.HighlightingStyles().empty() ) {
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    REQUIRE_FALSE(view.textFrame.HighlightingStyles().empty());
+
+    // Add selection across part of line 0 ("value") and search highlight on line 1 ("hello_world").
+    const size_t val_pos = code.find("value");
+    const size_t str_pos = code.find("hello_world");
+    REQUIRE(val_pos != std::string::npos);
+    REQUIRE(str_pos != std::string::npos);
+    delegate.selection = CFRangeMake(static_cast<CFIndex>(val_pos), 5);
+    [view setSearchHighlightRanges:{CFRangeMake(static_cast<CFIndex>(str_pos), 11)}];
+    [view selectionHasChanged];
+    [view layoutSubtreeIfNeeded];
+
+    NSBitmapImageRep *const rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    REQUIRE(rep != nil);
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+
+    const auto &fi = view.textFrame.FontGeometryInfo();
+    const double lh = fi.LineHeight();
+    const double mono_w = fi.PreciseMonospaceWidth();
+    constexpr double left_inset = 4.;
+    constexpr double top_inset = 4.;
+
+    // Line 0: "\tint value = 42;\n"
+    // Leading tab occupies cols 0..3 (must be blank white, no glyph ink).
+    const auto tab_gap =
+        ScanRectColors(rep, NSMakeRect(left_inset, top_inset, 3.5 * mono_w, lh), view.bounds.size.height);
+    CHECK(tab_gap.non_white == 0);
+    // "int" starts at col 4 (Type/Keyword -> blue).
+    const auto int_kw = ScanRectColors(
+        rep, NSMakeRect(left_inset + (4. * mono_w), top_inset, 3. * mono_w, lh), view.bounds.size.height);
+    CHECK(int_kw.blue_dominant > 0);
+    // "42" starts at col 16 (4 + 3 + 1 + 5 + 3 = 16 -> Number -> red).
+    const auto num_42 = ScanRectColors(
+        rep, NSMakeRect(left_inset + (16. * mono_w), top_inset, 2. * mono_w, lh), view.bounds.size.height);
+    CHECK(num_42.red_dominant > 0);
+
+    // Hit-test parity on tabbed line 0: clicking col 4 lands on 'i' (index 1), col 16 lands on '4' (index 13).
+    CHECK(view.textFrame.CharIndexForPosition(CGPointMake((4.2) * mono_w, 0.5 * lh)) == 1);
+    CHECK(view.textFrame.CharIndexForPosition(CGPointMake((16.2) * mono_w, 0.5 * lh)) == 13);
+
+    // Line 1: "const char *s = \"hello_world\";\n" -> string literal in green.
+    const auto str_lit = ScanRectColors(
+        rep, NSMakeRect(left_inset + (16. * mono_w), top_inset + lh, 13. * mono_w, lh), view.bounds.size.height);
+    CHECK(str_lit.green_dominant > 0);
+
+    // Line 2: non-ASCII CJK + emoji + combining + Arabic RTL fallback via CTLineDraw renders non-white ink.
+    const auto unicode_line =
+        ScanRectColors(rep, NSMakeRect(left_inset, top_inset + (2. * lh), 20. * mono_w, lh), view.bounds.size.height);
+    CHECK(unicode_line.non_white > 40);
+
+    // Exercise horizontal scroll culling on both tabbed and non-tabbed ASCII lines.
+    [view moveRight:nil];
+    [view moveRight:nil];
+    NSBitmapImageRep *const scrolled_rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    REQUIRE(scrolled_rep != nil);
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:scrolled_rep];
+    const auto scrolled_line0 =
+        ScanRectColors(scrolled_rep, NSMakeRect(left_inset, top_inset, 40. * mono_w, lh), view.bounds.size.height);
+    CHECK(scrolled_line0.non_white > 20);
+
+    // Appearance and theme updates (including fallback to proportional font) render cleanly.
+    [view viewDidChangeEffectiveAppearance];
+    theme.current_font = [NSFont fontWithName:@"Helvetica" size:13.];
+    [view themeHasChanged];
+    NSBitmapImageRep *const prop_rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    REQUIRE(prop_rep != nil);
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:prop_rep];
+
+    theme.current_font = [NSFont fontWithName:@"Menlo-Regular" size:13.];
+    [view themeHasChanged];
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+}
+
+TEST_CASE(PREFIX "Batched ASCII glyph rendering in flipped TextModeView matches CTLineDraw pixel-for-pixel")
+{
+    ColoredTextTheme theme;
+    const CTFontRef font = (__bridge CTFontRef)theme.Font();
+    REQUIRE(font != nullptr);
+    const nc::utility::FontGeometryInfo fi{font};
+    const auto atlas = MonospaceGlyphAtlas::Build(font, fi);
+    REQUIRE(atlas.valid);
+
+    const std::string line_text = "\treturn (a + b) * 42;";
+    const int width = 320;
+    const int height = 32;
+    const double origin_x = 4.;
+    const double baseline_y = 4. + fi.LineHeight() - fi.Descent();
+
+    auto make_bitmap = [&]() {
+        NSBitmapImageRep *const rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                              pixelsWide:width
+                                                                              pixelsHigh:height
+                                                                           bitsPerSample:8
+                                                                         samplesPerPixel:4
+                                                                                hasAlpha:YES
+                                                                                isPlanar:NO
+                                                                          colorSpaceName:NSCalibratedRGBColorSpace
+                                                                             bytesPerRow:width * 4
+                                                                            bitsPerPixel:32];
+        REQUIRE(rep != nil);
+        return rep;
+    };
+
+    auto draw_into = [&](NSBitmapImageRep *_rep, auto _fn) {
+        NSGraphicsContext *const gctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:_rep];
+        REQUIRE(gctx != nil);
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = gctx;
+        const CGContextRef ctx = gctx.CGContext;
+        CGContextTranslateCTM(ctx, 0., height);
+        CGContextScaleCTM(ctx, 1., -1.);
+        CGContextSetRGBFillColor(ctx, 1., 1., 1., 1.);
+        CGContextFillRect(ctx, CGRectMake(0., 0., width, height));
+        CGContextSetTextDrawingMode(ctx, kCGTextFill);
+        CGContextSetShouldSmoothFonts(ctx, false);
+        CGContextSetShouldAntialias(ctx, true);
+        _fn(ctx);
+        [NSGraphicsContext restoreGraphicsState];
+    };
+
+    NSBitmapImageRep *const ref_rep = make_bitmap();
+    draw_into(ref_rep, [&](CGContextRef _ctx) {
+        const auto para = nc::base::CFPtr<CTParagraphStyleRef>::adopt(
+            CreateParagraphStyleWithRegularTabs(4. * fi.PreciseMonospaceWidth()));
+        const void *keys[3] = {kCTFontAttributeName, kCTForegroundColorAttributeName, kCTParagraphStyleAttributeName};
+        const void *values[3] = {font, CGColorGetConstantColor(kCGColorBlack), para.get()};
+        const auto attrs = nc::base::CFPtr<CFDictionaryRef>::adopt(CFDictionaryCreate(
+            nullptr, keys, values, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+        const auto cf_str = nc::base::CFPtr<CFStringRef>::adopt(
+            CFStringCreateWithBytes(nullptr,
+                                    reinterpret_cast<const UInt8 *>(line_text.data()),
+                                    static_cast<CFIndex>(line_text.size()),
+                                    kCFStringEncodingASCII,
+                                    false));
+        const auto attr =
+            nc::base::CFPtr<CFAttributedStringRef>::adopt(CFAttributedStringCreate(nullptr, cf_str.get(), attrs.get()));
+        const auto ctline = nc::base::CFPtr<CTLineRef>::adopt(CTLineCreateWithAttributedString(attr.get()));
+        CGContextSetTextMatrix(_ctx, CGAffineTransformMake(1., 0., 0., -1., 0., 0.));
+        CGContextSetTextPosition(_ctx, origin_x, baseline_y);
+        CTLineDraw(ctline.get(), _ctx);
+    });
+
+    NSBitmapImageRep *const fast_rep = make_bitmap();
+    draw_into(fast_rep, [&](CGContextRef _ctx) {
+        MonospaceGlyphBatch batch;
+        int col = 0;
+        for( const char c : line_text ) {
+            if( c == '\t' ) {
+                col += 4 - (col % 4);
+                continue;
+            }
+            if( c != ' ' ) {
+                batch.push(atlas.GlyphForASCII(static_cast<char16_t>(c)),
+                           origin_x + (static_cast<double>(col) * atlas.mono_width),
+                           -baseline_y);
+            }
+            ++col;
+        }
+        batch.flush(_ctx,
+                    atlas.font.get(),
+                    CGColorGetConstantColor(kCGColorBlack),
+                    CGAffineTransformMake(1., 0., 0., -1., 0., 0.));
+    });
+
+    const uint8_t *const ref_px = ref_rep.bitmapData;
+    const uint8_t *const fast_px = fast_rep.bitmapData;
+    size_t dark_ref = 0;
+    size_t differing_px = 0;
+    for( int i = 0; i < width * height; ++i ) {
+        const uint8_t r_ref = ref_px[i * 4];
+        const uint8_t r_fast = fast_px[i * 4];
+        if( r_ref < 200 )
+            ++dark_ref;
+        if( std::abs(static_cast<int>(r_ref) - static_cast<int>(r_fast)) > 8 )
+            ++differing_px;
+    }
+    REQUIRE(dark_ref > 100);
+    CHECK(differing_px == 0);
 }

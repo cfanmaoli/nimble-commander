@@ -4,6 +4,7 @@
 #include "HexModeFrame.h"
 #include "HexModeInspector.h"
 #include "HexModeLayout.h"
+#include "MonospaceGlyphAtlas.h"
 #include <CUI/OverlayScrollView.h>
 #include <Viewer/Localizable.h>
 
@@ -123,29 +124,6 @@ enum class HexSelectionOrigin : uint8_t {
     Snippet = 1
 };
 
-struct HexGlyphBatch {
-    std::vector<CGGlyph> glyphs;
-    std::vector<CGPoint> positions;
-
-    void clear() noexcept
-    {
-        glyphs.clear();
-        positions.clear();
-    }
-
-    void truncate(size_t _size) noexcept
-    {
-        glyphs.resize(_size);
-        positions.resize(_size);
-    }
-
-    void push(CGGlyph _glyph, CGFloat _x, CGFloat _y)
-    {
-        glyphs.push_back(_glyph);
-        positions.push_back(CGPointMake(_x, _y));
-    }
-};
-
 base::CFPtr<CTLineRef> MakeSimpleCTLine(NSString *_text, CTFontRef _font, CGColorRef _color)
 {
     if( _text == nil || _font == nullptr || _color == nullptr )
@@ -158,80 +136,6 @@ base::CFPtr<CTLineRef> MakeSimpleCTLine(NSString *_text, CTFontRef _font, CGColo
         CFAttributedStringCreate(nullptr, (__bridge CFStringRef)_text, attrs.get()));
     return base::CFPtr<CTLineRef>::adopt(CTLineCreateWithAttributedString(attr_str.get()));
 }
-
-struct HexGlyphAtlas {
-    base::CFPtr<CTFontRef> font;
-    double mono_width = 0.;
-    bool hex_fast_path = false;
-    std::array<CGGlyph, 16> hex_glyphs{};
-    bool dot_fast_path = false;
-    CGGlyph dot_glyph = 0;
-    std::array<CGGlyph, 95> ascii_glyphs{};
-    std::array<bool, 95> ascii_monospace{};
-    base::CFPtr<CTLineRef> ruler_offset_line;
-    base::CFPtr<CTLineRef> ruler_decoded_line;
-
-    static HexGlyphAtlas
-    Build(CTFontRef _font, const nc::utility::FontGeometryInfo &_font_info, const HexDerivedPalette &_palette)
-    {
-        HexGlyphAtlas atlas;
-        atlas.mono_width = _font_info.PreciseMonospaceWidth();
-        if( _font == nullptr || atlas.mono_width <= 0. )
-            return atlas;
-
-        atlas.font = base::CFPtr<CTFontRef>{_font};
-        const CGColorRef ruler_color = _palette.address ? _palette.address.CGColor : nullptr;
-        atlas.ruler_offset_line = MakeSimpleCTLine(localizable::HexRulerOffsetTitle(), _font, ruler_color);
-        atlas.ruler_decoded_line = MakeSimpleCTLine(localizable::HexRulerDecodedTitle(), _font, ruler_color);
-
-        // CTFontDrawGlyphs replaces the CGContext text matrix if the font carries a non-identity matrix;
-        // stick to CTLineDraw fallback in that rare case.
-        if( !CGAffineTransformIsIdentity(CTFontGetMatrix(_font)) )
-            return atlas;
-
-        constexpr double kAdvanceTolerance = 0.05;
-        const auto is_mono_advance = [&](CGSize _adv) noexcept {
-            return std::abs(_adv.width - atlas.mono_width) <= kAdvanceTolerance &&
-                   std::abs(_adv.height) <= kAdvanceTolerance;
-        };
-
-        constexpr std::array<UniChar, 16> hex_chars = {
-            '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'};
-        if( CTFontGetGlyphsForCharacters(_font, hex_chars.data(), atlas.hex_glyphs.data(), hex_chars.size()) ) {
-            std::array<CGSize, 16> hex_advances{};
-            CTFontGetAdvancesForGlyphs(
-                _font, kCTFontOrientationHorizontal, atlas.hex_glyphs.data(), hex_advances.data(), hex_chars.size());
-            bool all_ok = true;
-            for( size_t i = 0; i < hex_chars.size(); ++i ) {
-                if( atlas.hex_glyphs[i] == 0 || !is_mono_advance(hex_advances[i]) ) {
-                    all_ok = false;
-                    break;
-                }
-            }
-            atlas.hex_fast_path = all_ok;
-        }
-
-        std::array<UniChar, 95> ascii_chars{};
-        for( size_t i = 0; i < ascii_chars.size(); ++i )
-            ascii_chars[i] = static_cast<UniChar>(0x20 + i);
-        CTFontGetGlyphsForCharacters(_font, ascii_chars.data(), atlas.ascii_glyphs.data(), ascii_chars.size());
-        std::array<CGSize, 95> ascii_advances{};
-        CTFontGetAdvancesForGlyphs(
-            _font, kCTFontOrientationHorizontal, atlas.ascii_glyphs.data(), ascii_advances.data(), ascii_chars.size());
-        for( size_t i = 0; i < ascii_chars.size(); ++i ) {
-            atlas.ascii_monospace[i] = (atlas.ascii_glyphs[i] != 0) && is_mono_advance(ascii_advances[i]);
-        }
-
-        const UniChar dot_ch = 0x00B7;
-        if( CTFontGetGlyphsForCharacters(_font, &dot_ch, &atlas.dot_glyph, 1) && atlas.dot_glyph != 0 ) {
-            CGSize dot_adv{};
-            CTFontGetAdvancesForGlyphs(_font, kCTFontOrientationHorizontal, &atlas.dot_glyph, &dot_adv, 1);
-            atlas.dot_fast_path = is_mono_advance(dot_adv);
-        }
-
-        return atlas;
-    }
-};
 
 } // namespace
 
@@ -556,6 +460,8 @@ struct HexGlyphAtlas {
     NSLayoutConstraint *m_InspectorHeightConstraint;
     NSTrackingArea *m_TrackingArea;
     std::vector<CFRange> m_SearchHighlightRanges;
+    std::vector<std::pair<CFRange, CFRange>> m_VisibleLocalHighlights;
+    nc::base::CFPtr<CGColorRef> m_SecondaryHighlightColor;
     std::optional<nc::viewer::HexModeLayout::HoverHit> m_HoverHit;
     nc::viewer::HexBytesPerRowMode m_BytesPerRowMode;
     nc::viewer::HexSelectionOrigin m_SelectionOrigin;
@@ -563,11 +469,15 @@ struct HexGlyphAtlas {
     bool m_InspectorBigEndian;
     bool m_PinnedToEnd;
     nc::viewer::HexModeLayout::ColumnConfig m_ColumnConfig;
-    nc::viewer::HexGlyphAtlas m_GlyphAtlas;
-    nc::viewer::HexGlyphBatch m_AddressBatch;
-    std::array<nc::viewer::HexGlyphBatch, 4> m_HexBatches;
-    nc::viewer::HexGlyphBatch m_SnippetDimBatch;
+    nc::viewer::MonospaceGlyphAtlas m_GlyphAtlas;
+    nc::base::CFPtr<CTLineRef> m_RulerOffsetLine;
+    nc::base::CFPtr<CTLineRef> m_RulerDecodedLine;
+    nc::viewer::MonospaceGlyphBatch m_AddressBatch;
+    std::array<nc::viewer::MonospaceGlyphBatch, 4> m_HexBatches;
+    nc::viewer::MonospaceGlyphBatch m_SnippetDimBatch;
     std::vector<std::pair<int, double>> m_FallbackSnippetRows;
+    NSAppearance *m_ResolvedAppearance;
+    bool m_IsOpaque;
     uint64_t m_AsyncWindowMoveGen;
     bool m_AsyncWindowMoveInFlight;
     int m_AsyncWindowMoveDirection;
@@ -587,8 +497,14 @@ struct HexGlyphAtlas {
         m_Backend = _backend;
         m_Theme = &_theme;
         m_FontInfo = nc::utility::FontGeometryInfo{(__bridge CTFontRef)m_Theme->Font()};
-        m_Palette = nc::viewer::BuildHexPalette(*m_Theme);
-        m_GlyphAtlas = nc::viewer::HexGlyphAtlas::Build((__bridge CTFontRef)m_Theme->Font(), m_FontInfo, m_Palette);
+        m_IsOpaque = false;
+        [self performWithEffectiveAppearance:^{
+          self->m_Palette = nc::viewer::BuildHexPalette(*self->m_Theme);
+          self->m_IsOpaque =
+              self->m_Palette.background != nil && CGColorGetAlpha(self->m_Palette.background.CGColor) >= 1.0;
+          [self rebuildGlyphAtlasAndRuler];
+          self->m_ResolvedAppearance = self.effectiveAppearance;
+        }];
         m_BytesPerRowMode = nc::viewer::HexBytesPerRowMode::Auto;
         m_SelectionOrigin = nc::viewer::HexSelectionOrigin::Hex;
         m_InspectorVisible = true;
@@ -779,14 +695,67 @@ struct HexGlyphAtlas {
 
 - (BOOL)isOpaque
 {
-    return m_Palette.background != nil && CGColorGetAlpha(m_Palette.background.CGColor) >= 1.0;
+    return m_IsOpaque;
+}
+
+- (void)performWithEffectiveAppearance:(void (^)(void))_block
+{
+    NSAppearance *const appearance = self.effectiveAppearance ?: NSAppearance.currentDrawingAppearance;
+    if( appearance != nil )
+        [appearance performAsCurrentDrawingAppearance:_block];
+    else
+        _block();
+}
+
+- (void)rebuildGlyphAtlasAndRuler
+{
+    if( m_Theme == nullptr )
+        return;
+    [self performWithEffectiveAppearance:^{
+      const CTFontRef font = (__bridge CTFontRef)self->m_Theme->Font();
+      self->m_GlyphAtlas = nc::viewer::MonospaceGlyphAtlas::Build(font, self->m_FontInfo);
+      const CGColorRef ruler_color = self->m_Palette.address ? self->m_Palette.address.CGColor : nullptr;
+      self->m_RulerOffsetLine =
+          nc::viewer::MakeSimpleCTLine(nc::viewer::localizable::HexRulerOffsetTitle(), font, ruler_color);
+      self->m_RulerDecodedLine =
+          nc::viewer::MakeSimpleCTLine(nc::viewer::localizable::HexRulerDecodedTitle(), font, ruler_color);
+      self->m_SecondaryHighlightColor =
+          nc::base::CFPtr<CGColorRef>{[NSColor.findHighlightColor colorWithAlphaComponent:0.28].CGColor};
+    }];
+}
+
+- (void)refreshAppearanceAndRebuildFrame
+{
+    if( m_Theme == nullptr )
+        return;
+    [self performWithEffectiveAppearance:^{
+      self->m_Palette = nc::viewer::BuildHexPalette(*self->m_Theme);
+      self->m_IsOpaque =
+          self->m_Palette.background != nil && CGColorGetAlpha(self->m_Palette.background.CGColor) >= 1.0;
+      [self rebuildGlyphAtlasAndRuler];
+      self->m_ResolvedAppearance = self.effectiveAppearance;
+      [self->m_InspectorView updatePalette:self->m_Palette];
+      if( self->m_Frame && self->m_Layout )
+          [self relayoutRebuildingFrame:true];
+      else
+          [self setNeedsDisplay:true];
+    }];
 }
 
 - (void)viewDidChangeEffectiveAppearance
 {
     [super viewDidChangeEffectiveAppearance];
-    m_GlyphAtlas = nc::viewer::HexGlyphAtlas::Build((__bridge CTFontRef)m_Theme->Font(), m_FontInfo, m_Palette);
-    [self setNeedsDisplay:true];
+    [self refreshAppearanceAndRebuildFrame];
+}
+
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    if( self.window == nil || m_Theme == nullptr )
+        return;
+    NSAppearance *const current = self.effectiveAppearance;
+    if( m_ResolvedAppearance != current && ![m_ResolvedAppearance isEqual:current] )
+        [self refreshAppearanceAndRebuildFrame];
 }
 
 - (BOOL)acceptsFirstResponder
@@ -859,24 +828,27 @@ struct HexGlyphAtlas {
 
 - (std::shared_ptr<const nc::viewer::HexModeFrame>)buildFrame
 {
-    nc::viewer::HexModeFrame::Source source;
-    source.font = (__bridge CTFontRef)m_Theme->Font();
-    source.font_info = m_FontInfo;
-    source.foreground_color = m_Palette.text.CGColor;
-    source.address_color = m_Palette.address.CGColor;
-    source.null_byte_color = m_Palette.null_byte.CGColor;
-    source.control_byte_color = m_Palette.control_byte.CGColor;
-    source.high_byte_color = m_Palette.high_byte.CGColor;
-    source.non_printable_snippet_color = m_Palette.non_printable_snippet.CGColor;
-    source.replace_non_printable_in_snippet = true;
-    source.working_set = m_WorkingSet;
-    source.raw_bytes_begin = reinterpret_cast<const std::byte *>(m_Backend->Raw());
-    source.raw_bytes_end = reinterpret_cast<const std::byte *>(m_Backend->Raw()) + m_Backend->RawSize();
-    source.number_of_columns = m_ColumnConfig.number_of_columns;
-    source.bytes_per_column = m_ColumnConfig.bytes_per_column;
-    source.digits_in_address = nc::viewer::AddressDigitsForFileSize(m_Backend->FileSize());
-
-    return std::make_shared<nc::viewer::HexModeFrame>(source);
+    __block std::shared_ptr<const nc::viewer::HexModeFrame> frame;
+    [self performWithEffectiveAppearance:^{
+      nc::viewer::HexModeFrame::Source source;
+      source.font = (__bridge CTFontRef)self->m_Theme->Font();
+      source.font_info = self->m_FontInfo;
+      source.foreground_color = self->m_Palette.text.CGColor;
+      source.address_color = self->m_Palette.address.CGColor;
+      source.null_byte_color = self->m_Palette.null_byte.CGColor;
+      source.control_byte_color = self->m_Palette.control_byte.CGColor;
+      source.high_byte_color = self->m_Palette.high_byte.CGColor;
+      source.non_printable_snippet_color = self->m_Palette.non_printable_snippet.CGColor;
+      source.replace_non_printable_in_snippet = true;
+      source.working_set = self->m_WorkingSet;
+      source.raw_bytes_begin = reinterpret_cast<const std::byte *>(self->m_Backend->Raw());
+      source.raw_bytes_end = reinterpret_cast<const std::byte *>(self->m_Backend->Raw()) + self->m_Backend->RawSize();
+      source.number_of_columns = self->m_ColumnConfig.number_of_columns;
+      source.bytes_per_column = self->m_ColumnConfig.bytes_per_column;
+      source.digits_in_address = nc::viewer::AddressDigitsForFileSize(self->m_Backend->FileSize());
+      frame = std::make_shared<nc::viewer::HexModeFrame>(source);
+    }];
+    return frame;
 }
 
 - (void)syncVerticalScrollerPosition
@@ -1030,13 +1002,13 @@ struct HexGlyphAtlas {
     CGContextSetTextMatrix(_context, flip_matrix);
 
     if( m_GlyphAtlas.hex_fast_path && m_GlyphAtlas.font ) {
-        if( m_GlyphAtlas.ruler_offset_line ) {
+        if( m_RulerOffsetLine ) {
             CGContextSetTextPosition(_context, _offsets.address, baseline_y);
-            CTLineDraw(m_GlyphAtlas.ruler_offset_line.get(), _context);
+            CTLineDraw(m_RulerOffsetLine.get(), _context);
         }
-        if( m_GlyphAtlas.ruler_decoded_line ) {
+        if( m_RulerDecodedLine ) {
             CGContextSetTextPosition(_context, _offsets.snippet, baseline_y);
-            CTLineDraw(m_GlyphAtlas.ruler_decoded_line.get(), _context);
+            CTLineDraw(m_RulerDecodedLine.get(), _context);
         }
 
         const double symb_w = m_FontInfo.PreciseMonospaceWidth();
@@ -1179,7 +1151,7 @@ struct HexGlyphAtlas {
     }
 
     // Collect secondary search highlights overlapping the current working set
-    std::vector<std::pair<CFRange, CFRange>> local_highlights;
+    m_VisibleLocalHighlights.clear();
     if( !m_SearchHighlightRanges.empty() ) {
         const auto &ws = m_Frame->WorkingSet();
         const int64_t ws_start = ws.GlobalOffset();
@@ -1196,11 +1168,10 @@ struct HexGlyphAtlas {
             const int last_ch = m_WorkingSet->ToLocalCharIndex(static_cast<int>(lb.location + lb.length));
             const CFRange lc =
                 (first_ch >= 0 && last_ch > first_ch) ? CFRangeMake(first_ch, last_ch - first_ch) : CFRangeMake(-1, 0);
-            local_highlights.emplace_back(lb, lc);
+            m_VisibleLocalHighlights.emplace_back(lb, lc);
         }
     }
-    const CGColorRef secondary_hl_color =
-        local_highlights.empty() ? nullptr : [NSColor.findHighlightColor colorWithAlphaComponent:0.28].CGColor;
+    const CGColorRef secondary_hl_color = m_VisibleLocalHighlights.empty() ? nullptr : m_SecondaryHighlightColor.get();
 
     const auto [lines_start, lines_end] = m_Layout->VisibleRows();
     const auto offset = m_Layout->GetOffset();
@@ -1264,12 +1235,13 @@ struct HexGlyphAtlas {
                 const int row_b_start = row.BytesStart();
                 const int row_b_end = row.BytesEnd();
                 auto hl_it = std::ranges::lower_bound(
-                    local_highlights, row_b_start, {}, [](const std::pair<CFRange, CFRange> &_p) {
+                    m_VisibleLocalHighlights, row_b_start, {}, [](const std::pair<CFRange, CFRange> &_p) {
                         return _p.first.location + _p.first.length;
                     });
-                while( hl_it != local_highlights.end() && (hl_it->first.location + hl_it->first.length) <= row_b_start )
+                while( hl_it != m_VisibleLocalHighlights.end() &&
+                       (hl_it->first.location + hl_it->first.length) <= row_b_start )
                     ++hl_it;
-                for( ; hl_it != local_highlights.end() && hl_it->first.location < row_b_end; ++hl_it ) {
+                for( ; hl_it != m_VisibleLocalHighlights.end() && hl_it->first.location < row_b_end; ++hl_it ) {
                     const auto hl_bg =
                         m_Layout->CalcColumnSelectionBackground(hl_it->first, row_index, column_index, offsets);
                     if( hl_bg.first < hl_bg.second ) {
@@ -1320,44 +1292,13 @@ struct HexGlyphAtlas {
         }
 
         // decoded snippet column
-        if( secondary_hl_color != nullptr ) {
-            const int row_b_start = row.BytesStart();
-            const int row_b_end = row.BytesEnd();
-            auto hl_it =
-                std::ranges::lower_bound(local_highlights, row_b_start, {}, [](const std::pair<CFRange, CFRange> &_p) {
-                    return _p.first.location + _p.first.length;
-                });
-            while( hl_it != local_highlights.end() && (hl_it->first.location + hl_it->first.length) <= row_b_start )
-                ++hl_it;
-            for( ; hl_it != local_highlights.end() && hl_it->first.location < row_b_end; ++hl_it ) {
-                const auto &hl_chars = hl_it->second;
-                if( hl_chars.location < 0 || hl_chars.length <= 0 )
-                    continue;
-                const auto hl_bg = m_Layout->CalcSnippetSelectionBackground(hl_chars, row_index, offsets);
-                if( hl_bg.first < hl_bg.second ) {
-                    [self fillHighlightRect:CGRectMake(hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height)
-                                  withColor:secondary_hl_color];
-                }
-            }
-        }
-        if( hover_chars.location >= 0 && hover_chars.length > 0 ) {
-            const auto hov_bg = m_Layout->CalcSnippetSelectionBackground(hover_chars, row_index, offsets);
-            if( hov_bg.first < hov_bg.second ) {
-                [self fillHighlightRect:CGRectMake(hov_bg.first, line_pos.y, hov_bg.second - hov_bg.first, line_height)
-                              withColor:m_Palette.hover_bg.CGColor];
-            }
-        }
-        const auto sel_bg = m_Layout->CalcSnippetSelectionBackground(chars_selection, row_index, offsets);
-        if( sel_bg.first < sel_bg.second ) {
-            [self fillHighlightRect:CGRectMake(sel_bg.first, line_pos.y, sel_bg.second - sel_bg.first, line_height)
-                          withColor:m_Palette.selection_bg.CGColor];
-        }
         if( row.CharsNum() > 0 && offsets.snippet <= body_width ) {
-            if( use_glyph_fast_path ) {
+            bool snippet_fast_ok = false;
+            if( m_GlyphAtlas.valid && m_GlyphAtlas.font ) {
                 auto &default_batch = m_HexBatches[static_cast<size_t>(nc::viewer::HexByteCategory::PrintableASCII)];
-                const size_t saved_default = default_batch.glyphs.size();
-                const size_t saved_dim = m_SnippetDimBatch.glyphs.size();
-                bool fast_ok = true;
+                const size_t saved_default = default_batch.size();
+                const size_t saved_dim = m_SnippetDimBatch.size();
+                snippet_fast_ok = true;
                 const int chars_start = row.CharsStart();
                 const int chars_num = row.CharsNum();
                 for( int i = 0; i < chars_num; ++i ) {
@@ -1376,63 +1317,99 @@ struct HexGlyphAtlas {
 
                     if( non_printable ) {
                         if( !m_GlyphAtlas.dot_fast_path ) {
-                            fast_ok = false;
+                            snippet_fast_ok = false;
                             break;
                         }
                         m_SnippetDimBatch.push(
                             m_GlyphAtlas.dot_glyph, offsets.snippet + (static_cast<double>(i) * symb_width), glyph_y);
                     }
                     else if( ch == 0x0020 ) {
-                        if( !m_GlyphAtlas.ascii_monospace[0] ) {
-                            fast_ok = false;
-                            break;
-                        }
+                        // Space produces no glyph; uniform advance is verified by m_GlyphAtlas.valid.
                     }
                     else if( ch > 0x0020 && ch <= 0x007E ) {
-                        const size_t idx = static_cast<size_t>(ch - 0x0020);
-                        if( !m_GlyphAtlas.ascii_monospace[idx] ) {
-                            fast_ok = false;
-                            break;
-                        }
-                        default_batch.push(m_GlyphAtlas.ascii_glyphs[idx],
+                        default_batch.push(m_GlyphAtlas.GlyphForASCII(ch),
                                            offsets.snippet + (static_cast<double>(i) * symb_width),
                                            glyph_y);
                     }
                     else {
-                        fast_ok = false;
+                        snippet_fast_ok = false;
                         break;
                     }
                 }
-                if( !fast_ok ) {
+                if( !snippet_fast_ok ) {
                     default_batch.truncate(saved_default);
                     m_SnippetDimBatch.truncate(saved_dim);
-                    m_FallbackSnippetRows.emplace_back(row_index, text_origin.y);
                 }
             }
-            else {
+
+            const auto calc_snippet_bg = [&](CFRange _chars_range) -> std::pair<double, double> {
+                if( snippet_fast_ok ) {
+                    const auto row_chars_range = CFRangeMake(row.CharsStart(), row.CharsNum());
+                    const auto sel_range = nc::base::CFRangeIntersect(_chars_range, row_chars_range);
+                    if( sel_range.length <= 0 )
+                        return {0., 0.};
+                    const double x1 = static_cast<double>(sel_range.location - row.CharsStart()) * symb_width;
+                    const double x2 =
+                        static_cast<double>(nc::base::CFRangeMax(sel_range) - row.CharsStart()) * symb_width;
+                    return {std::floor(x1) + offsets.snippet, std::ceil(x2) + offsets.snippet};
+                }
+                return m_Layout->CalcSnippetSelectionBackground(_chars_range, row_index, offsets);
+            };
+
+            if( secondary_hl_color != nullptr ) {
+                const int row_b_start = row.BytesStart();
+                const int row_b_end = row.BytesEnd();
+                auto hl_it = std::ranges::lower_bound(
+                    m_VisibleLocalHighlights, row_b_start, {}, [](const std::pair<CFRange, CFRange> &_p) {
+                        return _p.first.location + _p.first.length;
+                    });
+                while( hl_it != m_VisibleLocalHighlights.end() &&
+                       (hl_it->first.location + hl_it->first.length) <= row_b_start )
+                    ++hl_it;
+                for( ; hl_it != m_VisibleLocalHighlights.end() && hl_it->first.location < row_b_end; ++hl_it ) {
+                    const auto &hl_chars = hl_it->second;
+                    if( hl_chars.location < 0 || hl_chars.length <= 0 )
+                        continue;
+                    const auto hl_bg = calc_snippet_bg(hl_chars);
+                    if( hl_bg.first < hl_bg.second ) {
+                        [self fillHighlightRect:CGRectMake(
+                                                    hl_bg.first, line_pos.y, hl_bg.second - hl_bg.first, line_height)
+                                      withColor:secondary_hl_color];
+                    }
+                }
+            }
+            if( hover_chars.location >= 0 && hover_chars.length > 0 ) {
+                const auto hov_bg = calc_snippet_bg(hover_chars);
+                if( hov_bg.first < hov_bg.second ) {
+                    [self fillHighlightRect:CGRectMake(
+                                                hov_bg.first, line_pos.y, hov_bg.second - hov_bg.first, line_height)
+                                  withColor:m_Palette.hover_bg.CGColor];
+                }
+            }
+            const auto sel_bg = calc_snippet_bg(chars_selection);
+            if( sel_bg.first < sel_bg.second ) {
+                [self fillHighlightRect:CGRectMake(sel_bg.first, line_pos.y, sel_bg.second - sel_bg.first, line_height)
+                              withColor:m_Palette.selection_bg.CGColor];
+            }
+
+            if( !snippet_fast_ok ) {
                 m_FallbackSnippetRows.emplace_back(row_index, text_origin.y);
             }
         }
     }
 
     if( use_glyph_fast_path ) {
-        const auto flush_batch = [&](const nc::viewer::HexGlyphBatch &_batch, CGColorRef _color) {
-            if( _batch.glyphs.empty() )
-                return;
-            CGContextSetTextMatrix(context, transform);
-            CGContextSetFillColorWithColor(context, _color);
-            CTFontDrawGlyphs(
-                m_GlyphAtlas.font.get(), _batch.glyphs.data(), _batch.positions.data(), _batch.glyphs.size(), context);
-        };
-        flush_batch(m_AddressBatch, m_Palette.address.CGColor);
-        flush_batch(m_HexBatches[static_cast<size_t>(nc::viewer::HexByteCategory::Null)], m_Palette.null_byte.CGColor);
-        flush_batch(m_HexBatches[static_cast<size_t>(nc::viewer::HexByteCategory::PrintableASCII)],
-                    m_Palette.text.CGColor);
-        flush_batch(m_HexBatches[static_cast<size_t>(nc::viewer::HexByteCategory::Control)],
-                    m_Palette.control_byte.CGColor);
-        flush_batch(m_HexBatches[static_cast<size_t>(nc::viewer::HexByteCategory::HighByte)],
-                    m_Palette.high_byte.CGColor);
-        flush_batch(m_SnippetDimBatch, m_Palette.non_printable_snippet.CGColor);
+        const CTFontRef atlas_font = m_GlyphAtlas.font.get();
+        m_AddressBatch.flush(context, atlas_font, m_Palette.address.CGColor, transform);
+        m_HexBatches[static_cast<size_t>(nc::viewer::HexByteCategory::Null)].flush(
+            context, atlas_font, m_Palette.null_byte.CGColor, transform);
+        m_HexBatches[static_cast<size_t>(nc::viewer::HexByteCategory::PrintableASCII)].flush(
+            context, atlas_font, m_Palette.text.CGColor, transform);
+        m_HexBatches[static_cast<size_t>(nc::viewer::HexByteCategory::Control)].flush(
+            context, atlas_font, m_Palette.control_byte.CGColor, transform);
+        m_HexBatches[static_cast<size_t>(nc::viewer::HexByteCategory::HighByte)].flush(
+            context, atlas_font, m_Palette.high_byte.CGColor, transform);
+        m_SnippetDimBatch.flush(context, atlas_font, m_Palette.non_printable_snippet.CGColor, transform);
     }
 
     if( !m_FallbackSnippetRows.empty() ) {
@@ -2390,13 +2367,18 @@ struct HexGlyphAtlas {
 - (void)themeHasChanged
 {
     m_FontInfo = nc::utility::FontGeometryInfo{(__bridge CTFontRef)m_Theme->Font()};
-    m_Palette = nc::viewer::BuildHexPalette(*m_Theme);
-    m_GlyphAtlas = nc::viewer::HexGlyphAtlas::Build((__bridge CTFontRef)m_Theme->Font(), m_FontInfo, m_Palette);
-    m_VerticalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
-    m_HorizontalScroller.backdropColor = m_Theme->ViewerBackgroundColor();
-    [m_InspectorView updatePalette:m_Palette];
+    [self performWithEffectiveAppearance:^{
+      self->m_Palette = nc::viewer::BuildHexPalette(*self->m_Theme);
+      self->m_IsOpaque =
+          self->m_Palette.background != nil && CGColorGetAlpha(self->m_Palette.background.CGColor) >= 1.0;
+      [self rebuildGlyphAtlasAndRuler];
+      self->m_ResolvedAppearance = self.effectiveAppearance;
+      self->m_VerticalScroller.backdropColor = self->m_Theme->ViewerBackgroundColor();
+      self->m_HorizontalScroller.backdropColor = self->m_Theme->ViewerBackgroundColor();
+      [self->m_InspectorView updatePalette:self->m_Palette];
 
-    [self relayoutRebuildingFrame:true];
+      [self relayoutRebuildingFrame:true];
+    }];
 }
 
 @end

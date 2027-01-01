@@ -2,7 +2,9 @@
 // version 3.
 #include "Tests.h"
 #include "HexModeView.h"
+#include "HexModeLayout.h"
 #include "Theme.h"
+#include "../source/MonospaceGlyphAtlas.h"
 
 #include <Utility/FontExtras.h>
 #include <VFS/FileWindow.h>
@@ -607,6 +609,270 @@ TEST_CASE(PREFIX "Boundary scroll coalesces pending rows while async window move
 
     [delegate completePendingMove];
     CHECK(delegate.lastReportedBytePos == pos_at_boundary + (3 * 16));
+}
+
+namespace {
+
+struct SwitchableFontHexTheme : Theme {
+    NSFont *current_font = [NSFont fontWithName:@"Menlo-Regular" size:13.];
+    [[nodiscard]] NSFont *Font() const override { return current_font; }
+    [[nodiscard]] NSColor *OverlayColor() const override { return NSColor.grayColor; }
+    [[nodiscard]] NSColor *TextColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxCommentColor() const override { return NSColor.darkGrayColor; }
+    [[nodiscard]] NSColor *TextSyntaxPreprocessorColor() const override { return NSColor.systemOrangeColor; }
+    [[nodiscard]] NSColor *TextSyntaxKeywordColor() const override { return NSColor.systemBlueColor; }
+    [[nodiscard]] NSColor *TextSyntaxOperatorColor() const override { return NSColor.systemTealColor; }
+    [[nodiscard]] NSColor *TextSyntaxIdentifierColor() const override { return NSColor.blackColor; }
+    [[nodiscard]] NSColor *TextSyntaxNumberColor() const override { return NSColor.systemRedColor; }
+    [[nodiscard]] NSColor *TextSyntaxStringColor() const override { return NSColor.systemGreenColor; }
+    [[nodiscard]] NSColor *ViewerSelectionColor() const override
+    {
+        return [NSColor colorWithSRGBRed:0.2 green:0.5 blue:0.95 alpha:1.0];
+    }
+    [[nodiscard]] NSColor *ViewerBackgroundColor() const override { return NSColor.whiteColor; }
+    void ObserveChanges(std::function<void()> /*_callback*/) override {}
+};
+
+bool RectHasBlueDominantPixels(NSBitmapImageRep *_rep, NSRect _rect, CGFloat _view_height)
+{
+    const CGFloat scale_x = static_cast<CGFloat>(_rep.pixelsWide) / _rep.size.width;
+    const CGFloat scale_y = static_cast<CGFloat>(_rep.pixelsHigh) / _rep.size.height;
+    const NSInteger x0 =
+        std::clamp<NSInteger>(static_cast<NSInteger>(std::floor(_rect.origin.x * scale_x)), 0, _rep.pixelsWide);
+    const NSInteger x1 =
+        std::clamp<NSInteger>(static_cast<NSInteger>(std::ceil(NSMaxX(_rect) * scale_x)), 0, _rep.pixelsWide);
+    const NSInteger y0 =
+        std::clamp<NSInteger>(static_cast<NSInteger>(std::floor(_rect.origin.y * scale_y)), 0, _rep.pixelsHigh);
+    const NSInteger y1 = std::clamp<NSInteger>(
+        static_cast<NSInteger>(std::ceil(std::min<CGFloat>(NSMaxY(_rect), _view_height) * scale_y)),
+        0,
+        _rep.pixelsHigh);
+
+    for( NSInteger y = y0; y < y1; ++y ) {
+        for( NSInteger x = x0; x < x1; ++x ) {
+            NSColor *const px = [[_rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+            if( px == nil )
+                continue;
+            if( px.blueComponent > 0.7 && (px.blueComponent - px.redComponent) > 0.35 )
+                return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "ASCII snippet selection, search highlights, non-ASCII encodings, and proportional font fallback")
+{
+    SwitchableFontHexTheme theme;
+    // Row 0: pure ASCII (fast path); Row 1: UTF-8 CJK + emoji (CTLine snippet fallback)
+    std::string payload = "0123456789ABCDEF";
+    payload.append(reinterpret_cast<const char *>(u8"中文😀!"));
+    HexContext ctx{payload};
+    auto *const delegate = [[NCHexModeTestDelegate alloc] initWithBackend:ctx.backend];
+    auto *const view = [[NCViewerHexModeView alloc] initWithFrame:NSMakeRect(0., 0., 760., 260.)
+                                                          backend:ctx.backend
+                                                            theme:theme];
+    view.bytesPerRowMode = HexBytesPerRowMode::Bytes16;
+    view.inspectorVisible = false;
+    view.delegate = delegate;
+
+    // Select bytes [2, 6) ("2345") and also add secondary search highlight on bytes [8, 12) ("89AB").
+    delegate.selection = CFRangeMake(2, 4);
+    [view setSearchHighlightRanges:{CFRangeMake(8, 4), CFRangeMake(16, 6)}];
+    [view selectionHasChanged];
+    [view layoutSubtreeIfNeeded];
+
+    NSBitmapImageRep *const rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    REQUIRE(rep != nil);
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+
+    const nc::utility::FontGeometryInfo fi{(__bridge CTFontRef)theme.Font()};
+    const double hdr_h = std::ceil(fi.LineHeight()) + 8.;
+    const double row0_y = hdr_h + 2.;
+    const double lh = fi.LineHeight();
+    const double w = fi.PreciseMonospaceWidth();
+    const double col0_x = std::floor(8. + (8. * w) + 16.);
+    const double col0_w = ((8. * 3.) - 1.) * w;
+    const double col1_x = std::floor(col0_x + col0_w + 10.);
+    const double snippet_x = std::floor(col1_x + col0_w + 16.);
+
+    // Blue selection background must appear in both hex col 0 (bytes 2..5) AND ASCII snippet (chars 2..5),
+    // and must NOT leak onto unselected bytes 0..1 of the snippet.
+    CHECK(RectHasBlueDominantPixels(
+        rep, NSMakeRect(col0_x + (2. * 3. * w), row0_y, 4. * 3. * w - w, lh), view.bounds.size.height));
+    CHECK(
+        RectHasBlueDominantPixels(rep, NSMakeRect(snippet_x + (2. * w), row0_y, 4. * w, lh), view.bounds.size.height));
+    CHECK_FALSE(RectHasBlueDominantPixels(rep, NSMakeRect(snippet_x, row0_y, 1.5 * w, lh), view.bounds.size.height));
+
+    // Row 1 UTF-8 CJK + emoji fallback snippet must render non-background ink.
+    CHECK(RectHasNonBackgroundPixels(
+        rep, NSMakeRect(snippet_x, row0_y + lh, 10. * w, lh), NSColor.whiteColor, view.bounds.size.height));
+
+    // Copy parity for selected ASCII bytes.
+    [view copy:nil];
+    CHECK([[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] isEqualToString:@"32 33 34 35"]);
+
+    // Switching to a proportional font invalidates MonospaceGlyphAtlas and falls back cleanly to CTLineDraw.
+    theme.current_font = [NSFont fontWithName:@"Helvetica" size:13.];
+    REQUIRE(theme.current_font != nil);
+    const auto prop_atlas = MonospaceGlyphAtlas::Build(
+        (__bridge CTFontRef)theme.current_font, nc::utility::FontGeometryInfo{(__bridge CTFontRef)theme.current_font});
+    CHECK_FALSE(prop_atlas.valid);
+    [view themeHasChanged];
+    RenderOffscreen(view);
+
+    // Switching back to Menlo restores the valid monospace atlas and renders cleanly.
+    theme.current_font = [NSFont fontWithName:@"Menlo-Regular" size:13.];
+    [view themeHasChanged];
+    RenderOffscreen(view);
+}
+
+namespace {
+
+struct LuminanceRange {
+    double min_luma = 1.0;
+    double max_luma = 0.0;
+    size_t count = 0;
+};
+
+LuminanceRange MeasureRectLuminance(NSBitmapImageRep *_rep, NSRect _rect, CGFloat _view_height)
+{
+    const CGFloat scale_x = static_cast<CGFloat>(_rep.pixelsWide) / _rep.size.width;
+    const CGFloat scale_y = static_cast<CGFloat>(_rep.pixelsHigh) / _rep.size.height;
+    const NSInteger x0 =
+        std::clamp<NSInteger>(static_cast<NSInteger>(std::floor(_rect.origin.x * scale_x)), 0, _rep.pixelsWide);
+    const NSInteger x1 =
+        std::clamp<NSInteger>(static_cast<NSInteger>(std::ceil(NSMaxX(_rect) * scale_x)), 0, _rep.pixelsWide);
+    const NSInteger y0 =
+        std::clamp<NSInteger>(static_cast<NSInteger>(std::floor(_rect.origin.y * scale_y)), 0, _rep.pixelsHigh);
+    const NSInteger y1 = std::clamp<NSInteger>(
+        static_cast<NSInteger>(std::ceil(std::min<CGFloat>(NSMaxY(_rect), _view_height) * scale_y)),
+        0,
+        _rep.pixelsHigh);
+
+    LuminanceRange range;
+    for( NSInteger y = y0; y < y1; ++y ) {
+        for( NSInteger x = x0; x < x1; ++x ) {
+            NSColor *const px = [[_rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+            if( px == nil )
+                continue;
+            const double luma = (0.2126 * px.redComponent) + (0.7152 * px.greenComponent) + (0.0722 * px.blueComponent);
+            range.min_luma = std::min(range.min_luma, luma);
+            range.max_luma = std::max(range.max_luma, luma);
+            ++range.count;
+        }
+    }
+    return range;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "viewDidChangeEffectiveAppearance and viewDidMoveToWindow refresh non-ASCII fallback rows")
+{
+    // Row 0: printable ASCII (atlas fast path); Row 1: UTF-8 CJK (HexModeFrame CTLine fallback).
+    std::string payload = "0123456789ABCDEF";
+    payload.append(reinterpret_cast<const char *>(u8"中文漢字テスト！"));
+
+    const nc::utility::FontGeometryInfo fi{(__bridge CTFontRef)g_Theme.Font()};
+    const double hdr_h = std::ceil(fi.LineHeight()) + 8.;
+    const double row0_y = hdr_h + 2.;
+    const double lh = fi.LineHeight();
+    const double w = fi.PreciseMonospaceWidth();
+    const double col0_x = std::floor(8. + (8. * w) + 16.);
+    const double col0_w = ((8. * 3.) - 1.) * w;
+    const double col1_x = std::floor(col0_x + col0_w + 10.);
+    const double snippet_x = std::floor(col1_x + col0_w + 16.);
+    const NSRect cjk_snippet_rect = NSMakeRect(snippet_x, row0_y + lh, 12. * w, lh);
+
+    SECTION("Switching window appearance from Aqua to DarkAqua updates non-ASCII fallback CTLine ink")
+    {
+        @autoreleasepool {
+            HexContext ctx{payload};
+            auto *const delegate = [[NCHexModeTestDelegate alloc] initWithBackend:ctx.backend];
+            auto *const view = [[NCViewerHexModeView alloc] initWithFrame:NSMakeRect(0., 0., 760., 260.)
+                                                                  backend:ctx.backend
+                                                                    theme:g_Theme];
+            view.bytesPerRowMode = HexBytesPerRowMode::Bytes16;
+            view.inspectorVisible = false;
+            view.delegate = delegate;
+
+            NSWindow *const host_window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0., 0., 760., 260.)
+                                                                      styleMask:NSWindowStyleMaskTitled
+                                                                        backing:NSBackingStoreBuffered
+                                                                          defer:NO];
+            host_window.releasedWhenClosed = NO;
+            host_window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+            host_window.contentView = view;
+            [view layoutSubtreeIfNeeded];
+
+            // Light appearance: bright background with dark CJK fallback ink.
+            NSBitmapImageRep *const light_rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+            REQUIRE(light_rep != nil);
+            [view cacheDisplayInRect:view.bounds toBitmapImageRep:light_rep];
+            const auto light_luma = MeasureRectLuminance(light_rep, cjk_snippet_rect, view.bounds.size.height);
+            REQUIRE(light_luma.count > 0);
+            CHECK(light_luma.max_luma > 0.8);
+            CHECK(light_luma.min_luma < 0.35);
+
+            // Switch to DarkAqua while thread drawing appearance is explicitly Aqua to prove
+            // viewDidChangeEffectiveAppearance resolves dynamic colors via self.effectiveAppearance
+            // AND rebuilds m_Frame so CJK CTLine fallback rows render bright ink on dark background.
+            [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:^{
+              host_window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+            }];
+            [view layoutSubtreeIfNeeded];
+
+            NSBitmapImageRep *const dark_rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+            REQUIRE(dark_rep != nil);
+            [view cacheDisplayInRect:view.bounds toBitmapImageRep:dark_rep];
+            const auto dark_luma = MeasureRectLuminance(dark_rep, cjk_snippet_rect, view.bounds.size.height);
+            REQUIRE(dark_luma.count > 0);
+            CHECK(dark_luma.min_luma < 0.3);
+            CHECK(dark_luma.max_luma > 0.65);
+
+            host_window.contentView = nil;
+        }
+    }
+
+    SECTION("Attaching a detached Aqua-initialized view to a DarkAqua window refreshes fallback CTLine ink")
+    {
+        @autoreleasepool {
+            HexContext ctx{payload};
+            auto *const delegate = [[NCHexModeTestDelegate alloc] initWithBackend:ctx.backend];
+            __block NCViewerHexModeView *view = nil;
+            [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:^{
+              view = [[NCViewerHexModeView alloc] initWithFrame:NSMakeRect(0., 0., 760., 260.)
+                                                        backend:ctx.backend
+                                                          theme:g_Theme];
+              view.bytesPerRowMode = HexBytesPerRowMode::Bytes16;
+              view.inspectorVisible = false;
+              view.delegate = delegate;
+            }];
+            REQUIRE(view != nil);
+
+            NSWindow *const host_window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0., 0., 760., 260.)
+                                                                      styleMask:NSWindowStyleMaskTitled
+                                                                        backing:NSBackingStoreBuffered
+                                                                          defer:NO];
+            host_window.releasedWhenClosed = NO;
+            host_window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+            [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:^{
+              host_window.contentView = view;
+            }];
+            [view layoutSubtreeIfNeeded];
+
+            NSBitmapImageRep *const dark_rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+            REQUIRE(dark_rep != nil);
+            [view cacheDisplayInRect:view.bounds toBitmapImageRep:dark_rep];
+            const auto dark_luma = MeasureRectLuminance(dark_rep, cjk_snippet_rect, view.bounds.size.height);
+            REQUIRE(dark_luma.count > 0);
+            CHECK(dark_luma.min_luma < 0.3);
+            CHECK(dark_luma.max_luma > 0.65);
+
+            host_window.contentView = nil;
+        }
+    }
 }
 
 #undef PREFIX
