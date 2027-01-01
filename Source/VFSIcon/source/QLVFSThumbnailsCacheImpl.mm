@@ -79,18 +79,17 @@ static void GenerateVFSQuickLookThumbnailAsync(NSURL *_url, CGSize _size, void (
     }
 }
 
-static NSImage *DecodeVFSImageInMemory(const std::shared_ptr<std::vector<uint8_t>> &_data, int _px_size)
+static NSImage *DecodeVFSImageInMemory(std::shared_ptr<std::vector<uint8_t>> _data, int _px_size)
 {
     if( !_data || _data->empty() || _px_size <= 0 )
         return nil;
 
     NSImage *result = nil;
     @autoreleasepool {
-        auto keep_alive = _data;
-        NSData *const ns_data = [[NSData alloc] initWithBytesNoCopy:keep_alive->data()
-                                                             length:keep_alive->size()
+        NSData *const ns_data = [[NSData alloc] initWithBytesNoCopy:_data->data()
+                                                             length:_data->size()
                                                         deallocator:^(void *, NSUInteger) {
-                                                          (void)keep_alive;
+                                                          (void)_data;
                                                         }];
         if( ns_data == nil )
             return nil;
@@ -154,11 +153,13 @@ void QLVFSThumbnailsCacheImpl::ProduceThumbnailAsync(const std::string &_file_pa
     const std::string key = MakeKey(_file_path, _host, _px_size);
     {
         NSImage *cached = nil;
+        ThumbnailCallback immediate_callback;
         bool coalesced = false;
         {
             const auto lock = std::lock_guard{state->lock};
             if( auto *const found = state->thumbnails.find(key); found != nullptr && *found != nil ) {
                 cached = *found;
+                immediate_callback = std::move(_callback);
             }
             else if( const auto it = state->in_flight.find(key); it != state->in_flight.end() ) {
                 it->second.emplace_back(std::move(_callback));
@@ -171,7 +172,7 @@ void QLVFSThumbnailsCacheImpl::ProduceThumbnailAsync(const std::string &_file_pa
             }
         }
         if( cached != nil ) {
-            _callback(cached);
+            immediate_callback(cached);
             return;
         }
         if( coalesced )

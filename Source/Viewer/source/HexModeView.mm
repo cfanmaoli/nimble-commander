@@ -1276,7 +1276,7 @@ base::CFPtr<CTLineRef> MakeSimpleCTLine(NSString *_text, CTFontRef _font, CGColo
                 if( col_bytes > 0 && col_x + col_w >= 0. && col_x <= body_width ) {
                     const int col_byte_base = row_bytes_start + (column_index * bytes_per_col);
                     for( int b = 0; b < col_bytes; ++b ) {
-                        const std::byte raw_b = raw_bytes[static_cast<size_t>(col_byte_base + b)];
+                        const std::byte raw_b = raw_bytes[static_cast<size_t>(col_byte_base) + static_cast<size_t>(b)];
                         const uint8_t v = std::to_integer<uint8_t>(raw_b);
                         const auto cat = static_cast<size_t>(nc::viewer::ClassifyHexByte(raw_b));
                         const double bx = col_x + (static_cast<double>(b) * 3. * symb_width);

@@ -753,29 +753,30 @@ uint32_t BuildCaseInsensitivePrefixKey(const std::string_view _s, uint64_t &_out
 }
 
 template <SortMode::Collation Collation, bool HasDisplayNames>
-inline int CompareNamesHoisted(const VFSListing &_l, const unsigned _1, const unsigned _2) noexcept
+inline int CompareNamesHoisted(const VFSListing &_listing, const unsigned _lhs, const unsigned _rhs) noexcept
 {
-    const std::string_view name1 = HasDisplayNames ? _l.DisplayFilename(_1) : _l.Filename(_1);
-    const std::string_view name2 = HasDisplayNames ? _l.DisplayFilename(_2) : _l.Filename(_2);
+    const std::string_view name1 = HasDisplayNames ? _listing.DisplayFilename(_lhs) : _listing.Filename(_lhs);
+    const std::string_view name2 = HasDisplayNames ? _listing.DisplayFilename(_rhs) : _listing.Filename(_rhs);
     if constexpr( Collation == SortMode::Collation::CaseSensitive ) {
         if( const auto ascii_cmp = TryCompareAscii(name1, name2, true) )
             return *ascii_cmp;
         if( const auto utf8_cmp = TryCompareUtf8CaseSensitive(name1, name2) )
             return *utf8_cmp;
-        return static_cast<int>(CFStringCompare(_l.DisplayFilenameCF(_1), _l.DisplayFilenameCF(_2), 0));
+        return static_cast<int>(CFStringCompare(_listing.DisplayFilenameCF(_lhs), _listing.DisplayFilenameCF(_rhs), 0));
     }
     else if constexpr( Collation == SortMode::Collation::CaseInsensitive ) {
         if( const auto ascii_cmp = TryCompareAscii(name1, name2, false) )
             return *ascii_cmp;
         if( const auto utf8_cmp = TryCompareUtf8CaseInsensitive(name1, name2) )
             return *utf8_cmp;
-        return static_cast<int>(
-            CFStringCompare(_l.DisplayFilenameCF(_1), _l.DisplayFilenameCF(_2), kCFCompareCaseInsensitive));
+        return static_cast<int>(CFStringCompare(
+            _listing.DisplayFilenameCF(_lhs), _listing.DisplayFilenameCF(_rhs), kCFCompareCaseInsensitive));
     }
     else {
         if( const auto ascii_cmp = ListingComparatorBase::TryNaturalCompareAscii(name1, name2) )
             return *ascii_cmp;
-        return ListingComparatorBase::NaturalCompare(_l.DisplayFilenameCF(_1), _l.DisplayFilenameCF(_2));
+        return ListingComparatorBase::NaturalCompare(_listing.DisplayFilenameCF(_lhs),
+                                                     _listing.DisplayFilenameCF(_rhs));
     }
 }
 

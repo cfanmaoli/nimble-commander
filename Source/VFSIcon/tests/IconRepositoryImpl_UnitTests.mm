@@ -778,7 +778,9 @@ TEST_CASE(
         executor->on_execute = [](const std::function<void()> &f) { f(); };
 
         const auto br = CookSomeBuildResult();
-        icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
+        icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) {
+            return IconBuilder::BuildResult{br};
+        };
 
         auto repo = std::make_unique<IconRepositoryImpl>(icon_builder, std::move(queue), executor);
         bool destroyed_in_callback = false;
@@ -843,7 +845,9 @@ TEST_CASE(
     {
         const auto icon_builder = std::make_shared<FakeIconBuilder>();
         const auto br = CookSomeBuildResult();
-        icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) { return br; };
+        icon_builder->on_build = [br](const VFSListingItem &, int, const IconBuilder::CancelChecker &) {
+            return IconBuilder::BuildResult{br};
+        };
 
         auto executor = std::make_shared<FakeExecutor>();
         std::vector<std::function<void()>> queued;

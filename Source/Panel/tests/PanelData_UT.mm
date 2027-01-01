@@ -1296,7 +1296,8 @@ TEST_CASE(PREFIX "PreparePatch and InstallPreparedPatch match ApplyPatchedListin
 
         auto snap = async_model.SnapshotForPatch();
         auto prepared = Model::PreparePatch(l2, removed, 2, std::move(snap));
-        REQUIRE(async_model.InstallPreparedPatch(std::move(prepared)));
+        const bool installed = async_model.InstallPreparedPatch(std::move(prepared));
+        REQUIRE(installed);
         async_model.__InvariantCheck();
 
         CHECK(async_model.Stats() == sync_model.Stats());
@@ -1322,7 +1323,8 @@ TEST_CASE(PREFIX "PreparePatch and InstallPreparedPatch match ApplyPatchedListin
         const VFSListingPtr unrelated = make_sized_listing({{"other.txt", false, 10}});
         model.Load(unrelated, Model::PanelType::Directory);
 
-        CHECK_FALSE(model.InstallPreparedPatch(std::move(prepared)));
+        const bool installed = model.InstallPreparedPatch(std::move(prepared));
+        CHECK_FALSE(installed);
         CHECK(model.RawEntriesCount() == 1);
         CHECK(model.SortedIndexForName("other.txt") == 0);
     }
@@ -1340,7 +1342,8 @@ TEST_CASE(PREFIX "PreparePatch and InstallPreparedPatch match ApplyPatchedListin
         REQUIRE(model.SetCalculatedSizeForDirectory("dir_a", "/", 500));
 
         auto prepared = Model::PreparePatch(l2, removed, 2, std::move(snap));
-        REQUIRE(model.InstallPreparedPatch(std::move(prepared)));
+        const bool installed = model.InstallPreparedPatch(std::move(prepared));
+        REQUIRE(installed);
         model.__InvariantCheck();
 
         CHECK(model.VolatileDataAtSortPosition(model.SortedIndexForName("alpha.txt")).is_selected());
@@ -1367,7 +1370,8 @@ TEST_CASE(PREFIX "PreparePatch and InstallPreparedPatch match ApplyPatchedListin
         model.SetHardFiltering(HardFilter{.show_hidden = false});
 
         auto prepared = Model::PreparePatch(l2, removed, 2, std::move(snap));
-        REQUIRE(model.InstallPreparedPatch(std::move(prepared)));
+        const bool installed = model.InstallPreparedPatch(std::move(prepared));
+        REQUIRE(installed);
         model.__InvariantCheck();
 
         CHECK(model.SortMode().sort == SortMode::SortByNameRev);
@@ -1392,7 +1396,8 @@ TEST_CASE(PREFIX "PreparePatch and InstallPreparedPatch match ApplyPatchedListin
         model.VolatileDataAtSortPosition(dir_pos).toggle_highlight(true);
 
         auto prepared = Model::PreparePatch(l2, removed, 2, std::move(snap));
-        REQUIRE(model.InstallPreparedPatch(std::move(prepared)));
+        const bool installed = model.InstallPreparedPatch(std::move(prepared));
+        REQUIRE(installed);
         model.__InvariantCheck();
 
         CHECK(model.VolatileDataAtSortPosition(model.SortedIndexForName("alpha.txt")).icon == 42);
@@ -1616,7 +1621,8 @@ TEST_CASE(PREFIX "Hard-text-filter highlights survive ApplyPatchedListing, Prepa
 
         auto snap = model.SnapshotForPatch();
         auto prepared = Model::PreparePatch(l2_patched, removed, 3, std::move(snap));
-        REQUIRE(model.InstallPreparedPatch(std::move(prepared)));
+        const bool installed = model.InstallPreparedPatch(std::move(prepared));
+        REQUIRE(installed);
         model.__InvariantCheck();
         check_highlights_match(model, expected_patched);
     }
@@ -1659,10 +1665,12 @@ TEST_CASE(PREFIX "Hard-text-filter highlights survive ApplyPatchedListing, Prepa
         model.InstallLoad(std::move(prepared_load));
 
         auto prep2 = Model::PrepareAppend(l_app12, chunk2->Count(), append_state);
-        REQUIRE(model.TryInstallPreparedAppend(std::move(prep2)));
+        const bool installed2 = model.TryInstallPreparedAppend(std::move(prep2));
+        REQUIRE(installed2);
 
         auto prep3 = Model::PrepareAppend(l_app123, chunk3->Count(), append_state);
-        REQUIRE(model.TryInstallPreparedAppend(std::move(prep3)));
+        const bool installed3 = model.TryInstallPreparedAppend(std::move(prep3));
+        REQUIRE(installed3);
 
         model.__InvariantCheck();
         check_highlights_match(model, expected_appended);
@@ -1685,7 +1693,8 @@ TEST_CASE(PREFIX "Hard-text-filter highlights survive ApplyPatchedListing, Prepa
         REQUIRE(model.SortedEntriesCount() == 1); // only ".."
 
         auto prep2 = Model::PrepareAppend(combined, match_c2->Count(), append_state);
-        REQUIRE(model.TryInstallPreparedAppend(std::move(prep2)));
+        const bool installed2 = model.TryInstallPreparedAppend(std::move(prep2));
+        REQUIRE(installed2);
 
         Model expected;
         expected.SetSortMode(sort_mode);

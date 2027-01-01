@@ -711,7 +711,7 @@ TEST_CASE(PREFIX "cancelBackgroundWork returns immediately without blocking on s
         csv += std::to_string(i);
         csv += ",payload_padding_for_background_index_cancellation_test_0123456789abcdefghijklmnopqrstuvwxyz_";
         csv += std::to_string(i);
-        csv += "\n";
+        csv += '\n';
     }
 
     auto gate = std::make_shared<Gate>();
@@ -828,7 +828,7 @@ TEST_CASE(PREFIX "Renders ASCII glyph-batched cells, numeric alignment, truncati
         csv += std::to_string(i);
         csv += ",北京上海_";
         csv += std::to_string(i);
-        csv += ",";
+        csv += ',';
         csv += std::to_string(i * 123);
         csv += ".45\n";
     }
@@ -925,7 +925,7 @@ TEST_CASE(PREFIX "Progressive background indexing preserves live search highligh
         csv += std::to_string(i);
         csv += ",needle_payload_padding_for_progressive_search_highlight_regression_test_0123456789abcdefghij_";
         csv += std::to_string(i);
-        csv += "\n";
+        csv += '\n';
     }
     REQUIRE(row_1000_offset > 0);
     REQUIRE(row_1000_offset < TableDocument::kInitialSyncScanBytes);

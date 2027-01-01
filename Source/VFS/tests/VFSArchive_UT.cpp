@@ -3118,6 +3118,7 @@ TEST_CASE(PREFIX
 
         std::atomic_bool ok{true};
         std::vector<std::thread> threads;
+        threads.reserve(4);
         for( int t = 0; t < 4; ++t ) {
             threads.emplace_back([&, t] {
                 const std::string target = (fmt != 0 && (t & 1) == 1) ? ("/" + long_rel) : "/trailing.bin";

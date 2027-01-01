@@ -54,7 +54,11 @@ void UserNotificationsCenter::EnsureInitialized()
                                         DeliverNotification(item.subtitle, item.wnd_address);
                                 }
                                 else {
-                                    m_AuthState = AuthState::Denied;
+                                    // Reset to NotStarted rather than caching denial for process lifetime:
+                                    // macOS does not re-prompt after initial denial, so a subsequent long
+                                    // operation silently observes if the user later enables notifications
+                                    // in System Settings.
+                                    m_AuthState = AuthState::NotStarted;
                                     m_PendingNotifications.clear();
                                 }
                             });
@@ -77,8 +81,6 @@ void UserNotificationsCenter::EnqueueOrDeliverOnMain(NSString *_subtitle, unsign
             return;
         case AuthState::Authorized:
             DeliverNotification(_subtitle, _wnd_address);
-            return;
-        case AuthState::Denied:
             return;
     }
 }

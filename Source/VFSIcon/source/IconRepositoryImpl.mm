@@ -275,16 +275,20 @@ void IconRepositoryImpl::StartRealIconProduction(const std::shared_ptr<SharedSta
     // unregistered/superseded, the repository is destroyed, or the shared timeout sweep fires.
     {
         bool already_released = false;
+        std::function<void()> immediate_release;
         {
             const std::lock_guard slot_guard{_context->slot_lock};
-            if( _context->slot_released )
+            if( _context->slot_released ) {
                 already_released = true;
-            else
+                immediate_release = std::move(_on_done);
+            }
+            else {
                 _context->release_slot = std::move(_on_done);
+            }
         }
         if( already_released ) {
-            if( _on_done )
-                _on_done();
+            if( immediate_release )
+                immediate_release();
             return;
         }
     }

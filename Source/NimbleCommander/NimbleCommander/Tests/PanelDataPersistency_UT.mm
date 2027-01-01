@@ -344,7 +344,7 @@ TEST_CASE("nc::panel::ControllerStateJSONDecoder respects cancellation and navig
 
         panel.capturedTask([] { return false; });
 
-        const std::string home = nc::base::CommonPaths::Home();
+        const std::string &home = nc::base::CommonPaths::Home();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
         while( (panel.requestedPaths.size() < 2 || panel.requestedPaths.back() != home) &&
                std::chrono::steady_clock::now() < deadline ) {
@@ -374,7 +374,7 @@ TEST_CASE("nc::panel::ControllerStateJSONDecoder respects cancellation and navig
 
         panel.capturedTask([] { return false; });
 
-        const std::string home = nc::base::CommonPaths::Home();
+        const std::string &home = nc::base::CommonPaths::Home();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
         while( (panel.requestedPaths.size() < 4 || panel.requestedPaths.back() != home) &&
                std::chrono::steady_clock::now() < deadline ) {

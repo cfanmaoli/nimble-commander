@@ -18,7 +18,7 @@ std::vector<HexModeSplitter::Line> HexModeSplitter::Split(const Source &_source)
     const int *const byte_offsets = working_set.CharactersByteOffsets();
 
     std::vector<HexModeSplitter::Line> result_lines;
-    result_lines.reserve(static_cast<size_t>((window_bytes_size / bytes_per_row) + 2));
+    result_lines.reserve(static_cast<size_t>(window_bytes_size / bytes_per_row) + 2);
 
     int char_index = 0;
     for( int byte_index = 0; byte_index < window_bytes_size; ) {

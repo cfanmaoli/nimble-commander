@@ -1316,7 +1316,7 @@ TEST_CASE(PREFIX "CalculateDirectorySize handles single-subdir chains, multi-bra
         const auto sub = wide_root / fmt::format("branch_{:02d}", b);
         REQUIRE(std::filesystem::create_directory(sub));
         for( int f = 0; f < 15; ++f ) {
-            const size_t len = static_cast<size_t>((b + 1) * 10 + f);
+            const size_t len = (static_cast<size_t>(b) + 1) * 10 + static_cast<size_t>(f);
             std::ofstream(sub / fmt::format("f_{:02d}.dat", f), std::ios::binary) << std::string(len, 'x');
             expected += len;
         }

@@ -43,7 +43,8 @@ void DispatchCancelled(std::shared_ptr<AsyncHighlightRequest> _req)
 {
     if( !_req || !_req->done )
         return;
-    dispatch_async(_req->queue, [req = std::move(_req)] {
+    const dispatch_queue_t queue = _req->queue;
+    dispatch_async(queue, [req = std::move(_req)] {
         if( req->done )
             req->done(std::unexpected<std::string>("Highlight request cancelled"));
     });

@@ -382,7 +382,7 @@ TEST_CASE(
     REQUIRE(::mkdir(ea_dir.c_str(), 0755) == 0);
 
     const std::vector<uint8_t> f1_data = {'a', 'b', 'c', 'd'};
-    const std::vector<uint8_t> f2_data(64 * 1024, 0x42);
+    const std::vector<uint8_t> f2_data(size_t{64} * 1024, 0x42);
     REQUIRE(WriteBytes(plain_dir / "plain.txt", f1_data));
     REQUIRE(WriteBytes(ea_dir / "with_ea.bin", f2_data));
     REQUIRE(::symlink("plain.txt", (plain_dir / "link.txt").c_str()) == 0);

@@ -290,7 +290,8 @@ TEST_CASE(PREFIX "Concurrent mixed readers and writers stress shared_mutex safel
                     const int idx = (k + t * 17) % kKeys;
                     const std::string name = "dir_" + std::to_string(idx);
                     const std::string path = "/root/" + name;
-                    const auto got = dnc.DisplayName(static_cast<ino_t>(1000 + idx), static_cast<dev_t>(idx % 3), path);
+                    const auto got =
+                        dnc.DisplayName(ino_t{1000} + static_cast<ino_t>(idx), static_cast<dev_t>(idx % 3), path);
                     if( !got || *got != ("Loc_" + name) ) {
                         ok.store(false, std::memory_order_relaxed);
                         return;

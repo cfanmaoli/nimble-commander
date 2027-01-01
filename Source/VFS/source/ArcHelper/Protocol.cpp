@@ -165,7 +165,7 @@ ParseListingLine(const std::string_view _line, const size_t _max_raw_name_bytes,
         return ParsedListingLine{.status = ListingLineStatus::Invalid};
     return ParsedListingLine{
         .status = ListingLineStatus::Entry,
-        .entry = std::move(*entry),
+        .entry = std::move(entry),
     };
 }
 
