@@ -787,6 +787,40 @@ TEST_CASE(
     }
 }
 
+TEST_CASE("IconRepositoryImpl reschedules production when SetPxSize changes")
+{
+    const auto icon_builder = std::make_shared<FakeIconBuilder>();
+    std::vector<int> built_px_sizes;
+    icon_builder->on_build = [&](const VFSListingItem &, int _px_size, const IconBuilder::CancelChecker &) {
+        built_px_sizes.push_back(_px_size);
+        IconBuilder::BuildResult br;
+        br.filetype = [[NSImage alloc] initWithSize:NSMakeSize(_px_size / 2.0, _px_size / 2.0)];
+        return br;
+    };
+
+    const auto executor = std::make_shared<FakeExecutor>();
+    executor->on_execute = [](const std::function<void()> &f) { f(); };
+    auto queue = std::make_unique<FakeLimitedConcurrentQueue>();
+    queue->on_execute = [](const std::function<void()> &f) { f(); };
+
+    IconRepositoryImpl repository{icon_builder, std::move(queue), executor};
+    const auto item = CookListingItem();
+    const auto key = repository.Register(item);
+
+    repository.ScheduleIconProduction(key, item);
+    REQUIRE(built_px_sizes == std::vector<int>{32});
+
+    // Redundant ScheduleIconProduction at the same pixel size does not rebuild.
+    repository.ScheduleIconProduction(key, item);
+    CHECK(built_px_sizes == std::vector<int>{32});
+
+    // Switching pixel size (e.g. List -> Gallery) triggers fresh production at the new size.
+    repository.SetPxSize(128);
+    repository.ScheduleIconProduction(key, item);
+    CHECK(built_px_sizes == std::vector<int>{32, 128});
+    CHECK(repository.AvailableIconForSlot(key).size.width == 64.0);
+}
+
 static IconBuilder::BuildResult CookSomeBuildResult()
 {
     IconBuilder::BuildResult br;

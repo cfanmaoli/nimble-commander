@@ -18,9 +18,6 @@
 using namespace nc::panel;
 using namespace nc::panel::gallery;
 
-static NSImage *const g_SymlinkArrowImage =
-    [[NSImage alloc] initWithData:[[NSDataAsset alloc] initWithName:@"AliasBadgeIcon"].data];
-
 static NSParagraphStyle *ParagraphStyle(PanelViewFilenameTrimming _mode)
 {
     static NSParagraphStyle *styles[3];
@@ -145,12 +142,12 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 
         // Draw symlink arrow over an icon
         if( m_IsSymlink )
-            [g_SymlinkArrowImage drawInRect:icon_rect
-                                   fromRect:NSZeroRect
-                                  operation:NSCompositingOperationSourceOver
-                                   fraction:1.0
-                             respectFlipped:false
-                                      hints:nil];
+            [nc::panel::SymlinkArrowImage() drawInRect:icon_rect
+                                              fromRect:NSZeroRect
+                                             operation:NSCompositingOperationSourceOver
+                                              fraction:1.0
+                                        respectFlipped:false
+                                                 hints:nil];
     }
 
     if( m_AttrStrings.empty() ) {

@@ -121,14 +121,13 @@ static bool NCKeyWindowFirstResponderIsTextEditing(NSWindow *_Nonnull window)
     return false;
 }
 
-static const auto g_CloseWindowTitle = NSLocalizedString(@"Close Window", "Menu item title");
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
     const long tag = item.tag;
 
     static const int close_tag = m_ActionsShortcutsManager->TagFromAction("menu.file.close").value();
     if( tag == close_tag ) {
-        item.title = g_CloseWindowTitle;
+        item.title = NSLocalizedString(@"Close Window", "Menu item title");
         return true;
     }
 

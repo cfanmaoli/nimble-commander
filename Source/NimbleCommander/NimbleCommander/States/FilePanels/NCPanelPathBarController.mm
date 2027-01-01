@@ -139,11 +139,11 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
     m_HoverCornerRadius = theme.PathHoverCornerRadius();
     m_SeparatorVerticalNudgeCoefficient = theme.PathSeparatorVerticalNudgeCoefficient();
 
-    m_View.pathTextView.font = m_Font;
     if( self.pathEditingActive ) {
         [m_View applyEditThemeFont:m_Font textColor:m_TextColor];
     }
     else if( self.fullPathSelectionActive ) {
+        m_View.pathTextView.font = m_Font;
         m_View.pathTextView.textColor = m_TextColor;
         [m_View syncPathTextViewVerticalAlignmentWithFont:m_Font];
     }

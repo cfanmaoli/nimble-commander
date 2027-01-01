@@ -89,162 +89,171 @@ static constexpr void HexadecimalColorRGBAToString(uint32_t _rgba, char _string[
     }
 }
 
-[[clang::no_destroy]]
-static const ankerl::unordered_dense::map<std::string,
-                                          NSColor *,
-                                          nc::UnorderedStringHashEqual,
-                                          nc::UnorderedStringHashEqual> g_SystemColorsDeserializationMap = {
-    {"@blackColor", NSColor.blackColor},
-    {"@darkGrayColor", NSColor.darkGrayColor},
-    {"@lightGrayColor", NSColor.lightGrayColor},
-    {"@whiteColor", NSColor.whiteColor},
-    {"@grayColor", NSColor.grayColor},
-    {"@redColor", NSColor.redColor},
-    {"@greenColor", NSColor.greenColor},
-    {"@blueColor", NSColor.blueColor},
-    {"@cyanColor", NSColor.cyanColor},
-    {"@yellowColor", NSColor.yellowColor},
-    {"@magentaColor", NSColor.magentaColor},
-    {"@orangeColor", NSColor.orangeColor},
-    {"@brownColor", NSColor.brownColor},
-    {"@clearColor", NSColor.clearColor},
-    {"@controlShadowColor", NSColor.systemPinkColor},     // DEPR, NO REPLACEMENT
-    {"@controlDarkShadowColor", NSColor.systemPinkColor}, // DEPR, NO REPLACEMENT
-    {"@controlColor", NSColor.controlColor},
-    {"@controlHighlightColor", NSColor.systemPinkColor},      // DEPR, NO REPLACEMENT
-    {"@controlLightHighlightColor", NSColor.systemPinkColor}, // DEPR, NO REPLACEMENT
-    {"@controlTextColor", NSColor.controlTextColor},
-    {"@controlBackgroundColor", NSColor.controlBackgroundColor},
-    {"@selectedControlColor", NSColor.selectedControlColor},
-    {"@secondarySelectedControlColor", NSColor.unemphasizedSelectedContentBackgroundColor}, // DEPR, REPLACEMENT
-    {"@selectedControlTextColor", NSColor.selectedControlTextColor},
-    {"@disabledControlTextColor", NSColor.disabledControlTextColor},
-    {"@textColor", NSColor.textColor},
-    {"@textBackgroundColor", NSColor.textBackgroundColor},
-    {"@selectedTextColor", NSColor.selectedTextColor},
-    {"@selectedTextBackgroundColor", NSColor.selectedTextBackgroundColor},
-    {"@gridColor", NSColor.gridColor},
-    {"@keyboardFocusIndicatorColor", NSColor.keyboardFocusIndicatorColor},
-    {"@windowBackgroundColor", NSColor.windowBackgroundColor},
-    {"@underPageBackgroundColor", NSColor.underPageBackgroundColor},
-    {"@labelColor", NSColor.labelColor},
-    {"@secondaryLabelColor", NSColor.secondaryLabelColor},
-    {"@tertiaryLabelColor", NSColor.tertiaryLabelColor},
-    {"@quaternaryLabelColor", NSColor.quaternaryLabelColor},
-    {"@scrollBarColor", NSColor.systemPinkColor},    // DEPR, NO REPLACEMENT
-    {"@knobColor", NSColor.systemPinkColor},         // DEPR, NO REPLACEMENT
-    {"@selectedKnobColor", NSColor.systemPinkColor}, // DEPR, NO REPLACEMENT
-    {"@windowFrameColor", NSColor.systemPinkColor},  // DEPR, NO REPLACEMENT
-    {"@windowFrameTextColor", NSColor.windowFrameTextColor},
-    {"@selectedMenuItemColor", NSColor.systemPinkColor}, // DEPR, NO REPLACEMENT
-    {"@selectedMenuItemTextColor", NSColor.selectedMenuItemTextColor},
-    {"@highlightColor", NSColor.highlightColor},
-    {"@shadowColor", NSColor.shadowColor},
-    {"@headerColor", NSColor.systemPinkColor}, // DEPR, NO REPLACEMENT
-    {"@headerTextColor", NSColor.headerTextColor},
-    {"@alternateSelectedControlColor", NSColor.selectedContentBackgroundColor}, // DEPR, REPLACEMENT
-    {"@alternateSelectedControlTextColor", NSColor.alternateSelectedControlTextColor},
-    {"@controlAlternatingRowBackgroundColors0", NSColor.alternatingContentBackgroundColors[0]}, // DEPR, REPLACEMENT
-    {"@controlAlternatingRowBackgroundColors1", NSColor.alternatingContentBackgroundColors[1]}, // DEPR, REPLACEMENT
-    {"@linkColor", NSColor.linkColor},
-    {"@placeholderTextColor", NSColor.placeholderTextColor},
-    {"@systemRedColor", NSColor.systemRedColor},
-    {"@systemGreenColor", NSColor.systemGreenColor},
-    {"@systemBlueColor", NSColor.systemBlueColor},
-    {"@systemOrangeColor", NSColor.systemOrangeColor},
-    {"@systemYellowColor", NSColor.systemYellowColor},
-    {"@systemBrownColor", NSColor.systemBrownColor},
-    {"@systemPinkColor", NSColor.systemPinkColor},
-    {"@systemPurpleColor", NSColor.systemPurpleColor},
-    {"@systemGrayColor", NSColor.systemGrayColor},
-    {"@systemTealColor", NSColor.systemTealColor},
-    {"@systemIndigoColor", NSColor.systemIndigoColor},
-    {"@systemMintColor", NSColor.systemMintColor},
-    {"@systemCyanColor", NSColor.systemCyanColor},
-    {"@findHighlightColor", NSColor.findHighlightColor},
-    {"@separatorColor", NSColor.separatorColor},
-    {"@selectedContentBackgroundColor", NSColor.selectedContentBackgroundColor},
-    {"@unemphasizedSelectedContentBackgroundColor", NSColor.unemphasizedSelectedContentBackgroundColor},
-    {"@alternatingContentBackgroundColors0", NSColor.alternatingContentBackgroundColors[0]},
-    {"@alternatingContentBackgroundColors1", NSColor.alternatingContentBackgroundColors[1]},
-    {"@unemphasizedSelectedTextBackgroundColor", NSColor.unemphasizedSelectedTextBackgroundColor},
-    {"@unemphasizedSelectedTextColor", NSColor.unemphasizedSelectedTextColor},
-    {"@controlAccentColor", NSColor.controlAccentColor},
-};
+static const ankerl::unordered_dense::
+    map<std::string, NSColor *, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual> &
+    SystemColorsDeserializationMap() noexcept
+{
+    [[clang::no_destroy]] static const ankerl::unordered_dense::
+        map<std::string, NSColor *, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual> map = {
+            {"@blackColor", NSColor.blackColor},
+            {"@darkGrayColor", NSColor.darkGrayColor},
+            {"@lightGrayColor", NSColor.lightGrayColor},
+            {"@whiteColor", NSColor.whiteColor},
+            {"@grayColor", NSColor.grayColor},
+            {"@redColor", NSColor.redColor},
+            {"@greenColor", NSColor.greenColor},
+            {"@blueColor", NSColor.blueColor},
+            {"@cyanColor", NSColor.cyanColor},
+            {"@yellowColor", NSColor.yellowColor},
+            {"@magentaColor", NSColor.magentaColor},
+            {"@orangeColor", NSColor.orangeColor},
+            {"@brownColor", NSColor.brownColor},
+            {"@clearColor", NSColor.clearColor},
+            {"@controlShadowColor", NSColor.systemPinkColor},     // DEPR, NO REPLACEMENT
+            {"@controlDarkShadowColor", NSColor.systemPinkColor}, // DEPR, NO REPLACEMENT
+            {"@controlColor", NSColor.controlColor},
+            {"@controlHighlightColor", NSColor.systemPinkColor},      // DEPR, NO REPLACEMENT
+            {"@controlLightHighlightColor", NSColor.systemPinkColor}, // DEPR, NO REPLACEMENT
+            {"@controlTextColor", NSColor.controlTextColor},
+            {"@controlBackgroundColor", NSColor.controlBackgroundColor},
+            {"@selectedControlColor", NSColor.selectedControlColor},
+            {"@secondarySelectedControlColor", NSColor.unemphasizedSelectedContentBackgroundColor}, // DEPR, REPLACEMENT
+            {"@selectedControlTextColor", NSColor.selectedControlTextColor},
+            {"@disabledControlTextColor", NSColor.disabledControlTextColor},
+            {"@textColor", NSColor.textColor},
+            {"@textBackgroundColor", NSColor.textBackgroundColor},
+            {"@selectedTextColor", NSColor.selectedTextColor},
+            {"@selectedTextBackgroundColor", NSColor.selectedTextBackgroundColor},
+            {"@gridColor", NSColor.gridColor},
+            {"@keyboardFocusIndicatorColor", NSColor.keyboardFocusIndicatorColor},
+            {"@windowBackgroundColor", NSColor.windowBackgroundColor},
+            {"@underPageBackgroundColor", NSColor.underPageBackgroundColor},
+            {"@labelColor", NSColor.labelColor},
+            {"@secondaryLabelColor", NSColor.secondaryLabelColor},
+            {"@tertiaryLabelColor", NSColor.tertiaryLabelColor},
+            {"@quaternaryLabelColor", NSColor.quaternaryLabelColor},
+            {"@scrollBarColor", NSColor.systemPinkColor},    // DEPR, NO REPLACEMENT
+            {"@knobColor", NSColor.systemPinkColor},         // DEPR, NO REPLACEMENT
+            {"@selectedKnobColor", NSColor.systemPinkColor}, // DEPR, NO REPLACEMENT
+            {"@windowFrameColor", NSColor.systemPinkColor},  // DEPR, NO REPLACEMENT
+            {"@windowFrameTextColor", NSColor.windowFrameTextColor},
+            {"@selectedMenuItemColor", NSColor.systemPinkColor}, // DEPR, NO REPLACEMENT
+            {"@selectedMenuItemTextColor", NSColor.selectedMenuItemTextColor},
+            {"@highlightColor", NSColor.highlightColor},
+            {"@shadowColor", NSColor.shadowColor},
+            {"@headerColor", NSColor.systemPinkColor}, // DEPR, NO REPLACEMENT
+            {"@headerTextColor", NSColor.headerTextColor},
+            {"@alternateSelectedControlColor", NSColor.selectedContentBackgroundColor}, // DEPR, REPLACEMENT
+            {"@alternateSelectedControlTextColor", NSColor.alternateSelectedControlTextColor},
+            {"@controlAlternatingRowBackgroundColors0",
+             NSColor.alternatingContentBackgroundColors[0]}, // DEPR, REPLACEMENT
+            {"@controlAlternatingRowBackgroundColors1",
+             NSColor.alternatingContentBackgroundColors[1]}, // DEPR, REPLACEMENT
+            {"@linkColor", NSColor.linkColor},
+            {"@placeholderTextColor", NSColor.placeholderTextColor},
+            {"@systemRedColor", NSColor.systemRedColor},
+            {"@systemGreenColor", NSColor.systemGreenColor},
+            {"@systemBlueColor", NSColor.systemBlueColor},
+            {"@systemOrangeColor", NSColor.systemOrangeColor},
+            {"@systemYellowColor", NSColor.systemYellowColor},
+            {"@systemBrownColor", NSColor.systemBrownColor},
+            {"@systemPinkColor", NSColor.systemPinkColor},
+            {"@systemPurpleColor", NSColor.systemPurpleColor},
+            {"@systemGrayColor", NSColor.systemGrayColor},
+            {"@systemTealColor", NSColor.systemTealColor},
+            {"@systemIndigoColor", NSColor.systemIndigoColor},
+            {"@systemMintColor", NSColor.systemMintColor},
+            {"@systemCyanColor", NSColor.systemCyanColor},
+            {"@findHighlightColor", NSColor.findHighlightColor},
+            {"@separatorColor", NSColor.separatorColor},
+            {"@selectedContentBackgroundColor", NSColor.selectedContentBackgroundColor},
+            {"@unemphasizedSelectedContentBackgroundColor", NSColor.unemphasizedSelectedContentBackgroundColor},
+            {"@alternatingContentBackgroundColors0", NSColor.alternatingContentBackgroundColors[0]},
+            {"@alternatingContentBackgroundColors1", NSColor.alternatingContentBackgroundColors[1]},
+            {"@unemphasizedSelectedTextBackgroundColor", NSColor.unemphasizedSelectedTextBackgroundColor},
+            {"@unemphasizedSelectedTextColor", NSColor.unemphasizedSelectedTextColor},
+            {"@controlAccentColor", NSColor.controlAccentColor},
+    };
+    return map;
+}
 
-[[clang::no_destroy]]
-static const ankerl::unordered_dense::map<NSColor *, std::string> g_SystemColorsSerializationMap = {
-    {NSColor.blackColor, "@blackColor"},
-    {NSColor.darkGrayColor, "@darkGrayColor"},
-    {NSColor.lightGrayColor, "@lightGrayColor"},
-    {NSColor.whiteColor, "@whiteColor"},
-    {NSColor.grayColor, "@grayColor"},
-    {NSColor.redColor, "@redColor"},
-    {NSColor.greenColor, "@greenColor"},
-    {NSColor.blueColor, "@blueColor"},
-    {NSColor.cyanColor, "@cyanColor"},
-    {NSColor.yellowColor, "@yellowColor"},
-    {NSColor.magentaColor, "@magentaColor"},
-    {NSColor.orangeColor, "@orangeColor"},
-    {NSColor.brownColor, "@brownColor"},
-    {NSColor.clearColor, "@clearColor"},
-    {NSColor.controlColor, "@controlColor"},
-    {NSColor.controlTextColor, "@controlTextColor"},
-    {NSColor.controlBackgroundColor, "@controlBackgroundColor"},
-    {NSColor.selectedControlColor, "@selectedControlColor"},
-    {NSColor.selectedControlTextColor, "@selectedControlTextColor"},
-    {NSColor.disabledControlTextColor, "@disabledControlTextColor"},
-    {NSColor.textColor, "@textColor"},
-    {NSColor.textBackgroundColor, "@textBackgroundColor"},
-    {NSColor.selectedTextColor, "@selectedTextColor"},
-    {NSColor.selectedTextBackgroundColor, "@selectedTextBackgroundColor"},
-    {NSColor.gridColor, "@gridColor"},
-    {NSColor.keyboardFocusIndicatorColor, "@keyboardFocusIndicatorColor"},
-    {NSColor.windowBackgroundColor, "@windowBackgroundColor"},
-    {NSColor.underPageBackgroundColor, "@underPageBackgroundColor"},
-    {NSColor.labelColor, "@labelColor"},
-    {NSColor.secondaryLabelColor, "@secondaryLabelColor"},
-    {NSColor.tertiaryLabelColor, "@tertiaryLabelColor"},
-    {NSColor.quaternaryLabelColor, "@quaternaryLabelColor"},
-    {NSColor.windowFrameTextColor, "@windowFrameTextColor"},
-    {NSColor.selectedMenuItemTextColor, "@selectedMenuItemTextColor"},
-    {NSColor.highlightColor, "@highlightColor"},
-    {NSColor.shadowColor, "@shadowColor"},
-    {NSColor.headerTextColor, "@headerTextColor"},
-    {NSColor.alternateSelectedControlTextColor, "@alternateSelectedControlTextColor"},
-    {NSColor.linkColor, "@linkColor"},
-    {NSColor.placeholderTextColor, "@placeholderTextColor"},
-    {NSColor.systemRedColor, "@systemRedColor"},
-    {NSColor.systemGreenColor, "@systemGreenColor"},
-    {NSColor.systemBlueColor, "@systemBlueColor"},
-    {NSColor.systemOrangeColor, "@systemOrangeColor"},
-    {NSColor.systemYellowColor, "@systemYellowColor"},
-    {NSColor.systemBrownColor, "@systemBrownColor"},
-    {NSColor.systemPinkColor, "@systemPinkColor"},
-    {NSColor.systemPurpleColor, "@systemPurpleColor"},
-    {NSColor.systemGrayColor, "@systemGrayColor"},
-    {NSColor.systemTealColor, "@systemTealColor"},
-    {NSColor.systemIndigoColor, "@systemIndigoColor"},
-    {NSColor.systemMintColor, "@systemMintColor"},
-    {NSColor.systemCyanColor, "@systemCyanColor"},
-    {NSColor.findHighlightColor, "@findHighlightColor"},
-    {NSColor.separatorColor, "@separatorColor"},
-    {NSColor.selectedContentBackgroundColor, "@selectedContentBackgroundColor"},
-    {NSColor.unemphasizedSelectedContentBackgroundColor, "@unemphasizedSelectedContentBackgroundColor"},
-    {NSColor.alternatingContentBackgroundColors[0], "@alternatingContentBackgroundColors0"},
-    {NSColor.alternatingContentBackgroundColors[1], "@alternatingContentBackgroundColors1"},
-    {NSColor.unemphasizedSelectedTextBackgroundColor, "@unemphasizedSelectedTextBackgroundColor"},
-    {NSColor.unemphasizedSelectedTextColor, "@unemphasizedSelectedTextColor"},
-    {NSColor.controlAccentColor, "@controlAccentColor"},
-};
+static const ankerl::unordered_dense::map<NSColor *, std::string> &SystemColorsSerializationMap() noexcept
+{
+    [[clang::no_destroy]] static const ankerl::unordered_dense::map<NSColor *, std::string> map = {
+        {NSColor.blackColor, "@blackColor"},
+        {NSColor.darkGrayColor, "@darkGrayColor"},
+        {NSColor.lightGrayColor, "@lightGrayColor"},
+        {NSColor.whiteColor, "@whiteColor"},
+        {NSColor.grayColor, "@grayColor"},
+        {NSColor.redColor, "@redColor"},
+        {NSColor.greenColor, "@greenColor"},
+        {NSColor.blueColor, "@blueColor"},
+        {NSColor.cyanColor, "@cyanColor"},
+        {NSColor.yellowColor, "@yellowColor"},
+        {NSColor.magentaColor, "@magentaColor"},
+        {NSColor.orangeColor, "@orangeColor"},
+        {NSColor.brownColor, "@brownColor"},
+        {NSColor.clearColor, "@clearColor"},
+        {NSColor.controlColor, "@controlColor"},
+        {NSColor.controlTextColor, "@controlTextColor"},
+        {NSColor.controlBackgroundColor, "@controlBackgroundColor"},
+        {NSColor.selectedControlColor, "@selectedControlColor"},
+        {NSColor.selectedControlTextColor, "@selectedControlTextColor"},
+        {NSColor.disabledControlTextColor, "@disabledControlTextColor"},
+        {NSColor.textColor, "@textColor"},
+        {NSColor.textBackgroundColor, "@textBackgroundColor"},
+        {NSColor.selectedTextColor, "@selectedTextColor"},
+        {NSColor.selectedTextBackgroundColor, "@selectedTextBackgroundColor"},
+        {NSColor.gridColor, "@gridColor"},
+        {NSColor.keyboardFocusIndicatorColor, "@keyboardFocusIndicatorColor"},
+        {NSColor.windowBackgroundColor, "@windowBackgroundColor"},
+        {NSColor.underPageBackgroundColor, "@underPageBackgroundColor"},
+        {NSColor.labelColor, "@labelColor"},
+        {NSColor.secondaryLabelColor, "@secondaryLabelColor"},
+        {NSColor.tertiaryLabelColor, "@tertiaryLabelColor"},
+        {NSColor.quaternaryLabelColor, "@quaternaryLabelColor"},
+        {NSColor.windowFrameTextColor, "@windowFrameTextColor"},
+        {NSColor.selectedMenuItemTextColor, "@selectedMenuItemTextColor"},
+        {NSColor.highlightColor, "@highlightColor"},
+        {NSColor.shadowColor, "@shadowColor"},
+        {NSColor.headerTextColor, "@headerTextColor"},
+        {NSColor.alternateSelectedControlTextColor, "@alternateSelectedControlTextColor"},
+        {NSColor.linkColor, "@linkColor"},
+        {NSColor.placeholderTextColor, "@placeholderTextColor"},
+        {NSColor.systemRedColor, "@systemRedColor"},
+        {NSColor.systemGreenColor, "@systemGreenColor"},
+        {NSColor.systemBlueColor, "@systemBlueColor"},
+        {NSColor.systemOrangeColor, "@systemOrangeColor"},
+        {NSColor.systemYellowColor, "@systemYellowColor"},
+        {NSColor.systemBrownColor, "@systemBrownColor"},
+        {NSColor.systemPinkColor, "@systemPinkColor"},
+        {NSColor.systemPurpleColor, "@systemPurpleColor"},
+        {NSColor.systemGrayColor, "@systemGrayColor"},
+        {NSColor.systemTealColor, "@systemTealColor"},
+        {NSColor.systemIndigoColor, "@systemIndigoColor"},
+        {NSColor.systemMintColor, "@systemMintColor"},
+        {NSColor.systemCyanColor, "@systemCyanColor"},
+        {NSColor.findHighlightColor, "@findHighlightColor"},
+        {NSColor.separatorColor, "@separatorColor"},
+        {NSColor.selectedContentBackgroundColor, "@selectedContentBackgroundColor"},
+        {NSColor.unemphasizedSelectedContentBackgroundColor, "@unemphasizedSelectedContentBackgroundColor"},
+        {NSColor.alternatingContentBackgroundColors[0], "@alternatingContentBackgroundColors0"},
+        {NSColor.alternatingContentBackgroundColors[1], "@alternatingContentBackgroundColors1"},
+        {NSColor.unemphasizedSelectedTextBackgroundColor, "@unemphasizedSelectedTextBackgroundColor"},
+        {NSColor.unemphasizedSelectedTextColor, "@unemphasizedSelectedTextColor"},
+        {NSColor.controlAccentColor, "@controlAccentColor"},
+    };
+    return map;
+}
 
 static NSColor *DecodeSystemColor(std::string_view _color) noexcept
 {
     if( _color.empty() || _color.front() != '@' )
         return nil;
 
-    const auto it = g_SystemColorsDeserializationMap.find(_color);
-    if( it != g_SystemColorsDeserializationMap.end() )
+    const auto &map = SystemColorsDeserializationMap();
+    const auto it = map.find(_color);
+    if( it != map.end() )
         return it->second;
     return nil;
 }
@@ -253,8 +262,9 @@ static NSColor *DecodeSystemColor(std::string_view _color) noexcept
 // Returns an empty string view if a corresponding color was not found.
 static std::string_view FindCorrespondingSystemColorNameViaPtr(NSColor *_for_color) noexcept
 {
-    const auto it = g_SystemColorsSerializationMap.find(_for_color);
-    if( it != g_SystemColorsSerializationMap.end() )
+    const auto &map = SystemColorsSerializationMap();
+    const auto it = map.find(_for_color);
+    if( it != map.end() )
         return it->second;
     else
         return {};
@@ -267,9 +277,10 @@ static std::string_view FindCorrespondingSystemColorNameViaDescription(NSColor *
     using Map = ankerl::unordered_dense::
         map<std::string, std::string_view, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>;
     [[clang::no_destroy]] static const Map description_to_original_names = [] {
+        const auto &serialization_map = SystemColorsSerializationMap();
         Map map;
-        map.reserve(g_SystemColorsSerializationMap.size());
-        for( auto &kv : g_SystemColorsSerializationMap )
+        map.reserve(serialization_map.size());
+        for( auto &kv : serialization_map )
             map.emplace(std::string(kv.first.description.UTF8String), std::string_view(kv.second));
         return map;
     }();
@@ -293,9 +304,10 @@ static bool IsNamed(NSColor *_color) noexcept
 static std::span<const std::string_view> SystemColorNames() noexcept
 {
     static const auto names = [] {
+        const auto &serialization_map = SystemColorsSerializationMap();
         [[clang::no_destroy]] static std::vector<std::string_view> v;
-        v.reserve(g_SystemColorsSerializationMap.size());
-        for( const auto &kv : g_SystemColorsSerializationMap )
+        v.reserve(serialization_map.size());
+        for( const auto &kv : serialization_map )
             v.push_back(kv.second);
         std::ranges::sort(v);
         return std::span<const std::string_view>(v);

@@ -34,8 +34,18 @@ using nc::utility::AdaptiveDateFormatting;
 using nc::vfsicon::IconRepository;
 
 static const auto g_MaxStashedRows = 50;
-static const auto g_SortAscImage = [NSImage imageNamed:@"NSAscendingSortIndicator"];
-static const auto g_SortDescImage = [NSImage imageNamed:@"NSDescendingSortIndicator"];
+
+static NSImage *SortAscImage() noexcept
+{
+    static NSImage *const image = [NSImage imageNamed:@"NSAscendingSortIndicator"];
+    return image;
+}
+
+static NSImage *SortDescImage() noexcept
+{
+    static NSImage *const image = [NSImage imageNamed:@"NSDescendingSortIndicator"];
+    return image;
+}
 
 // identifiers legend:
 // A - Name
@@ -985,33 +995,33 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
         using _ = data::SortMode;
         switch( sort_mode.sort ) {
             case _::SortByName:
-                return {g_SortAscImage, m_NameColumn};
+                return {SortAscImage(), m_NameColumn};
             case _::SortByNameRev:
-                return {g_SortDescImage, m_NameColumn};
+                return {SortDescImage(), m_NameColumn};
             case _::SortByExt:
-                return {g_SortAscImage, m_ExtensionColumn};
+                return {SortAscImage(), m_ExtensionColumn};
             case _::SortByExtRev:
-                return {g_SortDescImage, m_ExtensionColumn};
+                return {SortDescImage(), m_ExtensionColumn};
             case _::SortBySize:
-                return {g_SortDescImage, m_SizeColumn};
+                return {SortDescImage(), m_SizeColumn};
             case _::SortBySizeRev:
-                return {g_SortAscImage, m_SizeColumn};
+                return {SortAscImage(), m_SizeColumn};
             case _::SortByBirthTime:
-                return {g_SortDescImage, m_DateCreatedColumn};
+                return {SortDescImage(), m_DateCreatedColumn};
             case _::SortByBirthTimeRev:
-                return {g_SortAscImage, m_DateCreatedColumn};
+                return {SortAscImage(), m_DateCreatedColumn};
             case _::SortByModTime:
-                return {g_SortDescImage, m_DateModifiedColumn};
+                return {SortDescImage(), m_DateModifiedColumn};
             case _::SortByModTimeRev:
-                return {g_SortAscImage, m_DateModifiedColumn};
+                return {SortAscImage(), m_DateModifiedColumn};
             case _::SortByAddTime:
-                return {g_SortDescImage, m_DateAddedColumn};
+                return {SortDescImage(), m_DateAddedColumn};
             case _::SortByAddTimeRev:
-                return {g_SortAscImage, m_DateAddedColumn};
+                return {SortAscImage(), m_DateAddedColumn};
             case _::SortByAccessTime:
-                return {g_SortDescImage, m_DateAccessedColumn};
+                return {SortDescImage(), m_DateAccessedColumn};
             case _::SortByAccessTimeRev:
-                return {g_SortAscImage, m_DateAccessedColumn};
+                return {SortAscImage(), m_DateAccessedColumn};
             default:
                 return std::make_pair(nil, nil);
         }

@@ -2,6 +2,11 @@
 #include "../Tests.h"
 #include "../TestEnv.h"
 #include "../../source/Native/DisplayNamesCache.h" // TODO: reogranize the tests to avoid this
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 using DNC = nc::vfs::native::DisplayNamesCache;
 
@@ -147,4 +152,110 @@ TEST_CASE(PREFIX "Per-inode collision")
     CHECK(dnc.DisplayName(0, 0, "/meow") == "Meow!");
     CHECK(dnc.DisplayName(0, 0, "/woof") == "Woof!");
     CHECK(dnc.DisplayName(0, 0, "/hiss") == "Hiss!");
+}
+
+TEST_CASE(PREFIX "Concurrent lookups for the same inode coalesce into a single IO call")
+{
+    struct BarrierIO : DNC::IO {
+        std::mutex mtx;
+        std::condition_variable cv;
+        bool entered = false;
+        bool release = false;
+        std::atomic_int calls{0};
+        NSString *response = nil;
+
+        NSString *DisplayNameAtPath(NSString * /*_path*/) override
+        {
+            ++calls;
+            std::unique_lock lock{mtx};
+            entered = true;
+            cv.notify_all();
+            cv.wait(lock, [&] { return release; });
+            return response;
+        }
+        int Stat(const char * /*_path*/, struct stat * /*_st*/) override
+        {
+            FAIL();
+            abort();
+        }
+    };
+
+    SECTION("Localized display name")
+    {
+        BarrierIO io;
+        io.response = @"LocalizedDesktop";
+        DNC dnc{io};
+
+        constexpr int kThreads = 4;
+        std::vector<std::optional<std::string>> results(kThreads);
+        std::vector<std::thread> workers;
+        workers.reserve(kThreads);
+
+        // Start leader first and wait until it is inside DisplayNameAtPath.
+        workers.emplace_back([&] {
+            if( auto r = dnc.DisplayName(42, 7, "/Users/test/Desktop") )
+                results[0] = std::string(*r);
+        });
+        {
+            std::unique_lock lock{io.mtx};
+            io.cv.wait(lock, [&] { return io.entered; });
+        }
+
+        // Launch additional concurrent callers while the first lookup is still in flight.
+        std::atomic_int started{0};
+        for( int i = 1; i < kThreads; ++i ) {
+            workers.emplace_back([&, i] {
+                ++started;
+                if( auto r = dnc.DisplayName(42, 7, "/Users/test/Desktop") )
+                    results[static_cast<size_t>(i)] = std::string(*r);
+            });
+        }
+        while( started.load() < kThreads - 1 )
+            std::this_thread::yield();
+
+        {
+            std::lock_guard lock{io.mtx};
+            io.release = true;
+        }
+        io.cv.notify_all();
+        for( auto &t : workers )
+            t.join();
+
+        CHECK(io.calls.load() == 1);
+        for( const auto &r : results )
+            CHECK(r == "LocalizedDesktop");
+    }
+
+    SECTION("Non-localized negative cache result")
+    {
+        BarrierIO io;
+        io.response = @"PlainDir";
+        DNC dnc{io};
+
+        std::optional<std::string> r0;
+        std::optional<std::string> r1;
+        std::thread t0([&] {
+            if( auto r = dnc.DisplayName(99, 7, "/Users/test/PlainDir") )
+                r0 = std::string(*r);
+        });
+        {
+            std::unique_lock lock{io.mtx};
+            io.cv.wait(lock, [&] { return io.entered; });
+        }
+        std::thread t1([&] {
+            if( auto r = dnc.DisplayName(99, 7, "/Users/test/PlainDir") )
+                r1 = std::string(*r);
+        });
+        {
+            std::lock_guard lock{io.mtx};
+            io.release = true;
+        }
+        io.cv.notify_all();
+        t0.join();
+        t1.join();
+
+        CHECK(io.calls.load() == 1);
+        CHECK_FALSE(r0.has_value());
+        CHECK_FALSE(r1.has_value());
+    }
 }

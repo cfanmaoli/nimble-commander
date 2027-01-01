@@ -337,12 +337,14 @@ static NCAppDelegate *g_Me = nil;
         // A settings import is staged by the previous run; it has to land on disk before the config
         // objects read their files, which happens in setupConfigs below.
         std::string upstream_import_error;
-        if( !nc::upstream::ApplyPendingImport(m_SupportDirectory, upstream_import_error) )
+        bool upstream_import_applied = false;
+        if( !nc::upstream::ApplyPendingImport(m_SupportDirectory, upstream_import_error, &upstream_import_applied) )
             std::cerr << "Failed to apply the staged upstream settings import: " << upstream_import_error << '\n';
         else {
             if( !upstream_import_error.empty() )
                 std::cerr << "Upstream settings import warning: " << upstream_import_error << '\n';
-            nc::lang::ReloadActiveLanguagePack();
+            if( upstream_import_applied )
+                nc::lang::ReloadActiveLanguagePack();
         }
         [self setupConfigs];
         nc::vfs::rar::SetHelperEnabled(GlobalConfig().GetBool(g_ConfigCompressionRarSupport));
@@ -382,6 +384,8 @@ static NCAppDelegate *g_Me = nil;
     [self themesManager];
     [self favoriteLocationsStorage];
     [self tagsStorage]; // might kickstart a background scanning of the finder tags
+    [self prewarmIconsAsync];
+    [self warmFileCollectorStorageAsync:nil];
 
     [self updateMainMenuFeaturesByVersionAndState];
 
@@ -979,6 +983,29 @@ static NCAppDelegate *g_Me = nil;
         m_FileCollectorStorage = std::move(storage);
     });
     return m_FileCollectorStorage;
+}
+
+- (std::shared_ptr<nc::panel::FileCollectorStorage>)fileCollectorStorageIfLoaded
+{
+    std::lock_guard lock{m_FileCollectorStorageLock};
+    return m_FileCollectorStorage;
+}
+
+- (void)warmFileCollectorStorageAsync:(void (^)(std::shared_ptr<nc::panel::FileCollectorStorage>))_completion
+{
+    if( auto loaded = [self fileCollectorStorageIfLoaded] ) {
+        if( _completion != nil )
+            _completion(std::move(loaded));
+        return;
+    }
+    void (^const completion)(std::shared_ptr<nc::panel::FileCollectorStorage>) = [_completion copy];
+    dispatch_to_default([self, completion] {
+        auto storage = self.fileCollectorStorage;
+        if( completion != nil ) {
+            dispatch_to_main_queue(
+                [completion, storage = std::move(storage)]() mutable { completion(std::move(storage)); });
+        }
+    });
 }
 
 - (bool)flushFileCollectorStorageIfLoaded

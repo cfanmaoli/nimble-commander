@@ -113,9 +113,20 @@ static NSURL *CurrentLocalFolder(PanelController *_panel)
                         : [NSURL fileURLWithFileSystemRepresentation:path.c_str() isDirectory:YES relativeToURL:nil];
 }
 
-static NSString *const g_Locations = NSLocalizedString(@"Locations", "Quick actions section");
-static NSString *const g_OpenWith = NSLocalizedString(@"Open With", "Quick actions section");
-static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick actions section");
+static NSString *LocationsSectionTitle()
+{
+    return NSLocalizedString(@"Locations", "Quick actions section");
+}
+
+static NSString *OpenWithSectionTitle()
+{
+    return NSLocalizedString(@"Open With", "Quick actions section");
+}
+
+static NSString *CommandsSectionTitle()
+{
+    return NSLocalizedString(@"Commands", "Quick actions section");
+}
 
 @implementation NCCommandPaletteController {
     __weak NSWindow *m_Window;
@@ -236,11 +247,11 @@ static NSString *const g_CommandSection = NSLocalizedString(@"Commands", "Quick 
             auto *const group = idx < m_Commands.size() && IsLocation(m_Commands[idx].item) ? locations : commands;
             [group addObject:m_Items[idx]];
         }
-        AppendSection(initial_items, g_Locations, locations);
-        AppendSection(initial_items, g_OpenWith, apps);
+        AppendSection(initial_items, LocationsSectionTitle(), locations);
+        AppendSection(initial_items, OpenWithSectionTitle(), apps);
         if( m_FolderSearch != nil )
             [initial_items addObjectsFromArray:[m_FolderSearch itemsMatchingString:@""]];
-        AppendSection(initial_items, g_CommandSection, commands);
+        AppendSection(initial_items, CommandsSectionTitle(), commands);
         m_InitialItems = initial_items;
     }
     return self;
@@ -615,7 +626,7 @@ static NSTextField *HintLabel(NSString *_text, NSString *_tool_tip)
     }
     NSMutableArray<NCCommandPopoverItem *> *const items = [NSMutableArray array];
     AppendSection(items, NSLocalizedString(@"Panel Folder Actions", "Quick actions section"), actions);
-    AppendSection(items, g_OpenWith, apps);
+    AppendSection(items, OpenWithSectionTitle(), apps);
     if( items.count == 0 ) {
         [items
             addObject:m_Applications
@@ -676,9 +687,9 @@ static NSTextField *HintLabel(NSString *_text, NSString *_tool_tip)
             [group addObject:item];
         }
     }
-    AppendSection(items, g_CommandSection, commands);
-    AppendSection(items, g_OpenWith, apps);
-    AppendSection(items, g_Locations, locations);
+    AppendSection(items, CommandsSectionTitle(), commands);
+    AppendSection(items, OpenWithSectionTitle(), apps);
+    AppendSection(items, LocationsSectionTitle(), locations);
     if( folders != nil )
         [items addObjectsFromArray:folders];
     if( items.count == 0 ) {

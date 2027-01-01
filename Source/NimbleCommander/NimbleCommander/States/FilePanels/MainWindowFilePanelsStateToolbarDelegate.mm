@@ -57,9 +57,8 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
                          fraction:1.0];
 
           NSString *const badge_text = _total_count > 99 ? @"99+" : [NSString stringWithFormat:@"%zu", _total_count];
-          NSFont *const font = [NSFont monospacedDigitSystemFontOfSize:9.0 weight:NSFontWeightBold];
-          NSDictionary *const attrs = @{
-              NSFontAttributeName: font,
+          static NSDictionary *const attrs = @{
+              NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:9.0 weight:NSFontWeightBold],
               NSForegroundColorAttributeName: NSColor.whiteColor,
           };
           const NSSize ts = [badge_text sizeWithAttributes:attrs];
@@ -122,15 +121,7 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
         });
 
         if( m_CollectorStorage ) {
-            m_CollectorChangesTicket = m_CollectorStorage->ObserveChanges(
-                nc::panel::FileCollectorStorage::CollectionsChanged |
-                    nc::panel::FileCollectorStorage::ItemsStatusChanged,
-                [weak_self] {
-                    dispatch_to_main_queue([weak_self] {
-                        if( MainWindowFilePanelsStateToolbarDelegate *const me = weak_self )
-                            [me updateFileCollectorState];
-                    });
-                });
+            [self observeCollectorStorage];
         }
 
         m_ShortcutsChangesTicket = m_ActionsShortcutsManager->ObserveChanges([weak_self] {
@@ -141,6 +132,32 @@ static NSImage *MakeFileCollectorToolbarImage(size_t _total_count, size_t _missi
         });
     }
     return self;
+}
+
+- (void)observeCollectorStorage
+{
+    m_CollectorChangesTicket = {};
+    if( !m_CollectorStorage )
+        return;
+    __weak MainWindowFilePanelsStateToolbarDelegate *const weak_self = self;
+    m_CollectorChangesTicket = m_CollectorStorage->ObserveChanges(
+        nc::panel::FileCollectorStorage::CollectionsChanged | nc::panel::FileCollectorStorage::ItemsStatusChanged,
+        [weak_self] {
+            dispatch_to_main_queue([weak_self] {
+                if( MainWindowFilePanelsStateToolbarDelegate *const me = weak_self )
+                    [me updateFileCollectorState];
+            });
+        });
+}
+
+- (void)setFileCollectorStorage:(std::shared_ptr<nc::panel::FileCollectorStorage>)_collector_storage
+{
+    dispatch_assert_main_queue();
+    if( m_CollectorStorage == _collector_storage )
+        return;
+    m_CollectorStorage = std::move(_collector_storage);
+    [self observeCollectorStorage];
+    [self updateFileCollectorState];
 }
 
 - (void)insertCollectorToolbarItemOnceIfNeeded

@@ -127,6 +127,9 @@ class NativeHost;
 
 @property(nonatomic, readonly) const std::shared_ptr<nc::panel::FileCollectorStorage> &fileCollectorStorage;
 
+- (std::shared_ptr<nc::panel::FileCollectorStorage>)fileCollectorStorageIfLoaded;
+- (void)warmFileCollectorStorageAsync:(void (^)(std::shared_ptr<nc::panel::FileCollectorStorage>))_completion;
+
 @property(nonatomic, readonly) nc::core::VFSInstanceManager &vfsInstanceManager;
 
 @property(nonatomic, readonly) nc::core::ServicesHandler &servicesHandler;

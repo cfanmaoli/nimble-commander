@@ -44,9 +44,11 @@ namespace nc::utility {
 static const auto g_FirmlinksMappingPath = "/usr/share/firmlinks";
 
 static bool GetAllInfos(NativeFileSystemInfo &_volume);
+static std::shared_ptr<NativeFileSystemInfo> CloneFileSystemInfo(const NativeFileSystemInfo &_src);
 static void PopulateBasicInfoFromStatfs(NativeFileSystemInfo &_volume, const struct statfs &_stat);
+static void PopulateStubVerboseAndFlags(NativeFileSystemInfo &_volume, const struct statfs &_stat);
 static bool GetBasicInfo(NativeFileSystemInfo &_volume);
-static bool GetFormatAndInterfacesInfo(NativeFileSystemInfo &_v);
+static bool GetFormatAndInterfacesInfo(NativeFileSystemInfo &_v, bool _query_trash = true);
 static bool GetVerboseInfo(NativeFileSystemInfo &_volume);
 static bool UpdateSpaceInfo(NativeFileSystemInfo &_volume);
 static bool VolumeHasTrash(const std::string &_volume_path);
@@ -63,6 +65,10 @@ struct NativeFSManagerImpl::VolumeState {
     std::function<bool(NativeFileSystemInfo &)> info_fetcher;
     std::condition_variable async_mount_cv;
     size_t active_async_mounts = 0;
+    std::condition_variable initial_enrichment_cv;
+    size_t active_initial_enrichments = 0;
+    std::vector<FirmlinksMappingParser::Firmlink> root_firmlinks;
+    std::shared_ptr<NativeFileSystemInfo> root_data_volume;
     bool alive = true;
 
     void InsertNewVolume_Unlocked(const std::shared_ptr<NativeFileSystemInfo> &_volume);
@@ -79,6 +85,7 @@ NativeFSManagerImpl::NativeFSManagerImpl() : m_State(std::make_shared<VolumeStat
     const int num_mounts = getmntinfo_r_np(&mounts_ptr, MNT_NOWAIT);
     const std::unique_ptr<struct statfs[], decltype(&std::free)> mounts(mounts_ptr, &std::free);
 
+    std::vector<std::shared_ptr<NativeFileSystemInfo>> deferred_local_volumes;
     std::vector<std::shared_ptr<NativeFileSystemInfo>> deferred_remote_volumes;
     for( int i = 0; i < num_mounts; ++i ) {
         const struct statfs &mnt = mounts[i];
@@ -88,24 +95,21 @@ NativeFSManagerImpl::NativeFSManagerImpl() : m_State(std::make_shared<VolumeStat
         const auto volume = std::make_shared<NativeFileSystemInfo>();
         volume->mounted_at_path = mnt.f_mntonname;
         PopulateBasicInfoFromStatfs(*volume, mnt);
+        PopulateStubVerboseAndFlags(*volume, mnt);
 
         if( (mnt.f_flags & MNT_LOCAL) != 0 ) {
             struct stat entry_stat{};
             if( ::stat(volume->mounted_at_path.c_str(), &entry_stat) == 0 )
                 volume->basic.dev_id = entry_stat.st_dev;
-            if( !GetFormatAndInterfacesInfo(*volume) )
+            // Only query fast kernel volume capabilities synchronously; defer slow NSURL/LaunchServices/
+            // IconServices/Trash queries off the main thread, and skip them for hidden nobrowse mounts
+            // (such as Time Machine snapshots and system helper volumes) other than /System/Volumes/Data.
+            if( !GetFormatAndInterfacesInfo(*volume, false) )
                 Log::Error("failed to GetFormatAndInterfacesInfo() on the volume {}", volume->mounted_at_path);
-            if( !GetVerboseInfo(*volume) )
-                Log::Error("failed to GetVerboseInfo() on the volume {}", volume->mounted_at_path);
+            if( !volume->mount_flags.dont_browse || volume->mounted_at_path == "/System/Volumes/Data" )
+                deferred_local_volumes.emplace_back(volume);
         }
         else {
-            // Populate pure-memory URL fields so early eject attempts before background enrichment
-            // finishes never pass a nil CFURLRef to DADiskCreateFromVolumePath.
-            if( NSString *const path_str = [NSString stringWithUTF8String:volume->mounted_at_path.c_str()] ) {
-                volume->verbose.mounted_at_path = path_str;
-                volume->verbose.url = [NSURL fileURLWithPath:path_str isDirectory:true];
-                volume->verbose.localized_name = @"";
-            }
             deferred_remote_volumes.emplace_back(volume);
         }
 
@@ -117,10 +121,59 @@ NativeFSManagerImpl::NativeFSManagerImpl() : m_State(std::make_shared<VolumeStat
     m_RootFirmlinks = FetchFirmlinks();
     InjectRootFirmlinks();
 
-    if( !deferred_remote_volumes.empty() ) {
+    const size_t total_deferred = deferred_local_volumes.size() + deferred_remote_volumes.size();
+    if( total_deferred > 0 ) {
+        {
+            const std::lock_guard lock{m_State->lock};
+            m_State->active_initial_enrichments = total_deferred;
+        }
+
+        for( const auto &stub : deferred_local_volumes ) {
+            dispatch_to_background([state = m_State, stub] {
+                const auto finish = at_scope_end([state] {
+                    const std::lock_guard lock{state->lock};
+                    if( state->active_initial_enrichments > 0 )
+                        --state->active_initial_enrichments;
+                    state->initial_enrichment_cv.notify_all();
+                });
+                {
+                    const std::lock_guard lock{state->lock};
+                    if( !state->alive )
+                        return;
+                }
+                const auto enriched = CloneFileSystemInfo(*stub);
+                @autoreleasepool {
+                    enriched->interfaces.has_trash = VolumeHasTrash(enriched->mounted_at_path);
+                    if( !GetVerboseInfo(*enriched) )
+                        Log::Error("failed to GetVerboseInfo() on the volume {}", enriched->mounted_at_path);
+                }
+                const std::lock_guard lock{state->lock};
+                if( !state->alive )
+                    return;
+                // Only replace the original stub if it is still mounted and not superseded by an in-flight
+                // mount/rename; never resurrect unmounted volumes.
+                const auto it = std::ranges::find(state->volumes, stub);
+                if( it != state->volumes.end() && !state->pending_mounts.contains(stub->mounted_at_path) ) {
+                    *it = enriched;
+                    state->volume_lookup.Insert(enriched, EnsureTrailingSlash(enriched->mounted_at_path));
+                    if( state->root_data_volume == stub ) {
+                        state->root_data_volume = enriched;
+                        for( const auto &firmlink : state->root_firmlinks )
+                            state->volume_lookup.Insert(enriched, EnsureTrailingSlash(firmlink.target));
+                    }
+                }
+            });
+        }
+
         for( const auto &stub : deferred_remote_volumes ) {
             const std::string mount_path = stub->mounted_at_path;
             dispatch_to_background([state = m_State, stub, mount_path] {
+                const auto finish = at_scope_end([state] {
+                    const std::lock_guard lock{state->lock};
+                    if( state->active_initial_enrichments > 0 )
+                        --state->active_initial_enrichments;
+                    state->initial_enrichment_cv.notify_all();
+                });
                 {
                     const std::lock_guard lock{state->lock};
                     if( !state->alive )
@@ -128,14 +181,19 @@ NativeFSManagerImpl::NativeFSManagerImpl() : m_State(std::make_shared<VolumeStat
                 }
                 const auto enriched = std::make_shared<NativeFileSystemInfo>();
                 enriched->mounted_at_path = mount_path;
-                if( !GetAllInfos(*enriched) )
+                bool ok = false;
+                @autoreleasepool {
+                    ok = GetAllInfos(*enriched);
+                }
+                if( !ok )
                     return;
                 const std::lock_guard lock{state->lock};
                 if( !state->alive )
                     return;
-                // Only replace the original stub if it is still mounted; never resurrect unmounted volumes.
+                // Only replace the original stub if it is still mounted and not superseded by an in-flight
+                // mount/rename; never resurrect unmounted volumes.
                 const auto it = std::ranges::find(state->volumes, stub);
-                if( it != state->volumes.end() ) {
+                if( it != state->volumes.end() && !state->pending_mounts.contains(stub->mounted_at_path) ) {
                     *it = enriched;
                     state->volume_lookup.Insert(enriched, EnsureTrailingSlash(enriched->mounted_at_path));
                 }
@@ -285,6 +343,57 @@ static void PopulateBasicInfoFromStatfs(NativeFileSystemInfo &_volume, const str
     _volume.mount_flags.cprotect = _stat.f_flags & MNT_CPROTECT;
 }
 
+static std::shared_ptr<NativeFileSystemInfo> CloneFileSystemInfo(const NativeFileSystemInfo &_src)
+{
+    auto dst = std::make_shared<NativeFileSystemInfo>();
+    dst->mounted_at_path = _src.mounted_at_path;
+    dst->fs_type_name = _src.fs_type_name;
+    dst->mounted_from_name = _src.mounted_from_name;
+    dst->basic.fs_id = _src.basic.fs_id;
+    dst->basic.dev_id = _src.basic.dev_id;
+    dst->basic.owner = _src.basic.owner;
+    dst->basic.block_size = _src.basic.block_size;
+    dst->basic.io_size = _src.basic.io_size;
+    dst->basic.total_blocks.store(_src.basic.total_blocks.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst->basic.free_blocks.store(_src.basic.free_blocks.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst->basic.available_blocks.store(_src.basic.available_blocks.load(std::memory_order_relaxed),
+                                      std::memory_order_relaxed);
+    dst->basic.total_nodes = _src.basic.total_nodes;
+    dst->basic.free_nodes = _src.basic.free_nodes;
+    dst->basic.mount_flags = _src.basic.mount_flags;
+    dst->basic.total_bytes.store(_src.basic.total_bytes.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst->basic.free_bytes.store(_src.basic.free_bytes.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst->basic.available_bytes.store(_src.basic.available_bytes.load(std::memory_order_relaxed),
+                                     std::memory_order_relaxed);
+    dst->mount_flags = _src.mount_flags;
+    dst->format = _src.format;
+    dst->interfaces = _src.interfaces;
+    dst->verbose = _src.verbose;
+    return dst;
+}
+
+static void PopulateStubVerboseAndFlags(NativeFileSystemInfo &_volume, const struct statfs &_stat)
+{
+    // Populate pure-memory URL fields so early eject attempts before background enrichment
+    // finishes never pass a nil CFURLRef to DADiskCreateFromVolumePath.
+    if( NSString *const path_str = [NSString stringWithUTF8String:_volume.mounted_at_path.c_str()] ) {
+        _volume.verbose.mounted_at_path = path_str;
+        _volume.verbose.url = [NSURL fileURLWithPath:path_str isDirectory:true];
+        _volume.verbose.localized_name = @"";
+    }
+
+    constexpr std::string_view kVolumesPrefix = "/Volumes/";
+    if( _volume.mounted_at_path.starts_with(kVolumesPrefix) &&
+        _volume.mounted_at_path.size() > kVolumesPrefix.size() ) {
+        const std::string_view rest = std::string_view{_volume.mounted_at_path}.substr(kVolumesPrefix.size());
+        if( rest.find('/') == std::string_view::npos )
+            _volume.verbose.name = std::string{rest};
+    }
+
+    if( (_stat.f_flags & MNT_LOCAL) != 0 && (_stat.f_flags & (MNT_ROOTFS | MNT_DONTBROWSE)) != 0 )
+        _volume.mount_flags.internal = true;
+}
+
 static bool GetBasicInfo(NativeFileSystemInfo &_volume)
 {
     Log::Trace("Getting basic info about {}", _volume.mounted_at_path);
@@ -307,7 +416,7 @@ static bool GetBasicInfo(NativeFileSystemInfo &_volume)
     return true;
 }
 
-static bool GetFormatAndInterfacesInfo(NativeFileSystemInfo &_v)
+static bool GetFormatAndInterfacesInfo(NativeFileSystemInfo &_v, bool _query_trash)
 {
     Log::Trace("Getting format and interface info about {}", _v.mounted_at_path);
 
@@ -371,7 +480,8 @@ static bool GetFormatAndInterfacesInfo(NativeFileSystemInfo &_v)
     _v.interfaces.snapshot = volume_interfaces & VOL_CAP_INT_SNAPSHOT;
     _v.interfaces.rename_swap = volume_interfaces & VOL_CAP_INT_RENAME_SWAP;
     _v.interfaces.rename_excl = volume_interfaces & VOL_CAP_INT_RENAME_EXCL;
-    _v.interfaces.has_trash = VolumeHasTrash(_v.mounted_at_path);
+    if( _query_trash )
+        _v.interfaces.has_trash = VolumeHasTrash(_v.mounted_at_path);
     return true;
 }
 
@@ -1023,6 +1133,8 @@ void NativeFSManagerImpl::InjectRootFirmlinks()
     if( !data_prefix || *data_prefix != *root_prefix )
         return;
 
+    m_State->root_firmlinks = m_RootFirmlinks;
+    m_State->root_data_volume = std::const_pointer_cast<NativeFileSystemInfo>(data_volume_ptr);
     for( const auto &firmlink : m_RootFirmlinks )
         m_State->volume_lookup.Insert(data_volume_ptr, EnsureTrailingSlash(firmlink.target));
 }
@@ -1256,6 +1368,7 @@ struct NativeFSManagerTestPeer {
     static void OnDidRename(NativeFSManagerImpl &_fsm, const std::string &_old_path, const std::string &_new_path);
     static bool WaitForAsyncMounts(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout);
     static void WaitForAsyncMountsUnconditionally(NativeFSManagerImpl &_fsm);
+    static bool WaitForInitialEnrichments(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout);
     static size_t PendingMountCount(const NativeFSManagerImpl &_fsm);
 };
 
@@ -1297,6 +1410,13 @@ void NativeFSManagerTestPeer::WaitForAsyncMountsUnconditionally(NativeFSManagerI
 {
     std::unique_lock lock{_fsm.m_State->lock};
     _fsm.m_State->async_mount_cv.wait(lock, [&] { return _fsm.m_State->active_async_mounts == 0; });
+}
+
+bool NativeFSManagerTestPeer::WaitForInitialEnrichments(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout)
+{
+    std::unique_lock lock{_fsm.m_State->lock};
+    return _fsm.m_State->initial_enrichment_cv.wait_for(
+        lock, _timeout, [&] { return _fsm.m_State->active_initial_enrichments == 0; });
 }
 
 size_t NativeFSManagerTestPeer::PendingMountCount(const NativeFSManagerImpl &_fsm)

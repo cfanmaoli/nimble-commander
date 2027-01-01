@@ -701,7 +701,8 @@ std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceI
                 if( !should_go_inside ) {
                     // check if we're on the same native volume
                     if( m_IsDestinationHostNative &&
-                        m_DestinationNativeFSInfo != m_NativeFSManager->VolumeFromPath(path) )
+                        !utility::NativeFSManager::SameVolume(m_DestinationNativeFSInfo,
+                                                              m_NativeFSManager->VolumeFromPath(path)) )
                         should_go_inside = true;
                 }
                 if( !should_go_inside ) {

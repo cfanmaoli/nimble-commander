@@ -12,5 +12,6 @@
 - (NCMainWindowController *)allocateMainWindowRestoredManually;
 - (NCMainWindowController *)allocateMainWindowRestoredBySystem;
 - (void)purgeQLVFSBridgeIfAllocated;
+- (void)prewarmIconsAsync;
 
 @end

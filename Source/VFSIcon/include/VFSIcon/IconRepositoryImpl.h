@@ -115,6 +115,7 @@ private:
     // SlotKeys are slot indices offseted by 1: [0]->1, [1]->2 etc.
     struct Slot {
         SlotState state = SlotState::Empty;
+        uint8_t px_size_gen = 0;
         mode_t file_mode = 0;
         uint32_t file_flags = 0;
         uint64_t file_size = 0;
@@ -166,6 +167,7 @@ private:
     std::stack<int> m_FreeSlotsIndices;
     const int m_Capacity;
     const int m_MaxQueueLength;
+    uint8_t m_PxSizeGeneration = 1;
     std::unique_ptr<LimitedConcurrentQueue> m_ProductionQueue;
     std::shared_ptr<std::function<void(SlotKey, NSImage *)>> m_IconUpdatedCallback;
 };

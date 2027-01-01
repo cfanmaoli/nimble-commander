@@ -399,9 +399,11 @@ bool StagePendingImport(const ImportPlan &_plan, const fs::path &_fork_support_d
     return true;
 }
 
-bool ApplyPendingImport(const fs::path &_fork_support_directory, std::string &_error)
+bool ApplyPendingImport(const fs::path &_fork_support_directory, std::string &_error, bool *_applied)
 {
     _error.clear();
+    if( _applied != nullptr )
+        *_applied = false;
     std::error_code ec;
     const fs::path pending = _fork_support_directory / kPendingDirectoryName;
     if( !fs::is_directory(pending, ec) )
@@ -567,6 +569,8 @@ bool ApplyPendingImport(const fs::path &_fork_support_directory, std::string &_e
     // The import itself is committed at this point. A cleanup failure must not turn it into a
     // failed import and leave the old staging directory to be applied again on the next launch.
     // Move any leftover staging aside so discovery cannot pick it up.
+    if( _applied != nullptr )
+        *_applied = true;
     fs::remove_all(pending, ec);
     if( ec ) {
         const fs::path discarded = pending.string() + ".applied-" + stamp;

@@ -55,7 +55,7 @@ IconBuilder::LookupResult IconBuilderImpl::LookupExistingIcon(const VFSListingIt
             return result;
         }
 
-        result.filetype = m_WorkspaceIconsCache->IconIfHas(path);
+        result.filetype = m_WorkspaceIconsCache->IconIfHas(path, _icon_px_size);
         if( result.filetype ) {
             Log::Debug("got a workspace icon for '{}'", path);
             return result;
@@ -75,7 +75,7 @@ IconBuilder::LookupResult IconBuilderImpl::LookupExistingIcon(const VFSListingIt
     }
 
     if( _item.HasExtension() ) {
-        result.filetype = m_ExtensionIconsCache->CachedIconForExtension(_item.Extension());
+        result.filetype = m_ExtensionIconsCache->CachedIconForExtension(_item.Extension(), _icon_px_size);
         if( result.filetype ) {
             Log::Debug("got a cached filetype icon for '{}'", _item.Filename());
             return result;
@@ -83,7 +83,7 @@ IconBuilder::LookupResult IconBuilderImpl::LookupExistingIcon(const VFSListingIt
     }
 
     Log::Debug("have only a generic icon for '{}'", _item.Filename());
-    result.generic = GetGenericIcon(_item);
+    result.generic = GetGenericIcon(_item, _icon_px_size);
     return result;
 }
 
@@ -111,7 +111,8 @@ void IconBuilderImpl::BuildRealIconAsync(const VFSListingItem &_item,
             // per-file [NSWorkspace iconForFile:] LaunchServices IPC on every entry in huge folders.
             if( !_item.IsDir() && !_item.IsSymlink() && _item.HasExtension() &&
                 (_item.UnixFlags() & (UF_IMMUTABLE | UF_HIDDEN)) == 0 ) {
-                if( NSImage *const ext_icon = m_ExtensionIconsCache->IconForExtension(_item.Extension()) ) {
+                if( NSImage *const ext_icon =
+                        m_ExtensionIconsCache->IconForExtension(_item.Extension(), _icon_px_size) ) {
                     uint8_t finder_info[32] = {};
                     const ssize_t xlen = ::getxattr(
                         path.c_str(), "com.apple.FinderInfo", finder_info, sizeof(finder_info), 0, XATTR_NOFOLLOW);
@@ -126,7 +127,7 @@ void IconBuilderImpl::BuildRealIconAsync(const VFSListingItem &_item,
                 }
             }
             BuildResult result;
-            result.filetype = m_WorkspaceIconsCache->ProduceIcon(path);
+            result.filetype = m_WorkspaceIconsCache->ProduceIcon(path, _icon_px_size);
             _callback(result);
             return;
         }
@@ -152,7 +153,7 @@ void IconBuilderImpl::BuildRealIconAsync(const VFSListingItem &_item,
         }
 
         m_QLThumbnailsCache->ProduceThumbnailAsync(
-            path, _icon_px_size, hint, [this, path, _callback, _cancel_checker](NSImage *thumbnail) {
+            path, _icon_px_size, hint, [this, path, _icon_px_size, _callback, _cancel_checker](NSImage *thumbnail) {
                 if( _cancel_checker && _cancel_checker() ) {
                     _callback({});
                     return;
@@ -164,14 +165,14 @@ void IconBuilderImpl::BuildRealIconAsync(const VFSListingItem &_item,
                     return;
                 }
                 BuildResult result;
-                result.filetype = m_WorkspaceIconsCache->ProduceIcon(path);
+                result.filetype = m_WorkspaceIconsCache->ProduceIcon(path, _icon_px_size);
                 _callback(result);
             });
         return;
     }
 
-    auto resolve_ext_icon = [this, &_item]() -> NSImage * {
-        return _item.HasExtension() ? m_ExtensionIconsCache->IconForExtension(_item.Extension()) : nil;
+    auto resolve_ext_icon = [this, &_item, _icon_px_size]() -> NSImage * {
+        return _item.HasExtension() ? m_ExtensionIconsCache->IconForExtension(_item.Extension(), _icon_px_size) : nil;
     };
 
     if( !_item.Host()->ShouldProduceThumbnails() ) {
@@ -264,9 +265,10 @@ static NSImage *ProduceImageThumbnailDirectly(const std::string &_path, int _px_
     return image;
 }
 
-NSImage *IconBuilderImpl::GetGenericIcon(const VFSListingItem &_item) const
+NSImage *IconBuilderImpl::GetGenericIcon(const VFSListingItem &_item, int _icon_px_size) const
 {
-    return _item.IsDir() ? m_ExtensionIconsCache->GenericFolderIcon() : m_ExtensionIconsCache->GenericFileIcon();
+    return _item.IsDir() ? m_ExtensionIconsCache->GenericFolderIcon(_icon_px_size)
+                         : m_ExtensionIconsCache->GenericFileIcon(_icon_px_size);
 }
 
 bool IconBuilderImpl::ShouldTryProducingQLThumbnailOnNativeFS(const VFSListingItem &_item) const

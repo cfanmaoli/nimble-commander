@@ -8,9 +8,6 @@
 
 namespace nc::panel::actions {
 
-static const auto g_CloseTab = NSLocalizedString(@"Close Tab", "Menu item title for closing current tab");
-static const auto g_CloseWindow = NSLocalizedString(@"Close Window", "Menu item title for closing current window");
-
 bool ShowNextTab::Predicate(MainWindowFilePanelState *_target) const
 {
     return _target.hasFocusableOppositeOverlay || _target.currentSideTabsCount > 1;
@@ -65,7 +62,8 @@ bool CloseTab::ValidateMenuItem(MainWindowFilePanelState *_target, NSMenuItem *_
         }
         return true;
     }
-    _item.title = tabs > 1 ? g_CloseTab : g_CloseWindow;
+    _item.title = tabs > 1 ? NSLocalizedString(@"Close Tab", "Menu item title for closing current tab")
+                           : NSLocalizedString(@"Close Window", "Menu item title for closing current window");
     return Predicate(_target);
 }
 

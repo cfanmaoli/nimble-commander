@@ -619,6 +619,19 @@ public:
 
     using UnmountCallback = std::function<void(const std::string &_mount_path)>;
 
+    // True when two Info snapshots represent the same mounted filesystem instance, even if one was
+    // replaced by an immutable enriched or renamed snapshot.
+    [[nodiscard]] static bool SameVolume(const Info &_lhs, const Info &_rhs) noexcept
+    {
+        if( _lhs == _rhs )
+            return _lhs != nullptr;
+        if( !_lhs || !_rhs )
+            return false;
+        return _lhs->basic.fs_id.val[0] == _rhs->basic.fs_id.val[0] &&
+               _lhs->basic.fs_id.val[1] == _rhs->basic.fs_id.val[1] && _lhs->basic.dev_id == _rhs->basic.dev_id &&
+               _lhs->mounted_at_path == _rhs->mounted_at_path;
+    }
+
     /**
      * Notification name posted to NSNotificationCenter.defaultCenter on the main thread
      * (userInfo[@"path"] = NSString* mount path) right before or upon volume unmount.

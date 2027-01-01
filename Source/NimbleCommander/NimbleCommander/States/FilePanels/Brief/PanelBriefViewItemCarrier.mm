@@ -13,9 +13,6 @@
 
 using namespace nc::panel;
 
-static const auto g_SymlinkArrowImage =
-    [[NSImage alloc] initWithData:[[NSDataAsset alloc] initWithName:@"AliasBadgeIcon"].data];
-
 static NSParagraphStyle *ParagraphStyle(PanelViewFilenameTrimming _mode)
 {
     static NSParagraphStyle *styles[3];
@@ -228,12 +225,12 @@ static NSColor *Blend(NSColor *_front, NSColor *_back)
 
     // Draw symlink arrow over an icon
     if( m_IsSymlink )
-        [g_SymlinkArrowImage drawInRect:icon_rect
-                               fromRect:NSZeroRect
-                              operation:NSCompositingOperationSourceOver
-                               fraction:1.0
-                         respectFlipped:false
-                                  hints:nil];
+        [nc::panel::SymlinkArrowImage() drawInRect:icon_rect
+                                          fromRect:NSZeroRect
+                                         operation:NSCompositingOperationSourceOver
+                                          fraction:1.0
+                                    respectFlipped:false
+                                             hints:nil];
 
     if( const auto tags = m_Controller.item.Tags(); !tags.empty() ) {
         const auto tags_geom = TrailingTagsInplaceDisplay::Place(tags);

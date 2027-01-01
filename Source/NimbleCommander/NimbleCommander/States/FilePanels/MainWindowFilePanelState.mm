@@ -87,6 +87,12 @@ static NSString *TitleForData(const data::Model *_data);
 @synthesize fileCollectorStorage = m_FileCollectorStorage;
 @synthesize favoriteLocationsStorage = m_FavoriteLocationsStorage;
 
+- (void)setFileCollectorStorage:(std::shared_ptr<nc::panel::FileCollectorStorage>)_storage
+{
+    m_FileCollectorStorage = std::move(_storage);
+    [m_ToolbarDelegate setFileCollectorStorage:m_FileCollectorStorage];
+}
+
 - (instancetype)initBaseWithFrame:(NSRect)frameRect
                           andPool:(nc::ops::Pool &)_pool
                      panelFactory:(std::function<PanelController *()>)_panel_factory
@@ -298,11 +304,11 @@ static NSString *TitleForData(const data::Model *_data);
     m_SeparatorLine.borderColor = nc::CurrentTheme()->FilePanelsGeneralTopSeparatorColor();
     [self addSubview:m_SeparatorLine];
 
-    m_ToolbarDelegate =
-        [[MainWindowFilePanelsStateToolbarDelegate alloc] initWithToolsStorage:NCAppDelegate.me.externalTools
-                                                       actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager
-                                                                operationsPool:self.operationsPool
-                                                          fileCollectorStorage:NCAppDelegate.me.fileCollectorStorage];
+    m_ToolbarDelegate = [[MainWindowFilePanelsStateToolbarDelegate alloc]
+           initWithToolsStorage:NCAppDelegate.me.externalTools
+        actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager
+                 operationsPool:self.operationsPool
+           fileCollectorStorage:[NCAppDelegate.me fileCollectorStorageIfLoaded]];
 
     auto views = NSDictionaryOfVariableBindings(m_SeparatorLine, m_SplitView);
     auto contraints = {@"V:|-(==0@250)-[m_SeparatorLine(==1)]-(==0)-[m_SplitView(>=150@500)]-(==0)-|",
@@ -1069,7 +1075,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
 
     if( !m_FileCollectorStorage )
-        m_FileCollectorStorage = NCAppDelegate.me.fileCollectorStorage;
+        self.fileCollectorStorage = NCAppDelegate.me.fileCollectorStorage;
 
     FileCollectorOverlay *collector = nc::objc_cast<FileCollectorOverlay>(
         [m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierFileCollector]);

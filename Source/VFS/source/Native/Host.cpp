@@ -912,17 +912,51 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
             return;
         }
         auto &dnc = DisplayNamesCache::Instance();
-        std::string full_path;
+        std::vector<size_t> dir_indices;
         for( size_t n = _begin; n != _end; ++n ) {
             if( !S_ISDIR(listing_source.unix_modes[n]) )
                 continue;
             const std::string_view filename = listing_source.FilenameAt(n);
             if( filename.empty() || filename == ".." )
                 continue;
-            full_path.assign(directory_path);
+            dir_indices.push_back(n);
+        }
+        if( dir_indices.empty() )
+            return;
+
+        if( dir_indices.size() <= 4 ) {
+            std::string full_path;
+            for( const size_t n : dir_indices ) {
+                if( _cancel_checker && _cancel_checker() )
+                    return;
+                const std::string_view filename = listing_source.FilenameAt(n);
+                full_path.assign(directory_path);
+                full_path.append(filename);
+                if( auto display_name = dnc.DisplayName(listing_source.inodes[n], devs[n], full_path) )
+                    listing_source.display_filenames.insert(n, std::string(*display_name));
+            }
+            return;
+        }
+
+        std::vector<std::optional<std::string_view>> resolved(dir_indices.size());
+        pstld::for_each_n(dir_indices.begin(), dir_indices.size(), [&](const size_t &_n) {
+            if( _cancel_checker && _cancel_checker() )
+                return;
+            const size_t slot = static_cast<size_t>(&_n - dir_indices.data());
+            const std::string_view filename = listing_source.FilenameAt(_n);
+            std::string full_path;
+            full_path.reserve(directory_path.size() + filename.size());
+            full_path.append(directory_path);
             full_path.append(filename);
-            if( auto display_name = dnc.DisplayName(listing_source.inodes[n], devs[n], full_path) )
-                listing_source.display_filenames.insert(n, std::string(*display_name));
+            try {
+                resolved[slot] = dnc.DisplayName(listing_source.inodes[_n], devs[_n], full_path);
+            } catch( ... ) {
+            }
+        });
+
+        for( size_t i = 0; i != dir_indices.size(); ++i ) {
+            if( resolved[i] )
+                listing_source.display_filenames.insert(dir_indices[i], std::string(*resolved[i]));
         }
     };
 

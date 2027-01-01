@@ -135,16 +135,23 @@ void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingIt
     const auto slot_index = ToIndex(_key);
     auto &slot = m_Slots[slot_index];
 
-    if( slot.production != nullptr )
-        return; // there is an already ongoing production for this slot
+    if( slot.production != nullptr ) {
+        if( slot.px_size_gen == m_PxSizeGeneration )
+            return; // there is already an ongoing production at the current pixel size
+        // Pixel size changed while an earlier request was in flight: supersede it cleanly.
+        slot.production->must_stop = true;
+        slot.production->ReleaseWait();
+        slot.production.reset();
+    }
 
-    if( slot.state == SlotState::Production && !HasFileChanged(slot, _item) )
+    if( slot.state == SlotState::Production && slot.px_size_gen == m_PxSizeGeneration && !HasFileChanged(slot, _item) )
         return; // nothing to do
 
     const auto context = base::intrusive_ptr{new WorkerContext};
     context->item = _item;
 
     slot.production = context;
+    slot.px_size_gen = m_PxSizeGeneration;
     slot.file_size = _item.Size();
     slot.file_mtime = _item.MTime();
     slot.file_mode = _item.UnixMode();
@@ -292,7 +299,15 @@ void IconRepositoryImpl::SetUpdateCallback(std::function<void(SlotKey, NSImage *
 
 void IconRepositoryImpl::SetPxSize(int _px_size)
 {
-    m_State->icon_px_size.store(_px_size, std::memory_order_release);
+    const int prev = m_State->icon_px_size.exchange(_px_size, std::memory_order_acq_rel);
+    if( prev != _px_size ) {
+        ++m_PxSizeGeneration;
+        if( m_PxSizeGeneration == 0 ) {
+            m_PxSizeGeneration = 1;
+            for( auto &slot : m_Slots )
+                slot.px_size_gen = 0;
+        }
+    }
 }
 
 int IconRepositoryImpl::NumberOfUsedSlots() const

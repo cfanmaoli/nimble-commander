@@ -36,7 +36,9 @@ bool HasPendingImport(const std::filesystem::path &_fork_support_dir);
 // Validates the JSON files and copies them below <fork_support>/.pending-upstream-import.
 bool StagePendingImport(const ImportPlan &_plan, const std::filesystem::path &_fork_support_dir, std::string &_error);
 // Applies a staged import. Must be called before the Config/State objects are created.
-bool ApplyPendingImport(const std::filesystem::path &_fork_support_dir, std::string &_error);
+// Sets *_applied to true when staged files were actually committed, false when there was nothing
+// to import or when validation/commit failed.
+bool ApplyPendingImport(const std::filesystem::path &_fork_support_dir, std::string &_error, bool *_applied = nullptr);
 
 // Shows a confirmation alert for the discovered settings and, when accepted, stages them and
 // relaunches the app. Used by Preferences -> General.

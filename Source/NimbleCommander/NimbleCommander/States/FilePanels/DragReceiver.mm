@@ -461,7 +461,7 @@ NSDragOperation DragReceiver::BuildOperationForURLs(NSArray<NSURL *> *_source, c
     bool same_native_fs = false;
     if( dest_native ) {
         const auto v1 = m_NativeFSManager.VolumeFromPath(_destination.Path());
-        same_native_fs = (v1 != nullptr && v1 == v2);
+        same_native_fs = nc::utility::NativeFSManager::SameVolume(v1, v2);
     }
 
     if( dest_native && (m_DraggingOperationsMask == NSDragOperationLink ||

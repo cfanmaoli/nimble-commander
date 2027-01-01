@@ -5,6 +5,7 @@
 #include <Utility/PathManip.h>
 #include <ankerl/unordered_dense.h>
 #include <Base/UnorderedUtil.h>
+#include <Base/algo.h>
 #include <VFS/Log.h>
 #include <ranges>
 #include <algorithm>
@@ -84,15 +85,25 @@ void DisplayNamesCache::Commit_Locked(ino_t _ino, dev_t _dev, std::string_view _
 
     // O(1) - find an entry for this inode
     if( const auto it = inodes.find(_ino); it != inodes.end() ) {
-        if( const Filename *existing_filename = std::get_if<Filename>(&it->second) ) {
-            // There is one entry there already, we need to convert it to a vector with two elements
-            std::vector<Filename> vec{*existing_filename, f};
-            it->second = std::move(vec);
+        if( Filename *existing_filename = std::get_if<Filename>(&it->second) ) {
+            if( existing_filename->fs_filename == f.fs_filename ) {
+                existing_filename->display_filename = f.display_filename;
+            }
+            else {
+                // There is one entry there already, we need to convert it to a vector with two elements
+                std::vector<Filename> vec{*existing_filename, f};
+                it->second = std::move(vec);
+            }
         }
         else {
-            // This inode was already encountered with a different filename, add a new entry to the vector
+            // This inode was already encountered with a different filename; update or append.
             std::vector<Filename> &filenames = std::get<std::vector<Filename>>(it->second);
-            filenames.push_back(f);
+            const auto existing =
+                std::ranges::find_if(filenames, [&](const Filename &_e) { return _e.fs_filename == f.fs_filename; });
+            if( existing != filenames.end() )
+                existing->display_filename = f.display_filename;
+            else
+                filenames.push_back(f);
         }
     }
     else {
@@ -127,37 +138,37 @@ std::optional<std::string_view> DisplayNamesCache::DisplayName(std::string_view 
 
 const std::string *DisplayNamesCache::Slow_Locked(std::string_view _path) const
 {
-    Log::Trace("DisplayNamesCache::Slow_Locked: looking up a display filename for `{}`", _path);
-    NSString *const path = [NSString stringWithUTF8StdStringView:_path];
-    if( path == nil )
-        return nullptr; // can't create string for this path.
+    @autoreleasepool {
+        Log::Trace("DisplayNamesCache::Slow_Locked: looking up a display filename for `{}`", _path);
+        NSString *const path = [NSString stringWithUTF8StdStringView:_path];
+        if( path == nil )
+            return nullptr; // can't create string for this path.
 
-    NSString *display_name = m_IO.DisplayNameAtPath(path);
-    if( display_name == nil )
-        return nullptr; // something strange has happen
+        NSString *display_name = m_IO.DisplayNameAtPath(path);
+        if( display_name == nil )
+            return nullptr; // something strange has happen
 
-    display_name = [display_name decomposedStringWithCanonicalMapping];
-    assert(display_name.UTF8String != nullptr);
-    const std::string_view display_utf8_name = display_name.UTF8String;
+        display_name = [display_name decomposedStringWithCanonicalMapping];
+        assert(display_name.UTF8String != nullptr);
+        const std::string_view display_utf8_name = display_name.UTF8String;
 
-    if( display_utf8_name.empty() )
-        return nullptr; // ignore empty display names
+        if( display_utf8_name.empty() )
+            return nullptr; // ignore empty display names
 
-    if( _path == display_utf8_name )
-        return nullptr; // this means error: "If there is no file or directory at path, or if an error occurs, returns
-                        // path as is."
+        if( _path == display_utf8_name )
+            return nullptr; // this means error: "If there is no file or directory at path, or if an error occurs,
+                            // returns path as is."
 
-    if( utility::PathManip::Filename(_path) == display_utf8_name )
-        return nullptr; // this display name is exactly like the filesystem one
+        if( utility::PathManip::Filename(_path) == display_utf8_name )
+            return nullptr; // this display name is exactly like the filesystem one
 
-    return Internalize(display_utf8_name);
+        return Internalize(display_utf8_name);
+    }
 }
 
-std::optional<std::string_view> DisplayNamesCache::DisplayName(ino_t _ino, dev_t _dev, std::string_view _path)
+std::optional<std::string_view> DisplayNamesCache::FastLookup(ino_t _ino, dev_t _dev, std::string_view _path) noexcept
 {
     // many readers, one writer | readers preference, based on atomic spinlocks
-
-    // FAST PATH BEGINS
     m_ReadLock.lock();
     if( (++m_Readers) == 1 )
         m_WriteLock.lock();
@@ -170,26 +181,81 @@ std::optional<std::string_view> DisplayNamesCache::DisplayName(ino_t _ino, dev_t
         m_WriteLock.unlock();
     m_ReadLock.unlock();
 
-    if( existed ) {
-        if( existed->empty() ) {
+    return existed;
+}
+
+std::optional<std::string_view> DisplayNamesCache::DisplayName(ino_t _ino, dev_t _dev, std::string_view _path)
+{
+    // FAST PATH BEGINS
+    if( const auto existed = FastLookup(_ino, _dev, _path) ) {
+        if( existed->empty() )
             return std::nullopt;
-        }
-        else {
-            return existed;
-        }
+        return existed;
     }
     // FAST PATH ENDS
 
-    // SLOW PATH BEGINS
-    const std::string *internalized_str = Slow_Locked(_path);
-    Commit_Locked(_ino, _dev, _path, internalized_str);
+    const std::string_view filename = utility::PathManip::Filename(_path);
+    if( filename.empty() )
+        return std::nullopt;
+
+    // SLOW PATH BEGINS (singleflight coalescing per device + inode + filename)
+    const InFlightKey key{.dev = _dev, .ino = _ino, .fs_filename = Internalize(filename)};
+    std::shared_ptr<InFlightEntry> wait_entry;
+    std::shared_ptr<InFlightEntry> own_entry;
+    {
+        const std::lock_guard lock{m_InFlightLock};
+        // Re-check cache after acquiring m_InFlightLock in case another thread committed just before.
+        if( const auto existed = FastLookup(_ino, _dev, _path) ) {
+            if( existed->empty() )
+                return std::nullopt;
+            return existed;
+        }
+        if( const auto it = m_InFlight.find(key); it != m_InFlight.end() ) {
+            wait_entry = it->second;
+        }
+        else {
+            own_entry = std::make_shared<InFlightEntry>();
+            m_InFlight.emplace(key, own_entry);
+        }
+    }
+
+    if( wait_entry ) {
+        std::unique_lock wait_lock{wait_entry->mutex};
+        wait_entry->cv.wait(wait_lock, [&] { return wait_entry->done; });
+        if( wait_entry->result ) {
+            assert(!wait_entry->result->empty());
+            return *wait_entry->result;
+        }
+        return std::nullopt;
+    }
+
+    const std::string *internalized_str = nullptr;
+    {
+        bool completed = false;
+        const auto finish_in_flight = at_scope_end([&] {
+            {
+                const std::lock_guard lock{m_InFlightLock};
+                if( completed )
+                    Commit_Locked(_ino, _dev, _path, internalized_str);
+                m_InFlight.erase(key);
+            }
+            {
+                const std::lock_guard entry_lock{own_entry->mutex};
+                own_entry->result = internalized_str;
+                own_entry->done = true;
+            }
+            own_entry->cv.notify_all();
+        });
+
+        internalized_str = Slow_Locked(_path);
+        completed = true;
+    }
+
     if( internalized_str ) {
         assert(!internalized_str->empty());
         return *internalized_str;
     }
-    else {
-        return std::nullopt;
-    }
+    return std::nullopt;
     // SLOW PATH ENDS
 }
 

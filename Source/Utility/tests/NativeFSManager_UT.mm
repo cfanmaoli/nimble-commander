@@ -25,6 +25,7 @@ struct NativeFSManagerTestPeer {
     static void OnDidRename(NativeFSManagerImpl &_fsm, const std::string &_old_path, const std::string &_new_path);
     static bool WaitForAsyncMounts(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout);
     static void WaitForAsyncMountsUnconditionally(NativeFSManagerImpl &_fsm);
+    static bool WaitForInitialEnrichments(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout);
     static size_t PendingMountCount(const NativeFSManagerImpl &_fsm);
 };
 } // namespace nc::utility
@@ -66,20 +67,87 @@ TEST_CASE(PREFIX "VolumeFromFD")
     REQUIRE(fd2 >= 0);
     const auto close_fd2 = at_scope_end([=] { close(fd2); });
 
-    const NativeFSManagerImpl fsm;
-    const auto info1 = fsm.VolumeFromFD(fd1);
-    REQUIRE(info1 != nullptr);
-    CHECK(info1->mounted_at_path == "/");
+    NativeFSManagerImpl fsm;
+    const auto info1_initial = fsm.VolumeFromFD(fd1);
+    REQUIRE(info1_initial != nullptr);
+    CHECK(info1_initial->mounted_at_path == "/");
 
+    const auto info2_initial = fsm.VolumeFromFD(fd2);
+    REQUIRE(info2_initial != nullptr);
+    CHECK(info2_initial->mounted_at_path == "/System/Volumes/Data"); // this can be flaky (?)
+
+    CHECK(nc::utility::NativeFSManager::SameVolume(fsm.VolumeFromPath(p1), info1_initial));
+    CHECK(nc::utility::NativeFSManager::SameVolume(fsm.VolumeFromPath(p2), info2_initial));
+
+    REQUIRE(nc::utility::NativeFSManagerTestPeer::WaitForInitialEnrichments(fsm, std::chrono::milliseconds{5000}));
+
+    const auto info1 = fsm.VolumeFromFD(fd1);
     const auto info2 = fsm.VolumeFromFD(fd2);
+    REQUIRE(info1 != nullptr);
     REQUIRE(info2 != nullptr);
-    CHECK(info2->mounted_at_path == "/System/Volumes/Data"); // this can be flaky (?)
 
     const auto info1_p = fsm.VolumeFromPath(p1);
     CHECK(info1_p == info1);
 
     const auto info2_p = fsm.VolumeFromPath(p2);
     CHECK(info2_p == info2);
+}
+
+TEST_CASE(PREFIX "Initial local volume enrichment populates metadata and updates firmlink lookup")
+{
+    using namespace std::chrono_literals;
+    using nc::utility::NativeFSManager;
+    using nc::utility::NativeFSManagerTestPeer;
+
+    NativeFSManagerImpl fsm;
+
+    // Immediate stub state must already expose kernel identity and non-ejectable system flags.
+    CHECK_FALSE(fsm.IsVolumeContainingPathEjectable("/"));
+    CHECK_FALSE(fsm.IsVolumeContainingPathEjectable("/Users"));
+    const auto root_stub = fsm.VolumeFromMountPoint("/");
+    REQUIRE(root_stub != nullptr);
+    CHECK(root_stub->mount_flags.local);
+    CHECK(root_stub->mount_flags.internal);
+    CHECK(root_stub->verbose.url != nil);
+
+    REQUIRE(NativeFSManagerTestPeer::WaitForInitialEnrichments(fsm, 5000ms));
+
+    const auto root_enriched = fsm.VolumeFromMountPoint("/");
+    REQUIRE(root_enriched != nullptr);
+    CHECK_FALSE(root_enriched->verbose.name.empty());
+    CHECK(root_enriched->verbose.url != nil);
+    CHECK(NativeFSManager::SameVolume(root_stub, root_enriched));
+
+    if( const auto data_enriched = fsm.VolumeFromMountPoint("/System/Volumes/Data") ) {
+        CHECK(data_enriched->mount_flags.internal);
+        CHECK(data_enriched->interfaces.has_trash);
+        if( std::filesystem::exists("/Applications/") ) {
+            const auto apps_vol = fsm.VolumeFromPathFast("/Applications/");
+            CHECK(apps_vol == data_enriched);
+        }
+    }
+
+    // SameVolume compares identity across snapshots and rejects distinct mounts or nulls.
+    auto a = std::make_shared<NativeFileSystemInfo>();
+    a->mounted_at_path = "/Volumes/DiskA";
+    a->basic.dev_id = 42;
+    a->basic.fs_id = {{11, 22}};
+    auto b = std::make_shared<NativeFileSystemInfo>();
+    b->mounted_at_path = a->mounted_at_path;
+    b->basic.dev_id = a->basic.dev_id;
+    b->basic.fs_id = a->basic.fs_id;
+    CHECK(NativeFSManager::SameVolume(a, a));
+    CHECK(NativeFSManager::SameVolume(a, b));
+    b->basic.fs_id = {{11, 23}};
+    CHECK_FALSE(NativeFSManager::SameVolume(a, b));
+    b->basic.fs_id = {{11, 22}};
+    b->basic.dev_id = 43;
+    CHECK_FALSE(NativeFSManager::SameVolume(a, b));
+    b->basic.dev_id = 42;
+    b->mounted_at_path = "/Volumes/DiskB";
+    CHECK_FALSE(NativeFSManager::SameVolume(a, b));
+    CHECK_FALSE(NativeFSManager::SameVolume(a, nullptr));
+    CHECK_FALSE(NativeFSManager::SameVolume(nullptr, nullptr));
 }
 
 TEST_CASE(PREFIX "NotifyWillUnmount dispatches C++ observers and Cocoa notification")

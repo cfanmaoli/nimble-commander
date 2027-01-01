@@ -109,3 +109,47 @@ TEST_CASE("WorkspaceIconsCacheImpl rebuilds icon when unix flags change")
     CHECK(file_state_reader.calls == 3);
     CHECK(icon_builder.calls == 2);
 }
+
+TEST_CASE("WorkspaceIconsCacheImpl caches icons independently per pixel-size bucket")
+{
+    struct SizedFakeIconBuilder final : base::IconBuilder {
+        std::vector<int> built_px_sizes;
+        NSImage *Build(const std::string &) override { return nil; }
+        NSImage *Build(const std::string &, int _px_size) override
+        {
+            built_px_sizes.push_back(_px_size);
+            return [[NSImage alloc] initWithSize:NSMakeSize(_px_size / 2.0, _px_size / 2.0)];
+        }
+    };
+
+    FakeFileStateReader file_state_reader;
+    SizedFakeIconBuilder icon_builder;
+    base::FileStateHint hint{.size = 64, .mtime = 1000, .mode = S_IFREG | 0644, .flags = 0};
+    file_state_reader.on_read = [&](const std::string &) { return hint; };
+
+    WorkspaceIconsCacheImpl cache{file_state_reader, icon_builder};
+    NSImage *const small_img = cache.ProduceIcon("/Fake/Doc.txt", 32);
+    REQUIRE(small_img != nil);
+    CHECK(small_img.size.width == 16.0);
+    CHECK(icon_builder.built_px_sizes == std::vector<int>{32});
+
+    // Repeat request in the same bucket (e.g. 24px -> 32px bucket) reuses the cached icon.
+    CHECK(cache.ProduceIcon("/Fake/Doc.txt", 24) == small_img);
+    CHECK(icon_builder.built_px_sizes == std::vector<int>{32});
+
+    // Requesting a larger bucket (e.g. Gallery 256px) builds the 256px bucket without overwriting 32px.
+    NSImage *const large_img = cache.ProduceIcon("/Fake/Doc.txt", 256);
+    REQUIRE(large_img != nil);
+    CHECK(large_img != small_img);
+    CHECK(large_img.size.width == 128.0);
+    CHECK(icon_builder.built_px_sizes == std::vector<int>{32, 256});
+    CHECK(cache.IconIfHas("/Fake/Doc.txt", 32) == small_img);
+    CHECK(cache.IconIfHas("/Fake/Doc.txt", 256) == large_img);
+
+    // Changing file state invalidates all cached buckets and rebuilds only the requested bucket.
+    hint.mtime = 2000;
+    NSImage *const refreshed_small = cache.ProduceIcon("/Fake/Doc.txt", 32);
+    REQUIRE(refreshed_small != nil);
+    CHECK(refreshed_small != small_img);
+    CHECK(icon_builder.built_px_sizes == std::vector<int>{32, 256, 32});
+}

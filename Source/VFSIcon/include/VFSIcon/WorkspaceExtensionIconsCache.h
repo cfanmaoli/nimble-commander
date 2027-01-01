@@ -21,6 +21,12 @@ public:
      */
     [[nodiscard]] virtual NSImage *CachedIconForExtension(const std::string &_extension) const = 0;
 
+    [[nodiscard]] virtual NSImage *CachedIconForExtension(const std::string &_extension,
+                                                          [[maybe_unused]] int _icon_px_size) const
+    {
+        return CachedIconForExtension(_extension);
+    }
+
     /**
      * Checks whether the cache already contains an icon for the extension.
      * If it does - returns it.
@@ -29,9 +35,24 @@ public:
      */
     virtual NSImage *IconForExtension(const std::string &_extension) = 0;
 
+    virtual NSImage *IconForExtension(const std::string &_extension, [[maybe_unused]] int _icon_px_size)
+    {
+        return IconForExtension(_extension);
+    }
+
     [[nodiscard]] virtual NSImage *GenericFileIcon() const = 0;
 
+    [[nodiscard]] virtual NSImage *GenericFileIcon([[maybe_unused]] int _icon_px_size) const
+    {
+        return GenericFileIcon();
+    }
+
     [[nodiscard]] virtual NSImage *GenericFolderIcon() const = 0;
+
+    [[nodiscard]] virtual NSImage *GenericFolderIcon([[maybe_unused]] int _icon_px_size) const
+    {
+        return GenericFolderIcon();
+    }
 };
 
 } // namespace nc::vfsicon

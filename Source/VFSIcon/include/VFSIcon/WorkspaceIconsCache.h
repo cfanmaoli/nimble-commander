@@ -21,6 +21,15 @@ public:
     virtual NSImage *IconIfHas(const std::string &_file_path) = 0;
 
     /**
+     * Size-aware lookup; defaults to the unsized lookup for mocks/implementations without
+     * per-size rasterization buckets.
+     */
+    virtual NSImage *IconIfHas(const std::string &_file_path, [[maybe_unused]] int _icon_px_size)
+    {
+        return IconIfHas(_file_path);
+    }
+
+    /**
      * Will check if the cache has an appropriate icon for the path.
      * If it does not - will build an icon from scratch.
      * If it has - will check if the file changed and will rebuild the icon only if this is
@@ -28,6 +37,15 @@ public:
      * Will return nil for files inaccessible with regular rights.
      */
     virtual NSImage *ProduceIcon(const std::string &_file_path) = 0;
+
+    /**
+     * Size-aware production; defaults to the unsized production for mocks/implementations without
+     * per-size rasterization buckets.
+     */
+    virtual NSImage *ProduceIcon(const std::string &_file_path, [[maybe_unused]] int _icon_px_size)
+    {
+        return ProduceIcon(_file_path);
+    }
 };
 
 } // namespace nc::vfsicon
