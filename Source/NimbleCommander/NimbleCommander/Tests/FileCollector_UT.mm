@@ -3134,3 +3134,140 @@ TEST_CASE(PREFIX "FileCollectorOverlay displays persistence warning banner for b
         [overlay teardownOverlay];
     }
 }
+
+TEST_CASE(PREFIX "FileCollectorStorage streaming yyjson parser handles multi-chunk files, escaping, key order, and "
+                 "malformed inputs")
+{
+    const TempTestDir tmp;
+
+    SECTION("Multi-chunk >4 MiB compact file with special escapes, CJK, duplicates, and roundtrip streaming save")
+    {
+        const auto json_path = tmp.directory / "multi_chunk.json";
+        // Build >4.5 MiB JSON so items straddle the 2 MiB streaming read buffer multiple times.
+        constexpr size_t kUniqueCount = 35'000;
+        {
+            std::ofstream ofs(json_path, std::ios::binary | std::ios::trunc);
+            REQUIRE(ofs.is_open());
+            // Put collections BEFORE version/active_id, and items BEFORE id/title, plus unknown nested fields.
+            ofs << R"({"unknown_meta":{"nested":[1,2,"}\"escaped\\"],"flag":true},"collections":[{)"
+                << R"("extra_col":[true,null,{"a":"b"}],"items":[)";
+            for( size_t i = 0; i < kUniqueCount; ++i ) {
+                if( i > 0 )
+                    ofs << ',';
+                ofs << R"({"added_at":)" << static_cast<int64_t>(1700000000 + i) << R"(,"size":)"
+                    << static_cast<uint64_t>(i * 1024ULL) << R"(,"is_dir":)" << ((i % 17 == 0) ? "true" : "false")
+                    << R"(,"unknown_item":{"k":"v"},"path":"/Volumes/Data/测试目录_)" << (i % 100)
+                    << R"(/file_\"quoted\"_\\slash\\_\t\n_)" << i << R"(.txt"})";
+            }
+            // Append duplicate entries across chunk boundary and duplicate key with different type ignored after first.
+            ofs << R"(,{"path":"/Volumes/Data/测试目录_0/file_\"quoted\"_\\slash\\_\t\n_0.txt","is_dir":false,"size":1,"added_at":1})";
+            ofs << R"(],"title":"  中文 \"Tab\" \\ 1  ","id":"tab-1"}],"active_id":"tab-1","version":1})";
+        }
+        REQUIRE(std::filesystem::file_size(json_path) > 4 * 1024 * 1024);
+
+        FileCollectorStorage loaded(json_path, "Default", false);
+        REQUIRE_FALSE(loaded.PersistenceIsBlocked());
+        const auto snap = loaded.ActiveCollectionSnapshot();
+        REQUIRE(snap != nullptr);
+        CHECK(snap->id == "tab-1");
+        CHECK(snap->title == "中文 \"Tab\" \\ 1");
+        REQUIRE(snap->items.size() == kUniqueCount);
+        CHECK(snap->items[0].path == "/Volumes/Data/测试目录_0/file_\"quoted\"_\\slash\\_\t\n_0.txt");
+        CHECK(snap->items[0].is_dir == true);
+        CHECK(snap->items[0].size == 0);
+        CHECK(snap->items[kUniqueCount - 1].size == (kUniqueCount - 1) * 1024ULL);
+        CHECK(snap->items[kUniqueCount - 1].added_at == static_cast<int64_t>(1700000000 + kUniqueCount - 1));
+
+        // Mutate once to exercise the 256 KiB streaming compact writer, then reload and verify exact fidelity.
+        const std::vector<CollectedItemInput> extra{
+            CollectedItemInput{.path = "/tmp/extra_\"quote\"_\x01_end.txt", .is_dir = false, .size = 77},
+        };
+        const auto res = loaded.AddItems("tab-1", extra);
+        CHECK(res.added_count == 1);
+        REQUIRE(loaded.FlushPersistence());
+
+        FileCollectorStorage reloaded(json_path, "Default", false);
+        REQUIRE_FALSE(reloaded.PersistenceIsBlocked());
+        const auto snap2 = reloaded.ActiveCollectionSnapshot();
+        REQUIRE(snap2 != nullptr);
+        REQUIRE(snap2->items.size() == kUniqueCount + 1);
+        CHECK(snap2->items.back().path == "/tmp/extra_\"quote\"_\x01_end.txt");
+        CHECK(snap2->items.back().size == 77);
+        CHECK(snap2->items[0].path == snap->items[0].path);
+        CHECK(snap2->items[kUniqueCount - 1].path == snap->items[kUniqueCount - 1].path);
+    }
+
+    SECTION("Strict RFC 8259 malformed inputs fail closed without overwriting file")
+    {
+        const std::vector<std::string> bad_payloads = {
+            "",
+            "\xEF\xBB\xBF{\"version\":1,\"active_id\":\"t1\",\"collections\":[{\"id\":\"t1\",\"title\":\"T\",\"items\":"
+            "[]}]}",
+            R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[]}]} trailing)",
+            R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[],}]})",
+            R"({"version":1.0,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[]}]})",
+            R"(/* comment */ {"version":1,"active_id":"t1","collections":[]})",
+            R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[{"path":"/a","size":-1}]}]})",
+            R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[{"path":"/a","added_at":18446744073709551615}]}]})",
+            R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[{"path":"/a","is_dir":"yes"}]}]})",
+            R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[{"path":"/a"}])",
+            R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[{"path":"/a","extra":[1,2,}]}]}]})",
+            R"({"version":1)",
+            R"({"version":1,"collections":[],"trailing_num":1)",
+            std::string{"{\"version\":1,\"active_id\":\"t1\",\"collections\":[{\"id\":\"t1\",\"title\":\"T\",\"items\":"
+                        "[{\"path\":\"/tmp/bad_\xE9.txt\"}]}]}"},
+        };
+        for( size_t idx = 0; idx < bad_payloads.size(); ++idx ) {
+            const auto p = tmp.directory / ("bad_" + std::to_string(idx) + ".json");
+            {
+                std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
+                ofs.write(bad_payloads[idx].data(), static_cast<std::streamsize>(bad_payloads[idx].size()));
+            }
+            FileCollectorStorage st(p, "Default", false);
+            CHECK(st.PersistenceIsBlocked());
+        }
+    }
+
+    SECTION("Invalid UTF-8 in memory refuses to overwrite valid on-disk file")
+    {
+        const auto json_path = tmp.directory / "utf8_guard.json";
+        {
+            FileCollectorStorage seed(json_path, "Default", false);
+            const std::vector<CollectedItemInput> valid_item{
+                CollectedItemInput{.path = "/tmp/valid_中文_😀.txt", .is_dir = false, .size = 42},
+            };
+            CHECK(seed.AddItems(seed.ActiveCollectionId(), valid_item).added_count == 1);
+            REQUIRE(seed.FlushPersistence());
+            CHECK_FALSE(seed.HasPersistenceFailure());
+        }
+
+        const std::vector<std::string> invalid_utf8_paths = {
+            std::string{"/tmp/latin1_caf\xE9.txt"},
+            std::string{"/tmp/overlong_\xC0\xAF.txt"},
+            std::string{"/tmp/surrogate_\xED\xA0\x80.txt"},
+            std::string{"/tmp/above_max_\xF4\x90\x80\x80.txt"},
+            std::string{"/tmp/truncated_\xE6\xB5"},
+            std::string{"/tmp/raw_\xFF.txt"},
+        };
+
+        for( const auto &bad_path : invalid_utf8_paths ) {
+            FileCollectorStorage st(json_path, "Default", false);
+            REQUIRE_FALSE(st.PersistenceIsBlocked());
+            const std::vector<CollectedItemInput> bad_item{
+                CollectedItemInput{.path = bad_path, .is_dir = false, .size = 1},
+            };
+            CHECK(st.AddItems(st.ActiveCollectionId(), bad_item).added_count == 1);
+            CHECK(st.HasPersistenceFailure());
+            CHECK_FALSE(st.FlushPersistence());
+
+            // On-disk file must remain completely intact and strictly reloadable.
+            FileCollectorStorage verify(json_path, "Default", false);
+            REQUIRE_FALSE(verify.PersistenceIsBlocked());
+            const auto snap = verify.ActiveCollectionSnapshot();
+            REQUIRE(snap != nullptr);
+            REQUIRE(snap->items.size() == 1);
+            CHECK(snap->items[0].path == "/tmp/valid_中文_😀.txt");
+            CHECK(snap->items[0].size == 42);
+        }
+    }
+}

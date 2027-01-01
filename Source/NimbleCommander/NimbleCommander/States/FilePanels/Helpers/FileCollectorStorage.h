@@ -27,9 +27,9 @@ struct CollectedItem {
     std::string path;      // Normalized absolute path (no trailing '/' except "/")
     std::string filename;  // Basename for display and filtering
     std::string directory; // Parent directory (always with trailing '/')
-    bool is_dir = false;
     uint64_t size = 0;
     int64_t added_at = 0;
+    bool is_dir = false;
     CollectedItemStatus status = CollectedItemStatus::Unknown;
 
     bool operator==(const CollectedItem &) const noexcept = default;
