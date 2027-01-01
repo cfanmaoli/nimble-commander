@@ -34,6 +34,8 @@ public:
 
     std::shared_ptr<VFSFile> Clone() const override;
 
+    [[nodiscard]] int NativeFD() const noexcept { return m_FD; }
+
 private:
     int m_FD{-1};
     unsigned long m_OpenFlags{0};

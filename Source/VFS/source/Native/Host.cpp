@@ -19,6 +19,7 @@
 #include "OpenDirectory.h"
 #include <Base/DispatchGroup.h>
 #include <Base/StackAllocator.h>
+#include <Base/UnorderedUtil.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/Tags.h>
 #include <sys/mount.h>
@@ -29,12 +30,14 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <algorithm>
 #include <deque>
 #include <list>
 #include <mutex>
 #include <optional>
+#include <pthread.h>
 #include <thread>
 #include <vector>
 
@@ -421,17 +424,69 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         UnregisterTickets(old_tickets);
     }
 
-    static bool TryFoldAsciiLower(const std::string_view _s, std::string &_out)
+    static constexpr unsigned char AsciiLower(const unsigned char _c) noexcept
     {
-        _out.clear();
-        _out.reserve(_s.size());
-        for( const char ch : _s ) {
-            const auto c = static_cast<unsigned char>(ch);
-            if( c >= 0x80 )
+        return (_c >= 'A' && _c <= 'Z') ? static_cast<unsigned char>(_c + ('a' - 'A')) : _c;
+    }
+
+    static bool IsAscii(const std::string_view _s) noexcept
+    {
+        unsigned char acc = 0;
+        for( const char ch : _s )
+            acc |= static_cast<unsigned char>(ch);
+        return (acc & 0x80u) == 0;
+    }
+
+    static bool AsciiCaseInsensitiveEqual(const std::string_view _a, const std::string_view _b) noexcept
+    {
+        if( _a.size() != _b.size() )
+            return false;
+        for( size_t i = 0, n = _a.size(); i != n; ++i ) {
+            if( AsciiLower(static_cast<unsigned char>(_a[i])) != AsciiLower(static_cast<unsigned char>(_b[i])) )
                 return false;
-            _out.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? (c - 'A' + 'a') : c));
         }
         return true;
+    }
+
+    struct AsciiCaseInsensitiveHashEqual {
+        using is_transparent = void;
+        using is_avalanching = void;
+
+        size_t operator()(const std::string_view _s) const noexcept
+        {
+            uint64_t h = 14695981039346656037ULL;
+            for( const char ch : _s ) {
+                h ^= AsciiLower(static_cast<unsigned char>(ch));
+                h *= 1099511628211ULL;
+            }
+            return ankerl::unordered_dense::hash<uint64_t>{}(h);
+        }
+
+        bool operator()(const std::string_view _a, const std::string_view _b) const noexcept
+        {
+            return AsciiCaseInsensitiveEqual(_a, _b);
+        }
+    };
+
+    static std::string FoldNonAsciiName(const std::string_view _utf8)
+    {
+        const base::CFString cf_str(_utf8);
+        if( !cf_str )
+            return std::string(_utf8);
+        CFMutableStringRef mut = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, *cf_str);
+        if( mut == nullptr )
+            return std::string(_utf8);
+        const auto release_mut = at_scope_end([mut] { CFRelease(mut); });
+        CFStringFold(mut, kCFCompareCaseInsensitive, nullptr);
+        CFStringNormalize(mut, kCFStringNormalizationFormD);
+        const CFIndex len = CFStringGetLength(mut);
+        const CFIndex max_utf8 = CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
+        std::string out(static_cast<size_t>(max_utf8), '\0');
+        if( CFStringGetCString(mut, out.data(), max_utf8, kCFStringEncodingUTF8) ) {
+            out.resize(std::strlen(out.c_str()));
+            return out;
+        }
+        return std::string(_utf8);
     }
 
     static std::optional<std::string> ReadCanonicalEntryName(const std::string &_full_path)
@@ -538,33 +593,71 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
 
         std::ranges::sort(dirty);
         dirty.erase(std::ranges::unique(dirty).begin(), dirty.end());
+        std::vector<std::string_view> dirty_list;
+        dirty_list.reserve(dirty.size());
         ankerl::unordered_dense::set<std::string_view> dirty_set;
-        dirty_set.reserve(dirty.size());
-        for( const auto &name : dirty )
+        for( const auto &name : dirty ) {
             if( !name.empty() && name != "." && name != ".." )
-                dirty_set.insert(name);
-        if( dirty_set.empty() ) {
+                dirty_list.emplace_back(name);
+        }
+        if( dirty_list.empty() ) {
             patch_resolved = true;
             return base;
+        }
+        if( dirty_list.size() > 4 ) {
+            dirty_set.reserve(dirty_list.size());
+            for( const std::string_view name : dirty_list )
+                dirty_set.insert(name);
         }
 
         const bool case_sensitive = ::pathconf(_directory.c_str(), _PC_CASE_SENSITIVE) != 0;
         ankerl::unordered_dense::set<std::string> targets_to_fetch;
-        targets_to_fetch.reserve(dirty_set.size());
-        ankerl::unordered_dense::set<std::string> folded_ascii_targets;
-        if( !case_sensitive )
-            folded_ascii_targets.reserve(dirty_set.size());
-        std::string tmp_lower;
+        targets_to_fetch.reserve(dirty_list.size());
+
+        std::vector<std::string> ascii_targets_small;
+        ankerl::unordered_dense::set<std::string, AsciiCaseInsensitiveHashEqual, AsciiCaseInsensitiveHashEqual>
+            ascii_targets_set;
+        ankerl::unordered_dense::set<std::string, UnorderedStringHashEqual, UnorderedStringHashEqual>
+            non_ascii_dirty_exact;
+        ankerl::unordered_dense::set<std::string, UnorderedStringHashEqual, UnorderedStringHashEqual>
+            non_ascii_dirty_folded;
+
+        const auto add_non_ascii_target = [&](const std::string_view _sv) {
+            non_ascii_dirty_exact.emplace(_sv);
+            non_ascii_dirty_folded.insert(FoldNonAsciiName(_sv));
+        };
+
+        const auto add_ascii_target = [&](const std::string_view _sv) {
+            if( ascii_targets_set.empty() ) {
+                for( const auto &existing : ascii_targets_small )
+                    if( AsciiCaseInsensitiveEqual(existing, _sv) )
+                        return;
+                if( ascii_targets_small.size() < 4 ) {
+                    ascii_targets_small.emplace_back(_sv);
+                    return;
+                }
+                ascii_targets_set.reserve(dirty_list.size() * 2);
+                for( auto &existing : ascii_targets_small )
+                    ascii_targets_set.insert(std::move(existing));
+                ascii_targets_small.clear();
+            }
+            ascii_targets_set.emplace(_sv);
+        };
+
         std::string full_path;
-        for( const std::string_view name : dirty_set ) {
+        for( const std::string_view name : dirty_list ) {
             if( !case_sensitive ) {
-                if( TryFoldAsciiLower(name, tmp_lower) )
-                    folded_ascii_targets.insert(tmp_lower);
+                if( IsAscii(name) )
+                    add_ascii_target(name);
+                else
+                    add_non_ascii_target(name);
                 full_path.assign(_directory);
                 full_path.append(name);
                 if( auto canonical = ReadCanonicalEntryName(full_path) ) {
-                    if( TryFoldAsciiLower(*canonical, tmp_lower) )
-                        folded_ascii_targets.insert(tmp_lower);
+                    if( IsAscii(*canonical) )
+                        add_ascii_target(*canonical);
+                    else
+                        add_non_ascii_target(*canonical);
                     targets_to_fetch.insert(std::move(*canonical));
                     continue;
                 }
@@ -598,31 +691,69 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         }
 
         std::vector<unsigned> removed;
-        removed.reserve(dirty_set.size());
-        for( unsigned i = 0, e = base->Count(); i != e; ++i ) {
-            const std::string_view fn = base->Filename(i);
-            bool match = dirty_set.contains(fn);
-            if( !match && !case_sensitive ) {
-                if( TryFoldAsciiLower(fn, tmp_lower) ) {
-                    match = folded_ascii_targets.contains(tmp_lower);
-                }
-                else if( base->HasInode(i) ) {
-                    if( const auto it = fetched_by_inode.find(base->Inode(i)); it != fetched_by_inode.end() ) {
-                        const CFStringRef base_cf = base->FilenameCF(i);
-                        for( const std::string &cand : it->second ) {
-                            if( const base::CFString cand_cf(cand);
-                                base_cf != nullptr && cand_cf &&
-                                CFStringCompare(base_cf, *cand_cf, kCFCompareCaseInsensitive | kCFCompareNonliteral) ==
-                                    kCFCompareEqualTo ) {
-                                match = true;
-                                break;
-                            }
+        removed.reserve(dirty_list.size());
+        const unsigned base_count = base->Count();
+        if( case_sensitive ) {
+            if( dirty_list.size() <= 4 ) {
+                for( unsigned i = 0; i != base_count; ++i ) {
+                    const std::string_view fn = base->Filename(i);
+                    for( const std::string_view d : dirty_list ) {
+                        if( fn == d ) {
+                            removed.push_back(i);
+                            break;
                         }
                     }
                 }
             }
-            if( match )
-                removed.push_back(i);
+            else {
+                for( unsigned i = 0; i != base_count; ++i ) {
+                    if( dirty_set.contains(base->Filename(i)) )
+                        removed.push_back(i);
+                }
+            }
+        }
+        else {
+            const bool use_small_ascii = ascii_targets_set.empty();
+            const bool has_non_ascii_dirty = !non_ascii_dirty_exact.empty();
+            const bool has_inode_targets = !fetched_by_inode.empty();
+            for( unsigned i = 0; i != base_count; ++i ) {
+                const std::string_view fn = base->Filename(i);
+                bool match = false;
+                if( use_small_ascii ) {
+                    for( const std::string &t : ascii_targets_small ) {
+                        if( AsciiCaseInsensitiveEqual(fn, t) ) {
+                            match = true;
+                            break;
+                        }
+                    }
+                }
+                else {
+                    match = ascii_targets_set.contains(fn);
+                }
+                if( !match && (has_non_ascii_dirty || has_inode_targets) && !IsAscii(fn) ) {
+                    if( has_non_ascii_dirty && (non_ascii_dirty_exact.contains(fn) ||
+                                                non_ascii_dirty_folded.contains(FoldNonAsciiName(fn))) ) {
+                        match = true;
+                    }
+                    else if( has_inode_targets && base->HasInode(i) ) {
+                        if( const auto it = fetched_by_inode.find(base->Inode(i)); it != fetched_by_inode.end() ) {
+                            const CFStringRef base_cf = base->FilenameCF(i);
+                            for( const std::string &cand : it->second ) {
+                                if( const base::CFString cand_cf(cand);
+                                    base_cf != nullptr && cand_cf &&
+                                    CFStringCompare(
+                                        base_cf, *cand_cf, kCFCompareCaseInsensitive | kCFCompareNonliteral) ==
+                                        kCFCompareEqualTo ) {
+                                    match = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if( match )
+                    removed.push_back(i);
+            }
         }
 
         if( removed.empty() && appended.empty() ) {
@@ -865,12 +996,9 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
     ListingInput listing_source;
     init_listing_source(listing_source);
 
-    // Both of these are only needed by the optional passes below - a million entries would
-    // otherwise cost 8MB each just to be thrown away.
+    // Only allocate per-entry dev_t when the optional display names pass is enabled.
     const bool want_display_names = (_flags & VFSFlags::F_LoadDisplayNames) != 0;
-    const bool want_ext_flags = want_display_names || ((_flags & VFSFlags::F_LoadTags) != 0);
-    std::vector<uint64_t> ext_flags; // store EF_xxx here
-    std::vector<dev_t> devs;         // store st_dev here, used by the display names pass
+    std::vector<dev_t> devs; // store st_dev here, used by the display names pass
     constexpr size_t initial_prealloc_size = 64;
     size_t allocated_size = 0;
     size_t total_emitted_entries = 0;
@@ -890,8 +1018,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
         listing_source.uids.resize(_sz);
         listing_source.gids.resize(_sz);
         listing_source.sizes.resize(_sz);
-        if( want_ext_flags )
-            ext_flags.resize(_sz);
+        listing_source.ResizeNoXAttrs(_sz);
         if( want_display_names )
             devs.resize(_sz);
         allocated_size = _sz;
@@ -1034,7 +1161,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
 
             // Fetch FinderTags if they were requested AND
             // if an entry doesn't have an EF_NO_XATTRS flag (to do less unnecessary syscalls).
-            if( chunk_tags_enabled && (ext_flags.empty() || !(ext_flags[n] & EF_NO_XATTRS)) ) {
+            if( chunk_tags_enabled && !listing_source.HasNoXAttrs(n) ) {
                 std::string full;
                 full.reserve(directory_path.size() + filename.size());
                 full.append(directory_path);
@@ -1113,9 +1240,8 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchDirectoryListingImpl(std::s
         listing_source.uids[_n] = _params.uid;
         listing_source.gids[_n] = _params.gid;
         listing_source.sizes[_n] = _params.size;
+        listing_source.SetNoXAttrs(_n, _params.no_xattrs && !S_ISLNK(_params.mode));
 
-        if( want_ext_flags )
-            ext_flags[_n] = _params.ext_flags;
         if( want_display_names )
             devs[_n] = _params.dev;
     };
@@ -1283,6 +1409,7 @@ std::expected<VFSListingPtr, Error> NativeHost::FetchSingleItemListing(std::stri
         listing_source.uids[0] = _params.uid;
         listing_source.gids[0] = _params.gid;
         listing_source.sizes[0] = _params.size;
+        listing_source.SetNoXAttrs(0, _params.no_xattrs && !S_ISLNK(_params.mode));
         if( _params.add_time >= 0 )
             listing_source.add_times.insert(0, _params.add_time);
 
@@ -1344,36 +1471,156 @@ std::expected<std::shared_ptr<VFSFile>, Error> NativeHost::CreateFile(std::strin
     return file;
 }
 
+struct DirSizeHardlinkDedup {
+    struct HardlinkKey {
+        dev_t dev = 0;
+        uint64_t file_id = 0;
+        bool operator==(const HardlinkKey &) const noexcept = default;
+    };
+    struct HardlinkHash {
+        using is_avalanching = void;
+        size_t operator()(const HardlinkKey &_k) const noexcept
+        {
+            const uint64_t h1 = ankerl::unordered_dense::hash<uint64_t>{}(static_cast<uint64_t>(_k.dev));
+            const uint64_t h2 = ankerl::unordered_dense::hash<uint64_t>{}(_k.file_id);
+            return static_cast<size_t>(h1 ^ (h2 * 0x9e3779b97f4a7c15ULL));
+        }
+    };
+
+    std::mutex mutex;
+    ankerl::unordered_dense::set<HardlinkKey, HardlinkHash> seen;
+
+    bool ShouldCount(const dev_t _dev, const uint64_t _file_id)
+    {
+        if( _file_id == 0 )
+            return true;
+        const std::lock_guard lock{mutex};
+        return seen.emplace(HardlinkKey{.dev = _dev, .file_id = _file_id}).second;
+    }
+};
+
 static std::expected<void, Error> CalculateDirectoriesSizesHelper(std::string &_path,
                                                                   std::atomic_bool &_iscancelling,
                                                                   const VFSCancelChecker &_checker,
-                                                                  dispatch_queue &_stat_queue,
+                                                                  DirSizeHardlinkDedup &_hardlinks,
                                                                   std::atomic_uint64_t &_size_stock)
 {
-    if( _checker && _checker() ) {
-        _iscancelling = true;
+    if( _iscancelling.load(std::memory_order_relaxed) || (_checker && _checker()) ) {
+        _iscancelling.store(true, std::memory_order_relaxed);
         return std::unexpected(nc::Error{nc::Error::POSIX, ECANCELED});
     }
 
     auto &io = routedio::RoutedIO::InterfaceForAccess(_path.c_str(), R_OK);
+    const bool routed = io.isrouted();
 
-    const auto dirp = io.opendir(_path.c_str());
+    DIR *dirp = io.opendir(_path.c_str());
     if( dirp == nullptr )
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
     const size_t base_len = _path.size();
-    const auto cleanup_dir = at_scope_end([&] {
-        io.closedir(dirp);
-        _path.resize(base_len);
+    const auto restore_path = at_scope_end([&] { _path.resize(base_len); });
+    const auto close_dir_if_open = at_scope_end([&] {
+        if( dirp != nullptr ) {
+            io.closedir(dirp);
+            dirp = nullptr;
+        }
     });
 
     if( _path.empty() || _path.back() != '/' )
         _path.push_back('/');
     const size_t prefix_len = _path.size();
+    const int dfd = !routed ? ::dirfd(dirp) : -1;
+
+    constexpr size_t kBatchSize = 2048;
+    constexpr size_t kParallelThreshold = 64;
+    const unsigned worker_count = std::min<unsigned>(8u, std::max<unsigned>(1u, std::thread::hardware_concurrency()));
+
+    std::vector<std::string> subdirs;
+    std::vector<std::string> batch_names;
+    std::vector<uint8_t> batch_types;
+    std::vector<struct ::stat> batch_stats;
+    std::vector<uint8_t> batch_ok;
+
+    const auto flush_batch = [&]() -> bool {
+        const size_t n = batch_names.size();
+        if( n == 0 )
+            return true;
+        batch_stats.resize(n);
+        batch_ok.assign(n, 0);
+
+        if( !routed && dfd >= 0 && n >= kParallelThreshold && worker_count > 1 ) {
+            const unsigned threads = std::min<unsigned>(worker_count, static_cast<unsigned>(n));
+            const size_t chunk = (n + threads - 1) / threads;
+            const nc::base::DispatchGroup group{nc::base::DispatchGroup::High};
+            for( unsigned t = 0; t != threads; ++t ) {
+                const size_t begin = static_cast<size_t>(t) * chunk;
+                const size_t end = std::min(n, begin + chunk);
+                if( begin >= end )
+                    break;
+                group.Run([&, begin, end] {
+                    for( size_t i = begin; i != end; ++i ) {
+                        if( _iscancelling.load(std::memory_order_relaxed) || (_checker && _checker()) ) {
+                            _iscancelling.store(true, std::memory_order_relaxed);
+                            return;
+                        }
+                        if( ::fstatat(dfd, batch_names[i].c_str(), &batch_stats[i], AT_SYMLINK_NOFOLLOW) == 0 )
+                            batch_ok[i] = 1;
+                    }
+                });
+            }
+            group.Wait();
+            if( _iscancelling.load(std::memory_order_relaxed) )
+                return false;
+        }
+        else if( !routed && dfd >= 0 ) {
+            for( size_t i = 0; i != n; ++i ) {
+                if( _iscancelling.load(std::memory_order_relaxed) || (_checker && _checker()) ) {
+                    _iscancelling.store(true, std::memory_order_relaxed);
+                    return false;
+                }
+                if( ::fstatat(dfd, batch_names[i].c_str(), &batch_stats[i], AT_SYMLINK_NOFOLLOW) == 0 )
+                    batch_ok[i] = 1;
+            }
+        }
+        else {
+            std::string entry_path;
+            entry_path.reserve(prefix_len + 64);
+            for( size_t i = 0; i != n; ++i ) {
+                if( _iscancelling.load(std::memory_order_relaxed) || (_checker && _checker()) ) {
+                    _iscancelling.store(true, std::memory_order_relaxed);
+                    return false;
+                }
+                entry_path.assign(_path.data(), prefix_len);
+                entry_path.append(batch_names[i]);
+                if( io.lstat(entry_path.c_str(), &batch_stats[i]) == 0 )
+                    batch_ok[i] = 1;
+            }
+        }
+
+        uint64_t local_size = 0;
+        for( size_t i = 0; i != n; ++i ) {
+            if( batch_ok[i] == 0 )
+                continue;
+            const struct ::stat &st = batch_stats[i];
+            if( batch_types[i] == DT_UNKNOWN && S_ISDIR(st.st_mode) ) {
+                subdirs.emplace_back(std::move(batch_names[i]));
+            }
+            else if( S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ) {
+                if( S_ISREG(st.st_mode) && st.st_nlink > 1 && !_hardlinks.ShouldCount(st.st_dev, st.st_ino) )
+                    continue;
+                local_size += static_cast<uint64_t>(std::max<off_t>(st.st_size, 0));
+            }
+        }
+        if( local_size > 0 )
+            _size_stock.fetch_add(local_size, std::memory_order_relaxed);
+        batch_names.clear();
+        batch_types.clear();
+        return true;
+    };
 
     dirent *entp = nullptr;
     while( (entp = io.readdir(dirp)) != nullptr ) {
-        if( _checker && _checker() ) {
-            _iscancelling = true;
+        if( _iscancelling.load(std::memory_order_relaxed) || (_checker && _checker()) ) {
+            _iscancelling.store(true, std::memory_order_relaxed);
             return {};
         }
 
@@ -1384,38 +1631,36 @@ static std::expected<void, Error> CalculateDirectoriesSizesHelper(std::string &_
         if( entp->d_namlen == 2 && entp->d_name[0] == '.' && entp->d_name[1] == '.' )
             continue;
 
-        _path.resize(prefix_len);
-        _path.append(entp->d_name, entp->d_namlen);
         if( entp->d_type == DT_DIR ) {
-            std::ignore = CalculateDirectoriesSizesHelper(_path, _iscancelling, _checker, _stat_queue, _size_stock);
-            if( _iscancelling )
-                return {};
+            subdirs.emplace_back(entp->d_name, entp->d_namlen);
         }
-        else if( entp->d_type == DT_REG || entp->d_type == DT_LNK ) {
-            std::string full_path = _path;
-            _stat_queue.async([&, full_path = std::move(full_path)] {
-                if( _iscancelling )
-                    return;
-
-                struct stat st{};
-                if( io.lstat(full_path.c_str(), &st) == 0 )
-                    _size_stock += static_cast<uint64_t>(std::max<off_t>(st.st_size, 0));
-            });
-        }
-        else if( entp->d_type == DT_UNKNOWN ) {
-            struct stat st{};
-            if( io.lstat(_path.c_str(), &st) == 0 ) {
-                if( S_ISDIR(st.st_mode) ) {
-                    std::ignore =
-                        CalculateDirectoriesSizesHelper(_path, _iscancelling, _checker, _stat_queue, _size_stock);
-                    if( _iscancelling )
-                        return {};
-                }
-                else if( S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ) {
-                    _size_stock += static_cast<uint64_t>(std::max<off_t>(st.st_size, 0));
-                }
+        else if( entp->d_type == DT_REG || entp->d_type == DT_LNK || entp->d_type == DT_UNKNOWN ) {
+            batch_names.emplace_back(entp->d_name, entp->d_namlen);
+            batch_types.push_back(entp->d_type);
+            if( batch_names.size() >= kBatchSize ) {
+                if( !flush_batch() )
+                    return {};
             }
         }
+    }
+
+    if( !flush_batch() )
+        return {};
+
+    // Close DIR* before recursing into subdirectories to bound open FDs to 1 per active traversal.
+    io.closedir(dirp);
+    dirp = nullptr;
+
+    for( const std::string &sub : subdirs ) {
+        if( _iscancelling.load(std::memory_order_relaxed) || (_checker && _checker()) ) {
+            _iscancelling.store(true, std::memory_order_relaxed);
+            return {};
+        }
+        _path.resize(prefix_len);
+        _path.append(sub);
+        std::ignore = CalculateDirectoriesSizesHelper(_path, _iscancelling, _checker, _hardlinks, _size_stock);
+        if( _iscancelling.load(std::memory_order_relaxed) )
+            return {};
     }
 
     return {};
@@ -1455,6 +1700,24 @@ static int OpenDirectoryLongPath(std::string_view _path) noexcept
     return cur;
 }
 
+static constexpr size_t kDirSizeBulkBufSize = size_t{256} * 1024;
+
+static char *AcquireDirSizeBulkScratchBuffer() noexcept
+{
+    static const pthread_key_t key = [] {
+        pthread_key_t k = 0;
+        pthread_key_create(&k, std::free);
+        return k;
+    }();
+    auto *buf = static_cast<char *>(pthread_getspecific(key));
+    if( buf == nullptr ) {
+        buf = static_cast<char *>(std::malloc(kDirSizeBulkBufSize));
+        if( buf != nullptr )
+            pthread_setspecific(key, buf);
+    }
+    return buf;
+}
+
 static std::optional<std::expected<uint64_t, Error>>
 TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChecker &_cancel_checker)
 {
@@ -1466,39 +1729,22 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
         return std::unexpected(nc::Error{nc::Error::POSIX, errno});
     }
 
+    char *const root_buf = AcquireDirSizeBulkScratchBuffer();
+    if( root_buf == nullptr ) {
+        ::close(root_fd);
+        return std::unexpected(nc::Error{nc::Error::POSIX, ENOMEM});
+    }
+
     attrlist al{};
     al.bitmapcount = ATTR_BIT_MAP_COUNT;
-    al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_OBJTYPE | ATTR_CMN_FILEID;
+    al.commonattr =
+        ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_FILEID;
     al.fileattr = ATTR_FILE_LINKCOUNT | ATTR_FILE_DATALENGTH;
     constexpr uint64_t bulk_opts = FSOPT_NOFOLLOW;
-    constexpr size_t kBulkBufSize = size_t{256} * 1024;
 
     std::atomic_bool cancelled{false};
     std::atomic_uint64_t total_size{0};
-
-    // Deduplicate hardlinks (nlink > 1) within the same traversal using (st_dev, file_id).
-    struct HardlinkKey {
-        dev_t dev = 0;
-        uint64_t file_id = 0;
-        bool operator==(const HardlinkKey &) const noexcept = default;
-    };
-    struct HardlinkHash {
-        using is_avalanching = void;
-        size_t operator()(const HardlinkKey &_k) const noexcept
-        {
-            const uint64_t h1 = ankerl::unordered_dense::hash<uint64_t>{}(static_cast<uint64_t>(_k.dev));
-            const uint64_t h2 = ankerl::unordered_dense::hash<uint64_t>{}(_k.file_id);
-            return static_cast<size_t>(h1 ^ (h2 * 0x9e3779b97f4a7c15ULL));
-        }
-    };
-    std::mutex hardlink_mutex;
-    ankerl::unordered_dense::set<HardlinkKey, HardlinkHash> seen_hardlinks;
-    auto should_count_hardlink = [&](dev_t _dev, uint64_t _file_id) -> bool {
-        if( _file_id == 0 )
-            return true;
-        const std::lock_guard lock{hardlink_mutex};
-        return seen_hardlinks.emplace(HardlinkKey{.dev = _dev, .file_id = _file_id}).second;
-    };
+    DirSizeHardlinkDedup hardlinks;
 
     auto is_bulk_fallback_errno = [](int _err) noexcept {
         return _err == ENOTSUP || _err == EOPNOTSUPP || _err == ENOSYS || _err == EINVAL || _err == EACCES ||
@@ -1507,10 +1753,20 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
 
     auto scan_opened_dir = [&](int _dir_fd,
                                const std::string &_dir_path,
-                               std::vector<char> &_buf,
+                               char *_buf,
+                               const size_t _buf_size,
                                std::vector<std::string> &_subdirs) -> int {
-        struct stat dir_st{};
-        const dev_t dir_dev = (::fstat(_dir_fd, &dir_st) == 0) ? dir_st.st_dev : 0;
+        // Lazily populate dir_dev via fstat() only if the filesystem omits ATTR_CMN_DEVID AND we see a hardlink.
+        std::optional<dev_t> lazy_dir_dev;
+        const auto resolve_dev = [&](const bool _has_dev, const dev_t _entry_dev) -> dev_t {
+            if( _has_dev )
+                return _entry_dev;
+            if( !lazy_dir_dev ) {
+                struct stat dir_st{};
+                lazy_dir_dev = (::fstat(_dir_fd, &dir_st) == 0) ? dir_st.st_dev : dev_t{0};
+            }
+            return *lazy_dir_dev;
+        };
 
         std::string prefix = _dir_path;
         if( prefix.empty() || prefix.back() != '/' )
@@ -1523,7 +1779,7 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
                 cancelled.store(true, std::memory_order_relaxed);
                 break;
             }
-            const int count = ::getattrlistbulk(_dir_fd, &al, _buf.data(), _buf.size(), bulk_opts);
+            const int count = ::getattrlistbulk(_dir_fd, &al, _buf, _buf_size, bulk_opts);
             if( count < 0 ) {
                 const int err = errno;
                 if( err == EINTR )
@@ -1536,7 +1792,7 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
             if( count == 0 )
                 break;
 
-            nc::base::BulkAttrBatch batch{_buf.data(), _buf.size(), count};
+            nc::base::BulkAttrBatch batch{_buf, _buf_size, count};
             nc::base::BulkAttrEntry entry;
             while( batch.Next(entry) ) {
                 if( entry.ReadError() != 0 )
@@ -1548,6 +1804,14 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
 
                 if( name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')) )
                     continue;
+
+                dev_t entry_dev = 0;
+                bool has_dev = false;
+                if( entry.HasCommon(ATTR_CMN_DEVID) ) {
+                    if( !entry.Read(entry_dev) )
+                        continue;
+                    has_dev = true;
+                }
 
                 fsobj_type_t obj_type = VNON;
                 if( entry.HasCommon(ATTR_CMN_OBJTYPE) && !entry.Read(obj_type) )
@@ -1576,14 +1840,15 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
                 }
                 else if( obj_type == VREG || obj_type == VLNK ) {
                     if( has_data_len && data_len >= 0 ) {
-                        if( obj_type == VREG && link_count > 1 && !should_count_hardlink(dir_dev, file_id) )
+                        if( obj_type == VREG && link_count > 1 &&
+                            !hardlinks.ShouldCount(resolve_dev(has_dev, entry_dev), file_id) )
                             continue;
                         local_size += static_cast<uint64_t>(data_len);
                     }
                     else {
                         struct stat st{};
                         if( ::fstatat(_dir_fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 ) {
-                            if( S_ISREG(st.st_mode) && st.st_nlink > 1 && !should_count_hardlink(st.st_dev, st.st_ino) )
+                            if( S_ISREG(st.st_mode) && st.st_nlink > 1 && !hardlinks.ShouldCount(st.st_dev, st.st_ino) )
                                 continue;
                             local_size += static_cast<uint64_t>(std::max<off_t>(st.st_size, 0));
                         }
@@ -1598,7 +1863,7 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
                             _subdirs.emplace_back(std::move(sub));
                         }
                         else if( S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ) {
-                            if( S_ISREG(st.st_mode) && st.st_nlink > 1 && !should_count_hardlink(st.st_dev, st.st_ino) )
+                            if( S_ISREG(st.st_mode) && st.st_nlink > 1 && !hardlinks.ShouldCount(st.st_dev, st.st_ino) )
                                 continue;
                             local_size += static_cast<uint64_t>(std::max<off_t>(st.st_size, 0));
                         }
@@ -1611,22 +1876,19 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
         return 0;
     };
 
-    std::vector<char> root_buf(kBulkBufSize);
     std::vector<std::string> initial_subdirs;
-    const int probe_err = scan_opened_dir(root_fd, root_dir, root_buf, initial_subdirs);
+    const int probe_err = scan_opened_dir(root_fd, root_dir, root_buf, kDirSizeBulkBufSize, initial_subdirs);
     ::close(root_fd);
     if( probe_err != 0 )
-        return std::nullopt; // Fall back to RoutedIO / opendir+lstat helper
+        return std::nullopt; // Fall back to RoutedIO / opendir+fstatat helper
     if( cancelled.load(std::memory_order_relaxed) || (_cancel_checker && _cancel_checker()) )
         return std::unexpected(nc::Error{nc::Error::POSIX, ECANCELED});
     if( initial_subdirs.empty() )
         return total_size.load(std::memory_order_relaxed);
 
     auto fallback_scan_subtree = [&](std::string _sub_path) {
-        dispatch_queue stat_queue("VFSNativeHost.CalculateDirectoriesSizes.SubFallback");
         std::atomic_uint64_t sub_size{0};
-        std::ignore = CalculateDirectoriesSizesHelper(_sub_path, cancelled, _cancel_checker, stat_queue, sub_size);
-        stat_queue.sync([] {});
+        std::ignore = CalculateDirectoriesSizesHelper(_sub_path, cancelled, _cancel_checker, hardlinks, sub_size);
         if( const uint64_t sz = sub_size.load(std::memory_order_relaxed); sz > 0 )
             total_size.fetch_add(sz, std::memory_order_relaxed);
     };
@@ -1637,27 +1899,57 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
                                       std::make_move_iterator(initial_subdirs.end()));
     size_t active_workers = 0;
 
-    const unsigned worker_count = std::min<unsigned>(8u, std::max(1u, std::thread::hardware_concurrency()));
+    constexpr size_t kMaxWorkers = 8;
+    const size_t hw_workers = std::min<size_t>(kMaxWorkers, std::max<size_t>(1, std::thread::hardware_concurrency()));
+    const size_t worker_count = std::min<size_t>(hw_workers, dir_queue.size());
 
     auto worker_fn = [&] {
-        std::vector<char> buf(kBulkBufSize);
+        char *const buf = AcquireDirSizeBulkScratchBuffer();
         std::vector<std::string> subdirs;
-        while( true ) {
-            std::string next_dir;
-            {
-                std::unique_lock lock{queue_mutex};
-                queue_cv.wait(lock, [&] {
-                    return cancelled.load(std::memory_order_relaxed) || !dir_queue.empty() || active_workers == 0;
-                });
-                if( cancelled.load(std::memory_order_relaxed) || dir_queue.empty() ) {
-                    lock.unlock();
-                    queue_cv.notify_all();
-                    return;
+        std::string next_dir;
+        bool is_active = false;
+
+        const auto pop_next_locked = [&](std::unique_lock<std::mutex> &_lock) -> bool {
+            if( is_active ) {
+                if( !cancelled.load(std::memory_order_relaxed) && !dir_queue.empty() ) {
+                    next_dir = std::move(dir_queue.back());
+                    dir_queue.pop_back();
+                    return true;
                 }
-                // LIFO pop keeps traversal depth-first so dir_queue memory stays O(depth * fanout)
-                next_dir = std::move(dir_queue.back());
-                dir_queue.pop_back();
-                ++active_workers;
+                --active_workers;
+                is_active = false;
+            }
+            queue_cv.wait(_lock, [&] {
+                return cancelled.load(std::memory_order_relaxed) || !dir_queue.empty() || active_workers == 0;
+            });
+            if( cancelled.load(std::memory_order_relaxed) || dir_queue.empty() ) {
+                _lock.unlock();
+                queue_cv.notify_all();
+                return false;
+            }
+            // LIFO pop keeps traversal depth-first so dir_queue memory stays O(depth * fanout)
+            next_dir = std::move(dir_queue.back());
+            dir_queue.pop_back();
+            ++active_workers;
+            is_active = true;
+            return true;
+        };
+
+        {
+            std::unique_lock lock{queue_mutex};
+            if( !pop_next_locked(lock) )
+                return;
+        }
+
+        while( true ) {
+            if( cancelled.load(std::memory_order_relaxed) || (_cancel_checker && _cancel_checker()) ) {
+                cancelled.store(true, std::memory_order_relaxed);
+                {
+                    const std::lock_guard lock{queue_mutex};
+                    --active_workers;
+                }
+                queue_cv.notify_all();
+                return;
             }
 
             subdirs.clear();
@@ -1668,40 +1960,65 @@ TryCalculateDirectorySizeBulkParallel(std::string_view _path, const VFSCancelChe
                 open_err = (fd < 0) ? errno : 0;
             } while( fd < 0 && open_err == EINTR );
             if( fd >= 0 ) {
-                const int sub_err = scan_opened_dir(fd, next_dir, buf, subdirs);
-                ::close(fd);
-                if( sub_err != 0 && !cancelled.load(std::memory_order_relaxed) )
+                if( buf != nullptr ) {
+                    const int sub_err = scan_opened_dir(fd, next_dir, buf, kDirSizeBulkBufSize, subdirs);
+                    ::close(fd);
+                    if( sub_err != 0 && !cancelled.load(std::memory_order_relaxed) )
+                        fallback_scan_subtree(next_dir);
+                }
+                else {
+                    ::close(fd);
                     fallback_scan_subtree(next_dir);
+                }
             }
             else if( open_err == EMFILE || open_err == ENFILE ||
                      ((open_err == EACCES || open_err == EPERM) && routedio::RoutedIO::Instance().Enabled()) ) {
                 fallback_scan_subtree(next_dir);
             }
 
-            {
-                const std::lock_guard lock{queue_mutex};
-                if( !cancelled.load(std::memory_order_relaxed) && !subdirs.empty() ) {
+            if( cancelled.load(std::memory_order_relaxed) ) {
+                {
+                    const std::lock_guard lock{queue_mutex};
+                    --active_workers;
+                }
+                queue_cv.notify_all();
+                return;
+            }
+
+            if( subdirs.size() == 1 ) {
+                // Fast local descent with zero mutex/condvar traffic.
+                next_dir = std::move(subdirs[0]);
+                continue;
+            }
+
+            if( subdirs.size() > 1 ) {
+                // Keep one subdir locally and publish the rest under a single lock acquisition.
+                next_dir = std::move(subdirs.back());
+                subdirs.pop_back();
+                const size_t pushed = subdirs.size();
+                {
+                    const std::lock_guard lock{queue_mutex};
                     for( auto &sub : subdirs )
                         dir_queue.emplace_back(std::move(sub));
                 }
-                --active_workers;
-            }
-            if( cancelled.load(std::memory_order_relaxed) || subdirs.size() > 1 )
-                queue_cv.notify_all();
-            else if( subdirs.size() == 1 )
-                queue_cv.notify_one();
-            else {
-                const std::lock_guard lock{queue_mutex};
-                if( dir_queue.empty() && active_workers == 0 )
+                if( pushed == 1 )
+                    queue_cv.notify_one();
+                else
                     queue_cv.notify_all();
+                continue;
             }
+
+            // Leaf directory: fused pop / completion check under a single queue_mutex acquisition.
+            std::unique_lock lock{queue_mutex};
+            if( !pop_next_locked(lock) )
+                return;
         }
     };
 
     std::vector<std::thread> threads;
     if( worker_count > 1 ) {
         threads.reserve(worker_count - 1);
-        for( unsigned i = 1; i < worker_count; ++i )
+        for( size_t i = 1; i < worker_count; ++i )
             threads.emplace_back(worker_fn);
     }
     worker_fn();
@@ -1729,18 +2046,16 @@ std::expected<uint64_t, Error> NativeHost::CalculateDirectorySize(std::string_vi
     std::string path(_path);
     path.reserve(_path.size() + 256);
 
-    dispatch_queue stat_queue("VFSNativeHost.CalculateDirectoriesSizes");
-
+    DirSizeHardlinkDedup hardlinks;
     std::atomic_uint64_t size{0};
     const std::expected<void, Error> result =
-        CalculateDirectoriesSizesHelper(path, iscancelling, _cancel_checker, stat_queue, size);
-    stat_queue.sync([] {});
+        CalculateDirectoriesSizesHelper(path, iscancelling, _cancel_checker, hardlinks, size);
     if( !result )
         return std::unexpected(result.error());
-    if( iscancelling || (_cancel_checker && _cancel_checker()) )
+    if( iscancelling.load(std::memory_order_relaxed) || (_cancel_checker && _cancel_checker()) )
         return std::unexpected(nc::Error{nc::Error::POSIX, ECANCELED});
 
-    return size.load();
+    return size.load(std::memory_order_relaxed);
 }
 
 bool NativeHost::IsDirectoryChangeObservationAvailable(std::string_view _path)

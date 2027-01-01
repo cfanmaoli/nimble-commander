@@ -60,129 +60,167 @@ static int LStatByPath(nc::routedio::PosixIOInterface &_io, const char *_path, c
     params.dev = stat_buffer.st_dev;
     params.inode = stat_buffer.st_ino;
     params.flags = stat_buffer.st_flags;
+    params.ext_flags = 0;
     params.size = stat_buffer.st_size;
+    params.no_xattrs = false;
 
     _cb_param(params);
 
     return 0;
 }
 
-int Fetching::ReadSingleEntryAttributesByFD(const int _fd, const Callback &_cb_param)
-{
-    struct Attrs {
-        uint32_t length;
-        attribute_set_t returned;
-        dev_t dev;
-        fsobj_type_t obj_type;
-        struct timespec crt_time;
-        struct timespec mod_time;
-        struct timespec chg_time;
-        struct timespec acc_time;
-        uid_t uid;
-        gid_t gid;
-        u_int32_t access;
-        u_int32_t flags;
-        u_int64_t inode;
-        struct timespec add_time;
-        off_t file_size;
-        uint64_t ext_flags;
-    } __attribute__((aligned(4), packed)) attrs;
+namespace {
 
-    attrlist attr_list;
-    memset(&attr_list, 0, sizeof(attr_list));
+struct SingleEntryAttrs {
+    uint32_t length;
+    attribute_set_t returned;
+    dev_t dev;
+    fsobj_type_t obj_type;
+    struct timespec crt_time;
+    struct timespec mod_time;
+    struct timespec chg_time;
+    struct timespec acc_time;
+    uid_t uid;
+    gid_t gid;
+    u_int32_t access;
+    u_int32_t flags;
+    u_int64_t inode;
+    struct timespec add_time;
+    off_t file_size;
+    uint64_t ext_flags;
+} __attribute__((aligned(4), packed));
+
+attrlist MakeSingleEntryAttrList() noexcept
+{
+    attrlist attr_list{};
     attr_list.bitmapcount = ATTR_BIT_MAP_COUNT;
     attr_list.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_CRTIME |
                            ATTR_CMN_MODTIME | ATTR_CMN_CHGTIME | ATTR_CMN_ACCTIME | ATTR_CMN_OWNERID | ATTR_CMN_GRPID |
                            ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_FILEID | ATTR_CMN_ADDEDTIME;
     attr_list.fileattr = ATTR_FILE_DATALENGTH;
     attr_list.forkattr = ATTR_CMNEXT_EXT_FLAGS;
+    return attr_list;
+}
 
+void ParseSingleEntryAttrs(const SingleEntryAttrs &_attrs, Fetching::CallbackParams &_params) noexcept
+{
+    _params = Fetching::CallbackParams{};
+    _params.filename = "";
+
+    const char *field = reinterpret_cast<const char *>(&_attrs.dev);
+    if( _attrs.returned.commonattr & ATTR_CMN_DEVID ) {
+        std::memcpy(&_params.dev, field, sizeof(dev_t));
+        field += sizeof(dev_t);
+    }
+
+    _params.mode = 0;
+    if( _attrs.returned.commonattr & ATTR_CMN_OBJTYPE ) {
+        fsobj_type_t obj_type = VNON;
+        std::memcpy(&obj_type, field, sizeof(fsobj_type_t));
+        _params.mode = VNodeToUnixMode(obj_type);
+        field += sizeof(fsobj_type_t);
+    }
+
+    if( _attrs.returned.commonattr & ATTR_CMN_CRTIME ) {
+        struct timespec ts{};
+        std::memcpy(&ts, field, sizeof(struct timespec));
+        _params.crt_time = ts.tv_sec;
+        field += sizeof(struct timespec);
+    }
+
+    if( _attrs.returned.commonattr & ATTR_CMN_MODTIME ) {
+        struct timespec ts{};
+        std::memcpy(&ts, field, sizeof(struct timespec));
+        _params.mod_time = ts.tv_sec;
+        field += sizeof(struct timespec);
+    }
+
+    if( _attrs.returned.commonattr & ATTR_CMN_CHGTIME ) {
+        struct timespec ts{};
+        std::memcpy(&ts, field, sizeof(struct timespec));
+        _params.chg_time = ts.tv_sec;
+        field += sizeof(struct timespec);
+    }
+
+    if( _attrs.returned.commonattr & ATTR_CMN_ACCTIME ) {
+        struct timespec ts{};
+        std::memcpy(&ts, field, sizeof(struct timespec));
+        _params.acc_time = ts.tv_sec;
+        field += sizeof(struct timespec);
+    }
+
+    if( _attrs.returned.commonattr & ATTR_CMN_OWNERID ) {
+        std::memcpy(&_params.uid, field, sizeof(uid_t));
+        field += sizeof(uid_t);
+    }
+
+    if( _attrs.returned.commonattr & ATTR_CMN_GRPID ) {
+        std::memcpy(&_params.gid, field, sizeof(gid_t));
+        field += sizeof(gid_t);
+    }
+
+    if( _attrs.returned.commonattr & ATTR_CMN_ACCESSMASK ) {
+        u_int32_t access = 0;
+        std::memcpy(&access, field, sizeof(u_int32_t));
+        _params.mode |= access & (~S_IFMT);
+        field += sizeof(u_int32_t);
+    }
+
+    if( _attrs.returned.commonattr & ATTR_CMN_FLAGS ) {
+        std::memcpy(&_params.flags, field, sizeof(u_int32_t));
+        field += sizeof(u_int32_t);
+    }
+
+    if( _attrs.returned.commonattr & ATTR_CMN_FILEID ) {
+        std::memcpy(&_params.inode, field, sizeof(u_int64_t));
+        field += sizeof(u_int64_t);
+    }
+
+    if( _attrs.returned.commonattr & ATTR_CMN_ADDEDTIME ) {
+        struct timespec ts{};
+        std::memcpy(&ts, field, sizeof(struct timespec));
+        _params.add_time = ts.tv_sec;
+        field += sizeof(struct timespec);
+    }
+    else {
+        _params.add_time = -1;
+    }
+
+    if( _attrs.returned.fileattr & ATTR_FILE_DATALENGTH ) {
+        off_t file_size = 0;
+        std::memcpy(&file_size, field, sizeof(off_t));
+        _params.size = file_size;
+        field += sizeof(off_t);
+    }
+    else {
+        _params.size = -1;
+    }
+
+    if( _attrs.returned.forkattr & ATTR_CMNEXT_EXT_FLAGS ) {
+        std::memcpy(&_params.ext_flags, field, sizeof(uint64_t));
+        field += sizeof(uint64_t);
+        _params.no_xattrs = (_params.ext_flags & EF_NO_XATTRS) != 0;
+    }
+    else {
+        _params.ext_flags = 0;
+        _params.no_xattrs = false;
+    }
+}
+
+} // namespace
+
+int Fetching::ReadSingleEntryAttributesByFD(const int _fd, const Callback &_cb_param)
+{
+    SingleEntryAttrs attrs{};
+    attrlist attr_list = MakeSingleEntryAttrList();
     constexpr uint64_t options = FSOPT_ATTR_CMN_EXTENDED;
 
     if( fgetattrlist(_fd, &attr_list, &attrs, sizeof(attrs), options) != 0 )
         return errno;
 
     CallbackParams params;
-    params.filename = "";
-
-    const char *field = reinterpret_cast<const char *>(&attrs.dev);
-    if( attrs.returned.commonattr & ATTR_CMN_DEVID ) {
-        params.dev = *reinterpret_cast<const dev_t *>(field);
-        field += sizeof(dev_t);
-    }
-
-    params.mode = 0;
-    if( attrs.returned.commonattr & ATTR_CMN_OBJTYPE ) {
-        params.mode = VNodeToUnixMode(*reinterpret_cast<const fsobj_type_t *>(field));
-        field += sizeof(fsobj_type_t);
-    }
-
-    if( attrs.returned.commonattr & ATTR_CMN_CRTIME ) {
-        params.crt_time = reinterpret_cast<const struct timespec *>(field)->tv_sec;
-        field += sizeof(struct timespec);
-    }
-
-    if( attrs.returned.commonattr & ATTR_CMN_MODTIME ) {
-        params.mod_time = reinterpret_cast<const struct timespec *>(field)->tv_sec;
-        field += sizeof(struct timespec);
-    }
-
-    if( attrs.returned.commonattr & ATTR_CMN_CHGTIME ) {
-        params.chg_time = reinterpret_cast<const struct timespec *>(field)->tv_sec;
-        field += sizeof(struct timespec);
-    }
-
-    if( attrs.returned.commonattr & ATTR_CMN_ACCTIME ) {
-        params.acc_time = reinterpret_cast<const struct timespec *>(field)->tv_sec;
-        field += sizeof(struct timespec);
-    }
-
-    if( attrs.returned.commonattr & ATTR_CMN_OWNERID ) {
-        params.uid = *reinterpret_cast<const uid_t *>(field);
-        field += sizeof(uid_t);
-    }
-
-    if( attrs.returned.commonattr & ATTR_CMN_GRPID ) {
-        params.gid = *reinterpret_cast<const gid_t *>(field);
-        field += sizeof(gid_t);
-    }
-
-    if( attrs.returned.commonattr & ATTR_CMN_ACCESSMASK ) {
-        params.mode |= *reinterpret_cast<const u_int32_t *>(field) & (~S_IFMT);
-        field += sizeof(u_int32_t);
-    }
-
-    if( attrs.returned.commonattr & ATTR_CMN_FLAGS ) {
-        params.flags = *reinterpret_cast<const u_int32_t *>(field);
-        field += sizeof(u_int32_t);
-    }
-
-    if( attrs.returned.commonattr & ATTR_CMN_FILEID ) {
-        params.inode = *reinterpret_cast<const u_int64_t *>(field);
-        field += sizeof(u_int64_t);
-    }
-
-    if( attrs.returned.commonattr & ATTR_CMN_ADDEDTIME ) {
-        params.add_time = reinterpret_cast<const struct timespec *>(field)->tv_sec;
-        field += sizeof(struct timespec);
-    }
-    else
-        params.add_time = -1;
-
-    if( attrs.returned.fileattr & ATTR_FILE_DATALENGTH ) {
-        params.size = *reinterpret_cast<const off_t *>(field);
-        field += sizeof(off_t);
-    }
-    else
-        params.size = -1;
-
-    if( attrs.returned.forkattr & ATTR_CMNEXT_EXT_FLAGS ) {
-        params.ext_flags = *reinterpret_cast<const uint64_t *>(field);
-        field += sizeof(uint64_t);
-    }
-
+    ParseSingleEntryAttrs(attrs, params);
     _cb_param(params);
-
     return 0;
 }
 
@@ -192,6 +230,27 @@ int Fetching::ReadSingleEntryAttributesByPath(nc::routedio::PosixIOInterface &_i
 {
     StackAllocator alloc;
     const std::pmr::string path(_path, &alloc);
+
+    // Direct non-routed path: a single getattrlist() replaces open + fgetattrlist + close
+    // (and handles symlinks natively via FSOPT_NOFOLLOW without an ELOOP round-trip).
+    // Custom PosixIOInterface mocks/routed interfaces still go through _io.open()/_io.lstat().
+    const bool direct_syscall =
+        &_io == &nc::routedio::RoutedIO::Direct || (!_io.isrouted() && &_io == &nc::routedio::RoutedIO::Default);
+    if( direct_syscall ) {
+        SingleEntryAttrs attrs{};
+        attrlist attr_list = MakeSingleEntryAttrList();
+        constexpr uint64_t options = FSOPT_NOFOLLOW | FSOPT_ATTR_CMN_EXTENDED;
+        if( ::getattrlist(path.c_str(), &attr_list, &attrs, sizeof(attrs), options) == 0 ) {
+            CallbackParams params;
+            ParseSingleEntryAttrs(attrs, params);
+            _cb_param(params);
+            return 0;
+        }
+        const int err = errno;
+        if( err == ENOTSUP || err == EOPNOTSUPP || err == ENOSYS || err == EINVAL )
+            return LStatByPath(_io, path.c_str(), _cb_param);
+        return err;
+    }
 
     const int fd = _io.open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if( fd < 0 ) {
@@ -328,6 +387,7 @@ int Fetching::ReadDirAttributesStat(const int _dir_fd,
             params.flags = stat_buffer.st_flags;
             params.ext_flags = 0;
             params.size = S_ISDIR(stat_buffer.st_mode) ? -1 : stat_buffer.st_size;
+            params.no_xattrs = false;
             _cb_param(params);
             ++delivered_now;
         }
@@ -552,9 +612,11 @@ int Fetching::ReadDirAttributesBulk(routedio::PosixIOInterface &_io,
             if( entry.HasFork(ATTR_CMNEXT_EXT_FLAGS) ) {
                 if( !entry.Read(params.ext_flags) )
                     continue;
+                params.no_xattrs = (params.ext_flags & EF_NO_XATTRS) != 0;
             }
             else {
                 params.ext_flags = 0;
+                params.no_xattrs = false;
             }
 
             _cb_param(params);

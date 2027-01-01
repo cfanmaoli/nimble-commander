@@ -21,6 +21,7 @@ public:
     bool IsOpened() const override;
     std::expected<void, Error> Close() override;
     std::expected<size_t, Error> Read(void *_buf, size_t _size) override;
+    std::expected<size_t, Error> ReadAt(off_t _pos, void *_buf, size_t _size) override;
     std::expected<size_t, Error> Write(const void *_buf, size_t _size) override;
     std::expected<uint64_t, Error> Seek(off_t _off, int _basis) override;
     ReadParadigm GetReadParadigm() const override;
@@ -36,14 +37,22 @@ private:
     enum class Mode : uint8_t {
         None,
         ArchiveRead,
+        DirectZipStore,
+        DirectZipDeflate,
+        DirectTar,
         StagedRead,
         StagedWrite,
     };
+
+    struct DirectZipState;
 
     void DiscardStagedWrite() noexcept;
 
     Mode m_Mode = Mode::None;
     std::unique_ptr<State> m_State;
+    std::unique_ptr<DirectZipState> m_DirectZip;
+    VFSFilePtr m_DirectTarBacking;
+    uint64_t m_DirectTarOffset = 0;
     std::vector<AppleDoubleEA> m_EA;
     int m_StagingFD = -1;
     std::string m_StagingPath;

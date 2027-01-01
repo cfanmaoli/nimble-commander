@@ -486,6 +486,253 @@ TEST_CASE(PREFIX "ProduceUpdatedTemporaryPanelListing reflects in-place renamed 
     CHECK(updated->Filename(1) == "b.txt");
 }
 
+TEST_CASE(PREFIX "Indexed directory table deduplicates paths, validates inputs, and reduces memory footprint")
+{
+    constexpr unsigned kItems = 2000;
+    const std::string dir_a = "/Users/example/Projects/VeryLongDirectoryPathAlpha/";
+    const std::string dir_b = "/Users/example/Projects/VeryLongDirectoryPathBeta/";
+
+    ListingInput indexed;
+    indexed.hosts.insert(0, TestEnv().vfs_native);
+    indexed.directory_table = {dir_a, dir_b};
+    indexed.directory_indices.reserve(kItems);
+    indexed.unix_modes.resize(kItems, S_IFREG | 0644);
+    indexed.unix_types.resize(kItems, DT_REG);
+    indexed.ResizeNoXAttrs(kItems);
+    for( unsigned i = 0; i != kItems; ++i ) {
+        indexed.AppendArenaFilename("file_" + std::to_string(i) + ".txt");
+        indexed.directory_indices.push_back(i % 2);
+        indexed.SetNoXAttrs(i, (i % 3) == 0);
+    }
+
+    // Slicing via MakeListingInputRange preserves indexed directories and no_xattrs bits cleanly.
+    const auto slice = MakeListingInputRange(indexed, 10, 35);
+    REQUIRE(slice.HasIndexedDirectories());
+    REQUIRE(slice.ItemCount() == 25);
+    const auto sliced_listing = Listing::Build(ListingInput{slice});
+    REQUIRE(sliced_listing);
+    CHECK_FALSE(sliced_listing->HasCommonDirectory());
+    CHECK_FALSE(sliced_listing->IsUniform());
+    for( unsigned i = 0; i != 25; ++i ) {
+        const unsigned orig = 10 + i;
+        CHECK(sliced_listing->Directory(i) == ((orig % 2 == 0) ? dir_a : dir_b));
+        CHECK(sliced_listing->Path(i) == (((orig % 2 == 0) ? dir_a : dir_b) + "file_" + std::to_string(orig) + ".txt"));
+        CHECK(sliced_listing->HasNoXAttrs(i) == ((orig % 3) == 0));
+        CHECK(sliced_listing->Item(i).HasNoXAttrs() == ((orig % 3) == 0));
+    }
+
+    const auto indexed_listing = Listing::Build(std::move(indexed));
+    REQUIRE(indexed_listing);
+    CHECK_FALSE(indexed_listing->HasCommonDirectory());
+    CHECK_FALSE(indexed_listing->IsUniform());
+    CHECK(indexed_listing->Directory(0) == dir_a);
+    CHECK(indexed_listing->Directory(1) == dir_b);
+    CHECK(indexed_listing->Path(0) == dir_a + "file_0.txt");
+    CHECK(indexed_listing->Path(1) == dir_b + "file_1.txt");
+    CHECK(indexed_listing->HasNoXAttrs(0));
+    CHECK_FALSE(indexed_listing->HasNoXAttrs(1));
+    CHECK(indexed_listing->HasNoXAttrs(3));
+
+    // Compare footprint against dense per-item std::string directories.
+    ListingInput dense;
+    dense.hosts.insert(0, TestEnv().vfs_native);
+    dense.directories.reset(variable_container<>::type::dense);
+    dense.directories.resize(kItems);
+    dense.unix_modes.resize(kItems, S_IFREG | 0644);
+    dense.unix_types.resize(kItems, DT_REG);
+    for( unsigned i = 0; i != kItems; ++i ) {
+        dense.AppendArenaFilename("file_" + std::to_string(i) + ".txt");
+        dense.directories[i] = (i % 2 == 0) ? dir_a : dir_b;
+    }
+    const auto dense_listing = Listing::Build(std::move(dense));
+    REQUIRE(dense_listing);
+    CHECK(indexed_listing->ApproximateMemoryFootprint() < dense_listing->ApproximateMemoryFootprint());
+
+    // Validation catches out-of-range directory indices, mismatched counts, and conflicting fields.
+    {
+        ListingInput bad_idx;
+        bad_idx.hosts.insert(0, TestEnv().vfs_native);
+        bad_idx.directory_table = {dir_a};
+        bad_idx.directory_indices = {1};
+        bad_idx.filenames = {"a"};
+        bad_idx.unix_modes = {S_IFREG | 0644};
+        bad_idx.unix_types = {DT_REG};
+        CHECK_THROWS_AS(Listing::Build(std::move(bad_idx)), std::logic_error);
+    }
+    {
+        ListingInput conflict;
+        conflict.hosts.insert(0, TestEnv().vfs_native);
+        conflict.directories[0] = dir_a;
+        conflict.directory_table = {dir_a};
+        conflict.directory_indices = {0};
+        conflict.filenames = {"a"};
+        conflict.unix_modes = {S_IFREG | 0644};
+        conflict.unix_types = {DT_REG};
+        CHECK_THROWS_AS(Listing::Build(std::move(conflict)), std::logic_error);
+    }
+}
+
+TEST_CASE(PREFIX "Compose and ProducePatchedListing preserve dense columns, indexed dirs, and no_xattrs")
+{
+    const auto make_dir_listing = [](const std::string &_dir, const unsigned _count, const unsigned _base) {
+        ListingInput in;
+        in.hosts.insert(0, TestEnv().vfs_native);
+        in.directories[0] = _dir;
+        in.sizes.reset(variable_container<>::type::dense);
+        in.inodes.reset(variable_container<>::type::dense);
+        in.mtimes.reset(variable_container<>::type::dense);
+        in.sizes.resize(_count);
+        in.inodes.resize(_count);
+        in.mtimes.resize(_count);
+        in.unix_modes.resize(_count, S_IFREG | 0644);
+        in.unix_types.resize(_count, DT_REG);
+        in.ResizeNoXAttrs(_count);
+        for( unsigned i = 0; i != _count; ++i ) {
+            in.AppendArenaFilename("f_" + std::to_string(_base + i) + ".dat");
+            in.sizes[i] = 1000 + _base + i;
+            in.inodes[i] = 5000 + _base + i;
+            in.mtimes[i] = 1'700'000'000 + static_cast<time_t>(_base + i);
+            in.SetNoXAttrs(i, ((_base + i) & 1u) == 0);
+        }
+        return Listing::Build(std::move(in));
+    };
+
+    const auto l1 = make_dir_listing("/alpha/", 11, 0);
+    const auto l2 = make_dir_listing("/beta/", 13, 100);
+    REQUIRE(l1);
+    REQUIRE(l2);
+
+    // Full Compose produces indexed directories and dense columns.
+    auto composed_in = Listing::Compose({l1, l2});
+    CHECK(composed_in.HasIndexedDirectories());
+    CHECK(composed_in.HasFilenameArena());
+    CHECK(composed_in.directory_table.size() == 2);
+    CHECK(composed_in.sizes.mode() == variable_container<>::type::dense);
+    CHECK(composed_in.mtimes.mode() == variable_container<>::type::dense);
+    const auto composed = Listing::Build(std::move(composed_in));
+    REQUIRE(composed);
+    REQUIRE(composed->Count() == 24);
+    CHECK_FALSE(composed->IsUniform());
+    for( unsigned i = 0; i != 11; ++i ) {
+        CHECK(composed->Directory(i) == "/alpha/");
+        CHECK(composed->Size(i) == 1000 + i);
+        CHECK(composed->HasNoXAttrs(i) == ((i & 1u) == 0));
+    }
+    for( unsigned i = 0; i != 13; ++i ) {
+        CHECK(composed->Directory(11 + i) == "/beta/");
+        CHECK(composed->Size(11 + i) == 1100 + i);
+        CHECK(composed->HasNoXAttrs(11 + i) == (((100 + i) & 1u) == 0));
+    }
+
+    // Indexed-selection Compose overload preserves exact selection and no_xattrs.
+    auto sel_in = Listing::Compose({l1, l2}, {{0, 5, 10}, {2, 12}});
+    CHECK(sel_in.HasIndexedDirectories());
+    const auto sel = Listing::Build(std::move(sel_in));
+    REQUIRE(sel);
+    REQUIRE(sel->Count() == 5);
+    CHECK(sel->Filename(0) == "f_0.dat");
+    CHECK(sel->HasNoXAttrs(0));
+    CHECK(sel->Filename(1) == "f_5.dat");
+    CHECK_FALSE(sel->HasNoXAttrs(1));
+    CHECK(sel->Filename(3) == "f_102.dat");
+    CHECK(sel->Directory(3) == "/beta/");
+    CHECK(sel->HasNoXAttrs(3));
+
+    // ProducePatchedListing preserves no_xattrs across unaligned removals & multi-chunk appends.
+    const auto chunk_b = make_dir_listing("/alpha/", 9, 200);
+    const std::vector<unsigned> removed = {1, 4, 7};
+    const auto patched = Listing::ProducePatchedListing(*l1, removed, {chunk_b});
+    REQUIRE(patched);
+    REQUIRE(patched->Count() == 17);
+    const std::vector<unsigned> expected_ids = {0, 2, 3, 5, 6, 8, 9, 10, 200, 201, 202, 203, 204, 205, 206, 207, 208};
+    for( unsigned i = 0; i != expected_ids.size(); ++i ) {
+        CHECK(patched->Filename(i) == "f_" + std::to_string(expected_ids[i]) + ".dat");
+        CHECK(patched->Size(i) == 1000 + expected_ids[i]);
+        CHECK(patched->HasNoXAttrs(i) == ((expected_ids[i] & 1u) == 0));
+    }
+}
+
+TEST_CASE(PREFIX "ProduceUpdatedTemporaryPanelListing parallelizes native stats and updates metadata")
+{
+    const TestDir dir;
+    const std::string dir_str = dir.directory.native();
+    constexpr unsigned kCount = 80; // exceeds kParallelThreshold (32)
+
+    ListingInput input;
+    input.title = "ParallelTemp";
+    input.hosts.insert(0, TestEnv().vfs_native);
+    input.directory_table = {dir_str};
+    input.directory_indices.resize(kCount, 0);
+    input.unix_modes.resize(kCount, S_IFREG | 0644);
+    input.unix_types.resize(kCount, DT_REG);
+
+    for( unsigned i = 0; i != kCount; ++i ) {
+        const std::string name = "item_" + std::to_string(i) + ".bin";
+        input.AppendArenaFilename(name);
+        const int fd = ::open((dir.directory / name).c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        REQUIRE(fd >= 0);
+        const std::string data(i + 1, 'x');
+        REQUIRE(::write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()));
+        ::close(fd);
+    }
+
+    const auto orig = Listing::Build(std::move(input));
+    REQUIRE(orig);
+
+    // Remove every 10th file and grow item_5.bin on disk.
+    for( unsigned i = 0; i < kCount; i += 10 )
+        REQUIRE(std::filesystem::remove(dir.directory / ("item_" + std::to_string(i) + ".bin")));
+    {
+        const int fd = ::open((dir.directory / "item_5.bin").c_str(), O_WRONLY | O_TRUNC, 0644);
+        REQUIRE(fd >= 0);
+        const std::string grown(777, 'Z');
+        REQUIRE(::write(fd, grown.data(), grown.size()) == static_cast<ssize_t>(grown.size()));
+        ::close(fd);
+    }
+
+    const auto updated = Listing::ProduceUpdatedTemporaryPanelListing(*orig, {});
+    REQUIRE(updated);
+    CHECK(updated->Title() == "ParallelTemp");
+    REQUIRE(updated->Count() == kCount - (kCount / 10));
+
+    unsigned out_idx = 0;
+    for( unsigned i = 0; i != kCount; ++i ) {
+        if( i % 10 == 0 )
+            continue;
+        CHECK(updated->Filename(out_idx) == "item_" + std::to_string(i) + ".bin");
+        CHECK(updated->Directory(out_idx) == dir_str);
+        CHECK(updated->Size(out_idx) == (i == 5 ? 777ULL : static_cast<uint64_t>(i + 1)));
+        ++out_idx;
+    }
+
+    // Immediate cancellation returns nullptr.
+    CHECK(Listing::ProduceUpdatedTemporaryPanelListing(*orig, [] { return true; }) == nullptr);
+}
+
+TEST_CASE(PREFIX "MakeListingInputRange on empty slice of indexed-directory input builds cleanly")
+{
+    ListingInput src;
+    src.title = "IndexedRange";
+    src.hosts.insert(0, TestEnv().vfs_native);
+    src.directory_table = {"/dir_a/", "/dir_b/"};
+    src.directory_indices = {0, 1};
+    src.AppendArenaFilename("one.txt");
+    src.AppendArenaFilename("two.txt");
+    src.unix_modes = {S_IFREG | 0644, S_IFREG | 0644};
+    src.unix_types = {DT_REG, DT_REG};
+
+    auto empty_start = MakeListingInputRange(src, 0, 0);
+    const auto built_start = Listing::Build(std::move(empty_start));
+    REQUIRE(built_start);
+    CHECK(built_start->Empty());
+    CHECK(built_start->Title() == "IndexedRange");
+
+    auto empty_end = MakeListingInputRange(src, 2, 2);
+    const auto built_end = Listing::Build(std::move(empty_end));
+    REQUIRE(built_end);
+    CHECK(built_end->Empty());
+}
+
 } // namespace
 
 #undef PREFIX

@@ -3,6 +3,8 @@
 #include "../include/VFS/Host.h"
 #include "ListingInput.h"
 #include <sys/param.h>
+#include <Base/DispatchGroup.h>
+#include <Base/UnorderedUtil.h>
 #include <Base/mach_time.h>
 #include <algorithm>
 #include <cassert>
@@ -10,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fmt/format.h>
+#include <thread>
 
 namespace nc::vfs {
 
@@ -56,12 +59,30 @@ static void Validate(const ListingInput &_source)
         if( _source.hosts[i] == nullptr )
             throw std::logic_error("VFSListingInput validation failed: host can't be nullptr");
 
-    if( _source.directories.mode() == variable_container<>::type::sparse )
-        throw std::logic_error("VFSListingInput validation failed: directories can't be sparse");
+    if( _source.HasIndexedDirectories() ) {
+        if( _source.directories.mode() == variable_container<>::type::sparse ||
+            (_source.directories.mode() == variable_container<>::type::dense && !_source.directories.empty()) ||
+            (_source.directories.mode() == variable_container<>::type::common && !_source.directories[0].empty()) )
+            throw std::logic_error(
+                "VFSListingInput validation failed: both directories and directory_table are populated");
+        for( const auto &d : _source.directory_table )
+            if( !BasicDirectoryCheck(d) )
+                throw std::logic_error("VFSListingInput validation failed: invalid directory");
+        if( _source.directory_indices.size() != items_no )
+            throw std::logic_error("VFSListingInput validation failed: directory_indices amount is inconsistent");
+        const size_t table_sz = _source.directory_table.size();
+        for( const uint32_t idx : _source.directory_indices )
+            if( idx >= table_sz )
+                throw std::logic_error("VFSListingInput validation failed: directory index out of range");
+    }
+    else {
+        if( _source.directories.mode() == variable_container<>::type::sparse )
+            throw std::logic_error("VFSListingInput validation failed: directories can't be sparse");
 
-    for( auto i = size_t(0), e = _source.directories.size(); i != e; ++i )
-        if( !BasicDirectoryCheck(_source.directories[i]) )
-            throw std::logic_error("VFSListingInput validation failed: invalid directory");
+        for( auto i = size_t(0), e = _source.directories.size(); i != e; ++i )
+            if( !BasicDirectoryCheck(_source.directories[i]) )
+                throw std::logic_error("VFSListingInput validation failed: invalid directory");
+    }
 
     if( use_arena ) {
         if( _source.filename_offsets.front() != 0 || _source.filename_offsets.back() != _source.filename_arena.size() )
@@ -94,7 +115,8 @@ static void Validate(const ListingInput &_source)
     if( _source.hosts.mode() == variable_container<>::type::dense && _source.hosts.size() != items_no )
         throw std::logic_error("VFSListingInput validation failed: hosts amount is inconsistent");
 
-    if( _source.directories.mode() == variable_container<>::type::dense && _source.directories.size() != items_no )
+    if( !_source.HasIndexedDirectories() && _source.directories.mode() == variable_container<>::type::dense &&
+        _source.directories.size() != items_no )
         throw std::logic_error("VFSListingInput validation failed: directories amount is inconsistent");
 
     if( _source.unix_modes.size() != items_no )
@@ -230,11 +252,20 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
     l->m_ItemsCount = static_cast<unsigned>(_input.ItemCount());
     l->m_Title = std::move(_input.title);
     l->m_Hosts = std::move(_input.hosts);
-    l->m_Directories = std::move(_input.directories);
     const auto trim = [](auto &_v) {
         if( _v.capacity() > _v.size() + (_v.size() / 16) )
             _v.shrink_to_fit();
     };
+    if( _input.HasIndexedDirectories() ) {
+        l->m_Directories.reset(variable_container<>::type::dense);
+        l->m_DirectoryTable = std::move(_input.directory_table);
+        l->m_DirectoryIndices = std::move(_input.directory_indices);
+        trim(l->m_DirectoryTable);
+        trim(l->m_DirectoryIndices);
+    }
+    else {
+        l->m_Directories = std::move(_input.directories);
+    }
     if( _input.HasFilenameArena() ) {
         l->m_FilenameArena = std::move(_input.filename_arena);
         l->m_FilenameOffsets = std::move(_input.filename_offsets);
@@ -286,6 +317,21 @@ base::intrusive_ptr<const Listing> Listing::Build(ListingInput &&_input)
     l->m_UnixFlags.shrink_to_fit();
     l->m_Symlinks = std::move(_input.symlinks);
     l->m_Tags = std::move(_input.tags);
+    if( !_input.no_xattrs.empty() && l->m_ItemsCount != 0 ) {
+        const size_t expected_bytes = (static_cast<size_t>(l->m_ItemsCount) + 7) / 8;
+        l->m_NoXAttrs = std::move(_input.no_xattrs);
+        l->m_NoXAttrs.resize(expected_bytes, 0);
+        if( const unsigned rem = l->m_ItemsCount & 7u; rem != 0 )
+            l->m_NoXAttrs.back() &= static_cast<uint8_t>((1u << rem) - 1u);
+        const bool any_set = std::ranges::any_of(l->m_NoXAttrs, [](const uint8_t _b) { return _b != 0; });
+        if( !any_set ) {
+            l->m_NoXAttrs.clear();
+            l->m_NoXAttrs.shrink_to_fit();
+        }
+        else {
+            trim(l->m_NoXAttrs);
+        }
+    }
     l->m_CreationTime = time(nullptr);
     l->m_CreationTicks = base::machtime();
     const auto perf_moved = clock::now();
@@ -341,8 +387,7 @@ Listing::ProducePatchedListing(const Listing &_base,
         if( !l )
             return bail("null appended");
     // the uniform shape is the one that is worth patching in bulk
-    if( _base.m_Hosts.mode() != variable_container<>::type::common ||
-        _base.m_Directories.mode() != variable_container<>::type::common )
+    if( !_base.HasCommonHost() || !_base.HasCommonDirectory() )
         return bail("not uniform");
     if( !is_patchable(_base.m_Sizes) || !is_patchable(_base.m_Inodes) || !is_patchable(_base.m_ATimes) ||
         !is_patchable(_base.m_MTimes) || !is_patchable(_base.m_CTimes) || !is_patchable(_base.m_BTimes) ||
@@ -665,6 +710,124 @@ Listing::ProducePatchedListing(const Listing &_base,
         }
     }
 
+    bool any_no_xattrs = !_base.m_NoXAttrs.empty();
+    if( !any_no_xattrs ) {
+        for( const auto &al : _appended ) {
+            if( !al->m_NoXAttrs.empty() ) {
+                any_no_xattrs = true;
+                break;
+            }
+        }
+    }
+    if( any_no_xattrs && new_count != 0 ) {
+        l->m_NoXAttrs.assign((static_cast<size_t>(new_count) + 7) / 8, 0);
+        if( !_base.m_NoXAttrs.empty() && retained_count != 0 ) {
+            if( _removed.empty() ) {
+                const size_t full_bytes = static_cast<size_t>(old_count) / 8;
+                if( full_bytes != 0 )
+                    std::memcpy(l->m_NoXAttrs.data(), _base.m_NoXAttrs.data(), full_bytes);
+                const unsigned rem = old_count & 7u;
+                if( rem != 0 ) {
+                    const auto mask = static_cast<uint8_t>((1u << rem) - 1u);
+                    l->m_NoXAttrs[full_bytes] = static_cast<uint8_t>(_base.m_NoXAttrs[full_bytes] & mask);
+                }
+            }
+            else {
+                for_each_surviving_run([&](const unsigned _src_begin, const unsigned _dst_begin, const unsigned _len) {
+                    for( unsigned k = 0; k != _len; ++k ) {
+                        const unsigned s = _src_begin + k;
+                        if( ((_base.m_NoXAttrs[s >> 3] >> (s & 7u)) & 1u) != 0 ) {
+                            const unsigned d = _dst_begin + k;
+                            l->m_NoXAttrs[d >> 3] |= static_cast<uint8_t>(1u << (d & 7u));
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    // Bulk-copy helpers for appended chunks (dispatch once per chunk instead of per entry).
+    const auto append_dense =
+        [](auto &_dst, const auto &_src, const unsigned _dst_begin, const unsigned _count, const auto _default_val) {
+            if( _dst.mode() != variable_container<>::type::dense )
+                return;
+            auto dst_span = _dst.dense_values().subspan(_dst_begin, _count);
+            if( _src.mode() == variable_container<>::type::dense && _src.size() == _count ) {
+                std::copy_n(_src.dense_values().begin(), _count, dst_span.begin());
+            }
+            else if( _src.mode() == variable_container<>::type::common ) {
+                std::ranges::fill(dst_span, _src[0]);
+            }
+            else if( _src.empty() ) {
+                std::ranges::fill(dst_span, _default_val);
+            }
+            else {
+                for( unsigned i = 0; i != _count; ++i )
+                    dst_span[i] = _src.has(i) ? _src[i] : _default_val;
+            }
+        };
+    const auto append_time =
+        [](TimeColumn &_dst, const TimeColumn &_src, const unsigned _dst_begin, const unsigned _count) {
+            if( auto *dst_compact = std::get_if<TimeColumn::Compact>(&_dst.storage) ) {
+                if( dst_compact->mode() == variable_container<>::type::dense ) {
+                    auto dst_span = dst_compact->dense_values().subspan(_dst_begin, _count);
+                    if( _src.empty() ) {
+                        std::ranges::fill(dst_span, int32_t{0});
+                    }
+                    else if( _src.mode() == variable_container<>::type::common ) {
+                        std::ranges::fill(dst_span, static_cast<int32_t>(_src.at(0)));
+                    }
+                    else if( const auto *src_compact = std::get_if<TimeColumn::Compact>(&_src.storage);
+                             src_compact != nullptr && src_compact->mode() == variable_container<>::type::dense &&
+                             src_compact->size() == _count ) {
+                        std::copy_n(src_compact->dense_values().begin(), _count, dst_span.begin());
+                    }
+                    else {
+                        for( unsigned i = 0; i != _count; ++i )
+                            dst_span[i] = _src.has(i) ? static_cast<int32_t>(_src.at(i)) : int32_t{0};
+                    }
+                }
+                else if( dst_compact->mode() == variable_container<>::type::sparse && !_src.empty() ) {
+                    for( unsigned i = 0; i != _count; ++i )
+                        if( _src.has(i) )
+                            dst_compact->insert(_dst_begin + i, static_cast<int32_t>(_src.at(i)));
+                }
+            }
+            else {
+                auto &dst_wide = std::get<TimeColumn::Wide>(_dst.storage);
+                if( dst_wide.mode() == variable_container<>::type::dense ) {
+                    auto dst_span = dst_wide.dense_values().subspan(_dst_begin, _count);
+                    if( _src.empty() ) {
+                        std::ranges::fill(dst_span, time_t{0});
+                    }
+                    else if( _src.mode() == variable_container<>::type::common ) {
+                        std::ranges::fill(dst_span, _src.at(0));
+                    }
+                    else if( const auto *src_wide = std::get_if<TimeColumn::Wide>(&_src.storage);
+                             src_wide != nullptr && src_wide->mode() == variable_container<>::type::dense &&
+                             src_wide->size() == _count ) {
+                        std::copy_n(src_wide->dense_values().begin(), _count, dst_span.begin());
+                    }
+                    else if( const auto *src_compact = std::get_if<TimeColumn::Compact>(&_src.storage);
+                             src_compact != nullptr && src_compact->mode() == variable_container<>::type::dense &&
+                             src_compact->size() == _count ) {
+                        const auto src_span = src_compact->dense_values();
+                        for( unsigned i = 0; i != _count; ++i )
+                            dst_span[i] = static_cast<time_t>(src_span[i]);
+                    }
+                    else {
+                        for( unsigned i = 0; i != _count; ++i )
+                            dst_span[i] = _src.has(i) ? _src.at(i) : time_t{0};
+                    }
+                }
+                else if( dst_wide.mode() == variable_container<>::type::sparse && !_src.empty() ) {
+                    for( unsigned i = 0; i != _count; ++i )
+                        if( _src.has(i) )
+                            dst_wide.insert(_dst_begin + i, _src.at(i));
+                }
+            }
+        };
+
     // and now the appended entries
     unsigned appended_dst = retained_count;
     for( const auto &app_listing : _appended ) {
@@ -690,68 +853,70 @@ Listing::ProducePatchedListing(const Listing &_base,
         std::memcpy(
             l->m_UnixTypes.data() + chunk_base, al.m_UnixTypes.data(), static_cast<size_t>(count) * sizeof(uint8_t));
 
-        const bool al_has_cf = al.m_FilenamesCF != nullptr;
-        const bool al_has_symlinks = !al.m_Symlinks.empty();
-        const bool al_has_display = !al.m_DisplayFilenames.empty();
-        for( unsigned i = 0; i != count; ++i ) {
-            if( al_has_cf ) {
+        append_dense(l->m_Sizes, al.m_Sizes, chunk_base, count, std::numeric_limits<uint64_t>::max());
+        append_dense(l->m_Inodes, al.m_Inodes, chunk_base, count, uint64_t{0});
+        append_time(l->m_ATimes, al.m_ATimes, chunk_base, count);
+        append_time(l->m_MTimes, al.m_MTimes, chunk_base, count);
+        append_time(l->m_CTimes, al.m_CTimes, chunk_base, count);
+        append_time(l->m_BTimes, al.m_BTimes, chunk_base, count);
+        append_dense(l->m_UIDS, al.m_UIDS, chunk_base, count, uid_t{0});
+        append_dense(l->m_GIDS, al.m_GIDS, chunk_base, count, gid_t{0});
+        append_dense(l->m_UnixFlags, al.m_UnixFlags, chunk_base, count, uint32_t{0});
+        append_time(l->m_AddTimes, al.m_AddTimes, chunk_base, count);
+
+        if( any_no_xattrs && !al.m_NoXAttrs.empty() ) {
+            if( (chunk_base & 7u) == 0 ) {
+                const size_t full_bytes = static_cast<size_t>(count) / 8;
+                if( full_bytes != 0 )
+                    std::memcpy(l->m_NoXAttrs.data() + (chunk_base >> 3), al.m_NoXAttrs.data(), full_bytes);
+                for( unsigned i = static_cast<unsigned>(full_bytes * 8); i != count; ++i ) {
+                    if( ((al.m_NoXAttrs[i >> 3] >> (i & 7u)) & 1u) != 0 ) {
+                        const unsigned d = chunk_base + i;
+                        l->m_NoXAttrs[d >> 3] |= static_cast<uint8_t>(1u << (d & 7u));
+                    }
+                }
+            }
+            else {
+                for( unsigned i = 0; i != count; ++i ) {
+                    if( ((al.m_NoXAttrs[i >> 3] >> (i & 7u)) & 1u) != 0 ) {
+                        const unsigned d = chunk_base + i;
+                        l->m_NoXAttrs[d >> 3] |= static_cast<uint8_t>(1u << (d & 7u));
+                    }
+                }
+            }
+        }
+
+        if( al.m_FilenamesCF != nullptr ) {
+            for( unsigned i = 0; i != count; ++i ) {
                 if( const CFStringRef cached = al.m_FilenamesCF[i].load(std::memory_order_acquire);
                     cached != nullptr ) {
                     CFRetain(cached);
-                    l->m_FilenamesCF[appended_dst].store(cached, std::memory_order_relaxed);
+                    l->m_FilenamesCF[chunk_base + i].store(cached, std::memory_order_relaxed);
                 }
             }
-            // only the attributes that the listing actually carries get written, the absent ones
-            // stay absent
-            if( l->m_Sizes.mode() == variable_container<>::type::dense )
-                l->m_Sizes[appended_dst] = al.HasSize(i) ? al.Size(i) : uint64_t(-1);
-            if( l->m_Inodes.mode() == variable_container<>::type::dense )
-                l->m_Inodes[appended_dst] = al.HasInode(i) ? al.Inode(i) : 0;
-            // the times may be absent from the base listing - then only the ones the
-            // appended entry actually carries are stored, sparsely
-            const auto put_time = [&](TimeColumn &_dst, const bool _has, const time_t _value) {
-                if( auto *compact = std::get_if<TimeColumn::Compact>(&_dst.storage) ) {
-                    if( compact->mode() == variable_container<>::type::dense )
-                        (*compact)[appended_dst] = static_cast<int32_t>(_has ? _value : 0);
-                    else if( _has && compact->mode() == variable_container<>::type::sparse )
-                        compact->insert(appended_dst, static_cast<int32_t>(_value));
+        }
+        if( !al.m_Symlinks.empty() ) {
+            for( unsigned i = 0; i != count; ++i )
+                if( al.m_Symlinks.has(i) )
+                    l->m_Symlinks.insert(chunk_base + i, al.m_Symlinks[i]);
+        }
+        if( !al.m_DisplayFilenames.empty() ) {
+            for( unsigned i = 0; i != count; ++i ) {
+                if( al.m_DisplayFilenames.has(i) ) {
+                    l->m_DisplayFilenames.insert(chunk_base + i, al.m_DisplayFilenames[i]);
+                    l->m_DisplayFilenamesCF.insert(chunk_base + i,
+                                                   al.m_DisplayFilenamesCF.has(i)
+                                                       ? al.m_DisplayFilenamesCF[i]
+                                                       : UTF8WithFallback(al.m_DisplayFilenames[i]));
                 }
-                else {
-                    auto &wide = std::get<TimeColumn::Wide>(_dst.storage);
-                    if( wide.mode() == variable_container<>::type::dense )
-                        wide[appended_dst] = _has ? _value : 0;
-                    else if( _has && wide.mode() == variable_container<>::type::sparse )
-                        wide.insert(appended_dst, _value);
-                }
-            };
-            put_time(l->m_ATimes, al.HasATime(i), al.HasATime(i) ? al.ATime(i) : 0);
-            put_time(l->m_MTimes, al.HasMTime(i), al.HasMTime(i) ? al.MTime(i) : 0);
-            put_time(l->m_CTimes, al.HasCTime(i), al.HasCTime(i) ? al.CTime(i) : 0);
-            put_time(l->m_BTimes, al.HasBTime(i), al.HasBTime(i) ? al.BTime(i) : 0);
-            if( l->m_UIDS.mode() == variable_container<>::type::dense )
-                l->m_UIDS[appended_dst] = al.HasUID(i) ? al.UID(i) : 0;
-            if( l->m_GIDS.mode() == variable_container<>::type::dense )
-                l->m_GIDS[appended_dst] = al.HasGID(i) ? al.GID(i) : 0;
-            if( l->m_UnixFlags.mode() == variable_container<>::type::dense )
-                l->m_UnixFlags[appended_dst] = al.HasUnixFlags(i) ? al.UnixFlags(i) : 0;
-            if( al.HasAddTime(i) )
-                put_time(l->m_AddTimes, true, al.AddTime(i));
-            if( al_has_symlinks && al.HasSymlink(i) )
-                l->m_Symlinks.insert(appended_dst, al.Symlink(i));
-            if( al_has_display && al.HasDisplayFilename(i) ) {
-                l->m_DisplayFilenames.insert(appended_dst, al.m_DisplayFilenames[i]);
-                l->m_DisplayFilenamesCF.insert(appended_dst,
-                                               al.m_DisplayFilenamesCF.has(i)
-                                                   ? al.m_DisplayFilenamesCF[i]
-                                                   : UTF8WithFallback(al.m_DisplayFilenames[i]));
             }
-            ++appended_dst;
         }
         if( !al.m_Tags.empty() ) {
             for( const auto &[idx, tags] : al.m_Tags )
                 if( idx < count )
                     l->m_Tags.emplace(chunk_base + idx, tags);
         }
+        appended_dst += count;
     }
     l->m_FilenameOffsets[new_count] = arena_pos;
     return l;
@@ -759,62 +924,309 @@ Listing::ProducePatchedListing(const Listing &_base,
 
 ListingInput Listing::Compose(const std::vector<base::intrusive_ptr<const Listing>> &_listings)
 {
-    ListingInput result;
-    result.hosts.reset(variable_container<>::type::dense);
-    result.directories.reset(variable_container<>::type::dense);
-    result.display_filenames.reset(variable_container<>::type::sparse);
-    result.sizes.reset(variable_container<>::type::sparse);
-    result.inodes.reset(variable_container<>::type::sparse);
-    result.atimes.reset(variable_container<>::type::sparse);
-    result.mtimes.reset(variable_container<>::type::sparse);
-    result.ctimes.reset(variable_container<>::type::sparse);
-    result.btimes.reset(variable_container<>::type::sparse);
-    result.add_times.reset(variable_container<>::type::sparse);
-    result.uids.reset(variable_container<>::type::sparse);
-    result.gids.reset(variable_container<>::type::sparse);
-    result.unix_flags.reset(variable_container<>::type::sparse);
-    result.symlinks.reset(variable_container<>::type::sparse);
+    size_t total_items = 0;
+    size_t total_arena_bytes = 0;
+    bool all_have_size = true;
+    bool all_have_inode = true;
+    bool all_have_atime = true;
+    bool all_have_mtime = true;
+    bool all_have_ctime = true;
+    bool all_have_btime = true;
+    bool all_have_add_time = true;
+    bool all_have_uid = true;
+    bool all_have_gid = true;
+    bool all_have_unix_flags = true;
+    bool any_no_xattrs = false;
+    VFSHostPtr common_host;
+    bool host_is_common = true;
 
-    unsigned count = 0;
-    for( auto &listing_ptr : _listings ) {
-        auto &listing = *listing_ptr;
-        for( unsigned i = 0, e = listing.Count(); i != e; ++i ) {
-            result.filenames.emplace_back(listing.Filename(i));
-            result.unix_modes.emplace_back(listing.UnixMode(i));
-            result.unix_types.emplace_back(listing.UnixType(i));
-            result.hosts.insert(count, listing.Host(i));
-            result.directories.insert(count, listing.Directory(i));
-            if( listing.HasDisplayFilename(i) )
-                result.display_filenames.insert(count, listing.m_DisplayFilenames[i]);
-            if( listing.HasSize(i) )
-                result.sizes.insert(count, listing.Size(i));
-            if( listing.HasInode(i) )
-                result.inodes.insert(count, listing.Inode(i));
-            if( listing.HasATime(i) )
-                result.atimes.insert(count, listing.ATime(i));
-            if( listing.HasBTime(i) )
-                result.btimes.insert(count, listing.BTime(i));
-            if( listing.HasCTime(i) )
-                result.ctimes.insert(count, listing.CTime(i));
-            if( listing.HasMTime(i) )
-                result.mtimes.insert(count, listing.MTime(i));
-            if( listing.HasAddTime(i) )
-                result.add_times.insert(count, listing.AddTime(i));
-            if( listing.HasUID(i) )
-                result.uids.insert(count, listing.UID(i));
-            if( listing.HasGID(i) )
-                result.gids.insert(count, listing.GID(i));
-            if( listing.HasUnixFlags(i) )
-                result.unix_flags.insert(count, listing.UnixFlags(i));
-            if( listing.HasSymlink(i) )
-                result.symlinks.insert(count, listing.Symlink(i));
-            if( listing.HasTags(i) ) {
-                const auto tags = listing.Tags(i);
-                result.tags.emplace(count, std::vector<utility::Tags::Tag>(tags.begin(), tags.end()));
+    const auto column_covers_all = [](const auto &_col, const unsigned _count) -> bool {
+        if( _count == 0 )
+            return true;
+        if( _col.mode() == variable_container<>::type::common )
+            return true;
+        if( _col.mode() == variable_container<>::type::dense )
+            return _col.size() == _count;
+        return _col.size() == _count && _col.is_contiguous();
+    };
+    const auto time_covers_all = [](const TimeColumn &_col, const unsigned _count) -> bool {
+        if( _count == 0 )
+            return true;
+        if( _col.mode() == variable_container<>::type::common )
+            return true;
+        if( _col.mode() == variable_container<>::type::dense )
+            return _col.dense_size() == _count;
+        if( _col.empty() )
+            return false;
+        for( unsigned i = 0; i != _count; ++i )
+            if( !_col.has(i) )
+                return false;
+        return true;
+    };
+
+    for( const auto &listing_ptr : _listings ) {
+        const Listing &listing = *listing_ptr;
+        const unsigned count = listing.Count();
+        if( count == 0 )
+            continue;
+        total_items += count;
+        total_arena_bytes += listing.m_FilenameArena.size();
+        if( !listing.m_NoXAttrs.empty() )
+            any_no_xattrs = true;
+        if( all_have_size && !column_covers_all(listing.m_Sizes, count) )
+            all_have_size = false;
+        if( all_have_inode && !column_covers_all(listing.m_Inodes, count) )
+            all_have_inode = false;
+        if( all_have_atime && !time_covers_all(listing.m_ATimes, count) )
+            all_have_atime = false;
+        if( all_have_mtime && !time_covers_all(listing.m_MTimes, count) )
+            all_have_mtime = false;
+        if( all_have_ctime && !time_covers_all(listing.m_CTimes, count) )
+            all_have_ctime = false;
+        if( all_have_btime && !time_covers_all(listing.m_BTimes, count) )
+            all_have_btime = false;
+        if( all_have_add_time && !time_covers_all(listing.m_AddTimes, count) )
+            all_have_add_time = false;
+        if( all_have_uid && !column_covers_all(listing.m_UIDS, count) )
+            all_have_uid = false;
+        if( all_have_gid && !column_covers_all(listing.m_GIDS, count) )
+            all_have_gid = false;
+        if( all_have_unix_flags && !column_covers_all(listing.m_UnixFlags, count) )
+            all_have_unix_flags = false;
+        if( host_is_common ) {
+            if( listing.HasCommonHost() ) {
+                const VFSHostPtr &h = listing.Host();
+                if( common_host == nullptr )
+                    common_host = h;
+                else if( common_host != h )
+                    host_is_common = false;
             }
-            count++;
+            else {
+                for( unsigned i = 0; i != count; ++i ) {
+                    const VFSHostPtr &h = listing.Host(i);
+                    if( common_host == nullptr )
+                        common_host = h;
+                    else if( common_host != h ) {
+                        host_is_common = false;
+                        break;
+                    }
+                }
+            }
         }
     }
+
+    ListingInput result;
+    result.display_filenames.reset(variable_container<>::type::sparse);
+    result.symlinks.reset(variable_container<>::type::sparse);
+
+    if( total_items == 0 ) {
+        result.hosts.reset(variable_container<>::type::dense);
+        result.directories.reset(variable_container<>::type::dense);
+        result.sizes.reset(variable_container<>::type::sparse);
+        result.inodes.reset(variable_container<>::type::sparse);
+        result.atimes.reset(variable_container<>::type::sparse);
+        result.mtimes.reset(variable_container<>::type::sparse);
+        result.ctimes.reset(variable_container<>::type::sparse);
+        result.btimes.reset(variable_container<>::type::sparse);
+        result.add_times.reset(variable_container<>::type::sparse);
+        result.uids.reset(variable_container<>::type::sparse);
+        result.gids.reset(variable_container<>::type::sparse);
+        result.unix_flags.reset(variable_container<>::type::sparse);
+        return result;
+    }
+
+    if( host_is_common && common_host != nullptr ) {
+        result.hosts = variable_container<VFSHostPtr>{common_host};
+    }
+    else {
+        result.hosts.reset(variable_container<>::type::dense);
+        result.hosts.resize(total_items);
+    }
+
+    const bool use_arena = total_arena_bytes <= std::numeric_limits<uint32_t>::max();
+    if( use_arena ) {
+        result.filename_arena.resize(total_arena_bytes);
+        result.filename_offsets.resize(total_items + 1);
+    }
+    else {
+        result.filenames.reserve(total_items);
+    }
+    result.directory_indices.resize(total_items);
+    result.unix_modes.resize(total_items);
+    result.unix_types.resize(total_items);
+
+    const auto init_col = [&](auto &_col, const bool _dense) {
+        if( _dense ) {
+            _col.reset(variable_container<>::type::dense);
+            _col.resize(total_items);
+        }
+        else {
+            _col.reset(variable_container<>::type::sparse);
+        }
+    };
+    init_col(result.sizes, all_have_size);
+    init_col(result.inodes, all_have_inode);
+    init_col(result.atimes, all_have_atime);
+    init_col(result.mtimes, all_have_mtime);
+    init_col(result.ctimes, all_have_ctime);
+    init_col(result.btimes, all_have_btime);
+    init_col(result.add_times, all_have_add_time);
+    init_col(result.uids, all_have_uid);
+    init_col(result.gids, all_have_gid);
+    init_col(result.unix_flags, all_have_unix_flags);
+    if( any_no_xattrs )
+        result.ResizeNoXAttrs(total_items);
+
+    ankerl::unordered_dense::map<std::string, uint32_t, UnorderedStringHashEqual, UnorderedStringHashEqual> dir_to_id;
+    const auto intern_dir = [&](const std::string &_dir) -> uint32_t {
+        if( const auto it = dir_to_id.find(_dir); it != dir_to_id.end() )
+            return it->second;
+        const auto id = static_cast<uint32_t>(result.directory_table.size());
+        result.directory_table.push_back(_dir);
+        dir_to_id.emplace(_dir, id);
+        return id;
+    };
+
+    const auto copy_scalar_col = [](auto &_dst, const auto &_src, const size_t _base, const unsigned _count) {
+        if( _dst.mode() == variable_container<>::type::dense ) {
+            auto dst_span = _dst.dense_values().subspan(_base, _count);
+            if( _src.mode() == variable_container<>::type::dense && _src.size() == _count ) {
+                std::copy_n(_src.dense_values().begin(), _count, dst_span.begin());
+            }
+            else if( _src.mode() == variable_container<>::type::common ) {
+                std::ranges::fill(dst_span, _src[0]);
+            }
+            else {
+                for( unsigned i = 0; i != _count; ++i )
+                    dst_span[i] = _src[i];
+            }
+        }
+        else if( !_src.empty() ) {
+            for( unsigned i = 0; i != _count; ++i )
+                if( _src.has(i) )
+                    _dst.insert(_base + i, _src[i]);
+        }
+    };
+    const auto copy_time_col =
+        [](variable_container<time_t> &_dst, const TimeColumn &_src, const size_t _base, const unsigned _count) {
+            if( _dst.mode() == variable_container<>::type::dense ) {
+                auto dst_span = _dst.dense_values().subspan(_base, _count);
+                if( _src.mode() == variable_container<>::type::common ) {
+                    std::ranges::fill(dst_span, _src.at(0));
+                }
+                else if( const auto *w = std::get_if<TimeColumn::Wide>(&_src.storage);
+                         w != nullptr && w->mode() == variable_container<>::type::dense && w->size() == _count ) {
+                    std::copy_n(w->dense_values().begin(), _count, dst_span.begin());
+                }
+                else if( const auto *c = std::get_if<TimeColumn::Compact>(&_src.storage);
+                         c != nullptr && c->mode() == variable_container<>::type::dense && c->size() == _count ) {
+                    const auto src_span = c->dense_values();
+                    for( unsigned i = 0; i != _count; ++i )
+                        dst_span[i] = static_cast<time_t>(src_span[i]);
+                }
+                else {
+                    for( unsigned i = 0; i != _count; ++i )
+                        dst_span[i] = _src.at(i);
+                }
+            }
+            else if( !_src.empty() ) {
+                for( unsigned i = 0; i != _count; ++i )
+                    if( _src.has(i) )
+                        _dst.insert(_base + i, _src.at(i));
+            }
+        };
+
+    size_t base_idx = 0;
+    uint32_t arena_pos = 0;
+    std::vector<uint32_t> dir_remap;
+    for( const auto &listing_ptr : _listings ) {
+        const Listing &listing = *listing_ptr;
+        const unsigned count = listing.Count();
+        if( count == 0 )
+            continue;
+
+        if( use_arena ) {
+            if( !listing.m_FilenameArena.empty() )
+                std::memcpy(result.filename_arena.data() + arena_pos,
+                            listing.m_FilenameArena.data(),
+                            listing.m_FilenameArena.size());
+            for( unsigned i = 0; i != count; ++i )
+                result.filename_offsets[base_idx + i] = arena_pos + listing.m_FilenameOffsets[i];
+            arena_pos += static_cast<uint32_t>(listing.m_FilenameArena.size());
+        }
+        else {
+            for( unsigned i = 0; i != count; ++i )
+                result.filenames.emplace_back(listing.Filename(i));
+        }
+
+        std::memcpy(result.unix_modes.data() + base_idx,
+                    listing.m_UnixModes.data(),
+                    static_cast<size_t>(count) * sizeof(mode_t));
+        std::memcpy(result.unix_types.data() + base_idx,
+                    listing.m_UnixTypes.data(),
+                    static_cast<size_t>(count) * sizeof(uint8_t));
+
+        if( result.hosts.mode() == variable_container<>::type::dense ) {
+            auto host_span = result.hosts.dense_values().subspan(base_idx, count);
+            if( listing.HasCommonHost() )
+                std::ranges::fill(host_span, listing.Host());
+            else
+                for( unsigned i = 0; i != count; ++i )
+                    host_span[i] = listing.Host(i);
+        }
+
+        if( listing.HasCommonDirectory() ) {
+            const uint32_t dir_id = intern_dir(listing.Directory());
+            std::fill_n(result.directory_indices.data() + base_idx, count, dir_id);
+        }
+        else if( !listing.m_DirectoryTable.empty() ) {
+            dir_remap.resize(listing.m_DirectoryTable.size());
+            for( size_t t = 0; t != listing.m_DirectoryTable.size(); ++t )
+                dir_remap[t] = intern_dir(listing.m_DirectoryTable[t]);
+            for( unsigned i = 0; i != count; ++i )
+                result.directory_indices[base_idx + i] = dir_remap[listing.m_DirectoryIndices[i]];
+        }
+        else {
+            for( unsigned i = 0; i != count; ++i )
+                result.directory_indices[base_idx + i] = intern_dir(listing.Directory(i));
+        }
+
+        copy_scalar_col(result.sizes, listing.m_Sizes, base_idx, count);
+        copy_scalar_col(result.inodes, listing.m_Inodes, base_idx, count);
+        copy_time_col(result.atimes, listing.m_ATimes, base_idx, count);
+        copy_time_col(result.mtimes, listing.m_MTimes, base_idx, count);
+        copy_time_col(result.ctimes, listing.m_CTimes, base_idx, count);
+        copy_time_col(result.btimes, listing.m_BTimes, base_idx, count);
+        copy_time_col(result.add_times, listing.m_AddTimes, base_idx, count);
+        copy_scalar_col(result.uids, listing.m_UIDS, base_idx, count);
+        copy_scalar_col(result.gids, listing.m_GIDS, base_idx, count);
+        copy_scalar_col(result.unix_flags, listing.m_UnixFlags, base_idx, count);
+
+        if( !listing.m_DisplayFilenames.empty() ) {
+            for( unsigned i = 0; i != count; ++i )
+                if( listing.m_DisplayFilenames.has(i) )
+                    result.display_filenames.insert(base_idx + i, listing.m_DisplayFilenames[i]);
+        }
+        if( !listing.m_Symlinks.empty() ) {
+            for( unsigned i = 0; i != count; ++i )
+                if( listing.m_Symlinks.has(i) )
+                    result.symlinks.insert(base_idx + i, listing.m_Symlinks[i]);
+        }
+        if( !listing.m_Tags.empty() ) {
+            for( const auto &[idx, tags] : listing.m_Tags )
+                if( idx < count )
+                    result.tags.emplace(base_idx + idx, tags);
+        }
+        if( any_no_xattrs && !listing.m_NoXAttrs.empty() ) {
+            for( unsigned i = 0; i != count; ++i )
+                if( ((listing.m_NoXAttrs[i >> 3] >> (i & 7u)) & 1u) != 0 )
+                    result.SetNoXAttrs(base_idx + i, true);
+        }
+
+        base_idx += count;
+    }
+    if( use_arena )
+        result.filename_offsets[total_items] = arena_pos;
 
     return result;
 }
@@ -825,63 +1237,254 @@ ListingInput Listing::Compose(const std::vector<base::intrusive_ptr<const Listin
     if( _listings.size() != _items_indeces.size() )
         throw std::invalid_argument("VFSListing::Compose input containers has different sizes");
 
-    ListingInput result;
-    result.hosts.reset(variable_container<>::type::dense);
-    result.directories.reset(variable_container<>::type::dense);
-    result.display_filenames.reset(variable_container<>::type::sparse);
-    result.sizes.reset(variable_container<>::type::sparse);
-    result.inodes.reset(variable_container<>::type::sparse);
-    result.atimes.reset(variable_container<>::type::sparse);
-    result.mtimes.reset(variable_container<>::type::sparse);
-    result.ctimes.reset(variable_container<>::type::sparse);
-    result.btimes.reset(variable_container<>::type::sparse);
-    result.add_times.reset(variable_container<>::type::sparse);
-    result.uids.reset(variable_container<>::type::sparse);
-    result.gids.reset(variable_container<>::type::sparse);
-    result.unix_flags.reset(variable_container<>::type::sparse);
-    result.symlinks.reset(variable_container<>::type::sparse);
+    size_t total_items = 0;
+    size_t total_arena_bytes = 0;
+    bool all_have_size = true;
+    bool all_have_inode = true;
+    bool all_have_atime = true;
+    bool all_have_mtime = true;
+    bool all_have_ctime = true;
+    bool all_have_btime = true;
+    bool all_have_add_time = true;
+    bool all_have_uid = true;
+    bool all_have_gid = true;
+    bool all_have_unix_flags = true;
+    bool any_no_xattrs = false;
+    VFSHostPtr common_host;
+    bool host_is_common = true;
 
-    unsigned count = 0;
-    for( size_t l = 0, e = _listings.size(); l != e; ++l ) {
-        auto &listing = *_listings[l];
-        auto &indeces = _items_indeces[l];
-        for( const auto i : indeces ) {
-            if( i >= listing.Count() )
+    for( size_t li = 0, le = _listings.size(); li != le; ++li ) {
+        const Listing &listing = *_listings[li];
+        const auto &indeces = _items_indeces[li];
+        const unsigned lcount = listing.Count();
+        if( indeces.empty() )
+            continue;
+        total_items += indeces.size();
+        if( !listing.m_NoXAttrs.empty() )
+            any_no_xattrs = true;
+        if( host_is_common && listing.HasCommonHost() ) {
+            const VFSHostPtr &h = listing.Host();
+            if( common_host == nullptr )
+                common_host = h;
+            else if( common_host != h )
+                host_is_common = false;
+        }
+        for( const unsigned i : indeces ) {
+            if( i >= lcount )
                 throw std::invalid_argument("VFSListing::Compose: invalid index");
-
-            result.filenames.emplace_back(listing.Filename(i));
-            result.unix_modes.emplace_back(listing.UnixMode(i));
-            result.unix_types.emplace_back(listing.UnixType(i));
-            result.hosts.insert(count, listing.Host(i));
-            result.directories.insert(count, listing.Directory(i));
-            if( listing.HasDisplayFilename(i) )
-                result.display_filenames.insert(count, listing.m_DisplayFilenames[i]);
-            if( listing.HasSize(i) )
-                result.sizes.insert(count, listing.Size(i));
-            if( listing.HasInode(i) )
-                result.inodes.insert(count, listing.Inode(i));
-            if( listing.HasATime(i) )
-                result.atimes.insert(count, listing.ATime(i));
-            if( listing.HasBTime(i) )
-                result.btimes.insert(count, listing.BTime(i));
-            if( listing.HasCTime(i) )
-                result.ctimes.insert(count, listing.CTime(i));
-            if( listing.HasMTime(i) )
-                result.mtimes.insert(count, listing.MTime(i));
-            if( listing.HasAddTime(i) )
-                result.add_times.insert(count, listing.AddTime(i));
-            if( listing.HasUID(i) )
-                result.uids.insert(count, listing.UID(i));
-            if( listing.HasGID(i) )
-                result.gids.insert(count, listing.GID(i));
-            if( listing.HasUnixFlags(i) )
-                result.unix_flags.insert(count, listing.UnixFlags(i));
-            if( listing.HasSymlink(i) )
-                result.symlinks.insert(count, listing.Symlink(i));
-
-            count++;
+            total_arena_bytes += static_cast<size_t>(listing.m_FilenameOffsets[i + 1] - listing.m_FilenameOffsets[i]);
+            if( all_have_size && !listing.m_Sizes.has(i) )
+                all_have_size = false;
+            if( all_have_inode && !listing.m_Inodes.has(i) )
+                all_have_inode = false;
+            if( all_have_atime && !listing.m_ATimes.has(i) )
+                all_have_atime = false;
+            if( all_have_mtime && !listing.m_MTimes.has(i) )
+                all_have_mtime = false;
+            if( all_have_ctime && !listing.m_CTimes.has(i) )
+                all_have_ctime = false;
+            if( all_have_btime && !listing.m_BTimes.has(i) )
+                all_have_btime = false;
+            if( all_have_add_time && !listing.m_AddTimes.has(i) )
+                all_have_add_time = false;
+            if( all_have_uid && !listing.m_UIDS.has(i) )
+                all_have_uid = false;
+            if( all_have_gid && !listing.m_GIDS.has(i) )
+                all_have_gid = false;
+            if( all_have_unix_flags && !listing.m_UnixFlags.has(i) )
+                all_have_unix_flags = false;
+            if( host_is_common && !listing.HasCommonHost() ) {
+                const VFSHostPtr &h = listing.Host(i);
+                if( common_host == nullptr )
+                    common_host = h;
+                else if( common_host != h )
+                    host_is_common = false;
+            }
         }
     }
+
+    ListingInput result;
+    result.display_filenames.reset(variable_container<>::type::sparse);
+    result.symlinks.reset(variable_container<>::type::sparse);
+
+    if( total_items == 0 ) {
+        result.hosts.reset(variable_container<>::type::dense);
+        result.directories.reset(variable_container<>::type::dense);
+        result.sizes.reset(variable_container<>::type::sparse);
+        result.inodes.reset(variable_container<>::type::sparse);
+        result.atimes.reset(variable_container<>::type::sparse);
+        result.mtimes.reset(variable_container<>::type::sparse);
+        result.ctimes.reset(variable_container<>::type::sparse);
+        result.btimes.reset(variable_container<>::type::sparse);
+        result.add_times.reset(variable_container<>::type::sparse);
+        result.uids.reset(variable_container<>::type::sparse);
+        result.gids.reset(variable_container<>::type::sparse);
+        result.unix_flags.reset(variable_container<>::type::sparse);
+        return result;
+    }
+
+    if( host_is_common && common_host != nullptr ) {
+        result.hosts = variable_container<VFSHostPtr>{common_host};
+    }
+    else {
+        result.hosts.reset(variable_container<>::type::dense);
+        result.hosts.resize(total_items);
+    }
+
+    const bool use_arena = total_arena_bytes <= std::numeric_limits<uint32_t>::max();
+    if( use_arena ) {
+        result.filename_arena.resize(total_arena_bytes);
+        result.filename_offsets.resize(total_items + 1);
+    }
+    else {
+        result.filenames.reserve(total_items);
+    }
+    result.directory_indices.resize(total_items);
+    result.unix_modes.resize(total_items);
+    result.unix_types.resize(total_items);
+
+    const auto init_col = [&](auto &_col, const bool _dense) {
+        if( _dense ) {
+            _col.reset(variable_container<>::type::dense);
+            _col.resize(total_items);
+        }
+        else {
+            _col.reset(variable_container<>::type::sparse);
+        }
+    };
+    init_col(result.sizes, all_have_size);
+    init_col(result.inodes, all_have_inode);
+    init_col(result.atimes, all_have_atime);
+    init_col(result.mtimes, all_have_mtime);
+    init_col(result.ctimes, all_have_ctime);
+    init_col(result.btimes, all_have_btime);
+    init_col(result.add_times, all_have_add_time);
+    init_col(result.uids, all_have_uid);
+    init_col(result.gids, all_have_gid);
+    init_col(result.unix_flags, all_have_unix_flags);
+    if( any_no_xattrs )
+        result.ResizeNoXAttrs(total_items);
+
+    ankerl::unordered_dense::map<std::string, uint32_t, UnorderedStringHashEqual, UnorderedStringHashEqual> dir_to_id;
+    const auto intern_dir = [&](const std::string &_dir) -> uint32_t {
+        if( const auto it = dir_to_id.find(_dir); it != dir_to_id.end() )
+            return it->second;
+        const auto id = static_cast<uint32_t>(result.directory_table.size());
+        result.directory_table.push_back(_dir);
+        dir_to_id.emplace(_dir, id);
+        return id;
+    };
+
+    const auto hosts_dense = result.hosts.mode() == variable_container<>::type::dense;
+    const auto sizes_span = all_have_size ? result.sizes.dense_values() : std::span<uint64_t>{};
+    const auto inodes_span = all_have_inode ? result.inodes.dense_values() : std::span<uint64_t>{};
+    const auto atimes_span = all_have_atime ? result.atimes.dense_values() : std::span<time_t>{};
+    const auto mtimes_span = all_have_mtime ? result.mtimes.dense_values() : std::span<time_t>{};
+    const auto ctimes_span = all_have_ctime ? result.ctimes.dense_values() : std::span<time_t>{};
+    const auto btimes_span = all_have_btime ? result.btimes.dense_values() : std::span<time_t>{};
+    const auto add_times_span = all_have_add_time ? result.add_times.dense_values() : std::span<time_t>{};
+    const auto uids_span = all_have_uid ? result.uids.dense_values() : std::span<uid_t>{};
+    const auto gids_span = all_have_gid ? result.gids.dense_values() : std::span<gid_t>{};
+    const auto flags_span = all_have_unix_flags ? result.unix_flags.dense_values() : std::span<uint32_t>{};
+
+    size_t dst = 0;
+    uint32_t arena_pos = 0;
+    for( size_t li = 0, le = _listings.size(); li != le; ++li ) {
+        const Listing &listing = *_listings[li];
+        const auto &indeces = _items_indeces[li];
+        if( indeces.empty() )
+            continue;
+        const bool common_dir = listing.HasCommonDirectory();
+        const uint32_t common_dir_id = common_dir ? intern_dir(listing.Directory()) : 0;
+        const bool has_disp = !listing.m_DisplayFilenames.empty();
+        const bool has_sym = !listing.m_Symlinks.empty();
+        const bool has_tags = !listing.m_Tags.empty();
+        const bool has_nx = any_no_xattrs && !listing.m_NoXAttrs.empty();
+
+        for( const unsigned i : indeces ) {
+            if( use_arena ) {
+                const uint32_t b = listing.m_FilenameOffsets[i];
+                const uint32_t e = listing.m_FilenameOffsets[i + 1];
+                const uint32_t len = e - b;
+                result.filename_offsets[dst] = arena_pos;
+                std::memcpy(result.filename_arena.data() + arena_pos, listing.m_FilenameArena.data() + b, len);
+                arena_pos += len;
+            }
+            else {
+                result.filenames.emplace_back(listing.Filename(i));
+            }
+            result.unix_modes[dst] = listing.m_UnixModes[i];
+            result.unix_types[dst] = listing.m_UnixTypes[i];
+            if( hosts_dense )
+                result.hosts[dst] = listing.Host(i);
+            result.directory_indices[dst] = common_dir ? common_dir_id : intern_dir(listing.Directory(i));
+
+            if( all_have_size )
+                sizes_span[dst] = listing.m_Sizes[i];
+            else if( listing.m_Sizes.has(i) )
+                result.sizes.insert(dst, listing.m_Sizes[i]);
+
+            if( all_have_inode )
+                inodes_span[dst] = listing.m_Inodes[i];
+            else if( listing.m_Inodes.has(i) )
+                result.inodes.insert(dst, listing.m_Inodes[i]);
+
+            if( all_have_atime )
+                atimes_span[dst] = listing.m_ATimes.at(i);
+            else if( listing.m_ATimes.has(i) )
+                result.atimes.insert(dst, listing.m_ATimes.at(i));
+
+            if( all_have_btime )
+                btimes_span[dst] = listing.m_BTimes.at(i);
+            else if( listing.m_BTimes.has(i) )
+                result.btimes.insert(dst, listing.m_BTimes.at(i));
+
+            if( all_have_ctime )
+                ctimes_span[dst] = listing.m_CTimes.at(i);
+            else if( listing.m_CTimes.has(i) )
+                result.ctimes.insert(dst, listing.m_CTimes.at(i));
+
+            if( all_have_mtime )
+                mtimes_span[dst] = listing.m_MTimes.at(i);
+            else if( listing.m_MTimes.has(i) )
+                result.mtimes.insert(dst, listing.m_MTimes.at(i));
+
+            if( all_have_add_time )
+                add_times_span[dst] = listing.m_AddTimes.at(i);
+            else if( listing.m_AddTimes.has(i) )
+                result.add_times.insert(dst, listing.m_AddTimes.at(i));
+
+            if( all_have_uid )
+                uids_span[dst] = listing.m_UIDS[i];
+            else if( listing.m_UIDS.has(i) )
+                result.uids.insert(dst, listing.m_UIDS[i]);
+
+            if( all_have_gid )
+                gids_span[dst] = listing.m_GIDS[i];
+            else if( listing.m_GIDS.has(i) )
+                result.gids.insert(dst, listing.m_GIDS[i]);
+
+            if( all_have_unix_flags )
+                flags_span[dst] = listing.m_UnixFlags[i];
+            else if( listing.m_UnixFlags.has(i) )
+                result.unix_flags.insert(dst, listing.m_UnixFlags[i]);
+
+            if( has_disp && listing.m_DisplayFilenames.has(i) )
+                result.display_filenames.insert(dst, listing.m_DisplayFilenames[i]);
+            if( has_sym && listing.m_Symlinks.has(i) )
+                result.symlinks.insert(dst, listing.m_Symlinks[i]);
+            if( has_tags ) {
+                if( const auto it = listing.m_Tags.find(i); it != listing.m_Tags.end() )
+                    result.tags.emplace(dst, it->second);
+            }
+            if( has_nx && ((listing.m_NoXAttrs[i >> 3] >> (i & 7u)) & 1u) != 0 )
+                result.SetNoXAttrs(dst, true);
+
+            ++dst;
+        }
+    }
+    if( use_arena )
+        result.filename_offsets[total_items] = arena_pos;
 
     return result;
 }
@@ -896,91 +1499,332 @@ VFSListingPtr Listing::ProduceUpdatedTemporaryPanelListing(
     VFSCancelChecker _cancel_checker,
     const std::function<std::optional<std::string>(unsigned)> &_renamed_filename)
 {
-    ListingInput result;
-    unsigned count = 0;
-    result.title = _original.Title();
-    result.hosts.reset(variable_container<>::type::dense);
-    result.directories.reset(variable_container<>::type::dense);
-    result.display_filenames.reset(variable_container<>::type::sparse);
-    result.sizes.reset(variable_container<>::type::sparse);
-    result.inodes.reset(variable_container<>::type::sparse);
-    result.atimes.reset(variable_container<>::type::sparse);
-    result.mtimes.reset(variable_container<>::type::sparse);
-    result.ctimes.reset(variable_container<>::type::sparse);
-    result.btimes.reset(variable_container<>::type::sparse);
-    result.uids.reset(variable_container<>::type::sparse);
-    result.gids.reset(variable_container<>::type::sparse);
-    result.unix_flags.reset(variable_container<>::type::sparse);
-    result.symlinks.reset(variable_container<>::type::sparse);
+    const unsigned orig_count = _original.Count();
+    if( _cancel_checker && _cancel_checker() )
+        return nullptr;
 
-    std::string path;
-    for( unsigned i = 0, e = _original.Count(); i != e; ++i ) {
-        if( _cancel_checker && _cancel_checker() )
-            return nullptr;
+    if( orig_count == 0 ) {
+        ListingInput empty;
+        empty.title = _original.Title();
+        empty.hosts.reset(variable_container<>::type::dense);
+        empty.directories.reset(variable_container<>::type::dense);
+        return Build(std::move(empty));
+    }
 
-        const uint64_t stat_flags = _original.IsSymlink(i) ? VFSFlags::F_NoFollow : 0;
-        std::string_view effective_filename = _original.Filename(i);
-        std::optional<std::string> renamed_storage;
+    // Evaluate user callback on the calling thread first so non-thread-safe callbacks stay safe.
+    std::vector<std::optional<std::string>> renamed_candidates;
+    if( _renamed_filename ) {
+        renamed_candidates.resize(orig_count);
+        for( unsigned i = 0; i != orig_count; ++i ) {
+            if( _cancel_checker && _cancel_checker() )
+                return nullptr;
+            renamed_candidates[i] = _renamed_filename(i);
+        }
+    }
+
+    struct StatOutcome {
+        VFSStat st;
+        bool valid = false;
         bool was_renamed = false;
+    };
+    std::vector<StatOutcome> outcomes(orig_count);
+
+    auto stat_item = [&](const unsigned _i, std::string &_path_buf) {
+        const uint64_t stat_flags = _original.IsSymlink(_i) ? VFSFlags::F_NoFollow : 0;
+        const std::string &dir = _original.Directory(_i);
+        const VFSHostPtr &host = _original.Host(_i);
+
         std::expected<VFSStat, Error> st = std::unexpected(Error{Error::POSIX, ENOENT});
-
-        if( _renamed_filename ) {
-            if( auto candidate = _renamed_filename(i); candidate && !candidate->empty() ) {
-                path.assign(_original.Directory(i));
-                path.append(*candidate);
-                st = _original.Host(i)->Stat(path, stat_flags, _cancel_checker);
-                if( st ) {
-                    renamed_storage = std::move(candidate);
-                    effective_filename = *renamed_storage;
-                    was_renamed = true;
-                }
-            }
+        bool was_renamed = false;
+        if( !renamed_candidates.empty() && renamed_candidates[_i] && !renamed_candidates[_i]->empty() ) {
+            _path_buf.assign(dir);
+            _path_buf.append(*renamed_candidates[_i]);
+            st = host->Stat(_path_buf, stat_flags, _cancel_checker);
+            if( st )
+                was_renamed = true;
         }
-
         if( !st ) {
-            path.assign(_original.Directory(i));
-            path.append(_original.Filename(i));
-            st = _original.Host(i)->Stat(path, stat_flags, _cancel_checker);
+            _path_buf.assign(dir);
+            _path_buf.append(_original.Filename(_i));
+            st = host->Stat(_path_buf, stat_flags, _cancel_checker);
         }
-
         if( st ) {
-            result.filenames.emplace_back(effective_filename);
-            result.unix_modes.emplace_back(_original.UnixMode(i));
-            result.unix_types.emplace_back(_original.UnixType(i));
-            result.hosts.insert(count, _original.Host(i));
-            result.directories.insert(count, _original.Directory(i));
+            outcomes[_i].st = *st;
+            outcomes[_i].valid = true;
+            outcomes[_i].was_renamed = was_renamed;
+        }
+    };
 
-            if( st->meaning.size )
-                result.sizes.insert(count, st->size);
-            if( st->meaning.inode )
-                result.inodes.insert(count, st->inode);
-            if( st->meaning.atime )
-                result.atimes.insert(count, st->atime.tv_sec);
-            if( st->meaning.btime )
-                result.btimes.insert(count, st->btime.tv_sec);
-            if( st->meaning.ctime )
-                result.ctimes.insert(count, st->ctime.tv_sec);
-            if( st->meaning.mtime )
-                result.mtimes.insert(count, st->mtime.tv_sec);
-            if( st->meaning.uid )
-                result.uids.insert(count, st->uid);
-            if( st->meaning.gid )
-                result.gids.insert(count, st->gid);
-            if( st->meaning.flags )
-                result.unix_flags.insert(count, st->flags);
+    // Identify native items eligible for bounded-parallel Stat(); keep non-native items sequential.
+    constexpr unsigned kParallelThreshold = 32;
+    const bool all_native = _original.HasCommonHost() && _original.Host()->IsNativeFS();
+    std::vector<unsigned> native_indices;
+    std::vector<unsigned> other_indices;
+    if( !all_native ) {
+        native_indices.reserve(orig_count);
+        for( unsigned i = 0; i != orig_count; ++i ) {
+            if( _original.Host(i)->IsNativeFS() )
+                native_indices.push_back(i);
+            else
+                other_indices.push_back(i);
+        }
+    }
 
-            // mb update symlink too?
-            if( _original.HasSymlink(i) )
-                result.symlinks.insert(count, _original.Symlink(i));
-            if( !was_renamed && _original.HasDisplayFilename(i) )
-                result.display_filenames.insert(count, _original.m_DisplayFilenames[i]);
+    const size_t native_count = all_native ? static_cast<size_t>(orig_count) : native_indices.size();
+    const unsigned worker_count = std::min<unsigned>(8u, std::max<unsigned>(1u, std::thread::hardware_concurrency()));
+    if( native_count >= kParallelThreshold && worker_count > 1 ) {
+        const unsigned threads = std::min<unsigned>(worker_count, static_cast<unsigned>(native_count));
+        const size_t chunk = (native_count + threads - 1) / threads;
+        const nc::base::DispatchGroup group{nc::base::DispatchGroup::High};
+        for( unsigned t = 0; t != threads; ++t ) {
+            const size_t begin = static_cast<size_t>(t) * chunk;
+            const size_t end = std::min(native_count, begin + chunk);
+            if( begin >= end )
+                break;
+            group.Run([&, begin, end] {
+                std::string path_buf;
+                path_buf.reserve(256);
+                for( size_t k = begin; k != end; ++k ) {
+                    if( _cancel_checker && _cancel_checker() )
+                        return;
+                    const unsigned idx = all_native ? static_cast<unsigned>(k) : native_indices[k];
+                    stat_item(idx, path_buf);
+                }
+            });
+        }
+        group.Wait();
+    }
+    else {
+        std::string path_buf;
+        path_buf.reserve(256);
+        for( size_t k = 0; k != native_count; ++k ) {
+            if( _cancel_checker && _cancel_checker() )
+                return nullptr;
+            const unsigned idx = all_native ? static_cast<unsigned>(k) : native_indices[k];
+            stat_item(idx, path_buf);
+        }
+    }
 
-            count++;
+    if( !other_indices.empty() ) {
+        std::string path_buf;
+        path_buf.reserve(256);
+        for( const unsigned idx : other_indices ) {
+            if( _cancel_checker && _cancel_checker() )
+                return nullptr;
+            stat_item(idx, path_buf);
         }
     }
 
     if( _cancel_checker && _cancel_checker() )
         return nullptr;
+
+    size_t valid_count = 0;
+    size_t total_arena_bytes = 0;
+    bool all_size = true;
+    bool all_inode = true;
+    bool all_atime = true;
+    bool all_btime = true;
+    bool all_ctime = true;
+    bool all_mtime = true;
+    bool all_uid = true;
+    bool all_gid = true;
+    bool all_flags = true;
+    VFSHostPtr common_host;
+    bool host_is_common = true;
+
+    for( unsigned i = 0; i != orig_count; ++i ) {
+        if( !outcomes[i].valid )
+            continue;
+        ++valid_count;
+        const std::string_view fn =
+            outcomes[i].was_renamed ? std::string_view{*renamed_candidates[i]} : _original.Filename(i);
+        total_arena_bytes += fn.size() + 1;
+        const auto &m = outcomes[i].st.meaning;
+        if( !m.size )
+            all_size = false;
+        if( !m.inode )
+            all_inode = false;
+        if( !m.atime )
+            all_atime = false;
+        if( !m.btime )
+            all_btime = false;
+        if( !m.ctime )
+            all_ctime = false;
+        if( !m.mtime )
+            all_mtime = false;
+        if( !m.uid )
+            all_uid = false;
+        if( !m.gid )
+            all_gid = false;
+        if( !m.flags )
+            all_flags = false;
+        if( host_is_common ) {
+            const VFSHostPtr &h = _original.Host(i);
+            if( common_host == nullptr )
+                common_host = h;
+            else if( common_host != h )
+                host_is_common = false;
+        }
+    }
+
+    ListingInput result;
+    result.title = _original.Title();
+    result.display_filenames.reset(variable_container<>::type::sparse);
+    result.symlinks.reset(variable_container<>::type::sparse);
+    result.add_times.reset(variable_container<>::type::sparse);
+
+    if( valid_count == 0 ) {
+        result.hosts.reset(variable_container<>::type::dense);
+        result.directories.reset(variable_container<>::type::dense);
+        result.sizes.reset(variable_container<>::type::sparse);
+        result.inodes.reset(variable_container<>::type::sparse);
+        result.atimes.reset(variable_container<>::type::sparse);
+        result.mtimes.reset(variable_container<>::type::sparse);
+        result.ctimes.reset(variable_container<>::type::sparse);
+        result.btimes.reset(variable_container<>::type::sparse);
+        result.uids.reset(variable_container<>::type::sparse);
+        result.gids.reset(variable_container<>::type::sparse);
+        result.unix_flags.reset(variable_container<>::type::sparse);
+        return Build(std::move(result));
+    }
+
+    if( host_is_common && common_host != nullptr ) {
+        result.hosts = variable_container<VFSHostPtr>{common_host};
+    }
+    else {
+        result.hosts.reset(variable_container<>::type::dense);
+        result.hosts.resize(valid_count);
+    }
+
+    const bool use_arena = total_arena_bytes <= std::numeric_limits<uint32_t>::max();
+    if( use_arena ) {
+        result.filename_arena.resize(total_arena_bytes);
+        result.filename_offsets.resize(valid_count + 1);
+    }
+    else {
+        result.filenames.reserve(valid_count);
+    }
+    result.directory_indices.resize(valid_count);
+    result.unix_modes.resize(valid_count);
+    result.unix_types.resize(valid_count);
+
+    const auto init_col = [&](auto &_col, const bool _dense) {
+        if( _dense ) {
+            _col.reset(variable_container<>::type::dense);
+            _col.resize(valid_count);
+        }
+        else {
+            _col.reset(variable_container<>::type::sparse);
+        }
+    };
+    init_col(result.sizes, all_size);
+    init_col(result.inodes, all_inode);
+    init_col(result.atimes, all_atime);
+    init_col(result.btimes, all_btime);
+    init_col(result.ctimes, all_ctime);
+    init_col(result.mtimes, all_mtime);
+    init_col(result.uids, all_uid);
+    init_col(result.gids, all_gid);
+    init_col(result.unix_flags, all_flags);
+
+    ankerl::unordered_dense::map<std::string, uint32_t, UnorderedStringHashEqual, UnorderedStringHashEqual> dir_to_id;
+    const auto intern_dir = [&](const std::string &_dir) -> uint32_t {
+        if( const auto it = dir_to_id.find(_dir); it != dir_to_id.end() )
+            return it->second;
+        const auto id = static_cast<uint32_t>(result.directory_table.size());
+        result.directory_table.push_back(_dir);
+        dir_to_id.emplace(_dir, id);
+        return id;
+    };
+
+    const bool hosts_dense = result.hosts.mode() == variable_container<>::type::dense;
+    const auto sizes_span = all_size ? result.sizes.dense_values() : std::span<uint64_t>{};
+    const auto inodes_span = all_inode ? result.inodes.dense_values() : std::span<uint64_t>{};
+    const auto atimes_span = all_atime ? result.atimes.dense_values() : std::span<time_t>{};
+    const auto btimes_span = all_btime ? result.btimes.dense_values() : std::span<time_t>{};
+    const auto ctimes_span = all_ctime ? result.ctimes.dense_values() : std::span<time_t>{};
+    const auto mtimes_span = all_mtime ? result.mtimes.dense_values() : std::span<time_t>{};
+    const auto uids_span = all_uid ? result.uids.dense_values() : std::span<uid_t>{};
+    const auto gids_span = all_gid ? result.gids.dense_values() : std::span<gid_t>{};
+    const auto flags_span = all_flags ? result.unix_flags.dense_values() : std::span<uint32_t>{};
+
+    size_t dst = 0;
+    uint32_t arena_pos = 0;
+    for( unsigned i = 0; i != orig_count; ++i ) {
+        if( !outcomes[i].valid )
+            continue;
+        const VFSStat &st = outcomes[i].st;
+        const std::string_view fn =
+            outcomes[i].was_renamed ? std::string_view{*renamed_candidates[i]} : _original.Filename(i);
+        if( use_arena ) {
+            result.filename_offsets[dst] = arena_pos;
+            std::memcpy(result.filename_arena.data() + arena_pos, fn.data(), fn.size());
+            result.filename_arena[arena_pos + fn.size()] = '\0';
+            arena_pos += static_cast<uint32_t>(fn.size() + 1);
+        }
+        else {
+            result.filenames.emplace_back(fn);
+        }
+        result.unix_modes[dst] = _original.UnixMode(i);
+        result.unix_types[dst] = _original.UnixType(i);
+        if( hosts_dense )
+            result.hosts[dst] = _original.Host(i);
+        result.directory_indices[dst] = intern_dir(_original.Directory(i));
+
+        if( all_size )
+            sizes_span[dst] = st.size;
+        else if( st.meaning.size )
+            result.sizes.insert(dst, st.size);
+
+        if( all_inode )
+            inodes_span[dst] = st.inode;
+        else if( st.meaning.inode )
+            result.inodes.insert(dst, st.inode);
+
+        if( all_atime )
+            atimes_span[dst] = st.atime.tv_sec;
+        else if( st.meaning.atime )
+            result.atimes.insert(dst, st.atime.tv_sec);
+
+        if( all_btime )
+            btimes_span[dst] = st.btime.tv_sec;
+        else if( st.meaning.btime )
+            result.btimes.insert(dst, st.btime.tv_sec);
+
+        if( all_ctime )
+            ctimes_span[dst] = st.ctime.tv_sec;
+        else if( st.meaning.ctime )
+            result.ctimes.insert(dst, st.ctime.tv_sec);
+
+        if( all_mtime )
+            mtimes_span[dst] = st.mtime.tv_sec;
+        else if( st.meaning.mtime )
+            result.mtimes.insert(dst, st.mtime.tv_sec);
+
+        if( all_uid )
+            uids_span[dst] = st.uid;
+        else if( st.meaning.uid )
+            result.uids.insert(dst, st.uid);
+
+        if( all_gid )
+            gids_span[dst] = st.gid;
+        else if( st.meaning.gid )
+            result.gids.insert(dst, st.gid);
+
+        if( all_flags )
+            flags_span[dst] = st.flags;
+        else if( st.meaning.flags )
+            result.unix_flags.insert(dst, st.flags);
+
+        if( _original.HasSymlink(i) )
+            result.symlinks.insert(dst, _original.Symlink(i));
+        if( !outcomes[i].was_renamed && _original.HasDisplayFilename(i) )
+            result.display_filenames.insert(dst, _original.m_DisplayFilenames[i]);
+
+        ++dst;
+    }
+    if( use_arena )
+        result.filename_offsets[valid_count] = arena_pos;
 
     return Build(std::move(result));
 }
@@ -1100,8 +1944,8 @@ CFStringRef Listing::MaterializeFilenameCF(unsigned _ind) const
 std::string Listing::Path(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
+    const std::string &dir = Directory(_ind);
     if( !IsDotDot(_ind) ) {
-        const std::string &dir = m_Directories[_ind];
         const std::string_view name = Filename(_ind);
         std::string p;
         p.reserve(dir.size() + name.size());
@@ -1110,7 +1954,7 @@ std::string Listing::Path(unsigned _ind) const
         return p;
     }
     else {
-        std::string p = m_Directories[_ind];
+        std::string p = dir;
         if( p.length() > 1 )
             p.pop_back();
         return p;
@@ -1155,10 +1999,10 @@ const std::string &Listing::Directory(unsigned _ind) const
     if( HasCommonDirectory() ) {
         return m_Directories[0];
     }
-    else {
-        VFS_LISTING_CHECK_BOUNDS(_ind);
-        return m_Directories[_ind];
-    }
+    VFS_LISTING_CHECK_BOUNDS(_ind);
+    if( !m_DirectoryTable.empty() )
+        return m_DirectoryTable[m_DirectoryIndices[_ind]];
+    return m_Directories[_ind];
 }
 
 unsigned Listing::Count() const noexcept
@@ -1188,7 +2032,7 @@ bool Listing::HasCommonHost() const noexcept
 
 bool Listing::HasCommonDirectory() const noexcept
 {
-    return m_Directories.mode() == base::variable_container<>::type::common;
+    return m_DirectoryTable.empty() && m_Directories.mode() == base::variable_container<>::type::common;
 }
 
 bool Listing::HasSize(unsigned _ind) const
@@ -1350,6 +2194,15 @@ std::span<const utility::Tags::Tag> Listing::Tags(unsigned _ind) const
     return {};
 }
 
+bool Listing::HasNoXAttrs(unsigned _ind) const
+{
+    VFS_LISTING_CHECK_BOUNDS(_ind);
+    const size_t byte_idx = static_cast<size_t>(_ind) >> 3;
+    if( byte_idx >= m_NoXAttrs.size() )
+        return false;
+    return ((m_NoXAttrs[byte_idx] >> (_ind & 7u)) & 1u) != 0;
+}
+
 bool Listing::HasDisplayFilename(unsigned _ind) const
 {
     VFS_LISTING_CHECK_BOUNDS(_ind);
@@ -1382,6 +2235,12 @@ size_t Listing::ApproximateMemoryFootprint() const noexcept
     total += m_UnixTypes.capacity() * sizeof(uint8_t);
     total += container_bytes(m_Hosts, sizeof(VFSHostPtr));
     total += container_bytes(m_Directories, sizeof(std::string));
+    total += m_DirectoryTable.capacity() * sizeof(std::string);
+    for( const auto &d : m_DirectoryTable )
+        if( d.capacity() > sizeof(std::string) )
+            total += d.capacity();
+    total += m_DirectoryIndices.capacity() * sizeof(uint32_t);
+    total += m_NoXAttrs.capacity();
     total += container_bytes(m_Sizes, sizeof(uint64_t));
     total += container_bytes(m_Inodes, sizeof(uint64_t));
     const auto time_bytes = [&](const TimeColumn &_col) {
@@ -1722,6 +2581,11 @@ std::span<const utility::Tags::Tag> ListingItem::Tags() const
     return L->Tags(I);
 }
 
+bool ListingItem::HasNoXAttrs() const
+{
+    return L->HasNoXAttrs(I);
+}
+
 bool ListingItem::IsDir() const
 {
     return L->IsDir(I);
@@ -1882,7 +2746,28 @@ ListingInput MakeListingInputRange(const ListingInput &_src, const size_t _begin
     };
 
     clone(out.hosts, _src.hosts);
-    clone(out.directories, _src.directories);
+    if( _src.HasIndexedDirectories() ) {
+        if( count == 0 ) {
+            out.directories.reset(base::variable_container<>::type::dense);
+        }
+        else {
+            std::vector<uint32_t> remap(_src.directory_table.size(), std::numeric_limits<uint32_t>::max());
+            out.directory_indices.resize(count);
+            for( size_t i = 0; i != count; ++i ) {
+                const uint32_t src_id = _src.directory_indices[_begin + i];
+                uint32_t dst_id = remap[src_id];
+                if( dst_id == std::numeric_limits<uint32_t>::max() ) {
+                    dst_id = static_cast<uint32_t>(out.directory_table.size());
+                    out.directory_table.push_back(_src.directory_table[src_id]);
+                    remap[src_id] = dst_id;
+                }
+                out.directory_indices[i] = dst_id;
+            }
+        }
+    }
+    else {
+        clone(out.directories, _src.directories);
+    }
     clone(out.display_filenames, _src.display_filenames);
     clone(out.sizes, _src.sizes);
     clone(out.inodes, _src.inodes);
@@ -1913,6 +2798,13 @@ ListingInput MakeListingInputRange(const ListingInput &_src, const size_t _begin
     for( const auto &[index, tags] : _src.tags )
         if( index >= _begin && index < _end )
             out.tags.emplace(index - _begin, tags);
+
+    if( !_src.no_xattrs.empty() && count != 0 ) {
+        out.ResizeNoXAttrs(count);
+        for( size_t i = 0; i != count; ++i )
+            if( _src.HasNoXAttrs(_begin + i) )
+                out.SetNoXAttrs(i, true);
+    }
 
     return out;
 }

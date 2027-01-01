@@ -13,10 +13,101 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fmt/format.h>
+#include <limits>
 #include <sys/param.h>
 #include <unistd.h>
+#include <zlib.h>
 
 namespace nc::vfs::arc {
+
+namespace {
+
+constexpr uint32_t kZipSigLFH = 0x04034b50u;
+constexpr uint16_t kZipFlagEncryptedMask = 0x0041u;
+constexpr uint16_t kZipMethodStore = 0u;
+constexpr uint16_t kZipMethodDeflate = 8u;
+constexpr size_t kDirectZipBufSize = 65536;
+
+uint16_t ReadLE16(const uint8_t *_p) noexcept
+{
+    return static_cast<uint16_t>(static_cast<uint16_t>(_p[0]) | (static_cast<uint16_t>(_p[1]) << 8u));
+}
+
+uint32_t ReadLE32(const uint8_t *_p) noexcept
+{
+    return static_cast<uint32_t>(_p[0]) | (static_cast<uint32_t>(_p[1]) << 8u) | (static_cast<uint32_t>(_p[2]) << 16u) |
+           (static_cast<uint32_t>(_p[3]) << 24u);
+}
+
+std::expected<void, Error> ArcFileReadExactAt(VFSFile &_file, const uint64_t _offset, void *_dst, const size_t _len)
+{
+    auto *ptr = static_cast<uint8_t *>(_dst);
+    size_t done = 0;
+    while( done < _len ) {
+        const auto r = _file.ReadAt(static_cast<off_t>(_offset + done), ptr + done, _len - done);
+        if( !r )
+            return std::unexpected(r.error());
+        if( *r == 0 )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        done += *r;
+    }
+    return {};
+}
+
+uLong UpdateCrc32(uLong _crc, const uint8_t *_data, size_t _len) noexcept
+{
+    constexpr size_t kMaxChunk = size_t{1} << 30;
+    while( _len > 0 ) {
+        const size_t step = std::min(_len, kMaxChunk);
+        _crc = ::crc32(_crc, _data, static_cast<uInt>(step));
+        _data += step;
+        _len -= step;
+    }
+    return _crc;
+}
+
+} // namespace
+
+struct File::DirectZipState {
+    VFSFilePtr backing;
+    uint64_t payload_offset = 0;
+    uint64_t comp_size = 0;
+    uint64_t uncomp_size = 0;
+    uint32_t expected_crc32 = 0;
+    uint16_t method = 0;
+    std::vector<uint8_t> buf;
+    size_t preload_offset = 0;
+    size_t preload_len = 0;
+    uint64_t comp_read_pos = 0;
+    uint64_t total_out = 0;
+    z_stream zs{};
+    bool zs_initialized = false;
+    bool stream_end = false;
+    uLong running_crc = 0;
+    bool seq_crc_valid = true;
+    bool failed = false;
+
+    ~DirectZipState()
+    {
+        if( zs_initialized )
+            inflateEnd(&zs);
+    }
+
+    std::expected<void, Error> RefillDeflateInput()
+    {
+        if( comp_read_pos >= comp_size )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        if( buf.size() < kDirectZipBufSize )
+            buf.resize(kDirectZipBufSize);
+        const size_t to_read = static_cast<size_t>(std::min<uint64_t>(buf.size(), comp_size - comp_read_pos));
+        if( const auto rc = ArcFileReadExactAt(*backing, payload_offset + comp_read_pos, buf.data(), to_read); !rc )
+            return rc;
+        zs.next_in = buf.data();
+        zs.avail_in = static_cast<uInt>(to_read);
+        comp_read_pos += to_read;
+        return {};
+    }
+};
 
 File::File(std::string_view _relative_path, const std::shared_ptr<ArchiveHost> &_host) : VFSFile(_relative_path, _host)
 {
@@ -73,81 +164,44 @@ std::expected<void, Error> File::Open(unsigned long _open_flags, const VFSCancel
 
         ssize_t initial_size = 0;
         if( target.copy_existing_for_append ) {
-            auto read_exp = host->OpenItemForReading(Path(), VFSFlags::OF_Read);
-            if( read_exp ) {
-                std::vector<char> buf(65536);
-                const auto write_all = [&](const char *_data, size_t _len) -> std::expected<void, Error> {
-                    size_t off = 0;
-                    while( off < _len ) {
-                        const ssize_t w = ::write(fd, _data + off, _len - off);
-                        if( w < 0 ) {
-                            if( errno == EINTR )
-                                continue;
-                            return std::unexpected(Error{Error::POSIX, errno});
-                        }
-                        off += static_cast<size_t>(w);
-                    }
-                    initial_size += static_cast<ssize_t>(_len);
-                    return {};
-                };
-
-                if( auto *staged_read = std::get_if<ArchiveHost::StagedReadResult>(&*read_exp) ) {
-                    const int src_fd = ::open(staged_read->temp_path.c_str(), O_RDONLY);
-                    if( src_fd < 0 ) {
+            File src_reader(Path(), host);
+            const auto open_rc = src_reader.Open(VFSFlags::OF_Read, _cancel_checker);
+            if( !open_rc ) {
+                ::close(fd);
+                std::error_code ec;
+                std::filesystem::remove(target.staging_path, ec);
+                return std::unexpected(open_rc.error());
+            }
+            std::vector<char> buf(65536);
+            while( true ) {
+                const auto r = src_reader.Read(buf.data(), buf.size());
+                if( !r ) {
+                    std::ignore = src_reader.Close();
+                    ::close(fd);
+                    std::error_code ec;
+                    std::filesystem::remove(target.staging_path, ec);
+                    return std::unexpected(r.error());
+                }
+                if( *r == 0 )
+                    break;
+                size_t off = 0;
+                while( off < *r ) {
+                    const ssize_t w = ::write(fd, buf.data() + off, *r - off);
+                    if( w < 0 ) {
+                        if( errno == EINTR )
+                            continue;
                         const int err = errno;
+                        std::ignore = src_reader.Close();
                         ::close(fd);
                         std::error_code ec;
                         std::filesystem::remove(target.staging_path, ec);
                         return std::unexpected(Error{Error::POSIX, err});
                     }
-                    while( true ) {
-                        const ssize_t r = ::read(src_fd, buf.data(), buf.size());
-                        if( r == 0 )
-                            break;
-                        if( r < 0 ) {
-                            if( errno == EINTR )
-                                continue;
-                            const int err = errno;
-                            ::close(src_fd);
-                            ::close(fd);
-                            std::error_code ec;
-                            std::filesystem::remove(target.staging_path, ec);
-                            return std::unexpected(Error{Error::POSIX, err});
-                        }
-                        if( const auto wrc = write_all(buf.data(), static_cast<size_t>(r)); !wrc ) {
-                            ::close(src_fd);
-                            ::close(fd);
-                            std::error_code ec;
-                            std::filesystem::remove(target.staging_path, ec);
-                            return wrc;
-                        }
-                    }
-                    ::close(src_fd);
+                    off += static_cast<size_t>(w);
                 }
-                else if( auto *arc_state = std::get_if<std::unique_ptr<arc::State>>(&*read_exp) ) {
-                    auto state = std::move(*arc_state);
-                    state->ConsumeEntry();
-                    while( true ) {
-                        const ssize_t r = archive_read_data(state->Archive(), buf.data(), buf.size());
-                        if( r == 0 )
-                            break;
-                        if( r < 0 ) {
-                            const int err = archive_errno(state->Archive());
-                            ::close(fd);
-                            std::error_code ec;
-                            std::filesystem::remove(target.staging_path, ec);
-                            return std::unexpected(Error{Error::POSIX, err != 0 ? err : EIO});
-                        }
-                        if( const auto wrc = write_all(buf.data(), static_cast<size_t>(r)); !wrc ) {
-                            ::close(fd);
-                            std::error_code ec;
-                            std::filesystem::remove(target.staging_path, ec);
-                            return wrc;
-                        }
-                    }
-                    host->CommitState(std::move(state));
-                }
+                initial_size += static_cast<ssize_t>(*r);
             }
+            std::ignore = src_reader.Close();
         }
 
         m_Mode = Mode::StagedWrite;
@@ -180,6 +234,122 @@ std::expected<void, Error> File::Open(unsigned long _open_flags, const VFSCancel
         return {};
     }
 
+    if( auto *direct_tar = std::get_if<ArchiveHost::DirectTarReadResult>(&*read_exp) ) {
+        m_DirectTarBacking = std::move(direct_tar->backing_file);
+        m_DirectTarOffset = direct_tar->data_offset;
+        m_Position = 0;
+        m_Size = static_cast<ssize_t>(direct_tar->size);
+        m_EA.clear();
+        m_Mode = Mode::DirectTar;
+        return {};
+    }
+
+    if( auto *direct_zip = std::get_if<ArchiveHost::DirectZipReadResult>(&*read_exp) ) {
+        if( !direct_zip->backing_file || direct_zip->local_header_offset > direct_zip->cd_offset ||
+            direct_zip->cd_offset - direct_zip->local_header_offset < 30ULL )
+            return std::unexpected(Error{Error::POSIX, EIO});
+
+        auto dz = std::make_unique<DirectZipState>();
+        dz->backing = std::move(direct_zip->backing_file);
+        dz->comp_size = direct_zip->comp_size;
+        dz->uncomp_size = direct_zip->uncomp_size;
+        dz->expected_crc32 = direct_zip->crc32;
+        dz->method = direct_zip->method;
+        dz->running_crc = ::crc32(0u, Z_NULL, 0);
+
+        const uint64_t avail_from_lfh = direct_zip->cd_offset - direct_zip->local_header_offset;
+        const size_t initial_read = static_cast<size_t>(std::min<uint64_t>(kDirectZipBufSize, avail_from_lfh));
+        dz->buf.resize(initial_read);
+        if( const auto rc =
+                ArcFileReadExactAt(*dz->backing, direct_zip->local_header_offset, dz->buf.data(), initial_read);
+            !rc )
+            return std::unexpected(Error{Error::POSIX, EIO});
+
+        // Strict Local File Header validation: magic, non-encrypted flags, matching method, and bounds.
+        if( ReadLE32(dz->buf.data()) != kZipSigLFH )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        if( (ReadLE16(dz->buf.data() + 6) & kZipFlagEncryptedMask) != 0 )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        if( ReadLE16(dz->buf.data() + 8) != dz->method )
+            return std::unexpected(Error{Error::POSIX, EIO});
+
+        const uint16_t lfh_name_len = ReadLE16(dz->buf.data() + 26);
+        const uint16_t lfh_extra_len = ReadLE16(dz->buf.data() + 28);
+        const uint64_t header_total = 30ULL + lfh_name_len + lfh_extra_len;
+        if( header_total > avail_from_lfh )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        dz->payload_offset = direct_zip->local_header_offset + header_total;
+        if( dz->comp_size > direct_zip->cd_offset - dz->payload_offset )
+            return std::unexpected(Error{Error::POSIX, EIO});
+
+        const uint64_t preloaded =
+            (header_total < initial_read) ? std::min<uint64_t>(dz->comp_size, initial_read - header_total) : 0ULL;
+
+        if( dz->method == kZipMethodStore ) {
+            if( dz->comp_size != dz->uncomp_size )
+                return std::unexpected(Error{Error::POSIX, EIO});
+            if( dz->uncomp_size == 0 && dz->expected_crc32 != 0 )
+                return std::unexpected(Error{Error::POSIX, EIO});
+            if( preloaded > 0 ) {
+                dz->preload_offset = static_cast<size_t>(header_total);
+                dz->preload_len = static_cast<size_t>(preloaded);
+            }
+            m_DirectZip = std::move(dz);
+            m_Position = 0;
+            m_Size = static_cast<ssize_t>(m_DirectZip->uncomp_size);
+            m_EA.clear();
+            m_Mode = Mode::DirectZipStore;
+            return {};
+        }
+
+        if( dz->method == kZipMethodDeflate ) {
+            if( inflateInit2(&dz->zs, -MAX_WBITS) != Z_OK )
+                return std::unexpected(Error{Error::POSIX, ENOMEM});
+            dz->zs_initialized = true;
+            if( preloaded > 0 ) {
+                dz->zs.next_in = dz->buf.data() + static_cast<size_t>(header_total);
+                dz->zs.avail_in = static_cast<uInt>(preloaded);
+                dz->comp_read_pos = preloaded;
+            }
+
+            // Validate zero-length DEFLATE entries eagerly so ReadFile() (which skips Read() when
+            // Size() == 0) still catches corrupt empty streams or non-zero CRC32.
+            if( dz->uncomp_size == 0 ) {
+                while( !dz->stream_end ) {
+                    if( dz->zs.avail_in == 0 ) {
+                        if( const auto rc = dz->RefillDeflateInput(); !rc )
+                            return std::unexpected(Error{Error::POSIX, EIO});
+                    }
+                    uint8_t probe = 0;
+                    dz->zs.next_out = &probe;
+                    dz->zs.avail_out = 1;
+                    const int zrc = inflate(&dz->zs, Z_NO_FLUSH);
+                    if( dz->zs.avail_out == 0 )
+                        return std::unexpected(Error{Error::POSIX, EIO});
+                    if( zrc == Z_STREAM_END ) {
+                        dz->stream_end = true;
+                        break;
+                    }
+                    if( zrc != Z_OK && zrc != Z_BUF_ERROR )
+                        return std::unexpected(Error{Error::POSIX, EIO});
+                    if( zrc == Z_BUF_ERROR && dz->zs.avail_in == 0 && dz->comp_read_pos >= dz->comp_size )
+                        return std::unexpected(Error{Error::POSIX, EIO});
+                }
+                if( dz->expected_crc32 != 0 )
+                    return std::unexpected(Error{Error::POSIX, EIO});
+            }
+
+            m_DirectZip = std::move(dz);
+            m_Position = 0;
+            m_Size = static_cast<ssize_t>(m_DirectZip->uncomp_size);
+            m_EA.clear();
+            m_Mode = Mode::DirectZipDeflate;
+            return {};
+        }
+
+        return std::unexpected(Error{Error::POSIX, EIO});
+    }
+
     auto &state = std::get<std::unique_ptr<arc::State>>(*read_exp);
     assert(state && state->Entry());
 
@@ -209,6 +379,23 @@ std::expected<void, Error> File::Close()
         std::dynamic_pointer_cast<ArchiveHost>(Host())->CommitState(std::move(m_State));
         m_State.reset();
         m_Mode = Mode::None;
+        return {};
+    }
+
+    if( m_Mode == Mode::DirectZipStore || m_Mode == Mode::DirectZipDeflate ) {
+        m_DirectZip.reset();
+        m_Mode = Mode::None;
+        m_Position = 0;
+        m_Size = 0;
+        return {};
+    }
+
+    if( m_Mode == Mode::DirectTar ) {
+        m_DirectTarBacking.reset();
+        m_DirectTarOffset = 0;
+        m_Mode = Mode::None;
+        m_Position = 0;
+        m_Size = 0;
         return {};
     }
 
@@ -251,6 +438,8 @@ std::expected<void, Error> File::Close()
 
 VFSFile::ReadParadigm File::GetReadParadigm() const
 {
+    if( m_Mode == Mode::DirectZipStore || m_Mode == Mode::DirectTar )
+        return VFSFile::ReadParadigm::Random;
     if( m_Mode == Mode::StagedRead )
         return VFSFile::ReadParadigm::Seek;
     return VFSFile::ReadParadigm::Sequential;
@@ -306,6 +495,169 @@ std::expected<size_t, Error> File::Read(void *_buf, size_t _size)
         }
     }
 
+    if( m_Mode == Mode::DirectTar ) {
+        if( m_Position < 0 || m_Position >= m_Size )
+            return 0;
+        const size_t remaining = static_cast<size_t>(m_Size - m_Position);
+        const size_t to_read = std::min(_size, remaining);
+        if( to_read == 0 )
+            return 0;
+        const auto r = m_DirectTarBacking->ReadAt(
+            static_cast<off_t>(m_DirectTarOffset + static_cast<uint64_t>(m_Position)), _buf, to_read);
+        if( !r )
+            return std::unexpected(r.error());
+        if( *r == 0 )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        m_Position += static_cast<ssize_t>(*r);
+        return *r;
+    }
+
+    if( m_Mode == Mode::DirectZipStore ) {
+        if( m_Position < 0 || m_Position >= m_Size )
+            return 0;
+        auto &dz = *m_DirectZip;
+        if( dz.failed )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        const size_t remaining = static_cast<size_t>(m_Size - m_Position);
+        const size_t to_read = std::min(_size, remaining);
+        if( to_read == 0 )
+            return 0;
+
+        size_t got = 0;
+        const auto pos_u64 = static_cast<uint64_t>(m_Position);
+        if( pos_u64 < dz.preload_len ) {
+            got = static_cast<size_t>(std::min<uint64_t>(to_read, dz.preload_len - pos_u64));
+            std::memcpy(_buf, dz.buf.data() + dz.preload_offset + static_cast<size_t>(pos_u64), got);
+        }
+        else {
+            const auto r = dz.backing->ReadAt(static_cast<off_t>(dz.payload_offset + pos_u64), _buf, to_read);
+            if( !r ) {
+                dz.failed = true;
+                return std::unexpected(r.error());
+            }
+            if( *r == 0 ) {
+                dz.failed = true;
+                return std::unexpected(Error{Error::POSIX, EIO});
+            }
+            got = *r;
+        }
+
+        if( dz.seq_crc_valid ) {
+            dz.running_crc = UpdateCrc32(dz.running_crc, static_cast<const uint8_t *>(_buf), got);
+            if( static_cast<uint64_t>(m_Position) + got == dz.uncomp_size &&
+                static_cast<uint32_t>(dz.running_crc) != dz.expected_crc32 ) {
+                dz.failed = true;
+                return std::unexpected(Error{Error::POSIX, EIO});
+            }
+        }
+        m_Position += static_cast<ssize_t>(got);
+        return got;
+    }
+
+    if( m_Mode == Mode::DirectZipDeflate ) {
+        if( m_Position < 0 || m_Position >= m_Size )
+            return 0;
+        auto &dz = *m_DirectZip;
+        if( dz.failed )
+            return std::unexpected(Error{Error::POSIX, EIO});
+        if( _size == 0 || dz.total_out >= dz.uncomp_size )
+            return 0;
+
+        const uint64_t remaining = dz.uncomp_size - dz.total_out;
+
+        constexpr size_t kMaxInflateChunk = size_t{1} << 30;
+        const size_t target =
+            static_cast<size_t>(std::min<uint64_t>(_size, std::min<uint64_t>(remaining, kMaxInflateChunk)));
+        auto *const out_begin = static_cast<uint8_t *>(_buf);
+        size_t total_produced = 0;
+
+        while( total_produced < target && !dz.stream_end ) {
+            if( dz.zs.avail_in == 0 ) {
+                if( dz.comp_read_pos >= dz.comp_size ) {
+                    dz.failed = true;
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                }
+                if( const auto rc = dz.RefillDeflateInput(); !rc ) {
+                    dz.failed = true;
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                }
+            }
+
+            const uInt req = static_cast<uInt>(target - total_produced);
+            dz.zs.next_out = out_begin + total_produced;
+            dz.zs.avail_out = req;
+            const int zrc = inflate(&dz.zs, Z_NO_FLUSH);
+            const size_t produced = static_cast<size_t>(req - dz.zs.avail_out);
+            if( produced > 0 ) {
+                dz.running_crc = UpdateCrc32(dz.running_crc, out_begin + total_produced, produced);
+                total_produced += produced;
+                dz.total_out += produced;
+            }
+
+            if( zrc == Z_STREAM_END ) {
+                dz.stream_end = true;
+                if( dz.total_out != dz.uncomp_size || static_cast<uint32_t>(dz.running_crc) != dz.expected_crc32 ) {
+                    dz.failed = true;
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                }
+                break;
+            }
+            if( zrc != Z_OK && zrc != Z_BUF_ERROR ) {
+                dz.failed = true;
+                return std::unexpected(Error{Error::POSIX, EIO});
+            }
+            if( zrc == Z_BUF_ERROR && produced == 0 && dz.zs.avail_in == 0 && dz.comp_read_pos >= dz.comp_size ) {
+                dz.failed = true;
+                return std::unexpected(Error{Error::POSIX, EIO});
+            }
+        }
+
+        // Reached exact expected uncompressed length: verify the DEFLATE stream terminates cleanly
+        // with zero extra output bytes and matches the Central Directory CRC32 before returning.
+        if( dz.total_out == dz.uncomp_size && !dz.stream_end ) {
+            while( !dz.stream_end ) {
+                if( dz.zs.avail_in == 0 ) {
+                    if( dz.comp_read_pos >= dz.comp_size ) {
+                        dz.failed = true;
+                        return std::unexpected(Error{Error::POSIX, EIO});
+                    }
+                    if( const auto rc = dz.RefillDeflateInput(); !rc ) {
+                        dz.failed = true;
+                        return std::unexpected(Error{Error::POSIX, EIO});
+                    }
+                }
+                uint8_t extra_byte = 0;
+                dz.zs.next_out = &extra_byte;
+                dz.zs.avail_out = 1;
+                const int probe_rc = inflate(&dz.zs, Z_NO_FLUSH);
+                if( dz.zs.avail_out == 0 ) {
+                    // Stream produced more uncompressed bytes than declared in the Central Directory.
+                    dz.failed = true;
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                }
+                if( probe_rc == Z_STREAM_END ) {
+                    dz.stream_end = true;
+                    break;
+                }
+                if( probe_rc != Z_OK && probe_rc != Z_BUF_ERROR ) {
+                    dz.failed = true;
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                }
+                if( probe_rc == Z_BUF_ERROR && dz.zs.avail_in == 0 && dz.comp_read_pos >= dz.comp_size ) {
+                    dz.failed = true;
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                }
+            }
+            if( static_cast<uint32_t>(dz.running_crc) != dz.expected_crc32 ) {
+                dz.failed = true;
+                return std::unexpected(Error{Error::POSIX, EIO});
+            }
+        }
+
+        m_Position += static_cast<ssize_t>(total_produced);
+        return total_produced;
+    }
+
     m_State->ConsumeEntry();
     const ssize_t size = archive_read_data(m_State->Archive(), _buf, _size);
     if( size < 0 ) {
@@ -317,6 +669,38 @@ std::expected<size_t, Error> File::Read(void *_buf, size_t _size)
     m_Position += size;
 
     return static_cast<size_t>(size);
+}
+
+std::expected<size_t, Error> File::ReadAt(const off_t _pos, void *_buf, const size_t _size)
+{
+    if( !IsOpened() )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+    if( m_Mode != Mode::DirectZipStore && m_Mode != Mode::DirectTar )
+        return std::unexpected(Error{Error::POSIX, ENOTSUP});
+    if( _pos < 0 || m_Size < 0 || static_cast<uint64_t>(_pos) > static_cast<uint64_t>(m_Size) )
+        return std::unexpected(Error{Error::POSIX, EINVAL});
+    if( _size == 0 || static_cast<uint64_t>(_pos) == static_cast<uint64_t>(m_Size) )
+        return 0;
+
+    assert(_buf != nullptr);
+    const size_t avail = static_cast<size_t>(static_cast<uint64_t>(m_Size) - static_cast<uint64_t>(_pos));
+    const size_t to_read = std::min(_size, avail);
+
+    if( m_Mode == Mode::DirectTar ) {
+        return m_DirectTarBacking->ReadAt(
+            static_cast<off_t>(m_DirectTarOffset + static_cast<uint64_t>(_pos)), _buf, to_read);
+    }
+
+    const auto &dz = *m_DirectZip;
+    if( dz.failed )
+        return std::unexpected(Error{Error::POSIX, EIO});
+    const auto pos_u64 = static_cast<uint64_t>(_pos);
+    if( pos_u64 < dz.preload_len ) {
+        const size_t got = static_cast<size_t>(std::min<uint64_t>(to_read, dz.preload_len - pos_u64));
+        std::memcpy(_buf, dz.buf.data() + dz.preload_offset + static_cast<size_t>(pos_u64), got);
+        return got;
+    }
+    return dz.backing->ReadAt(static_cast<off_t>(dz.payload_offset + pos_u64), _buf, to_read);
 }
 
 std::expected<size_t, Error> File::Write(const void *_buf, size_t _size)
@@ -342,6 +726,38 @@ std::expected<size_t, Error> File::Write(const void *_buf, size_t _size)
 
 std::expected<uint64_t, Error> File::Seek(off_t _off, int _basis)
 {
+    if( m_Mode == Mode::DirectZipStore || m_Mode == Mode::DirectTar ) {
+        int64_t target = 0;
+        if( _basis == Seek_Set ) {
+            target = static_cast<int64_t>(_off);
+        }
+        else if( _basis == Seek_Cur ) {
+            if( __builtin_add_overflow(static_cast<int64_t>(m_Position), static_cast<int64_t>(_off), &target) )
+                return std::unexpected(Error{Error::POSIX, EINVAL});
+        }
+        else if( _basis == Seek_End ) {
+            if( __builtin_add_overflow(static_cast<int64_t>(m_Size), static_cast<int64_t>(_off), &target) )
+                return std::unexpected(Error{Error::POSIX, EINVAL});
+        }
+        else {
+            return std::unexpected(Error{Error::POSIX, EINVAL});
+        }
+
+        if( target < 0 || target > std::numeric_limits<ssize_t>::max() )
+            return std::unexpected(Error{Error::POSIX, EINVAL});
+        if( m_Mode == Mode::DirectZipStore && m_DirectZip ) {
+            if( target == 0 ) {
+                m_DirectZip->running_crc = ::crc32(0u, Z_NULL, 0);
+                m_DirectZip->seq_crc_valid = true;
+            }
+            else if( target != static_cast<int64_t>(m_Position) ) {
+                m_DirectZip->seq_crc_valid = false;
+            }
+        }
+        m_Position = static_cast<ssize_t>(target);
+        return static_cast<uint64_t>(m_Position);
+    }
+
     if( (m_Mode != Mode::StagedRead && m_Mode != Mode::StagedWrite) || m_StagingFD < 0 )
         return std::unexpected(Error{Error::POSIX, ENOTSUP});
 

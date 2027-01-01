@@ -56,7 +56,6 @@ public:
 
     /**
      * compose many listings into a new ListingInput.
-     * it will contain only sparse-based variable containers.
      * will throw on errors
      */
     static ListingInput Compose(const std::vector<base::intrusive_ptr<const Listing>> &_listings);
@@ -158,6 +157,10 @@ public:
     bool HasTags(unsigned _ind) const;
     std::span<const utility::Tags::Tag> Tags(unsigned _ind) const; // will return {} if there are no tags
 
+    // Returns true only when the filesystem explicitly reported that this entry carries no extended
+    // attributes (EF_NO_XATTRS). Conservative: returns false whenever unknown or not populated.
+    bool HasNoXAttrs(unsigned _ind) const;
+
     bool HasDisplayFilename(unsigned _ind) const;
 
     // Cheap whole-listing queries: true if at least one entry carries the corresponding attribute.
@@ -226,6 +229,8 @@ private:
     std::vector<uint8_t> m_UnixTypes;
     base::variable_container<VFSHostPtr> m_Hosts;
     base::variable_container<std::string> m_Directories;
+    std::vector<std::string> m_DirectoryTable;
+    std::vector<uint32_t> m_DirectoryIndices;
     base::variable_container<uint64_t> m_Sizes;
     base::variable_container<uint64_t> m_Inodes;
     // Times are stored as 32-bit epoch seconds when every entry in a column fits in int32_t
@@ -277,6 +282,7 @@ private:
     base::variable_container<std::string> m_DisplayFilenames;
     base::variable_container<base::CFString> m_DisplayFilenamesCF;
     ankerl::unordered_dense::map<size_t, std::vector<utility::Tags::Tag>> m_Tags;
+    std::vector<uint8_t> m_NoXAttrs;
 
     // this is a copy of POSIX/BSD constants to reduce headers pollution
     constexpr static const mode_t m_S_IFMT = 0170000;
@@ -391,6 +397,8 @@ public:
 
     [[nodiscard]] bool HasTags() const;
     [[nodiscard]] std::span<const utility::Tags::Tag> Tags() const;
+
+    [[nodiscard]] bool HasNoXAttrs() const;
 
     [[nodiscard]] bool IsDir() const;
     [[nodiscard]] bool IsReg() const;

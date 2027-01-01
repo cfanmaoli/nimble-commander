@@ -30,8 +30,17 @@ struct ListingInput {
     /**
      * directory path for filename. should contain a trailing slash (and thus be non-empty).
      * can be common or dense. On sparse will throw an exception (every filename should have it's directory).
+     * Callers may alternatively populate the indexed directory table ('directory_table' +
+     * 'directory_indices') to deduplicate directory paths across large multi-directory listings.
      */
     base::variable_container<std::string> directories{base::variable_container<>::type::common};
+    std::vector<std::string> directory_table;
+    std::vector<uint32_t> directory_indices;
+
+    [[nodiscard]] bool HasIndexedDirectories() const noexcept
+    {
+        return !directory_table.empty() || !directory_indices.empty();
+    }
 
     /**
      * required for every element and is a cornerstone by which decisions are made within Listing itself.
@@ -143,6 +152,43 @@ struct ListingInput {
      * finder tags of the listing entries.
      */
     ankerl::unordered_dense::map<size_t, std::vector<utility::Tags::Tag>> tags;
+
+    /**
+     * Compact 1-bit-per-item flag indicating the entry is known to carry no extended attributes
+     * (from APFS/HFS+ EF_NO_XATTRS). Empty when unknown/not populated (all items report false).
+     */
+    std::vector<uint8_t> no_xattrs;
+
+    void ResizeNoXAttrs(const size_t _item_count)
+    {
+        const size_t bytes = (_item_count + 7) / 8;
+        no_xattrs.resize(bytes, 0);
+        if( const size_t rem = _item_count & 7u; rem != 0 && !no_xattrs.empty() )
+            no_xattrs.back() &= static_cast<uint8_t>((1u << rem) - 1u);
+    }
+
+    void SetNoXAttrs(const size_t _index, const bool _value)
+    {
+        const size_t byte_idx = _index >> 3;
+        if( byte_idx >= no_xattrs.size() ) {
+            if( !_value )
+                return;
+            no_xattrs.resize(byte_idx + 1, 0);
+        }
+        const auto mask = static_cast<uint8_t>(1u << (_index & 7u));
+        if( _value )
+            no_xattrs[byte_idx] |= mask;
+        else
+            no_xattrs[byte_idx] &= static_cast<uint8_t>(~mask);
+    }
+
+    [[nodiscard]] bool HasNoXAttrs(const size_t _index) const noexcept
+    {
+        const size_t byte_idx = _index >> 3;
+        if( byte_idx >= no_xattrs.size() )
+            return false;
+        return ((no_xattrs[byte_idx] >> (_index & 7u)) & 1u) != 0;
+    }
 };
 
 // Produces a standalone input that carries only the entries [_begin, _end) of '_src', with the

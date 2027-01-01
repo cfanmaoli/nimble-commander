@@ -136,6 +136,10 @@ std::expected<void, Error> ConfigureArchiveWriter(struct archive *_out_arc,
                 break;
             case ARCHIVE_FILTER_ZSTD:
                 filter_rc = archive_write_add_filter_zstd(_out_arc);
+                if( filter_rc == ARCHIVE_OK ) {
+                    if( archive_write_set_filter_option(_out_arc, "zstd", "threads", "0") != ARCHIVE_OK )
+                        archive_clear_error(_out_arc);
+                }
                 break;
             default:
                 return std::unexpected(Error{Error::POSIX, ENOTSUP});
@@ -644,6 +648,7 @@ std::expected<void, Error> RewriteArchiveWithLibarchive(struct ::archive *_in_ar
     if( const auto rc = ConfigureArchiveWriter(out_arc, _format, _password); !rc )
         return rc;
 
+    archive_write_set_bytes_per_block(out_arc, 256 * 1024);
     archive_write_set_bytes_in_last_block(out_arc, 1);
 
     WriteCallbackCtx write_ctx;
@@ -653,7 +658,7 @@ std::expected<void, Error> RewriteArchiveWithLibarchive(struct ::archive *_in_ar
     if( archive_write_open(out_arc, &write_ctx, nullptr, LibarchiveWriteCallback, nullptr) != ARCHIVE_OK )
         return std::unexpected(LibarchiveError(out_arc, write_ctx));
 
-    constexpr size_t kChunkSize = 65536;
+    constexpr size_t kChunkSize = size_t{256} * 1024;
     std::vector<char> copy_buf(kChunkSize);
 
     // Pass 1: Stream surviving Original entries directly from the source archive.

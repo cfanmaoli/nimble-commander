@@ -2,6 +2,7 @@
 #include "Tests.h"
 #include "TestEnv.h"
 #include <NativeSpecialDirectories.h>
+#include <VFS/AppleDoubleEA.h>
 #include <VFS/ColumnarListing.h>
 #include <Base/algo.h>
 #include "../source/Native/Fetching.h"
@@ -1009,6 +1010,462 @@ TEST_CASE(PREFIX "FetchDirectoryListing marks dot-dot as a directory when enteri
         });
     REQUIRE(stream_rc);
     check_dot_dot(streamed);
+}
+
+TEST_CASE(PREFIX "NativeFile::Open handles regular st_size, symlinks, OF_ShLock, OF_Append, OF_Directory, and FIFO")
+{
+    const TestDir tmp;
+    const auto reg_path = tmp.directory / "regular.bin";
+    const auto sym_path = tmp.directory / "link_to_reg";
+    const auto fifo_path = tmp.directory / "test.fifo";
+    const std::string payload = "Hello NativeFile::Open fast stat path!";
+    {
+        std::ofstream out(reg_path, std::ios::binary);
+        out << payload;
+    }
+    REQUIRE(::symlink(reg_path.c_str(), sym_path.c_str()) == 0);
+    REQUIRE(::mkfifo(fifo_path.c_str(), 0600) == 0);
+
+    // 1. Plain regular file OF_Read (skips VolumeFromPath and reuses fstat st_size).
+    {
+        const auto f = host().CreateFile(reg_path.native()).value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        CHECK(f->Size().value() == payload.size());
+        CHECK(f->Pos().value() == 0);
+        const auto bytes = f->ReadFile();
+        REQUIRE(bytes);
+        CHECK(std::string_view{reinterpret_cast<const char *>(bytes->data()), bytes->size()} == payload);
+        REQUIRE(f->Close());
+    }
+
+    // 2. OF_ShLock on regular file and symlink to regular file.
+    {
+        const auto f1 = host().CreateFile(reg_path.native()).value();
+        REQUIRE(f1->Open(VFSFlags::OF_Read | VFSFlags::OF_ShLock));
+        CHECK(f1->Size().value() == payload.size());
+
+        const auto f2 = host().CreateFile(sym_path.native()).value();
+        REQUIRE(f2->Open(VFSFlags::OF_Read | VFSFlags::OF_ShLock));
+        CHECK(f2->Size().value() == payload.size());
+        const auto bytes = f2->ReadFile();
+        REQUIRE(bytes);
+        CHECK(std::string_view{reinterpret_cast<const char *>(bytes->data()), bytes->size()} == payload);
+        REQUIRE(f2->Close());
+        REQUIRE(f1->Close());
+    }
+
+    // 3. OF_Append positions at EOF and appends cleanly.
+    {
+        const auto f = host().CreateFile(reg_path.native()).value();
+        REQUIRE(f->Open(VFSFlags::OF_Read | VFSFlags::OF_Write | VFSFlags::OF_Append));
+        CHECK(f->Size().value() == payload.size());
+        CHECK(f->Pos().value() == payload.size());
+        const std::string suffix = "_APPEND";
+        REQUIRE(f->Write(suffix.data(), suffix.size()).value() == suffix.size());
+        CHECK(f->Size().value() == payload.size() + suffix.size());
+        REQUIRE(f->Close());
+
+        const auto verify = host().CreateFile(reg_path.native()).value();
+        REQUIRE(verify->Open(VFSFlags::OF_Read));
+        const auto bytes = verify->ReadFile();
+        REQUIRE(bytes);
+        CHECK(std::string_view{reinterpret_cast<const char *>(bytes->data()), bytes->size()} == payload + suffix);
+        REQUIRE(verify->Close());
+    }
+
+    // 4. OF_Directory reports Size() == 0.
+    {
+        const auto d = host().CreateFile(tmp.directory.native()).value();
+        REQUIRE(d->Open(VFSFlags::OF_Read | VFSFlags::OF_Directory));
+        CHECK(d->Size().value() == 0);
+        REQUIRE(d->Close());
+    }
+
+    // 5. FIFO opened with OF_Read must NOT block (O_NONBLOCK protection preserved) and must fall back
+    //    past S_ISREG st_size reuse cleanly.
+    {
+        const auto fifo = host().CreateFile(fifo_path.native()).value();
+        REQUIRE(fifo->Open(VFSFlags::OF_Read));
+        REQUIRE(fifo->Close());
+    }
+}
+
+TEST_CASE(PREFIX
+          "AppleDoubleEA single-shot stack-buffered flistxattr/fgetxattr handles small, empty, large, and many EAs")
+{
+    const TestDir tmp;
+
+    // File with no xattrs returns empty AppleDouble buffer.
+    const auto clean_path = tmp.directory / "clean.txt";
+    {
+        std::ofstream out(clean_path);
+        out << "no xattrs";
+    }
+    {
+        const auto f = host().CreateFile(clean_path.native()).value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        const auto ad = BuildAppleDoubleFromEA(*f);
+        CHECK(ad.empty());
+        REQUIRE(f->Close());
+    }
+
+    // File with FinderInfo, small EA, 0-byte EA, and large (>4KiB ERANGE) EA round-trips cleanly.
+    const auto rich_path = tmp.directory / "rich.txt";
+    {
+        std::ofstream out(rich_path);
+        out << "rich xattrs";
+    }
+    uint8_t finfo[32] = {};
+    finfo[0] = 'T';
+    finfo[1] = 'E';
+    finfo[2] = 'X';
+    finfo[3] = 'T';
+    finfo[9] = 0x08;
+    const std::string small_val = "small_value_123";
+    const std::string large_val(12000, 'L'); // > 4096 stack buffer -> exercises ERANGE retry
+    REQUIRE(::setxattr(rich_path.c_str(), "com.apple.FinderInfo", finfo, sizeof(finfo), 0, 0) == 0);
+    REQUIRE(::setxattr(rich_path.c_str(), "user.nc.small", small_val.data(), small_val.size(), 0, 0) == 0);
+    REQUIRE(::setxattr(rich_path.c_str(), "user.nc.empty", "", 0, 0, 0) == 0);
+    REQUIRE(::setxattr(rich_path.c_str(), "user.nc.large", large_val.data(), large_val.size(), 0, 0) == 0);
+
+    {
+        const auto f = host().CreateFile(rich_path.native()).value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        CHECK(f->XAttrCount() == 4);
+        const auto ad = BuildAppleDoubleFromEA(*f);
+        REQUIRE(!ad.empty());
+        const auto parsed = ExtractEAFromAppleDouble(ad.data(), ad.size());
+        REQUIRE(parsed.size() == 4);
+
+        auto find_ea = [&](const std::string_view _name) -> const AppleDoubleEA * {
+            for( const auto &e : parsed )
+                if( std::string_view{e.name, e.name_len} == _name )
+                    return &e;
+            return nullptr;
+        };
+        const auto *got_finfo = find_ea("com.apple.FinderInfo");
+        REQUIRE(got_finfo != nullptr);
+        CHECK(got_finfo->data_sz == 32);
+        CHECK(std::memcmp(got_finfo->data, finfo, 32) == 0);
+
+        const auto *got_small = find_ea("user.nc.small");
+        REQUIRE(got_small != nullptr);
+        CHECK(std::string_view{static_cast<const char *>(got_small->data), got_small->data_sz} == small_val);
+
+        const auto *got_empty = find_ea("user.nc.empty");
+        REQUIRE(got_empty != nullptr);
+        CHECK(got_empty->data_sz == 0);
+
+        const auto *got_large = find_ea("user.nc.large");
+        REQUIRE(got_large != nullptr);
+        CHECK(std::string_view{static_cast<const char *>(got_large->data), got_large->data_sz} == large_val);
+        REQUIRE(f->Close());
+    }
+
+    // File with >4 KiB total xattr name list exercises flistxattr ERANGE heap growth path.
+    const auto many_path = tmp.directory / "many_xattrs.txt";
+    {
+        std::ofstream out(many_path);
+        out << "many";
+    }
+    constexpr int kManyCount = 120; // ~120 * 44 bytes = > 5 KiB > 4096 stack buffer
+    for( int i = 0; i < kManyCount; ++i ) {
+        const std::string name = fmt::format("user.nc.long_extended_attribute_name_{:04d}", i);
+        const std::string val = fmt::format("v{}", i);
+        REQUIRE(::setxattr(many_path.c_str(), name.c_str(), val.data(), val.size(), 0, 0) == 0);
+    }
+    {
+        const auto f = host().CreateFile(many_path.native()).value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        CHECK(f->XAttrCount() == static_cast<unsigned>(kManyCount));
+        const auto ad = BuildAppleDoubleFromEA(*f);
+        REQUIRE(!ad.empty());
+        const auto parsed = ExtractEAFromAppleDouble(ad.data(), ad.size());
+        CHECK(parsed.size() == static_cast<size_t>(kManyCount));
+        REQUIRE(f->Close());
+    }
+}
+
+TEST_CASE(PREFIX "Fetching surfaces EF_NO_XATTRS conservatively through Listing and ListingItem")
+{
+    const TestDir tmp;
+    const auto plain = tmp.directory / "plain.txt";
+    const auto with_ea = tmp.directory / "with_ea.txt";
+    const auto sym_to_ea = tmp.directory / "sym_to_ea";
+    {
+        std::ofstream(plain) << "plain";
+        std::ofstream(with_ea) << "with_ea";
+    }
+    REQUIRE(::setxattr(with_ea.c_str(), "user.nc.test", "1", 1, 0, 0) == 0);
+    REQUIRE(::symlink(with_ea.c_str(), sym_to_ea.c_str()) == 0);
+
+    // Probe whether this volume reports EF_NO_XATTRS (APFS does; other FS may conservatively leave it 0).
+    Fetching::CallbackParams plain_params{};
+    REQUIRE(Fetching::ReadSingleEntryAttributesByPath(
+                routedio::RoutedIO::Direct, plain.native(), [&](const Fetching::CallbackParams &_p) {
+                    plain_params = _p;
+                }) == 0);
+    CHECK(plain_params.size == 5);
+    const bool volume_reports_no_xattrs = plain_params.no_xattrs;
+
+    Fetching::CallbackParams ea_params{};
+    REQUIRE(Fetching::ReadSingleEntryAttributesByPath(
+                routedio::RoutedIO::Direct, with_ea.native(), [&](const Fetching::CallbackParams &_p) {
+                    ea_params = _p;
+                }) == 0);
+    CHECK_FALSE(ea_params.no_xattrs);
+
+    const auto listing_exp = host().FetchDirectoryListing(tmp.directory.native(), VFSFlags::F_NoDotDot);
+    REQUIRE(listing_exp);
+    const VFSListing &listing = **listing_exp;
+    REQUIRE(listing.Count() == 3);
+    for( unsigned i = 0; i != listing.Count(); ++i ) {
+        const auto item = listing.Item(i);
+        if( item.Filename() == "plain.txt" ) {
+            CHECK(item.HasNoXAttrs() == volume_reports_no_xattrs);
+        }
+        else if( item.Filename() == "with_ea.txt" ) {
+            CHECK_FALSE(item.HasNoXAttrs());
+        }
+        else if( item.Filename() == "sym_to_ea" ) {
+            // Symlink must stay conservative (false) so target xattrs are never skipped.
+            CHECK_FALSE(item.HasNoXAttrs());
+        }
+    }
+
+    const auto single_plain = host().FetchSingleItemListing(plain.native(), 0);
+    REQUIRE(single_plain);
+    CHECK((*single_plain)->HasNoXAttrs(0) == volume_reports_no_xattrs);
+
+    const auto single_ea = host().FetchSingleItemListing(with_ea.native(), 0);
+    REQUIRE(single_ea);
+    CHECK_FALSE((*single_ea)->HasNoXAttrs(0));
+}
+
+TEST_CASE(PREFIX "DirectoryCache case-insensitive dirty scan works for >4 dirty names and non-ASCII")
+{
+    const TestDir tmp;
+    const auto dir = tmp.directory / "cache_many_dirty";
+    REQUIRE(std::filesystem::create_directory(dir));
+    constexpr int kFiles = 20;
+    for( int i = 0; i < kFiles; ++i ) {
+        const auto p = dir / fmt::format("File_{:02d}.txt", i);
+        std::ofstream(p) << "seed";
+    }
+    std::ofstream(dir / "Привет.txt") << "ru";
+
+    auto &native_host = host();
+    native_host.ClearDirectoryCache();
+    native_host.SetDirectoryCacheMinEntries(10);
+    const auto restore = at_scope_end([&] {
+        native_host.SetDirectoryCacheMinEntries(10'000);
+        native_host.ClearDirectoryCache();
+    });
+
+    const auto base = native_host.FetchDirectoryListing(dir.native(), 0);
+    REQUIRE(base);
+    REQUIRE((*base)->Count() == static_cast<unsigned>(kFiles + 2)); // + ".." + "Привет.txt"
+
+    // Mutate 7 distinct ASCII entries (>4 threshold -> exercises transparent hash set) + non-ASCII entry.
+    for( int i = 0; i < 7; ++i ) {
+        const auto p = dir / fmt::format("File_{:02d}.txt", i);
+        if( i < 4 ) {
+            REQUIRE(native_host.Unlink(p.native()));
+        }
+        else {
+            std::ofstream(p) << "updated_payload";
+            native_host.NotifyPathMutated((dir / fmt::format("file_{:02d}.TXT", i)).native());
+        }
+    }
+    REQUIRE(native_host.Unlink((dir / "Привет.txt").native()));
+
+    const auto patched = native_host.FetchDirectoryListing(dir.native(), 0);
+    REQUIRE(patched);
+    CHECK((*patched)->Count() == static_cast<unsigned>(kFiles + 2 - 5));
+    CHECK_FALSE(ListingHas(*patched, "Привет.txt"));
+    CHECK_FALSE(ListingHas(*patched, "File_00.txt"));
+    CHECK(ListingHas(*patched, "File_05.txt"));
+    for( unsigned i = 0; i != (*patched)->Count(); ++i ) {
+        if( (*patched)->Filename(i) == "File_05.txt" )
+            CHECK((*patched)->Size(i) == std::string_view{"updated_payload"}.size());
+    }
+}
+
+TEST_CASE(PREFIX "CalculateDirectorySize handles single-subdir chains, multi-branch trees, and cancellation")
+{
+    const TestDir tmp;
+
+    // 1. Single top-level subdir with deep single-child chain (0 extra threads, local descent).
+    const auto chain_root = tmp.directory / "chain";
+    const auto deep = chain_root / "a" / "b" / "c" / "d";
+    REQUIRE(std::filesystem::create_directories(deep));
+    std::ofstream(chain_root / "a" / "f1.bin", std::ios::binary) << std::string(111, '1');
+    std::ofstream(deep / "f2.bin", std::ios::binary) << std::string(222, '2');
+    const auto chain_sz = host().CalculateDirectorySize(chain_root.native());
+    REQUIRE(chain_sz);
+    CHECK(*chain_sz == 333);
+
+    // 2. Wide multi-branch tree with cross-branch hardlinks and many files per dir.
+    const auto wide_root = tmp.directory / "wide";
+    REQUIRE(std::filesystem::create_directory(wide_root));
+    uint64_t expected = 0;
+    const auto shared_src = wide_root / "shared.bin";
+    std::ofstream(shared_src, std::ios::binary) << std::string(500, 'S');
+    expected += 500;
+    for( int b = 0; b < 10; ++b ) {
+        const auto sub = wide_root / fmt::format("branch_{:02d}", b);
+        REQUIRE(std::filesystem::create_directory(sub));
+        for( int f = 0; f < 15; ++f ) {
+            const size_t len = static_cast<size_t>((b + 1) * 10 + f);
+            std::ofstream(sub / fmt::format("f_{:02d}.dat", f), std::ios::binary) << std::string(len, 'x');
+            expected += len;
+        }
+        // Hardlink to shared.bin in every branch; must be counted only once globally.
+        REQUIRE(::link(shared_src.c_str(), (sub / "hard_shared.bin").c_str()) == 0);
+    }
+    const auto wide_sz = host().CalculateDirectorySize(wide_root.native());
+    REQUIRE(wide_sz);
+    CHECK(*wide_sz == expected);
+
+    // 3. Cancellation returns ECANCELED immediately.
+    const auto cancelled = host().CalculateDirectorySize(wide_root.native(), [] { return true; });
+    REQUIRE(!cancelled);
+    CHECK(cancelled.error() == Error{Error::POSIX, ECANCELED});
+}
+
+TEST_CASE(PREFIX "BuildColumnarListing batched item claim is deterministic at exact fit above 256 items")
+{
+    const TestDir tmp;
+    const auto root = tmp.directory / "columnar_batched";
+    REQUIRE(std::filesystem::create_directory(root));
+
+    constexpr size_t kSubdirs = 20;
+    constexpr size_t kFilesPerDir = 18;
+    for( size_t d = 0; d < kSubdirs; ++d ) {
+        const auto sub = root / fmt::format("sub_{:02d}", d);
+        REQUIRE(std::filesystem::create_directory(sub));
+        for( size_t f = 0; f < kFilesPerDir; ++f )
+            std::ofstream(sub / fmt::format("file_{:02d}.txt", f)) << "data";
+    }
+    // Total = 20 dirs + 20 * 18 files = 380 items (> 256 batch size).
+    constexpr size_t kTotal = kSubdirs + kSubdirs * kFilesPerDir;
+
+    for( int run = 0; run < 5; ++run ) {
+        const auto exact = BuildColumnarListing(TestEnv().vfs_native, root.native(), {}, kTotal, 1000, 8, 10.0, {});
+        REQUIRE(exact.listing != nullptr);
+        CHECK(exact.items == kTotal);
+        CHECK(exact.listing->Count() == kTotal);
+        CHECK_FALSE(exact.truncated);
+        CHECK_FALSE(exact.listing->HasCommonDirectory());
+    }
+
+    const auto one_less = BuildColumnarListing(TestEnv().vfs_native, root.native(), {}, kTotal - 1, 1000, 8, 10.0, {});
+    REQUIRE(one_less.listing != nullptr);
+    CHECK(one_less.items == kTotal - 1);
+    CHECK(one_less.listing->Count() == kTotal - 1);
+    CHECK(one_less.truncated);
+}
+
+TEST_CASE(PREFIX "BuildAppleDoubleFromEA drops failed EAs and clamps shrunk values without uninitialized reads")
+{
+    class FlakyXAttrFile final : public VFSFile
+    {
+    public:
+        FlakyXAttrFile() : VFSFile("/flaky", VFSHost::DummyHost()) {}
+        void XAttrIterateNames(const XAttrIterateNamesCallback &_handler) const override
+        {
+            if( !_handler("com.nc.vanished") )
+                return;
+            if( !_handler("com.nc.shrunk") )
+                return;
+            _handler("com.nc.good");
+        }
+        std::expected<size_t, Error>
+        XAttrGet(const std::string_view _name, void *_buffer, const size_t _buf_size) const override
+        {
+            if( _name == "com.nc.vanished" ) {
+                if( _buffer == nullptr )
+                    return size_t{64};
+                return std::unexpected(Error{Error::POSIX, ENOATTR});
+            }
+            if( _name == "com.nc.shrunk" ) {
+                if( _buffer == nullptr )
+                    return size_t{32};
+                const std::string_view actual = "tiny";
+                const size_t n = std::min(_buf_size, actual.size());
+                std::memcpy(_buffer, actual.data(), n);
+                return n;
+            }
+            if( _name == "com.nc.good" ) {
+                const std::string_view actual = "valid-payload";
+                if( _buffer == nullptr )
+                    return actual.size();
+                const size_t n = std::min(_buf_size, actual.size());
+                std::memcpy(_buffer, actual.data(), n);
+                return n;
+            }
+            return std::unexpected(Error{Error::POSIX, ENOATTR});
+        }
+    };
+
+    FlakyXAttrFile flaky;
+    const auto ad = BuildAppleDoubleFromEA(flaky);
+    REQUIRE_FALSE(ad.empty());
+    const auto parsed = ExtractEAFromAppleDouble(ad.data(), ad.size());
+    REQUIRE(parsed.size() == 2);
+    for( const auto &ea : parsed ) {
+        const std::string_view name{ea.name, ea.name_len};
+        const std::string_view val{static_cast<const char *>(ea.data), ea.data_sz};
+        CHECK(name != "com.nc.vanished");
+        if( name == "com.nc.shrunk" )
+            CHECK(val == "tiny");
+        else if( name == "com.nc.good" )
+            CHECK(val == "valid-payload");
+        else
+            FAIL("Unexpected EA name: " << name);
+    }
+}
+
+TEST_CASE(PREFIX "DirectoryCache replaces non-ASCII file with new inode without leaving duplicates")
+{
+    const TestDir tmp;
+    const auto dir = tmp.directory / "cache_non_ascii_replace";
+    REQUIRE(std::filesystem::create_directory(dir));
+    if( ::pathconf(dir.c_str(), _PC_CASE_SENSITIVE) != 0 )
+        return; // Case-insensitive APFS/HFS+ specific regression test
+
+    for( int i = 0; i < 12; ++i )
+        std::ofstream(dir / fmt::format("pad_{:02d}.txt", i)) << "pad";
+    std::ofstream(dir / "Café.txt") << "v1";
+
+    auto &native_host = host();
+    native_host.ClearDirectoryCache();
+    native_host.SetDirectoryCacheMinEntries(10);
+    const auto restore = at_scope_end([&] {
+        native_host.SetDirectoryCacheMinEntries(10'000);
+        native_host.ClearDirectoryCache();
+    });
+
+    const auto base = native_host.FetchDirectoryListing(dir.native(), 0);
+    REQUIRE(base);
+
+    // Atomically replace Café.txt with a brand-new inode and notify with different case ("café.txt").
+    const auto staging = dir / "staging_tmp";
+    std::ofstream(staging) << "v2_replaced_payload";
+    REQUIRE(::rename(staging.c_str(), (dir / "CAFÉ.txt").c_str()) == 0);
+    native_host.NotifyPathMutated((dir / "café.txt").native());
+
+    const auto patched = native_host.FetchDirectoryListing(dir.native(), 0);
+    REQUIRE(patched);
+    int cafe_matches = 0;
+    for( unsigned i = 0; i != (*patched)->Count(); ++i ) {
+        const std::string_view fn = (*patched)->Filename(i);
+        if( fn == "Café.txt" || fn == "CAFÉ.txt" || fn == "café.txt" ) {
+            ++cafe_matches;
+            CHECK((*patched)->Size(i) == std::string_view{"v2_replaced_payload"}.size());
+        }
+    }
+    CHECK(cafe_matches == 1);
 }
 } // namespace VFSNativeTests
 

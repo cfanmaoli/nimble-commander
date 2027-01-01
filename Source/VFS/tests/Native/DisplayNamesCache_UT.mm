@@ -259,3 +259,49 @@ TEST_CASE(PREFIX "Concurrent lookups for the same inode coalesce into a single I
         CHECK_FALSE(r1.has_value());
     }
 }
+
+TEST_CASE(PREFIX "Concurrent mixed readers and writers stress shared_mutex safely")
+{
+    struct StressIO : DNC::IO {
+        std::atomic_int calls{0};
+        NSString *DisplayNameAtPath(NSString *_path) override
+        {
+            calls.fetch_add(1, std::memory_order_relaxed);
+            return [NSString stringWithFormat:@"Loc_%@", _path.lastPathComponent];
+        }
+        int Stat(const char * /*_path*/, struct stat * /*_st*/) override
+        {
+            FAIL();
+            abort();
+        }
+    } io;
+    DNC dnc{io};
+
+    constexpr int kThreads = 8;
+    constexpr int kKeys = 128;
+    constexpr int kRounds = 4;
+    std::atomic_bool ok{true};
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for( int t = 0; t < kThreads; ++t ) {
+        threads.emplace_back([&, t] {
+            for( int r = 0; r < kRounds; ++r ) {
+                for( int k = 0; k < kKeys; ++k ) {
+                    const int idx = (k + t * 17) % kKeys;
+                    const std::string name = "dir_" + std::to_string(idx);
+                    const std::string path = "/root/" + name;
+                    const auto got = dnc.DisplayName(static_cast<ino_t>(1000 + idx), static_cast<dev_t>(idx % 3), path);
+                    if( !got || *got != ("Loc_" + name) ) {
+                        ok.store(false, std::memory_order_relaxed);
+                        return;
+                    }
+                }
+            }
+        });
+    }
+    for( auto &th : threads )
+        th.join();
+
+    CHECK(ok.load(std::memory_order_relaxed));
+    CHECK(io.calls.load(std::memory_order_relaxed) == kKeys);
+}

@@ -2,14 +2,13 @@
 #pragma once
 
 #include <sys/stat.h>
-#include <atomic>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <variant>
 #include <ankerl/unordered_dense.h>
-#include <Base/spinlock.h>
 
 #ifdef __OBJC__
 #include <Foundation/Foundation.h>
@@ -72,9 +71,7 @@ private:
     void Commit_Locked(ino_t _ino, dev_t _dev, std::string_view _path, const std::string *_dispay_name);
     static const std::string *Internalize(std::string_view _string) noexcept;
 
-    std::atomic_int m_Readers{0};
-    spinlock m_ReadLock;
-    spinlock m_WriteLock;
+    mutable std::shared_mutex m_Lock;
     Devices m_Devices;
     std::mutex m_InFlightLock;
     ankerl::unordered_dense::map<InFlightKey, std::shared_ptr<InFlightEntry>, InFlightKeyHash> m_InFlight;

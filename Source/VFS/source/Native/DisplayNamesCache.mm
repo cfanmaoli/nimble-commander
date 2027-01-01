@@ -78,7 +78,7 @@ void DisplayNamesCache::Commit_Locked(ino_t _ino, dev_t _dev, std::string_view _
     f.fs_filename = *Internalize(utility::PathManip::Filename(_path));
     f.display_filename = _dispay_name;
 
-    const std::lock_guard<spinlock> guard(m_WriteLock);
+    const std::unique_lock<std::shared_mutex> guard(m_Lock);
 
     // O(1) - find or create a per-device inode map
     Inodes &inodes = m_Devices[_dev];
@@ -168,20 +168,8 @@ const std::string *DisplayNamesCache::Slow_Locked(std::string_view _path) const
 
 std::optional<std::string_view> DisplayNamesCache::FastLookup(ino_t _ino, dev_t _dev, std::string_view _path) noexcept
 {
-    // many readers, one writer | readers preference, based on atomic spinlocks
-    m_ReadLock.lock();
-    if( (++m_Readers) == 1 )
-        m_WriteLock.lock();
-    m_ReadLock.unlock();
-
-    const auto existed = Fast_Unlocked(_ino, _dev, _path);
-
-    m_ReadLock.lock();
-    if( (--m_Readers) == 0 )
-        m_WriteLock.unlock();
-    m_ReadLock.unlock();
-
-    return existed;
+    const std::shared_lock<std::shared_mutex> guard(m_Lock);
+    return Fast_Unlocked(_ino, _dev, _path);
 }
 
 std::optional<std::string_view> DisplayNamesCache::DisplayName(ino_t _ino, dev_t _dev, std::string_view _path)
