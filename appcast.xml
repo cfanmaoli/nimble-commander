@@ -7,13 +7,13 @@
       of the tagged GitHub releases of the fork.</description>
     <language>en</language>
     <item>
-      <title>NC Fork 2.1.1a</title>
-      <link>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.1.1a</link>
-      <pubDate>Mon, 21 Dec 2026 15:49:52 +0000</pubDate>
-      <sparkle:version>4804</sparkle:version>
-      <sparkle:shortVersionString>2.1.1a</sparkle:shortVersionString>
+      <title>NC Fork 2.1.2</title>
+      <link>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.1.2</link>
+      <pubDate>Fri, 01 Jan 2027 17:07:20 +0000</pubDate>
+      <sparkle:version>4886</sparkle:version>
+      <sparkle:shortVersionString>2.1.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.1.1a</sparkle:fullReleaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/cfanmaoli/nimble-commander/releases/tag/v2.1.2</sparkle:fullReleaseNotesLink>
       <sparkle:informationalUpdate>
         <sparkle:belowVersion>4719</sparkle:belowVersion>
       </sparkle:informationalUpdate>
@@ -62,12 +62,24 @@ a { color: #007aff; text-decoration: none; }
   a { color: #409cff; }
 }
 </style>
-<p>A follow-up patch release to 2.1.1 with three focused fixes:</p>
-<h3>Fixes &amp; Improvements</h3>
+<h3>Features</h3>
 <ul>
-<li><strong>Coordinated File Reads for Pasted &amp; Dropped Files</strong> (contributed by <code>@meichengg</code> in #20, refined in #21): Runs <code>NSFileCoordinator</code> reads during copy preflight so files and folders pasted or dragged from apps publishing empty placeholders (e.g. RDP clients such as Royal TSX / FreeRDP) transfer their real contents instead of 0-byte placeholders, with cancellation support, adaptive batching (up to 256 items), and zero overhead for in-app copy/paste (<code>NSPasteboardNameGeneral</code> is tracked separately from macOS Services pasteboards).</li>
-<li><strong>External <code>NSFileViewer</code> ("Show in Finder") Reveal from Sandboxed Apps</strong> (#21): Declared <code>public.item</code> (<code>Viewer</code> / <code>None</code>) in <code>Info.plist</code> so sandboxed apps (e.g. Keka) can reveal files without <code>-10820</code> (<code>kLSAppDoesNotClaimTypeErr</code>) or polluting Open With. Added <code>'misc'/'mvis'</code> Apple Event handling, fixed cold-launch reveal drain ordering, normalized trailing slashes and excluded macOS packages in <code>ServicesHandler</code>, deminiaturized and activated windows on external reveal, and re-registered with Launch Services when enabling default file viewer.</li>
-<li><strong>Integrated Terminal PTY Exit Drain Race</strong> (#21): Drained remaining buffered PTY master output in <code>ShellTask::OnShellDied()</code> before cancelling the read dispatch source so output from fast-exiting shells is never lost.</li>
+<li><strong>Native CSV/TSV Table Viewer (<code>ViewMode::Table</code>, <code>⌘5</code>)</strong>: Added a streaming C++23 + ARM64 NEON CSV/TSV parser and 64-row sparse checkpoint indexer paired with a native AppKit CoreText 2D virtualized grid and dual floating scrollbars. Automatically opens <code>.csv</code>, <code>.tsv</code>, and <code>.tab</code> in Table mode (respecting <code>viewer.quickLookPreferredExtensions</code>), auto-detects delimiters (<code>,</code>, <code>\t</code>, <code>;</code>, <code>|</code>), headers, and encodings (UTF-8 / BOM, GB18030/GBK, native 2-byte UTF-16LE/BE, Windows-1252, Shift-JIS, ISO-8859-1), and supports frozen header/gutter, optional Freeze Col 1, numeric-aware column sorting, column resize &amp; double-click auto-fit, cell/range selection &amp; TSV/CSV copy, an auto-shown bottom detail bar for truncated/multiline cells, live row filtering, <code>⌘F</code> streaming <code>nc-ripgrep</code> cell search with in-cell match highlights, and <code>⌘L</code> GoTo Row/Percentage.</li>
+<li><strong>Multi-Tab File Collector Overlay</strong>: Added an opposite-panel File Collector shelf supporting multiple named tabs, horizontal tab scrolling with edge fades and overflow menu, panel quick-filter integration, double-click/Return to open or launch files and <code>.app</code> packages via <code>NSWorkspace</code>, open whitelisted archives as VFS in the opposite panel, or enter folders in the opposite panel (<code>⇧↩</code> to reveal), Spacebar floating preview integration, drag-out copy/move (<code>⌘</code>-drag), cross-tab dragging, undo support, and direct streaming <code>yyjson</code> + 256 KiB buffered atomic persistence (cutting peak RAM on 100 MB / 1M-item collections from 1.3 GB to ~410 MB).</li>
+<li><strong>Configurable External Terminal &amp; "Open in Terminal"</strong>: Added <em>Settings → Terminal → External Terminal</em> (<code>terminal.externalTerminalPath</code>) with automatic discovery of installed terminal apps (macOS Terminal, iTerm2, Ghostty, Warp, WezTerm, Kitty, Alacritty, Rio, Tabby, Hyper) plus a custom <code>.app</code> picker, and added <code>Open in Terminal</code> (<code>Open in &lt;App&gt;</code>) across panel context menus, path bar breadcrumbs, File Collector, <code>⌃⌘P</code> Panel Folder Palette, and <code>File → Open in Terminal</code>.</li>
+<li><strong>Inline Editable Path Bar &amp; Overflowing Tab Bar</strong>: Click the panel path bar to edit and jump to paths inline; upgraded the panel tab bar with horizontal scrolling, edge fades, an overflow menu, centralized hover tracking, and reliable rapid tab closing when tabs overflow.</li>
+<li><strong>Dedicated Viewer Settings &amp; Scoped Hotkey Conflict Detection</strong>: Consolidated preview and mode-routing options into <em>Settings → Viewer</em>, unified floating preview windows with <code>NCPanelQLOverlay</code>, added scope-aware hotkey conflict detection (Global, Viewer-focused, Command Palette), and reserved <code>⌘W</code> in Settings.</li>
+</ul>
+<h3>Performance &amp; Architecture</h3>
+<ul>
+<li><strong>Startup &amp; First-Frame Latency Reduction</strong>: Eliminated pre-main static initializers, deferred Sparkle, <code>UNUserNotificationCenter</code>, and <code>NSUpdateDynamicServices()</code> post-launch, async-enriched local mounts &amp; APFS firmlinks, added singleflight + parallel <code>DisplayNamesCache</code> lookups, 32/64/256 px icon pre-materialization, lazy hidden PathBar TextKit subviews, and async <code>FileCollectorStorage</code> warm-up (~284 ms median cold launch).</li>
+<li><strong>Full-Stack Performance Overhaul</strong>: Upgraded Release builds from <code>-Os</code> to <code>-O2</code> (<code>-O3</code> on compute modules); accelerated <code>Base</code>/<code>Utility</code>/<code>Config</code> (<code>os_unfair_lock</code>, cached <code>CFDateFormatter</code>, NEON UTF-8), direct streaming ZIP/TAR reads, <code>ZipFastRewriter</code>, parallel directory sizing, <code>getattrlistbulk</code> native scanning, APFS <code>clonefileat</code> volume-group guards, double-buffered SHA-256 verification, and safe <code>O_NOFOLLOW</code> parallel leaf <code>unlinkat</code> in <code>DeletionJob</code>; migrated List and Brief views to 120Hz CoreText <code>CTLine</code> rendering, added Schwartzian prefix-key + OS-exact CJK/Unicode comparators (4.5×–7.3× faster), shared <code>MonospaceGlyphAtlas</code> across <code>HexModeView</code> &amp; <code>TextModeView</code>, and 60Hz partial terminal redraws.</li>
+<li><strong>Unified <code>nc-ripgrep</code> Engine &amp; Concurrency Hardening</strong>: Consolidated <code>Highlighter</code> and <code>PanelDataFilter</code> onto <code>nc-ripgrep</code> (ARM64 NEON prefilters), removed dead modules and outdated single-pane documentation, hardened post-fork async-signal safety, volume-identity validation, and streaming RAR/archive bomb protection; resolved all full-repo LLVM 23 <code>clang-tidy</code> warnings (<code>0 warnings</code>).</li>
+</ul>
+<h3>Fixes &amp; Packaging</h3>
+<ul>
+<li><strong>External Drag-and-Drop &amp; Finder Integration</strong>: Published 1-to-1 file URL <code>NSDraggingItems</code> for external apps such as Movist, fixed Finder drags, read-only/promised drops, remote URL guards, and bypassed <code>NSFileViewer</code> redirection for in-app "Reveal in Finder".</li>
+<li><strong>Viewer, Terminal, Panel, Preview &amp; AppKit Stability</strong>: Fixed Hex Viewer cross-window copy truncation, continuation-byte selection assertions, EOF/partial-row scrolling, sync scroll-delta accounting, and drag clamping; fixed <code>TextModeFrame</code> lifetime safety, <code>Viewer/Highlighting</code> cancellation dispatch order, <code>NCTermView</code> offscreen clamping, Archive deferred remote scans, <code>Option+Left/Right</code> word movement and first-prompt <code>cd</code> races; unified the live-observed archive whitelist across File Panels and File Collector (adding <code>tgz</code>, <code>tbz</code>, <code>tbz2</code>, <code>txz</code>, <code>tzst</code>); fixed List View trailing blank column on relaunch/resize and primary-column auto-shrinking so newly added columns appear immediately in the column header bar; fixed <code>PanelData::InstallLoad</code> QuickSearch reset, <code>NativeHost</code> cache invalidation, <code>QLThumbnailsCache</code> symlink hints, Find Files <code>^G</code>/Escape, stale secondary shortcut dispatch, Gallery unmount preview hiding, nested signing, and achieved 100% Simplified Chinese localization across all 1,671 strings.</li>
 </ul>
 <h3>Signing &amp; Permissions</h3>
 <p>This build is signed with an Apple Development certificate (team <code>359W39ZS37</code>) and is not notarised. On the first launch allow it in System Settings → Privacy &amp; Security ("Open Anyway"), or remove the quarantine attribute after verifying the SHA256 below:</p>
@@ -75,8 +87,8 @@ a { color: #007aff; text-decoration: none; }
 <p>Administrator Mode works: the privileged helper is signed with the same certificate.</p>
 <h3>Requirements &amp; Checksum / 系统要求与校验</h3>
 <ul>
-<li>Requires Apple Silicon (ARM64) and macOS 14 Sonoma or newer.</li>
-<li><code>nimble-commander-fork-2.1.1a.dmg</code> SHA-256: <code>85d4c176111ef02e1b849af1e511652791fe7f0bbfbe23aa5f776de649b22a92</code></li>
+<li>Requires Apple Silicon (ARM64) and macOS 14 Sonoma or newer. / 需要 Apple Silicon（ARM64）及 macOS 14 Sonoma 或更高版本。</li>
+<li><code>nimble-commander-fork-2.1.2.dmg</code> SHA-256: <code>c86ac443f9557873674783d97a48accb670ffac8719b331b75f805d2470e7ca5</code></li>
 </ul>
 ]]></description>
       <description xml:lang="zh-Hans"><![CDATA[
@@ -124,12 +136,24 @@ a { color: #007aff; text-decoration: none; }
   a { color: #409cff; }
 }
 </style>
-<p>基于 2.1.1 的维护补丁版，包含以下修复与改进：</p>
-<h3>修复与改进</h3>
+<h3>新功能</h3>
 <ul>
-<li><strong>粘贴与拖入文件的协调读取</strong>（感谢 <code>@meichengg</code> 在 #20 贡献，并在 #21 完善）：在复制操作 preflight 阶段通过 <code>NSFileCoordinator</code> 发起协调读，解决从 RDP 客户端（如 Royal TSX / FreeRDP）等使用空占位文件的应用粘贴或拖入文件时变成 0 字节的问题；支持取消、自适应批处理（单批上限 256），且将通用剪贴板与 macOS Services 剪贴板分开跟踪，不影响应用内复制粘贴速度。</li>
-<li><strong>修复沙盒应用外部“显示”调用（<code>NSFileViewer</code>）</strong>（#21）：在 <code>Info.plist</code> 中声明 <code>public.item</code>（<code>Viewer</code> / <code>None</code>），解决 Keka 等沙盒应用调用“在 Finder 中显示”时报 <code>-10820</code>（<code>kLSAppDoesNotClaimTypeErr</code>）的问题且不污染“打开方式”菜单；补齐 <code>'misc'/'mvis'</code> Apple Event 处理、冷启动定位队列顺序、路径尾部斜杠与 macOS 包排除、窗口最小化恢复与激活，以及启用默认文件管理器时重新注册 Launch Services。</li>
-<li><strong>修复集成终端 PTY 退出排空竞态</strong>（#21）：在 <code>ShellTask::OnShellDied()</code> 取消读取分发源前先排空 PTY master 缓冲输出，避免快速退出命令的尾部输出丢失。</li>
+<li><strong>原生 CSV/TSV 表格查看器（<code>ViewMode::Table</code>，<code>⌘5</code>）</strong>：基于 C++23 + ARM64 NEON 的流式 CSV/TSV 解析器与 64 行稀疏检查点索引，搭配原生 AppKit CoreText 二维虚拟化表格与双悬浮滚动条。自动以表格模式打开 <code>.csv</code>、<code>.tsv</code>、<code>.tab</code>（尊重 <code>viewer.quickLookPreferredExtensions</code>），自动检测分隔符（<code>,</code>、<code>\t</code>、<code>;</code>、<code>|</code>）、表头与编码（UTF-8/BOM、GB18030/GBK、原生双字节 UTF-16LE/BE、Windows-1252、Shift-JIS、ISO-8859-1），支持冻结表头/行号与可选冻结首列、数值感知列排序、列宽调整与双击自适应、单元格/选区 TSV/CSV 复制、截断或多行单元格底部详情栏、实时行过滤、<code>⌘F</code> 流式 <code>nc-ripgrep</code> 单元格搜索高亮与 <code>⌘L</code> 跳转行/百分比。</li>
+<li><strong>多标签文件搜集框（File Collector Overlay）</strong>：新增对侧面板文件搜集架，支持多标签页命名、横向滚动与边缘渐隐/溢出菜单、快速过滤、双击/回车调用 <code>NSWorkspace</code> 打开文件或 <code>.app</code>、将白名单压缩包作为 VFS 在对侧面板打开或进入目录（<code>⇧↩</code> 在目录中显示）、空格悬浮预览、拖出复制/移动（<code>⌘</code> 拖拽）、跨标签拖拽、撤销支持，以及流式 <code>yyjson</code> + 256 KiB 缓冲原子持久化（100 MB / 百万条收藏内存峰值从 1.3 GB 降至约 410 MB）。</li>
+<li><strong>可配置外部终端与“在终端中打开”</strong>：在 <em>设置 → 终端 → 外部终端</em>（<code>terminal.externalTerminalPath</code>）中自动扫描已安装终端（Terminal、iTerm2、Ghostty、Warp、WezTerm、Kitty、Alacritty、Rio、Tabby、Hyper）并支持自选 <code>.app</code>，在面板右键菜单、路径面包屑、文件搜集框、<code>⌃⌘P</code> 文件夹面板与 <em>文件 → 在终端中打开</em> 全面接入。</li>
+<li><strong>行内可编辑路径栏与溢出标签栏增强</strong>：点击面板路径栏即可行内编辑跳转；面板标签栏支持超容量横向滚动、边缘渐隐、溢出菜单、集中悬停追踪以及快速连续点击关闭。</li>
+<li><strong>独立查看器设置页与作用域热键冲突检测</strong>：整合查看器预览与模式路由选项至 <em>设置 → 查看器</em>，统一悬浮预览窗口；新增分作用域热键冲突检测（全局、查看器、命令面板），并在设置窗口保留 <code>⌘W</code>。</li>
+</ul>
+<h3>性能与架构升级</h3>
+<ul>
+<li><strong>冷启动与首帧优化</strong>：消除 pre-main 静态初始化，推迟 Sparkle、<code>UNUserNotificationCenter</code> 与 <code>NSUpdateDynamicServices()</code> 初始化，异步补全挂载信息与 APFS firmlink，新增 <code>DisplayNamesCache</code> 单飞并行查询、图标预物化、路径栏懒构建与文件搜集框异步预热（冷启动中位数约 284 ms）。</li>
+<li><strong>全栈性能优化</strong>：Release 构建升级为 <code>-O2</code>（计算核心模块 <code>-O3</code>）；优化 <code>Base</code>/<code>Utility</code>/<code>Config</code>（<code>os_unfair_lock</code>、日期格式化缓存、NEON UTF-8）、ZIP/TAR 直接流式读取与 <code>ZipFastRewriter</code>、目录大小并行统计；<code>getattrlistbulk</code> 扫描、APFS <code>clonefileat</code> 卷组守卫、双缓冲 SHA-256 校验与安全的 <code>O_NOFOLLOW</code> 并行叶节点删除；列表/简洁视图全面迁移至 120Hz CoreText <code>CTLine</code> 渲染，新增 Schwartzian 前缀键与系统等价的 CJK/Unicode 排序（提速 4.5×–7.3×）、Hex/Text 共享 <code>MonospaceGlyphAtlas</code> 字形图集与 60Hz 局部终端重绘。</li>
+<li><strong>统一 <code>nc-ripgrep</code> 引擎与并发加固</strong>：<code>Highlighter</code> 与 <code>PanelDataFilter</code> 统一迁移至 <code>nc-ripgrep</code>（含 ARM64 NEON 预过滤），移除死模块与过时单面板文档，加固子进程 fork 安全、卷身份校验、压缩包炸弹防护与流式 RAR 检测；全仓库 LLVM 23 <code>clang-tidy</code> 零警告。</li>
+</ul>
+<h3>修复与体验改进</h3>
+<ul>
+<li><strong>外部拖拽与 Finder 集成</strong>：为 Movist 等外部应用发布一对一文件 URL <code>NSDraggingItems</code>，修复 Finder 拖拽、只读/占位文件拖放、远程 URL 防护，以及应用内“在 Finder 中显示”绕过 <code>NSFileViewer</code> 重定向。</li>
+<li><strong>查看器、终端、面板与稳定性修复</strong>：修复 Hex 查看器跨窗口复制截断/字节选区/EOF 滚动/同步滚动，修复文本高亮生命周期与取消派发顺序、终端离屏裁剪/<code>Option+方向键</code>与首条 <code>cd</code> 竞态；统一文件面板与文件搜集框的实时压缩包白名单并补齐 <code>tgz</code>/<code>tbz</code>/<code>tbz2</code>/<code>txz</code>/<code>tzst</code>；修复列表视图重开或缩放后末尾多出空白列及新增列超出视口不可见的问题；修复 QuickSearch 过滤重置、重命名/废纸篓卷缓存失效、符号链接图标提示、Find Files <code>^G</code>/Esc、菜单二级快捷键状态、Gallery 卸载隐藏预览与嵌套签名，并达成全部 1,671 条文案 100% 简体中文覆盖。</li>
 </ul>
 <h3>签名与权限</h3>
 <p>本构建使用 Apple Development 证书（团队 <code>359W39ZS37</code>）签名，未经过公证。首次启动请在“系统设置 → 隐私与安全性”中点击“仍要打开”，或在核对下方 SHA256 后移除隔离属性：</p>
@@ -137,13 +161,13 @@ a { color: #007aff; text-decoration: none; }
 <p>管理员模式可正常使用：特权辅助工具使用同一证书签名。</p>
 <h3>Requirements &amp; Checksum / 系统要求与校验</h3>
 <ul>
-<li>Requires Apple Silicon (ARM64) and macOS 14 Sonoma or newer.</li>
-<li><code>nimble-commander-fork-2.1.1a.dmg</code> SHA-256: <code>85d4c176111ef02e1b849af1e511652791fe7f0bbfbe23aa5f776de649b22a92</code></li>
+<li>Requires Apple Silicon (ARM64) and macOS 14 Sonoma or newer. / 需要 Apple Silicon（ARM64）及 macOS 14 Sonoma 或更高版本。</li>
+<li><code>nimble-commander-fork-2.1.2.dmg</code> SHA-256: <code>c86ac443f9557873674783d97a48accb670ffac8719b331b75f805d2470e7ca5</code></li>
 </ul>
 ]]></description>
-      <enclosure url="https://github.com/cfanmaoli/nimble-commander/releases/download/v2.1.1a/nimble-commander-fork-2.1.1a.dmg"
-                 sparkle:edSignature="QKxdksyF5iSPvd8+ooWCOtAW30pLBkv8ibtKPbPkKZZuci1wt1LuGH68zMCMjiiI2tDpegx/Eec8n2fuC0ZCAw=="
-                 length="12390197"
+      <enclosure url="https://github.com/cfanmaoli/nimble-commander/releases/download/v2.1.2/nimble-commander-fork-2.1.2.dmg"
+                 sparkle:edSignature="Mhcnx6K8svrQgGgjSJHwMcYJH4bqUTPxOefWxVo7PFBzQYLc46cpjTdBRhxhy5i5zdz2sQpjzwOoLIEoljwrDA=="
+                 length="14601383"
                  type="application/octet-stream" />
     </item>
   </channel>
